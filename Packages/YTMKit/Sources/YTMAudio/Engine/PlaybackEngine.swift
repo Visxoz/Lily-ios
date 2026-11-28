@@ -299,6 +299,8 @@ actor PlaybackEngine {
         generation += 1
         playerRunning = false
         clock.hold()
-        graph.engine.stop()
+        // An interruption has already stopped it, and iOS wakes the app when a call ends only for an output it
+        // stopped itself.
+        if graph.engine.isRunning { graph.engine.stop() }
     }
 }
