@@ -1,5 +1,8 @@
 import AVFoundation
 import os
+#if os(iOS)
+import UIKit
+#endif
 
 /// Unplugging the device playing pauses, unless Settings says to carry on; a device plugged in plays on, and the
 /// engine follows the new output itself.
@@ -8,6 +11,14 @@ import os
     private var isActive = false
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
+    /// iOS has said to resume, and the wait for the route to keep still before doing so.
+    private var resumeRecommended = false
+    private var settling: Task<Void, Never>?
+    /// Held while that resume waits, as iOS suspends within a second an app woken only for the call's end.
+    private var awake = UIBackgroundTaskIdentifier.invalid
+    private static let settleTime = Duration.milliseconds(1500)
+    /// iOS's refusals of a session asked for from the background.
+    private static let backgroundRefusals: [AVAudioSession.ErrorCode] = [.cannotInterruptOthers, .cannotStartPlaying]
     private var observers: [NotificationCenter.ObservationToken] = []
     /// The media services reset and route changes have no typed messages, so they are observed by name.
     private var resetObserver: (any NSObjectProtocol)?
@@ -65,12 +76,16 @@ import os
         ) { [weak self, weak player] notification in
             let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
                 .flatMap(AVAudioSession.RouteChangeReason.init)
-            // Apple's reason for headphones unplugged and Bluetooth, AirPlay, CarPlay or USB going away.
-            guard let self, let player, reason == .oldDeviceUnavailable else { return }
+            guard let self, let player else { return }
             MainActor.assumeIsolated {
-                guard player.settings.value.pauseOnUnplug else { return }
+                // Apple's reason for headphones unplugged and Bluetooth, AirPlay, CarPlay or USB going away.
+                guard reason == .oldDeviceUnavailable, player.settings.value.pauseOnUnplug else {
+                    // The route moved, so a resume waits for it afresh.
+                    if self.resumeRecommended { self.resumeWhenSettled(player) }
+                    return
+                }
                 // A call ending after the headphones were pulled must not resume through the speaker.
-                resumeAfterInterruption = false
+                self.forgetResume()
                 player.outputUnplugged()
             }
         }
@@ -93,29 +108,95 @@ import os
             isActive = true
         } catch {
             Logger.playback.error("The audio session couldn't start: \(error.localizedDescription, privacy: .public)")
+            if Self.backgroundRefusals.contains(where: { $0.rawValue == (error as NSError).code }) { activateMixing() }
+        }
+    }
+
+    /// In the background iOS refuses a session that silences others once an app hanging up a call has taken Now
+    /// Playing. One that mixes is let in, and once in, takes the output over.
+    private func activateMixing() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, options: .mixWithOthers)
+            try session.setActive(true)
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            // Only now, so a session left mixing is asked for again by the next play.
+            isActive = true
+        } catch {
+            Logger.playback.error("Nor could one that mixes: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     private func interrupted(_ player: PlayerController) {
-        resumeAfterInterruption = player.isPlaying
-        if player.isPlaying { player.setPaused(true) }
+        // The output is taken again, so a resume waits for the next recommendation rather than playing into this.
+        stopWaiting()
+        // A second notice while paused for the first, as when the phone locks during a call, keeps its resume.
+        guard player.isPlaying else { return }
+        // After the pause, which forgets any resume.
+        player.setPaused(true)
+        resumeAfterInterruption = true
     }
 
     /// The reset took the session with it, so the next `activate` sets it up again, as Apple asks.
     private func servicesReset(_ player: PlayerController) {
         isActive = false
-        resumeAfterInterruption = false
+        forgetResume()
         player.mediaServicesReset()
     }
 
     private func resume(_ player: PlayerController, recommended: Bool) {
-        defer { resumeAfterInterruption = false }
-        guard recommended, resumeAfterInterruption else { return }
-        player.setPaused(false)
+        guard recommended, resumeAfterInterruption else { return forgetResume() }
+        resumeRecommended = true
+        if awake == .invalid {
+            // Out of time, the wait stops; the resume is kept for a recommendation that wakes the app later.
+            awake = UIApplication.shared.beginBackgroundTask(withName: "Resume") { [weak self] in
+                self?.stopWaiting()
+                self?.endBackgroundTime()
+            }
+        }
+        resumeWhenSettled(player)
+    }
+
+    private var onCall: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            $0.portType == .bluetoothHFP || $0.portType == .builtInReceiver
+        }
+    }
+
+    /// An app hanging up can take the output back for a few seconds, and a resume made meanwhile fails. So it waits
+    /// for the route to keep still off a call's ports, and on them, for the route to move.
+    private func resumeWhenSettled(_ player: PlayerController) {
+        settling?.cancel()
+        settling = nil
+        guard !onCall else { return }
+        let due = ContinuousClock.now + Self.settleTime
+        settling = Task { [weak self, weak player] in
+            try? await Task.sleep(until: due)
+            guard let self, let player, !Task.isCancelled, resumeAfterInterruption else { return }
+            guard !due.overslept else { return forgetResume() }
+            // Back on a call's ports with the notice still to come, which then waits afresh.
+            guard !onCall else { return }
+            forgetResume()
+            player.setPaused(false)
+        }
     }
 
     func forgetResume() {
         resumeAfterInterruption = false
+        stopWaiting()
+        endBackgroundTime()
+    }
+
+    private func stopWaiting() {
+        resumeRecommended = false
+        settling?.cancel()
+        settling = nil
+    }
+
+    private func endBackgroundTime() {
+        guard awake != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awake)
+        awake = .invalid
     }
     #else
     init(player _: PlayerController) {}
