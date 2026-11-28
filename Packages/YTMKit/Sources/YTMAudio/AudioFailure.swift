@@ -11,7 +11,6 @@ public enum AudioFailure: Error, Equatable, Sendable {
     case damaged
     /// The audio cache could not be written.
     case storage
-    case output
     case silent
 
     public var message: String {
@@ -22,7 +21,6 @@ public enum AudioFailure: Error, Equatable, Sendable {
         case .unsupported: "This song's audio format isn't supported."
         case .damaged: "This song's audio is damaged."
         case .storage: "There's no room to store this song. Free some space and try again."
-        case .output: "The audio output couldn't start."
         case .silent: "The song ended before it played."
         }
     }

@@ -2,12 +2,20 @@ import Foundation
 import os
 import YTMCore
 
+extension ContinuousClock.Instant {
+    /// Reached late, iOS suspended the app, which mustn't start playing by itself whenever it next runs.
+    var overslept: Bool { .now - self > .seconds(2) }
+}
+
 extension PlayerController {
     /// Pressing previous later than this into a song restarts it instead.
     static let restartAfterSeconds = 3.0
     /// Opening a song again after its connection dropped, each try waiting `reopenAfter` longer than the last.
     static let maxReopens = 3
     static let reopenAfter = Duration.seconds(5)
+    /// An output iOS refused is tried every `reopenOutputAfter` for about half a minute.
+    static let maxOutputReopens = 30
+    static let reopenOutputAfter = Duration.seconds(1)
 
     public func togglePlayPause() {
         setPaused(isPlaying)
@@ -84,10 +92,12 @@ extension PlayerController {
         say("Paused, as the device playing was unplugged")
     }
 
-    /// Playing with nothing loaded starts the song shown.
+    /// Playing with nothing loaded, or while waiting to reopen the song, starts the song shown at once.
     func setPaused(_ paused: Bool) {
         guard current != nil else { return }
-        if !paused, isStopped {
+        // A play or pause since a call began outranks resuming when it ends.
+        forgetInterruptionResume()
+        if !paused, isStopped || (playback.reopen != nil && playback.itemID == nil) {
             // Replayed, as after stopping at the queue's end.
             playback.failures = 0
             startCurrent()
@@ -155,6 +165,8 @@ extension PlayerController {
             stop()
             return
         }
+        // Choosing a song since a call began outranks resuming when it ends.
+        forgetInterruptionResume()
         let recorded = playback.playRecorded == playback.generation
         playback.generation += 1
         // A song opened again carries on without a second play.
@@ -236,39 +248,61 @@ extension PlayerController {
     func connectionLost() {
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("lost the connection")
-        let tries = playback.reopenTry(id, position: currentTime)
-        playback.started = false
         // Resolved afresh, as on Windows, which offline fails at once rather than riding out another minute.
         prefetcher.remove(id)
-        let held = resumePosition()
-        guard isPlaying, tries <= Self.maxReopens else {
-            if tries > Self.maxReopens { say("Lost the connection. Press play to carry on.") }
-            stop()
-            playback.heldPosition = held
-            publishPlayback()
-            return
+        reopen(id, wait: { Self.reopenAfter * $0 }, maxTries: Self.maxReopens, trying: "Lost the connection; trying again",
+               gaveUp: "Lost the connection. Press play to carry on.")
+    }
+
+    /// iOS can keep a call's hold on the output after saying to resume, as when one is hung up with the phone locked.
+    /// The song isn't at fault, so it keeps its stream and tries again.
+    func outputFailed() {
+        guard let id = queue.current?.id else { return }
+        Logger.playback.warning("the audio output couldn't start")
+        reopen(id, wait: { _ in Self.reopenOutputAfter }, maxTries: Self.maxOutputReopens, trying: nil,
+               gaveUp: "The audio output couldn't start. Press play to carry on.")
+    }
+
+    /// `wait` gives the wait before each try from its number.
+    private func reopen(_ id: String, wait: (Int) -> Duration, maxTries: Int, trying: String?, gaveUp: String) {
+        let tries = playback.reopenTry(id, position: currentTime)
+        playback.started = false
+        guard isPlaying, tries <= maxTries else {
+            if tries > maxTries { say(gaveUp) }
+            return stopHolding()
         }
-        if tries == 1 { say("Lost the connection; trying again") }
+        if tries == 1, let trying { say(trying) }
         playback.loading = true
         playback.itemID = nil
-        playback.heldPosition = held
+        playback.heldPosition = resumePosition()
         updateBuffering()
         publishPlayback()
         let generation = playback.generation
         reopenWait?.cancel()
+        let due = ContinuousClock.now + wait(tries)
         reopenWait = Task { [weak self] in
-            try? await Task.sleep(for: Self.reopenAfter * tries)
+            try? await Task.sleep(until: due)
             // A late event may have sent it after the song played on.
             guard let self, !Task.isCancelled, playback.generation == generation, !playback.started, playback.reopen != nil
             else { return }
-            if isPlaying {
-                startCurrent()
-            } else {
+            if !isPlaying {
                 // Play then opens it.
                 playback.loading = false
                 updateBuffering()
+            } else if due.overslept {
+                stopHolding()
+            } else {
+                startCurrent()
             }
         }
+    }
+
+    /// Stops on the song where it got to, so Play carries on.
+    private func stopHolding() {
+        let held = resumePosition()
+        stop()
+        playback.heldPosition = held
+        publishPlayback()
     }
 
     /// A Premium stream or a downloaded file gets one retry on the free stream without counting a second play;
@@ -327,7 +361,7 @@ extension PlayerController {
         gapless.unqueue(into: &prefetcher)
         audio.stop(keepingOutput: false)
         isPlaying = false
-        // Play carries on a song stopped on a dropped connection as the same play.
+        // Play carries on a song stopped on a dropped connection or refused output as the same play.
         let reopening = queue.current.map { playback.reopening($0.id) } ?? false
         recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube)
         updateBuffering()

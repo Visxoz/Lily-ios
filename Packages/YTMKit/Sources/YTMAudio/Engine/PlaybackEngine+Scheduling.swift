@@ -209,14 +209,16 @@ extension PlaybackEngine {
         graph.player.scheduleBuffer(buffer, completionCallbackType: .dataRendered) { [weak self] _ in
             self?.send { $0.rendered(generation) }
         }
+        if !playerRunning, !paused {
+            startPlayer()
+            // The output refused and dropped the track, so it never sounded.
+            guard playerRunning else { return }
+        }
         if !entry.track.hasSounded {
             entry.track.hasSounded = true
             if entry.track.announcesStart {
                 emit(.started(id: entry.track.item.id))
             }
-        }
-        if !playerRunning, !paused {
-            startPlayer()
         }
     }
 
@@ -344,7 +346,7 @@ extension PlaybackEngine {
         let failed = heard ?? producing
         clear()
         if let failed {
-            emit(.failed(id: failed.item.id, message: AudioFailure.output.message))
+            emit(.outputFailed(id: failed.item.id))
         }
     }
 

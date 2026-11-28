@@ -17,7 +17,8 @@ struct PlaybackState {
     /// A song whose Premium stream failed and plays the free one instead.
     var forceFree: String?
     /// Where a song is to start: restored from the last launch, sought to with nothing loaded or while opened again,
-    /// or where a Premium retry or dropped connection left off. Kept until it sounds, so a failed load starts there.
+    /// or where a Premium retry, dropped connection or refused output left off. Kept until it sounds, so a failed
+    /// load starts there.
     var resume: (id: String, position: Double)?
     /// The generation whose play is already recorded: a free-stream retry carrying on a song, so its start is not a
     /// second play.
@@ -28,7 +29,7 @@ struct PlaybackState {
     var itemID: String?
     /// Where the song is while the engine has none of it: restored, loading or stopped.
     var heldPosition = 0.0
-    /// A song whose connection dropped, and the tries at opening it again.
+    /// A song whose connection dropped or output refused, and the tries at opening it again.
     var reopen: (id: String, tries: Int)?
 
     /// Counts a try at reopening `id`; once it has sounded, keeps where it got to and its play. Returns the tries.

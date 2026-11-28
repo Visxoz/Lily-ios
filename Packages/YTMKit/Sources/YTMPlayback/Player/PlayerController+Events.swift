@@ -33,6 +33,8 @@ extension PlayerController {
             // The queued song's stream is kept, unlike for `failed`, so it rides out the drop as it plays rather than
             // failing to resolve offline.
             if id == playback.itemID { connectionLost() }
+        case .outputFailed(let id):
+            if id == playback.itemID { outputFailed() }
         case .buffering(let stalled):
             playback.stalled = stalled
             updateBuffering()

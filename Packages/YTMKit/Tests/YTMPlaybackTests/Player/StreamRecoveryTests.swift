@@ -97,6 +97,35 @@ struct StreamRecoveryTests {
         #expect(rig.audio.played.last?.from == 42, "Play carries on")
     }
 
+    @Test func holdsASongWhoseOutputCouldNotStart() async throws {
+        let rig = await started()
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        await rig.soundStarts()
+        rig.audio.currentTime = 42
+        rig.player.handle(.outputFailed(id: try #require(rig.playing).id))
+        #expect(rig.player.current?.id == "a" && rig.player.playback.failures == 0, "not skipped as a song that can't play")
+        #expect(rig.player.isPlaying && rig.player.currentTime == 42)
+
+        rig.player.startCurrent()
+        await rig.settle()
+        #expect(rig.audio.played.last?.from == 42)
+        #expect(rig.music.calls.filter { $0.hasPrefix("stream a") }.count == 1, "its stream kept")
+    }
+
+    @Test func stopsOnASongWhoseOutputKeepsRefusing() async throws {
+        let rig = await started()
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        await rig.soundStarts()
+        rig.player.playback.reopen = ("a", PlayerController.maxOutputReopens)
+        rig.audio.currentTime = 42
+        rig.player.handle(.outputFailed(id: try #require(rig.playing).id))
+        #expect(await toasts.next() == "The audio output couldn't start. Press play to carry on.")
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a" && rig.player.currentTime == 42)
+    }
+
     @Test func stopsQuietlyOnADropWhilePaused() async throws {
         let rig = await started()
         rig.player.play(songs("a"))

@@ -17,7 +17,7 @@ final class Track {
     private(set) var failure: AudioFailure?
     /// Its last frame has been decoded, or it failed.
     private(set) var finished = false
-    /// A buffer of its sound has been scheduled.
+    /// A buffer of it is scheduled and, unless paused, the output has started.
     var hasSounded = false
     private(set) var leadTrimmed = false
     /// Automix's varispeed, read in place of the decoder's frames while it plays.

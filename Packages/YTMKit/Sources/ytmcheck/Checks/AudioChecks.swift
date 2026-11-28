@@ -131,7 +131,7 @@ private struct Entry {
 private extension AudioEvent {
     var ends: Bool {
         switch self {
-        case .finished, .failed, .dropped: true
+        case .finished, .failed, .dropped, .outputFailed: true
         case .started, .advanced, .buffering, .nextDropped: false
         }
     }

@@ -49,6 +49,8 @@ public enum AudioEvent: Sendable, Equatable {
     /// The item's download gave up on a connection that stopped answering; for the item queued by `setNext`, it was
     /// dropped as for `failed`.
     case dropped(id: String)
+    /// The system wouldn't give the item the output, as while a call holds it; the item is dropped as for `failed`.
+    case outputFailed(id: String)
     case buffering(Bool)
     /// A seek in the current item dropped the next one, which had already started following it; queue it again.
     case nextDropped
