@@ -8,10 +8,7 @@ import YTMCore
 final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static func run() async -> LyricsHub.Check {
         let proxies = await Proxy.loadConfigurations()
-        guard UIApplication.shared.applicationState == .active,
-              let window = UIApplication.shared.connectedScenes.lazy.compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive })?.keyWindow
-        else { return .skipped }
+        guard let window = UIApplication.shared.activeWindow else { return .skipped }
         if let token = await LyricsPassCheck().run(in: window, proxies: proxies) { return .passed(token: token) }
         // Left part way through, the page stalls, which is no failure of the check.
         return UIApplication.shared.applicationState == .active ? .failed : .skipped
