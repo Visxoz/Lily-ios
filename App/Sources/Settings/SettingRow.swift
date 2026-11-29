@@ -88,3 +88,24 @@ struct ChoicePills<Value: Hashable>: View {
         )
     }
 }
+
+/// A pill naming the choice made that opens a menu of them, called `label` by VoiceOver
+struct ChoiceMenu<Value: Hashable>: View {
+    let label: String
+    let choices: [(value: Value, title: String)]
+    @Binding var selection: Value
+
+    var body: some View {
+        let title = choices.first { $0.value == selection }?.title ?? ""
+        Menu {
+            // A picker, so the choice made is ticked
+            Picker(label, selection: $selection) {
+                ForEach(choices.indices, id: \.self) { Text(choices[$0].title).tag(choices[$0].value) }
+            }
+        } label: {
+            PillLabel(title: title, small: true)
+        }
+        .accessibilityLabel(label)
+        .accessibilityValue(title)
+    }
+}

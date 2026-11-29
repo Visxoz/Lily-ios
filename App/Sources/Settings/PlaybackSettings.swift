@@ -110,16 +110,10 @@ private struct StorageRow: View {
         let limit = app.settings.value.audioCacheBytes
         SettingRow(label: "Audio cache", detail: detail) {
             HStack(spacing: 12) {
-                Menu {
-                    // A picker, so the size chosen is ticked.
-                    Picker("Cache size", selection: Binding(get: { limit }, set: setLimit)) {
-                        ForEach(Settings.audioCacheSizes, id: \.self) { Text(Self.bytes($0)).tag($0) }
-                    }
-                } label: {
-                    PillLabel(title: Self.bytes(limit), small: true)
-                }
-                .accessibilityLabel("Cache size")
-                .accessibilityValue(Self.bytes(limit))
+                ChoiceMenu(
+                    label: "Cache size", choices: Settings.audioCacheSizes.map { ($0, Self.bytes($0)) },
+                    selection: Binding(get: { limit }, set: setLimit)
+                )
                 PillButton(title: "Clear", small: true) {
                     Task {
                         await app.audio.clearCache()
