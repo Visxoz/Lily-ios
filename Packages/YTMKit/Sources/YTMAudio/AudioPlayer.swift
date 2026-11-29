@@ -45,7 +45,7 @@ import Network
         }
     }
 
-    /// Record-style, the pitch moving with it. Positions, lengths and fades stay in the song's own time.
+    /// Changes the tempo and keeps the pitch, positions, lengths and fades stay in the song's own time
     public var speed = 1.0 {
         didSet {
             let speed = speed

@@ -38,18 +38,26 @@ struct PlaybackEngineTests {
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
 
-    @Test func playsFasterAtASpeed() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 144_000))
+    @Test func playsFasterAtASpeedKeepingThePitch() async throws {
+        let tone = (0..<144_000).map { Float(0.4 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
+        let file = try Fixtures.opusWebM(tone)
         let playback = OfflinePlayback(files: ["one": file])
         let item = try AudioItem.fixture("one", length: file.count)
-        playback.engine.send { $0.setSpeed(2) }
+        // A speed Settings offers, which `AudioGraph.heldSeconds` is measured for
+        playback.engine.send { $0.setSpeed(1.25) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
-        _ = await playback.render(seconds: 0.5)
-        // The clock is pinned to the player's frame, so that must run at the speed too.
-        let sample = await playback.state { $0.graph.renderedSample()?.sample ?? 0 }
-        #expect(abs(Double(sample) - 48_000) < 6_000, "a second of the song in half a second")
-        _ = await playback.render(seconds: 1.75)
-        #expect(playback.events.contains(.finished), "three seconds of the song in one and a half")
+        let output = await playback.render(seconds: 0.5)
+        let steady = output[12_000..<24_000]
+        let crossings = zip(steady, steady.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count
+        #expect(abs(crossings - 220) < 22, "still 440 Hz, not the 550 Hz a record would give")
+        // Behind the player's frame by what the time-pitch holds, so it matches the sound heard
+        let position = await playback.state { engine in
+            engine.pinClock()
+            return engine.clock.position(at: 0)
+        }
+        #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "1.25 s of the song heard each second")
+        _ = await playback.render(seconds: 2)
+        #expect(playback.events.contains(.finished), "three seconds of the song in 2.4")
     }
 
     @Test func seeksToTheExactFrame() async throws {

@@ -316,13 +316,14 @@ extension PlaybackEngine {
 
     // MARK: The player
 
-    func restartPlayer() {
-        resetPlayer()
+    func restartPlayer(dropping: Bool = false) {
+        resetPlayer(dropping: dropping)
         fill()
     }
 
-    /// Drops the schedule; what follows fades in.
-    func resetPlayer() {
+    /// Drops the schedule and what follows fades in, `dropping` for a seek or a skip so the time-pitch's held sound
+    /// is never heard
+    func resetPlayer(dropping: Bool = false) {
         generation += 1
         graph.player.stop()
         scheduled.removeAll()
@@ -330,7 +331,7 @@ extension PlaybackEngine {
         playerFrames = 0
         playerRunning = false
         fadeInNext = true
-        graph.resetSound()
+        graph.resetSound(dropping: dropping)
     }
 
     func startPlayer() {
@@ -350,8 +351,8 @@ extension PlaybackEngine {
         }
     }
 
-    /// Pins the clock to the frame of the item heard that the player renders now.
-    private func pinClock() {
+    /// Pins the clock to the frame of `heard` sounding now, which trails the rendered one by what the time-pitch holds
+    func pinClock() {
         guard let heard, let rate = heard.sampleRate,
               let last = scheduled.last(where: { $0.track === heard }) else { return }
         let end = Double(last.first + last.song) / rate
@@ -363,7 +364,7 @@ extension PlaybackEngine {
         }
         let pace = Double(entry.song) / Double(entry.frames)
         let frame = Double(entry.first) + Double(max(sample - entry.start, 0)) * pace
-        clock.pin(frame / rate, since: hostTime, limit: end, pace: pace)
+        clock.pin(max(frame / rate - graph.held * pace, 0), since: hostTime, limit: end, pace: pace)
     }
 
     func updateBuffering() {

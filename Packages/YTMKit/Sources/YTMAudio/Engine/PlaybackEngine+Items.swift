@@ -84,7 +84,7 @@ extension PlaybackEngine {
             producing = heard
             fade = nil
             heard.seek(to: clock.position())
-            restartPlayer()
+            restartPlayer(dropping: true)
         }
         producing?.leaveWarp()
         if let next { keepWarm(next) }
@@ -92,8 +92,9 @@ extension PlaybackEngine {
         plan = nil
     }
 
-    /// A next item keeps what it downloaded, as the song skipped to is often that one.
+    /// A next item keeps its download, as it's often the song skipped to, and one that played out keeps its tail
     func clear() {
+        let dropping = heard != nil
         for track in [heard, fade?.from].compactMap(\.self) {
             track.cancel()
         }
@@ -105,6 +106,6 @@ extension PlaybackEngine {
         plan = nil
         fade = nil
         awaitingNext = false
-        resetPlayer()
+        resetPlayer(dropping: dropping)
     }
 }

@@ -147,7 +147,7 @@ actor PlaybackEngine {
         awaitingNext = false
         heard.seek(to: max(seconds, 0))
         clock.pin(max(seconds, 0), since: nil)
-        restartPlayer()
+        restartPlayer(dropping: true)
     }
 
     func pause() {
@@ -155,7 +155,8 @@ actor PlaybackEngine {
         pauseToken += 1
         let token = pauseToken
         graph.setSilenced(true)
-        queue.asyncAfter(deadline: .now() + Self.pauseRamp) { [self] in
+        // The mixer's ramp must pass the time-pitch before the output stops, or it clicks
+        queue.asyncAfter(deadline: .now() + Self.pauseRamp + graph.held / graph.speed) { [self] in
             assumeIsolated { engine in
                 guard engine.paused, engine.pauseToken == token else { return }
                 // iOS counts a running output as playing, so a second AirPods squeeze would pause again. Between

@@ -6,19 +6,19 @@ final class AudioGraph {
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
     private let mixer = AVAudioMixerNode()
-    private let varispeed = AVAudioUnitVarispeed()
+    private let timePitch = AVAudioUnitTimePitch()
     private let sound = AVAudioUnitEffect(audioComponentDescription: SoundUnit.component)
     private(set) var playerFormat: AVAudioFormat?
     private var level: Float = 1
     private var silenced = false
-    private var speed = 1.0
+    private(set) var speed = 1.0
 
     /// Renders into `offlineFormat` on demand rather than to the device, for tests.
     init(offlineFormat: AVAudioFormat? = nil) {
         if let offlineFormat {
             try? engine.enableManualRenderingMode(.offline, format: offlineFormat, maximumFrameCount: 4_096)
         }
-        for node in [player, mixer, varispeed, sound] {
+        for node in [player, mixer, timePitch, sound] {
             engine.attach(node)
         }
         connectOutput()
@@ -28,13 +28,13 @@ final class AudioGraph {
     func connectOutput() {
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         let format = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2)
-        // Plain nodes at a standard format: the engine has no reason to refuse. At 1x the varispeed stays out of the
-        // path, so the sound is exactly the decoder's.
+        // A standard format gives the engine no reason to refuse
+        // At 1x the time-pitch stays out of the path, so the sound is the decoder's unstretched
         if speed == 1 {
             _ = connect(mixer, to: sound, format: format)
         } else {
-            _ = connect(mixer, to: varispeed, format: format)
-            _ = connect(varispeed, to: sound, format: format)
+            _ = connect(mixer, to: timePitch, format: format)
+            _ = connect(timePitch, to: sound, format: format)
         }
         _ = connect(sound, to: engine.outputNode, format: format)
     }
@@ -103,20 +103,33 @@ final class AudioGraph {
         unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (crossfeed, widen, mono, balance) }
     }
 
-    /// True if the varispeed joined or left the path, which stops the engine to reconnect it.
+    /// True if the time-pitch joined or left the path, which stops the engine to rewire it
     func setSpeed(_ speed: Double) -> Bool {
         let rewired = (speed == 1) != (self.speed == 1)
         self.speed = speed
-        varispeed.rate = Float(speed)
+        timePitch.rate = Float(speed)
         guard rewired else { return false }
         engine.stop()
+        // So sound held from a stretch at the old speed never plays
+        timePitch.reset()
         connectOutput()
         return true
     }
 
-    /// For a seek or a load.
-    func resetSound() {
+    /// For a seek or a load with the player stopped, away from 1x the time-pitch's held sound plays out
+    /// unless `dropping`, keeping the tail after an item's end or a stall
+    func resetSound(dropping: Bool) {
+        guard dropping || speed == 1 else { return }
         unit?.change { $0.resets &+= 1 }
+        if speed != 1 { timePitch.reset() }
+    }
+
+    /// Song seconds the time-pitch holds, measured as it reports no latency, within 6 ms at the speeds Settings offers
+    static let heldSeconds = 0.085
+
+    /// Song seconds of the player's sound not yet heard
+    var held: Double {
+        speed == 1 ? 0 : Self.heldSeconds
     }
 
     func adoptSettings(of old: AudioGraph) {
