@@ -10,6 +10,7 @@ extension PlayerAction {
         case .upNext: "Up next"
         case .saveToPlaylist: "Save to playlist"
         case .pin: "Pin to library"
+        case .bestPart: "Best part"
         }
     }
 }
@@ -53,6 +54,7 @@ struct PlayerOptions: View {
             IconButton(icon: .pin, size: 44, iconSize: 22, active: app.isPinned(card)) { app.togglePin(card) }
                 .disabled(!app.canPin)
                 .accessibilityLabel(app.pinTitle(card))
+        case .bestPart: BestPartButton()
         }
     }
 

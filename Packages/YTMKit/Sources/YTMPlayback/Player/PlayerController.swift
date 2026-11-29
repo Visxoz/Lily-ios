@@ -109,6 +109,10 @@ public struct MotionClip: Sendable {
     static let lyricsCacheLimit = 32
     /// Songs whose lyrics are being fetched ahead, so each is asked for once.
     @ObservationIgnored var lyricsAhead: Set<String> = []
+    /// The song whose curve is shown or loading
+    @ObservationIgnored var replayCurveFor: String?
+    /// Nil for songs without one, failures are never kept
+    @ObservationIgnored var replayCurves: [String: ReplayCurve?] = [:]
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
     /// Block AI music's failed loads in a row, each doubling the wait for the next.
@@ -140,6 +144,7 @@ public struct MotionClip: Sendable {
     /// The rest of a long playlist being added after its first batch started.
     @ObservationIgnored var continuing: Task<Void, Never>?
     @ObservationIgnored var lyricsLoad: Task<Void, Never>?
+    @ObservationIgnored var replayCurveLoad: Task<Void, Never>?
     @ObservationIgnored var ratingLoad: Task<Void, Never>?
     /// The wait before reopening a song whose connection dropped, and between looks for the network once stopped
     @ObservationIgnored var reopenWait: Task<Void, Never>?
@@ -192,7 +197,7 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, replayCurveLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad] {
             task?.cancel()
         }
         toastSink.finish()

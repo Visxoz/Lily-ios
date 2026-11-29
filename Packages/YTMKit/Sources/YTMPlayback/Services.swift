@@ -23,6 +23,7 @@ protocol MusicService: Sendable {
     func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics]
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool
     func sung(videoId: String) async throws -> [Range<Double>]?
+    func replayCurve(videoId: String) async throws -> ReplayCurve?
     func rating(videoId: String) async throws -> Rating
     func rate(videoId: String, _ rating: Rating) async throws
     func createPlaylist(title: String, videoIds: [String]) async throws -> String

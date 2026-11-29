@@ -23,11 +23,12 @@ final class InnerTube: Sendable {
     /// Keys `body` gives in `context.client` override the client's own. `authenticated` only affects web clients;
     /// `visitorData` tries an ID before keeping it. Requests with a fallback of their own pass `retries: 0`. With
     /// `watchesSession`, signed-in requests wait out refusal pauses, take in Set-Cookies and notice a lost session.
+    /// `fieldMask` names the only fields YouTube answers with
     @concurrent
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, retries: Int = InnerTube.retries,
-        watchesSession: Bool = true
+        watchesSession: Bool = true, fieldMask: String? = nil
     ) async throws -> JSON {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, "The request couldn't be made.")
@@ -45,7 +46,8 @@ final class InnerTube: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let headers = client.headers(visitorData: visitorData)
+        var headers = client.headers(visitorData: visitorData)
+        headers["X-Goog-FieldMask"] = fieldMask
         request.allHTTPHeaderFields = headers
         let watched = watchesSession && client.isWeb && authenticated && client.origin != nil
         let counted = watched ? await auth.isSignedIn : false

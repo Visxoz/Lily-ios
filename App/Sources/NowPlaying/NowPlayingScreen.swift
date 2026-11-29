@@ -311,9 +311,9 @@ private struct NowPlayingTopBar: View {
         case .airPlay: EmptyView()
         case .lyrics: Button(action.name) { open(.lyrics) }
         case .upNext: Button(action.name) { open(.upNext) }
-        case .saveToPlaylist:
-            if app.isSignedIn { Button(action.name) { app.addToPlaylist(track) } }
+        case .saveToPlaylist: if app.isSignedIn { Button(action.name) { app.addToPlaylist(track) } }
         case .pin: PinItem(card: Card(song: track))
+        case .bestPart: BestPartButton(inMenu: true)
         }
     }
 }

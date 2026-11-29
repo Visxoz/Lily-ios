@@ -39,6 +39,7 @@ final class FakeMusic: MusicService {
         /// Each site's lyrics by video ID, for choosing by hand
         var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
         var sung: [String: [Range<Double>]] = [:]
+        var replayCurves: [String: ReplayCurve] = [:]
         var songVersions: [String: Track] = [:]
         /// Playlists and albums as `page` and `loadStep` serve them, a batch at a time.
         var playlistBatches: [String: [[Track]]] = [:]
@@ -214,6 +215,11 @@ final class FakeMusic: MusicService {
         await waitWhileHeld("sung \(videoId)")
         if Task.isCancelled { log("cancelled sung \(videoId)") }
         return state.withLock { $0.sung[videoId] }
+    }
+
+    func replayCurve(videoId: String) async throws -> ReplayCurve? {
+        log("replays \(videoId)")
+        return state.withLock { $0.replayCurves[videoId] }
     }
 
     func rating(videoId: String) async throws -> Rating {

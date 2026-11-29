@@ -38,5 +38,9 @@ struct Scrubber: View {
                 .accessibilityHidden(true)
             }
         }
+        // Down to the top of the track, as its translucency would show an overlap
+        .background(alignment: .top) {
+            ReplayCurveView().frame(height: (BarSlider.touchHeight - BarSlider.barHeight) / 2)
+        }
     }
 }

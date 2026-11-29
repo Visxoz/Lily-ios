@@ -20,8 +20,9 @@ struct BarSlider: View {
     /// ends the drag.
     @GestureState private var touching = false
 
-    private static let touchHeight: CGFloat = 32
-    private static let barHeight: CGFloat = 4
+    /// The bar sits halfway down it
+    static let touchHeight: CGFloat = 32
+    static let barHeight: CGFloat = 4
     private static let knob: CGFloat = 12
     /// One swipe of VoiceOver's adjust.
     private static let step = 0.05
