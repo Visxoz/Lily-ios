@@ -31,6 +31,8 @@ struct AppearanceSettings: View {
             }
             .buttonStyle(PressScale(scale: 0.96))
         }
+        swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
+        swipeRow("Swipe left on a song", $settings.value.swipeLeft)
         ToggleRow(
             label: "Albums by artist",
             detail: "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all.",
@@ -41,6 +43,12 @@ struct AppearanceSettings: View {
             detail: "A tap as you play, skip and use the player's controls.",
             isOn: $settings.value.haptics
         )
+    }
+
+    private func swipeRow(_ label: String, detail: String = "", _ selection: Binding<SwipeAction>) -> some View {
+        SettingRow(label: label, detail: detail) {
+            ChoiceMenu(label: label, choices: SwipeAction.allCases.map { ($0, $0.name) }, selection: selection)
+        }
     }
 }
 

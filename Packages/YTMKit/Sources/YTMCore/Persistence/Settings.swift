@@ -186,6 +186,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var albumsByArtist = false
     /// A tap of the Taptic Engine as Lily's own controls are used.
     public var haptics = true
+    /// Nothing until chosen, as the system's back swipe goes that way too
+    public var swipeRight: SwipeAction = .none
+    public var swipeLeft: SwipeAction = .addToQueue
 
     public init() {}
 
@@ -327,6 +330,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&blockAI, .blockAI)
         file.read(&albumsByArtist, .albumsByArtist)
         file.read(&haptics, .haptics)
+        file.read(&swipeRight, .swipeRight)
+        file.read(&swipeLeft, .swipeLeft)
     }
 
     /// Older versions had six bands, which are carried over to the ten by interpolating in log-frequency between

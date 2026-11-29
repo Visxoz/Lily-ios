@@ -80,6 +80,8 @@ final class AppModel {
     private(set) var albumsByArtist = false
     /// Kept apart likewise, so shuffle or mute don't redraw the player.
     private(set) var playerButtons = Settings().playerButtons
+    /// Likewise, as every song row reads them
+    private(set) var swipes = (left: Settings().swipeLeft, right: Settings().swipeRight)
     /// Counts playlists put in Library's cached pages, so a Library page on screen, as under Now Playing, shows one.
     var playlistsAdded = 0
     private(set) var artwork: ArtworkColours?
@@ -189,14 +191,15 @@ final class AppModel {
         let changes = Observations { [settings] in
             (
                 settings.value.pins(for: self.account), settings.value.blockedArtists, settings.value.albumsByArtist,
-                settings.value.playerButtons
+                settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight)
             )
         }
-        for await (pinned, blocked, albumsByArtist, playerButtons) in changes {
+        for await (pinned, blocked, albumsByArtist, playerButtons, swipes) in changes {
             if pinned != self.pinned { self.pinned = pinned }
             if blocked != self.blocked { self.blocked = blocked }
             if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
             if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
+            if swipes != self.swipes { self.swipes = swipes }
         }
     }
 
