@@ -32,6 +32,8 @@ final class ObservedChange: Sendable {
         player = PlayerController(
             music: music, settings: settings, history: history, scrobbling: scrobblers, audio: audio, store: store, system: false
         )
+        // Download lyrics stay off until a test puts the app on screen, then skip the pause between songs
+        player.downloads.lyrics.pause = .zero
     }
 
     /// Lets the tasks the player started run as far as they can, waiting on none.

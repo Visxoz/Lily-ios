@@ -20,6 +20,8 @@ struct LilyApp: App {
                 .environment(app)
                 .cappedTypeSize()
         }
+        // From the first phase, so a launch off screen, as by Siri, isn't counted as on screen
+        .onChange(of: scenePhase != .background, initial: true) { app.player.downloads.setOnScreen($1) }
         .onChange(of: scenePhase) { _, phase in
             app.hideArtwork(phase == .background)
             switch phase {

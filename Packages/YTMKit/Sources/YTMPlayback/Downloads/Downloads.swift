@@ -74,6 +74,7 @@ import YTMCore
     @ObservationIgnored private let chooser: StreamChooser
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let audio: AudioDownloader
+    @ObservationIgnored let lyrics: DownloadedLyrics
     @ObservationIgnored private let monitor = NWPathMonitor()
 
     init(
@@ -86,6 +87,7 @@ import YTMCore
         self.history = history
         self.store = store
         self.toasts = toasts
+        lyrics = DownloadedLyrics(in: store.downloads)
         audio = AudioDownloader(directory: store.downloads.appending(path: "Audio", directoryHint: .isDirectory)) {
             Proxy.configurations
         }
@@ -156,6 +158,7 @@ import YTMCore
     /// Retries failed songs and a full phone, and refreshes collections and smart picks when due.
     public func resume() {
         if !failed.isEmpty { failed.removeAll() }
+        lyrics.halted = false
         outOfRoom = false
         resting?.cancel()
         resting = nil
@@ -179,6 +182,7 @@ import YTMCore
     func load() async {
         if let saved = await Self.read(store, audio) {
             index = saved
+            await lyrics.load(keeping: Set(index.songs.keys))
             // Clears files left by downloads cut short. Only after a good read, as an unreadable
             // index's songs are still on the phone.
             let (audio, keys, artwork) = (audio, Set(index.songs.values.map(\.key)), keptArtwork)
@@ -226,6 +230,7 @@ import YTMCore
         if !unwanted.isEmpty {
             index.songs = index.songs.filter { wantedIDs.contains($0.key) }
             outOfRoom = false
+            lyrics.remove(unwanted.map(\.track.id))
             let (audio, keys, artwork) = (audio, unwanted.map(\.key), keptArtwork)
             Task {
                 await audio.remove(keys)
@@ -238,6 +243,7 @@ import YTMCore
             guard active.count < Self.simultaneous else { break }
             if index.songs[track.id] == nil, active[track.id] == nil, !failed.contains(track.id) { start(track) }
         }
+        fetchLyrics()
     }
 
     /// Wanted songs' artwork, downloaded or not yet, and collections' covers.
@@ -369,6 +375,7 @@ import YTMCore
             for download in active.values { download.task.cancel() }
             active.removeAll()
             progress.removeAll()
+            lyrics.loading?.cancel()
             refreshing?.cancel()
             refreshing = nil
             return

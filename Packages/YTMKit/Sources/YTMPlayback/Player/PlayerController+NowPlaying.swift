@@ -139,6 +139,7 @@ extension PlayerController {
         if lyricsCache.count >= Self.lyricsCacheLimit { lyricsCache.removeAll() }
         // `.some`, as nil assigned through the subscript would remove the entry.
         lyricsCache[id] = .some(found)
+        downloads.keepLyrics(found, for: id)
     }
 
     func loadRating(of id: String) {
