@@ -220,6 +220,7 @@ struct Pill: View {
     let action: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -231,6 +232,7 @@ struct Pill: View {
                 .frame(height: 32)
                 .background(Capsule().fill(active ? theme.text : theme.hover))
                 .contentShape(Capsule())
+                .opacity(isEnabled ? 1 : 0.4)
         }
         .buttonStyle(PressScale(scale: 0.96))
         .accessibilityAddTraits(active ? .isSelected : [])
