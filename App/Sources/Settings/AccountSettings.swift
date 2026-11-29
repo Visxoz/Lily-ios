@@ -3,10 +3,14 @@ import YTMCore
 
 struct AccountSettings: View {
     @Environment(AppModel.self) private var app
+    @State private var crashReports: [URL] = []
 
     var body: some View {
         @Bindable var settings = app.settings
         AccountRow()
+            // Read on a row always shown, so the reports' row takes no room until there are some
+            .task { crashReports = await CrashReports.files() }
+        let paused = settings.value.historyPaused
         if app.isSignedIn {
             ToggleRow(
                 label: "Like and dislike buttons",
@@ -39,6 +43,9 @@ struct AccountSettings: View {
         BackupRows()
         if let version = AppRelease.version {
             VersionRow(version: version)
+        }
+        if !crashReports.isEmpty {
+            CrashReportsRow(files: $crashReports)
         }
     }
 }

@@ -9,9 +9,8 @@ struct LilyApp: App {
     /// Starts here rather than once the window shows, so Home's feed, which YouTube takes most of a second to build, is
     /// asked for while it is made.
     init() {
-        let app = AppModel()
-        _app = State(initialValue: app)
-        Task { await app.start() }
+        Task { [app] in await app.start() }
+        CrashReports.start()
     }
 
     var body: some Scene {
