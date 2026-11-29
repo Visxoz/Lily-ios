@@ -82,6 +82,7 @@ struct PremiumCounters {
 final class StreamChooser: Sendable {
     private let music: any MusicService
     private let counters = Mutex(PremiumCounters(known: false, none: false))
+    private let refused = Mutex(RefusedSongs())
 
     init(music: any MusicService) {
         self.music = music
@@ -93,16 +94,26 @@ final class StreamChooser: Sendable {
         counters.withLock { $0 = PremiumCounters(known: known, none: none) }
     }
 
+    /// For another account, which YouTube may refuse less
     func reset() {
         seed(known: false, none: false)
+        refused.withLock { $0.clear() }
+    }
+
+    /// So a song chosen gets a real try though YouTube refused it within the hour
+    func forgetRefusal(of videoId: String) {
+        refused.withLock { $0.remove(videoId) }
     }
 
     /// `wantPremium` means signed in at High quality. Downloads pass `counting` false: a playlist of music videos,
     /// which have no Premium formats, says nothing of the account. Nor do failures of a song `reopening` after a drop.
+    /// A song refused for good within the hour fails again at once
     @concurrent
     func resolve(
         videoId: String, wantPremium: Bool, signedIn: Bool, quality: AudioQuality, counting: Bool = true, reopening: Bool = false
     ) async throws -> ResolvedStream {
+        let (refusal, epoch) = refused.withLock { ($0.refusal(of: videoId), $0.epoch) }
+        if let refusal { throw refusal }
         if wantPremium {
             if !counters.withLock({ $0.skipped(at: .now) }) {
                 if let stream = try await premium(videoId, counting: counting, reopening: reopening) { return stream }
@@ -112,7 +123,7 @@ final class StreamChooser: Sendable {
                 Task { [self] in await recheck(videoId) }
             }
         }
-        return try await free(videoId, signedIn: signedIn, quality: quality)
+        return try await free(videoId, signedIn: signedIn, quality: quality, keepingRefusalFrom: epoch)
     }
 
     /// Asks the path that gave the stream, so it comes back as the same file: a free stream, web-client ones too, is
@@ -150,6 +161,9 @@ final class StreamChooser: Sendable {
         } catch let error as YTMError where error == .playerUnprepared {
             // Not the account's fault, so not counted.
             Logger.playback.info("\(videoId, privacy: .public): could not prepare the player; using the free stream")
+        } catch let error as YTMError where error.kind == .unavailable {
+            // The song's fault, not the account's or the player script's
+            Logger.playback.info("\(videoId, privacy: .public): Premium path refused it: \(error.message, privacy: .public)")
         } catch {
             Logger.playback.info("\(videoId, privacy: .public): Premium path failed, using the free stream: \(sentence(for: error), privacy: .public)")
             if counting, !reopening {
@@ -175,24 +189,32 @@ final class StreamChooser: Sendable {
 
     /// YTMCore retries a bot-checked visitor ID itself. Signed in, falls back to the web client's scrambled URLs
     /// through the Premium solver, Premium or not. `itag` holds the plain-URL clients, not the web client, to that
-    /// format.
-    private func free(_ videoId: String, signedIn: Bool, quality: AudioQuality, itag: Int? = nil) async throws -> ResolvedStream {
+    /// format, and a refusal for good is kept only if the signed-in web client, which may play what others can't,
+    /// refuses it too and the memo's `epoch` hasn't moved since the resolve began
+    private func free(
+        _ videoId: String, signedIn: Bool, quality: AudioQuality, itag: Int? = nil, keepingRefusalFrom epoch: Int? = nil
+    ) async throws -> ResolvedStream {
         do {
             return try await music.stream(videoId: videoId, quality: quality, itag: itag)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            guard signedIn else { throw error }
-            do {
-                if case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) {
-                    Logger.playback.info("\(videoId, privacy: .public): no client gave a plain URL; playing through the web client")
-                    return stream
+            var refusal = (error as? YTMError).flatMap { $0.kind == .unavailable ? $0 : nil }
+            if signedIn {
+                do {
+                    if case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) {
+                        Logger.playback.info("\(videoId, privacy: .public): no client gave a plain URL; playing through the web client")
+                        return stream
+                    }
+                    refusal = nil
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let fallback {
+                    if (fallback as? YTMError)?.kind != .unavailable { refusal = nil }
+                    Logger.playback.debug("\(videoId, privacy: .public): web client fallback failed: \(sentence(for: fallback), privacy: .public)")
                 }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                Logger.playback.debug("\(videoId, privacy: .public): web client fallback failed: \(sentence(for: error), privacy: .public)")
             }
+            if let refusal { refused.withLock { if $0.epoch == epoch { $0.insert(videoId, refusal) } } }
             throw error
         }
     }

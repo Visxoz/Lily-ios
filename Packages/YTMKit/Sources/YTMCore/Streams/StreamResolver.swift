@@ -77,11 +77,11 @@ struct StreamResolver: Sendable {
         }
     }
 
-    /// Fails with the first client's reason, as the first is the usual one; `answered` says whether any got an answer.
+    /// Fails with the first client's answer as the first is the usual one, `answered` saying whether any got one
     private func resolveWithClients(
         videoId: String, maxKbps: Int?, itag: Int?, visitorData: String, answered: inout Bool
     ) async throws -> ResolvedStream {
-        var firstError: (any Error)?
+        var errors: [any Error] = []
         var failing: [String] = []
         for client in Self.clients(cut: Self.cutOffClients.withLock { $0 }, failed: Self.failedClients.withLock { $0 }) {
             do {
@@ -94,13 +94,22 @@ struct StreamResolver: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                firstError = firstError ?? error
+                errors.append(error)
                 // Only a failed connection is `.network`; any status or reply is an answer.
                 if (error as? YTMError)?.kind != .network { answered = true }
                 failing.append(client.name)
             }
         }
-        throw firstError ?? Self.noAudio
+        throw Self.failure(errors)
+    }
+
+    /// The first answer in `errors` as it says more than a failed connection, else the first, and a lasting refusal
+    /// only if every one is, as one client may refuse what another plays
+    static func failure(_ errors: [any Error]) -> any Error {
+        guard let chosen = errors.first(where: { ($0 as? YTMError)?.kind != .network }) ?? errors.first else { return noAudio }
+        guard let refusal = chosen as? YTMError, refusal.kind == .unavailable,
+              !errors.allSatisfy({ ($0 as? YTMError)?.kind == .unavailable }) else { return chosen }
+        return YTMError(.unplayable, refusal.message)
     }
 
     func resolve(

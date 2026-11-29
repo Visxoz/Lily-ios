@@ -303,8 +303,9 @@ public struct Account: Codable, Hashable, Sendable {
 
 /// A failure fit to show: a sentence, never a URL or cookie.
 public struct YTMError: Error, Hashable, Sendable, CustomStringConvertible {
+    /// `unavailable` is a refusal a retry soon won't change, as for a song taken down or age restricted
     public enum Kind: String, Hashable, Sendable {
-        case network, http, parse, unplayable, notSignedIn, notFound, refused
+        case network, http, parse, unplayable, unavailable, notSignedIn, notFound, refused
     }
 
     public var kind: Kind

@@ -64,6 +64,7 @@ extension PlayerController {
 
     public func jump(to index: Int) {
         if queue.jump(to: index) != nil {
+            forgetCurrentRefusal()
             playback.failures = 0
             startCurrent()
         }
@@ -108,6 +109,9 @@ extension PlayerController {
         if !paused, isStopped || (playback.reopen != nil && playback.itemID == nil) {
             // Replayed, as after stopping at the queue's end.
             playback.failures = 0
+            // So a later drop may carry on by itself again, `carryOn` plays through here and marks its own after
+            playback.carriedOn = nil
+            forgetCurrentRefusal()
             startCurrent()
             return
         }

@@ -109,9 +109,35 @@ import Testing
 
     @Test func reportsTheUnplayableReason() throws {
         let refused = try JSON(data: Data(#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm your age"}}"#.utf8))
-        #expect(throws: YTMError(.unplayable, "Sign in to confirm your age")) { try stream(refused) }
+        #expect(throws: YTMError(.unavailable, "Sign in to confirm your age")) { try stream(refused) }
         #expect(throws: StreamResolver.noAudio) { try stream(response(video)) }
         #expect(throws: YTMError.self) { try PlayerResponse(json: JSON(data: Data("{}".utf8))) }
+    }
+
+    @Test func tellsLastingRefusalsFromPassingOnes() throws {
+        #expect(PlayerResponse.lasting("ERROR", "Video unavailable"))
+        #expect(PlayerResponse.lasting("UNPLAYABLE", "The uploader has not made this video available in your country"))
+        #expect(PlayerResponse.lasting("LOGIN_REQUIRED", "This video is private"))
+        #expect(!PlayerResponse.lasting("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"), "a bot check")
+        #expect(!PlayerResponse.lasting("ERROR", "This content isn't available, try again later."), "throttling")
+        #expect(!PlayerResponse.lasting("UNPLAYABLE", "This content isn’t available."), "throttling without a word of when")
+        #expect(!PlayerResponse.lasting("LIVE_STREAM_OFFLINE", ""))
+
+        let throttled = try JSON(data: Data(#"""
+            {"playabilityStatus":{"status":"ERROR","reason":"Video unavailable",
+             "errorScreen":{"playerErrorMessageRenderer":{"subreason":{"runs":[{"text":"This content isn't available, try again later."}]}}}}}
+            """#.utf8))
+        #expect(throws: YTMError(.unplayable, "Video unavailable"), "said in the detail") { try stream(throttled) }
+    }
+
+    @Test func aRefusalLastsOnlyIfEveryClientsDoes() {
+        let gone = YTMError(.unavailable, "Video unavailable")
+        let offline = YTMError(.network, "No connection.")
+        #expect(StreamResolver.failure([gone, gone]) as? YTMError == gone)
+        #expect(StreamResolver.failure([gone, offline]) as? YTMError == YTMError(.unplayable, "Video unavailable"))
+        #expect(StreamResolver.failure([offline, gone]) as? YTMError == YTMError(.unplayable, "Video unavailable"), "an answer over a timeout")
+        #expect(StreamResolver.failure([offline, offline]) as? YTMError == offline)
+        #expect(StreamResolver.failure([]) as? YTMError == StreamResolver.noAudio)
     }
 
     @Test func blocksStreamsOffTheAllowlist() throws {

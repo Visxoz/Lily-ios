@@ -110,6 +110,8 @@ import YTMCore
     }
 
     public func download(_ track: Track) {
+        // Chosen or retried, so a refusal within the hour is asked afresh before the download starts
+        chooser.forgetRefusal(of: track.id)
         if !wantedIDs.contains(track.id) {
             failed.remove(track.id)
             index.singles.insert(track, at: 0)
@@ -303,9 +305,9 @@ import YTMCore
             let reason = (error as? AudioFailure)?.message ?? sentence(for: error)
             Logger.playback.info("\(track.id, privacy: .public): download failed: \(reason, privacy: .public)")
             failed.insert(track.id)
-            // googlevideo answered, just not with the song: marked failed so it isn't retried every minute, yet the
-            // queue still waits a minute in case YouTube refuses every song.
-            if error as? AudioFailure == .download { rest() }
+            // The server answered without the song, so it's marked failed and not retried every minute, yet the queue
+            // still waits a minute in case YouTube refuses every song, as when throttled
+            if error as? AudioFailure == .download || (error as? YTMError)?.kind == .unplayable { rest() }
         }
         reconcile()
         // A song missing from the index has its file deleted at the next launch.

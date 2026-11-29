@@ -35,11 +35,12 @@ extension PlayerController {
     /// Call after signing in or out. Dropping the saved Home, the old account's, is the caller's job.
     public func accountDidChange() async {
         recorder.forgetWatch()
-        chooser.reset()
         premiumStatus = .unknown
         settings.value.premiumAccount = false
         settings.value.noPremium = false
         signedIn = await music.isSignedIn
+        // Once the account is known, so a refusal from a resolve made signed in or out as before isn't kept
+        chooser.reset()
         // Streams kept are the old account's, Premium ones too.
         prefetcher.clear()
         preparePremium()

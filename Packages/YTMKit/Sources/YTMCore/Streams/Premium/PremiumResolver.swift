@@ -23,7 +23,7 @@ struct PremiumResolver: Sendable {
     func resolve(videoId: String, signedIn: Bool, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
         let clock = ContinuousClock()
         let started = clock.now
-        var lastError: any Error = StreamResolver.noAudio
+        var errors: [any Error] = []
         for client in Self.clients {
             let response: PlayerResponse
             do {
@@ -38,7 +38,7 @@ struct PremiumResolver: Sendable {
                 throw CancellationError()
             } catch {
                 Logger.premium.info("\(videoId, privacy: .public): \(client.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-                lastError = error
+                errors.append(error)
                 continue
             }
             let requested = clock.now
@@ -48,7 +48,7 @@ struct PremiumResolver: Sendable {
                 Logger.premium.info("\(videoId, privacy: .public): \(client.name, privacy: .public) has no Premium version (\(itags, privacy: .public)); playing the free stream")
                 return .noPremiumFormats
             case .noAudio:
-                lastError = StreamResolver.noAudio
+                errors.append(StreamResolver.noAudio)
             case .play(let format):
                 let url = try await Self.unscramble(format, with: player)
                 Logger.premium.info("""
@@ -62,7 +62,8 @@ struct PremiumResolver: Sendable {
                 ))
             }
         }
-        throw lastError
+        // Reversed so the last client's answer wins, else the last connection failure
+        throw StreamResolver.failure(errors.reversed())
     }
 
     /// Quotes the player's signature timestamp so the URLs match its scrambling.

@@ -361,9 +361,15 @@ public struct MotionClip: Sendable {
             playback.resume = nil
         }
         queue.set(items: tracks, start: start, shuffle: shuffle)
+        forgetCurrentRefusal()
         smart.reset()
         for task in [extending, autoplay, pendingPlay, continuing] { task?.cancel() }
         playback.extending = false
+    }
+
+    /// A song chosen gets a real try even if YouTube refused it within the hour
+    func forgetCurrentRefusal() {
+        if let id = queue.current?.id { chooser.forgetRefusal(of: id) }
     }
 }
 

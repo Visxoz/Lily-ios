@@ -12,10 +12,26 @@ struct PlayerResponse: Sendable {
             throw YTMError(.parse, "YouTube's player sent an answer the app couldn't read.")
         }
         guard status == "OK" else {
-            throw YTMError(.unplayable, playability["reason"].string ?? "YouTube won't play this (\(status)).")
+            let reason = playability["reason"].string
+            // The detail under the reason may say why, as throttling's try again later does
+            let detail = playability["errorScreen", "playerErrorMessageRenderer", "subreason"].text
+            let lasting = Self.lasting(status, [reason, detail].compactMap { $0 }.joined(separator: " "))
+            throw YTMError(lasting ? .unavailable : .unplayable, reason ?? "YouTube won't play this (\(status)).")
         }
         formats = json["streamingData", "adaptiveFormats"].array.compactMap(Format.init(json:))
         loudnessDb = json["playerConfig", "audioConfig", "loudnessDb"].double
+    }
+
+    /// Taken down, private, blocked in this country or age restricted, the English words telling an age gate from the
+    /// bot check sharing its status, while any saying try again later or content isn't available mean throttling
+    static func lasting(_ status: String, _ words: String) -> Bool {
+        let reason = words.lowercased()
+        guard !["try again", "content isn"].contains(where: { reason.contains($0) }) else { return false }
+        return switch status {
+        case "ERROR", "UNPLAYABLE", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED": true
+        case "LOGIN_REQUIRED": ["your age", "age-restricted", "inappropriate", "private"].contains { reason.contains($0) }
+        default: false
+        }
     }
 }
 

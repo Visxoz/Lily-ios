@@ -97,6 +97,7 @@ final class FakeMusic: MusicService {
         log(itag.map { "stream \(videoId) \($0)" } ?? "stream \(videoId)")
         await waitWhileHeld(videoId)
         if state.withLock({ $0.failing.contains(videoId) }) { throw YTMError(.unplayable, "No audio.") }
+        if state.withLock({ $0.refused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
         return Self.stream(videoId)
     }
 

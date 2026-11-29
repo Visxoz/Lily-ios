@@ -149,6 +149,7 @@ extension PlayerController {
         guard let first = tracks.first else { return }
         if queue.isEmpty {
             queue.append(contentsOf: tracks)
+            forgetCurrentRefusal()
             startCurrent()
             return
         }
