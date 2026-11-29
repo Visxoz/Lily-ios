@@ -17,9 +17,14 @@ struct MiniPlayer: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    /// The finger's distance across, zero at rest
+    @State private var drag: CGFloat = 0
+    @State private var skips = 0
 
     var body: some View {
         if let track = app.player.current, Self.shown(on: tab, in: app) {
+            // Held within its gap to the art and the buttons, and fading, so it never runs over them
+            let slide = SidewaysPan.resisted(drag, within: 12)
             HStack(spacing: 12) {
                 ArtworkView(url: track.thumbnail, size: Self.art, radius: 8)
                 CompactTransport(playSize: 42) {
@@ -32,6 +37,8 @@ struct MiniPlayer: View {
                             .foregroundStyle(theme.textSecondary)
                     }
                     .lineLimit(1)
+                    .offset(x: slide)
+                    .opacity(1 - abs(slide) / 24)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -50,11 +57,18 @@ struct MiniPlayer: View {
             // on the last frame.
             .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: Self.height / 2)) }
             .onTapGesture { app.sheet = .nowPlaying }
+            .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
+            .haptic(.skip, trigger: skips)
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
             .padding(.horizontal, Self.margin)
             .padding(.bottom, Self.bottomGap)
         }
+    }
+
+    private func ended(_ x: CGFloat, velocity: CGFloat) {
+        if app.player.skip(swiped: x, velocity: velocity) { skips += 1 }
+        withAnimation(Theme.normal) { drag = 0 }
     }
 
     static func shown(on tab: AppTab, in app: AppModel) -> Bool {
