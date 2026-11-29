@@ -36,6 +36,7 @@ struct AccountSettings: View {
         LastFMRow()
         ListenBrainzRow()
         ProxyRow()
+        BackupRows()
         if let version = AppRelease.version {
             VersionRow(version: version)
         }

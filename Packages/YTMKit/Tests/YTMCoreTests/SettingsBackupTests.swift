@@ -1,0 +1,105 @@
+import Foundation
+import Testing
+@testable import YTMCore
+
+@Suite struct SettingsBackupTests {
+    private let account = Account(name: "Kevin Parker", handle: "@tameimpala")
+    private let other = Account(name: "Someone Else", handle: "@someone")
+
+    private func roundTrip(_ settings: Settings) throws -> Settings {
+        try SettingsBackup.settings(from: SettingsBackup.data(of: settings))
+    }
+
+    @Test func carriesThePreferences() throws {
+        var settings = Settings()
+        settings.look = .dark
+        settings.speed = 1.2
+        settings.equaliserGains[0] = 6
+        settings.blockedArtists = [ArtistRef(id: "UC1", name: "Currents")]
+        settings.meteredQuality = .low
+        settings.pauseAtZeroVolume = true
+        settings.radioMaxMinutes = 8
+        settings.radioSongsOnly = true
+        settings.historyPaused = true
+        settings.playCountsAfter = 60
+        settings.equaliserPresets = [EqualiserPreset(name: "Mine", gains: Array(repeating: 2, count: 10))]
+        let preferences = settings
+        settings.muted = true
+        settings.shuffle = .smart
+        settings.repeatMode = .one
+        #expect(try roundTrip(settings) == preferences, "the player's state stays behind")
+    }
+
+    @Test func leavesThisPhonesSessionOut() throws {
+        var settings = Settings()
+        settings.account = account
+        // As every signed-in phone has, pins or none
+        settings.keepPins(for: account)
+        settings.premiumAccount = true
+        settings.noPremium = true
+        let data = try SettingsBackup.data(of: settings)
+        #expect(!String(decoding: data, as: UTF8.self).contains(account.name))
+        let backup = try SettingsBackup.settings(from: data)
+        #expect(backup.account == nil && !backup.premiumAccount && !backup.noPremium && backup.pinsAccount == nil)
+
+        var phone = Settings()
+        phone.account = other
+        phone.premiumAccount = true
+        phone.muted = true
+        var file = backup
+        file.account = account
+        file.noPremium = true
+        file.shuffle = .on
+        let restored = phone.restoring(file)
+        #expect(restored.account == other && restored.premiumAccount && !restored.noPremium, "the file's are ignored")
+        #expect(restored.muted && restored.shuffle == .off)
+    }
+
+    @Test func pinsStayWithTheirAccount() throws {
+        let card = Card(kind: .album, id: "MPRE1", title: "Currents")
+        var settings = Settings()
+        _ = settings.togglePin(card, for: account)
+        let backup = try roundTrip(settings)
+
+        var fresh = Settings().restoring(backup)
+        #expect(fresh.pins(for: account) == [card], "a new phone takes them")
+        fresh.keepPins(for: other)
+        #expect(fresh.pins(for: other).isEmpty, "and never shows them to another account")
+
+        var same = Settings()
+        _ = same.togglePin(Card(kind: .playlist, id: "PL2", title: "Older"), for: account)
+        #expect(same.restoring(backup).pins(for: account) == [card], "the same account takes the backup's")
+
+        let mine = Card(kind: .playlist, id: "PL1", title: "Mine")
+        var phone = Settings()
+        _ = phone.togglePin(mine, for: other)
+        var restored = phone.restoring(backup)
+        restored.keepPins(for: other)
+        #expect(restored.pins(for: other) == [mine], "another account's stay")
+
+        var unclaimed = backup
+        unclaimed.pinsAccount = nil
+        var signedOut = Settings().restoring(unclaimed)
+        signedOut.keepPins(for: other)
+        #expect(signedOut.pins(for: other).isEmpty, "unclaimed pins aren't taken")
+        #expect(try roundTrip(unclaimed).pinned.isEmpty)
+    }
+
+    @Test func refusesAnyOtherFile() throws {
+        let data = try SettingsBackup.data(of: Settings())
+        #expect(throws: YTMError.self) { try SettingsBackup.settings(from: data.prefix(data.count / 2)) }
+        let others = [
+            #"{"look": "dark"}"#,
+            #"{"app": "Other", "version": 1, "settings": {}}"#,
+            #"{"app": "Lily", "version": 1}"#,
+            #"{"app": "Lily", "version": 1, "settings": [1]}"#,
+            #"{"app": "Lily", "version": 2, "settings": {}}"#,
+            #"{"app": "Lily", "version": 0, "settings": {}}"#,
+            "[]",
+        ]
+        for json in others {
+            #expect(throws: YTMError.self) { try SettingsBackup.settings(from: Data(json.utf8)) }
+        }
+        #expect(try SettingsBackup.settings(from: Data(#"{"app": "Lily", "version": 1, "settings": {}}"#.utf8)) == Settings())
+    }
+}
