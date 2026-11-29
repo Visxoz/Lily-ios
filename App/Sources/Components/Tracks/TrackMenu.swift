@@ -109,9 +109,8 @@ struct PinItem: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        // Pins are the account's, so they wait for it to load.
-        if app.account != nil {
-            Button(app.isPinned(card) ? "Unpin from library" : "Pin to library") { app.togglePin(card) }
+        if app.canPin {
+            Button(app.pinTitle(card)) { app.togglePin(card) }
         }
     }
 }

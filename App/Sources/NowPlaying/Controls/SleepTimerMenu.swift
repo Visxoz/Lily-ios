@@ -1,8 +1,12 @@
 import SwiftUI
+import YTMCore
 import YTMPlayback
 
+/// The player's button, or with `inMenu` a submenu of its menu.
 struct SleepTimerMenu: View {
     private static let minutes = [15, 30, 45, 60]
+
+    var inMenu = false
 
     @Environment(AppModel.self) private var app
 
@@ -21,11 +25,17 @@ struct SleepTimerMenu: View {
             }
             Button("End of song") { player.setSleepTimer(.endOfSong) }
         } label: {
-            IconLabel(icon: .bedtime, size: 44, iconSize: 22, active: timer != nil)
+            if inMenu {
+                // The button's dot can't show in a menu.
+                Text(PlayerAction.sleepTimer.name)
+                Text(status ?? "Off")
+            } else {
+                IconLabel(icon: .bedtime, size: 44, iconSize: 22, active: timer != nil)
+            }
         }
-        // Top to bottom, though it opens upwards.
+        // Top to bottom, whichever way it opens.
         .menuOrder(.fixed)
-        .accessibilityLabel("Sleep timer")
+        .accessibilityLabel(PlayerAction.sleepTimer.name)
         .accessibilityValue(status ?? "Off")
     }
 

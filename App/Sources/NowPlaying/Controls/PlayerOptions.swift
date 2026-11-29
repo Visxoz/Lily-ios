@@ -1,7 +1,21 @@
 import SwiftUI
 import YTMCore
 
+extension PlayerAction {
+    var name: String {
+        switch self {
+        case .sleepTimer: "Sleep timer"
+        case .airPlay: "AirPlay"
+        case .lyrics: "Lyrics"
+        case .upNext: "Up next"
+        case .saveToPlaylist: "Save to playlist"
+        case .pin: "Pin to library"
+        }
+    }
+}
+
 struct PlayerOptions: View {
+    let track: Track
     let open: (PanelTab) -> Void
 
     @Environment(AppModel.self) private var app
@@ -11,20 +25,40 @@ struct PlayerOptions: View {
             VolumeControl()
             HStack(spacing: 4) {
                 if let stream = app.player.stream {
-                    QualityBadge(stream: stream)
+                    // A full row has no room for the whole badge.
+                    QualityBadge(stream: stream, compact: app.playerButtons.count == Settings.maxPlayerButtons)
                 }
                 Spacer()
-                SleepTimerMenu()
-                AirPlayButton()
-                opener(.lyrics, icon: .lyrics, label: "Lyrics")
-                opener(.upNext, icon: .queue, label: "Up next")
+                ForEach(PlayerAction.allCases.filter(app.playerButtons.contains), id: \.self) { button($0) }
             }
+            // Even with no buttons, so the controls above stay put.
+            .frame(minHeight: 44)
         }
     }
 
-    private func opener(_ tab: PanelTab, icon: Icon, label: String) -> some View {
+    @ViewBuilder
+    private func button(_ action: PlayerAction) -> some View {
+        switch action {
+        case .sleepTimer: SleepTimerMenu()
+        case .airPlay: AirPlayButton()
+        case .lyrics: opener(.lyrics, icon: .lyrics, action: action)
+        case .upNext: opener(.upNext, icon: .queue, action: action)
+        case .saveToPlaylist:
+            IconButton(icon: .saveToPlaylist, size: 44, iconSize: 22) { app.addToPlaylist(track) }
+                // Dimmed, not hidden, so signing in doesn't shift the row.
+                .disabled(!app.isSignedIn)
+                .accessibilityLabel(action.name)
+        case .pin:
+            let card = Card(song: track)
+            IconButton(icon: .pin, size: 44, iconSize: 22, active: app.isPinned(card)) { app.togglePin(card) }
+                .disabled(!app.canPin)
+                .accessibilityLabel(app.pinTitle(card))
+        }
+    }
+
+    private func opener(_ tab: PanelTab, icon: Icon, action: PlayerAction) -> some View {
         IconButton(icon: icon, size: 44, iconSize: 22) { open(tab) }
-            .accessibilityLabel(label)
+            .accessibilityLabel(action.name)
     }
 }
 

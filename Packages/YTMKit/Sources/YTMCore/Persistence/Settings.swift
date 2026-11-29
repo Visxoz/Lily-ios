@@ -59,6 +59,11 @@ public enum Accent: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// The player's actions, in the order its buttons show.
+public enum PlayerAction: String, Codable, CaseIterable, Sendable {
+    case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin
+}
+
 public struct Settings: Codable, Equatable, Sendable {
     /// YTMCore cannot see YTMAudio's EqualiserBands, so its bands are repeated here and checked by a test.
     static let equaliserFrequencies: [Float] = [31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000]
@@ -68,6 +73,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let crossfadeLengths: [Double] = [1, 2, 3, 4, 5, 6, 8, 10, 12]
     /// The audio cache caps Settings offers, in bytes.
     public static let audioCacheSizes: [Int64] = [20, 40, 100, 250, 500, 1_000, 2_000].map { $0 * 1_000_000 }
+    /// The player's row fits no more.
+    public static let maxPlayerButtons = 5
 
     public var muted = false
     public var quality: AudioQuality = .high
@@ -97,6 +104,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Report songs played to the signed-in account's YouTube history.
     public var youtubeHistory = true
     public var ratingButtons = true
+    public var playerButtons: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
     public var look: Look = .black
     public var accent: Accent = .lily
     /// Off metered networks, as downloads, since each clip is several MB.
@@ -139,6 +147,13 @@ public struct Settings: Codable, Equatable, Sendable {
         let blocking = !blockedArtists.contains(where: artist.matches)
         if blocking { blockedArtists.append(artist) } else { blockedArtists.removeAll(where: artist.matches) }
         return blocking
+    }
+
+    /// Adds or removes `action`; a full player takes no more.
+    public mutating func togglePlayerButton(_ action: PlayerAction) {
+        if playerButtons.remove(action) == nil, playerButtons.count < Self.maxPlayerButtons {
+            playerButtons.insert(action)
+        }
     }
 
     /// The pins, for the account they were made on only.
@@ -200,6 +215,10 @@ public struct Settings: Codable, Equatable, Sendable {
         balance = min(max(balance, -1), 1)
         file.read(&youtubeHistory, .youtubeHistory)
         file.read(&ratingButtons, .ratingButtons)
+        // Over the cap, the first shown.
+        if let actions: [PlayerAction] = file.readEach(.playerButtons) {
+            playerButtons = Set(PlayerAction.allCases.filter(actions.contains).prefix(Self.maxPlayerButtons))
+        }
         file.read(&look, .look)
         file.read(&accent, .accent)
         file.read(&animatedArt, .animatedArt)
@@ -213,14 +232,14 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&smartDownloadCount, .smartDownloadCount) { $0 > 0 }
         file.read(&foldToScrub, .foldToScrub)
         file.read(&account, .account)
-        pinned = file.readEach(.pinned)
+        pinned = file.readEach(.pinned) ?? []
         file.read(&pinsAccount, .pinsAccount)
         // Older versions pinned playlists alone, by ID, for the account then signed in; Library's cards title them.
         if pinned.isEmpty, let ids = try? file.decodeIfPresent([String].self, forKey: .pinned), !ids.isEmpty {
             pinned = ids.map { Card(kind: .playlist, id: $0, title: "") }
             pinsAccount = account
         }
-        blockedArtists = file.readEach(.blockedArtists)
+        blockedArtists = file.readEach(.blockedArtists) ?? []
         file.read(&blockAI, .blockAI)
         file.read(&albumsByArtist, .albumsByArtist)
         file.read(&haptics, .haptics)
@@ -264,8 +283,8 @@ extension KeyedDecodingContainer {
         }
     }
 
-    /// The key's list read one by one, so an element that won't read loses only itself.
-    func readEach<T: Decodable>(_ key: Key) -> [T] {
-        (try? decodeIfPresent([Readable<T>].self, forKey: key))?.compactMap(\.value) ?? []
+    /// Read one by one, so a bad element loses only itself; nil without the key.
+    func readEach<T: Decodable>(_ key: Key) -> [T]? {
+        (try? decodeIfPresent([Readable<T>].self, forKey: key))?.compactMap(\.value)
     }
 }

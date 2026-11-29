@@ -25,6 +25,12 @@ struct AppearanceSettings: View {
             ChoicePills(choices: [(AnimatedArt.on, "On"), (.wifi, "Wi-Fi only"), (.off, "Off")], selection: $settings.value.animatedArt)
         }
         SpotifyRow()
+        SettingRow(label: "Player buttons", detail: "Which actions sit on the player as buttons.") {
+            NavigationLink(value: SettingsPage.playerButtons) {
+                PillLabel(title: "Choose", small: true)
+            }
+            .buttonStyle(PressScale(scale: 0.96))
+        }
         ToggleRow(
             label: "Albums by artist",
             detail: "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all.",

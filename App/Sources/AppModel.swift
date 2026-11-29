@@ -79,6 +79,8 @@ final class AppModel {
     private(set) var blocked: [ArtistRef] = []
     /// Whether Library lists albums by artist, kept apart likewise.
     private(set) var albumsByArtist = false
+    /// Kept apart likewise, so shuffle or mute don't redraw the player.
+    private(set) var playerButtons = Settings().playerButtons
     /// Counts playlists put in Library's cached pages, so a Library page on screen, as under Now Playing, shows one.
     var playlistsAdded = 0
     private(set) var artwork: ArtworkColours?
@@ -180,15 +182,19 @@ final class AppModel {
         for await _ in done {}
     }
 
-    /// Replaces `pinned`, `blocked` and `albumsByArtist` only when each changes, so views reading them redraw only then.
+    /// Replaces each mirrored setting only when it changes, so views reading it redraw only then.
     func followMirroredSettings() async {
         let changes = Observations { [settings] in
-            (settings.value.pins(for: self.account), settings.value.blockedArtists, settings.value.albumsByArtist)
+            (
+                settings.value.pins(for: self.account), settings.value.blockedArtists, settings.value.albumsByArtist,
+                settings.value.playerButtons
+            )
         }
-        for await (pinned, blocked, albumsByArtist) in changes {
+        for await (pinned, blocked, albumsByArtist, playerButtons) in changes {
             if pinned != self.pinned { self.pinned = pinned }
             if blocked != self.blocked { self.blocked = blocked }
             if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
+            if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
         }
     }
 

@@ -166,6 +166,32 @@ import Testing
         #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(settings)).blockAI)
     }
 
+    @Test func readsThePlayerButtons() throws {
+        let today: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
+        #expect(Settings().playerButtons == today)
+        #expect(try decode("{}").playerButtons == today, "a file from before them")
+        #expect(try decode(#"{"playerButtons": "lyrics"}"#).playerButtons == today, "one that won't read")
+        #expect(try decode(#"{"playerButtons": []}"#).playerButtons.isEmpty, "all in the menu")
+        var none = Settings()
+        none.playerButtons = []
+        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(none)).playerButtons.isEmpty)
+        #expect(try decode(#"{"playerButtons": ["pin", "bogus", 3, "lyrics", "pin"]}"#).playerButtons == [.lyrics, .pin])
+        let all = PlayerAction.allCases.reversed().map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+        #expect(try decode(#"{"playerButtons": [\#(all)]}"#).playerButtons == [.sleepTimer, .airPlay, .lyrics, .upNext, .saveToPlaylist], "the first five in order shown")
+    }
+
+    @Test func keepsThePlayerButtonsWithinTheRow() {
+        var settings = Settings()
+        settings.togglePlayerButton(.pin)
+        #expect(settings.playerButtons == [.sleepTimer, .airPlay, .lyrics, .upNext, .pin])
+        settings.togglePlayerButton(.saveToPlaylist)
+        #expect(!settings.playerButtons.contains(.saveToPlaylist), "refused once full")
+        settings.togglePlayerButton(.airPlay)
+        #expect(!settings.playerButtons.contains(.airPlay), "moved to the menu")
+        settings.togglePlayerButton(.saveToPlaylist)
+        #expect(settings.playerButtons == [.sleepTimer, .lyrics, .upNext, .saveToPlaylist, .pin])
+    }
+
     @Test func defaultsToLilysOrchidOnBlack() {
         let settings = Settings()
         #expect(settings.accent == .lily && settings.look == .black)

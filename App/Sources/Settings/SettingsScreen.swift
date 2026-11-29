@@ -27,6 +27,7 @@ struct SettingsScreen: View {
                 switch page {
                 case .equaliser: EqualiserScreen()
                 case .blockedArtists: BlockedArtistsScreen()
+                case .playerButtons: PlayerButtonsScreen()
                 }
             }
             .toolbar {
@@ -93,4 +94,5 @@ private struct SettingsTabs: View {
 enum SettingsPage: Hashable {
     case equaliser
     case blockedArtists
+    case playerButtons
 }

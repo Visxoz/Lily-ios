@@ -41,13 +41,12 @@ struct NowPlayingScreen: View {
             if let track = app.player.current {
                 if #available(iOS 27.1, *), layout == .stand {
                     stand(track)
+                } else if #available(iOS 27.1, *), layout == .sideBySide {
+                    NowPlayingTopBar(track: track, open: select)
+                    sideBySide(track)
                 } else {
-                    NowPlayingTopBar(track: track, overClip: tallMotionShown)
-                    if #available(iOS 27.1, *), layout == .sideBySide {
-                        sideBySide(track)
-                    } else {
-                        pager(track)
-                    }
+                    NowPlayingTopBar(track: track, overClip: tallMotionShown, open: show)
+                    pager(track)
                 }
             }
         }
@@ -167,7 +166,7 @@ struct NowPlayingScreen: View {
                 panelPage(track, select: standSelect)
             } else {
                 VStack(spacing: 0) {
-                    NowPlayingTopBar(track: track)
+                    NowPlayingTopBar(track: track, open: standSelect)
                     Spacer(minLength: 0)
                     controls(track, open: standSelect)
                 }
@@ -205,7 +204,7 @@ struct NowPlayingScreen: View {
             Scrubber()
                 .padding(.top, 12)
             TransportControls()
-            PlayerOptions(open: open)
+            PlayerOptions(track: track, open: open)
         }
         .padding(.horizontal, Self.padding)
     }
@@ -271,10 +270,12 @@ private struct CompactControls: View {
     }
 }
 
-/// The menu leaves out rating, which is beside the title, and queueing, of no use for the song playing.
+/// The menu holds the actions not on the player, bar AirPlay. It leaves out rating, which is beside the title, and
+/// queueing, of no use for the song playing.
 private struct NowPlayingTopBar: View {
     let track: Track
     var overClip = false
+    let open: (PanelTab) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -287,10 +288,7 @@ private struct NowPlayingTopBar: View {
                 .accessibilityLabel("Close")
             Spacer()
             Menu {
-                if app.isSignedIn {
-                    Button("Save to playlist") { app.addToPlaylist(track) }
-                    PinItem(card: Card(song: track))
-                }
+                ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
                 TrackDownloadItem(track: track)
                 TrackLinks(track: track)
             } label: {
@@ -302,6 +300,20 @@ private struct NowPlayingTopBar: View {
         }
         .padding(.horizontal, NowPlayingScreen.padding - 8)
         .padding(.top, 12)
+    }
+
+    @ViewBuilder
+    private func item(_ action: PlayerAction) -> some View {
+        switch action {
+        case .sleepTimer: SleepTimerMenu(inMenu: true)
+        // A menu can't hold a route picker.
+        case .airPlay: EmptyView()
+        case .lyrics: Button(action.name) { open(.lyrics) }
+        case .upNext: Button(action.name) { open(.upNext) }
+        case .saveToPlaylist:
+            if app.isSignedIn { Button(action.name) { app.addToPlaylist(track) } }
+        case .pin: PinItem(card: Card(song: track))
+        }
     }
 }
 
