@@ -97,7 +97,11 @@ extension PlayerController {
         if old?.equaliserEnabled != new.equaliserEnabled || old?.equaliserGains != new.equaliserGains {
             audio.equaliser = (new.equaliserEnabled, new.equaliserGains)
         }
-        guard let old else { return }
+        if old?.pauseAtZeroVolume != new.pauseAtZeroVolume { watchVolume(new.pauseAtZeroVolume) }
+        guard let old else {
+            qualityInForce = streamQuality
+            return
+        }
         downloads.settingsChanged(from: old, to: new)
         // A song not yet played only shows what is on the phone, as at restore.
         if old.animatedArt != new.animatedArt, let current { nowPlaying?.showMotion(of: current, new.animatedArt, fetching: !isStopped) }

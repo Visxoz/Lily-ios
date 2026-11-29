@@ -42,6 +42,11 @@ struct PlaybackSettings: View {
             isOn: $settings.value.pauseOnUnplug
         )
         ToggleRow(
+            label: "Pause at zero volume",
+            detail: "Pauses when the volume is turned all the way down. Press play to carry on.",
+            isOn: $settings.value.pauseAtZeroVolume
+        )
+        ToggleRow(
             label: "Autoplay",
             detail: "Keeps playing similar music when the queue ends.",
             isOn: $settings.value.autoplay

@@ -8,7 +8,10 @@ import UIKit
 /// engine follows the new output itself.
 @MainActor final class AudioSessionController {
     #if os(iOS)
-    private var isActive = false
+    /// iOS may not report the volume while the session is inactive, so it's read afresh as the session starts
+    private var isActive = false {
+        didSet { if isActive { readVolume() } }
+    }
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
     /// iOS has said to resume; the wait for the route to settle.
@@ -25,6 +28,9 @@ import UIKit
     private var routeObserver: (any NSObjectProtocol)?
     /// iOS 26 has no typed session messages either, so interruptions come by name there.
     private var interruptionObserver: (any NSObjectProtocol)?
+    /// Only while Pause at zero volume is on
+    private var volumeObservation: NSKeyValueObservation?
+    private var volume = VolumeReading(level: 0, route: [])
 
     init(player: PlayerController) {
         let session = AVAudioSession.sharedInstance()
@@ -78,6 +84,7 @@ import UIKit
                 .flatMap(AVAudioSession.RouteChangeReason.init)
             guard let self, let player else { return }
             MainActor.assumeIsolated {
+                self.readVolume()
                 // Apple's reason for headphones unplugged and Bluetooth, AirPlay, CarPlay or USB going away.
                 guard reason == .oldDeviceUnavailable, player.settings.value.pauseOnUnplug else {
                     // The route moved, so a resume waits for it afresh.
@@ -196,11 +203,49 @@ import UIKit
         UIApplication.shared.endBackgroundTask(awake)
         awake = .invalid
     }
+
+    func watchVolume(_ on: Bool, player: PlayerController) {
+        volumeObservation = nil
+        guard on else { return }
+        // Sendable, as the session reports from a thread of its own
+        volumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume) { @Sendable [weak self, weak player] session, _ in
+            let level = session.outputVolume
+            Task { @MainActor in
+                guard let self, let player else { return }
+                let new = VolumeReading(level: level, route: Self.outputs())
+                if self.volume.turnedDown(to: new) { player.volumeTurnedDown() }
+                self.volume = new
+            }
+        }
+        readVolume()
+    }
+
+    private func readVolume() {
+        guard volumeObservation != nil else { return }
+        volume = VolumeReading(level: AVAudioSession.sharedInstance().outputVolume, route: Self.outputs())
+    }
+
+    private static func outputs() -> [String] {
+        AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
+    }
     #else
     init(player _: PlayerController) {}
 
     func activate() {}
 
     func forgetResume() {}
+
+    func watchVolume(_: Bool, player _: PlayerController) {}
     #endif
+}
+
+/// The system volume and the outputs it was read on, so a new output's own volume is never taken for a turn down
+struct VolumeReading {
+    let level: Float
+    let route: [String]
+
+    /// Only a change, so a volume already at zero as play is pressed is left alone
+    func turnedDown(to new: VolumeReading) -> Bool {
+        new.level == 0 && level > 0 && new.route == route
+    }
 }

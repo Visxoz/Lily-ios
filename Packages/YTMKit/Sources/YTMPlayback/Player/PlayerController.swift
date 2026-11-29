@@ -288,6 +288,11 @@ public struct MotionClip: Sendable {
         audioSession?.forgetResume()
     }
 
+    /// Only while Pause at zero volume is on
+    func watchVolume(_ on: Bool) {
+        audioSession?.watchVolume(on, player: self)
+    }
+
     /// Captures the settings and account now, so the work can run, and run again, off the main actor.
     func resolver(for videoId: String) -> @Sendable () async throws -> ResolvedStream {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)

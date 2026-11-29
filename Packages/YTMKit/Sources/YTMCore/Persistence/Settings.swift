@@ -121,6 +121,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var automix = false
     /// Pauses as the device playing is unplugged, rather than carrying on through the next.
     public var pauseOnUnplug = true
+    /// Pauses as the system volume is turned all the way down, nothing playing again until Play
+    public var pauseAtZeroVolume = false
     /// Songs played lately kept on the phone, past which the least recently played go.
     public var audioCacheBytes: Int64 = 40_000_000
     public var speed = 1.0
@@ -267,6 +269,7 @@ public struct Settings: Codable, Equatable, Sendable {
         crossfadeSeconds = min(max(crossfadeSeconds, Self.crossfadeLengths[0]), Self.crossfadeLengths[Self.crossfadeLengths.count - 1])
         file.read(&automix, .automix)
         file.read(&pauseOnUnplug, .pauseOnUnplug)
+        file.read(&pauseAtZeroVolume, .pauseAtZeroVolume)
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }
         file.read(&speed, .speed) { Self.speeds.contains($0) }
         file.read(&autoplay, .autoplay)
