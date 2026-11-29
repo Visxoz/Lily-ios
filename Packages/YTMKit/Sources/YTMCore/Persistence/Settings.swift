@@ -124,7 +124,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Pauses as the system volume is turned all the way down, nothing playing again until Play
     public var pauseAtZeroVolume = false
     /// Songs played lately kept on the phone, past which the least recently played go.
-    public var audioCacheBytes: Int64 = 40_000_000
+    public var audioCacheBytes: Int64 = 500_000_000
+    /// One of `speeds`, changing the tempo and keeping the pitch
     public var speed = 1.0
     public var autoplay = true
     /// Radios and autoplay leave out songs longer than this many minutes, 0 for no limit

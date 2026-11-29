@@ -13,7 +13,7 @@ final class AudioCache {
     private let files = FileManager.default
     /// Loaders on each file name, as the same song can play twice at once.
     private var reading: [String: Int] = [:]
-    private static let partExtension = "part"
+    static let partExtension = "part"
 
     /// Works on the disk, so it is made on the engine's queue. Trims to the cap, if it has one.
     init(_ location: Location) {
@@ -54,8 +54,9 @@ final class AudioCache {
         return url
     }
 
-    func commit(_ part: URL, as key: String) {
+    func commit(_ part: URL, as key: String, record: Data? = nil) {
         let url = file(for: key)
+        if let record { Self.keep(record, on: part) }
         // rename(2) replaces any older file atomically, and readers of the part keep reading, as their descriptors
         // follow the file.
         guard rename(part.path(percentEncoded: false), url.path(percentEncoded: false)) == 0 else {

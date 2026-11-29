@@ -24,6 +24,10 @@ final class FakeMusic: MusicService {
         /// The radio of any song without one of its own.
         var anyRadio: [Track] = []
         var failing: Set<String> = []
+        /// Songs YouTube refuses for good, as if taken down
+        var refused: Set<String> = []
+        /// Every stream fails as if offline
+        var unreachable = false
         /// Premium answers by video ID; songs missing have no Premium formats.
         var premium: [String: Bool] = [:]
         var premiumFails = false
@@ -96,6 +100,7 @@ final class FakeMusic: MusicService {
     func stream(videoId: String, quality: AudioQuality, itag: Int?) async throws -> ResolvedStream {
         log(itag.map { "stream \(videoId) \($0)" } ?? "stream \(videoId)")
         await waitWhileHeld(videoId)
+        if state.withLock(\.unreachable) { throw YTMError(.network, "You're offline.") }
         if state.withLock({ $0.failing.contains(videoId) }) { throw YTMError(.unplayable, "No audio.") }
         if state.withLock({ $0.refused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
         return Self.stream(videoId)
@@ -250,9 +255,15 @@ final class FakeMusic: MusicService {
     private(set) var nextSung = Sung()
     private(set) var seeks: [Double] = []
     private(set) var log: [String] = []
+    /// Records of whole files in the play cache, by cache key
+    var cached: [String: Data] = [:]
 
     init() {
         events = AsyncStream { _ in }
+    }
+
+    func cachedRecords(prefix: String) async -> [Data] {
+        cached.filter { $0.key.hasPrefix(prefix) }.map(\.value)
     }
 
     func play(_ item: AudioItem, from seconds: Double, paused: Bool) {

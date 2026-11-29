@@ -34,7 +34,7 @@ extension YTMusic: MusicService {
     }
 }
 
-@MainActor protocol AudioOutput: AnyObject {
+@MainActor protocol AudioOutput: AnyObject, Sendable {
     var events: AsyncStream<AudioEvent> { get }
     var currentTime: Double { get }
     var bufferedFraction: Double { get }
@@ -56,6 +56,7 @@ extension YTMusic: MusicService {
     func stop(keepingOutput: Bool)
     func seek(to seconds: Double)
     func rebuild()
+    func cachedRecords(prefix: String) async -> [Data]
 }
 
 extension AudioPlayer: AudioOutput {}

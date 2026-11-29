@@ -324,7 +324,7 @@ import YTMCore
         indexSaving.flush(saveNow)
     }
 
-    private static func isNetwork(_ error: any Error) -> Bool {
+    nonisolated static func isNetwork(_ error: any Error) -> Bool {
         error is URLError || (error as? YTMError)?.kind == .network || error as? AudioFailure == .dropped
     }
 

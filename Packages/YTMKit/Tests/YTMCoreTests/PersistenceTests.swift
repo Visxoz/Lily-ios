@@ -73,7 +73,7 @@ import Testing
 
     @Test func keepsOnlyACacheSizeSettingsOffers() throws {
         #expect(Settings.audioCacheSizes.contains(Settings().audioCacheBytes))
-        #expect(try decode(#"{"audioCacheBytes": 500000000}"#).audioCacheBytes == 500_000_000)
+        #expect(try decode(#"{"audioCacheBytes": 40000000}"#).audioCacheBytes == 40_000_000, "the old default, kept")
         #expect(try decode(#"{"audioCacheBytes": 0}"#).audioCacheBytes == Settings().audioCacheBytes, "not offered")
     }
 

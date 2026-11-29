@@ -304,7 +304,9 @@ public struct MotionClip: Sendable {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
         let wantPremium = signedIn && quality == .high && playback.forceFree != videoId
         let reopening = playback.reopening(videoId)
-        return { try await chooser.resolve(videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, reopening: reopening) }
+        return cachedFallback(for: videoId) {
+            try await chooser.resolve(videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, reopening: reopening)
+        }
     }
 
     /// A downloaded song plays its file even online, until the file fails to play; then it streams.
@@ -328,7 +330,7 @@ public struct MotionClip: Sendable {
     /// `local` for a downloaded song's own file, the one URL the allowlist doesn't cover.
     nonisolated static func audioItem(
         id: String, videoId: String, stream: ResolvedStream, chooser: StreamChooser, quality: AudioQuality, signedIn: Bool,
-        local: Bool
+        local: Bool, record: (@Sendable () -> Data?)? = nil
     ) throws(YTMError) -> AudioItem {
         guard local || HostAllowlist.allows(stream.url) else { throw YTMError.blocked }
         // YouTube's loudness against its reference level, turned down or up while normalising.
@@ -337,17 +339,19 @@ public struct MotionClip: Sendable {
         let client = OSAllocatedUnfairLock(initialState: stream.client)
         return AudioItem(
             id: id, url: stream.url, headers: stream.headers, contentLength: stream.contentLength,
-            cacheKey: DownloadedSong.key(videoId: videoId, itag: stream.itag), loudnessDB: loudness
-        ) { again in
-            let fresh = try await chooser.refresh(
-                videoId: videoId, wasPremium: stream.isPremium, itag: stream.itag,
-                cutOff: again ? client.withLock { $0 } : nil, signedIn: signedIn, quality: quality
-            )
-            client.withLock { $0 = fresh.client }
-            guard fresh.itag == stream.itag, fresh.contentLength == stream.contentLength else { throw Self.otherFile }
-            guard HostAllowlist.allows(fresh.url) else { throw YTMError.blocked }
-            return (url: fresh.url, headers: fresh.headers)
-        }
+            cacheKey: DownloadedSong.key(videoId: videoId, itag: stream.itag), loudnessDB: loudness,
+            refresh: { again in
+                let fresh = try await chooser.refresh(
+                    videoId: videoId, wasPremium: stream.isPremium, itag: stream.itag,
+                    cutOff: again ? client.withLock { $0 } : nil, signedIn: signedIn, quality: quality
+                )
+                client.withLock { $0 = fresh.client }
+                guard fresh.itag == stream.itag, fresh.contentLength == stream.contentLength else { throw Self.otherFile }
+                guard HostAllowlist.allows(fresh.url) else { throw YTMError.blocked }
+                return (url: fresh.url, headers: fresh.headers)
+            },
+            record: record
+        )
     }
 
     private nonisolated static let otherFile = YTMError(.unplayable, "YouTube offered a different file partway through the song.")

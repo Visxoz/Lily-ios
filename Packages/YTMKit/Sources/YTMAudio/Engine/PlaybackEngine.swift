@@ -225,6 +225,10 @@ actor PlaybackEngine {
         cache.clear()
     }
 
+    func cachedRecords(prefix: String) -> [Data] {
+        cache.records(prefix: prefix)
+    }
+
     /// For after a media services reset, when the old graph no longer reaches the device. Drops anything playing; the
     /// mute, sound settings and speed carry over.
     func rebuildGraph() {

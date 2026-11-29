@@ -1,6 +1,9 @@
 import Foundation
 
 public struct AudioItem: Sendable {
+    /// The URL parameters that name the file served, its format, length and encode
+    public static let fileParameters = ["itag", "clen", "lmt"]
+
     /// Stable for one entry of the queue, so events name the entry they concern.
     public let id: String
     public let url: URL
@@ -14,6 +17,8 @@ public struct AudioItem: Sendable {
     /// A fresh URL and headers for the same file, asked for when the old URL is refused part way through. Told
     /// whether the last fresh URL was refused too.
     public let refresh: @Sendable (_ again: Bool) async throws -> (url: URL, headers: [String: String])
+    /// Asked for once the file is whole in the cache and kept with it, so it replays without asking for a stream
+    public let record: (@Sendable () -> Data?)?
 
     public init(
         id: String,
@@ -22,7 +27,8 @@ public struct AudioItem: Sendable {
         contentLength: Int64,
         cacheKey: String,
         loudnessDB: Float,
-        refresh: @escaping @Sendable (_ again: Bool) async throws -> (url: URL, headers: [String: String])
+        refresh: @escaping @Sendable (_ again: Bool) async throws -> (url: URL, headers: [String: String]),
+        record: (@Sendable () -> Data?)? = nil
     ) {
         self.id = id
         self.url = url
@@ -30,6 +36,7 @@ public struct AudioItem: Sendable {
         self.contentLength = contentLength
         self.cacheKey = cacheKey
         self.loudnessDB = loudnessDB
+        self.record = record
         self.refresh = refresh
     }
 

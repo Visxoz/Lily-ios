@@ -220,8 +220,8 @@ struct PlayerSettingsTests {
     @Test func theCacheCapFollowsTheSettings() async throws {
         let rig = await started()
         #expect(rig.audio.cacheLimitBytes == Settings().audioCacheBytes, "set once the settings are read")
-        rig.settings.value.audioCacheBytes = 500_000_000
+        rig.settings.value.audioCacheBytes = 1_000_000_000
         rig.player.apply(rig.settings.value)
-        #expect(rig.audio.cacheLimitBytes == 500_000_000)
+        #expect(rig.audio.cacheLimitBytes == 1_000_000_000)
     }
 }

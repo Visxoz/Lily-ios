@@ -196,7 +196,7 @@ final class StreamLoader {
         try? writer?.close()
         writer = nil
         if let part {
-            cache.commit(part, as: item.cacheKey)
+            cache.commit(part, as: item.cacheKey, record: item.record?())
         }
         isComplete = true
         return nil
@@ -283,7 +283,7 @@ final class StreamLoader {
     static func sameFile(_ a: URL, _ b: URL) -> Bool {
         let first = parameters(a)
         let second = parameters(b)
-        return first["itag"] != nil && ["itag", "clen", "lmt"].allSatisfy { first[$0] == second[$0] }
+        return first["itag"] != nil && AudioItem.fileParameters.allSatisfy { first[$0] == second[$0] }
     }
 
     /// The wait before retrying after `drops` lost connections in a row, doubling, or nil once past `rideOut`.

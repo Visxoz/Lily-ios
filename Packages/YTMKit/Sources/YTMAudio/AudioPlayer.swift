@@ -181,6 +181,11 @@ import Network
         await engine.clearCache()
     }
 
+    /// The records kept with the whole files in the cache whose keys start with `prefix`
+    public func cachedRecords(prefix: String) async -> [Data] {
+        await engine.cachedRecords(prefix: prefix)
+    }
+
     private func sendStereo() {
         let (crossfeed, widen, mono, balance) = (crossfeed, widen, mono, balance)
         engine.send { $0.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance) }
