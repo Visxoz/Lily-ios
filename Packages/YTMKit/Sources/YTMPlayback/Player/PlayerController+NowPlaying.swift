@@ -92,9 +92,10 @@ extension PlayerController {
             return
         }
         lyrics = .loading
-        let music = music
+        let (picked, fetch) = lyricsFetch(for: current)
         lyricsLoad = Task { [weak self] in
-            let result = await Result { try await music.lyrics(for: current) }
+            let fetched = await Result { try await fetch() }
+            let result = fetched.map { $0.lyrics }
             guard let self else { return }
             // Once the state below settles: `prefetchSung` waited for these, or asks itself after a failure.
             defer { prefetchSung() }
@@ -102,7 +103,10 @@ extension PlayerController {
             if case .success(let found) = result { remember(found, for: id) }
             guard !Task.isCancelled, lyricsFor == id else { return }
             switch result {
-            case .success(let found): lyrics = found.map(LyricsState.loaded) ?? .unavailable
+            case .success(let found):
+                lyrics = found.map(LyricsState.loaded) ?? .unavailable
+                // A picked source finding none may have failed, so it's asked again when next shown
+                if found == nil, picked != nil { lyricsFor = nil }
             case .failure(let error):
                 // Asked again when next shown.
                 lyricsFor = nil
@@ -118,10 +122,10 @@ extension PlayerController {
         let song = localStream(track.id) == nil ? songVersions.knownSong(for: track.id) ?? track : track
         let id = song.id
         guard id != current?.id, lyricsCache[id] == nil, lyricsAhead.insert(id).inserted else { return }
-        let music = music
+        let (picked, fetch) = lyricsFetch(for: song)
         Task { [weak self] in
             // Not `try?`, which would fold a song without lyrics into a failure.
-            let result = await Result { try await music.lyrics(for: song) }
+            let result = await Result { try await fetch() }
             self?.lyricsAhead.remove(id)
             if case .success(let found) = result { self?.remember(found, for: id) }
             self?.prefetchSung()

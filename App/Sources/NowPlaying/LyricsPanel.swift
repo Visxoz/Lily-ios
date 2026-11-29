@@ -3,10 +3,14 @@ import YTMCore
 
 /// The player loads lyrics only while this shows, which Now Playing tells it.
 struct LyricsPanel: View {
+    /// The options row above loaded lyrics, toggled from the panel's header and always shown stood
+    let showsOptions: Bool
     /// For a pull down past the top of the lines.
     let close: () -> Void
 
     @Environment(AppModel.self) private var app
+    /// Here rather than in the options, which go while a pick reloads the lyrics
+    @State private var sources: LyricsOptions.Sources?
 
     var body: some View {
         let player = app.player
@@ -22,9 +26,13 @@ struct LyricsPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .skeleton()
             case .loaded(let lyrics):
-                LyricsLines(lyrics: lyrics, close: close)
+                LyricsLines(lyrics: lyrics, showsOptions: showsOptions, sources: $sources, close: close)
             case .idle, .unavailable, .failed:
-                LyricsLines(lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), close: close)
+                // A source with none always shows the options, the only way to another or back to Automatic
+                LyricsLines(
+                    lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), showsOptions: player.lyrics == .unavailable,
+                    sources: $sources, close: close
+                )
             }
         }
         // Each song starts afresh: at the top, following the singing.
@@ -35,6 +43,8 @@ struct LyricsPanel: View {
 /// Scrolling by hand stops the following until a few seconds after the list comes to rest.
 private struct LyricsLines: View {
     let lyrics: Lyrics
+    let showsOptions: Bool
+    @Binding var sources: LyricsOptions.Sources?
     let close: () -> Void
 
     @Environment(AppModel.self) private var app
@@ -64,7 +74,8 @@ private struct LyricsLines: View {
         .onChange(of: translate) { glide() }
     }
 
-    private func lines(romanise: Bool, translate: Bool) -> some View {
+    /// `offset` moves the lines later, earlier below zero
+    private func lines(romanise: Bool, translate: Bool, offset: Double) -> some View {
         let synced = lyrics.isSynced
         let wordSynced = lyrics.isWordSynced
         return ScrollView {
@@ -75,9 +86,11 @@ private struct LyricsLines: View {
                         words: wordSynced && index == current ? lyrics.words[index] : [],
                         romanised: romanise ? lyrics.romanised[index] : "",
                         translation: translate ? lyrics.translations[index] : "",
-                        lit: !synced || index == current
+                        lit: !synced || index == current,
+                        // Only the lit line fills by the clock, so a nudge redraws it alone
+                        offset: index == current ? offset : 0
                     )
-                        .onTapGesture { if synced { seek(to: index) } }
+                        .onTapGesture { if synced { seek(to: index, offset: offset) } }
                         .accessibilityAddTraits(synced ? .isButton : [])
                 }
                 if !lyrics.source.isEmpty {
@@ -105,7 +118,7 @@ private struct LyricsLines: View {
         }
         .background {
             if synced {
-                LyricClock(lyrics: lyrics) { line in
+                LyricClock(lyrics: lyrics, offset: offset) { line in
                     current = line
                     glide()
                 }
@@ -126,8 +139,8 @@ private struct LyricsLines: View {
         }
     }
 
-    private func seek(to index: Int) {
-        app.player.seek(to: lyrics.starts[index])
+    private func seek(to index: Int, offset: Double) {
+        app.player.seek(to: max(0, lyrics.starts[index] + offset))
         current = index
         following = true
         glide()
@@ -140,37 +153,11 @@ private struct LyricsLines: View {
     }
 }
 
-/// Outside the scroll view, so they don't scroll away.
-private struct LyricsToggles: View {
-    /// Which the lyrics have.
-    let romanised: Bool, translated: Bool
-
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        let settings = app.settings
-        HStack(spacing: 6) {
-            if romanised {
-                Pill(title: "Romanisation", active: settings.value.lyricsRomanisation, compact: true) {
-                    settings.value.lyricsRomanisation.toggle()
-                }
-            }
-            if translated {
-                Pill(title: "Translation", active: settings.value.lyricsTranslation, compact: true) {
-                    settings.value.lyricsTranslation.toggle()
-                }
-            }
-        }
-        .padding(.horizontal, NowPlayingScreen.padding)
-        .padding(.top, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// The line being sung, polled while playing and on a seek, which may come while paused; reported
 /// only when it changes, so the lines redraw once a line rather than every frame.
 private struct LyricClock: View {
     let lyrics: Lyrics
+    let offset: Double
     let changed: (Int?) -> Void
 
     @Environment(AppModel.self) private var app
@@ -179,10 +166,15 @@ private struct LyricClock: View {
         let player = app.player
         TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying)) { _ in
             Color.clear
-                .onChange(of: lyrics.lineIndex(at: player.currentTime), initial: true) { _, line in changed(line) }
+                .onChange(of: line(at: player.currentTime), initial: true) { _, line in changed(line) }
         }
         // A seek lights its line whatever the pause.
-        .onChange(of: player.lastSeek) { _, seek in changed(lyrics.lineIndex(at: seek.to)) }
+        .onChange(of: player.lastSeek) { _, seek in changed(line(at: seek.to)) }
+    }
+
+    /// A millisecond over, as a tapped line's start moved by the offset and back can round to just before it
+    private func line(at time: Double) -> Int? {
+        lyrics.lineIndex(at: time - offset + 0.001)
     }
 }
 
@@ -193,6 +185,8 @@ private struct LyricLine: View {
     /// Each shown beneath the line unless empty.
     let romanised: String, translation: String
     let lit: Bool
+    /// Seconds the words fill later, earlier below zero
+    let offset: Double
 
     @Environment(\.theme) private var theme
 
@@ -208,7 +202,7 @@ private struct LyricLine: View {
                     }
                     let end = words.reduce(0.0) { max($0, $1.start, $1.end) }
                     // 30 fps sweeps a word smoothly at half the redraws; capped at `end`, a sung line stops changing through a gap.
-                    Playhead(interval: 1.0 / 30) { time in sung.textRenderer(SungFill(time: min(time, end))) }
+                    Playhead(interval: 1.0 / 30) { time in sung.textRenderer(SungFill(time: min(time - offset, end))) }
                         .accessibilityLabel(text)
                 }
             }

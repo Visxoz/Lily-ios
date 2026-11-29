@@ -193,6 +193,11 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.lyrics[track.id] }
     }
 
+    func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics] {
+        log("sources \(song.id) \(sources.map(\.rawValue).sorted().joined(separator: ","))")
+        return state.withLock { $0.lyricsSources[song.id] ?? [:] }.filter { sources.contains($0.key) }
+    }
+
     func sung(videoId: String) async throws -> [Range<Double>]? {
         log("sung \(videoId)")
         await waitWhileHeld("sung \(videoId)")

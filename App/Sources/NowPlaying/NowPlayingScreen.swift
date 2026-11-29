@@ -155,7 +155,7 @@ struct NowPlayingScreen: View {
     private func stand(_ track: Track) -> some View {
         ArrangementView {
             if lyricsShown {
-                LyricsPanel { standSelect(.lyrics) }
+                LyricsPanel(showsOptions: true) { standSelect(.lyrics) }
             } else {
                 LargeArtwork(track: track, moves: true)
                     .padding(Self.padding)

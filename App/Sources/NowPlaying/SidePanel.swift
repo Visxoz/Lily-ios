@@ -19,6 +19,9 @@ struct SidePanel: View {
         endPoint: .bottom
     )
 
+    /// Hidden each time the panel opens or changes tab, so the lyrics show alone
+    @State private var showsLyricsOptions = false
+
     /// Beside the player the controls go to the foot, where a thumb reaches on an open phone, not the top middle.
     private var isBeside: Bool { close == nil }
 
@@ -29,18 +32,24 @@ struct SidePanel: View {
             if isBeside { tabs }
         }
         .frame(maxHeight: .infinity)
+        .onChange(of: isShown) { showsLyricsOptions = false }
+        .onChange(of: tab) { showsLyricsOptions = false }
     }
 
     private var tabs: some View {
         HStack(spacing: 8) {
             // Against the outer edge, under the right thumb.
-            if isBeside { Spacer() }
+            if isBeside {
+                Spacer()
+                lyricsOptionsButton
+            }
             PillGroup(
                 titles: ["Up next", "Lyrics"],
                 selection: Binding { tab.rawValue } set: { PanelTab(rawValue: $0).map(select) }
             )
             if let close {
                 Spacer()
+                lyricsOptionsButton
                 IconButton(icon: .close, action: close)
                     .accessibilityLabel("Close panel")
             }
@@ -48,6 +57,11 @@ struct SidePanel: View {
         .frame(height: 48)
         .padding(.leading, NowPlayingScreen.padding)
         .padding(.trailing, isBeside ? NowPlayingScreen.padding : NowPlayingScreen.padding - 8)
+    }
+
+    @ViewBuilder
+    private var lyricsOptionsButton: some View {
+        if tab == .lyrics { LyricsOptionsButton(shown: $showsLyricsOptions) }
     }
 
     private var content: some View {
@@ -59,7 +73,7 @@ struct SidePanel: View {
             case .lyrics:
                 // Only while on screen, as the player loads lyrics then and they follow the song many times a second.
                 if isShown {
-                    LyricsPanel { close?() }
+                    LyricsPanel(showsOptions: showsLyricsOptions) { close?() }
                 } else {
                     Color.clear
                 }
@@ -68,6 +82,21 @@ struct SidePanel: View {
         // Beside the player the queue fades its list alone, clear of its actions.
         .mask {
             if isBeside, tab == .upNext { Color.black } else { Self.fade }
+        }
+    }
+}
+
+/// Only over loaded lyrics, as a source without any shows the options anyway and other messages have none, and
+/// its own view so the lyrics loading redraws it alone
+private struct LyricsOptionsButton: View {
+    @Binding var shown: Bool
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if case .loaded = app.player.lyrics {
+            IconButton(icon: .more, active: shown) { shown.toggle() }
+                .accessibilityLabel("Lyrics options")
         }
     }
 }

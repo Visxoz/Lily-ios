@@ -1,0 +1,91 @@
+import SwiftUI
+import YTMCore
+
+/// One row above the lines, so it doesn't scroll away, of the lyrics' extras, the song's source and timing, and
+/// Share, the source swapping the row for the choice of sources rather than opening another
+struct LyricsOptions: View {
+    /// Every source's lyrics, and the song they were found for
+    typealias Sources = (id: String, found: [LyricsSource: Lyrics])
+
+    let lyrics: Lyrics
+    /// Asked for only once the sources are opened
+    @Binding var sources: Sources?
+    /// The line lit, which Share starts at
+    @Binding var current: Int?
+
+    @Environment(AppModel.self) private var app
+    @State private var choosingSource = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                if choosingSource { sourceChoices } else { options }
+            }
+            .padding(.horizontal, NowPlayingScreen.padding)
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var options: some View {
+        let settings = app.settings
+        let pick = app.player.lyricsPick
+        if lyrics.isRomanised {
+            Pill(title: "Romanisation", active: settings.value.lyricsRomanisation, compact: true) {
+                settings.value.lyricsRomanisation.toggle()
+            }
+        }
+        if lyrics.hasTranslations {
+            Pill(title: "Translation", active: settings.value.lyricsTranslation, compact: true) {
+                settings.value.lyricsTranslation.toggle()
+            }
+        }
+        Pill(title: pick.source?.name ?? "Source", active: pick.source != nil, compact: true) { choosingSource = true }
+        if lyrics.isSynced {
+            let offset = pick.tenths == 0 ? "0.0 s" : String(format: "%+.1f s", pick.seconds)
+            Pill(title: "Earlier", active: false, compact: true) { time { $0 - 1 } }
+                .buttonRepeatBehavior(.enabled)
+            Pill(title: offset, active: pick.tenths != 0, compact: true) { time { _ in 0 } }
+                .accessibilityLabel("Reset timing")
+                .accessibilityValue(offset)
+            Pill(title: "Later", active: false, compact: true) { time { $0 + 1 } }
+                .buttonRepeatBehavior(.enabled)
+        }
+        // Not over the message shown where a source has none
+        if case .loaded = app.player.lyrics {
+            Pill(title: "Share", active: false, compact: true) { Task { await app.shareLyrics(lyrics, from: current) } }
+        }
+    }
+
+    @ViewBuilder
+    private var sourceChoices: some View {
+        let pick = app.player.lyricsPick
+        Pill(title: "Back", active: false, compact: true) { choosingSource = false }
+        if let sources, sources.id == app.player.current?.id {
+            Pill(title: "Automatic", active: pick.source == nil, compact: true) { choose(nil, from: sources) }
+            ForEach(LyricsSource.allCases.filter { sources.found[$0] != nil || $0 == pick.source }, id: \.self) { source in
+                Pill(title: source.name, active: pick.source == source, compact: true) { choose(source, from: sources) }
+            }
+        } else {
+            Spinner(size: 32)
+                .task {
+                    guard let id = app.player.current?.id else { return }
+                    let found = await app.player.lyricsSources()
+                    // Gone back before every site answered, so what came is partial
+                    guard !Task.isCancelled else { return }
+                    sources = (id, found)
+                }
+        }
+    }
+
+    private func choose(_ source: LyricsSource?, from sources: Sources) {
+        choosingSource = false
+        app.player.pickLyrics(source, found: source.flatMap { sources.found[$0] }, for: sources.id)
+    }
+
+    /// From the timing as it is when pressed, as a held press repeats before the view redraws
+    private func time(_ change: (Int) -> Int) {
+        guard let id = app.player.current?.id else { return }
+        app.player.setLyricsTiming(tenths: change(app.player.lyricsPick.tenths), for: id)
+    }
+}

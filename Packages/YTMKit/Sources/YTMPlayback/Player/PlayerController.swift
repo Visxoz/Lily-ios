@@ -41,6 +41,10 @@ public struct MotionClip: Sendable {
     public var showsLyrics = false {
         didSet { if showsLyrics, !oldValue { loadLyrics() } }
     }
+    /// Lyrics sources and timing set by hand, for every song
+    var lyricsPicks = LyricsPicks()
+    /// The playing song's most replayed curve once loaded, nil for songs without one
+    public internal(set) var replayCurve: ReplayCurve?
     /// How the account rated the song playing; `.none` signed out.
     public internal(set) var rating = Rating.none {
         didSet { nowPlaying?.setLike(isLiked: rating == .like, enabled: signedIn) }
@@ -203,6 +207,7 @@ public struct MotionClip: Sendable {
         hasStarted = true
         let (history, store) = (history, store)
         async let session = SessionSnapshot.load(from: store)
+        async let picks = Self.readLyricsPicks(store)
         async let historyRead: Void = history.load()
         await settings.load()
         // After the settings, which say what network downloads may use.
@@ -215,6 +220,7 @@ public struct MotionClip: Sendable {
         followSettings()
         // At once, from the copy kept however old, so the first plays leave them out; a fetch waits for the launch.
         loadAIArtists(asked: false, after: launchLoad)
+        lyricsPicks = await picks
         let restored = restoreSession(await session)
         let rating = ratingGeneration
         Task { [weak self] in

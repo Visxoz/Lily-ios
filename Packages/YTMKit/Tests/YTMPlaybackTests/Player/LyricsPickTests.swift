@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import YTMCore
+@testable import YTMPlayback
+
+@MainActor
+struct LyricsPickTests {
+    private let own = Lyrics(lines: ["la"])
+    private let kugou = Lyrics(lines: ["la"], starts: [1], source: "Source: KuGou")
+
+    /// Started with `picks` saved, as by an earlier launch, and showing song a's lyrics
+    private func showing(_ picks: LyricsPicks = LyricsPicks()) async -> Rig {
+        let rig = Rig()
+        rig.store.save(picks, to: .lyrics)
+        await rig.player.start()
+        rig.music.set { [own, kugou] in
+            $0.lyrics["a"] = own
+            $0.lyricsSources["a"] = [.youtube: own, .kugou: kugou]
+        }
+        rig.player.showsLyrics = true
+        rig.player.play(songs("a"))
+        await rig.settle()
+        await rig.player.lyricsLoad?.value
+        return rig
+    }
+
+    private func asked(_ rig: Rig) -> [String] {
+        rig.music.calls.filter { $0.hasPrefix("lyrics") || $0.hasPrefix("sources") }
+    }
+
+    @Test func aPickedSourceIsAskedAloneUntilAutomaticIsPickedAgain() async {
+        var picks = LyricsPicks()
+        picks["a"] = LyricsPick(source: .kugou, tenths: 3)
+        let rig = await showing(picks)
+        #expect(rig.player.lyrics == .loaded(kugou))
+        #expect(asked(rig) == ["sources a kugou"])
+        rig.player.pickLyrics(nil, found: nil, for: "a")
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(own))
+        #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == LyricsPick(), "the timing starts again with the source")
+    }
+
+    @Test func aPickedSourceWithoutLyricsHasNoneUntilAskedAgain() async {
+        var picks = LyricsPicks()
+        picks["a"] = LyricsPick(source: .lrclib)
+        let rig = await showing(picks)
+        #expect(rig.player.lyrics == .unavailable)
+        #expect(asked(rig) == ["sources a lrclib"], "not the automatic choice's")
+        #expect(rig.player.lyricsCache["a"] == nil, "perhaps a timeout, so not kept")
+        rig.music.set { [kugou] in $0.lyricsSources["a"] = [.lrclib: kugou] }
+        rig.player.showsLyrics = false
+        rig.player.showsLyrics = true
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(kugou))
+    }
+
+    @Test func aPickedSourceFetchedAheadWithoutLyricsIsNotKept() async {
+        var picks = LyricsPicks()
+        picks["b"] = LyricsPick(source: .lrclib)
+        let rig = await showing(picks)
+        rig.player.prefetchLyrics(of: song("b"))
+        await rig.yieldToTasks()
+        #expect(asked(rig).contains("sources b lrclib"))
+        #expect(rig.player.lyricsCache["b"] == nil)
+    }
+
+    @Test func aPickShowsAtOnceAndTimingStaysWithinFiveSeconds() async {
+        let rig = await showing()
+        #expect(asked(rig) == ["lyrics a"], "automatic, as nothing was picked")
+        let found = await rig.player.lyricsSources()
+        #expect(found == [.youtube: own, .kugou: kugou])
+        rig.player.pickLyrics(.kugou, found: found[.kugou], for: "a")
+        #expect(rig.player.lyrics == .loaded(kugou), "from the lyrics in hand")
+        rig.player.setLyricsTiming(tenths: 80, for: "a")
+        #expect(rig.player.lyricsPick.tenths == LyricsPick.maxTenths)
+        rig.player.setLyricsTiming(tenths: -80, for: "a")
+        rig.player.setLyricsTiming(tenths: 3, for: "b")
+        #expect(rig.player.lyricsPick == LyricsPick(source: .kugou, tenths: -LyricsPick.maxTenths), "a song not playing is left")
+        #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == rig.player.lyricsPick)
+    }
+
+    @Test func aFetchFromAPickSinceChangedIsNotKept() async {
+        let rig = await showing()
+        rig.player.lyricsPicks["b"] = LyricsPick(source: .kugou)
+        rig.player.remember(own, for: "b", picked: nil)
+        #expect(rig.player.lyricsCache["b"] == nil)
+    }
+
+    @Test func lyricsFoundWhileASiteIsOnHoldAreKeptOnlyFromAPickedSource() async {
+        var picks = LyricsPicks()
+        picks["b"] = LyricsPick(source: .kugou)
+        let rig = Rig()
+        rig.store.save(picks, to: .lyrics)
+        await rig.player.start()
+        rig.music.set { [own, kugou] in
+            $0.lyricsOnHold = true
+            $0.lyrics["a"] = own
+            $0.lyricsSources["b"] = [.kugou: kugou]
+        }
+        rig.player.showsLyrics = true
+        rig.player.play(songs("a"))
+        await rig.settle()
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(own), "shown all the same")
+        #expect(rig.player.lyricsCache["a"] == nil, "only what the other sites had, so asked again")
+        rig.player.prefetchLyrics(of: song("b"))
+        await rig.yieldToTasks()
+        #expect(rig.player.lyricsCache["b"] == kugou, "a picked source's answer is its own")
+    }
+}

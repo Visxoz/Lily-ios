@@ -33,6 +33,16 @@ import Testing
         #expect(found.apple.map(\.source) == ["Source: Better Lyrics", "Source: Spicy Lyrics"])
     }
 
+    @Test func readsPastWhatWouldBeChosenUntilTheSitesAwaitedAnswer() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
+        let events = try event("spicy", ["lyrics": wordTimed]) + event("golyrics", [:]) + event("kugou", ["lyrics": "[00:01.00]Alpha"])
+        for byte in events { continuation.yield(byte) }
+        // Left open, as the slowest sites' would be
+        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streaming: stream, awaiting: ["kugou"]) }
+        continuation.finish()
+        #expect(found.map { Set($0.byProvider.keys) } == ["spicy", "kugou"])
+    }
+
     @Test func aStallKeepsWhatCame() async throws {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: UInt8.self)
         for byte in try event("kugou", ["lyrics": "[00:01.00]Alpha"]) + Array("data: {\"provi".utf8) { continuation.yield(byte) }

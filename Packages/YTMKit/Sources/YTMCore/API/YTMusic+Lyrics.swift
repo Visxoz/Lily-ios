@@ -22,15 +22,43 @@ extension YTMusic {
         // The hub stops at word timing before checking it, so when that disagreed before lrc.red answered, it's
         // asked here.
         let wantsLrcRed = wantsWords && !found.answered.contains("binimum")
-        // Held to a few seconds, as the lyrics wait on them; LRCLIB's may take a search after a miss.
-        async let kugou = wantsWords ? LyricsSite.within(.seconds(4)) { try await KuGou.lyrics(for: track) } : nil
-        async let lrclib = wantsLines ? LyricsSite.within(.seconds(7)) { try await LRCLIB.lyrics(for: track) } : nil
-        async let lrcRed = wantsLrcRed ? LyricsSite.within(.seconds(4)) { try await LrcRed.lyrics(for: track) } : nil
+        async let kugou = wantsWords ? Self.asked(.kugou, for: track) : nil
+        async let lrclib = wantsLines ? Self.asked(.lrclib, for: track) : nil
+        async let lrcRed = wantsLrcRed ? Self.asked(.lrcRed, for: track) : nil
         others += await [kugou, lrclib].compactMap { Lyrics.checked($0, against: own) }
         if let late = Lyrics.checked(await lrcRed, against: own) { apple.append(late) }
         // The other sites fold a cancellation into nil, which mustn't pass for their having none.
         try Task.checkCancellation()
         return Lyrics.chosen(youtube: own, apple: apple, others: others)
+    }
+
+    /// Lyrics from each of `sources` that has them, for choosing by hand so unchecked against YouTube's, with the hub
+    /// asked only for the sites it alone has so a source asked by itself gives what it gave among the rest
+    @concurrent
+    public func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics] {
+        let (track, next) = (try? await withLength(song)) ?? (song, nil)
+        let fromHub = sources.intersection(LyricsSource.hubOnly)
+        async let hub = fromHub.isEmpty ? nil : LyricsHub.lyrics(for: track, awaiting: Set(fromHub.map(\.rawValue)))
+        async let own = try? (sources.contains(.youtube) ? self.youtubeLyrics(videoId: track.id, next: next) : nil)
+        var found = await withTaskGroup(of: (LyricsSource, Lyrics?).self) { group in
+            for source in sources.subtracting(fromHub.union([.youtube])) { group.addTask { (source, await Self.asked(source, for: track)) } }
+            return await group.reduce(into: [LyricsSource: Lyrics]()) { $0[$1.0] = $1.1 }
+        }
+        let byProvider = await hub?.byProvider ?? [:]
+        for source in fromHub { found[source] = byProvider[source.rawValue] }
+        found[.youtube] = await own
+        return found
+    }
+
+    /// A site asked directly, held to a few seconds as the lyrics wait on it, LRCLIB longer as it may search after a
+    /// miss, nil for sources asked otherwise
+    private static func asked(_ source: LyricsSource, for track: Track) async -> Lyrics? {
+        switch source {
+        case .kugou: await LyricsSite.within(.seconds(4)) { try await KuGou.lyrics(for: track) }
+        case .lrclib: await LyricsSite.within(.seconds(7)) { try await LRCLIB.lyrics(for: track) }
+        case .lrcRed: await LyricsSite.within(.seconds(4)) { try await LrcRed.lyrics(for: track) }
+        case .youtube, .betterLyrics, .spicyLyrics, .qqMusic: nil
+        }
     }
 
     /// Where a song is sung, by YouTube's timed lyrics alone: never the hub, whose pass check a song merely played

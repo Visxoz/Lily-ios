@@ -11,6 +11,8 @@ public enum StoreFile: String, Sendable {
     case downloads
     /// Library as it last loaded, for the account signed in.
     case library
+    /// Lyrics sources and timing set by hand, per song
+    case lyrics
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken

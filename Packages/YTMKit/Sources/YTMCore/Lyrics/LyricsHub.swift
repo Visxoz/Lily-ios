@@ -23,10 +23,13 @@ public enum LyricsHub {
         var others: [Lyrics] = []
         /// The sites the hub heard back from, with lyrics or without.
         var answered: Set<String> = []
+        /// Each site's lyrics by the hub's name for it
+        var byProvider: [String: Lyrics] = [:]
     }
 
-    /// Nil without a pass, which is then fetched for the songs after, or when the hub fails.
-    static func lyrics(for track: Track) async -> Found? {
+    /// Nil without a pass, which is then fetched for the songs after, or when the hub fails, and with `providers` reads
+    /// until those sites have answered rather than until the choice is settled
+    static func lyrics(for track: Track, awaiting providers: Set<String>? = nil) async -> Found? {
         guard let jwt = await HubPass.shared.current(), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -46,13 +49,14 @@ public enum LyricsHub {
         }
         // Ends the request when reading stops early.
         defer { bytes.task.cancel() }
-        return await found(streaming: bytes)
+        return await found(streaming: bytes, awaiting: providers)
     }
 
     /// The answer's events, `data:` lines of `{"provider": …, "results": {…}}`, each site's as it comes rather than
     /// all once the slowest has answered: read until nothing still to come could be chosen over what has, and when
     /// the answer stalls or fails, what came before it.
-    static func found<Bytes: AsyncSequence>(streaming bytes: Bytes) async -> Found where Bytes.Element == UInt8 {
+    static func found<Bytes: AsyncSequence>(streaming bytes: Bytes, awaiting providers: Set<String>? = nil) async -> Found
+    where Bytes.Element == UInt8 {
         let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
         var events = Events()
         var event: [UInt8] = []
@@ -61,7 +65,7 @@ public enum LyricsHub {
                 if byte == newline, event.last == newline {
                     events.read(String(decoding: event, as: UTF8.self))
                     event.removeAll(keepingCapacity: true)
-                    if events.isSettled { return events.found }
+                    if providers.map({ events.answered.isSuperset(of: $0) }) ?? events.isSettled { return events.found }
                 } else {
                     event.append(byte)
                 }
@@ -80,10 +84,13 @@ public enum LyricsHub {
         private static let others = ["qq", "kugou", "lrclib"]
 
         private var byProvider: [String: Lyrics] = [:]
-        private var answered: Set<String> = []
+        private(set) var answered: Set<String> = []
 
         var found: Found {
-            Found(apple: Self.apple.compactMap { byProvider[$0] }, others: Self.others.compactMap { byProvider[$0] }, answered: answered)
+            Found(
+                apple: Self.apple.compactMap { byProvider[$0] }, others: Self.others.compactMap { byProvider[$0] }, answered: answered,
+                byProvider: byProvider
+            )
         }
 
         /// Word timing from a site that every site ranked above has answered without, which `Lyrics.chosen` takes
