@@ -71,6 +71,7 @@ extension PlayerController {
     /// The one place a play is recorded.
     func recordPlay() {
         guard let track = queue.current else { return }
+        heard.insert(track.id)
         recorder.record(track, reportToYouTube: reportsToYouTube, paused: !isPlaying)
         persistSoon()
     }

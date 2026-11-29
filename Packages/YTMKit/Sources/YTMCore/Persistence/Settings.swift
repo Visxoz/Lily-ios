@@ -98,6 +98,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let crossfadeLengths: [Double] = [1, 2, 3, 4, 5, 6, 8, 10, 12]
     /// The audio cache caps Settings offers, in bytes.
     public static let audioCacheSizes: [Int64] = [20, 40, 100, 250, 500, 1_000, 2_000].map { $0 * 1_000_000 }
+    /// The longest songs radios may play that Settings offers, in minutes, 0 for no limit
+    public static let radioLengths = [0, 5, 8, 10, 15]
+    /// The `playCountsAfter` delays Settings offers, in seconds
+    public static let playCountDelays = [10, 30, 60]
     /// The player's row fits no more.
     public static let maxPlayerButtons = 5
     /// So the menu offering them stays short
@@ -121,6 +125,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var audioCacheBytes: Int64 = 40_000_000
     public var speed = 1.0
     public var autoplay = true
+    /// Radios and autoplay leave out songs longer than this many minutes, 0 for no limit
+    public var radioMaxMinutes = 0
+    /// Radios and autoplay leave out music videos and other videos
+    public var radioSongsOnly = false
     public var shuffle: ShuffleMode = .off
     public var repeatMode: RepeatMode = .off
     public var equaliserEnabled = false
@@ -262,6 +270,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }
         file.read(&speed, .speed) { Self.speeds.contains($0) }
         file.read(&autoplay, .autoplay)
+        file.read(&radioMaxMinutes, .radioMaxMinutes) { Self.radioLengths.contains($0) }
+        file.read(&radioSongsOnly, .radioSongsOnly)
         file.read(&shuffle, .shuffle)
         file.read(&repeatMode, .repeatMode)
         file.read(&equaliserEnabled, .equaliserEnabled)

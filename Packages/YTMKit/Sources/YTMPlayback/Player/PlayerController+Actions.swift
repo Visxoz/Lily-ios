@@ -118,7 +118,11 @@ extension PlayerController {
     /// An artist page's radio, or a playlist's from `YTMusic.radioId(forPlaylist:)`.
     public func startRadio(playlistId: String) async {
         let music = music
-        await load({ try await music.radio(playlistId: playlistId) }, failure: "Couldn't start the radio") { $0.play($1) }
+        await load({ try await music.radio(playlistId: playlistId) }, failure: "Couldn't start the radio") { player, tracks in
+            let picks = player.radioPicks(tracks)
+            // Every song blocked, so `play` says so
+            player.play(picks.isEmpty ? tracks : picks)
+        }
     }
 
     /// Plays `track` now and queues a radio based on it.
@@ -190,15 +194,14 @@ extension PlayerController {
         }
     }
 
-    /// Once each: a song's radio leaves out the song itself, but may repeat others.
+    /// A radio's picks once each, as a song's radio leaves out the song itself but may repeat others
     func appendUnique(_ tracks: [Track]) {
         var known = Set(queue.items.map(\.id))
-        appendShuffledIn(tracks.filter { known.insert($0.id).inserted })
+        appendShuffledIn(radioPicks(tracks.filter { known.insert($0.id).inserted }))
     }
 
-    /// Leaves out blocked artists' songs. While shuffled, among the songs still to play, so one may now be next.
+    /// While shuffled, among the songs still to play, so one may now be next
     private func appendShuffledIn(_ tracks: [Track]) {
-        let tracks = tracks.leavingOut(settings.blocked)
         guard !tracks.isEmpty else { return }
         queue.extend(tracks)
         dropStaleNext()
@@ -222,7 +225,7 @@ extension PlayerController {
                 complete = complete && step.whole
                 let all = page.headerTracks
                 guard all.count > shown else { continue }
-                appendShuffledIn(Array(all[shown...]))
+                appendShuffledIn(Array(all[shown...]).leavingOut(settings.blocked))
                 shown = all.count
             }
             if complete { whole?(page) }

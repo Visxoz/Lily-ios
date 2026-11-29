@@ -46,6 +46,17 @@ struct PlaybackSettings: View {
             detail: "Keeps playing similar music when the queue ends.",
             isOn: $settings.value.autoplay
         )
+        SettingRow(label: "Longest radio song", detail: "Radios and autoplay leave out songs longer than this.") {
+            ChoiceMenu(
+                label: "Longest radio song", choices: Settings.radioLengths.map { ($0, Self.minutes($0)) },
+                selection: $settings.value.radioMaxMinutes
+            )
+        }
+        ToggleRow(
+            label: "Radio songs only",
+            detail: "Radios and autoplay leave out music videos and other videos.",
+            isOn: $settings.value.radioSongsOnly
+        )
         ToggleRow(
             label: "Block AI music",
             detail: "Experimental. Leaves out songs by artists on a community list.",

@@ -91,6 +91,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var prefetcher = StreamPrefetcher()
     @ObservationIgnored var smart = SmartShuffle()
     @ObservationIgnored var songVersions = SongVersionSwapper()
+    @ObservationIgnored var heard = HeardSongs()
     @ObservationIgnored var signedIn = false
     /// The settings last put into effect, to tell what a change changed.
     @ObservationIgnored var applied: Settings?
