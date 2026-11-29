@@ -61,7 +61,32 @@ public enum Accent: String, Codable, CaseIterable, Sendable {
 
 /// The player's actions, in the order its buttons show.
 public enum PlayerAction: String, Codable, CaseIterable, Sendable {
-    case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin
+    case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin, bestPart
+}
+
+/// What swiping a song row does
+public enum SwipeAction: String, Codable, CaseIterable, Sendable {
+    case none, playNext, addToQueue, like
+
+    public var name: String {
+        switch self {
+        case .none: "Nothing"
+        case .playNext: "Play next"
+        case .addToQueue: "Add to queue"
+        case .like: "Like"
+        }
+    }
+}
+
+/// Equaliser gains the user saved under a name of their own
+public struct EqualiserPreset: Codable, Equatable, Sendable {
+    public var name: String
+    public var gains: [Float]
+
+    public init(name: String, gains: [Float]) {
+        self.name = name
+        self.gains = gains
+    }
 }
 
 public struct Settings: Codable, Equatable, Sendable {
@@ -75,6 +100,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let audioCacheSizes: [Int64] = [20, 40, 100, 250, 500, 1_000, 2_000].map { $0 * 1_000_000 }
     /// The player's row fits no more.
     public static let maxPlayerButtons = 5
+    /// So the menu offering them stays short
+    public static let maxEqualiserPresets = 20
 
     public var muted = false
     public var quality: AudioQuality = .high
@@ -96,6 +123,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var equaliserEnabled = false
     /// Each band's gain in dB, kept while the equaliser is off.
     public var equaliserGains: [Float] = Array(repeating: 0, count: Settings.equaliserFrequencies.count)
+    /// The user's own presets, oldest first, offered after the standard ones
+    public var equaliserPresets: [EqualiserPreset] = []
     public var crossfeed = false
     public var widen = false
     public var mono = false
@@ -156,6 +185,27 @@ public struct Settings: Codable, Equatable, Sendable {
         }
     }
 
+    /// Saves the bands as `name` trimmed, over any preset of that name in any case, answering false for an empty name
+    /// or a full list
+    public mutating func saveEqualiserPreset(named name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        let preset = EqualiserPreset(name: name, gains: equaliserGains)
+        if let index = equaliserPresets.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            equaliserPresets[index] = preset
+        } else if equaliserPresets.count < Self.maxEqualiserPresets {
+            equaliserPresets.append(preset)
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// Matches `name` exactly, as the menu offering it shows it
+    public mutating func removeEqualiserPreset(named name: String) {
+        equaliserPresets.removeAll { $0.name == name }
+    }
+
     /// The pins, for the account they were made on only.
     public func pins(for account: Account?) -> [Card] {
         guard let account, let owner = pinsAccount, Self.same(owner, account) else { return [] }
@@ -208,6 +258,10 @@ public struct Settings: Codable, Equatable, Sendable {
         if let gains = try? file.decodeIfPresent([Float].self, forKey: .equaliserGains), let gains = Self.equaliserGains(gains) {
             equaliserGains = gains
         }
+        let presets: [EqualiserPreset] = file.readEach(.equaliserPresets) ?? []
+        equaliserPresets = Array(presets.filter {
+            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.gains.count == Self.equaliserFrequencies.count
+        }.prefix(Self.maxEqualiserPresets))
         file.read(&crossfeed, .crossfeed)
         file.read(&widen, .widen)
         file.read(&mono, .mono)

@@ -5,29 +5,49 @@ import YTMCore
 struct EqualiserScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @State private var naming = false
+    @State private var presetName = ""
+
+    private static let builtIn = EqualiserBands.presets.map { EqualiserPreset(name: $0.name, gains: $0.gains) }
 
     static func summary(_ settings: Settings) -> String {
-        settings.equaliserEnabled ? preset(matching: settings.equaliserGains) ?? "Custom" : "Off"
+        settings.equaliserEnabled ? title(of: settings.equaliserGains, in: builtIn + settings.equaliserPresets) : "Off"
     }
 
-    private static func preset(matching gains: [Float]) -> String? {
-        EqualiserBands.presets.first { $0.gains == gains }?.name
+    private static func title(of gains: [Float], in presets: [EqualiserPreset]) -> String {
+        presets.first { $0.gains == gains }?.name ?? "Custom"
     }
 
     var body: some View {
         @Bindable var settings = app.settings
         let gains = settings.value.equaliserGains
+        let own = settings.value.equaliserPresets
+        let presets = Self.builtIn + own
         // Scrolling only where ten bands outgrow the screen, as on iPhone Duo's inner display held landscape.
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 SettingRow(label: "Preset", detail: "A starting point; the bands below fine-tune it.") {
                     HStack(spacing: 12) {
                         Menu {
-                            ForEach(EqualiserBands.presets.indices, id: \.self) { index in
-                                Button(EqualiserBands.presets[index].name) { choose(index) }
+                            ForEach(presets.indices, id: \.self) { index in
+                                Button(presets[index].name) { choose(presets[index].gains) }
+                            }
+                            Divider()
+                            Button("Save as preset") {
+                                presetName = ""
+                                naming = true
+                            }
+                            if !own.isEmpty {
+                                Menu("Delete preset") {
+                                    ForEach(own.indices, id: \.self) { index in
+                                        Button(own[index].name, role: .destructive) {
+                                            app.settings.value.removeEqualiserPreset(named: own[index].name)
+                                        }
+                                    }
+                                }
                             }
                         } label: {
-                            PillLabel(title: Self.preset(matching: gains) ?? "Custom", small: true)
+                            PillLabel(title: Self.title(of: gains, in: presets), small: true)
                         }
                         Toggle("Equaliser", isOn: $settings.value.equaliserEnabled)
                             .labelsHidden()
@@ -50,14 +70,29 @@ struct EqualiserScreen: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(theme.menu)
         .navigationTitle("Equaliser")
+        .alert("Save preset", isPresented: $naming) {
+            TextField("Name", text: $presetName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save", action: save)
+                .disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Saves the bands as they are. A preset of the same name is replaced.")
+        }
     }
 
     /// A preset turns the equaliser on too, in one change.
-    private func choose(_ index: Int) {
+    private func choose(_ gains: [Float]) {
         var value = app.settings.value
         value.equaliserEnabled = true
-        value.equaliserGains = EqualiserBands.presets[index].gains
+        value.equaliserGains = gains
         app.settings.value = value
+    }
+
+    private func save() {
+        if !app.settings.value.saveEqualiserPreset(named: presetName),
+           app.settings.value.equaliserPresets.count >= Settings.maxEqualiserPresets {
+            app.showToast("You can keep \(Settings.maxEqualiserPresets) presets. Delete one to save another.")
+        }
     }
 
     /// A drag reports every move, most within the same dB, which change nothing.
