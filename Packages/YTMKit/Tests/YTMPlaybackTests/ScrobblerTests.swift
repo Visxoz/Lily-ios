@@ -16,18 +16,21 @@ struct ScrobblerTests {
         #expect(Scrobbler.playedThrough(moved: 6.5, elapsed: ms(5000), speed: 1) == 0, "too far for the time at 1x")
     }
 
-    @Test func aPlayCountsAfterThirtySecondsOrHalfAShortSong() {
-        #expect(!Scrobbler.playCounts(heard: 1, length: 200), "a skip")
-        #expect(!Scrobbler.playCounts(heard: 29, length: 200))
-        #expect(Scrobbler.playCounts(heard: 30, length: 200))
-        #expect(Scrobbler.playCounts(heard: 10, length: 20), "half a short song")
-        #expect(!Scrobbler.playCounts(heard: 0, length: 0), "an unknown length")
-        #expect(Scrobbler.playCounts(heard: 30, length: 0))
+    @Test func aPlayCountsAfterItsDelayOrHalfAShortSong() {
+        #expect(!Scrobbler.playCounts(heard: 1, length: 200, after: 30), "a skip")
+        #expect(!Scrobbler.playCounts(heard: 29, length: 200, after: 30))
+        #expect(Scrobbler.playCounts(heard: 30, length: 200, after: 30))
+        #expect(Scrobbler.playCounts(heard: 10, length: 20, after: 30), "half a short song")
+        #expect(!Scrobbler.playCounts(heard: 0, length: 0, after: 30), "an unknown length")
+        #expect(Scrobbler.playCounts(heard: 30, length: 0, after: 30))
+        #expect(Scrobbler.playCounts(heard: 10, length: 200, after: 10))
+        #expect(!Scrobbler.playCounts(heard: 59, length: 200, after: 60))
+        #expect(Scrobbler.playCounts(heard: 45, length: 90, after: 60), "half a song shorter than two delays")
     }
 
     @Test func aShortSongReachesSpeedDialOnceWithoutAScrobble() {
         var scrobbler = Scrobbler()
-        scrobbler.start(song("a"))
+        scrobbler.start(song("a"), countsAfter: 30)
         var at = ContinuousClock.now
         _ = scrobbler.heard(position: 0, length: 20, speed: 1, at: at)
         at += .milliseconds(250)
@@ -57,7 +60,7 @@ struct ScrobblerTests {
 
     @Test func scrobblesOnceWhatWasHeardCounts() {
         var scrobbler = Scrobbler()
-        scrobbler.start(song("a"))
+        scrobbler.start(song("a"), countsAfter: 60)
         let start = ContinuousClock.now
         let result1 = scrobbler.heard(position: 0, length: 60, speed: 1, at: start)
         #expect(result1.scrobble == nil)

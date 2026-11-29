@@ -38,13 +38,29 @@ public struct PlayHistory: Codable, Sendable {
         tracks.removeAll { $0.id == track.id }
         tracks.insert(track, at: 0)
         skipped.insert(track.id)
-        if tracks.count > Self.limit {
-            for dropped in tracks[Self.limit...] { skipped.remove(dropped.id) }
-            tracks.removeLast(tracks.count - Self.limit)
-        }
+        trim()
     }
 
     public mutating func markHeard(_ id: String) {
         skipped.remove(id)
+    }
+
+    /// Takes the song out for `putBack`, its skip staying so a play that counts meanwhile comes back heard
+    public mutating func remove(_ id: String) -> (track: Track, at: Int)? {
+        guard let at = tracks.firstIndex(where: { $0.id == id }) else { return nil }
+        return (tracks.remove(at: at), at)
+    }
+
+    /// Unless it has played again since
+    public mutating func putBack(_ track: Track, at: Int) {
+        guard !tracks.contains(where: { $0.id == track.id }) else { return }
+        tracks.insert(track, at: min(at, tracks.count))
+        trim()
+    }
+
+    private mutating func trim() {
+        guard tracks.count > Self.limit else { return }
+        for dropped in tracks[Self.limit...] { skipped.remove(dropped.id) }
+        tracks.removeLast(tracks.count - Self.limit)
     }
 }

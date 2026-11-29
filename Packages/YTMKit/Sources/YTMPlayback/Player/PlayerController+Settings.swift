@@ -30,7 +30,7 @@ extension PlayerController {
     }
 
     /// Plays go to the account's YouTube history, and their watch time with them.
-    var reportsToYouTube: Bool { signedIn && settings.value.youtubeHistory }
+    var reportsToYouTube: Bool { signedIn && settings.value.youtubeHistory && !settings.value.historyPaused }
 
     /// Call after signing in or out. Dropping the saved Home, the old account's, is the caller's job.
     public func accountDidChange() async {

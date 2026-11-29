@@ -5,25 +5,31 @@ import YTMCore
 /// Only `PlayerController.recordPlay` calls it, so a play is recorded in one place.
 @MainActor final class PlayRecorder {
     private let history: LocalHistory
+    private let settings: SettingsStore
     private let music: any MusicService
     private let scrobbling: [any Scrobbling]
     private var scrobbler = Scrobbler()
     /// Set while the play is reported to YouTube.
     private var watch: WatchReport?
+    /// Whether the play under way went into the phone's history, the only case it's marked heard
+    private var kept = false
 
-    init(history: LocalHistory, music: any MusicService, scrobbling: [any Scrobbling]) {
+    init(history: LocalHistory, settings: SettingsStore, music: any MusicService, scrobbling: [any Scrobbling]) {
         self.history = history
+        self.settings = settings
         self.music = music
         self.scrobbling = scrobbling
     }
 
     /// `reportToYouTube` adds the song to the account's history, so its recommendations and Listen again follow what
     /// plays here too, then reports the time heard. Gapless, repeat and restarting start a play without stopping, so
-    /// the last one's time goes first.
+    /// the last one's time goes first, and with history paused only scrobbling hears of it, as the caller passes no
+    /// `reportToYouTube`
     func record(_ track: Track, reportToYouTube: Bool, paused: Bool) {
         flushWatch(.last, paused: paused, reporting: reportToYouTube)
-        history.record(track)
-        scrobbler.start(track)
+        kept = !settings.value.historyPaused
+        if kept { history.record(track) }
+        scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter))
         // A task each, so one service's slow answer holds up no other.
         for service in scrobbling {
             Task { await service.nowPlaying(track) }
@@ -51,7 +57,7 @@ import YTMCore
         watch?.tick(position: position, speed: speed, at: .now)
         flushWatch(.due, paused: false, reporting: reporting)
         let (heard, scrobble) = scrobbler.heard(position: position, length: length, speed: speed)
-        if let heard { history.markHeard(heard.id) }
+        if let heard, kept { history.markHeard(heard.id) }
         guard let play = scrobble else { return }
         for service in scrobbling {
             Task { await service.scrobble(play.track, startedAt: play.startedAt) }

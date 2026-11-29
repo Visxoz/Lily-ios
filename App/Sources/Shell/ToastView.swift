@@ -1,5 +1,17 @@
 import SwiftUI
 
+struct Toast: Equatable {
+    let id: Int
+    let message: String
+    /// Shows an Undo button that runs this
+    let undo: (() -> Void)?
+
+    /// By `id` alone, unique to each toast
+    nonisolated static func == (a: Toast, b: Toast) -> Bool {
+        a.id == b.id
+    }
+}
+
 struct ToastView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
@@ -13,6 +25,16 @@ struct ToastView: View {
                     Text(toast.message)
                         .scaledFont(14, weight: .semibold)
                         .foregroundStyle(theme.text)
+                    if toast.undo != nil {
+                        Button { app.closeToast(undoing: true) } label: {
+                            Text("Undo")
+                                .scaledFont(14, weight: .bold)
+                                .foregroundStyle(theme.accent)
+                                // Inside the label and past the padding, so the tap needn't land on the word
+                                .contentShape(Rectangle().inset(by: -12))
+                        }
+                        .buttonStyle(PressScale(scale: 0.95))
+                    }
                 }
                 // Keeps the petal as tall as the text rather than the screen.
                 .fixedSize(horizontal: false, vertical: true)
@@ -32,6 +54,7 @@ struct ToastView: View {
             }
         }
         .animation(Theme.normal, value: app.toast)
-        .allowsHitTesting(false)
+        // Only a toast with Undo takes taps, others let them through to the page
+        .allowsHitTesting(app.toast?.undo != nil)
     }
 }

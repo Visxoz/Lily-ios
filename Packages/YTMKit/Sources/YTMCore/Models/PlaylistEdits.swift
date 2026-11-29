@@ -26,28 +26,29 @@ public enum Successor: Equatable, Sendable {
 extension Page {
     /// Takes the entry out of the page's songs: where it was, the song, and the entry that followed it.
     public mutating func takeEntry(_ entry: String) -> (at: Int, track: Track, next: String?)? {
-        let taken = editSongs { tracks -> (at: Int, track: Track, next: String?)? in
-            guard let at = tracks.firstIndex(where: { $0.setVideoId == entry }) else { return nil }
-            let track = tracks.remove(at: at)
-            return (at, track, tracks.indices.contains(at) ? tracks[at].setVideoId : nil)
-        }
-        if taken != nil { recount(-1) }
-        return taken
+        guard let taken = takeSong(where: { $0.setVideoId == entry }) else { return nil }
+        recount(-1)
+        return (taken.at, taken.track, taken.next?.setVideoId)
     }
 
     /// Puts `track` among the page's songs before the entry `before`, last without one, or at `at` should that
     /// entry be gone too; answers where. Nil should the songs hold it already, as a fresh copy would.
     public mutating func putEntry(_ track: Track, before: String?, at: Int) -> Int? {
-        let put = editSongs { tracks -> Int? in
-            guard !tracks.contains(where: { $0.setVideoId == track.setVideoId }) else { return nil }
-            let index = before.map { before in
-                tracks.firstIndex { $0.setVideoId == before } ?? min(at, tracks.count)
-            } ?? tracks.count
-            tracks.insert(track, at: index)
-            return index
+        let put = putSong(track, unless: { $0.setVideoId == track.setVideoId }) { tracks in
+            before.map { before in tracks.firstIndex { $0.setVideoId == before } ?? min(at, tracks.count) } ?? tracks.count
         }
         if put != nil { recount(1) }
         return put
+    }
+
+    /// Takes a play out of YouTube's History by its row's token, uncounted as History shows no count
+    public mutating func takeHistoryRow(_ token: String) -> (at: Int, track: Track)? {
+        takeSong(where: { $0.historyToken == token }).map { ($0.at, $0.track) }
+    }
+
+    /// Puts a taken play back at `at`, unless the songs hold it already
+    public mutating func putHistoryRow(_ track: Track, at: Int) -> Int? {
+        putSong(track, unless: { $0.historyToken == track.historyToken }) { min(at, $0.count) }
     }
 
     /// Moves the entry before `before`, as `putEntry` places it: from where to where, and the entry that followed it.
@@ -89,6 +90,26 @@ extension Page {
             self.header?.saved = on
         }
         return true
+    }
+
+    /// Takes the first song `matching` out of the page's songs, answering where it was, the song and the one after it
+    private mutating func takeSong(where matching: (Track) -> Bool) -> (at: Int, track: Track, next: Track?)? {
+        editSongs { tracks -> (at: Int, track: Track, next: Track?)? in
+            guard let at = tracks.firstIndex(where: matching) else { return nil }
+            let track = tracks.remove(at: at)
+            return (at, track, tracks.indices.contains(at) ? tracks[at] : nil)
+        }
+    }
+
+    /// Puts `track` among the page's songs where `index` says, answering where, nil should a song `matching` be there
+    /// already as in a fresh copy
+    private mutating func putSong(_ track: Track, unless matching: (Track) -> Bool, at index: ([Track]) -> Int) -> Int? {
+        editSongs { tracks -> Int? in
+            guard !tracks.contains(where: matching) else { return nil }
+            let at = index(tracks)
+            tracks.insert(track, at: at)
+            return at
+        }
     }
 
     private mutating func editSongs<R>(_ edit: (inout [Track]) -> R?) -> R? {

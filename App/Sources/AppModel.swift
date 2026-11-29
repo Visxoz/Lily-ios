@@ -23,11 +23,6 @@ final class TabNavigation {
     var routes: [Route] = []
 }
 
-struct Toast: Equatable {
-    let id: Int
-    let message: String
-}
-
 /// Everything here runs on the main actor; the services do their work off it.
 @Observable
 final class AppModel {
@@ -107,6 +102,8 @@ final class AppModel {
     /// The launch's Home request, which the first load of Home takes over.
     @ObservationIgnored var homeAhead: Task<Page, any Error>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    /// YouTube history removals waiting out their Undo, each sending itself
+    @ObservationIgnored var historyRemovals: [UUID: () async -> Void] = [:]
     /// Each scrobbling service's wait to connect, which outlives Settings.
     private var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var downloadTime = UIBackgroundTaskIdentifier.invalid
@@ -334,14 +331,22 @@ final class AppModel {
         scrobbleWaits.removeValue(forKey: ObjectIdentifier(service))?.cancel()
     }
 
-    func showToast(_ message: String) {
-        toast = Toast(id: (toast?.id ?? 0) + 1, message: message)
+    /// `undo` adds an Undo button
+    func showToast(_ message: String, undo: (() -> Void)? = nil) {
+        toast = Toast(id: (toast?.id ?? 0) + 1, message: message, undo: undo)
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: Self.toastFor)
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
+    }
+
+    /// Closes only a toast with Undo, running that first when `undoing`
+    func closeToast(undoing: Bool) {
+        guard let undo = toast?.undo else { return }
+        if undoing { undo() }
+        toast = nil
     }
 
     /// iOS gives downloads only a short while in the background; while music plays they carry on anyway.

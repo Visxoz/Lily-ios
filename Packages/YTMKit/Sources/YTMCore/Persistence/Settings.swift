@@ -145,6 +145,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var balance: Float = 0
     /// Report songs played to the signed-in account's YouTube history.
     public var youtubeHistory = true
+    /// Plays go to neither the phone's history nor YouTube's, though scrobbling carries on
+    public var historyPaused = false
+    /// Seconds a song must play, or half of a shorter one, before its play reaches Speed dial, one of `playCountDelays`
+    public var playCountsAfter = 30
     public var ratingButtons = true
     public var playerButtons: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
     public var look: Look = .black
@@ -291,6 +295,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&balance, .balance)
         balance = min(max(balance, -1), 1)
         file.read(&youtubeHistory, .youtubeHistory)
+        file.read(&historyPaused, .historyPaused)
+        file.read(&playCountsAfter, .playCountsAfter) { Self.playCountDelays.contains($0) }
         file.read(&ratingButtons, .ratingButtons)
         // Over the cap, the first shown.
         if let actions: [PlayerAction] = file.readEach(.playerButtons) {

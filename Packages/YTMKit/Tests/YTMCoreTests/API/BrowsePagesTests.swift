@@ -520,4 +520,39 @@ private actor Counter {
         #expect(YTMusic.historyTracks(in: page).map(\.id) == ["v1", "v2", "v3"])
         #expect(YTMusic.historyTracks(in: try json("{}")).isEmpty)
     }
+
+    @Test func eachRowKeepsItsRemovalToken() throws {
+        let menu = #"""
+        "menu":{"menuRenderer":{"items":[
+          {"menuServiceItemRenderer":{"icon":{"iconType":"QUEUE_PLAY_NEXT"},"serviceEndpoint":{"queueAddEndpoint":{}}}},
+          {"menuServiceItemRenderer":{"icon":{"iconType":"REMOVE_FROM_HISTORY"},"serviceEndpoint":{"feedbackEndpoint":{"feedbackToken":"T1"}}}}]}}
+        """#
+        let removable = #"{"musicResponsiveListItemRenderer":{\#(menu),"playlistItemData":{"videoId":"v1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song 1"}]}}}]}}"#
+        let page = try json(#"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicShelfRenderer":{"contents":[\#(removable), \#(row(2))]}}]}}}}]}}}
+        """#)
+        let tracks = YTMusic.historyTracks(in: page)
+        #expect(tracks.map(\.historyToken) == ["T1", nil])
+        #expect(YTMusic.historyToken("AB9zfp-_+/=") == "AB9zfp-_+/=")
+        #expect(YTMusic.historyToken("A\"B") == nil && YTMusic.historyToken("") == nil && YTMusic.historyToken(nil) == nil)
+        #expect(YTMusic.historyToken(String(repeating: "A", count: 1_025)) == nil, "too long")
+
+        var history = Page(header: PageHeader(title: "History"), sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
+        let removed = history.takeHistoryRow("T1")
+        let taken = try #require(removed)
+        #expect(taken.at == 0 && history.headerTracks.map(\.id) == ["v2"])
+        let gone = history.takeHistoryRow("T1")
+        #expect(gone == nil)
+        let back = history.putHistoryRow(taken.track, at: taken.at)
+        let twice = history.putHistoryRow(taken.track, at: taken.at)
+        #expect(back == 0 && twice == nil, "never twice")
+        #expect(history.headerTracks.map(\.id) == ["v1", "v2"])
+    }
+
+    @Test func onlyAnAnswerSayingSoIsARefusal() throws {
+        #expect(YTMusic.historyRemoved(try json(#"{"feedbackResponses":[{"isProcessed":true}]}"#)))
+        #expect(YTMusic.historyRemoved(try json("{}")))
+        #expect(!YTMusic.historyRemoved(try json(#"{"feedbackResponses":[{"isProcessed":false}]}"#)))
+    }
 }

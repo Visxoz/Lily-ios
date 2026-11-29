@@ -37,6 +37,8 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     /// The entry's own ID in the account's playlist it was read from, which removing or moving it takes. Never
     /// saved, as it means nothing away from that playlist's page.
     public var setVideoId: String?
+    /// Takes this play out of the account's YouTube history, on that page's rows alone and never saved
+    public var historyToken: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, artists, album, duration, thumbnail, trackNumber, isVideo

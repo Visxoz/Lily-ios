@@ -14,6 +14,7 @@ struct TrackMenu: View {
         TrackDownloadItem(track: track)
 
         TrackLibraryMenu(track: track)
+        HistoryItem(track: track)
 
         Divider()
         TrackLinks(track: track)

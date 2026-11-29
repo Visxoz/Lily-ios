@@ -9,16 +9,30 @@ struct AccountSettings: View {
         AccountRow()
         if app.isSignedIn {
             ToggleRow(
-                label: "YouTube history",
-                detail: "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them.",
-                isOn: $settings.value.youtubeHistory
-            )
-            ToggleRow(
                 label: "Like and dislike buttons",
                 detail: "Shows them beside the song playing. Liking adds a song to your Liked music; disliking steers your recommendations away from it.",
                 isOn: $settings.value.ratingButtons
             )
+            ToggleRow(
+                label: "YouTube history",
+                detail: "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them.",
+                isOn: $settings.value.youtubeHistory
+            )
+            .disabled(paused)
+            SettingRow(
+                label: "Plays count after",
+                detail: "How long a song must play before it joins Home's Speed dial. Half of a shorter song is enough.",
+                stacked: true
+            ) {
+                ChoicePills(choices: Settings.playCountDelays.map { ($0, "\($0) s") }, selection: $settings.value.playCountsAfter)
+            }
+            .disabled(paused)
         }
+        ToggleRow(
+            label: "Pause history",
+            detail: "Songs you play aren't added to your history, here or on YouTube. Last.fm and ListenBrainz still get them.",
+            isOn: $settings.value.historyPaused
+        )
         LastFMRow()
         ListenBrainzRow()
         ProxyRow()

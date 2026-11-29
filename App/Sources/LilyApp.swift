@@ -25,6 +25,7 @@ struct LilyApp: App {
             switch phase {
             case .background:
                 app.player.persistSession()
+                Task { await app.sendHistoryRemovals() }
                 // Asked for on every exit, as the last background allowance may have run out.
                 app.keepDownloading(app.player.downloads.isActive)
             case .active:

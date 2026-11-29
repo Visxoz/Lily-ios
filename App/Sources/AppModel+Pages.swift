@@ -24,12 +24,14 @@ extension AppModel {
     /// History isn't cached, so a song just played shows next time. Leaving the screen doesn't cancel the request: the
     /// page still lands in the cache. If YouTube fails, a downloaded album or playlist falls back to the phone's songs.
     func fetchPage(_ route: Route) async throws -> Page {
-        if let load = pageLoads[route] { return try await load.value }
+        // A History load under way may predate plays taken off it
+        if let load = pageLoads[route], route != .history || historyRemovals.isEmpty { return try await load.value }
         let generation = accountGeneration
         let edits = pageEdits[route]
         let ahead = route == .home ? homeAhead.take() : nil
         let load = Task<Page, any Error> { [api] in
             defer { if generation == self.accountGeneration { self.pageLoads[route] = nil } }
+            if route == .history { await self.sendHistoryRemovals() }
             let page: Page
             do {
                 if let ahead {

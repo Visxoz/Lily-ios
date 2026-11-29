@@ -164,7 +164,7 @@ public struct MotionClip: Sendable {
         self.audio = audio
         self.store = store
         chooser = StreamChooser(music: music)
-        recorder = PlayRecorder(history: history, music: music, scrobbling: scrobbling)
+        recorder = PlayRecorder(history: history, settings: settings, music: music, scrobbling: scrobbling)
         (toasts, toastSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
         downloads = Downloads(music: music, chooser: chooser, settings: settings, history: history, store: store, toasts: toastSink)
         if system {

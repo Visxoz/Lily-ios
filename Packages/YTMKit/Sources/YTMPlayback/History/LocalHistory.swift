@@ -77,6 +77,18 @@ import YTMCore
         saveSoon()
     }
 
+    /// Returns what `putBack` takes to undo it
+    public func remove(_ id: String) -> (track: Track, at: Int)? {
+        let removed = history.remove(id)
+        if removed != nil { saveSoon() }
+        return removed
+    }
+
+    public func putBack(_ track: Track, at: Int) {
+        history.putBack(track, at: at)
+        saveSoon()
+    }
+
     private func saveSoon() {
         saving.schedule { [weak self] in
             guard let self else { return }

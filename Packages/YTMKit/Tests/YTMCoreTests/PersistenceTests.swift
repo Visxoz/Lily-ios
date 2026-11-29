@@ -14,6 +14,12 @@ import Testing
         #expect(settings.equaliserGains == Array(repeating: 0, count: 10))
     }
 
+    @Test func onlyAnOfferedPlayDelayIsKept() throws {
+        #expect(try decode(#"{"playCountsAfter": 60, "historyPaused": true}"#).playCountsAfter == 60)
+        #expect(try decode(#"{"playCountsAfter": 45}"#).playCountsAfter == 30)
+        #expect(try decode(#"{"historyPaused": true}"#).historyPaused)
+    }
+
     @Test func sixOldEqualiserBandsCarryOverToTen() throws {
         // 31 Hz holds the old lowest, at 60 Hz; 62 Hz is just past it. 250 Hz is about halfway, in octaves,
         // from 150 to 400 Hz.
@@ -226,6 +232,26 @@ import Testing
         #expect(history.heard.isEmpty, "a skipped replay")
         let saved = try JSONDecoder().decode(PlayHistory.self, from: JSONEncoder().encode(history))
         #expect(saved.skipped == ["a", "b"])
+    }
+
+    @Test func aRemovedSongGoesBackWhereItWas() throws {
+        var history = PlayHistory()
+        for id in ["c", "b", "a"] { history.record(Track(id: id, title: id)) }
+        let taken = history.remove("b")
+        let removed = try #require(taken)
+        #expect(history.tracks.map(\.id) == ["a", "c"] && removed.at == 1)
+        let twice = history.remove("b")
+        #expect(twice == nil)
+        history.markHeard("b")
+        history.putBack(removed.track, at: removed.at)
+        #expect(history.tracks.map(\.id) == ["a", "b", "c"])
+        #expect(history.heard.map(\.id) == ["b"], "heard long enough while it was out")
+
+        let first = history.remove("a")
+        let again = try #require(first)
+        history.record(Track(id: "a", title: "a"))
+        history.putBack(again.track, at: again.at)
+        #expect(history.tracks.map(\.id) == ["a", "b", "c"], "played again meanwhile, so not put back twice")
     }
 
     @Test func aFileFromBeforeSkipsCountsEveryPlayAsHeard() throws {

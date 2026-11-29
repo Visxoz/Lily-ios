@@ -106,6 +106,7 @@ struct PageContent: View {
             arrived = true
         }
         .environment(\.showsPinBadges, route.showsPinBadges)
+        .environment(\.historyRows, route == .history ? model.map(HistoryRows.youtube) ?? HistoryRows.local : nil)
         .modifier(PlaylistDialogs(dialog: $dialog, name: $newName, title: page.header?.title ?? "", model: model))
     }
 
