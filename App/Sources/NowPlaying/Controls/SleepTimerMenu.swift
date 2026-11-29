@@ -5,6 +5,7 @@ import YTMPlayback
 /// The player's button, or with `inMenu` a submenu of its menu.
 struct SleepTimerMenu: View {
     private static let minutes = [15, 30, 45, 60]
+    private static let songs = [2, 3, 5, 10]
 
     var inMenu = false
 
@@ -24,6 +25,9 @@ struct SleepTimerMenu: View {
                 Button("\(minutes) minutes") { player.setSleepTimer(.at(.now.addingTimeInterval(Double(minutes) * 60))) }
             }
             Button("End of song") { player.setSleepTimer(.endOfSong) }
+            ForEach(Self.songs, id: \.self) { songs in
+                Button("\(songs) songs") { player.setSleepTimer(.songs(songs)) }
+            }
         } label: {
             if inMenu {
                 // The button's dot can't show in a menu.
@@ -42,7 +46,8 @@ struct SleepTimerMenu: View {
     private func status(_ timer: SleepTimer?) -> String? {
         switch timer {
         case .at(let date): "Pauses at \(date.formatted(date: .omitted, time: .shortened))"
-        case .endOfSong: "Stops at the end of this song"
+        case .songs(1): "Stops at the end of this song"
+        case .songs(let left): "Stops after this song and \(left - 1) more"
         case nil: nil
         }
     }

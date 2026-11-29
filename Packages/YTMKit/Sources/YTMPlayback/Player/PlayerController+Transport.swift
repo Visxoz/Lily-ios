@@ -25,6 +25,7 @@ extension PlayerController {
     /// failures no longer count towards the run that stops playback.
     public func next() {
         playback.failures = 0
+        countSleepSong()
         next(user: true)
     }
 
@@ -125,7 +126,7 @@ extension PlayerController {
             return
         }
         guard settings.value.autoplay, !queue.isEmpty, let seed = queue.current?.id else {
-            if !user { stop() }
+            if !user { stopAtQueueEnd() }
             return
         }
         let generation = playback.generation
@@ -155,7 +156,7 @@ extension PlayerController {
             if queue.advance(user: true, repeat: repeatMode) != nil {
                 startCurrent()
             } else {
-                stop()
+                stopAtQueueEnd()
             }
         }
     }

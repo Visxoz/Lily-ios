@@ -11,6 +11,7 @@ extension PlayerController {
         case .advanced(let id):
             if let queued = gapless.queued, queued.itemID == id {
                 gapless.forget()
+                countSleepSong()
                 advanceGapless(to: queued)
             } else {
                 // A song the player no longer had queued crossed over, as the queue changed or a sleep timer was set

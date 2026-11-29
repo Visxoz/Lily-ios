@@ -38,6 +38,67 @@ struct SleepTimerTests {
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
     }
 
+    @Test func songsCountDownThroughAnEndAndACrossingThenStopOnTheLast() async {
+        let rig = await playing("a", "b", "c", "d")
+        rig.player.setSleepTimer(.songs(3))
+        rig.player.handle(.finished)
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(rig.player.current?.id == "b")
+        #expect(rig.player.sleepTimer == .songs(2))
+
+        rig.audio.currentTime = 190
+        rig.player.onTick()
+        await rig.settle()
+        let queued = rig.audio.next
+        #expect(queued?.id.hasPrefix("c#") == true, "the next still queues before the last song")
+        rig.player.handle(.advanced(id: queued?.id ?? ""))
+        await rig.settle()
+        #expect(rig.player.current?.id == "c")
+        #expect(rig.player.sleepTimer == .endOfSong)
+
+        rig.player.onTick()
+        await rig.settle()
+        #expect(rig.audio.next?.id.hasPrefix("d#") != true, "nothing queued after the last")
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(rig.player.current?.id == "c")
+        #expect(!rig.player.isPlaying)
+        #expect(rig.player.sleepTimer == nil)
+    }
+
+    @Test func aSkipCountsButLeavesTheLastSongToEnd() async {
+        let rig = await playing("a", "b", "c")
+        rig.player.setSleepTimer(.songs(2))
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.player.current?.id == "b")
+        #expect(rig.player.sleepTimer == .endOfSong)
+
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.player.current?.id == "c")
+        #expect(rig.player.sleepTimer == .endOfSong, "the stop moves to the song skipped to")
+    }
+
+    /// With autoplay on, its radio comes back empty
+    @Test(arguments: [false, true]) func theQueueRunningOutEndsTheCount(autoplay: Bool) async {
+        let rig = await playing("a")
+        rig.settings.value.autoplay = autoplay
+        rig.player.apply(rig.settings.value)
+        rig.player.setSleepTimer(.songs(3))
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(!rig.player.isPlaying)
+        #expect(rig.player.sleepTimer == nil)
+    }
+
+    @Test func aCountBelowOneStopsOnThisSong() async {
+        let rig = await playing("a")
+        rig.player.setSleepTimer(.songs(0))
+        #expect(rig.player.sleepTimer == .endOfSong)
+    }
+
     @Test func timedPausesOnceItIsDue() async {
         let rig = await playing("a")
         rig.player.setSleepTimer(.at(.now))
