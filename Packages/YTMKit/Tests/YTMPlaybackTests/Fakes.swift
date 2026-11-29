@@ -35,6 +35,9 @@ final class FakeMusic: MusicService {
         var playerUnprepared = false
         var lyrics: [String: Lyrics] = [:]
         var lyricsFail = false
+        var lyricsOnHold = false
+        /// Each site's lyrics by video ID, for choosing by hand
+        var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
         var sung: [String: [Range<Double>]] = [:]
         var songVersions: [String: Track] = [:]
         /// Playlists and albums as `page` and `loadStep` serve them, a batch at a time.
@@ -109,6 +112,8 @@ final class FakeMusic: MusicService {
     func cutOffStreams(of client: String) {
         log("cut off \(client)")
     }
+
+    func lyricsHeld(since start: ContinuousClock.Instant) -> Bool { state.withLock(\.lyricsOnHold) }
 
     func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
         log("premium \(videoId)")

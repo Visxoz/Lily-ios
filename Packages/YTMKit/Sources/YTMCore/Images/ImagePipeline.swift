@@ -29,8 +29,8 @@ public final class ImagePipeline: Sendable {
     private static let kept = FileStore.shared.downloads.appending(path: "Artwork", directoryHint: .isDirectory)
     /// How long the URL cache's copy is used before it is fetched again, as artwork can change under the same URL.
     private static let maxAge: TimeInterval = 30 * 24 * 60 * 60
-    /// HTTP's dates, as `Sun, 06 Nov 1994 08:49:37 GMT`.
-    private static let httpDate = Date.ParseStrategy(
+    /// HTTP's dates, as `Sun, 06 Nov 1994 08:49:37 GMT`, `Retry-After`'s too
+    static let httpDate = Date.ParseStrategy(
         format: "\(weekday: .abbreviated), \(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) GMT",
         locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt
     )

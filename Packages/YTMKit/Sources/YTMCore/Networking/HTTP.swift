@@ -124,14 +124,18 @@ enum HTTP {
     }
 
     /// The body as it arrives, checked as `data` is, without retries. Only the answer's status is checked here:
-    /// reading the bytes can still fail, as on a stall. `allowing` admits one more host, not for redirects.
+    /// reading the bytes can still fail, as on a stall. `allowing` admits one more host, not for redirects, `answered`
+    /// sees the answer
     static func bytes(
-        for request: URLRequest, allowing extra: String? = nil, session: URLSession = api
+        for request: URLRequest, allowing extra: String? = nil, session: URLSession = api,
+        answered: (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> URLSession.AsyncBytes {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
         do {
             let (bytes, response) = try await session.bytes(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let http = response as? HTTPURLResponse
+            if let http { answered(http) }
+            let status = http?.statusCode ?? 0
             guard (200..<300).contains(status) else {
                 bytes.task.cancel()
                 throw YTMError(status: status)

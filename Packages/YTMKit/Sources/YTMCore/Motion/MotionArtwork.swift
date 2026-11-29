@@ -343,7 +343,7 @@ enum MotionLookup {
 
     /// On `HTTP.clips`, so a script of several MB ends only on silence, and playlists share their clip's connection.
     static func fetch(_ url: URL, cellular: Bool) async throws -> Data {
-        try await HTTP.data(for: request(url, cellular: cellular), session: HTTP.clips).0
+        try await ThirdParty.shared.data(for: request(url, cellular: cellular), session: HTTP.clips)
     }
 }
 

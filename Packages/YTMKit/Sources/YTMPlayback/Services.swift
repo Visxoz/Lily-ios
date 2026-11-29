@@ -20,6 +20,8 @@ protocol MusicService: Sendable {
     func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool)
     func songVersion(of video: Track) async throws -> Track?
     func lyrics(for track: Track) async throws -> Lyrics?
+    func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics]
+    func lyricsHeld(since start: ContinuousClock.Instant) -> Bool
     func sung(videoId: String) async throws -> [Range<Double>]?
     func rating(videoId: String) async throws -> Rating
     func rate(videoId: String, _ rating: Rating) async throws

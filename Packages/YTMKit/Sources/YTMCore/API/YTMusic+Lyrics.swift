@@ -1,6 +1,11 @@
 import Foundation
 
 extension YTMusic {
+    /// Whether a lyrics site was on hold since `start`, leaving lyrics found then incomplete and not worth keeping
+    public func lyricsHeld(since start: ContinuousClock.Instant) -> Bool {
+        [LyricsHub.host, "lrc.red", "lrclib.net", "mobileservice.kugou.com", "krcs.kugou.com"].contains { ThirdParty.shared.isHeld($0, at: start) }
+    }
+
     /// YouTube's lyrics, or another site's better ones that agree with them. Nil when there are none.
     /// Only YouTube's failure throws, so the song is asked again rather than shown unchecked.
     @concurrent

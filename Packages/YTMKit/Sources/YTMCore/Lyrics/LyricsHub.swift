@@ -37,6 +37,20 @@ public enum LyricsHub {
         request.httpBody = LyricsSite.query([
             "videoId": track.id, "song": track.title, "artist": track.artistNames, "duration": track.duration.map(String.init), "token": jwt,
         ]).map { Data($0.utf8) }
+        // A song's lyrics loading while being fetched ahead share the one answer
+        return try? await reads.value(for: Read(body: request.httpBody, providers: providers)) { [request] in
+            await read(request, jwt: jwt, awaiting: providers)
+        }
+    }
+
+    private struct Read: Hashable, Sendable {
+        let body: Data?
+        let providers: Set<String>?
+    }
+
+    private static let reads = Joined<Read, Found?>()
+
+    private static func read(_ request: URLRequest, jwt: String, awaiting providers: Set<String>?) async -> Found? {
         let bytes: URLSession.AsyncBytes
         do {
             guard let answer = try await LyricsSite.stream(request) else { return nil }
@@ -191,7 +205,8 @@ actor HubPass {
     }
 
     private func renew() {
-        guard !renewing, ContinuousClock.now >= retryAfter, let check else { return }
+        // Not while the hub is on hold, as no pass could be had and the check would be wasted
+        guard !renewing, ContinuousClock.now >= retryAfter, let check, !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
         renewing = true
         Task {
             let outcome = await check()

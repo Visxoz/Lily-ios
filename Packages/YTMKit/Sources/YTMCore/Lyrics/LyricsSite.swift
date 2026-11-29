@@ -35,7 +35,7 @@ enum LyricsSite {
 
     static func send(_ request: URLRequest) async throws -> Data? {
         do {
-            return try await HTTP.data(for: prepared(request)).0
+            return try await ThirdParty.shared.data(for: prepared(request))
         } catch let error as YTMError where error.status == 404 {
             return nil
         }
@@ -44,7 +44,7 @@ enum LyricsSite {
     /// `send`'s answer as it arrives, for one sent in parts.
     static func stream(_ request: URLRequest) async throws -> URLSession.AsyncBytes? {
         do {
-            return try await HTTP.bytes(for: prepared(request))
+            return try await ThirdParty.shared.bytes(for: prepared(request))
         } catch let error as YTMError where error.status == 404 {
             return nil
         }

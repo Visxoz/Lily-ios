@@ -179,7 +179,7 @@ actor SpotifyCanvas {
 
     @concurrent
     private static func scrape(savingTo file: URL, cellular: Bool) async throws -> Config {
-        let page = try await HTTP.data(for: request("https://open.spotify.com/", cellular: cellular)).0
+        let page = try await ThirdParty.shared.data(for: request("https://open.spotify.com/", cellular: cellular))
         guard let script = scriptURL(inPage: String(decoding: page, as: UTF8.self)) else {
             throw YTMError(.parse, "Spotify's player script wasn't found.")
         }
@@ -197,7 +197,7 @@ actor SpotifyCanvas {
             cellular: cellular
         )
         request.setValue("sp_dc=\(cookie)", forHTTPHeaderField: "Cookie")
-        let answer = try JSON(data: try await HTTP.data(for: request).0)
+        let answer = try JSON(data: try await ThirdParty.shared.data(for: request))
         if answer["isAnonymous"].bool == true { throw notSession }
         guard let bearer = answer["accessToken"].string, let expires = answer["accessTokenExpirationTimestampMs"].double else {
             throw YTMError(.parse, "Spotify's token answer couldn't be read.")
@@ -225,7 +225,7 @@ actor SpotifyCanvas {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data
         do {
-            data = try await HTTP.data(for: request).0
+            data = try await ThirdParty.shared.data(for: request)
         } catch let error as YTMError where error.status == 400 || error.status == 412 {
             // Spotify answers a hash it no longer knows with 412 "Invalid query hash".
             throw searchMoved
@@ -280,7 +280,7 @@ actor SpotifyCanvas {
         request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
         request.setValue("application/protobuf", forHTTPHeaderField: "Accept")
         request.httpBody = canvasRequest(uris)
-        guard let canvases = canvases(in: try await HTTP.data(for: request).0) else {
+        guard let canvases = canvases(in: try await ThirdParty.shared.data(for: request)) else {
             throw YTMError(.parse, "Spotify's Canvas answer couldn't be read.")
         }
         return uris.lazy.compactMap { canvases[$0] }.first

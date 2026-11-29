@@ -100,7 +100,7 @@ extension PlayerController {
             // Once the state below settles: `prefetchSung` waited for these, or asks itself after a failure.
             defer { prefetchSung() }
             // Kept even when the song has changed meanwhile, for when it plays again.
-            if case .success(let found) = result { remember(found, for: id) }
+            if case .success(let found) = fetched { remember(found.lyrics, for: id, picked: picked, provisional: found.provisional) }
             guard !Task.isCancelled, lyricsFor == id else { return }
             switch result {
             case .success(let found):
@@ -127,13 +127,15 @@ extension PlayerController {
             // Not `try?`, which would fold a song without lyrics into a failure.
             let result = await Result { try await fetch() }
             self?.lyricsAhead.remove(id)
-            if case .success(let found) = result { self?.remember(found, for: id) }
+            if case .success(let found) = result { self?.remember(found.lyrics, for: id, picked: picked, provisional: found.provisional) }
             self?.prefetchSung()
         }
     }
 
-    /// Keeps `found` for `id`, starting over once the cache is full.
-    func remember(_ found: Lyrics?, for id: String) {
+    /// Keeps `found` for `id`, starting over once the cache is full, unless the pick has changed since, a picked
+    /// source found none, which may be a failure as its fetch never throws, or the answer is `provisional`
+    func remember(_ found: Lyrics?, for id: String, picked: LyricsSource?, provisional: Bool = false) {
+        guard lyricsPicks[id].source == picked, found != nil || picked == nil, !provisional else { return }
         if lyricsCache.count >= Self.lyricsCacheLimit { lyricsCache.removeAll() }
         // `.some`, as nil assigned through the subscript would remove the entry.
         lyricsCache[id] = .some(found)
