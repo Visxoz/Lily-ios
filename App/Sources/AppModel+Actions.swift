@@ -1,4 +1,5 @@
 import Foundation
+import LinkPresentation
 import UIKit
 import YTMCore
 
@@ -95,5 +96,44 @@ extension AppModel {
     func copyLink(_ link: String) {
         UIPasteboard.general.string = link
         showToast("Link copied")
+    }
+
+    /// UIKit's sheet with a plain URL, as Messenger's extension closes at once on ShareLink's.
+    func share(_ link: String, title: String) {
+        guard let url = URL(string: link), var top = UIApplication.shared.activeWindow?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        let sheet = UIActivityViewController(activityItems: [SharedLink(url: url, title: title)], applicationActivities: nil)
+        // A popover in regular width (the opened Duo) needs an anchor; iOS keeps it off the fold.
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = top.view.bounds
+            popover.permittedArrowDirections = []
+        }
+        top.present(sheet, animated: true)
+    }
+}
+
+/// Gives the sheet its title; nonisolated, as UIKit names no thread for these calls.
+nonisolated private final class SharedLink: NSObject, UIActivityItemSource {
+    let url: URL
+    let title: String
+
+    init(url: URL, title: String) {
+        self.url = url
+        self.title = title
+    }
+
+    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any { url }
+
+    func activityViewController(_ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+        url
+    }
+
+    func activityViewControllerLinkMetadata(_ activityViewController: UIActivityViewController) -> LPLinkMetadata? {
+        let metadata = LPLinkMetadata()
+        metadata.originalURL = url
+        metadata.url = url
+        metadata.title = title
+        return metadata
     }
 }

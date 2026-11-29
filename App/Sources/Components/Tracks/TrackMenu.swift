@@ -86,9 +86,7 @@ struct LinkItems: View {
 
     var body: some View {
         Button("Copy link") { app.copyLink(link) }
-        if let url = URL(string: link) {
-            ShareLink(item: url, preview: SharePreview(title)) { Text("Share") }
-        }
+        Button("Share") { app.share(link, title: title) }
     }
 }
 
