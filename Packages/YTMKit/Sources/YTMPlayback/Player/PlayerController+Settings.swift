@@ -46,13 +46,34 @@ extension PlayerController {
         if let id = current?.id { loadRating(of: id) }
     }
 
+    /// Mobile data's on a metered network, Wi-Fi's otherwise
+    var streamQuality: AudioQuality { settings.value.quality(metered: downloads.metered) }
+
     func followSettings() {
-        let settings = settings
+        let (settings, downloads) = (settings, downloads)
         listening.append(Task { [weak self] in
             for await value in Observations({ settings.value }) {
                 self?.apply(value)
             }
         })
+        listening.append(Task { [weak self] in
+            for await _ in Observations({ downloads.metered }) {
+                self?.followQuality()
+            }
+        })
+    }
+
+    /// Drops streams resolved ahead at another quality, leaving the playing song, and answers whether it did
+    @discardableResult func followQuality() -> Bool {
+        let quality = streamQuality
+        guard quality != qualityInForce else { return false }
+        qualityInForce = quality
+        queueing?.cancel()
+        prefetcher.clear()
+        gapless.forget()
+        audio.setNext(nil, .gapless, sung: Sung())
+        preparePremium()
+        return true
     }
 
     /// Does only what changed since the settings last applied.
@@ -96,14 +117,7 @@ extension PlayerController {
             if !added.isEmpty { leaveOutBlocked(Blocked(artists: added)) }
         }
         if old.blockAI != new.blockAI { blockAIChanged(to: new.blockAI) }
-        if old.quality != new.quality {
-            // Streams resolved ahead, or being resolved, at the old quality are dropped; the playing song carries on.
-            queueing?.cancel()
-            prefetcher.clear()
-            gapless.forget()
-            audio.setNext(nil, .gapless, sung: Sung())
-            preparePremium()
-        } else if old.transition != new.transition {
+        if !followQuality(), old.transition != new.transition {
             // A song queued, or being queued, with the old setting is queued again.
             dropQueuedNext()
         }
@@ -121,7 +135,7 @@ extension PlayerController {
 
     /// Prepares the Premium player script ahead, so the first song doesn't wait for it.
     func preparePremium() {
-        guard signedIn, settings.value.quality == .high else { return }
+        guard signedIn, streamQuality == .high else { return }
         let music = music
         Task { await music.preparePremium() }
     }

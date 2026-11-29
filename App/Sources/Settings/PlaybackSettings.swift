@@ -8,13 +8,9 @@ struct PlaybackSettings: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        SettingRow(label: "Audio quality", detail: qualityDetail(settings.value.quality), stacked: true) {
-            ChoicePills(
-                choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")],
-                selection: $settings.value.quality
-            )
-        }
-        SettingRow(label: "Speed", detail: "Faster or slower, the pitch moving with it as on a record.", stacked: true) {
+        qualityRow("Audio quality on Wi-Fi", $settings.value.quality)
+        qualityRow("Audio quality on mobile data", $settings.value.meteredQuality)
+        SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true) {
             ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted())×") }, selection: $settings.value.speed)
         }
         ToggleRow(
@@ -85,6 +81,16 @@ struct PlaybackSettings: View {
 
     private static func length(_ seconds: Double) -> String {
         "\(seconds.formatted()) s"
+    }
+
+    private static func minutes(_ minutes: Int) -> String {
+        minutes == 0 ? "No limit" : "\(minutes) min"
+    }
+
+    private func qualityRow(_ label: String, _ quality: Binding<AudioQuality>) -> some View {
+        SettingRow(label: label, detail: qualityDetail(quality.wrappedValue), stacked: true) {
+            ChoicePills(choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")], selection: quality)
+        }
     }
 
     private func qualityDetail(_ quality: AudioQuality) -> String {

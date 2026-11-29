@@ -94,6 +94,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var signedIn = false
     /// The settings last put into effect, to tell what a change changed.
     @ObservationIgnored var applied: Settings?
+    /// The quality streams kept ahead were resolved at, which the network changes as well as the settings
+    @ObservationIgnored var qualityInForce = AudioQuality.high
     @ObservationIgnored let sessionSaving = Debounce()
     /// The song whose lyrics are shown or loading.
     @ObservationIgnored var lyricsFor: String?
@@ -287,7 +289,7 @@ public struct MotionClip: Sendable {
 
     /// Captures the settings and account now, so the work can run, and run again, off the main actor.
     func resolver(for videoId: String) -> @Sendable () async throws -> ResolvedStream {
-        let (chooser, quality, signedIn) = (chooser, settings.value.quality, signedIn)
+        let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
         let wantPremium = signedIn && quality == .high && playback.forceFree != videoId
         let reopening = playback.reopening(videoId)
         return { try await chooser.resolve(videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, reopening: reopening) }
@@ -306,7 +308,8 @@ public struct MotionClip: Sendable {
         itemSerial += 1
         return try Self.audioItem(
             id: "\(track.id)#\(itemSerial)", videoId: track.id, stream: stream,
-            chooser: chooser, quality: settings.value.quality, signedIn: signedIn, local: downloads.holds(stream.url)
+            chooser: chooser, quality: streamQuality, signedIn: signedIn, local: downloads.holds(stream.url),
+            record: { Self.record(of: stream) }
         )
     }
 

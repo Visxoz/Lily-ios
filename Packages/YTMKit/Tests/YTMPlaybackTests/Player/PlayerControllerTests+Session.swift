@@ -33,7 +33,7 @@ extension PlayerControllerTests {
         for resolved in [Date.now.addingTimeInterval(-2 * 60 * 60), .now.addingTimeInterval(60)] {
             let rig = Rig()
             var snapshot = try #require(SessionSnapshot(queue, position: 0, duration: 200))
-            snapshot.stream = .init(stream: FakeMusic.stream("a"), resolved: resolved)
+            snapshot.stream = .init(stream: FakeMusic.stream("a"), resolved: resolved, quality: .high)
             rig.store.save(snapshot, to: .session)
             await rig.player.start()
             await rig.settle()

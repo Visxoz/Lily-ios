@@ -39,7 +39,7 @@ import YTMCore
     }
     /// Nil until the system first reports, so nothing downloads before then.
     public private(set) var online: Bool?
-    /// Cellular or a hotspot, for the Wi-Fi only setting.
+    /// Cellular or a hotspot as last online, for the Wi-Fi only setting and the player's quality
     private(set) var metered = false
     /// Tried again when the app or the network comes back.
     var failed: Set<String> = [] {
@@ -60,7 +60,7 @@ import YTMCore
     /// A pause after a network failure the system didn't report as offline.
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored var refreshing: Task<Void, Never>?
-    @ObservationIgnored private var watching: Task<Void, Never>?
+    @ObservationIgnored private(set) var watching: Task<Void, Never>?
     /// Until the launch's own requests settle, so downloads don't slow Home or the first song.
     @ObservationIgnored private(set) var held = true
     /// Finished songs save the index at most every 10 s, as it holds every song and a big download
@@ -356,7 +356,7 @@ import YTMCore
     func follow(online: Bool, metered: Bool) {
         let could = canDownload
         if self.online != online { self.online = online }
-        if self.metered != metered { self.metered = metered }
+        if online, self.metered != metered { self.metered = metered }
         if canDownload != could { networkChanged() }
     }
 

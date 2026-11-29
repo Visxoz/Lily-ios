@@ -19,6 +19,8 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     struct KeptStream: Codable, Equatable, Sendable {
         var stream: ResolvedStream
         var resolved: Date
+        /// Nil from older versions, whose stream is then asked for again
+        var quality: AudioQuality?
     }
 
     /// All of the queue, or the window around `index` if it is long.
@@ -66,7 +68,9 @@ extension PlayerController {
             else if playback.started { audio.currentTime } else { 0.0 }
         guard var snapshot = SessionSnapshot(queue, position: position, duration: playback.duration) else { return }
         if let id = current?.id, let kept = prefetcher.kept(id) {
-            snapshot.stream = .init(stream: kept.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - kept.resolvedAt).seconds))
+            snapshot.stream = .init(
+                stream: kept.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - kept.resolvedAt).seconds), quality: qualityInForce
+            )
         }
         store.save(snapshot, to: .session)
     }
@@ -80,7 +84,9 @@ extension PlayerController {
         playback.resume = (track.id, session.position)
         playback.duration = track.duration.map(Double.init) ?? session.duration
         playback.heldPosition = session.position
-        if let saved = session.stream {
+        // Taken as on Wi-Fi until the network first reports, then mobile data at another quality drops it
+        followQuality()
+        if let saved = session.stream, saved.quality == qualityInForce {
             let age = Duration.seconds(Date.now.timeIntervalSince(saved.resolved))
             // Only with half its hour left, so it still covers a play well after launch; not if the clock was set
             // back, which would keep it fresh for ever.

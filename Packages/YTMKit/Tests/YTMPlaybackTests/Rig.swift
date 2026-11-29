@@ -64,5 +64,10 @@ final class ObservedChange: Sendable {
 
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {
     await rig.player.start()
+    // Wi-Fi rather than the test Mac's possibly metered network, the yield lets a report already on its way land
+    // before the cancelled watch ends
+    rig.player.downloads.watching?.cancel()
+    await rig.yieldToTasks()
+    rig.player.downloads.follow(online: true, metered: false)
     return rig
 }

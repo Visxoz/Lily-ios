@@ -1,0 +1,59 @@
+import Foundation
+import Testing
+@testable import YTMCore
+@testable import YTMPlayback
+
+extension PlayerControllerTests {
+    @Test func mobileDataPlaysAtItsOwnQuality() async {
+        let rig = await started()
+        rig.settings.value.meteredQuality = .low
+        #expect(rig.player.streamQuality == .high)
+        rig.player.downloads.follow(online: true, metered: true)
+        #expect(rig.player.streamQuality == .low)
+        rig.player.downloads.follow(online: false, metered: false)
+        #expect(rig.player.streamQuality == .low, "kept while offline")
+    }
+
+    @Test func aNetworkChangeDropsStreamsResolvedAheadOnlyWhenTheQualitiesDiffer() async {
+        let rig = await started()
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        await rig.soundStarts()
+        rig.player.downloads.follow(online: true, metered: true)
+        #expect(!rig.player.followQuality(), "the same quality on both")
+        #expect(rig.player.prefetcher.has("b"))
+        rig.settings.value.quality = .low
+        rig.player.apply(rig.settings.value)
+        #expect(rig.player.prefetcher.has("b"), "Wi-Fi's quality isn't in force")
+        rig.player.downloads.follow(online: true, metered: false)
+        #expect(rig.player.followQuality())
+        #expect(!rig.player.prefetcher.has("b"), "resolved at mobile data's quality")
+    }
+
+    @Test func thePlayerFollowsTheNetworkAsItChanges() async {
+        let rig = await started()
+        rig.settings.value.meteredQuality = .low
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(rig.player.prefetcher.has("b"))
+        rig.player.downloads.follow(online: true, metered: true)
+        await rig.yieldToTasks()
+        #expect(rig.player.qualityInForce == .low)
+        #expect(!rig.player.prefetcher.has("b"), "resolved on Wi-Fi")
+    }
+
+    @Test func asksAgainForASavedStreamOfAnotherQuality() async throws {
+        var queue = Queue<Track>(seed: 1)
+        queue.set(items: songs("a"), start: 0, shuffle: false)
+        for quality: AudioQuality? in [.low, nil] {
+            let rig = Rig()
+            var snapshot = try #require(SessionSnapshot(queue, position: 0, duration: 200))
+            snapshot.stream = .init(stream: FakeMusic.stream("a"), resolved: .now, quality: quality)
+            rig.store.save(snapshot, to: .session)
+            await rig.player.start()
+            await rig.settle()
+            #expect(rig.music.calls.contains("stream a"), "resolved ahead at launch")
+        }
+    }
+}

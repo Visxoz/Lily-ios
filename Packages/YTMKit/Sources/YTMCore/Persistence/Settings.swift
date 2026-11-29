@@ -104,7 +104,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let maxEqualiserPresets = 20
 
     public var muted = false
+    /// The stream quality on any network that isn't metered
     public var quality: AudioQuality = .high
+    /// The stream quality on a metered network, as cellular and hotspots are
+    public var meteredQuality: AudioQuality = .high
     public var normalise: Normalise = .normal
     /// Fade each track into the next, rather than playing them gaplessly.
     public var crossfade = false
@@ -170,6 +173,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var haptics = true
 
     public init() {}
+
+    public func quality(metered: Bool) -> AudioQuality {
+        metered ? meteredQuality : quality
+    }
 
     /// Blocks `artist`, or unblocks it, answering whether it is now blocked.
     public mutating func toggleBlock(_ artist: ArtistRef) -> Bool {
@@ -238,6 +245,9 @@ public struct Settings: Codable, Equatable, Sendable {
         let file = try decoder.container(keyedBy: CodingKeys.self)
         file.read(&muted, .muted)
         file.read(&quality, .quality)
+        // Older versions had the one quality for every network
+        meteredQuality = quality
+        file.read(&meteredQuality, .meteredQuality)
         file.read(&normalise, .normalise)
         // Older versions kept it as on or off, which is Normal or Off.
         if let on = try? file.decodeIfPresent(Bool.self, forKey: .normalise) {
