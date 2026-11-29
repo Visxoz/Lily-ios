@@ -160,7 +160,7 @@ actor PlaybackEngine {
                 guard engine.paused, engine.pauseToken == token else { return }
                 // iOS counts a running output as playing, so a second AirPods squeeze would pause again. Between
                 // songs it waits, as a stopped output lets iOS suspend the app mid-fetch.
-                if engine.heard == nil { engine.stopOutputWhenIdle() } else { engine.stopOutput() }
+                if engine.heard == nil { engine.stopOutputWhenIdle() } else { engine.stopOutput(unlessInterrupted: true) }
             }
         }
         updateBuffering()
@@ -295,12 +295,11 @@ actor PlaybackEngine {
     }
 
     /// The stop reports the whole schedule as played, so its completions are ignored.
-    private func stopOutput() {
+    private func stopOutput(unlessInterrupted: Bool = false) {
         generation += 1
         playerRunning = false
         clock.hold()
-        // An interruption has already stopped it, and iOS wakes the app when a call ends only for an output it
-        // stopped itself.
-        if graph.engine.isRunning { graph.engine.stop() }
+        // iOS wakes the app after a call only for an output it stopped itself.
+        if !unlessInterrupted || graph.engine.isRunning { graph.engine.stop() }
     }
 }

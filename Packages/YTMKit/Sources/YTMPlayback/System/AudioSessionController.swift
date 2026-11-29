@@ -11,10 +11,10 @@ import UIKit
     private var isActive = false
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
-    /// iOS has said to resume, and the wait for the route to keep still before doing so.
+    /// iOS has said to resume; the wait for the route to settle.
     private var resumeRecommended = false
     private var settling: Task<Void, Never>?
-    /// Held while that resume waits, as iOS suspends within a second an app woken only for the call's end.
+    /// Background time held while that resume waits.
     private var awake = UIBackgroundTaskIdentifier.invalid
     private static let settleTime = Duration.milliseconds(1500)
     /// iOS's refusals of a session asked for from the background.
@@ -112,8 +112,7 @@ import UIKit
         }
     }
 
-    /// In the background iOS refuses a session that silences others once an app hanging up a call has taken Now
-    /// Playing. One that mixes is let in, and once in, takes the output over.
+    /// A session that mixes is let in where iOS refuses one that silences others; once in, it takes over.
     private func activateMixing() {
         let session = AVAudioSession.sharedInstance()
         do {
@@ -128,7 +127,7 @@ import UIKit
     }
 
     private func interrupted(_ player: PlayerController) {
-        // The output is taken again, so a resume waits for the next recommendation rather than playing into this.
+        // Taken again, so a resume waits for the next recommendation.
         stopWaiting()
         // A second notice while paused for the first, as when the phone locks during a call, keeps its resume.
         guard player.isPlaying else { return }
@@ -148,7 +147,7 @@ import UIKit
         guard recommended, resumeAfterInterruption else { return forgetResume() }
         resumeRecommended = true
         if awake == .invalid {
-            // Out of time, the wait stops; the resume is kept for a recommendation that wakes the app later.
+            // Out of time: the wait stops, the resume is kept.
             awake = UIApplication.shared.beginBackgroundTask(withName: "Resume") { [weak self] in
                 self?.stopWaiting()
                 self?.endBackgroundTime()
@@ -163,8 +162,7 @@ import UIKit
         }
     }
 
-    /// An app hanging up can take the output back for a few seconds, and a resume made meanwhile fails. So it waits
-    /// for the route to keep still off a call's ports, and on them, for the route to move.
+    /// A resume fails while an app hanging up still holds the output, so it waits for the route to settle.
     private func resumeWhenSettled(_ player: PlayerController) {
         settling?.cancel()
         settling = nil
@@ -174,7 +172,7 @@ import UIKit
             try? await Task.sleep(until: due)
             guard let self, let player, !Task.isCancelled, resumeAfterInterruption else { return }
             guard !due.overslept else { return forgetResume() }
-            // Back on a call's ports with the notice still to come, which then waits afresh.
+            // Back on a call's ports; its route change waits afresh.
             guard !onCall else { return }
             forgetResume()
             player.setPaused(false)

@@ -3,7 +3,7 @@ import os
 import YTMCore
 
 extension ContinuousClock.Instant {
-    /// Reached late, iOS suspended the app, which mustn't start playing by itself whenever it next runs.
+    /// Late, as iOS suspended the app, which mustn't then start playing by itself.
     var overslept: Bool { .now - self > .seconds(2) }
 }
 
@@ -254,8 +254,7 @@ extension PlayerController {
                gaveUp: "Lost the connection. Press play to carry on.")
     }
 
-    /// iOS can keep a call's hold on the output after saying to resume, as when one is hung up with the phone locked.
-    /// The song isn't at fault, so it keeps its stream and tries again.
+    /// iOS can refuse the output, as after a call. The song isn't at fault, so it keeps its stream and tries again.
     func outputFailed() {
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("the audio output couldn't start")
