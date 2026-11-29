@@ -57,6 +57,10 @@ final class AppModel {
     var nowPlayingPicker: Track?
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
+    /// A search from a quick action, Siri or Shortcuts, taken by the Search tab as it shows, empty for the field alone
+    var requestedSearch: String?
+    /// The last session is restored, which quick actions and intents wait for
+    private(set) var isRestored = false
 
     /// A stored sign-in cookie counts, so pages load without waiting for YouTube to confirm it.
     private(set) var isSignedIn = false
@@ -157,6 +161,7 @@ final class AppModel {
             // Signed out, Home is the charts, with no more pages behind them.
             downloadsAfter: { [wait = isSignedIn ? Self.downloadsAfterHome : .zero] in try? await Task.sleep(for: wait) }
         )
+        isRestored = true
         await homeSettled.value
         await refreshAccount()
         hasUpdate = await AppRelease.hasUpdate()

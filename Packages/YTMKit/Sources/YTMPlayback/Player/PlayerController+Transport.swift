@@ -101,7 +101,7 @@ extension PlayerController {
     }
 
     /// Playing with nothing loaded, or while waiting to reopen the song, starts the song shown at once.
-    func setPaused(_ paused: Bool) {
+    public func setPaused(_ paused: Bool) {
         guard current != nil else { return }
         // A play or pause since a call began outranks resuming when it ends.
         forgetInterruptionResume()

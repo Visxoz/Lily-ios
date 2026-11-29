@@ -15,6 +15,8 @@ struct SearchScreen: View {
     @State private var shown: String?
     /// An index into `filters`; each new search starts on All, with its top result.
     @State private var filter = 0
+    /// Counts asks for the field, as `isSearching` may already be on with the keyboard gone
+    @State private var focusRequests = 0
 
     var body: some View {
         @Bindable var app = app
@@ -46,7 +48,7 @@ struct SearchScreen: View {
             VStack(spacing: 0) {
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
-                        SearchField(query: $query, isSearching: $app.isSearching) { search(query) }
+                        SearchField(query: $query, isSearching: $app.isSearching, focusRequests: focusRequests) { search(query) }
                         AccountButton(edge: 44)
                             .glassEffect(.regular.interactive(), in: Circle())
                     }
@@ -70,6 +72,11 @@ struct SearchScreen: View {
         }
         .onChange(of: query) {
             if app.isSearching { typed = true }
+        }
+        .onChange(of: app.requestedSearch, initial: true) { _, asked in
+            guard let asked else { return }
+            app.requestedSearch = nil
+            if asked.isEmpty { focusRequests += 1 } else { search(asked) }
         }
         .task(id: suggestKey) { await suggest(suggestKey) }
     }
@@ -115,6 +122,7 @@ struct SearchScreen: View {
 private struct SearchField: View {
     @Binding var query: String
     @Binding var isSearching: Bool
+    let focusRequests: Int
     let submit: () -> Void
 
     @Environment(\.theme) private var theme
@@ -149,6 +157,7 @@ private struct SearchField: View {
         // Only focus starts a search: the keyboard going, as a scroll or a sheet sends it, leaves the search open.
         .onChange(of: focused) { if $1 { isSearching = true } }
         .onChange(of: isSearching) { focused = $1 }
+        .onChange(of: focusRequests) { focused = true }
     }
 }
 
