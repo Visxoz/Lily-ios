@@ -251,6 +251,11 @@ public struct Lyrics: Codable, Hashable, Sendable {
         return lo == 0 ? nil : lo - 1
     }
 
+    /// A blank or ♪ line, a break in the singing
+    public static func isBreak(_ line: String) -> Bool {
+        !line.unicodeScalars.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil }
+    }
+
     /// How long a line counts as sung at most, in seconds.
     private static let lineSeconds = 5.0
     /// Sung spans closer than this are one, as a breath isn't a gap.
@@ -267,8 +272,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
                 spans += words[i].map { (start: $0.start, end: $0.end) }
                 continue
             }
-            // A blank or "♪" line is a break, which still ends the one before.
-            guard line.unicodeScalars.contains(where: { $0.properties.isAlphabetic || $0.properties.numericType != nil }) else { continue }
+            // A break still ends the line before
+            guard !Self.isBreak(line) else { continue }
             let start = starts[i]
             let next = i + 1 < starts.count ? starts[i + 1] : .infinity
             // YouTube's ends often run on to the next line, across a break.

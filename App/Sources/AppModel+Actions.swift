@@ -101,9 +101,15 @@ extension AppModel {
 
     /// UIKit's sheet with a plain URL, as Messenger's extension closes at once on ShareLink's.
     func share(_ link: String, title: String) {
-        guard let url = URL(string: link), var top = UIApplication.shared.activeWindow?.rootViewController else { return }
+        guard let url = URL(string: link) else { return }
+        share([SharedLink(url: url, title: title)])
+    }
+
+    /// Over whatever is in front, Now Playing's sheets too
+    func share(_ items: [Any]) {
+        guard var top = UIApplication.shared.activeWindow?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
-        let sheet = UIActivityViewController(activityItems: [SharedLink(url: url, title: title)], applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         // A popover in regular width (the opened Duo) needs an anchor; iOS keeps it off the fold.
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view

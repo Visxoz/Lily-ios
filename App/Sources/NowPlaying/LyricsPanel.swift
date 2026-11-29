@@ -64,10 +64,8 @@ private struct LyricsLines: View {
         let romanise = settings.lyricsRomanisation && lyrics.isRomanised
         let translate = settings.lyricsTranslation && lyrics.hasTranslations
         VStack(spacing: 0) {
-            if lyrics.isRomanised || lyrics.hasTranslations {
-                LyricsToggles(romanised: lyrics.isRomanised, translated: lyrics.hasTranslations)
-            }
-            lines(romanise: romanise, translate: translate)
+            if showsOptions { LyricsOptions(lyrics: lyrics, sources: $sources, current: $current) }
+            lines(romanise: romanise, translate: translate, offset: app.player.lyricsPick.seconds)
         }
         // Rows change height as extras show or hide.
         .onChange(of: romanise) { glide() }

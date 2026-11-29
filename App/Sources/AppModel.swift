@@ -46,8 +46,12 @@ final class AppModel {
 
     var tab: AppTab = .home
     var sheet: AppSheet? {
-        // Closing Now Playing under its picker doesn't write the picker's binding back, so it would reopen with it.
-        didSet { if sheet != .nowPlaying, nowPlayingPicker != nil { nowPlayingPicker = nil } }
+        // Closing Now Playing under its picker or lyric card leaves their bindings set, so it would reopen with them
+        didSet {
+            guard sheet != .nowPlaying else { return }
+            if nowPlayingPicker != nil { nowPlayingPicker = nil }
+            if lyricShare != nil { lyricShare = nil }
+        }
     }
     /// Now Playing is on screen or still zooming away, while pages fill past their edges (`PastEdges`).
     var nowPlayingShown = false
@@ -55,6 +59,8 @@ final class AppModel {
     var hasHinge = false
     /// The playlist picker opened from Now Playing, shown over it so its open panel stays.
     var nowPlayingPicker: Track?
+    /// The lyric card being made from Now Playing, shown over it likewise
+    var lyricShare: LyricShare?
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
     /// A search from a quick action, Siri or Shortcuts, taken by the Search tab as it shows, empty for the field alone
