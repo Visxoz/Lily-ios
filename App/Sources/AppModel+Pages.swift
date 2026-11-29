@@ -56,8 +56,8 @@ extension AppModel {
     }
 
     /// The whole of the expired page cached at `since`, to swap in should it differ; nil should any of it fail, the
-    /// copy staying. Shared, and cached even once the screens asking have gone, unless the copy was forgotten or
-    /// edited meanwhile; a save or subscription made meanwhile is kept.
+    /// copy staying, or offline the downloaded album or playlist's own page, shared and cached even once the screens
+    /// asking have gone unless the copy was forgotten or edited, keeping saves and subscriptions made meanwhile
     func refreshPage(_ route: Route, since: ContinuousClock.Instant) async -> Page? {
         if let refresh = pageRefreshes[route] { return await refresh.value }
         let generation = accountGeneration
@@ -76,8 +76,9 @@ extension AppModel {
                 fresh = page
             } catch {
                 // Cancelled, the account changed, which is no failure.
-                if !Task.isCancelled { Self.log.warning("could not refresh the page: \(sentence(for: error), privacy: .public)") }
-                return nil
+                guard !Task.isCancelled else { return nil }
+                Self.log.warning("could not refresh the page: \(sentence(for: error), privacy: .public)")
+                return self.player.downloads.online == false ? self.player.downloads.page(for: route) : nil
             }
             guard generation == self.accountGeneration, let entry = self.pageCache[route], edits == self.pageEdits[route]
             else { return nil }
@@ -97,8 +98,9 @@ extension AppModel {
         let step = try await Task { [api] in try await api.loadStep(page) }.value
         if generation == accountGeneration, let kept = pageCache[route], kept.at == since {
             if step.whole {
-                pageCache[route]?.page = step.page.keepingLibraryState(of: kept.page)
-                saveIfWholeHome(step.page, for: route)
+                let whole = step.page.keepingLibraryState(of: kept.page)
+                pageCache[route]?.page = whole
+                saveIfWhole(whole, for: route)
             } else {
                 pageCache[route] = nil
             }
@@ -106,8 +108,19 @@ extension AppModel {
         return step
     }
 
+    /// The saved copy too, as a forgotten page has changed
     func forget(_ route: Route) {
         pageCache[route] = nil
+        api.pages.remove(route)
+    }
+
+    /// After an edit the saved copy matches the cached one, or goes if that's partial or gone
+    func resave(_ route: Route) {
+        if let page = pageCache[route]?.page, page.more == nil {
+            api.pages.save(page, for: route)
+        } else {
+            api.pages.remove(route)
+        }
     }
 
     /// After the player changed the account's library by rating a song.
@@ -129,21 +142,49 @@ extension AppModel {
         pageCache[.library] = CachedPage(page: saved, at: .now - Self.pageFreshFor)
     }
 
-    /// Only for the account signed in now, as `cache` is, so the feed is saved for it alone.
-    private func saveIfWholeHome(_ page: Page, for route: Route) {
-        if route == .home, isSignedIn, page.more == nil { api.saveHome(page) }
+    /// The saved album, playlist or artist page as an expired copy, shown at once while a fresh one loads and kept
+    /// should that fail, only where none is kept or edited meanwhile, for the account it was saved for
+    func seedSaved(_ route: Route) async {
+        // Offline, a downloaded album or playlist shows the phone's page, listing only what plays
+        guard api.pages.keeps(route), player.downloads.online != false || player.downloads.page(for: route) == nil else { return }
+        let generation = accountGeneration
+        let edits = pageEdits[route]
+        guard let saved = await api.pages.load(route), generation == accountGeneration, keptPage(route) == nil,
+              edits == pageEdits[route]
+        else { return }
+        admit(saved, for: route, at: .now - Self.pageFreshFor)
+    }
+
+    /// Only once whole, as a first batch would later stand in as a shorter page, and for the account signed in now
+    private func saveIfWhole(_ page: Page, for route: Route) {
+        guard page.more == nil else { return }
+        if route != .home {
+            api.pages.save(page, for: route)
+        } else if isSignedIn {
+            api.saveHome(page)
+        }
     }
 
     /// Only called for the account signed in now, so Library and Home are saved for it alone.
     private func cache(_ page: Page, for route: Route) {
+        // Unchanged, only its freshness is new, so the copy on disk stands
+        let unchanged = pageCache[route]?.page == page
+        admit(page, for: route, at: .now)
+        guard !unchanged else { return }
+        if route == .library { api.saveLibrary(page) }
+        saveIfWhole(page, for: route)
+    }
+
+    private func admit(_ page: Page, for route: Route, at: ContinuousClock.Instant) {
         // Expired pages are kept to show while they reload, but not those left half-loaded, which load afresh.
         pageCache = pageCache.filter { $0.value.isFresh || $0.value.page.more == nil }
-        if pageCache[route] == nil, pageCache.count >= Self.pageCacheSize,
-           let oldest = pageCache.min(by: { $0.value.at < $1.value.at })?.key {
+        pageCache[route] = nil
+        // Never one being refreshed, whose fresh copy would find nothing to replace, and a loop as those can leave
+        // the cache over the cap
+        while pageCache.count >= Self.pageCacheSize,
+              let oldest = pageCache.filter({ pageRefreshes[$0.key] == nil }).min(by: { $0.value.at < $1.value.at })?.key {
             pageCache[oldest] = nil
         }
-        pageCache[route] = CachedPage(page: page, at: .now)
-        if route == .library { api.saveLibrary(page) }
-        saveIfWholeHome(page, for: route)
+        pageCache[route] = CachedPage(page: page, at: at)
     }
 }

@@ -79,9 +79,9 @@ final class PageModel {
         show(kept.page, for: app)
     }
 
-    /// The old page stays while the new one loads.
+    /// The old page stays while the new one loads, and its saved copy should that fail, as offline
     func refresh(in app: AppModel) async {
-        app.forget(route)
+        app.pageCache[route] = nil
         await load(in: app, cached: false)
     }
 
@@ -129,6 +129,11 @@ final class PageModel {
             }
             show(page, for: app, saved: saved)
         }
+        // A page saved on the phone stands in as an expired copy when memory has none
+        if cached, source == nil, app.keptPage(route) == nil {
+            await app.seedSaved(route)
+            guard isCurrent(generation, account, in: app) else { return }
+        }
         if cached, let kept = app.keptPage(route) {
             if kept.at != shownAt { present(kept.page) }
             // A kind's whole search list would take every step again, for results that barely age.
@@ -164,7 +169,10 @@ final class PageModel {
             if revision != app.libraryRevisions[route] {
                 // Saved or subscribed to while it loaded, as on the page it replaces, and so in the copy cached.
                 let kept = page.keepingLibraryState(of: source)
-                if app.pageCache[route]?.page == page { app.pageCache[route]?.page = kept }
+                if app.pageCache[route]?.page == page {
+                    app.pageCache[route]?.page = kept
+                    app.resave(route)
+                }
                 page = kept
             }
             present(page)

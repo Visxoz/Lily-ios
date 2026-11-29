@@ -35,6 +35,7 @@ extension AppModel {
                 guard generation == accountGeneration, let route = card.route, let kept = pageCache[route], kept.page.more != nil
                 else { return }
                 pageCache[route]?.page = whole.keepingLibraryState(of: kept.page)
+                resave(route)
             })
         }
     }

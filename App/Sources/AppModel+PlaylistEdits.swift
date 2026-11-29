@@ -25,6 +25,7 @@ extension AppModel {
             pageCache[route] = kept
             if route == .library { api.saveLibrary(kept.page) }
         }
+        resave(route)
         let shown = model.flatMap { $0.route == route ? $0.edit(in: self, cachedAt: pageCache[route]?.at, change) : nil }
         return shown ?? cached
     }

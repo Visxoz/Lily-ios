@@ -47,6 +47,7 @@ extension AppModel {
     private func showInLibrary(_ route: Route, _ model: PageModel, subscribe: Bool, id: String, on: Bool) {
         libraryRevisions[route, default: 0] += 1
         _ = pageCache[route]?.page.setInLibrary(subscribe: subscribe, id: id, on: on)
+        resave(route)
         _ = model.edit(in: self) { $0.setInLibrary(subscribe: subscribe, id: id, on: on) ? () : nil }
     }
 
