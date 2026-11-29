@@ -141,7 +141,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var continuing: Task<Void, Never>?
     @ObservationIgnored var lyricsLoad: Task<Void, Never>?
     @ObservationIgnored var ratingLoad: Task<Void, Never>?
-    /// The wait before opening a song again after its connection dropped.
+    /// The wait before reopening a song whose connection dropped, and between looks for the network once stopped
     @ObservationIgnored var reopenWait: Task<Void, Never>?
     /// A timed sleep's wait.
     @ObservationIgnored var sleepWait: Task<Void, Never>?

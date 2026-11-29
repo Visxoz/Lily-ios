@@ -116,6 +116,7 @@ extension PlayerController {
             return
         }
         if paused {
+            forgetCarryOn()
             // Counts what was heard since the last tick, up to a second.
             if isPlaying { onTick() }
             audio.pause()
@@ -256,14 +257,16 @@ extension PlayerController {
     }
 
     /// Opens the song again where it stopped, a few times while the connection is gone, then stops on it, so Play
-    /// carries on.
+    /// carries on, as does the network's return once for the song
     func connectionLost() {
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("lost the connection")
         // Resolved afresh, as on Windows, which offline fails at once rather than riding out another minute.
         prefetcher.remove(id)
-        reopen(id, wait: { Self.reopenAfter * $0 }, maxTries: Self.maxReopens, trying: "Lost the connection; trying again",
-               gaveUp: "Lost the connection. Press play to carry on.")
+        if reopen(id, wait: { Self.reopenAfter * $0 }, maxTries: Self.maxReopens, trying: "Lost the connection; trying again",
+                  gaveUp: "Lost the connection. Press play to carry on."), playback.carriedOn != id {
+            carryOnWhenOnline()
+        }
     }
 
     /// iOS can refuse the output, as after a call. The song isn't at fault, so it keeps its stream and tries again.
@@ -274,13 +277,16 @@ extension PlayerController {
                gaveUp: "The audio output couldn't start. Press play to carry on.")
     }
 
-    /// `wait` gives the wait before each try from its number.
-    private func reopen(_ id: String, wait: (Int) -> Duration, maxTries: Int, trying: String?, gaveUp: String) {
+    /// `wait` gives each try's wait from its number, answering whether it gave up on the song while playing
+    @discardableResult
+    private func reopen(_ id: String, wait: (Int) -> Duration, maxTries: Int, trying: String?, gaveUp: String) -> Bool {
         let tries = playback.reopenTry(id, position: currentTime)
         playback.started = false
         guard isPlaying, tries <= maxTries else {
+            let playing = isPlaying
             if tries > maxTries { say(gaveUp) }
-            return stopHolding()
+            stopHolding()
+            return playing
         }
         if tries == 1, let trying { say(trying) }
         playback.loading = true
@@ -306,6 +312,7 @@ extension PlayerController {
                 startCurrent()
             }
         }
+        return false
     }
 
     /// Stops on the song where it got to, so Play carries on.

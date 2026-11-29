@@ -30,7 +30,11 @@ struct PlaybackState {
     /// Where the song is while the engine has none of it: restored, loading or stopped.
     var heldPosition = 0.0
     /// A song whose connection dropped or output refused, and the tries at opening it again.
-    var reopen: (id: String, tries: Int)?
+    var reopen: (id: String, tries: Int)? {
+        didSet { if reopen == nil { carriedOn = nil } }
+    }
+    /// The song that carried on by itself as the network came back, only once until it sounds or Play is pressed
+    var carriedOn: String?
 
     /// Counts a try at reopening `id`; once it has sounded, keeps where it got to and its play. Returns the tries.
     mutating func reopenTry(_ id: String, position: Double) -> Int {

@@ -86,7 +86,10 @@ import UIKit
             MainActor.assumeIsolated {
                 self.readVolume()
                 // Apple's reason for headphones unplugged and Bluetooth, AirPlay, CarPlay or USB going away.
-                guard reason == .oldDeviceUnavailable, player.settings.value.pauseOnUnplug else {
+                let unplugged = reason == .oldDeviceUnavailable
+                // Whatever the setting, a song dropped then never carries on through the speaker
+                if unplugged { player.forgetCarryOn() }
+                guard unplugged, player.settings.value.pauseOnUnplug else {
                     // The route moved, so a resume waits for it afresh.
                     if self.resumeRecommended { self.resumeWhenSettled(player) }
                     return
@@ -136,6 +139,7 @@ import UIKit
     private func interrupted(_ player: PlayerController) {
         // Taken again, so a resume waits for the next recommendation.
         stopWaiting()
+        player.forgetCarryOn()
         // A second notice while paused for the first, as when the phone locks during a call, keeps its resume.
         guard player.isPlaying else { return }
         // After the pause, which forgets any resume.

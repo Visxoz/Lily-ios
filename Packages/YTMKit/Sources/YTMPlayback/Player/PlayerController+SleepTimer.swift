@@ -27,6 +27,7 @@ extension PlayerController {
                 // Later means the app was suspended, so paused: a Play since is the user's.
                 if isPlaying, date.timeIntervalSinceNow > -Self.sleepLateness { setPaused(true) }
                 forgetInterruptionResume()
+                forgetCarryOn()
             }
         }
         // `updateGapless` then queues nothing, so the song ends with `.finished`.
