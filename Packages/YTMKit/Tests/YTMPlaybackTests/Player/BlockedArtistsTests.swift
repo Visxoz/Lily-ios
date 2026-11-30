@@ -57,9 +57,7 @@ struct BlockedArtistsTests {
     @Test func unblockingAnotherLeavesASongChosenPlaying() async {
         let rig = await started()
         block("a", "c", in: rig)
-        rig.player.play(songs("a", "b"), startAt: 0)
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"), startAt: 0)
         block("a", in: rig)
         await rig.settle()
         #expect(rig.player.current?.id == "a" && rig.player.isPlaying)
@@ -69,17 +67,12 @@ struct BlockedArtistsTests {
         let rig = await started()
         block("b", in: rig)
         rig.music.set { $0.radios["a"] = songs("a", "b", "c") }
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         #expect(rig.player.queue.items.map(\.id) == ["a", "c"])
     }
 
     @Test func blockingTakesTheArtistOutOfTheQueueAndSkipsTheSongPlaying() async {
-        let rig = await started()
-        rig.player.play(songs("a", "b", "c"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b", "c"))
         block("a", "c", in: rig)
         await rig.settle()
         #expect(rig.player.current?.id == "b")
@@ -87,10 +80,7 @@ struct BlockedArtistsTests {
     }
 
     @Test func blockingLeavesASongPausedWhereItIs() async {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         rig.player.setPaused(true)
         block("a", in: rig)
         await rig.settle()
@@ -102,9 +92,7 @@ struct BlockedArtistsTests {
         let rig = await started()
         rig.settings.value.repeatMode = .all
         rig.player.apply(rig.settings.value)
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         let played = rig.audio.played.count
         block("a", in: rig)
         await rig.settle()
@@ -116,9 +104,7 @@ struct BlockedArtistsTests {
         let rig = await started()
         // Its radio, queued as it started, brings nothing new.
         rig.music.set { $0.radios["a"] = songs("a") }
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         let played = rig.audio.played.count
         block("a", in: rig)
         await rig.settle()
@@ -130,9 +116,7 @@ struct BlockedArtistsTests {
     @Test func blockingTheLastSongDropsTheRadioAutoplayQueuedFromIt() async {
         let rig = await started()
         rig.music.set { $0.radios["a"] = songs("x", "y") }
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y"])
         block("a", in: rig)
         await rig.settle()
@@ -143,9 +127,7 @@ struct BlockedArtistsTests {
     @Test func blockingTheLastSongPausedDropsItsRadioToo() async {
         let rig = await started()
         rig.music.set { $0.radios["a"] = songs("x", "y") }
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         rig.player.setPaused(true)
         block("a", in: rig)
         await rig.settle()
@@ -170,9 +152,7 @@ struct BlockedArtistsTests {
     @Test func turningBlockAIOnTakesTheListsSongsOutButTheOnePlaying() async throws {
         let rig = await started()
         try keepAIList(in: rig)
-        rig.player.play([aiSong("a"), song("b"), aiSong("c"), song("d")])
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play([aiSong("a"), song("b"), aiSong("c"), song("d")])
         rig.settings.value.blockAI = true
         rig.player.apply(rig.settings.value)
         await rig.player.aiArtistsLoad?.value
@@ -183,10 +163,7 @@ struct BlockedArtistsTests {
     }
 
     @Test func aListThatFailedAsBlockAIWentOnTakesItsSongsOutOnceItLoads() async throws {
-        let rig = await started()
-        rig.player.play([aiSong("a"), song("b"), aiSong("c"), song("d")])
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play([aiSong("a"), song("b"), aiSong("c"), song("d")])
         // On without a load, as after one failed with no copy kept.
         rig.player.applied?.blockAI = true
         rig.settings.value.blockAI = true

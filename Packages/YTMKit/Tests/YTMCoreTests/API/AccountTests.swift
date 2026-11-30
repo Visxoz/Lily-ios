@@ -11,10 +11,6 @@ import Testing
             {"url":"https://yt3.ggpht.com/a=s176","width":176,"height":176}]}}}}}}}]}
         """#
 
-    private func json(_ text: String) throws -> JSON {
-        try JSON(data: Data(text.utf8))
-    }
-
     @Test func readsTheAccountMenu() throws {
         let account = try #require(Account(menu: json(menu), guidePhoto: nil))
         #expect(account == Account(name: "Alex", handle: "@alex", photo: "https://yt3.ggpht.com/a=s176-rj"))

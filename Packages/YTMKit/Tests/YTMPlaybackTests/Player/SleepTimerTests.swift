@@ -5,10 +5,8 @@ import Testing
 @MainActor
 struct SleepTimerTests {
     @Test func endOfSongStopsOnTheSongInsteadOfMovingOn() async {
-        let rig = await playing("a", "b")
-        rig.audio.currentTime = 190
-        rig.player.onTick()
-        await rig.settle()
+        let rig = await started().play(songs("a", "b"))
+        await rig.tick(at: 190)
         #expect(rig.audio.next != nil)
 
         rig.player.setSleepTimer(.endOfSong)
@@ -25,11 +23,9 @@ struct SleepTimerTests {
     }
 
     @Test func turnedOffNearTheEndTheNextSongStillQueues() async {
-        let rig = await playing("a", "b")
+        let rig = await started().play(songs("a", "b"))
         rig.player.setSleepTimer(.endOfSong)
-        rig.audio.currentTime = 190
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 190)
         #expect(rig.audio.next == nil)
 
         rig.player.setSleepTimer(nil)
@@ -39,7 +35,7 @@ struct SleepTimerTests {
     }
 
     @Test func songsCountDownThroughAnEndAndACrossingThenStopOnTheLast() async {
-        let rig = await playing("a", "b", "c", "d")
+        let rig = await started().play(songs("a", "b", "c", "d"))
         rig.player.setSleepTimer(.songs(3))
         rig.player.handle(.finished)
         await rig.settle()
@@ -47,9 +43,7 @@ struct SleepTimerTests {
         #expect(rig.player.current?.id == "b")
         #expect(rig.player.sleepTimer == .songs(2))
 
-        rig.audio.currentTime = 190
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 190)
         let queued = rig.audio.next
         #expect(queued?.id.hasPrefix("c#") == true, "the next still queues before the last song")
         rig.player.handle(.advanced(id: queued?.id ?? ""))
@@ -68,7 +62,7 @@ struct SleepTimerTests {
     }
 
     @Test func aSkipCountsButLeavesTheLastSongToEnd() async {
-        let rig = await playing("a", "b", "c")
+        let rig = await started().play(songs("a", "b", "c"))
         rig.player.setSleepTimer(.songs(2))
         rig.player.next()
         await rig.settle()
@@ -83,7 +77,7 @@ struct SleepTimerTests {
 
     /// With autoplay on, its radio comes back empty
     @Test(arguments: [false, true]) func theQueueRunningOutEndsTheCount(autoplay: Bool) async {
-        let rig = await playing("a")
+        let rig = await started().play(songs("a"))
         rig.settings.value.autoplay = autoplay
         rig.player.apply(rig.settings.value)
         rig.player.setSleepTimer(.songs(3))
@@ -94,13 +88,13 @@ struct SleepTimerTests {
     }
 
     @Test func aCountBelowOneStopsOnThisSong() async {
-        let rig = await playing("a")
+        let rig = await started().play(songs("a"))
         rig.player.setSleepTimer(.songs(0))
         #expect(rig.player.sleepTimer == .endOfSong)
     }
 
     @Test func timedPausesOnceItIsDue() async {
-        let rig = await playing("a")
+        let rig = await started().play(songs("a"))
         rig.player.setSleepTimer(.at(.now))
         await rig.player.sleepWait?.value
         #expect(!rig.player.isPlaying)
@@ -108,7 +102,7 @@ struct SleepTimerTests {
     }
 
     @Test func wakingLateLeavesAPlaySinceAlone() async {
-        let rig = await playing("a")
+        let rig = await started().play(songs("a"))
         rig.player.setSleepTimer(.at(.now.addingTimeInterval(-60)))
         await rig.player.sleepWait?.value
         #expect(rig.player.isPlaying)
@@ -116,19 +110,11 @@ struct SleepTimerTests {
     }
 
     @Test func turningOffCancelsTheWait() async {
-        let rig = await playing("a")
+        let rig = await started().play(songs("a"))
         rig.player.setSleepTimer(.at(.now))
         let wait = rig.player.sleepWait
         rig.player.setSleepTimer(nil)
         await wait?.value
         #expect(rig.player.isPlaying)
-    }
-
-    private func playing(_ ids: String...) async -> Rig {
-        let rig = await started()
-        rig.player.play(ids.map { song($0) })
-        await rig.settle()
-        await rig.soundStarts()
-        return rig
     }
 }

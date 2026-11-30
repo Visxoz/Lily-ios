@@ -41,10 +41,7 @@ struct RadioPicksTests {
     }
 
     @Test func aSongsRadioLeavesOutSongsHeardThisSessionButTheSongItself() async {
-        let rig = await started()
-        rig.player.play(songs("x", "a"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("x", "a"))
         rig.player.jump(to: 1)
         await rig.settle()
         await rig.soundStarts()

@@ -8,9 +8,7 @@ struct PlaybackEngineSpeedTests {
     private static let offlineRampSlack = 1_024
 
     @Test func pausesWithoutAClickAtASpeed() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 144_000))
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count)
+        let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
         playback.engine.send { $0.setSpeed(1.25) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)

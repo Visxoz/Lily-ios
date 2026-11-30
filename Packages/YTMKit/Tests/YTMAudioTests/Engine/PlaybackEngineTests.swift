@@ -1,5 +1,4 @@
 import AVFoundation
-import Synchronization
 import Testing
 @testable import YTMAudio
 
@@ -9,14 +8,11 @@ struct PlaybackEngineTests {
 
     /// The engine renders the same samples the decoder gives, past the start's fade-in.
     private func expectSame(_ output: ArraySlice<Float>, _ expected: ArraySlice<Float>, _ comment: Comment) {
-        let error = zip(output, expected).map { abs($0 - $1) }.max() ?? .infinity
-        #expect(error < 1e-6 && output.count <= expected.count, comment)
+        #expect(largestError(output, expected) < 1e-6 && output.count <= expected.count, comment)
     }
 
     @Test func playsAnItemToItsExactEnd() async throws {
-        let file = try Fixtures.opusWebM(first)
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count)
+        let (playback, file, item) = try OfflinePlayback.single(first)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 1.5)
         let decoded = try DecodableFile(file).decode()
@@ -28,8 +24,8 @@ struct PlaybackEngineTests {
     @Test func followsOnWithNoGap() async throws {
         let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         let output = await playback.render(seconds: 2.5)
@@ -40,9 +36,7 @@ struct PlaybackEngineTests {
 
     @Test func playsFasterAtASpeedKeepingThePitch() async throws {
         let tone = (0..<144_000).map { Float(0.4 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
-        let file = try Fixtures.opusWebM(tone)
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count)
+        let (playback, _, item) = try OfflinePlayback.single(tone)
         // A speed Settings offers, which `AudioGraph.heldSeconds` is measured for
         playback.engine.send { $0.setSpeed(1.25) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
@@ -51,19 +45,14 @@ struct PlaybackEngineTests {
         let crossings = zip(steady, steady.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count
         #expect(abs(crossings - 220) < 22, "still 440 Hz, not the 550 Hz a record would give")
         // Behind the player's frame by what the time-pitch holds, so it matches the sound heard
-        let position = await playback.state { engine in
-            engine.pinClock()
-            return engine.clock.position(at: 0)
-        }
+        let position = await playback.pinnedPosition()
         #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "1.25 s of the song heard each second")
         _ = await playback.render(seconds: 2)
         #expect(playback.events.contains(.finished), "three seconds of the song in 2.4")
     }
 
     @Test func seeksToTheExactFrame() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 144_000))
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count)
+        let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.2)
         playback.engine.send { $0.seek(to: 1.5, session: 1) }
@@ -78,8 +67,8 @@ struct PlaybackEngineTests {
         let ending = Fixtures.signal(frames: 228_000) + Array(repeating: 0, count: 12_000)
         let files = ["one": try Fixtures.opusWebM(ending), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 48_000, silence: 2_000))]
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count, loudnessDB: -6)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files, loudnessDB: -6)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .crossfade(0.5), session: 1) }
         let output = await playback.render(seconds: 6)
@@ -113,8 +102,8 @@ struct PlaybackEngineTests {
             "two": try Fixtures.opusWebM(Fixtures.noise(frames: 384_000, seed: 2)),
         ]
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count, loudnessDB: -6)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files, loudnessDB: -6)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
         let output = await playback.render(seconds: 16)
@@ -139,8 +128,8 @@ struct PlaybackEngineTests {
             "two": try Fixtures.opusWebM(Fixtures.noise(frames: 672_000, seed: 4)),
         ]
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
         let output = await playback.render(seconds: 26)
@@ -168,8 +157,8 @@ struct PlaybackEngineTests {
         _ files: [String: Data]
     ) async throws -> (playback: OfflinePlayback, output: [Float], start: Int, curve: Varispeed, length: Int) {
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
         var output: [Float] = []
@@ -276,8 +265,8 @@ struct PlaybackEngineTests {
     @Test func dropsTheNextWhenASeekFollowsTheSwitch() async throws {
         let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         while await playback.state({ $0.producing === $0.heard }) {
@@ -293,9 +282,7 @@ struct PlaybackEngineTests {
             let time = Double(frame) / Fixtures.rate
             return Float(0.3 * sin(2 * Double.pi * 62 * time) + 0.3 * sin(2 * Double.pi * 1_000 * time))
         }
-        let file = try Fixtures.opusWebM(tones)
-        let playback = OfflinePlayback(files: ["tones": file])
-        let item = try AudioItem.fixture("tones", length: file.count)
+        let (playback, _, item) = try OfflinePlayback.single(tones)
         func balance(_ output: [Float]) -> Double {
             let window = output[24_000..<48_000]
             return 10 * log10(goertzel(window, 62) / goertzel(window, 1_000))
@@ -310,9 +297,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func pausesWithoutAClickAndResumesWhereItLeftOff() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 144_000))
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count)
+        let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.render(seconds: 0.5)
         // In one go on the engine's queue, so the output's delayed stop lands after the ramp however busy the
@@ -336,8 +321,8 @@ struct PlaybackEngineTests {
     @Test func pausingNearTheEndStaysOnTheSong() async throws {
         let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
         let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let two = try AudioItem.fixture("two", length: files["two", default: Data()].count)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         _ = await playback.render(seconds: 0.3)
@@ -350,9 +335,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func normalisesByTheItemsGain() async throws {
-        let file = try Fixtures.opusWebM(first)
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count, loudnessDB: -6)
+        let (playback, file, item) = try OfflinePlayback.single(first, loudnessDB: -6)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 0.5)
         let decoded = try DecodableFile(file).decode().map { $0 * pow(10, Float(-6) / 20) }
@@ -360,9 +343,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func normalisationTurnedOffReachesTheItemPlaying() async throws {
-        let file = try Fixtures.opusWebM(Fixtures.signal(frames: 288_000))
-        let playback = OfflinePlayback(files: ["one": file])
-        let item = try AudioItem.fixture("one", length: file.count, loudnessDB: -6)
+        let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 288_000), loudnessDB: -6)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.render(seconds: 0.25)
         playback.engine.send { $0.normalise = nil }
@@ -409,8 +390,8 @@ struct PlaybackEngineTests {
         let half = two.count / 2
         let source = StallingByteSource(files: files, stalling: "two", after: half)
         let playback = OfflinePlayback(source: source)
-        let one = try AudioItem.fixture("one", length: files["one", default: Data()].count)
-        let next = try AudioItem.fixture("two", length: two.count)
+        let one = try AudioItem.fixture("one", in: files)
+        let next = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(next, .gapless, session: 1) }
         for _ in 0..<1_000 where await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(half) {
@@ -445,37 +426,6 @@ struct PlaybackEngineTests {
         }
         engine.send { $0.shutDown() }
         #expect(events == [.buffering(true), .failed(id: "gone", message: AudioFailure.refused.message)])
-    }
-}
-
-/// Holds the first request for `stalling` open after `after` bytes, as a
-/// slow network does.
-private final class StallingByteSource: ByteSource {
-    private let served: MemoryByteSource
-    private let stalling: String
-    private let after: Int
-    /// The held request is kept open here rather than left to end.
-    private let state = Mutex<(ranges: [Range<Int64>], held: AsyncThrowingStream<Data, any Error>.Continuation?)>(([], nil))
-
-    init(files: [String: Data], stalling: String, after: Int) {
-        served = MemoryByteSource(files: files)
-        self.stalling = stalling
-        self.after = after
-    }
-
-    var ranges: [Range<Int64>] { state.withLock { $0.ranges } }
-
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        guard url.absoluteString.contains(stalling) else { return served.bytes(of: url, headers: headers, range: range) }
-        let first = state.withLock { state -> Bool in
-            state.ranges.append(range)
-            return state.ranges.count == 1
-        }
-        guard first, let file = served.files[stalling] else { return served.bytes(of: url, headers: headers, range: range) }
-        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
-        continuation.yield(file.subdata(in: Int(range.lowerBound)..<after))
-        state.withLock { $0.held = continuation }
-        return stream
     }
 }
 

@@ -2,10 +2,6 @@ import Foundation
 import Testing
 @testable import YTMCore
 
-private func json(_ text: String) throws -> JSON {
-    try JSON(data: Data(text.utf8))
-}
-
 private func row(_ n: Int) -> String {
     #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"v\#(n)"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song \#(n)"}]}}}]}}"#
 }

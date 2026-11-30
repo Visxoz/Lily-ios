@@ -69,9 +69,7 @@ struct WatchReportTests {
             $0.watchTime = watch
         }
         await rig.player.start()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.player.onTick()
         rig.audio.currentTime = 0.2
         rig.player.onTick()
@@ -95,9 +93,7 @@ struct WatchReportTests {
             $0.watchTime = watch
         }
         await rig.player.start()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         rig.player.onTick()
         rig.audio.currentTime = 0.2
         rig.player.onTick()

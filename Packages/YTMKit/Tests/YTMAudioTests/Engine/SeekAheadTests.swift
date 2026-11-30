@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import Testing
 @testable import YTMAudio
 
@@ -61,60 +60,6 @@ struct SeekAheadTests {
         let output = await playback.render(seconds: 0.5)
         #expect(await playback.state { $0.heard?.loader.readPosition } == 0)
         let decoded = try DecodableFile(file).decode(from: 24_000, limit: 24_000)
-        let error = zip(output[480..<24_000], decoded[480...]).map { abs($0 - $1) }.max() ?? .infinity
-        #expect(error < 1e-6, "the item from 0.5 s, on the packets listed from the start")
-    }
-}
-
-/// Holds requests starting at `gated` open until `open`, as a stretch of slow network does.
-private final class GatedByteSource: ByteSource {
-    private let file: Data
-    private let gated: Int64
-    private let state = Mutex<(ranges: [Range<Int64>], held: [(Range<Int64>, AsyncThrowingStream<Data, any Error>.Continuation)], isOpen: Bool)>(
-        ([], [], false)
-    )
-
-    init(file: Data, gated: Int64) {
-        self.file = file
-        self.gated = gated
-    }
-
-    var ranges: [Range<Int64>] { state.withLock { $0.ranges } }
-
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
-        let held = state.withLock { state in
-            state.ranges.append(range)
-            let held = range.lowerBound == gated && !state.isOpen
-            if held {
-                state.held.append((range, continuation))
-            }
-            return held
-        }
-        if !held {
-            serve(range, to: continuation)
-        }
-        return stream
-    }
-
-    func open() {
-        for (range, continuation) in state.withLock({ state in
-            state.isOpen = true
-            defer { state.held = [] }
-            return state.held
-        }) {
-            serve(range, to: continuation)
-        }
-    }
-
-    private func serve(_ range: Range<Int64>, to continuation: AsyncThrowingStream<Data, any Error>.Continuation) {
-        var offset = Int(range.lowerBound)
-        let end = Int(min(range.upperBound, Int64(file.count)))
-        while offset < end {
-            let next = min(offset + 4_096, end)
-            continuation.yield(file.subdata(in: offset..<next))
-            offset = next
-        }
-        continuation.finish()
+        #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the item from 0.5 s, on the packets listed from the start")
     }
 }

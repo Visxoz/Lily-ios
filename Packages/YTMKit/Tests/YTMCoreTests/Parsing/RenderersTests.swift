@@ -2,10 +2,6 @@ import Foundation
 import Testing
 @testable import YTMCore
 
-private func json(_ text: String) throws -> JSON {
-    try JSON(data: Data(text.utf8))
-}
-
 /// A carousel of tiles, one malformed, and a carousel of list items.
 private let homePage = #"""
 {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
@@ -183,13 +179,13 @@ private let homePage = #"""
 
     @Test func tellsVideosByTheirType() throws {
         func isVideo(_ type: String) throws -> Bool? {
-            Renderers.isVideo(try json(#"{"watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"\#(type)"}}}"#))
+            Renderers.isVideo(type: Renderers.musicVideoType(try json("{\(watchConfig(type))}")))
         }
         #expect(try isVideo("MUSIC_VIDEO_TYPE_UGC") == true)
         #expect(try isVideo("MUSIC_VIDEO_TYPE_OMV") == true)
         #expect(try isVideo("MUSIC_VIDEO_TYPE_ATV") == false)
         #expect(try isVideo("MUSIC_VIDEO_TYPE_PODCAST_EPISODE") == false, "an episode has no song version")
-        #expect(Renderers.isVideo(try json("{}")) == nil)
+        #expect(Renderers.isVideo(type: Renderers.musicVideoType(try json("{}"))) == nil)
     }
 
     @Test func mapsEndpointsToRoutes() throws {

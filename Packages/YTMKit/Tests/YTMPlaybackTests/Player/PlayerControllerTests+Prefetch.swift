@@ -6,10 +6,7 @@ import YTMAudio
 
 extension PlayerControllerTests {
     @Test func aQualityChangeDropsStreamsResolvedAhead() async {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         #expect(rig.player.prefetcher.has("b"))
         rig.settings.value.quality = .low
         rig.player.apply(rig.settings.value)
@@ -19,9 +16,7 @@ extension PlayerControllerTests {
     @Test func aQualityChangeDropsAStreamStillResolvingAhead() async {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.settings.value.quality = .low
         rig.player.apply(rig.settings.value)
         rig.music.release("b")
@@ -33,9 +28,7 @@ extension PlayerControllerTests {
     @Test func aSkipDuringAPrefetchWaitsOnItRatherThanAskingAgain() async throws {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
-        rig.player.play(songs("a", "b", "c"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b", "c"))
         rig.player.next()
         await rig.yieldToTasks()
         rig.music.release("b")
@@ -46,13 +39,8 @@ extension PlayerControllerTests {
     }
 
     @Test func aQueueEditWhileTheNextSongIsQueuedResolvesNothingAgain() async throws {
-        let rig = await started()
-        rig.player.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1), song("c")])
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 186
-        rig.player.onTick()
-        await rig.settle()
+        let rig = await started().play([song("a", album: "x", number: 1), song("b", album: "y", number: 1), song("c")])
+        await rig.tick(at: 186)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
         rig.player.removeFromQueue(atOffsets: [2])
         await rig.settle()
@@ -62,9 +50,7 @@ extension PlayerControllerTests {
     @Test func aPrefetchLandingOnceTheSongIsNoLongerNextIsNotWarmed() async throws {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
-        rig.player.play(songs("a", "b", "c"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b", "c"))
         rig.player.moveQueue(fromOffsets: [2], toOffset: 1)
         await rig.yieldToTasks()
         rig.music.release("b")
@@ -76,9 +62,7 @@ extension PlayerControllerTests {
     @Test func aCrossfadeChangeWhileTheNextSongQueuesQueuesItAgain() async throws {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
-        rig.player.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
         rig.audio.currentTime = 186
         rig.player.onTick()
         rig.settings.value.crossfade = true

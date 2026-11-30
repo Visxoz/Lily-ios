@@ -5,10 +5,7 @@ import Testing
 
 extension PlayerControllerTests {
     @Test func savesAndRestoresTheSessionPaused() async throws {
-        let first = await started()
-        first.player.play(songs("a", "b", "c"), startAt: 1)
-        await first.settle()
-        await first.soundStarts()
+        let first = await started().play(songs("a", "b", "c"), startAt: 1)
         first.audio.currentTime = 42
         first.player.persistSession()
 

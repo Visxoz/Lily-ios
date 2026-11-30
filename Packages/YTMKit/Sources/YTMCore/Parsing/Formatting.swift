@@ -23,6 +23,10 @@ public enum Formatting {
         n == 1 ? "1 song" : "\(n) songs"
     }
 
+    public static func plays(_ n: Int) -> String {
+        n == 1 ? "1 play" : "\(n) plays"
+    }
+
     /// The tracks' total length as "1 hr 5 min" or "42 min", rounded up to the minute; nil when none has a length.
     static func totalTime(_ tracks: [Track]) -> String? {
         let total = tracks.reduce(0) { $0 + ($1.duration ?? 0) }

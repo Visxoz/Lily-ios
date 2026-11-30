@@ -15,10 +15,7 @@ extension PlayerControllerTests {
     }
 
     @Test func aNetworkChangeDropsStreamsResolvedAheadOnlyWhenTheQualitiesDiffer() async {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         rig.player.downloads.follow(online: true, metered: true)
         #expect(!rig.player.followQuality(), "the same quality on both")
         #expect(rig.player.prefetcher.has("b"))
@@ -33,9 +30,7 @@ extension PlayerControllerTests {
     @Test func thePlayerFollowsTheNetworkAsItChanges() async {
         let rig = await started()
         rig.settings.value.meteredQuality = .low
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         #expect(rig.player.prefetcher.has("b"))
         rig.player.downloads.follow(online: true, metered: true)
         await rig.yieldToTasks()

@@ -23,13 +23,9 @@ struct PlayerControllerTests {
         let warmed = try #require(rig.audio.warmed.last, "and its start fetched")
         #expect(warmed.id.hasPrefix("b#") && warmed.cacheKey.hasPrefix("b-"))
 
-        rig.audio.currentTime = 170
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 170)
         #expect(rig.audio.next == nil, "not yet")
-        rig.audio.currentTime = 186
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 186)
         let next = try #require(rig.audio.next)
         #expect(next.id.hasPrefix("b#"))
         #expect(rig.audio.nextTransition == .gapless, "an album in order runs straight on")
@@ -49,21 +45,14 @@ struct PlayerControllerTests {
     @Test func fadesIntoSongsOfAnotherAlbumWithCrossfadeOn() async throws {
         let rig = await started()
         rig.settings.value.crossfade = true
-        rig.player.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 176
-        rig.player.onTick()
-        await rig.settle()
+        await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
+        await rig.tick(at: 176)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true, "queued earlier by the fade and the silence it may cut")
         #expect(rig.audio.nextTransition == .crossfade(6))
     }
 
     @Test func previousRestartsAfterThreeSecondsAsANewPlay() async {
-        let rig = await started()
-        rig.player.play(songs("a", "b"), startAt: 1)
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"), startAt: 1)
         rig.audio.currentTime = 10
         rig.player.previous()
         await rig.settle()
@@ -114,9 +103,7 @@ struct PlayerControllerTests {
     @Test func autoplayCarriesOnWithARadioOfTheLastSong() async {
         let rig = await started()
         rig.music.set { $0.radios["a"] = songs("a", "b", "c") }
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"], "queued as the last song starts, once each")
 
         rig.player.jump(to: 2)
@@ -168,13 +155,8 @@ struct PlayerControllerTests {
     }
 
     @Test func aQueueEditDropsTheQueuedSongNoLongerNext() async throws {
-        let rig = await started()
-        rig.player.play(songs("a", "b", "c"))
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 190
-        rig.player.onTick()
-        await rig.settle()
+        let rig = await started().play(songs("a", "b", "c"))
+        await rig.tick(at: 190)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
         rig.player.moveQueue(fromOffsets: [2], toOffset: 1)
         #expect(rig.audio.next == nil)
@@ -220,9 +202,7 @@ struct PlayerControllerTests {
             $0.radios["a"] = songs("x", "y")
         }
         await rig.player.start()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         rig.player.addToQueue(songs("z"))
         #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y", "z"])
         rig.player.rate(.dislike)
@@ -263,9 +243,7 @@ struct PlayerControllerTests {
         await rig.player.start()
         rig.settings.value.shuffle = .smart
         rig.player.apply(rig.settings.value)
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         #expect(!rig.player.queue.recommendedIndices.isEmpty, "picks mixed into the radio")
         rig.player.rate(.dislike)
         await rig.settle()
@@ -280,9 +258,7 @@ struct PlayerControllerTests {
             $0.radios["a"] = songs("x", "y")
         }
         await rig.player.start()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         rig.player.next()
         await rig.settle()
         rig.player.previous()
@@ -324,10 +300,7 @@ struct PlayerControllerTests {
     }
 
     @Test func aMediaServicesResetRebuildsAndCarriesOnWithoutASecondPlay() async throws {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         rig.audio.currentTime = 42
         rig.player.mediaServicesReset()
         await rig.settle()
@@ -339,14 +312,9 @@ struct PlayerControllerTests {
     }
 
     @Test func normalisationChangesTheSongPlayingAndKeepsTheOneQueued() async throws {
-        let rig = await started()
-        rig.player.play([song("a", album: "x", number: 1), song("b", album: "x", number: 2)])
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play([song("a", album: "x", number: 1), song("b", album: "x", number: 2)])
         #expect(rig.audio.normalise == 1)
-        rig.audio.currentTime = 186
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 186)
         let queued = try #require(rig.audio.next)
         rig.settings.value.normalise = .off
         rig.player.apply(rig.settings.value)

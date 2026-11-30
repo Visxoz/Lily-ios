@@ -3,10 +3,6 @@ import Testing
 @testable import YTMCore
 
 @Suite struct LibraryEditsTests {
-    private func json(_ text: String) throws -> JSON {
-        try JSON(data: Data(text.utf8))
-    }
-
     @Test func readsTheLikeButtonsState() throws {
         func next(_ status: String) throws -> JSON {
             try json(#"""

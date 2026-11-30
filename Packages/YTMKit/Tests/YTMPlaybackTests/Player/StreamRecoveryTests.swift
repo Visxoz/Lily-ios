@@ -25,9 +25,7 @@ struct StreamRecoveryTests {
     @Test func opensADroppedSongAgainWithoutASecondPlay() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.audio.currentTime = 42
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
         #expect(await toasts.next() == "Lost the connection; trying again")
@@ -47,9 +45,7 @@ struct StreamRecoveryTests {
     @Test func keepsTryingWhileTheReopenCantResolve() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.audio.currentTime = 42
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
         #expect(await toasts.next() == "Lost the connection; trying again")
@@ -82,9 +78,7 @@ struct StreamRecoveryTests {
     @Test func stopsOnASongThatKeepsDropping() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.player.playback.reopen = ("a", PlayerController.maxReopens)
         rig.audio.currentTime = 42
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
@@ -98,10 +92,7 @@ struct StreamRecoveryTests {
     }
 
     @Test func holdsASongWhoseOutputCouldNotStart() async throws {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         rig.audio.currentTime = 42
         rig.player.handle(.outputFailed(id: try #require(rig.playing).id))
         #expect(rig.player.current?.id == "a" && rig.player.playback.failures == 0, "not skipped as a song that can't play")
@@ -116,9 +107,7 @@ struct StreamRecoveryTests {
     @Test func stopsOnASongWhoseOutputKeepsRefusing() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.player.playback.reopen = ("a", PlayerController.maxOutputReopens)
         rig.audio.currentTime = 42
         rig.player.handle(.outputFailed(id: try #require(rig.playing).id))
@@ -127,10 +116,7 @@ struct StreamRecoveryTests {
     }
 
     @Test func stopsQuietlyOnADropWhilePaused() async throws {
-        let rig = await started()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a"))
         rig.player.togglePlayPause()
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
         #expect(!rig.player.isPlaying && !rig.player.isBuffering)
@@ -138,13 +124,8 @@ struct StreamRecoveryTests {
     }
 
     @Test func keepsTheQueuedStreamOfADroppedNextSong() async throws {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 186
-        rig.player.onTick()
-        await rig.settle()
+        let rig = await started().play(songs("a", "b"))
+        await rig.tick(at: 186)
         let next = try #require(rig.audio.next)
         rig.player.handle(.dropped(id: next.id))
         rig.player.handle(.finished)

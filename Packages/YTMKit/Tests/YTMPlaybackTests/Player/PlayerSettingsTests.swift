@@ -11,16 +11,10 @@ struct PlayerSettingsTests {
         rig.settings.value.crossfade = true
         rig.settings.value.automix = true
         rig.player.apply(rig.settings.value)
-        rig.player.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 160
-        rig.player.onTick()
-        await rig.settle()
+        await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
+        await rig.tick(at: 160)
         #expect(rig.audio.next == nil, "not yet")
-        rig.audio.currentTime = 162
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 162)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true, "queued by the longest blend, its varispeed and the silence it may cut")
         #expect(rig.audio.nextTransition == .automix)
     }
@@ -28,9 +22,7 @@ struct PlayerSettingsTests {
     /// Plays two songs to 30 s from the first's end, by which Automix has queued the second, though a crossfade hasn't.
     private func automixed(_ rig: Rig, automix: Bool = true) async {
         await playing(rig, [song("a", album: "x", number: 1), song("b", album: "y", number: 1)], automix: automix)
-        rig.audio.currentTime = 170
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 170)
     }
 
     /// Plays `tracks` to the first's first sound, with Automix on or else a crossfade.
@@ -38,9 +30,7 @@ struct PlayerSettingsTests {
         rig.settings.value.automix = automix
         rig.settings.value.crossfade = !automix
         rig.player.apply(rig.settings.value)
-        rig.player.play(tracks)
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(tracks)
         await rig.settle()
     }
 
@@ -79,9 +69,7 @@ struct PlayerSettingsTests {
         #expect(rig.music.calls.contains("sung a"), "YouTube's first")
         rig.player.showsLyrics = true
         await rig.player.lyricsLoad?.value
-        rig.audio.currentTime = 170
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 170)
         #expect(rig.audio.nextSung.current == [10..<15])
     }
 
@@ -169,20 +157,14 @@ struct PlayerSettingsTests {
         let rig = await started()
         rig.settings.value.crossfade = true
         rig.player.apply(rig.settings.value)
-        rig.player.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 176
-        rig.player.onTick()
-        await rig.settle()
+        await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
+        await rig.tick(at: 176)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
 
         rig.settings.value.crossfadeSeconds = 3
         rig.player.apply(rig.settings.value)
         #expect(rig.audio.next == nil, "queued with the old length, so dropped")
-        rig.audio.currentTime = 186
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 186)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
         #expect(rig.audio.nextTransition == .crossfade(3))
     }
@@ -190,9 +172,7 @@ struct PlayerSettingsTests {
     @Test func unpluggingTheDevicePlayingPauses() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.player.outputUnplugged()
         #expect(!rig.player.isPlaying)
         #expect(rig.audio.log.last == "pause")
@@ -203,9 +183,7 @@ struct PlayerSettingsTests {
     @Test func unpluggingPlaysOnWithTheSettingOffAndLeavesAPauseAlone() async throws {
         let rig = await started()
         rig.settings.value.pauseOnUnplug = false
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         rig.player.outputUnplugged()
         #expect(rig.player.isPlaying)
         #expect(!rig.audio.log.contains("pause"))

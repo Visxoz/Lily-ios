@@ -62,6 +62,27 @@ final class ObservedChange: Sendable {
         player.handle(.started(id: id))
         await settle()
     }
+
+    /// Plays until the first sound
+    @discardableResult func play(_ tracks: [Track], startAt index: Int? = nil) async -> Rig {
+        player.play(tracks, startAt: index)
+        await settle()
+        await soundStarts()
+        return self
+    }
+
+    func tick(through seconds: ClosedRange<Int>) {
+        for second in seconds {
+            audio.currentTime = Double(second)
+            player.onTick()
+        }
+    }
+
+    func tick(at seconds: Double) async {
+        audio.currentTime = seconds
+        player.onTick()
+        await settle()
+    }
 }
 
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {

@@ -204,9 +204,7 @@ struct PlayerReuseTests {
     @Test func aSkipWhileTheNextSongQueuesLeavesItsResolveRunning() async {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
-        rig.player.play(songs("a", "b", "c"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b", "c"))
         rig.audio.currentTime = 190
         rig.player.onTick()
         rig.player.next()
@@ -218,10 +216,7 @@ struct PlayerReuseTests {
     }
 
     @Test func previousPlaysTheSongBeforeFromItsKeptStream() async {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         rig.player.next()
         await rig.settle()
         await rig.soundStarts()
@@ -240,12 +235,8 @@ struct PlayerReuseTests {
         let rig = await started()
         rig.settings.value.repeatMode = .one
         rig.player.apply(rig.settings.value)
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
-        rig.audio.currentTime = 190
-        rig.player.onTick()
-        await rig.settle()
+        await rig.play(songs("a"))
+        await rig.tick(at: 190)
         let queued = try #require(rig.audio.next)
         rig.player.handle(.advanced(id: queued.id))
         await rig.settle()
@@ -254,10 +245,7 @@ struct PlayerReuseTests {
     }
 
     @Test func aWholeSongReplaysFromTheCacheHoweverOldItsStream() async throws {
-        let rig = await started()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a"))
         let resolves = { rig.music.calls.filter { $0 == "stream a" }.count }
         // Two hours on, too old to resolve ahead from.
         func age() {
@@ -277,9 +265,7 @@ struct PlayerReuseTests {
         rig.audio.bufferedFraction = 1
         rig.settings.value.repeatMode = .one
         rig.player.apply(rig.settings.value)
-        rig.audio.currentTime = 190
-        rig.player.onTick()
-        await rig.settle()
+        await rig.tick(at: 190)
         _ = try #require(rig.audio.next)
         #expect(resolves() == 1, "and so does repeat one")
 

@@ -18,9 +18,7 @@ struct ZeroVolumeTests {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
         rig.settings.value.pauseAtZeroVolume = true
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.player.volumeTurnedDown()
         #expect(!rig.player.isPlaying)
         #expect(rig.audio.log.last == "pause")
@@ -29,10 +27,7 @@ struct ZeroVolumeTests {
     }
 
     @Test func turningTheVolumeDownPlaysOnWithTheSettingOff() async {
-        let rig = await started()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a"))
         rig.player.volumeTurnedDown()
         #expect(rig.player.isPlaying)
         #expect(!rig.audio.log.contains("pause"))

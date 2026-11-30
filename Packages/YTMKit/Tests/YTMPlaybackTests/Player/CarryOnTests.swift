@@ -51,10 +51,7 @@ struct CarryOnTests {
     }
 
     @Test func leavesItToPlayOnceUnpluggedWhileReopening() async throws {
-        let rig = await started()
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a", "b"))
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
         rig.player.forgetCarryOn()
         rig.player.playback.reopen = ("a", PlayerController.maxReopens)
@@ -77,10 +74,7 @@ struct CarryOnTests {
     }
 
     @Test func waitsForNoNetworkWhenTheOutputGaveUp() async throws {
-        let rig = await started()
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        let rig = await started().play(songs("a"))
         rig.player.playback.reopen = ("a", PlayerController.maxOutputReopens)
         rig.player.handle(.outputFailed(id: try #require(rig.playing).id))
         #expect(rig.player.reopenWait == nil)
@@ -88,9 +82,7 @@ struct CarryOnTests {
 
     /// Plays a, then drops its connection one time too many, 42 s in
     private func dropForGood(_ rig: Rig) async throws {
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a", "b"))
         rig.player.playback.reopen = ("a", PlayerController.maxReopens)
         rig.audio.currentTime = 42
         rig.player.handle(.dropped(id: try #require(rig.playing).id))

@@ -9,17 +9,13 @@ struct HistoryPauseTests {
         rig.music.set { $0.signedIn = true }
         await rig.player.start()
         rig.settings.value.historyPaused = true
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("a"))
         #expect(rig.history.history.tracks.isEmpty)
         #expect(!rig.music.calls.contains("report a"), "nor in YouTube's")
         #expect(await rig.scrobblers[0].nowPlaying == ["a"])
 
         rig.settings.value.historyPaused = false
-        rig.player.play(songs("b"))
-        await rig.settle()
-        await rig.soundStarts()
+        await rig.play(songs("b"))
         #expect(rig.history.history.tracks.map(\.id) == ["b"])
         #expect(rig.music.calls.contains("report b"))
     }
@@ -27,13 +23,8 @@ struct HistoryPauseTests {
     @Test func aPlayCountsAfterTheDelayChosen() async {
         let rig = await started()
         rig.settings.value.playCountsAfter = 10
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.soundStarts()
-        for second in 0...9 {
-            rig.audio.currentTime = Double(second)
-            rig.player.onTick()
-        }
+        await rig.play(songs("a"))
+        rig.tick(through: 0...9)
         #expect(rig.history.history.heard.isEmpty, "9 s heard")
         rig.audio.currentTime = 10
         rig.player.onTick()

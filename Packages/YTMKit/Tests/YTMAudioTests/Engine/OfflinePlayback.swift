@@ -35,7 +35,21 @@ final class OfflinePlayback: Sendable {
         engine.send { $0.shutDown() }
     }
 
+    /// `samples` alone as Opus in WebM
+    static func single(_ samples: [Float], loudnessDB: Float = 0) throws -> (playback: OfflinePlayback, file: Data, item: AudioItem) {
+        let file = try Fixtures.opusWebM(samples)
+        return try (OfflinePlayback(files: ["one": file]), file, AudioItem.fixture("one", length: file.count, loudnessDB: loudnessDB))
+    }
+
     var events: [AudioEvent] { received.events.withLock { $0 } }
+
+    /// Pins first, as offline the clock moves only when pinned
+    func pinnedPosition() async -> Double {
+        await state { engine in
+            engine.pinClock()
+            return engine.clock.position(at: 0)
+        }
+    }
 
     func state<T: Sendable>(_ body: @escaping @Sendable (isolated PlaybackEngine) -> T) async -> T {
         await withCheckedContinuation { continuation in
