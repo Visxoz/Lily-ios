@@ -19,13 +19,15 @@ final class FakeMusic: MusicService {
     struct State {
         var signedIn = false
         var radios: [String: [Track]] = [:]
-        /// A song's radio for its first ask alone, as YouTube's changes between asks.
+        /// A song's radio for its first ask alone, as YouTube's changes between asks
         var firstRadios: [String: [Track]] = [:]
         /// The radio of any song without one of its own.
         var anyRadio: [Track] = []
         var failing: Set<String> = []
         /// Songs YouTube refuses for good, as if taken down
         var refused: Set<String> = []
+        /// Songs the web client refuses for good too
+        var webRefused: Set<String> = []
         /// Every stream fails as if offline
         var unreachable = false
         /// Premium answers by video ID; songs missing have no Premium formats.
@@ -127,6 +129,7 @@ final class FakeMusic: MusicService {
         let (fails, unprepared, has) = state.withLock { ($0.premiumFails, $0.playerUnprepared, $0.premium[videoId]) }
         if unprepared { throw YTMError.playerUnprepared }
         if fails { throw YTMError(.network, "Premium failed.") }
+        if state.withLock({ $0.webRefused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
         switch has {
         case true?: return .stream(Self.stream(videoId, premium: true))
         case false?, nil: return anyFormat ? .stream(Self.stream(videoId)) : .noPremiumFormats

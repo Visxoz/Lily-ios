@@ -53,33 +53,33 @@ struct StreamResolver: Sendable {
         failed[played] = nil
     }
 
-    /// YouTube sometimes bot-checks a visitor ID, so when every client fails and one got an answer, they are asked once
-    /// more with a fresh one, kept only if it works. With `itag`, that format only.
+    /// YouTube sometimes bot-checks a visitor ID, so when every client fails they are asked once more with a fresh one,
+    /// kept only if it works
     func resolve(videoId: String, maxKbps: Int?, itag: Int? = nil) async throws -> ResolvedStream {
         let visitor = try await innerTube.visitorData()
-        var answered = false
         do {
-            return try await resolveWithClients(
-                videoId: videoId, maxKbps: maxKbps, itag: itag, visitorData: visitor, answered: &answered
-            )
+            return try await resolveWithClients(videoId: videoId, maxKbps: maxKbps, itag: itag, visitorData: visitor)
         } catch is CancellationError {
             throw CancellationError()
-        } catch where !answered {
-            // No client got an answer, which a fresh visitor ID can't change.
+        } catch let error where !Self.freshVisitorMayHelp(error) {
             throw error
         } catch {
             let fresh = try await innerTube.candidateVisitorData(replacing: visitor)
-            let stream = try await resolveWithClients(
-                videoId: videoId, maxKbps: maxKbps, itag: itag, visitorData: fresh, answered: &answered
-            )
+            let stream = try await resolveWithClients(videoId: videoId, maxKbps: maxKbps, itag: itag, visitorData: fresh)
             await innerTube.adoptVisitorData(fresh, replacing: visitor)
             return stream
         }
     }
 
-    /// Fails with the first client's answer as the first is the usual one, `answered` saying whether any got one
+    /// A fresh visitor ID can't fix no answer or a lasting refusal
+    static func freshVisitorMayHelp(_ error: any Error) -> Bool {
+        guard let error = error as? YTMError else { return true }
+        return error.kind != .network && error.kind != .unavailable
+    }
+
+    /// Fails with the first client's answer, the usual one
     private func resolveWithClients(
-        videoId: String, maxKbps: Int?, itag: Int?, visitorData: String, answered: inout Bool
+        videoId: String, maxKbps: Int?, itag: Int?, visitorData: String
     ) async throws -> ResolvedStream {
         var errors: [any Error] = []
         var failing: [String] = []
@@ -95,16 +95,13 @@ struct StreamResolver: Sendable {
                 throw CancellationError()
             } catch {
                 errors.append(error)
-                // Only a failed connection is `.network`; any status or reply is an answer.
-                if (error as? YTMError)?.kind != .network { answered = true }
                 failing.append(client.name)
             }
         }
         throw Self.failure(errors)
     }
 
-    /// The first answer in `errors` as it says more than a failed connection, else the first, and a lasting refusal
-    /// only if every one is, as one client may refuse what another plays
+    /// An answer beats a failed connection, lasting only if every client refuses as one may play what another won't
     static func failure(_ errors: [any Error]) -> any Error {
         guard let chosen = errors.first(where: { ($0 as? YTMError)?.kind != .network }) ?? errors.first else { return noAudio }
         guard let refusal = chosen as? YTMError, refusal.kind == .unavailable,

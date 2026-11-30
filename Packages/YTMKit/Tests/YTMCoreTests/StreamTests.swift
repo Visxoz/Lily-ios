@@ -140,6 +140,14 @@ import Testing
         #expect(StreamResolver.failure([]) as? YTMError == StreamResolver.noAudio)
     }
 
+    @Test func aFreshVisitorIsTriedOnlyForAnAnswerThatMayChange() {
+        let gone = YTMError(.unavailable, "Video unavailable")
+        let offline = YTMError(.network, "No connection.")
+        #expect(!StreamResolver.freshVisitorMayHelp(StreamResolver.failure([gone, gone])))
+        #expect(StreamResolver.freshVisitorMayHelp(StreamResolver.failure([gone, offline])))
+        #expect(!StreamResolver.freshVisitorMayHelp(StreamResolver.failure([offline, offline])))
+    }
+
     @Test func blocksStreamsOffTheAllowlist() throws {
         let elsewhere = #"{"itag":251,"url":"https://example.com/251","mimeType":"audio/webm; codecs=\"opus\"","bitrate":146460}"#
         #expect(throws: StreamResolver.noAudio) { try stream(response(elsewhere)) }

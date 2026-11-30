@@ -40,6 +40,27 @@ struct RefusedSongsTests {
         #expect(music.calls.last == "stream x", "another account gets a real try")
     }
 
+    @Test func asksTheWebClientAgainWhenOnlyThePlainClientsRefused() async throws {
+        let music = FakeMusic()
+        music.set { $0.refused = ["x"] }
+        let chooser = StreamChooser(music: music)
+        _ = try await chooser.resolve(videoId: "x", wantPremium: true, signedIn: true, quality: .high)
+        #expect(music.calls == ["premium x", "stream x", "premium x"], "no Premium formats is no refusal")
+    }
+
+    @Test func asksTheWebClientOnceWhenItRefusedForGood() async {
+        let music = FakeMusic()
+        music.set {
+            $0.refused = ["x"]
+            $0.webRefused = ["x"]
+        }
+        let chooser = StreamChooser(music: music)
+        for _ in 0..<2 {
+            await #expect(throws: gone) { try await chooser.resolve(videoId: "x", wantPremium: true, signedIn: true, quality: .high) }
+        }
+        #expect(music.calls == ["premium x", "stream x"], "its refusal stands, and is kept")
+    }
+
     @Test func dropsARefusalLandingAfterTheAccountChanged() async {
         let music = FakeMusic()
         music.set {
