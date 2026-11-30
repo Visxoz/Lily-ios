@@ -3089,7 +3089,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çaldığınızda, atladığınızda ve çalar denetimlerini kullandığınızda hafif bir titreşim."
+            "value" : "Çalarken, parça atlarken veya oynatıcı denetimlerini kullanırken hafif bir dokunuş hissi verir."
           }
         },
         "zh-Hans" : {
@@ -6846,7 +6846,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Her iki kanal da her kulakta; tek kulaklıkla dinlemek için."
+            "value" : "Tek kulaklıkla dinlemek için her iki ses kanalını da o kulaklığa verir."
           }
         },
         "zh-Hans" : {
@@ -7614,7 +7614,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dinlediklerin’i Temizle"
+            "value" : "Dinlediklerini Temizle"
           }
         },
         "zh-Hans" : {
@@ -9163,7 +9163,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arşivinizden silinemedi: %@"
+            "value" : "Arşivinizden kaldırılamadı: %@"
           }
         },
         "zh-Hans" : {
@@ -10483,7 +10483,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çapraz Geçiş"
+            "value" : "Parçalar Arası Geçiş"
           }
         },
         "zh-Hans" : {
@@ -11187,7 +11187,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beğenmeme kaldırıldı"
+            "value" : "Beğenmeme işareti kaldırıldı"
           }
         },
         "zh-Hans" : {
@@ -12239,7 +12239,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "İndirmeler hücresel veri ya da kişisel erişim noktası kullanmak yerine Wi-Fi’ı bekler."
+            "value" : "İndirmeler hücresel veri veya kişisel erişim noktası kullanmaz; Wi-Fi bağlantısını bekler."
           }
         },
         "zh-Hans" : {
@@ -12431,7 +12431,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erken"
+            "value" : "Daha Önce"
           }
         },
         "zh-Hans" : {
@@ -12943,7 +12943,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atlarken Geçiş"
+            "value" : "Parça Atlarken Yumuşak Geçiş"
           }
         },
         "zh-Hans" : {
@@ -14802,7 +14802,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dokunuşlar"
+            "value" : "Dokunsal Geri Bildirim"
           }
         },
         "zh-Hans" : {
@@ -15122,7 +15122,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yüksek seçeneği YouTube Premium ile 256 kbps Opus indirir. Önceden indirilen parçalar kendi kalitesini korur."
+            "value" : "Yüksek kalite, YouTube Premium ile 256 kbps Opus biçiminde indirme yapar. Önceden indirilen parçalar mevcut kalitesini korur."
           }
         },
         "zh-Hans" : {
@@ -15570,7 +15570,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geç"
+            "value" : "Daha Sonra"
           }
         },
         "zh-Hans" : {
@@ -17113,7 +17113,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sizin İçin Mikslendi"
+            "value" : "Size Özel Mixler"
           }
         },
         "zh-Hans" : {
@@ -19104,7 +19104,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ses Düzeyini Normalleştir"
+            "value" : "Ses Düzeyini Eşitle"
           }
         },
         "zh-Hans" : {
@@ -19980,7 +19980,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bir liste en fazla bu kadarını alabildiği için yalnızca ilk %lld parça burada."
+            "value" : "Çalma listesi sınırı nedeniyle burada yalnızca ilk %lld parça bulunur."
           }
         },
         "zh-Hans" : {
@@ -20236,7 +20236,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaydettiğiniz albümleri YouTube Music’in sıralaması yerine önce sanatçıya, sonra ada göre dizer; tümünü içerdiğinde Arşiv’deki satırı da."
+            "value" : "Kaydettiğiniz albümleri YouTube Music’in sıralamasından farklı olarak önce sanatçıya, ardından albüm adına göre sıralar. Tüm albümler yüklendiğinde Arşiv satırı da bu sırayı kullanır."
           }
         },
         "zh-Hans" : {
@@ -21139,7 +21139,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "İğnele"
+            "value" : "Arşive Sabitle"
           }
         },
         "zh-Hans" : {
@@ -21267,7 +21267,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "İğnelenenler"
+            "value" : "Sabitlenenler"
           }
         },
         "zh-Hans" : {
@@ -21331,7 +21331,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arşivinize iğnelendi"
+            "value" : "Arşivinize sabitlendi"
           }
         },
         "zh-Hans" : {
@@ -21459,7 +21459,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sıradaki Yap"
+            "value" : "Sıradakini Çal"
           }
         },
         "zh-Hans" : {
@@ -21779,7 +21779,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çalar Düğmeleri"
+            "value" : "Oynatıcı Düğmeleri"
           }
         },
         "zh-Hans" : {
@@ -22675,7 +22675,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Özel"
+            "value" : "Gizli"
           }
         },
         "zh-Hans" : {
@@ -24368,7 +24368,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arşiv’den Sil"
+            "value" : "Arşivden Kaldır"
           }
         },
         "zh-Hans" : {
@@ -24880,7 +24880,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arşivinizden silindi"
+            "value" : "Arşivinizden kaldırıldı"
           }
         },
         "zh-Hans" : {
@@ -25328,7 +25328,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ayarlarınızı bir yedekteki ayarlarla değiştirir."
+            "value" : "Ayarlarınızı yedekteki ayarlarla değiştirir."
           }
         },
         "zh-Hans" : {
@@ -26032,7 +26032,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Latin Harfleri"
+            "value" : "Latin Harflerine Aktarım"
           }
         },
         "zh-Hans" : {
@@ -26352,7 +26352,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arşiv’e Ekle"
+            "value" : "Arşive Ekle"
           }
         },
         "zh-Hans" : {
@@ -29660,7 +29660,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uyku Sayacı"
+            "value" : "Uyku Zamanlayıcısı"
           }
         },
         "zh-Hans" : {
@@ -30108,7 +30108,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ağ olmadan yeniden çalınabilmeleri için saklanan son çalınan parçalar."
+            "value" : "Son çaldığınız parçalar, internet bağlantısı olmadan yeniden çalınabilmeleri için saklanır."
           }
         },
         "zh-Hans" : {
@@ -30172,7 +30172,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çaldığınız parçalar ne burada ne de YouTube’da geçmişinize eklenir. Last.fm ve ListenBrainz yine de alır."
+            "value" : "Çaldığınız parçalar ne buradaki ne de YouTube’daki geçmişinize eklenir. Ancak Last.fm ve ListenBrainz’e gönderilmeye devam eder."
           }
         },
         "zh-Hans" : {
@@ -32717,7 +32717,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Liste paylaşmak için hesabın bir YouTube kanalı olmalı."
+            "value" : "Çalma listelerini paylaşabilmek için hesabınızın bir YouTube kanalı olması gerekir."
           }
         },
         "zh-Hans" : {
@@ -32781,7 +32781,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adreste bir sunucu olmalı."
+            "value" : "Adreste bir ana bilgisayar (host) belirtilmelidir."
           }
         },
         "zh-Hans" : {
@@ -34573,7 +34573,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu yedek, Lily’nin daha yeni bir sürümünden."
+            "value" : "Bu yedek, Lily’nin daha yeni bir sürümünde oluşturulmuş."
           }
         },
         "zh-Hans" : {
@@ -35725,7 +35725,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trend"
+            "value" : "Trendler"
           }
         },
         "zh-Hans" : {
@@ -36430,7 +36430,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "İğnesini Kaldır"
+            "value" : "Sabitlemeyi Kaldır"
           }
         },
         "zh-Hans" : {
@@ -36494,7 +36494,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arşivinizdeki iğnesi kaldırıldı"
+            "value" : "Arşivinizdeki sabitleme kaldırıldı"
           }
         },
         "zh-Hans" : {
