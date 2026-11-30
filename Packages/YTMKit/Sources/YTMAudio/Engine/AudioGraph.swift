@@ -122,7 +122,11 @@ final class AudioGraph {
         let rewired = (preset == nil) != (reverbPreset == nil)
         reverbPreset = preset
         if let preset {
-            reverb.loadFactoryPreset(preset)
+            // loadFactoryPreset is ignored once connected
+            let reverbUnit = Self.audioUnit(of: reverb)
+            if let factory = reverbUnit.factoryPresets?.first(where: { $0.number == preset.rawValue }) {
+                reverbUnit.currentPreset = factory
+            }
             // After the preset, which sets its own mix
             reverb.wetDryMix = Self.wetDryMix(preset)
         }
@@ -191,8 +195,12 @@ final class AudioGraph {
 
     /// Always ours, as the component is registered to it.
     private var unit: SoundUnit? {
-        guard #available(iOS 27, macOS 27, *) else { return sound.auAudioUnit as? SoundUnit }
-        return sound.withAUAudioUnit { copy $0 } as? SoundUnit
+        Self.audioUnit(of: sound) as? SoundUnit
+    }
+
+    private static func audioUnit(of node: AVAudioUnit) -> AUAudioUnit {
+        guard #available(iOS 27, macOS 27, *) else { return node.auAudioUnit }
+        return node.withAUAudioUnit { copy $0 }
     }
 
     private func applyVolume() {

@@ -34,6 +34,22 @@ struct PlaybackEngineReverbTests {
         #expect((output[30_000...].map(abs).max() ?? 0) > 1e-3, "a tail after the song's 24,000 frames")
     }
 
+    @Test func changesRoomWhilePlaying() async throws {
+        func tail(after preset: AVAudioUnitReverbPreset) async throws -> Float {
+            let signal = Fixtures.signal(frames: 96_000).enumerated().map { $0 < 48_000 ? $1 : 0 }
+            let (playback, _, item) = try OfflinePlayback.single(signal)
+            playback.engine.send { $0.setReverb(.mediumRoom) }
+            playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+            _ = await playback.render(seconds: 0.25)
+            playback.engine.send { $0.setReverb(preset) }
+            let output = await playback.render(seconds: 1.5)
+            // Half a second past the tone
+            return output[60_000...].map(abs).max() ?? 0
+        }
+        let (room, cathedral) = try await (tail(after: .mediumRoom), tail(after: .cathedral))
+        #expect(cathedral > room * 4, "the cathedral's longer tail")
+    }
+
     @Test(arguments: [1.0, 1.25]) func dropsTheTailOnASeek(speed: Double) async throws {
         let signal = Fixtures.signal(frames: 96_000).enumerated().map { $0 < 24_000 ? $1 : 0 }
         let (playback, _, item) = try OfflinePlayback.single(signal)
