@@ -23,6 +23,8 @@ struct LyricsOptions: View {
             }
             .padding(.horizontal, NowPlayingScreen.padding)
         }
+        // Else it draws under the Duo's status column
+        .clipped()
         .padding(.top, 4)
     }
 

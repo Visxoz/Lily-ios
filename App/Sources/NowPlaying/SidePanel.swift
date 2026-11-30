@@ -4,7 +4,7 @@ enum PanelTab: Int {
     case upNext, lyrics
 }
 
-/// The queue and lyrics fade out at the bottom rather than end in a hard cut across the artwork's colour.
+/// Its fade ends the queue and lyrics softly over the artwork's colour
 struct SidePanel: View {
     let tab: PanelTab
     /// Whether the panel's page is the one on screen.
@@ -64,24 +64,19 @@ struct SidePanel: View {
         if tab == .lyrics { LyricsOptionsButton(shown: $showsLyricsOptions) }
     }
 
+    @ViewBuilder
     private var content: some View {
-        Group {
-            switch tab {
-            case .upNext:
-                UpNextPanel(isShown: isShown, actionsBelow: isBeside) { close?() }
-                    .equatable()
-            case .lyrics:
-                // Only while on screen, as the player loads lyrics then and they follow the song many times a second.
-                if isShown {
-                    LyricsPanel(showsOptions: showsLyricsOptions) { close?() }
-                } else {
-                    Color.clear
-                }
+        switch tab {
+        case .upNext:
+            UpNextPanel(isShown: isShown, actionsBelow: isBeside) { close?() }
+                .equatable()
+        case .lyrics:
+            // Only on screen, as lyrics load then and redraw many times a second
+            if isShown {
+                LyricsPanel(showsOptions: showsLyricsOptions) { close?() }
+            } else {
+                Color.clear
             }
-        }
-        // Beside the player the queue fades its list alone, clear of its actions.
-        .mask {
-            if isBeside, tab == .upNext { Color.black } else { Self.fade }
         }
     }
 }
@@ -95,7 +90,7 @@ private struct LyricsOptionsButton: View {
 
     var body: some View {
         if case .loaded = app.player.lyrics {
-            IconButton(icon: .more, active: shown) { shown.toggle() }
+            IconButton(icon: .tune, active: shown) { shown.toggle() }
                 .accessibilityLabel("Lyrics options")
         }
     }

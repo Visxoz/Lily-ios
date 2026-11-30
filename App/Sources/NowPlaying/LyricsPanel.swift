@@ -56,8 +56,14 @@ private struct LyricsLines: View {
     @State private var following = true
     /// Bumped each time the user lets go of the list, restarting the wait to follow again.
     @State private var released = 0
+    /// Flips only on crossing the top edge, so the mask redraws rarely
+    @State private var underTop = false
 
     private static let resumeAfter = Duration.seconds(3)
+    private static let margin: CGFloat = 16
+    /// Taller than a line, so lines fade before the edge
+    private static let topFadeHeight: CGFloat = 48
+    private static let topFade = LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
         let settings = app.settings.value
@@ -99,13 +105,17 @@ private struct LyricsLines: View {
             }
             .scrollTargetLayout()
             .padding(.horizontal, NowPlayingScreen.padding)
-            .padding(.vertical, 16)
+            .padding(.vertical, Self.margin)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollPosition($position, anchor: .center)
         .onScrollPhaseChange { old, new, context in
             scrolled(new)
             if pulledPastTop(old, new, context.geometry) { close() }
+        }
+        // Past the top padding, where the first line meets the edge
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > Self.margin } action: {
+            underTop = $1
         }
         .task(id: released) {
             guard released > 0 else { return }

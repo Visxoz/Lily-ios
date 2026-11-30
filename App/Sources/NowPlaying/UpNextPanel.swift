@@ -26,14 +26,10 @@ struct UpNextPanel: View, Equatable {
     var body: some View {
         let queue = app.player.queue
         VStack(spacing: 0) {
-            if actionsBelow {
-                // Only the list fades, so the actions under it stay clear.
-                list(queue).mask(SidePanel.fade)
-                header(count: queue.count)
-            } else {
-                header(count: queue.count)
-                list(queue)
-            }
+            if !actionsBelow { header(count: queue.count) }
+            // Only the list fades, not the actions
+            list(queue).mask(SidePanel.fade)
+            if actionsBelow { header(count: queue.count) }
         }
         // Picks stay with their entries through an edit; a new queue, whose entries are all new, lets them go.
         .onChange(of: queue.revision) {
