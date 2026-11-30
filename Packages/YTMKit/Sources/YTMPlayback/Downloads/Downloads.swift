@@ -302,7 +302,7 @@ import YTMCore
             index.songs[track.id] = DownloadedSong(track: track, stream: stream, added: .now)
             if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveNow() } }
         case .failure(AudioFailure.storage):
-            if !outOfRoom { toasts.yield("There's no room to download more songs. Free some space and try again.") }
+            if !outOfRoom { toasts.yield(String(localized: "There's no room to download more songs. Free some space and try again.")) }
             outOfRoom = true
         case .failure(is CancellationError):
             break
@@ -392,11 +392,11 @@ import YTMCore
 
     func announce(_ title: String) {
         let message = if canDownload {
-            "Downloading “\(title)”"
+            String(localized: "Downloading “\(title)”")
         } else if online == true {
-            "“\(title)” will download over Wi-Fi"
+            String(localized: "“\(title)” will download over Wi-Fi")
         } else {
-            "“\(title)” will download once you're online"
+            String(localized: "“\(title)” will download once you're online")
         }
         toasts.yield(message)
     }

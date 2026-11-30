@@ -21,9 +21,9 @@ extension YTMusic {
         case .newReleases: try await newReleasesPage()
         case .charts: try await chartsPage()
         case .moodsAndGenres: try await moodsAndGenresPage()
-        case .downloads: throw YTMError(.notFound, "Downloads are kept on the phone, not on YouTube.")
-        case .replay: throw YTMError(.notFound, "Replay is kept on the phone, not on YouTube.")
-        case .releaseRadar: throw YTMError(.notFound, "Release Radar is made on the phone, not on YouTube.")
+        case .downloads: throw YTMError(.notFound, String(localized: "Downloads are kept on the phone, not on YouTube."))
+        case .replay: throw YTMError(.notFound, String(localized: "Replay is kept on the phone, not on YouTube."))
+        case .releaseRadar: throw YTMError(.notFound, String(localized: "Release Radar is made on the phone, not on YouTube."))
         }
     }
 

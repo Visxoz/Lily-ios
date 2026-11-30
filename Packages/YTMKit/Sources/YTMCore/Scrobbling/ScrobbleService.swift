@@ -68,7 +68,7 @@ public actor ScrobbleService {
     /// Last.fm: opens the page where the user allows access, then polls until they have.
     public func signIn(open: @Sendable (URL) async -> Void) async throws {
         guard case .lastFM(let keys) = client else {
-            throw YTMError(.refused, "\(name) isn't available in this build.")
+            throw YTMError(.refused, String(localized: "\(name) isn't available in this build."))
         }
         let generation = begin()
         let deadline = ContinuousClock.now + Self.pollFor
@@ -99,7 +99,7 @@ public actor ScrobbleService {
     /// ListenBrainz: checks the user token from its settings.
     public func signIn(token: String) async throws {
         guard case .listenBrainz = client else {
-            throw YTMError(.refused, "\(name) doesn't sign in with a token.")
+            throw YTMError(.refused, String(localized: "\(name) doesn't sign in with a token."))
         }
         let generation = begin()
         do {
@@ -107,7 +107,7 @@ public actor ScrobbleService {
             try current(generation)
             connect(session)
         } catch Failure.signedOut {
-            throw YTMError(.refused, "\(name) didn't accept that token.")
+            throw YTMError(.refused, String(localized: "\(name) didn't accept that token."))
         } catch let failure as Failure {
             throw notConnected(failure)
         }
@@ -225,8 +225,8 @@ public actor ScrobbleService {
     private func notConnected(_ failure: Failure) -> YTMError {
         Self.log.error("Could not connect \(self.name, privacy: .public): \(String(describing: failure), privacy: .public)")
         return switch failure {
-        case .invalidKeys: YTMError(.refused, "\(name) didn't accept this build's API key.")
-        default: YTMError(.network, "Couldn't connect to \(name). Try again in a moment.")
+        case .invalidKeys: YTMError(.refused, String(localized: "\(name) didn't accept this build's API key."))
+        default: YTMError(.network, String(localized: "Couldn't connect to \(name). Try again in a moment."))
         }
     }
 

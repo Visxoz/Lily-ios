@@ -78,13 +78,14 @@ enum AlbumType: Sendable {
         }
     }
 
+    /// Phone's language, saved copies keep theirs
     var label: String {
         switch self {
-        case .album: "Album"
-        case .ep: "EP"
-        case .single: "Single"
-        case .audiobook: "Audiobook"
-        case .show: "Podcast"
+        case .album: String(localized: "Album")
+        case .ep: String(localized: "EP")
+        case .single: String(localized: "Single")
+        case .audiobook: String(localized: "Audiobook")
+        case .show: String(localized: "Podcast")
         }
     }
 }

@@ -5,7 +5,7 @@ import YTMCore
 /// A song whole in the play cache keeps the stream it resolved as, so offline it plays from that copy whatever its
 /// quality and a song without one fails at once, while online the copy stands in only when YouTube can't be reached
 extension PlayerController {
-    private nonisolated static let offlineError = YTMError(.network, "You're offline.")
+    private nonisolated static let offlineError = YTMError(.network, String(localized: "You're offline."))
 
     /// Offline is read as the song resolves, unknown as at launch counting as online
     /// A song retried on the free stream skips its copy, as that may be what failed

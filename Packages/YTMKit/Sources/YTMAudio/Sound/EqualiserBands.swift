@@ -7,13 +7,13 @@ public struct EqualiserBands {
     public static let maxGain: Float = 12
     /// Each band's gain in dB, from low to high.
     public static let presets: [(name: String, gains: [Float])] = [
-        ("Flat", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-        ("Bass boost", [6, 6, 4, 2, 1, 0, 0, 0, 0, 0]),
-        ("Treble boost", [0, 0, 0, 0, 0, 1, 2, 4, 5, 6]),
-        ("Vocal", [-2, -2, -1, 1, 3, 4, 3, 2, 1, 0]),
-        ("Rock", [4, 4, 2, 0, -2, -1, 1, 3, 4, 4]),
-        ("Electronic", [5, 5, 3, 1, 0, -1, 1, 3, 4, 4]),
-        ("Acoustic", [3, 3, 2, 1, 1, 1, 2, 2, 2, 2]),
+        (String(localized: "Flat"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (String(localized: "Bass boost"), [6, 6, 4, 2, 1, 0, 0, 0, 0, 0]),
+        (String(localized: "Treble boost"), [0, 0, 0, 0, 0, 1, 2, 4, 5, 6]),
+        (String(localized: "Vocal"), [-2, -2, -1, 1, 3, 4, 3, 2, 1, 0]),
+        (String(localized: "Rock"), [4, 4, 2, 0, -2, -1, 1, 3, 4, 4]),
+        (String(localized: "Electronic"), [5, 5, 3, 1, 0, -1, 1, 3, 4, 4]),
+        (String(localized: "Acoustic"), [3, 3, 2, 1, 1, 1, 2, 2, 2, 2]),
     ]
 
     /// One gain per band, in fixed storage, as the render thread may not allocate.

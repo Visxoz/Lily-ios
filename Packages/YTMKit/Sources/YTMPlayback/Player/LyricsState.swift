@@ -1,3 +1,4 @@
+import Foundation
 import YTMCore
 
 /// Lyrics load only while `PlayerController.showsLyrics` is set.
@@ -12,8 +13,8 @@ public enum LyricsState: Equatable, Sendable {
 
     public var message: String? {
         switch self {
-        case .idle: "Play something to see its lyrics."
-        case .unavailable: "Lyrics aren't available for this song."
+        case .idle: String(localized: "Play something to see its lyrics.")
+        case .unavailable: String(localized: "Lyrics aren't available for this song.")
         case .failed(let message): message
         case .loading, .loaded: nil
         }

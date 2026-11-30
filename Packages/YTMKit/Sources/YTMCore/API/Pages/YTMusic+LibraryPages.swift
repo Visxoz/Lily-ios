@@ -2,7 +2,7 @@ import Foundation
 
 extension YTMusic {
     private static let librarySongsShown = 10
-    private static let librarySignIn = "Sign in to see your playlists, albums and artists."
+    private static let librarySignIn: LocalizedStringResource = "Sign in to see your playlists, albums and artists."
 
     @concurrent
     func libraryPage() async throws -> Page {
@@ -17,11 +17,11 @@ extension YTMusic {
         let liked = Renderers.tracks(LibraryList.items(songShelf))
         let moreSongs = liked.count > Self.librarySongsShown || Renderers.continuation(songShelf) != nil
         let sections: [Section?] = [
-            .cards("Playlists", playlists.cards, layout: .grid, more: playlists.hasMore ? .libraryPlaylists : nil),
+            .cards(LibraryList.playlists.title, playlists.cards, layout: .grid, more: playlists.hasMore ? .libraryPlaylists : nil),
             Self.librarySection(.albums, albumShelf),
             Self.librarySection(.artists, artistShelf),
             Self.librarySection(.podcasts, podcastShelf),
-            .tracks("Songs", Array(liked.prefix(Self.librarySongsShown)), mode: .section, more: moreSongs ? .librarySongs : nil),
+            .tracks(LibraryList.songs.title, Array(liked.prefix(Self.librarySongsShown)), mode: .section, more: moreSongs ? .librarySongs : nil),
         ]
         return Page(sections: sections.compactMap(\.self))
     }
@@ -29,9 +29,9 @@ extension YTMusic {
     /// The list in full, but for the liked songs, whose rest `more` fetches.
     @concurrent
     func libraryListPage(_ route: Route) async throws -> Page {
-        guard let list = LibraryList(route) else { throw YTMError(.notFound, "This page doesn't exist.") }
+        guard let list = LibraryList(route) else { throw YTMError(.notFound, String(localized: "This page doesn't exist.")) }
         try await requireSignIn(Self.librarySignIn)
-        let header = PageHeader(label: "Library", title: list.title)
+        let header = PageHeader(label: String(localized: "Library"), title: list.title)
         let cards: [Card]
         switch list {
         case .songs:
@@ -59,8 +59,8 @@ extension YTMusic {
         store.load(Page.self, from: .library)
     }
 
-    func requireSignIn(_ message: String) async throws {
-        guard await auth.isSignedIn else { throw YTMError(.notSignedIn, message) }
+    func requireSignIn(_ message: LocalizedStringResource) async throws {
+        guard await auth.isSignedIn else { throw YTMError(.notSignedIn, String(localized: message)) }
     }
 
     /// The first batch, `more` fetches the rest
@@ -111,7 +111,7 @@ extension Page {
         var listed: [Card] = []
         for case .cards(let section) in sections { listed += section.cards }
         let shown = pins.compactMap { pin in listed.first(where: pin.matches) ?? (pin.title.isEmpty ? nil : pin) }
-        return Section.cards("Pinned", shown, layout: .carousel)
+        return Section.cards(String(localized: "Pinned"), shown, layout: .carousel)
     }
 
     /// Each whole list of albums by artist, then title, with those by no one named last. Library's preview, which
@@ -163,11 +163,11 @@ enum LibraryList: CaseIterable {
 
     var title: String {
         switch self {
-        case .playlists: "Playlists"
-        case .albums: "Albums"
-        case .artists: "Artists"
-        case .songs: "Songs"
-        case .podcasts: "Podcasts"
+        case .playlists: String(localized: "Playlists")
+        case .albums: String(localized: "Albums")
+        case .artists: String(localized: "Artists")
+        case .songs: String(localized: "Songs")
+        case .podcasts: String(localized: "Podcasts")
         }
     }
 
@@ -201,9 +201,10 @@ enum LibraryList: CaseIterable {
         guard shelf.exists else { return nil }
         let header = Renderers.detailHeader(in: response)
         let count = Renderers.continuation(shelf) == nil ? Renderers.tracks(shelf["contents"].array).count : Renderers.trackCount(header)
+        let label = String(localized: "Auto playlist")
         return Card(
-            kind: .playlist, id: BuiltInPlaylist.likedMusic, title: "Liked music",
-            subtitle: count.map { "Auto playlist • \(Formatting.songs($0))" } ?? "Auto playlist",
+            kind: .playlist, id: BuiltInPlaylist.likedMusic, title: String(localized: "Liked music"),
+            subtitle: count.map { "\(label) • \(Formatting.songs($0))" } ?? label,
             thumbnail: Thumbnail.pick(Thumbnail.list(in: header), edge: Thumbnail.card)
         )
     }

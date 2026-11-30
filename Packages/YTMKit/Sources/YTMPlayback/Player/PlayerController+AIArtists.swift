@@ -1,3 +1,4 @@
+import Foundation
 import os
 import YTMCore
 
@@ -52,7 +53,7 @@ extension PlayerController {
                     (held, asked) = (true, false)
                 case .failure(let error):
                     Logger.playback.warning("could not load the AI artists list: \(sentence(for: error), privacy: .public)")
-                    if asked { say("Couldn't get the AI music list. It will be tried again.") }
+                    if asked { say(String(localized: "Couldn't get the AI music list. It will be tried again.")) }
                     aiArtistsDue = .now + Self.aiArtistsRetry(after: aiArtistsFailures)
                     aiArtistsFailures += 1
                     return

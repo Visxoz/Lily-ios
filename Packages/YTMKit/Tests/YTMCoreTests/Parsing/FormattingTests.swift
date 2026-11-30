@@ -19,7 +19,7 @@ import Testing
         #expect(Formatting.totalTime([t(61)]) == "2 min")
         #expect(Formatting.totalTime([]) == nil)
         #expect(Formatting.playlistMeta(count: 120, tracks: [t(61)]) == "120 songs • 2 min")
-        #expect(Formatting.playlistMeta(count: nil, tracks: [Track(id: "x", title: "x")]) == "1 song")
+        #expect(Formatting.playlistMeta(count: nil, tracks: [Track(id: "x", title: "x"), Track(id: "y", title: "y")]) == "2 songs")
     }
 
     @Test func readsYouTubesText() {

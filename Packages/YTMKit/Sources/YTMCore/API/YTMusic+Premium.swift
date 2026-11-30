@@ -42,5 +42,5 @@ extension YTMusic {
 
 extension YTMError {
     /// Says nothing about the account, so the player doesn't count it as a Premium failure.
-    public static let playerUnprepared = YTMError(.unplayable, "YouTube's player couldn't be prepared; trying again in a few minutes.")
+    public static let playerUnprepared = YTMError(.unplayable, String(localized: "YouTube's player couldn't be prepared; trying again in a few minutes."))
 }

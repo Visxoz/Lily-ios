@@ -23,10 +23,10 @@ public enum SettingsBackup {
     /// Read whole, throwing for any other file, so call it off the main actor
     public static func settings(from data: Data) throws -> Settings {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.app == app, envelope.version > 0 else {
-            throw YTMError(.parse, "This file isn't a Lily settings backup.")
+            throw YTMError(.parse, String(localized: "This file isn't a Lily settings backup."))
         }
         guard envelope.version <= version else {
-            throw YTMError(.parse, "This backup is from a newer version of Lily.")
+            throw YTMError(.parse, String(localized: "This backup is from a newer version of Lily."))
         }
         return envelope.settings
     }

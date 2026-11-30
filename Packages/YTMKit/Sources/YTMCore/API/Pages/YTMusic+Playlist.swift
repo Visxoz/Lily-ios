@@ -16,7 +16,7 @@ extension YTMusic {
         var token = Renderers.continuation(shelf)
         while let current = token, fetched < limit {
             guard let batch = try await playlistBatch(after: current, asOwner: asOwner, seen: &seen) else {
-                if whole { throw YTMError(.network, "The whole playlist couldn't be loaded.") }
+                if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
             }
             guard batch.fetched > 0 else { break }
@@ -68,7 +68,7 @@ extension Renderers {
         let header = detailHeader(in: response)
         let shelf = trackShelf(in: response)
         guard header.exists || shelf.exists else {
-            throw YTMError(.notFound, "This playlist isn't available.")
+            throw YTMError(.notFound, String(localized: "This playlist isn't available."))
         }
         let ownership = ownership(in: response)
         // Only those the account made take edits, not Liked music or the mixes.
@@ -81,7 +81,7 @@ extension Renderers {
         // The whole list's count is worth reading only when this batch isn't all of it.
         let count = whole ? tracks.count : trackCount(header)
         var pageHeader = PageHeader(
-            label: "Playlist",
+            label: String(localized: "Playlist"),
             // Album playlists can come without a header; their tracks name the album.
             title: header["title"].text ?? tracks.first?.album?.name ?? "",
             subtitle: playlistOwner(header) ?? "",

@@ -8,9 +8,9 @@ public enum PremiumStatus: Sendable {
 
     public var summary: String {
         switch self {
-        case .premium: "Active: playing 256 kbps Premium streams."
-        case .notPremium: "This account has no Premium; playing standard streams."
-        case .unknown: "When signed in with YouTube Premium, plays 256 kbps Opus."
+        case .premium: String(localized: "Active: playing 256 kbps Premium streams.")
+        case .notPremium: String(localized: "This account has no Premium; playing standard streams.")
+        case .unknown: String(localized: "When signed in with YouTube Premium, plays 256 kbps Opus.")
         }
     }
 }
@@ -145,7 +145,7 @@ final class StreamChooser: Sendable {
         guard wasPremium else { return try await free(videoId, signedIn: signedIn, quality: quality, itag: itag) }
         await music.suspectPremiumPlayer()
         guard signedIn, case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: false, maxKbps: nil) else {
-            throw YTMError(.unplayable, "The Premium stream couldn't be had again.")
+            throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be had again."))
         }
         return stream
     }
@@ -184,9 +184,9 @@ final class StreamChooser: Sendable {
 
     /// Private, so only the signed-in client plays them, and never Premium so nothing falls back on free
     private func uploaded(_ videoId: String, signedIn: Bool, quality: AudioQuality) async throws -> ResolvedStream {
-        guard signedIn else { throw YTMError(.notSignedIn, "Sign in to play your uploads.") }
+        guard signedIn else { throw YTMError(.notSignedIn, String(localized: "Sign in to play your uploads.")) }
         guard case .stream(var stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) else {
-            throw YTMError(.unplayable, "YouTube offered no audio the app can play.")
+            throw YTMError(.unplayable, String(localized: "YouTube offered no audio the app can play."))
         }
         stream.isPremium = false
         return stream

@@ -30,7 +30,7 @@ private let editablePlaylist = #"""
         let page = try Renderers.playlistPage(try json(editablePlaylist), id: "PLroad")
         let header = try #require(page.header)
         #expect(header.title == "Road trip" && header.label == "Playlist" && header.subtitle == "Alex")
-        #expect(header.meta == "1204 songs • 3 min", "the whole list's count, the loaded tracks' length")
+        #expect(header.meta == "1,204 songs • 3 min", "the whole list's count, the loaded tracks' length")
         #expect(header.description == "For the car")
         #expect(header.radioId == "RDAMPLPLroad" && header.playlistId == "PLroad")
         #expect(header.thumbnail == "https://lh3.googleusercontent.com/p=w544-h544-l90-rj")

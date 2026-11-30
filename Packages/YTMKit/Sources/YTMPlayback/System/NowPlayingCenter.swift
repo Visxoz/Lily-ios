@@ -44,7 +44,7 @@ import AppKit
         commands.changePlaybackPositionCommand.addTarget(on: player, reading: { ($0 as? MPChangePlaybackPositionCommandEvent)?.positionTime }) {
             $0.seek(to: $1)
         }
-        commands.likeCommand.localizedTitle = "Like"
+        commands.likeCommand.localizedTitle = String(localized: "Like")
         commands.likeCommand.addTarget(on: player) { $0.rate(.like) }
         setLike(isLiked: false, enabled: false)
     }

@@ -33,9 +33,9 @@ actor SpotifyCanvas {
     private static let keychainKey = "spotify"
     /// How long Spotify's 4.6 MB script is left alone once read, found or not, so a refusal soon after is final.
     private static let backoff: Duration = .seconds(10 * 60)
-    private static let notSession = YTMError(.notSignedIn, "Spotify didn't sign you in: try again.")
+    private static let notSession = YTMError(.notSignedIn, String(localized: "Spotify didn't sign you in: try again."))
     private static let searchMoved = YTMError(.parse, "Spotify's search has moved.")
-    private static let unread = YTMError(.parse, "Spotify's player script held no key.")
+    private static let unread = YTMError(.parse, String(localized: "Spotify's player script held no key."))
 
     /// Kept across launches, so a launch needn't fetch the script.
     private let configFile: URL
@@ -62,7 +62,7 @@ actor SpotifyCanvas {
         if cookie.hasPrefix("sp_dc=") { cookie.removeFirst(6) }
         // It goes into a header, so nothing that could end or split one.
         guard !cookie.isEmpty, cookie.unicodeScalars.allSatisfy({ (0x21..<0x7f).contains($0.value) && $0 != ";" && $0 != "," })
-        else { throw YTMError(.notSignedIn, "That isn't an sp_dc cookie.") }
+        else { throw YTMError(.notSignedIn, String(localized: "That isn't an sp_dc cookie.")) }
         let session = try await mint(cookie: cookie, stale: nil, cellular: true)
         self.cookie = cookie
         token = session.token
@@ -144,7 +144,7 @@ actor SpotifyCanvas {
                     // Refused with a key fresh from the script: an unauthorised one means the cookie no longer
                     // signs in.
                     if error.status == 401 { throw Self.notSession }
-                    throw YTMError(.refused, "Spotify refused its web player's key.", status: error.status)
+                    throw YTMError(.refused, String(localized: "Spotify refused its web player's key."), status: error.status)
                 }
                 config = fresh
             }
@@ -181,7 +181,7 @@ actor SpotifyCanvas {
     private static func scrape(savingTo file: URL, cellular: Bool) async throws -> Config {
         let page = try await ThirdParty.shared.data(for: request("https://open.spotify.com/", cellular: cellular))
         guard let script = scriptURL(inPage: String(decoding: page, as: UTF8.self)) else {
-            throw YTMError(.parse, "Spotify's player script wasn't found.")
+            throw YTMError(.parse, String(localized: "Spotify's player script wasn't found."))
         }
         guard let config = config(inScript: try await MotionLookup.fetch(script, cellular: cellular)) else { throw unread }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -200,7 +200,7 @@ actor SpotifyCanvas {
         let answer = try JSON(data: try await ThirdParty.shared.data(for: request))
         if answer["isAnonymous"].bool == true { throw notSession }
         guard let bearer = answer["accessToken"].string, let expires = answer["accessTokenExpirationTimestampMs"].double else {
-            throw YTMError(.parse, "Spotify's token answer couldn't be read.")
+            throw YTMError(.parse, String(localized: "Spotify's token answer couldn't be read."))
         }
         // Dropped a minute early, so none lapses mid-request.
         return Token(bearer: bearer, expires: Date(timeIntervalSince1970: expires / 1000 - 60))
@@ -287,7 +287,7 @@ actor SpotifyCanvas {
     }
 
     private static func request(_ address: String, cellular: Bool, bearer: String? = nil) throws -> URLRequest {
-        guard let url = URL(string: address) else { throw YTMError(.parse, "Spotify's address couldn't be made.") }
+        guard let url = URL(string: address) else { throw YTMError(.parse, String(localized: "Spotify's address couldn't be made.")) }
         var request = MotionLookup.request(url, cellular: cellular)
         request.setValue(Browser.userAgent, forHTTPHeaderField: "User-Agent")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }

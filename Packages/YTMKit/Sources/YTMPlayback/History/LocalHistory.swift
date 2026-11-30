@@ -45,7 +45,10 @@ import YTMCore
     public var page: Page? {
         guard !history.tracks.isEmpty else { return nil }
         return Page(
-            header: PageHeader(label: "Recently played", title: "History", meta: Formatting.songs(history.tracks.count)),
+            header: PageHeader(
+                label: String(localized: "Recently played"), title: String(localized: "History"),
+                meta: Formatting.songs(history.tracks.count)
+            ),
             sections: [.tracks(TrackSection(title: "", tracks: history.tracks, mode: .section))]
         )
     }

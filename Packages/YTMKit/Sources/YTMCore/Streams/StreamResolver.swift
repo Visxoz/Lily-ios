@@ -150,5 +150,5 @@ struct StreamResolver: Sendable {
         return makeStream(format, url: url, userAgent: userAgent, response: response, isPremium: false)
     }
 
-    static let noAudio = YTMError(.unplayable, "YouTube offered no audio the app can play.")
+    static let noAudio = YTMError(.unplayable, String(localized: "YouTube offered no audio the app can play."))
 }

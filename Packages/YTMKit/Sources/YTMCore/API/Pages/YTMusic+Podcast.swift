@@ -9,7 +9,7 @@ extension YTMusic {
             page.header = header
         } else {
             // The playlist's header stands in
-            page.header?.label = "Podcast"
+            page.header?.label = String(localized: "Podcast")
             page.header?.radioId = nil
         }
         return page
@@ -22,7 +22,7 @@ extension Renderers {
         let header = detailHeader(in: response)
         guard let title = header["title"].text, !title.isEmpty else { return nil }
         var podcast = PageHeader(
-            label: "Podcast", title: title, subtitle: header["straplineTextOne"].text ?? "", meta: episodes?.meta ?? "",
+            label: String(localized: "Podcast"), title: title, subtitle: header["straplineTextOne"].text ?? "", meta: episodes?.meta ?? "",
             description: description(header), thumbnail: Thumbnail.pick(Thumbnail.list(in: header), edge: Thumbnail.header),
             playlistId: id
         )

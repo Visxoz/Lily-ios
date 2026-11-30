@@ -149,5 +149,5 @@ struct PremiumResolver: Sendable {
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
     )
 
-    private static let unreadable = YTMError(.unplayable, "YouTube's stream address couldn't be read.")
+    private static let unreadable = YTMError(.unplayable, String(localized: "YouTube's stream address couldn't be read."))
 }

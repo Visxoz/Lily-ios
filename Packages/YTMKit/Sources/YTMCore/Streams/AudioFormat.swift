@@ -9,14 +9,14 @@ struct PlayerResponse: Sendable {
     init(json: JSON) throws {
         let playability = json["playabilityStatus"]
         guard let status = playability["status"].string else {
-            throw YTMError(.parse, "YouTube's player sent an answer the app couldn't read.")
+            throw YTMError(.parse, String(localized: "YouTube's player sent an answer the app couldn't read."))
         }
         guard status == "OK" else {
             let reason = playability["reason"].string
             // The detail under the reason may say why, as throttling's try again later does
             let detail = playability["errorScreen", "playerErrorMessageRenderer", "subreason"].text
             let lasting = Self.lasting(status, [reason, detail].compactMap { $0 }.joined(separator: " "))
-            throw YTMError(lasting ? .unavailable : .unplayable, reason ?? "YouTube won't play this (\(status)).")
+            throw YTMError(lasting ? .unavailable : .unplayable, reason ?? String(localized: "YouTube won't play this (\(status))."))
         }
         formats = json["streamingData", "adaptiveFormats"].array.compactMap(Format.init(json:))
         loudnessDb = json["playerConfig", "audioConfig", "loudnessDb"].double

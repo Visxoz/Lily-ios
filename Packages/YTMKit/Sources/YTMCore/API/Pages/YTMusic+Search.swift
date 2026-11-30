@@ -12,7 +12,7 @@ extension YTMusic {
         async let albums = try? search(query, .albums, retries: 0)
         async let playlists = try? search(query, .playlists, retries: 0)
         let sections = try await [top, songs, videos, artists, albums, playlists].compactMap(\.self)
-        guard !sections.isEmpty else { throw YTMError(.notFound, "No results for \u{201C}\(query)\u{201D}") }
+        guard !sections.isEmpty else { throw YTMError(.notFound, String(localized: "No results for \u{201C}\(query)\u{201D}")) }
         return Page(sections: sections)
     }
 
@@ -23,7 +23,16 @@ extension YTMusic {
     /// One kind in full: the first batch now, the rest as `Page.more` steps.
     func searchPage(_ query: String, _ kind: SearchKind) async throws -> Page {
         guard let (section, shelf) = try await shelf(query, kind, layout: .grid, retries: InnerTube.retries) else {
-            throw YTMError(.notFound, "No \(kind.title.lowercased()) for \u{201C}\(query)\u{201D}")
+            let message = switch kind {
+            case .songs: String(localized: "No songs for \u{201C}\(query)\u{201D}")
+            case .videos: String(localized: "No videos for \u{201C}\(query)\u{201D}")
+            case .artists: String(localized: "No artists for \u{201C}\(query)\u{201D}")
+            case .albums: String(localized: "No albums for \u{201C}\(query)\u{201D}")
+            case .playlists: String(localized: "No playlists for \u{201C}\(query)\u{201D}")
+            case .podcasts: String(localized: "No podcasts for \u{201C}\(query)\u{201D}")
+            case .episodes: String(localized: "No episodes for \u{201C}\(query)\u{201D}")
+            }
+            throw YTMError(.notFound, message)
         }
         let more = Renderers.continuation(shelf).map { Continuation.search(token: $0, stepsLeft: Self.searchSteps) }
         return Page(sections: [section.retitled("")], more: more)
@@ -78,13 +87,13 @@ public enum SearchKind: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .songs: "Songs"
-        case .videos: "Videos"
-        case .artists: "Artists"
-        case .albums: "Albums"
-        case .playlists: "Playlists"
-        case .podcasts: "Podcasts"
-        case .episodes: "Episodes"
+        case .songs: String(localized: "Songs")
+        case .videos: String(localized: "Videos")
+        case .artists: String(localized: "Artists")
+        case .albums: String(localized: "Albums")
+        case .playlists: String(localized: "Playlists")
+        case .podcasts: String(localized: "Podcasts")
+        case .episodes: String(localized: "Episodes")
         }
     }
 }

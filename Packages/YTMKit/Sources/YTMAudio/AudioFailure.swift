@@ -1,3 +1,5 @@
+import Foundation
+
 public enum AudioFailure: Error, Equatable, Sendable {
     /// The server answered every retry, but never with the song's bytes.
     case download
@@ -15,13 +17,13 @@ public enum AudioFailure: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .download: "The song couldn't be downloaded. Check your connection and try again."
-        case .dropped: "Lost the connection."
-        case .refused: "YouTube refused to send this song."
-        case .unsupported: "This song's audio format isn't supported."
-        case .damaged: "This song's audio is damaged."
-        case .storage: "There's no room to store this song. Free some space and try again."
-        case .silent: "The song ended before it played."
+        case .download: String(localized: "The song couldn't be downloaded. Check your connection and try again.")
+        case .dropped: String(localized: "Lost the connection.")
+        case .refused: String(localized: "YouTube refused to send this song.")
+        case .unsupported: String(localized: "This song's audio format isn't supported.")
+        case .damaged: String(localized: "This song's audio is damaged.")
+        case .storage: String(localized: "There's no room to store this song. Free some space and try again.")
+        case .silent: String(localized: "The song ended before it played.")
         }
     }
 }

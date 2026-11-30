@@ -53,7 +53,7 @@ enum HomeFeed {
 
     static func firstPage(_ response: JSON) throws -> Shelves {
         let list = response["contents", "singleColumnBrowseResultsRenderer", "tabs"][0]["tabRenderer", "content", "sectionListRenderer"]
-        guard list.exists else { throw YTMError(.parse, "YouTube sent Home in a shape the app doesn't know.") }
+        guard list.exists else { throw YTMError(.parse, String(localized: "YouTube sent Home in a shape the app doesn't know.")) }
         return (shelves(list), Renderers.continuation(list))
     }
 

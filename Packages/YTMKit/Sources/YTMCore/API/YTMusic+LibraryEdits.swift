@@ -24,7 +24,7 @@ extension YTMusic {
     public func playlists(adding videoId: String) async throws -> [PlaylistOption] {
         let reply = try await edit("playlist/get_add_to_playlist", ["videoIds": [try Self.videoId(videoId)]])
         guard let options = PlaylistOption.list(in: reply) else {
-            throw YTMError(.parse, "YouTube didn't list your playlists.")
+            throw YTMError(.parse, String(localized: "YouTube didn't list your playlists."))
         }
         return options
     }
@@ -42,7 +42,7 @@ extension YTMusic {
         let first = Array(videoIds.prefix(Self.perRequest))
         let created = try await edit("playlist/create", ["title": title, "privacyStatus": "PRIVATE", "videoIds": first], retries: 0)
         guard let id = created["playlistId"].string, !id.isEmpty else {
-            throw YTMError(.parse, "YouTube didn't return the new playlist.")
+            throw YTMError(.parse, String(localized: "YouTube didn't return the new playlist."))
         }
         for start in stride(from: first.count, to: videoIds.count, by: Self.perRequest) {
             do {
@@ -58,7 +58,7 @@ extension YTMusic {
     @concurrent
     public func removeFromPlaylist(_ playlistId: String, tracks: [Track]) async throws {
         let actions = try tracks.map { track in
-            guard let entry = track.setVideoId else { throw YTMError(.refused, "The song isn't in your playlist.") }
+            guard let entry = track.setVideoId else { throw YTMError(.refused, String(localized: "The song isn't in your playlist.")) }
             return ["action": "ACTION_REMOVE_VIDEO", "setVideoId": try Self.youtubeId(entry), "removedVideoId": try Self.videoId(track.id)]
         }
         try await editPlaylist(playlistId, actions: actions)
@@ -76,7 +76,7 @@ extension YTMusic {
     @concurrent
     public func renamePlaylist(_ playlistId: String, title: String) async throws {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw YTMError(.refused, "A playlist needs a name.") }
+        guard !title.isEmpty else { throw YTMError(.refused, String(localized: "A playlist needs a name.")) }
         try await editPlaylist(playlistId, actions: [["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title]])
     }
 
@@ -121,27 +121,27 @@ extension YTMusic {
     /// An account without a channel is asked to make one before it can share a playlist.
     static func playlistRefusal(_ reply: JSON) -> YTMError {
         reply.contains(key: "channelCreationFormEndpoint")
-            ? YTMError(.refused, "The account needs a YouTube channel to share playlists.")
-            : YTMError(.refused, "YouTube didn't change the playlist.")
+            ? YTMError(.refused, String(localized: "The account needs a YouTube channel to share playlists."))
+            : YTMError(.refused, String(localized: "YouTube didn't change the playlist."))
     }
 
     /// For answers without a status: a change YouTube held back comes with a dialog instead (ytmusicapi's
     /// validate_write_response).
     static func performed(_ reply: JSON) throws {
         if reply["actions"][0]["showEngagementPanelEndpoint"].exists {
-            throw YTMError(.refused, "YouTube didn't make the change.")
+            throw YTMError(.refused, String(localized: "YouTube didn't make the change."))
         }
     }
 
     /// Throws unless `id` looks like a playlist, channel or entry ID, so nothing else reaches an edit request.
     static func youtubeId(_ id: String) throws -> String {
-        guard (1...64).contains(id.utf8.count), isIdText(id) else { throw YTMError(.parse, "That isn't a YouTube ID.") }
+        guard (1...64).contains(id.utf8.count), isIdText(id) else { throw YTMError(.parse, String(localized: "That isn't a YouTube ID.")) }
         return id
     }
 
     /// `id`, should it be a video's, so no other ID ever goes in as a song.
     static func videoId(_ id: String) throws -> String {
-        guard id.utf8.count == 11, isIdText(id) else { throw YTMError(.parse, "That isn't a YouTube song.") }
+        guard id.utf8.count == 11, isIdText(id) else { throw YTMError(.parse, String(localized: "That isn't a YouTube song.")) }
         return id
     }
 
@@ -152,7 +152,7 @@ extension YTMusic {
     /// Creating passes `retries` 0, as a timed-out create YouTube carried out would make a second playlist.
     private func edit(_ endpoint: String, _ body: [String: Any], retries: Int = InnerTube.retries) async throws -> JSON {
         guard await auth.isSignedIn else {
-            throw YTMError(.notSignedIn, "Sign in to change your library.")
+            throw YTMError(.notSignedIn, String(localized: "Sign in to change your library."))
         }
         return try await innerTube.post(endpoint, body: body, retries: retries)
     }

@@ -7,10 +7,11 @@ extension YTMusic {
         try await requireSignIn("Sign in to see your YouTube Music history.")
         let tracks = Self.historyTracks(in: try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D"))
         guard let section = Section.tracks("", tracks, mode: .section) else {
-            throw YTMError(.notFound, "Songs you play will show up here.")
+            throw YTMError(.notFound, String(localized: "Songs you play will show up here."))
         }
         // No count: the first page alone wouldn't be the whole history's.
-        return Page(header: PageHeader(label: "Recently played", title: "History"), sections: [section])
+        let header = PageHeader(label: String(localized: "Recently played"), title: String(localized: "History"))
+        return Page(header: header, sections: [section])
     }
 
     /// Takes one play out of the account's YouTube history by its row's `historyToken`, which YouTube can't undo
@@ -18,7 +19,7 @@ extension YTMusic {
     public func removeFromHistory(token: String) async throws {
         try await requireSignIn("Sign in to change your history.")
         let reply = try await innerTube.post("feedback", body: ["feedbackTokens": [token]])
-        guard Self.historyRemoved(reply) else { throw YTMError(.refused, "YouTube kept the song in your history.") }
+        guard Self.historyRemoved(reply) else { throw YTMError(.refused, String(localized: "YouTube kept the song in your history.")) }
     }
 
     /// History comes as one shelf per day, each row's menu holding its Remove from history token

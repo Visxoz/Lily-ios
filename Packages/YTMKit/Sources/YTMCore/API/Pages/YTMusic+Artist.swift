@@ -81,11 +81,11 @@ struct ArtistDetails {
         let singles = releases.filter { $0.type == .single || $0.type == .ep }.map(\.card)
         let albums = releases.filter { $0.type != .single && $0.type != .ep }.map(\.card)
         let sections = [
-            Section.tracks("Songs", songs, mode: .section, more: songsMore),
-            .cards("Albums", albums, layout: .carousel, more: albumsMore),
-            .cards("Singles & EPs", singles, layout: .carousel, more: singlesMore),
-            .cards("Featured on", playlists, layout: .carousel),
-            .cards("Fans might also like", related, layout: .carousel),
+            Section.tracks(String(localized: "Songs"), songs, mode: .section, more: songsMore),
+            .cards(String(localized: "Albums"), albums, layout: .carousel, more: albumsMore),
+            .cards(String(localized: "Singles & EPs"), singles, layout: .carousel, more: singlesMore),
+            .cards(String(localized: "Featured on"), playlists, layout: .carousel),
+            .cards(String(localized: "Fans might also like"), related, layout: .carousel),
         ]
         return Page(header: header, sections: sections.compactMap(\.self))
     }
@@ -97,7 +97,7 @@ extension Renderers {
     static func artist(_ response: JSON, id: String, signedIn: Bool) throws -> ArtistDetails {
         let header = response["header"].first("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer")
         guard let name = header["title"].text, !name.isEmpty else {
-            throw YTMError(.notFound, "This artist isn't available.")
+            throw YTMError(.notFound, String(localized: "This artist isn't available."))
         }
         let ownId = header["shareEndpoint", "shareEntityEndpoint", "serializedShareEntity"].string
             .flatMap(sharedChannelId) ?? id
@@ -107,9 +107,9 @@ extension Renderers {
         let banner = Thumbnail.list(in: header).array
             .max { ($0["width"].int ?? 0) < ($1["width"].int ?? 0) }?["url"].string
         var artist = ArtistDetails(id: ownId, header: PageHeader(
-            label: "Artist",
+            label: String(localized: "Artist"),
             title: name,
-            subtitle: subscribers.map { "\(Formatting.compact($0)) subscribers" } ?? "",
+            subtitle: subscribers.map { String(localized: "\(Formatting.compact($0)) subscribers") } ?? "",
             description: header["description"].text,
             thumbnail: banner,
             banner: true,

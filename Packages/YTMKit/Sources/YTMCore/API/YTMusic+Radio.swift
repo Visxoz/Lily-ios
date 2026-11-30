@@ -44,7 +44,7 @@ extension Renderers {
         guard let panel = watchNextTabs(next).lazy
             .map({ $0["content", "musicQueueRenderer", "content", "playlistPanelRenderer"] })
             .first(where: \.exists)
-        else { throw YTMError(.notFound, "YouTube has no radio for this.") }
+        else { throw YTMError(.notFound, String(localized: "YouTube has no radio for this.")) }
         return panel["contents"].array.compactMap { item in
             // Signed in, a song with a music video comes wrapped with it; the song is the primary one.
             let direct = item["playlistPanelVideoRenderer"]

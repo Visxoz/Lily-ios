@@ -497,7 +497,7 @@ private actor Counter {
     @Test func countsLikedMusic() throws {
         let long = try #require(LibraryList.likedMusicCard(try json(likedPage(rows: [row(1)], more: true))))
         #expect(long.id == "LM" && long.title == "Liked music")
-        #expect(long.subtitle == "Auto playlist • 1234 songs", "the header's count when not all are listed")
+        #expect(long.subtitle == "Auto playlist • 1,234 songs", "the header's count when not all are listed")
         #expect(long.thumbnail == "https://www.gstatic.com/youtube/media/ytm/images/pbg/liked-music@576.png")
 
         let short = try #require(LibraryList.likedMusicCard(try json(likedPage(rows: [row(1), row(2)], more: false))))

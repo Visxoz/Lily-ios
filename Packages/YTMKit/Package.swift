@@ -7,6 +7,7 @@ let strict: [SwiftSetting] = [
 
 let package = Package(
     name: "YTMKit",
+    defaultLocalization: "en",
     platforms: [.iOS("26.0"), .macOS("27.0")],
     products: [
         .library(name: "YTMCore", targets: ["YTMCore"]),

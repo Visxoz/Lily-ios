@@ -105,7 +105,7 @@ enum HTTP {
             do {
                 let (data, response) = try await session.data(for: signed)
                 guard let http = response as? HTTPURLResponse else {
-                    throw YTMError(.network, "The server's answer couldn't be read.")
+                    throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
                 }
                 await answered(http)
                 let refused = isStrayRefusal(status: http.statusCode, body: data)
@@ -235,21 +235,21 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
 }
 
 extension YTMError {
-    public static let blocked = YTMError(.refused, "The app blocked a request to a site it doesn't use.")
+    public static let blocked = YTMError(.refused, String(localized: "The app blocked a request to a site it doesn't use."))
 
     init(_ error: URLError) {
         let message = switch error.code {
         case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
-            "You're offline."
+            String(localized: "You're offline.")
         case .timedOut:
-            "The server took too long to answer."
+            String(localized: "The server took too long to answer.")
         case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-            "The server couldn't be reached."
+            String(localized: "The server couldn't be reached.")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
              .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
-            "A secure connection couldn't be made."
+            String(localized: "A secure connection couldn't be made.")
         default:
-            "The connection failed."
+            String(localized: "The connection failed.")
         }
         self.init(.network, message)
     }
@@ -257,12 +257,12 @@ extension YTMError {
     /// A redirect only gets here when `RedirectGuard` refused to follow it.
     init(status: Int) {
         let message = switch status {
-        case 300..<400: "The server sent the app to a site it doesn't use."
-        case 401, 403: "The server refused the request (\(status))."
-        case 404: "The server couldn't find that (404)."
-        case 429: "The server is limiting requests; try again in a moment."
-        case 500...: "The server had a problem (\(status))."
-        default: "The request failed (\(status))."
+        case 300..<400: String(localized: "The server sent the app to a site it doesn't use.")
+        case 401, 403: String(localized: "The server refused the request (\(status)).")
+        case 404: String(localized: "The server couldn't find that (404).")
+        case 429: String(localized: "The server is limiting requests; try again in a moment.")
+        case 500...: String(localized: "The server had a problem (\(status)).")
+        default: String(localized: "The request failed (\(status)).")
         }
         self.init(.http, message, status: status)
     }

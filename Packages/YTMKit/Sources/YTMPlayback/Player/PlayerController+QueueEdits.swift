@@ -38,21 +38,22 @@ extension PlayerController {
         let ids = songs.map(\.id)
         guard !ids.isEmpty else { return nil }
         let thumbnail = songs.lazy.compactMap(\.thumbnail).first
-        say("Saving \(Formatting.songs(ids.count)) as a playlist…")
+        say(String(localized: "Saving \(ids.count) songs as a playlist…"))
         let id: String, saved: Int
         do {
             id = try await music.createPlaylist(title: title, videoIds: ids)
             saved = ids.count
-            say("Saved as “\(title)”")
+            say(String(localized: "Saved as “\(title)”"))
         } catch let partly as PartlySaved {
             id = partly.playlistId
             saved = partly.saved
-            say("Saved only the first \(Formatting.songs(saved)) to “\(title)”: \(sentence(for: partly.reason))")
+            say(String(localized: "Saved only the first \(saved) songs to “\(title)”: \(sentence(for: partly.reason))"))
         } catch {
-            say("Couldn't save the playlist: \(sentence(for: error))")
+            say(String(localized: "Couldn't save the playlist: \(sentence(for: error))"))
             return nil
         }
-        return Card(kind: .playlist, id: id, title: title, subtitle: "Playlist • \(Formatting.songs(saved))", thumbnail: thumbnail)
+        let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(saved))"
+        return Card(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: thumbnail)
     }
 
     private static let playlistTitle = Date.VerbatimFormatStyle(

@@ -1,3 +1,5 @@
+import Foundation
+
 extension PlayerController {
     /// How long a song stopped on a lost connection waits for the network before it's left to Play
     static let carryOnWithin = Duration.seconds(10 * 60)
@@ -48,7 +50,7 @@ extension PlayerController {
     func carryOn() {
         guard let id = playback.reopen?.id else { return }
         playback.reopen?.tries = 0
-        say("Back online; carrying on")
+        say(String(localized: "Back online; carrying on"))
         setPaused(false)
         if playback.reopening(id) { playback.carriedOn = id }
     }

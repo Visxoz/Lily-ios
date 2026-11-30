@@ -51,7 +51,7 @@ public actor GoogleAuth {
     /// Keeps the session cookies of .youtube.com / .google.com read from the sign-in web view.
     public func signIn(cookies: [HTTPCookie]) throws {
         guard let header = Self.cookieHeader(cookies) else {
-            throw YTMError(.notSignedIn, "Signing in didn't finish: Google gave no session. Try again.")
+            throw YTMError(.notSignedIn, String(localized: "Signing in didn't finish: Google gave no session. Try again."))
         }
         cookie = header
         Keychain.set(Data(header.utf8), for: Self.keychainKey)

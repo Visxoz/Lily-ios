@@ -47,21 +47,21 @@ public enum Accent: String, Codable, CaseIterable, Sendable {
     public var name: String {
         switch self {
         case .lily: "Lily"
-        case .red: "Red"
-        case .orange: "Orange"
-        case .green: "Green"
-        case .teal: "Teal"
-        case .blue: "Blue"
-        case .purple: "Purple"
-        case .pink: "Pink"
-        case .artwork: "From the artwork"
+        case .red: String(localized: "Red")
+        case .orange: String(localized: "Orange")
+        case .green: String(localized: "Green")
+        case .teal: String(localized: "Teal")
+        case .blue: String(localized: "Blue")
+        case .purple: String(localized: "Purple")
+        case .pink: String(localized: "Pink")
+        case .artwork: String(localized: "From the artwork")
         }
     }
 }
 
 /// The player's actions, in the order its buttons show.
 public enum PlayerAction: String, Codable, CaseIterable, Sendable {
-    case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin, bestPart
+    case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin, bestPart, goToArtist, goToAlbum, copyLink, share, block
 }
 
 /// What swiping a song row does
@@ -70,10 +70,10 @@ public enum SwipeAction: String, Codable, CaseIterable, Sendable {
 
     public var name: String {
         switch self {
-        case .none: "Nothing"
-        case .playNext: "Play next"
-        case .addToQueue: "Add to queue"
-        case .like: "Like"
+        case .none: String(localized: "Nothing")
+        case .playNext: String(localized: "Play next")
+        case .addToQueue: String(localized: "Add to queue")
+        case .like: String(localized: "Like")
         }
     }
 }
@@ -82,7 +82,14 @@ public enum SwipeAction: String, Codable, CaseIterable, Sendable {
 public enum Reverb: String, Codable, CaseIterable, Sendable {
     case off, room, hall, cathedral
 
-    public var name: String { rawValue.capitalized }
+    public var name: String {
+        switch self {
+        case .off: String(localized: "Off")
+        case .room: String(localized: "Room")
+        case .hall: String(localized: "Hall")
+        case .cathedral: String(localized: "Cathedral")
+        }
+    }
 }
 
 /// Equaliser gains the user saved under a name of their own

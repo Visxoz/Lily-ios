@@ -23,7 +23,7 @@ public struct ReleaseRadar: Codable, Equatable, Sendable {
 
     public var page: Page? {
         Section.cards("", releases.map(\.card), layout: .grid).map {
-            Page(header: PageHeader(label: "New releases", title: "Release Radar"), sections: [$0])
+            Page(header: PageHeader(label: String(localized: "New releases"), title: String(localized: "Release Radar")), sections: [$0])
         }
     }
 

@@ -100,7 +100,7 @@ extension Renderers {
             return [type.label, names.isEmpty ? nil : names, year].compactMap(\.self).joined(separator: " • ")
         case .artist:
             let count = segments.lazy.compactMap { Formatting.count($0.text) }.first
-            return count.map { "\(Formatting.compact($0)) subscribers" } ?? "Artist"
+            return count.map { String(localized: "\(Formatting.compact($0)) subscribers") } ?? String(localized: "Artist")
         case .playlist:
             // "Playlist • Channel • 12 songs": the count only for YouTube Music's own playlists.
             let channel = linkedArtists(runs).first?.name
@@ -109,11 +109,11 @@ extension Renderers {
                 ? segments.lazy.filter { $0.text.hasSuffix(" song") || $0.text.hasSuffix(" songs") }
                     .compactMap { Formatting.number($0.text) }.first
                 : nil
-            return ["Playlist", channel, songs.map(Formatting.songs)].compactMap(\.self).joined(separator: " • ")
+            return [String(localized: "Playlist"), channel, songs.map(Formatting.songs)].compactMap(\.self).joined(separator: " • ")
         case .podcast:
             // Type first, whatever order YouTube gives
             let author = segments.first { !typeLabels.contains($0.text) }?.text
-            return ["Podcast", author].compactMap(\.self).joined(separator: " • ")
+            return [String(localized: "Podcast"), author].compactMap(\.self).joined(separator: " • ")
         case .genre, .song:
             return text(runs)
         }

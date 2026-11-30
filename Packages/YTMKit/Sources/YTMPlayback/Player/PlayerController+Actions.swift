@@ -9,13 +9,13 @@ extension PlayerController {
     @discardableResult
     public func play(_ tracks: [Track], startAt index: Int? = nil, shuffle: Bool = false) -> Bool {
         guard !tracks.isEmpty else {
-            say("Nothing to play here")
+            say(String(localized: "Nothing to play here"))
             return false
         }
         // A song chosen plays though its artist is blocked.
         let (tracks, index) = tracks.removingSongs(by: settings.blocked, sparing: index)
         guard !tracks.isEmpty else {
-            say("Every song here is by a blocked artist")
+            say(String(localized: "Every song here is by a blocked artist"))
             return false
         }
         if shuffle, settings.value.shuffle == .off {
@@ -61,12 +61,12 @@ extension PlayerController {
                 } catch {
                     if let local { return local } else { throw error }
                 }
-            }, failure: "Couldn't load") { player, found in
+            }) { player, found in
                 if player.play(found.headerTracks) { player.continuePlaylist(found, whole: whole) }
             }
         case .artist:
             let music = music
-            await load({ try await music.tracks(of: card) }, failure: "Couldn't load") { $0.play($1) }
+            await load({ try await music.tracks(of: card) }) { $0.play($1) }
         case .genre:
             break
         }
@@ -84,11 +84,11 @@ extension PlayerController {
             await load({
                 if card.kind == .album, let page { return try await page().headerTracks }
                 return try await music.tracks(of: card)
-            }, failure: "Couldn't load") { player, tracks in
+            }) { player, tracks in
                 if let first = tracks.first {
                     player.startRadio(from: first)
                 } else {
-                    player.say("Nothing to play here")
+                    player.say(String(localized: "Nothing to play here"))
                 }
             }
         case .genre, .podcast:
@@ -110,7 +110,7 @@ extension PlayerController {
         }
         let music = music
         // Failing that, the page's own tracks play.
-        await load({ (try? await music.playlistTracks(playlist)) ?? [] }, failure: "Couldn't load") { player, found in
+        await load({ (try? await music.playlistTracks(playlist)) ?? [] }) { player, found in
             player.play(found.isEmpty ? tracks : found, shuffle: shuffle)
         }
     }
@@ -118,7 +118,7 @@ extension PlayerController {
     /// An artist page's radio, or a playlist's from `YTMusic.radioId(forPlaylist:)`.
     public func startRadio(playlistId: String) async {
         let music = music
-        await load({ try await music.radio(playlistId: playlistId) }, failure: "Couldn't start the radio") { player, tracks in
+        await load({ try await music.radio(playlistId: playlistId) }, radio: true) { player, tracks in
             let picks = player.radioPicks(tracks)
             // Every song blocked, so `play` says so
             player.play(picks.isEmpty ? tracks : picks)
@@ -163,8 +163,13 @@ extension PlayerController {
             queue.append(contentsOf: tracks)
         }
         queueEdited()
-        let what = tracks.count == 1 ? "“\(first.title)”" : Formatting.songs(tracks.count)
-        say(next ? "\(what) \(tracks.count == 1 ? "plays" : "play") next" : "Added \(what) to the queue")
+        let message = switch (next, tracks.count) {
+        case (true, 1): String(localized: "“\(first.title)” plays next")
+        case (true, let count): String(localized: "\(count) songs play next")
+        case (false, 1): String(localized: "Added “\(first.title)” to the queue")
+        case (false, let count): String(localized: "Added \(count) songs to the queue")
+        }
+        say(message)
     }
 
     /// Queues a radio when the last song starts, so playback carries on.
@@ -239,7 +244,7 @@ extension PlayerController {
 
     /// Loads off the main actor, then plays unless something else was asked for meanwhile.
     private func load<T: Sendable>(
-        _ work: @escaping @Sendable () async throws -> T, failure: String,
+        _ work: @escaping @Sendable () async throws -> T, radio: Bool = false,
         then play: @escaping @MainActor (PlayerController, T) -> Void
     ) async {
         pendingPlay?.cancel()
@@ -248,8 +253,11 @@ extension PlayerController {
             guard let self, !Task.isCancelled else { return }
             pendingPlay = nil
             switch result {
-            case .success(let value): play(self, value)
-            case .failure(let error): say("\(failure): \(sentence(for: error))")
+            case .success(let value):
+                play(self, value)
+            case .failure(let error):
+                let reason = sentence(for: error)
+                say(radio ? String(localized: "Couldn't start the radio: \(reason)") : String(localized: "Couldn't load: \(reason)"))
             }
         }
         pendingPlay = task

@@ -31,7 +31,7 @@ final class InnerTube: Sendable {
         watchesSession: Bool = true, fieldMask: String? = nil
     ) async throws -> JSON {
         guard let url = client.url(endpoint) else {
-            throw YTMError(.parse, "The request couldn't be made.")
+            throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
         let visitorData = if let visitorData { visitorData } else { try await visitor.value() }
         var body = body
@@ -40,7 +40,7 @@ final class InnerTube: Sendable {
             .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
         body["context"] = context
         guard JSONSerialization.isValidJSONObject(body) else {
-            throw YTMError(.parse, "The request couldn't be made.")
+            throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
 
         var request = URLRequest(url: url)
@@ -198,7 +198,7 @@ actor VisitorData {
     static func request() async throws -> String {
         let client = ClientProfile.webRemix
         guard let url = client.url("visitor_id"), let home = URL(string: "https://music.youtube.com/") else {
-            throw YTMError(.parse, "The request couldn't be made.")
+            throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -215,7 +215,7 @@ actor VisitorData {
         page.allHTTPHeaderFields = ["User-Agent": client.userAgent, "Cookie": InnerTube.consentCookie]
         let (html, _) = try await HTTP.data(for: page)
         guard let value = visitorData(inPage: String(decoding: html, as: UTF8.self)) else {
-            throw YTMError(.parse, "YouTube didn't give the app a visitor ID.")
+            throw YTMError(.parse, String(localized: "YouTube didn't give the app a visitor ID."))
         }
         return value
     }

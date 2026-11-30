@@ -85,7 +85,7 @@ extension Renderers {
     static func album(_ response: JSON, id: String) throws -> AlbumDetails {
         let header = detailHeader(in: response)
         guard let title = header["title"].text, !title.isEmpty else {
-            throw YTMError(.notFound, "This album isn't available.")
+            throw YTMError(.notFound, String(localized: "This album isn't available."))
         }
         let subtitle = segments(header["subtitle"].runs)
         let strapline = header["straplineTextOne"].runs

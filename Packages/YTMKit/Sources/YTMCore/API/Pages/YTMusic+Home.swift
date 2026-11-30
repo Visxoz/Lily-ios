@@ -119,7 +119,7 @@ extension YTMusic {
             pagesLeft -= page.pages
             sections = HomeFeed.release(&held, after: [], done: next == nil || pagesLeft <= 0)
         }
-        guard !sections.isEmpty else { throw YTMError(.parse, "YouTube sent an empty Home feed.") }
+        guard !sections.isEmpty else { throw YTMError(.parse, String(localized: "YouTube sent an empty Home feed.")) }
         if let next, pagesLeft > 0, !HomeFeed.isComplete(sections) {
             return Page(sections: sections, more: .shelves(token: next, pagesLeft: pagesLeft, held: held))
         }
@@ -147,9 +147,9 @@ extension YTMusic {
         let charts = try await charts()
         let trending = await trendingTracks(charts)
         let sections: [Section?] = [
-            .tracks("Trending", Array(trending.prefix(Self.trendingLimit)), mode: .section),
-            .cards("New releases", Array(await albums.prefix(Self.shelfLimit)), layout: .carousel),
-            .cards("Top artists", Array(charts.artists.prefix(Self.shelfLimit)), layout: .carousel),
+            .tracks(String(localized: "Trending"), Array(trending.prefix(Self.trendingLimit)), mode: .section),
+            .cards(String(localized: "New releases"), Array(await albums.prefix(Self.shelfLimit)), layout: .carousel),
+            .cards(String(localized: "Top artists"), Array(charts.artists.prefix(Self.shelfLimit)), layout: .carousel),
             await genres,
         ]
         return Page(sections: sections.compactMap(\.self))
@@ -163,6 +163,6 @@ extension YTMusic {
 
     private func genreChips() async -> Section? {
         guard let chips = try? await moodsAndGenres() else { return nil }
-        return .cards("Browse moods & genres", Array(chips.all.prefix(Self.homeGenres)), layout: .chips)
+        return .cards(String(localized: "Browse moods & genres"), Array(chips.all.prefix(Self.homeGenres)), layout: .chips)
     }
 }

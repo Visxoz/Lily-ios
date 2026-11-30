@@ -20,11 +20,11 @@ public enum Formatting {
     }
 
     public static func songs(_ n: Int) -> String {
-        n == 1 ? "1 song" : "\(n) songs"
+        String(localized: "\(n) songs")
     }
 
     public static func plays(_ n: Int) -> String {
-        n == 1 ? "1 play" : "\(n) plays"
+        String(localized: "\(n) plays")
     }
 
     /// The tracks' total length as "1 hr 5 min" or "42 min", rounded up to the minute; nil when none has a length.
@@ -32,14 +32,15 @@ public enum Formatting {
         let total = tracks.reduce(0) { $0 + ($1.duration ?? 0) }
         guard total > 0 else { return nil }
         let minutes = (total + 59) / 60
-        return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+        let units: Set<Duration.UnitsFormatStyle.Unit> = minutes >= 60 ? [.hours, .minutes] : [.minutes]
+        return Duration.seconds(minutes * 60).formatted(.units(allowed: units, width: .condensedAbbreviated, zeroValueUnits: .show(length: 1)))
     }
 
     /// `count` if YouTube gave it, else the tracks once the list is `whole`
     static func playlistMeta(count: Int?, tracks: [Track], whole: Bool = true) -> String {
         // Counting a partial list would undercount
         guard let n = count ?? (whole ? tracks.count : nil) else { return "" }
-        let items = tracks.areEpisodes ? (n == 1 ? "1 episode" : "\(n) episodes") : songs(n)
+        let items = tracks.areEpisodes ? String(localized: "\(n) episodes") : songs(n)
         return ([items] + [totalTime(tracks)].compactMap(\.self)).joined(separator: " • ")
     }
 

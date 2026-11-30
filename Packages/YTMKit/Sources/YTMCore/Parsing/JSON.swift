@@ -14,7 +14,7 @@ struct JSON: @unchecked Sendable {
         do {
             raw = try JSONSerialization.jsonObject(with: data, options: [])
         } catch {
-            throw YTMError(.parse, "YouTube sent a reply that isn't JSON")
+            throw YTMError(.parse, String(localized: "YouTube sent a reply that isn't JSON"))
         }
     }
 

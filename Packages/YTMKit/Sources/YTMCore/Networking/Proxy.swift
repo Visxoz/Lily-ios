@@ -61,11 +61,11 @@ public enum Proxy {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let proxy: Address?
         if text.isEmpty {
-            guard Keychain.set(nil, for: keychainKey) else { throw YTMError(.refused, "Couldn't clear the saved proxy.") }
+            guard Keychain.set(nil, for: keychainKey) else { throw YTMError(.refused, String(localized: "Couldn't clear the saved proxy.")) }
             proxy = nil
         } else {
             proxy = try parse(text)
-            guard Keychain.set(Data(text.utf8), for: keychainKey) else { throw YTMError(.refused, "Couldn't save the proxy.") }
+            guard Keychain.set(Data(text.utf8), for: keychainKey) else { throw YTMError(.refused, String(localized: "Couldn't save the proxy.")) }
         }
         return (proxy?.shown, proxy != inUse)
     }
@@ -74,29 +74,29 @@ public enum Proxy {
     static func parse(_ text: String) throws(YTMError) -> Address {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A sign-in's @, # or / otherwise end the user name or password early.
-        let notAnAddress = text.contains("@")
+        let notAnAddress: LocalizedStringResource = text.contains("@")
             ? "That isn't a proxy address. Write @, # or / in a user name or password as %40, %23 or %2F."
             : "That isn't a proxy address, like http://127.0.0.1:8080."
         // As on Windows, a sign-in's spaces and stray @ are encoded, and a host outside ASCII becomes punycode.
         guard let parts = URLComponents(string: text.contains("://") ? text : "http://" + text),
-              let scheme = parts.scheme?.lowercased() else { throw YTMError(.refused, notAnAddress) }
+              let scheme = parts.scheme?.lowercased() else { throw YTMError(.refused, String(localized: notAnAddress)) }
         var host = parts.encodedHost ?? ""
         // Windows' parser refuses an empty host outright, but for a bare socks5:// or socks5h://.
         if host.isEmpty, parts.port != nil || parts.user != nil || ["http", "https", "ftp", "ws", "wss"].contains(scheme) {
-            throw YTMError(.refused, notAnAddress)
+            throw YTMError(.refused, String(localized: notAnAddress))
         }
         guard ["http", "https", "socks5", "socks5h"].contains(scheme) else {
-            throw YTMError(.refused, "Use an http:// or socks5:// address.")
+            throw YTMError(.refused, String(localized: "Use an http:// or socks5:// address."))
         }
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
-        guard !host.isEmpty else { throw YTMError(.refused, "The address needs a host.") }
+        guard !host.isEmpty else { throw YTMError(.refused, String(localized: "The address needs a host.")) }
         // SOCKS has no port to assume.
         guard let port = parts.port ?? ["http": 80, "https": 443][scheme] else {
-            throw YTMError(.refused, "The address needs a port, like :1080.")
+            throw YTMError(.refused, String(localized: "The address needs a port, like :1080."))
         }
         // A URI can't hold a percent-encoded host, and only http and https turn one outside ASCII into punycode.
         guard let port = UInt16(exactly: port), !host.contains("%"), scheme.hasPrefix("http") || parts.host == parts.encodedHost else {
-            throw YTMError(.refused, notAnAddress)
+            throw YTMError(.refused, String(localized: notAnAddress))
         }
         return Address(scheme: scheme, host: host.lowercased(), port: port, user: parts.user, password: parts.password)
     }

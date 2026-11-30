@@ -25,17 +25,17 @@ extension PlayerController {
                 libraryRevision += 1
                 downloads.rated(track, rating)
                 let message = switch (rating, before) {
-                case (.like, _): "Added to your liked songs"
-                case (.dislike, _): "Disliked"
-                case (.none, .dislike): "Dislike removed"
-                case (.none, .none): "Rating removed"
-                case (.none, .like): "Removed from your liked songs"
+                case (.like, _): String(localized: "Added to your liked songs")
+                case (.dislike, _): String(localized: "Disliked")
+                case (.none, .dislike): String(localized: "Dislike removed")
+                case (.none, .none): String(localized: "Rating removed")
+                case (.none, .like): String(localized: "Removed from your liked songs")
                 }
                 say(message)
             case .failure(let error):
                 // Undone on the player, unless it has moved on.
                 if current?.id == id, self.rating == rating { self.rating = before }
-                say("Couldn't rate the song: \(sentence(for: error))")
+                say(String(localized: "Couldn't rate the song: \(sentence(for: error))"))
             }
         }
     }
@@ -119,7 +119,7 @@ extension PlayerController {
             case .failure(let error):
                 // Asked again when next shown.
                 lyricsFor = nil
-                lyrics = .failed("Couldn't load lyrics: \(sentence(for: error))")
+                lyrics = .failed(String(localized: "Couldn't load lyrics: \(sentence(for: error))"))
             }
         }
     }

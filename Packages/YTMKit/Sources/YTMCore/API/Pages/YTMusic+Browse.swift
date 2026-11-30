@@ -17,7 +17,7 @@ extension YTMusic {
             }
             sections.append(section)
         }
-        guard !sections.isEmpty else { throw YTMError(.notFound, "There's nothing here.") }
+        guard !sections.isEmpty else { throw YTMError(.notFound, String(localized: "There's nothing here.")) }
         return Page(header: title.isEmpty ? nil : PageHeader(title: title), sections: sections)
     }
 

@@ -91,14 +91,14 @@ extension PlayerController {
     func outputUnplugged() {
         guard settings.value.pauseOnUnplug, isPlaying else { return }
         setPaused(true)
-        say("Paused, as the device playing was unplugged")
+        say(String(localized: "Paused, as the device playing was unplugged"))
     }
 
     /// Pauses until Play as the system volume was turned all the way down, keeping the queue and position
     func volumeTurnedDown() {
         guard settings.value.pauseAtZeroVolume, isPlaying else { return }
         setPaused(true)
-        say("Paused, as the volume was turned all the way down")
+        say(String(localized: "Paused, as the volume was turned all the way down"))
     }
 
     /// Playing with nothing loaded, or while waiting to reopen the song, starts the song shown at once.
@@ -285,16 +285,18 @@ extension PlayerController {
 
     /// `wait` gives each try's wait from its number, answering whether it gave up on the song while playing
     @discardableResult
-    private func reopen(_ id: String, wait: (Int) -> Duration, maxTries: Int, trying: String?, gaveUp: String) -> Bool {
+    private func reopen(
+        _ id: String, wait: (Int) -> Duration, maxTries: Int, trying: LocalizedStringResource?, gaveUp: LocalizedStringResource
+    ) -> Bool {
         let tries = playback.reopenTry(id, position: currentTime)
         playback.started = false
         guard isPlaying, tries <= maxTries else {
             let playing = isPlaying
-            if tries > maxTries { say(gaveUp) }
+            if tries > maxTries { say(String(localized: gaveUp)) }
             stopHolding()
             return playing
         }
-        if tries == 1, let trying { say(trying) }
+        if tries == 1, let trying { say(String(localized: trying)) }
         playback.loading = true
         playback.itemID = nil
         playback.heldPosition = resumePosition()
@@ -346,12 +348,12 @@ extension PlayerController {
         playback.failures += 1
         // Offline, YouTube Music skips songs not downloaded without a word, through the whole queue.
         let offline = downloads.online == false
-        if !offline { say("Couldn't play “\(title)”: \(message)") }
+        if !offline { say(String(localized: "Couldn't play “\(title)”: \(message)")) }
         if playback.failures < (offline ? queue.count : Self.maxConsecutiveFailures), queue.peekNext(repeat: repeatMode) != nil {
             next(user: true)
         } else {
             stop()
-            if offline { say("You're offline, and nothing else in the queue is downloaded.") }
+            if offline { say(String(localized: "You're offline, and nothing else in the queue is downloaded.")) }
         }
     }
 

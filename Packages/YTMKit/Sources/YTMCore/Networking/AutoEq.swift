@@ -23,8 +23,8 @@ public enum AutoEq {
     /// Few enough to lay out at once
     private static let shown = 50
     private static var file: URL { URL.cachesDirectory.appending(path: "autoeq.md", directoryHint: .notDirectory) }
-    private static let unreadList = YTMError(.parse, "AutoEq's list of headphones couldn't be read.")
-    private static let unreadProfile = YTMError(.parse, "AutoEq's correction for these headphones couldn't be read.")
+    private static let unreadList = YTMError(.parse, String(localized: "AutoEq's list of headphones couldn't be read."))
+    private static let unreadProfile = YTMError(.parse, String(localized: "AutoEq's correction for these headphones couldn't be read."))
     private static let log = Logger(subsystem: "Lily", category: "AutoEq")
 
     /// A copy under a week old, else a fresh one, else any copy

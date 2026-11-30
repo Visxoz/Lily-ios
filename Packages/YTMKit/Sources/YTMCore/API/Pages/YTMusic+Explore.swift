@@ -12,10 +12,10 @@ extension YTMusic {
         async let videos = newVideos()
         let chips = try await moodsAndGenres()
         let sections: [Section?] = [
-            .cards("Moods & moments", chips.moods, layout: .chips),
-            .cards("Genres", chips.genres, layout: .chips),
-            .cards("New albums & singles", await albums, layout: .grid),
-            .tracks("New music videos", Array(await videos.prefix(Self.shelfLimit)), mode: .radio),
+            .cards(String(localized: "Moods & moments"), chips.moods, layout: .chips),
+            .cards(String(localized: "Genres"), chips.genres, layout: .chips),
+            .cards(String(localized: "New albums & singles"), await albums, layout: .grid),
+            .tracks(String(localized: "New music videos"), Array(await videos.prefix(Self.shelfLimit)), mode: .radio),
         ]
         return Page(sections: sections.compactMap(\.self))
     }
@@ -27,17 +27,17 @@ extension YTMusic {
             guard case .cards(let shelf) = section else { return nil }
             return .cards(shelf.title, shelf.cards.filter { $0.kind == .playlist }, layout: .carousel, more: shelf.more)
         }
-        return Page(header: PageHeader(label: "Genre", title: Self.headerTitle(response) ?? ""), sections: sections)
+        return Page(header: PageHeader(label: String(localized: "Genre"), title: Self.headerTitle(response) ?? ""), sections: sections)
     }
 
     @concurrent
     func moodsAndGenresPage() async throws -> Page {
         let chips = try await moodsAndGenres()
         let sections: [Section?] = [
-            .cards("Moods & moments", chips.moods, layout: .chips),
-            .cards("Genres", chips.genres, layout: .chips),
+            .cards(String(localized: "Moods & moments"), chips.moods, layout: .chips),
+            .cards(String(localized: "Genres"), chips.genres, layout: .chips),
         ]
-        return Page(header: PageHeader(title: "Moods & genres"), sections: sections.compactMap(\.self))
+        return Page(header: PageHeader(title: String(localized: "Moods & genres")), sections: sections.compactMap(\.self))
     }
 
     @concurrent
@@ -97,7 +97,7 @@ struct MoodsAndGenres: Sendable {
         moods = grids.first ?? []
         genres = grids.count > 1 ? grids[1] : []
         guard !moods.isEmpty || !genres.isEmpty else {
-            throw YTMError(.parse, "YouTube's moods & genres couldn't be read.")
+            throw YTMError(.parse, String(localized: "YouTube's moods & genres couldn't be read."))
         }
     }
 

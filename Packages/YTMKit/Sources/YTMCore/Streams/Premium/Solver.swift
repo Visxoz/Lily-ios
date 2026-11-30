@@ -28,14 +28,16 @@ enum Solver {
     }
 
     private static func solveNow(_ code: String, n: String?, signature: String?) throws -> Solution {
-        guard let context = JSContext() else { throw failure("JavaScriptCore didn't start") }
+        guard let context = JSContext() else {
+            throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: JavaScriptCore didn't start."))
+        }
         let limits = try Limits()
         return try withExtendedLifetime(limits) {
             limits.arm(JSContextGetGroup(context.jsGlobalContextRef))
             func check() throws {
-                if let reason = limits.reason { throw failure(reason) }
+                if let reason = limits.reason { throw YTMError(.unplayable, reason) }
                 if let exception = context.exception {
-                    throw failure(exception.toString() ?? "an error")
+                    throw failure(exception.toString())
                 }
             }
             context.evaluateScript("(function (_result) {\n" + code + "\n})(globalThis.__s = {});")
@@ -45,7 +47,7 @@ enum Solver {
                 let result = solvers?.objectForKeyedSubscript(name)?.call(withArguments: [input])
                 try check()
                 guard let result, result.isString, let value = result.toString() else {
-                    throw failure("the \(name) function gave no answer")
+                    throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: the \(name) function gave no answer."))
                 }
                 return value
             }
@@ -53,9 +55,11 @@ enum Solver {
         }
     }
 
-    private static func failure(_ reason: String) -> YTMError {
-        let reason = reason.hasSuffix(".") ? reason : reason + "."
-        return YTMError(.unplayable, "The Premium stream couldn't be unlocked: " + reason)
+    /// JavaScriptCore's text stays untranslated
+    private static func failure(_ exception: String?) -> YTMError {
+        guard let exception else { return YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked.")) }
+        let reason = exception.hasSuffix(".") ? exception : exception + "."
+        return YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: \(reason)"))
     }
 }
 
@@ -77,7 +81,7 @@ private final class Limits {
 
     init() throws {
         guard let found = Self.found else {
-            throw YTMError(.unplayable, "The Premium stream couldn't be unlocked: JavaScriptCore can't limit the player.")
+            throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: JavaScriptCore can't limit the player."))
         }
         setLimit = found
     }
@@ -96,9 +100,9 @@ private final class Limits {
 
     private func exceeded() -> Bool {
         if ContinuousClock.now > deadline {
-            reason = "the player took too long"
+            reason = String(localized: "The Premium stream couldn't be unlocked: the player took too long.")
         } else if Self.footprint() > memoryCeiling {
-            reason = "the player used too much memory"
+            reason = String(localized: "The Premium stream couldn't be unlocked: the player used too much memory.")
         }
         return reason != nil
     }

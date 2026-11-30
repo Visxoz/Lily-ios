@@ -194,7 +194,7 @@ public struct MotionClip: Sendable {
         ] + scrobbling.map { service in
             Task { [weak self, name = service.name, revoked = service.accessRevoked] in
                 for await _ in revoked {
-                    self?.say("\(name) no longer allows access. Connect it again in Settings.")
+                    self?.say(String(localized: "\(name) no longer allows access. Connect it again in Settings."))
                 }
             }
         }
@@ -371,7 +371,7 @@ public struct MotionClip: Sendable {
         )
     }
 
-    private nonisolated static let otherFile = YTMError(.unplayable, "YouTube offered a different file partway through the song.")
+    private nonisolated static let otherFile = YTMError(.unplayable, String(localized: "YouTube offered a different file partway through the song."))
 
     /// Also drops what was on its way for the old queue.
     func replaceQueue(with tracks: [Track], start: Int, shuffle: Bool) {

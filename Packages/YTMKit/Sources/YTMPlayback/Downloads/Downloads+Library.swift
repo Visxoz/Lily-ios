@@ -82,12 +82,12 @@ extension Downloads {
         let coming = wanted.filter { index.songs[$0.id] == nil && !failed.contains($0.id) }
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
-            Section.tracks("Songs", songs, mode: .section),
+            Section.tracks(String(localized: "Songs"), songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
-            Section.cards("Albums and playlists", index.collections.compactMap(\.card), layout: .grid),
+            Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
         ].compactMap(\.self)
         let meta = "\(Formatting.songs(songs.count)) • \(bytes.formatted(.byteCount(style: .file)))"
-        return Page(header: PageHeader(title: "Downloads", meta: meta), sections: sections)
+        return Page(header: PageHeader(title: String(localized: "Downloads"), meta: meta), sections: sections)
     }
 
     /// A downloaded album or playlist as the phone holds it, for when YouTube can't be reached.
@@ -97,8 +97,8 @@ extension Downloads {
         guard !tracks.isEmpty else { return nil }
         let album = if case .album = route { true } else { false }
         let header = PageHeader(
-            label: album ? "Album" : "Playlist", title: collection.title, subtitle: collection.subtitle,
-            meta: Formatting.songs(tracks.count), thumbnail: collection.thumbnail
+            label: album ? String(localized: "Album") : String(localized: "Playlist"), title: collection.title,
+            subtitle: collection.subtitle, meta: Formatting.songs(tracks.count), thumbnail: collection.thumbnail
         )
         return Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section, numbered: album))])
     }
@@ -193,7 +193,7 @@ extension Downloads {
     private func add(_ route: Route, title: String, subtitle: String, thumbnail: String?, tracks: [Track]?) {
         guard let tracks else { return }
         guard !tracks.isEmpty else {
-            toasts.yield("Nothing to download here")
+            toasts.yield(String(localized: "Nothing to download here"))
             return
         }
         index.collections.removeAll { $0.route == route }
@@ -220,7 +220,7 @@ extension Downloads {
             return fetching.remove(route) == nil ? nil : tracks
         } catch {
             fetching.remove(route)
-            toasts.yield("Couldn't download: \(sentence(for: error))")
+            toasts.yield(String(localized: "Couldn't download: \(sentence(for: error))"))
             return nil
         }
     }
@@ -231,8 +231,8 @@ extension Downloads {
     }
 
     private func status(_ count: Int) -> String {
-        if canDownload { return "Downloading \(Formatting.songs(count))" }
-        return online == true ? "Waiting for Wi-Fi" : "Waiting for a connection"
+        if canDownload { return String(localized: "Downloading \(count) songs") }
+        return online == true ? String(localized: "Waiting for Wi-Fi") : String(localized: "Waiting for a connection")
     }
 
     private static func isDue(_ last: Date?) -> Bool {

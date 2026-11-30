@@ -185,7 +185,7 @@ extension Lyrics {
         guard let shelf = contents["sectionListRenderer", "contents"].array.lazy
             .map({ $0["musicDescriptionShelfRenderer"] }).first(where: \.exists),
             let body = shelf["description"].text
-        else { throw YTMError(.parse, "YouTube's lyrics couldn't be read.") }
+        else { throw YTMError(.parse, String(localized: "YouTube's lyrics couldn't be read.")) }
         self.init(lines: Self.lines(body), source: shelf["footer"].text ?? "")
     }
 
