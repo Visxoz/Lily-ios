@@ -6,14 +6,19 @@ nonisolated struct Theme: Equatable, Sendable {
     /// Lily's orchid, the accent when nothing else gives one.
     static let lily = RGB(hex: 0xd65db1)
     /// The icon's orchid-to-violet gradient, as its artwork runs it.
-    static let lilyGradient = LinearGradient(
-        stops: [
-            .init(color: Color(rgb: RGB(hex: 0xf472d0)), location: 0.2),
-            .init(color: Color(rgb: RGB(hex: 0x9b5cff)), location: 0.8),
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    static let lilyGradient = iconGradient(Color(rgb: RGB(hex: 0xf472d0)), Color(rgb: RGB(hex: 0x9b5cff)))
+
+    /// Run as the icon's artwork runs it
+    private static func iconGradient(_ from: Color, _ to: Color) -> LinearGradient {
+        LinearGradient(
+            stops: [.init(color: from, location: 0.2), .init(color: to, location: 0.8)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    /// The accent into `accentShade`, as Lily's icon runs orchid to violet
+    var accentGradient: LinearGradient { Self.iconGradient(accent, accentShade) }
 
     static let panelRadius: CGFloat = 8
     /// Every queue row is this tall, so a dragged row's place is arithmetic.
@@ -26,6 +31,8 @@ nonisolated struct Theme: Equatable, Sendable {
     private let followsSystem: Bool
     /// The accent, already made readable in the look.
     let accent: Color
+    /// The accent turned 50°, darker
+    private let accentShade: Color
 
     let panel: Color
     let elevated: Color
@@ -62,6 +69,13 @@ nonisolated struct Theme: Equatable, Sendable {
         self.look = look
         self.followsSystem = followsSystem
         self.accent = Color(rgb: accent)
+        var (hue, saturation, brightness, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(red: accent.r, green: accent.g, blue: accent.b, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        var (r, g, b): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+        UIColor(hue: (hue + 1 - 50.0 / 360).truncatingRemainder(dividingBy: 1), saturation: saturation, brightness: brightness * 0.88, alpha: 1)
+            .getRed(&r, green: &g, blue: &b, alpha: &alpha)
+        // Capped, as blue turns to a cyan too bright for white
+        accentShade = Color(rgb: ArtworkPalette.readable(RGB(r: r, g: g, b: b), look: .light))
         panel = pick(0xffffff, 0x000000, 0x121212)
         elevated = pick(0xf0f0f0, 0x141414, 0x1f1f1f)
         highlight = pick(0xe0e0e0, 0x222222, 0x2a2a2a)

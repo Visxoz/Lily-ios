@@ -148,11 +148,20 @@ struct PageContent: View {
         }
     }
 
+    private var headerIcon: Icon? {
+        switch route {
+        case .downloads: .download
+        case .history: .history
+        default: nil
+        }
+    }
+
     private func headerView(_ header: PageHeader, source: TintSource?, bannerWidth: Int?) -> PageHeaderView {
         // A top artist stands in for the page
         let artist = topArtist
         return PageHeaderView(
             header: header,
+            icon: headerIcon,
             canPlay: canPlay || artist != nil,
             canShuffle: canPlay || header.shufflePlaylistId != nil,
             canRadio: header.radioId != nil || artist != nil,

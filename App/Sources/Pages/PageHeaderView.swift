@@ -3,6 +3,8 @@ import YTMCore
 
 struct PageHeaderView: View {
     let header: PageHeader
+    /// On the accent where the page has no artwork
+    let icon: Icon?
     let canPlay: Bool
     let canShuffle: Bool
     let canRadio: Bool
@@ -55,7 +57,9 @@ struct PageHeaderView: View {
             } else {
                 let hasArt = header.thumbnail != nil || canPlay
                 VStack(spacing: 20) {
-                    if hasArt {
+                    if hasArt, header.thumbnail == nil, let icon {
+                        iconTile(icon)
+                    } else if hasArt {
                         ArtworkView(
                             url: header.thumbnail, size: Self.artEdge(header, topInset: topInset), radius: 10,
                             shadow: (theme.shadowDeep, 28, 14)
@@ -78,6 +82,16 @@ struct PageHeaderView: View {
                     .frame(height: Metrics.actionsHeight)
             }
         }
+    }
+
+    private func iconTile(_ icon: Icon) -> some View {
+        let edge = Metrics.headerArt
+        return RoundedRectangle(cornerRadius: 10)
+            .fill(theme.accentGradient)
+            .shadow(color: theme.shadowDeep, radius: 28, y: 14)
+            .frame(width: edge, height: edge)
+            .overlay { IconView(icon: icon, size: edge * 0.45, colour: theme.onColour) }
+            .accessibilityHidden(true)
     }
 
     private var banner: some View {
