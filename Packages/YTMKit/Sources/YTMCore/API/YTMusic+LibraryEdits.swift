@@ -135,18 +135,14 @@ extension YTMusic {
 
     /// Throws unless `id` looks like a playlist, channel or entry ID, so nothing else reaches an edit request.
     static func youtubeId(_ id: String) throws -> String {
-        guard (1...64).contains(id.utf8.count), isIdText(id) else { throw YTMError(.parse, String(localized: "That isn't a YouTube ID.")) }
+        guard (1...64).contains(id.utf8.count), id.isYouTubeIDText else { throw YTMError(.parse, String(localized: "That isn't a YouTube ID.")) }
         return id
     }
 
     /// `id`, should it be a video's, so no other ID ever goes in as a song.
     static func videoId(_ id: String) throws -> String {
-        guard id.utf8.count == 11, isIdText(id) else { throw YTMError(.parse, String(localized: "That isn't a YouTube song.")) }
+        guard id.utf8.count == 11, id.isYouTubeIDText else { throw YTMError(.parse, String(localized: "That isn't a YouTube song.")) }
         return id
-    }
-
-    private static func isIdText(_ id: String) -> Bool {
-        id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) }
     }
 
     /// Creating passes `retries` 0, as a timed-out create YouTube carried out would make a second playlist.
@@ -155,6 +151,13 @@ extension YTMusic {
             throw YTMError(.notSignedIn, String(localized: "Sign in to change your library."))
         }
         return try await innerTube.post(endpoint, body: body, retries: retries)
+    }
+}
+
+extension String {
+    /// YouTube ID characters only, true when empty so callers check length
+    package var isYouTubeIDText: Bool {
+        allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) }
     }
 }
 

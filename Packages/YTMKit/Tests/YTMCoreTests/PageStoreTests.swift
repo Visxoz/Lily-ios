@@ -2,8 +2,12 @@ import Foundation
 import Testing
 @testable import YTMCore
 
-@Suite struct PageStoreTests {
+@Suite final class PageStoreTests: Sendable {
     private let directory = URL.temporaryDirectory.appending(path: "ytm-pages-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
 
     private func page(_ title: String, editable: Bool = true, more: Continuation? = nil) -> Page {
         var track = Track(id: "abcdefghijk", title: "Song")
@@ -15,10 +19,10 @@ import Testing
     }
 
     @Test func keepsWholePagesWithoutTheirEntryIDsOrEditing() async throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
         let store = PageStore(directory: directory)
         store.save(page("Mine"), for: .playlist("PL1"))
         let saved = try #require(await store.load(.playlist("PL1")))
+        #expect(page("Mine").kept == saved, "so a fresh copy can be checked against it")
         #expect(saved.header?.title == "Mine" && saved.header?.playlistId == "PL1")
         #expect(saved.header?.editable == nil, "rows without entry IDs can't be edited")
         #expect(saved.header?.saved == nil, "an own playlist offers no Save to library")
@@ -35,11 +39,10 @@ import Testing
     }
 
     @Test func dropsThePagesOpenedLongestAgoPastTheLimit() async throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
         let store = PageStore(directory: directory, limit: 2)
         store.save(page("A"), for: .album("a"))
         store.save(page("B"), for: .artist("b"))
-        // Waits out the queued saves, which would otherwise set the dates after the hand-set ones
+        // Waits out queued saves so they can't overwrite the hand-set dates
         #expect(await store.load(.artist("b")) != nil)
         // A saved first, so only being opened since keeps it
         for (age, route) in [(0.0, Route.album("a")), (1.0, Route.artist("b"))] {
@@ -54,7 +57,6 @@ import Testing
     }
 
     @Test func removesOneOrAll() async {
-        defer { try? FileManager.default.removeItem(at: directory) }
         let store = PageStore(directory: directory)
         store.save(page("A"), for: .album("a"))
         store.save(page("B"), for: .album("b"))

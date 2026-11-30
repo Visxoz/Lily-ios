@@ -24,8 +24,10 @@ extension AppModel {
             kept.at = renewing || kept.isFresh ? .now : .now - Self.pageFreshFor
             pageCache[route] = kept
             if route == .library { api.saveLibrary(kept.page) }
+            resave(route)
+        } else if pageCache[route].map({ $0.page.more != nil }) ?? true {
+            api.pages.remove(route)
         }
-        resave(route)
         let shown = model.flatMap { $0.route == route ? $0.edit(in: self, cachedAt: pageCache[route]?.at, change) : nil }
         return shown ?? cached
     }
@@ -119,7 +121,6 @@ extension AppModel {
         savePlaylist { [player] in await player.saveQueueAsPlaylist() }
     }
 
-    /// Library is left be if the account changes meanwhile
     func savePlaylist(_ save: @escaping () async -> Card?) {
         let generation = accountGeneration
         Task {

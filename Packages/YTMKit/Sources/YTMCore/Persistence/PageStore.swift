@@ -1,9 +1,7 @@
 import Foundation
 import os
 
-/// Album, playlist and artist pages as they last loaded whole, so they open at once and offline, kept in Caches, which
-/// iOS may clear and backups leave out, those opened longest ago going first past `limit`, and with one serial queue
-/// keeping reads and writes in order so one asked for after `removeAll` comes after it
+/// Whole pages kept in Caches to open at once and offline, the oldest going past `limit`, one serial queue ordering reads after writes
 public final class PageStore: Sendable {
     public static let shared = PageStore(directory: URL.cachesDirectory.appending(path: "pages", directoryHint: .isDirectory))
     static let limit = 200
@@ -23,10 +21,14 @@ public final class PageStore: Sendable {
     @concurrent
     public func load(_ route: Route) async -> Page? {
         guard let url = url(route) else { return nil }
-        let data = queue.sync { () -> Data? in
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
-            return data
+        let data = await withCheckedContinuation { (read: CheckedContinuation<Data?, Never>) in
+            queue.async {
+                let data = try? Data(contentsOf: url)
+                if data != nil {
+                    try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
+                }
+                read.resume(returning: data)
+            }
         }
         guard let data else { return nil }
         do {
@@ -38,23 +40,20 @@ public final class PageStore: Sendable {
         }
     }
 
-    /// Only a whole page, as a long playlist's first batch would later stand in as a shorter one, and an own playlist
-    /// is kept as anyone's without Save to library, since the entry IDs its edits take are never saved
+    /// Whole pages only, a long playlist's first batch would stand in as a shorter one
     public func save(_ page: Page, for route: Route) {
         guard page.more == nil, let url = url(route) else { return }
         queue.async { [directory, limit] in
-            var page = page
-            if page.header?.editable == true { page.header?.saved = nil }
-            page.header?.editable = nil
             // Only a new file can take the folder past the limit
             let added = !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+            let data: Data
             do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try JSONEncoder().encode(page).write(to: url, options: .atomic)
+                data = try JSONEncoder().encode(page.kept)
             } catch {
                 Self.log.error("A page could not be saved: \(error.localizedDescription, privacy: .public)")
                 return
             }
+            guard url.save(data, log: Self.log) else { return }
             if added { Self.trim(directory, to: limit) }
         }
     }
@@ -64,7 +63,7 @@ public final class PageStore: Sendable {
         queue.async { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Whether the route's page is one kept here, without touching the disk
+    /// Without touching the disk
     public func keeps(_ route: Route) -> Bool {
         url(route) != nil
     }
@@ -73,15 +72,13 @@ public final class PageStore: Sendable {
         queue.async { [directory] in try? FileManager.default.removeItem(at: directory) }
     }
 
-    /// Nil for other pages, and for an ID that isn't YouTube's kind, so none reaches outside the folder
+    /// Nil for other pages or a non-YouTube ID, so none reaches outside the folder
     func url(_ route: Route) -> URL? {
-        guard let (kind, id) = route.cardID, !id.isEmpty,
-              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") })
-        else { return nil }
+        guard let (kind, id) = route.cardID, !id.isEmpty, id.isYouTubeIDText else { return nil }
         return directory.appending(path: "\(kind.rawValue)-\(id).json", directoryHint: .notDirectory)
     }
 
-    /// Deletes the pages opened longest ago until `limit` are left
+    /// Opened longest ago go first
     private static func trim(_ directory: URL, to limit: Int) {
         let key = URLResourceKey.contentModificationDateKey
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [key]),
@@ -91,5 +88,26 @@ public final class PageStore: Sendable {
         for page in opened.sorted(by: { $0.at < $1.at }).prefix(files.count - limit) {
             try? FileManager.default.removeItem(at: page.file)
         }
+    }
+}
+
+extension Page {
+    /// As its file reads back, an own playlist as anyone's since its entry IDs aren't saved
+    public var kept: Page {
+        var page = self
+        if page.header?.editable == true { page.header?.saved = nil }
+        page.header?.editable = nil
+        for (index, section) in sections.enumerated() {
+            // Most pages carry neither, so copy nothing
+            guard case .tracks(var list) = section,
+                  list.tracks.contains(where: { $0.setVideoId != nil || $0.historyToken != nil })
+            else { continue }
+            for track in list.tracks.indices {
+                list.tracks[track].setVideoId = nil
+                list.tracks[track].historyToken = nil
+            }
+            page.sections[index] = .tracks(list)
+        }
+        return page
     }
 }
