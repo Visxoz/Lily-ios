@@ -11,12 +11,12 @@ extension Renderers {
         if let videoId = watch["videoId"].string, !videoId.isEmpty {
             // Genre radios ("Pop radio") have no page or song of their own.
             if watch["playlistId"].string?.hasPrefix("RDQM") == true { return nil }
-            var artists = linkedArtists(subtitle)
-            if artists.isEmpty { artists = unlinkedArtists(segments(subtitle)) }
+            let type = musicVideoType(watch)
             let track = Track(
-                id: videoId, title: title, artists: artists,
+                id: videoId, title: title, artists: artists(subtitle, type: type, else: segments(subtitle)),
                 thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
-                isVideo: isVideo(watch, context: context) ?? false
+                isVideo: isVideo(type: type, context: context) ?? false, isUpload: type == uploadType,
+                episode: type == episodeType ? "" : nil
             )
             return Card(
                 kind: .song, id: videoId, title: title, subtitle: text(subtitle),
@@ -73,6 +73,7 @@ extension Renderers {
         case .album: .album
         case .artist: .artist
         case .playlist: .playlist
+        case .podcast: .podcast
         }
         return Card(
             kind: kind, id: id, title: title, subtitle: subtitleText(kind, subtitle, context: context),
@@ -109,6 +110,10 @@ extension Renderers {
                     .compactMap { Formatting.number($0.text) }.first
                 : nil
             return ["Playlist", channel, songs.map(Formatting.songs)].compactMap(\.self).joined(separator: " • ")
+        case .podcast:
+            // Type first, whatever order YouTube gives
+            let author = segments.first { !typeLabels.contains($0.text) }?.text
+            return ["Podcast", author].compactMap(\.self).joined(separator: " • ")
         case .genre, .song:
             return text(runs)
         }

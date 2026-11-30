@@ -28,6 +28,20 @@ struct LyricsPickTests {
         rig.music.calls.filter { $0.hasPrefix("lyrics") || $0.hasPrefix("sources") }
     }
 
+    @Test func anEpisodeAsksNoSiteForLyrics() async {
+        let rig = await started()
+        rig.music.set { [kugou] in $0.lyricsSources["e"] = [.kugou: kugou] }
+        var episode = song("e")
+        episode.episode = ""
+        rig.player.showsLyrics = true
+        rig.player.play([episode])
+        await rig.settle()
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .unavailable)
+        #expect(await rig.player.lyricsSources().isEmpty)
+        #expect(asked(rig).isEmpty)
+    }
+
     @Test func aPickedSourceIsAskedAloneUntilAutomaticIsPickedAgain() async {
         var picks = LyricsPicks()
         picks["a"] = LyricsPick(source: .kugou, tenths: 3)

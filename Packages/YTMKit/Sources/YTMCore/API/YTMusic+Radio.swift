@@ -59,23 +59,23 @@ extension Renderers {
         else { return nil }
         let segments = segments(renderer["longBylineText"].runs)
         let byline = segments.first ?? []
-        var artists = linkedArtists(byline)
-        if artists.isEmpty { artists = unlinkedArtists([byline]) }
+        let type = musicVideoType(renderer["navigationEndpoint", "watchEndpoint"])
 
         let thumbnails = renderer["thumbnail", "thumbnails"]
         let first = thumbnails[0]
         // Without a video type, videos show by their wide thumbnails, and an item without any counts as one.
-        let isVideo = isVideo(renderer["navigationEndpoint", "watchEndpoint"])
-            ?? !(first.exists && first["width"].int == first["height"].int)
+        let isVideo = isVideo(type: type) ?? !(first.exists && first["width"].int == first["height"].int)
 
         return Track(
             id: id,
             title: title,
-            artists: artists,
+            artists: artists(byline, type: type, else: [byline]),
             album: isVideo ? nil : segments.dropFirst().first.flatMap(album),
             duration: renderer["lengthText"].text.flatMap(Formatting.seconds),
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
-            isVideo: isVideo
+            isVideo: isVideo,
+            isUpload: type == uploadType,
+            episode: type == episodeType ? "" : nil
         )
     }
 }

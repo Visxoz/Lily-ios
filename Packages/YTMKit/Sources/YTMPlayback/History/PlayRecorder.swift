@@ -35,8 +35,10 @@ import YTMCore
         if kept { history.record(track) }
         scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter))
         // A task each, so one service's slow answer holds up no other.
-        for service in scrobbling {
-            Task { await service.nowPlaying(track) }
+        if !track.isEpisode {
+            for service in scrobbling {
+                Task { await service.nowPlaying(track) }
+            }
         }
         guard reportToYouTube else { return }
         let music = music
@@ -61,8 +63,11 @@ import YTMCore
         watch?.tick(position: position, speed: speed, at: .now)
         flushWatch(.due, paused: false, reporting: reporting, onScreen: true)
         let (heard, scrobble) = scrobbler.heard(position: position, length: length, speed: speed)
-        if let heard, kept { history.markHeard(heard.id) }
-        guard let play = scrobble else { return }
+        if let heard, kept {
+            history.markHeard(heard.id)
+            addToReplay(plays: 1)
+        }
+        guard let play = scrobble, !play.track.isEpisode else { return }
         for service in scrobbling {
             Task { await service.scrobble(play.track, startedAt: play.startedAt) }
         }
@@ -94,6 +99,19 @@ import YTMCore
 
     func seeked() {
         watch?.seeked()
+        scrobbler.seeked()
+    }
+
+    /// The play once it counts, then its time on pause, end and leaving the foreground
+    func addToReplay(plays: Int) {
+        // Taken first so time heard with history paused is dropped
+        guard let taken = scrobbler.takeHeard(), kept, !taken.track.isEpisode else { return }
+        guard !settings.value.historyPaused else {
+            // A dropped play keeps none of its time
+            if plays > 0 { kept = false }
+            return
+        }
+        replay.add(taken.track, plays: plays, seconds: taken.seconds, startedAt: taken.startedAt)
     }
 
     /// An old play's URL never goes out with another account's cookie.

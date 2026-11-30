@@ -59,7 +59,7 @@ extension PlayerController {
         // Not before the first sound, which fetches the next song's lyrics ahead first.
         guard playback.started, automix else { return }
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.
-        for track in playing where !awaitsSongVersion(track) && !gapless.sung.isAsked(track.id) && !loadingLyrics(of: track.id) {
+        for track in playing where !track.isEpisode && !awaitsSongVersion(track) && !gapless.sung.isAsked(track.id) && !loadingLyrics(of: track.id) {
             let id = track.id
             if let kept = lyricsCache[id] {
                 // Copied, as the lyrics cache may be emptied before the song is queued.

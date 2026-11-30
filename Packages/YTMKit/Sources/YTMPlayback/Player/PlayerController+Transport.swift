@@ -137,10 +137,11 @@ extension PlayerController {
             startCurrent(blending: blending)
             return
         }
-        guard settings.value.autoplay, !queue.isEmpty, let seed = queue.current?.id else {
+        guard settings.value.autoplay, !queue.isEmpty, let current = queue.current, current.seedsRadio else {
             if !user { stopAtQueueEnd() }
             return
         }
+        let seed = current.id
         let generation = playback.generation
         let music = music
         let pending = playback.extending ? extending : nil

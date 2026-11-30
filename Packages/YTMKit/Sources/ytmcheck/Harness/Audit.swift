@@ -53,7 +53,7 @@ extension Findings {
             case .song:
                 expect(card.track?.id == card.id, "\(name): a song card without its track")
                 fallthrough
-            case .album, .playlist, .artist:
+            case .album, .playlist, .artist, .podcast:
                 expect(!card.subtitle.isEmpty, "\(name): no subtitle")
                 if let art = card.thumbnail {
                     artwork(art, edge: Thumbnail.card, name)
@@ -64,7 +64,7 @@ extension Findings {
             switch card.kind {
             case .album: expect(card.id.hasPrefix("MPRE"), "\(name): album ID \(card.id)")
             case .artist: expect(card.id.hasPrefix("UC"), "\(name): artist ID \(card.id)")
-            case .playlist, .genre, .song: break
+            case .playlist, .genre, .song, .podcast: break
             }
         }
     }

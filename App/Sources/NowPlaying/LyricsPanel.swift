@@ -30,8 +30,8 @@ struct LyricsPanel: View {
             case .idle, .unavailable, .failed:
                 // A source with none always shows the options, the only way to another or back to Automatic
                 LyricsLines(
-                    lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), showsOptions: player.lyrics == .unavailable,
-                    sources: $sources, close: close
+                    lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), phone: nil,
+                    showsOptions: player.lyrics == .unavailable && player.current?.isEpisode != true, sources: $sources, close: close
                 )
             }
         }

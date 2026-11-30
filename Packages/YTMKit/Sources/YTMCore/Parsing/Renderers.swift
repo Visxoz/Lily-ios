@@ -19,6 +19,8 @@ enum Renderers {
             return twoRowCard(renderer, context: context).map(Item.card)
         case "musicNavigationButtonRenderer":
             return genreCard(renderer).map(Item.card)
+        case "musicMultiRowListItemRenderer":
+            return episode(renderer).map(Item.track)
         default:
             return nil
         }
@@ -91,7 +93,7 @@ enum AlbumType: Sendable {
 
 extension Renderers {
     enum PageKind {
-        case album, artist, playlist
+        case album, artist, playlist, podcast
 
         init?(pageType: String?) {
             switch pageType {
@@ -99,17 +101,22 @@ extension Renderers {
             case "MUSIC_PAGE_TYPE_ARTIST", "MUSIC_PAGE_TYPE_AUDIOBOOK_ARTIST", "MUSIC_PAGE_TYPE_USER_CHANNEL",
                  "WEB_PAGE_TYPE_CHANNEL": self = .artist
             case "MUSIC_PAGE_TYPE_PLAYLIST", "WEB_PAGE_TYPE_PLAYLIST": self = .playlist
+            case "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE": self = .podcast
             default: return nil
             }
         }
     }
 
-    /// A `browseEndpoint`'s page kind and ID; playlists lose their browse IDs' `VL`.
+    /// Playlists lose `VL`, shows lose `MPSP` to leave their episodes' playlist
     static func page(_ endpoint: JSON) -> (kind: PageKind, id: String)? {
         guard let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty,
               let kind = PageKind(pageType: pageType(endpoint))
         else { return nil }
-        return (kind, kind == .playlist ? playlistId(id) : id)
+        switch kind {
+        case .playlist: return (kind, playlistId(id))
+        case .podcast: return id.hasPrefix(showPrefix) ? (kind, String(id.dropFirst(showPrefix.count))) : nil
+        case .album, .artist: return (kind, id)
+        }
     }
 
     static func playlistId(_ browseId: String) -> String {
@@ -125,6 +132,7 @@ extension Renderers {
         case (.album, let id)?: return .album(id)
         case (.artist, let id)?: return .artist(id)
         case (.playlist, let id)?: return .playlist(id)
+        case (.podcast, let id)?: return .podcast(id)
         case nil: break
         }
         switch id {
@@ -140,6 +148,7 @@ extension Renderers {
         case "FEmusic_liked_albums": return .libraryAlbums
         case "FEmusic_library_corpus_track_artists", "FEmusic_library_corpus_artists": return .libraryArtists
         case "FEmusic_liked_videos": return .librarySongs
+        case "FEmusic_library_non_music_audio_list": return .libraryPodcasts
         default: break
         }
         if id.hasPrefix("VL") { return .playlist(playlistId(id)) }
@@ -148,12 +157,14 @@ extension Renderers {
         return .browse(id: id, params: params)
     }
 
-    /// Whether the music video type is a video (OMV, UGC…) rather than a song (ATV) or podcast episode; nil when
-    /// missing, except on Home, which counts only OMV.
-    static func isVideo(_ watchEndpoint: JSON, context: ItemContext = ItemContext()) -> Bool? {
-        let type = watchEndpoint["watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"].string
+    /// Nil when missing, except on Home, which counts only OMV
+    static func isVideo(type: String?, context: ItemContext = ItemContext()) -> Bool? {
         if context.musicVideosOnly { return type == "MUSIC_VIDEO_TYPE_OMV" }
-        return type.map { $0 != "MUSIC_VIDEO_TYPE_ATV" && $0 != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" }
+        return type.map { $0 != "MUSIC_VIDEO_TYPE_ATV" && $0 != episodeType && $0 != uploadType }
+    }
+
+    static func musicVideoType(_ watchEndpoint: JSON) -> String? {
+        watchEndpoint["watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"].string
     }
 
     static func token(_ continuationEndpoint: JSON) -> String? {

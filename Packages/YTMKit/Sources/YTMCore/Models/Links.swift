@@ -9,7 +9,8 @@ extension Route {
         switch self {
         // Albums go by their MPREb_ browse ID.
         case .album(let id): siteLink("browse/", id)
-        case .playlist(let id): siteLink("playlist?list=", id)
+        // Shows share as their episodes' playlist, as YouTube Music does
+        case .playlist(let id), .podcast(let id): siteLink("playlist?list=", id)
         case .artist(let id): siteLink("channel/", id)
         default: nil
         }

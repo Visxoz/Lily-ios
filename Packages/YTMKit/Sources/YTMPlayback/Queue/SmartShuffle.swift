@@ -96,7 +96,7 @@ struct SmartShuffle {
         let entries = queue.entries
         // Shuffled first, so the block check usually runs once rather than over a long queue.
         return entries.indices.filter { !entries[$0].isRecommended }.shuffled()
-            .first { !blocked.has(entries[$0].item) }.map { entries[$0].item.id }
+            .first { entries[$0].item.seedsRadio && !blocked.has(entries[$0].item) }.map { entries[$0].item.id }
     }
 }
 

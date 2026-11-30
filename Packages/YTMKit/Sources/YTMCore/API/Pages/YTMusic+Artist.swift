@@ -124,7 +124,7 @@ extension Renderers {
         for wrapped in sectionList(in: response)["contents"].array {
             let list = wrapped["musicShelfRenderer"]
             if list.exists {
-                artist.songs += tracks(list["contents"].array, context: context)
+                artist.songs += tracks(list["contents"].array, context: context).filter { !$0.isEpisode }
                 if artist.songsMore == nil, case .playlist(let playlist)? = route(list["bottomEndpoint"]) {
                     artist.songsMore = .playlist(playlist)
                     artist.header.shufflePlaylistId = playlist
@@ -139,7 +139,8 @@ extension Renderers {
             context.albumType = AlbumType(label: title) ?? (title.contains("Single") ? .single : .album)
             for item in carousel["contents"].array {
                 switch Renderers.item(item, context: context) {
-                case .track(let track)?:
+                // Episodes aren't top songs
+                case .track(let track)? where !track.isEpisode:
                     artist.songs.append(track)
                 case .card(let card)?:
                     switch card.kind {
@@ -153,12 +154,12 @@ extension Renderers {
                         }
                     case .song:
                         // Music videos follow the top songs in one list.
-                        if let track = card.track { artist.songs.append(track) }
-                    case .playlist: artist.playlists.append(card)
+                        if let track = card.track, !track.isEpisode { artist.songs.append(track) }
+                    case .playlist, .podcast: artist.playlists.append(card)
                     case .artist: artist.related.append(card)
                     case .genre: break
                     }
-                case nil:
+                case .track?, nil:
                     break
                 }
             }

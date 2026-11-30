@@ -90,7 +90,7 @@ struct PageSkeleton: View {
     /// Albums' and playlists', whose header has art, the real page puts beside its tracks.
     private var isSplit: Bool {
         switch route {
-        case .album, .playlist: Fold.isSplit(sizeClass, isWide: isWide)
+        case .album, .playlist, .podcast: Fold.isSplit(sizeClass, isWide: isWide)
         default: false
         }
     }
@@ -107,13 +107,13 @@ struct PageSkeleton: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 switch route {
-                case .album, .playlist, .history, .librarySongs:
+                case .album, .playlist, .podcast, .history, .librarySongs, .libraryUploads:
                     HeaderBones(art: true)
                     tracks
                 case .artist:
                     BannerBones()
                     SectionBones(layouts: [nil])
-                case .libraryPlaylists, .libraryAlbums, .libraryArtists:
+                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryPodcasts, .releaseRadar:
                     HeaderBones(art: false)
                     GridBones()
                 case .browse, .newReleases:
@@ -129,7 +129,7 @@ struct PageSkeleton: View {
                     SectionBones(layouts: [.chips])
                 case .search(_, nil):
                     SectionBones(layouts: [nil])
-                case .search(_, .songs?), .search(_, .videos?):
+                case .search(_, .songs?), .search(_, .videos?), .search(_, .episodes?):
                     tracks
                 case .search:
                     GridBones()

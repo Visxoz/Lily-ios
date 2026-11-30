@@ -88,7 +88,8 @@ extension Renderers {
             meta: Formatting.playlistMeta(count: count, tracks: tracks, whole: whole),
             description: description(header),
             thumbnail: Thumbnail.pick(Thumbnail.list(in: header), edge: Thumbnail.header),
-            radioId: YTMusic.radioId(forPlaylist: id),
+            // Episodes for later even when empty
+            radioId: tracks.areEpisodes || id == BuiltInPlaylist.episodesForLater ? nil : YTMusic.radioId(forPlaylist: id),
             playlistId: id
         )
         pageHeader.count = count
@@ -108,8 +109,11 @@ extension Renderers {
     /// batch from its start again. By entry, not song, so a song listed twice keeps both. `fetched` counts the
     /// repeats too; `entries` keeps entry IDs, for the account's own playlist.
     static func playlistRows(_ items: [JSON], entries: Bool = false, seen: inout Set<String>) -> (tracks: [Track], fetched: Int) {
-        let rows = items.filter {
-            $0["musicResponsiveListItemRenderer", "playlistItemData", "playlistSetVideoId"].string.map { seen.insert($0).inserted } ?? true
+        let rows = items.filter { item in
+            let entry = item["musicResponsiveListItemRenderer", "playlistItemData", "playlistSetVideoId"].string
+                // Episodes have no entry ID
+                ?? item["musicMultiRowListItemRenderer", "onTap", "watchEndpoint", "videoId"].string
+            return entry.map { seen.insert($0).inserted } ?? true
         }
         let tracks = tracks(rows, context: ItemContext(entries: entries))
         return (tracks, tracks.count + items.count - rows.count)

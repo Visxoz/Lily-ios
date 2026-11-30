@@ -75,15 +75,10 @@ public final class PageStore: Sendable {
 
     /// Nil for other pages, and for an ID that isn't YouTube's kind, so none reaches outside the folder
     func url(_ route: Route) -> URL? {
-        let (kind, id): (String, String)
-        switch route {
-        case .album(let album): (kind, id) = ("album", album)
-        case .playlist(let playlist): (kind, id) = ("playlist", playlist)
-        case .artist(let artist): (kind, id) = ("artist", artist)
-        default: return nil
-        }
-        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return nil }
-        return directory.appending(path: "\(kind)-\(id).json", directoryHint: .notDirectory)
+        guard let (kind, id) = route.cardID, !id.isEmpty,
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") })
+        else { return nil }
+        return directory.appending(path: "\(kind.rawValue)-\(id).json", directoryHint: .notDirectory)
     }
 
     /// Deletes the pages opened longest ago until `limit` are left

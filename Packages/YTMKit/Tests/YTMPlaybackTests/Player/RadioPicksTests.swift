@@ -9,9 +9,11 @@ struct RadioPicksTests {
         heard.insert("a")
         var unknown = song("u")
         unknown.duration = nil
-        let radio = [song("a"), song("long", seconds: 601), song("v", video: true), unknown, song("ok", seconds: 600)]
+        var episode = song("e")
+        episode.episode = "Nov 17"
+        let radio = [song("a"), song("long", seconds: 601), song("v", video: true), episode, unknown, song("ok", seconds: 600)]
         #expect(radio.radioPicks(heard: heard, maxMinutes: 10, songsOnly: true).map(\.id) == ["u", "ok"])
-        #expect(radio.radioPicks(heard: heard, maxMinutes: 0, songsOnly: false).map(\.id) == ["long", "v", "u", "ok"])
+        #expect(radio.radioPicks(heard: heard, maxMinutes: 0, songsOnly: false).map(\.id) == ["long", "v", "e", "u", "ok"])
     }
 
     @Test func heardSongsComeBackBeforeTheSettingsGiveWay() {

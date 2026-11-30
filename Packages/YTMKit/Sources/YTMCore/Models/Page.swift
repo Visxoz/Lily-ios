@@ -164,9 +164,14 @@ public enum Route: Codable, Hashable, Sendable {
     case album(String)
     case playlist(String)
     case artist(String)
+    /// A show, by its playlist ID
+    case podcast(String)
     /// A mood or genre, by its browse params.
     case genre(String)
     case libraryPlaylists, libraryAlbums, libraryArtists, librarySongs
+    /// The account's uploads
+    case libraryUploads, libraryUploadedAlbums
+    case libraryPodcasts
     /// "More" on an artist's discography or a Home shelf.
     case browse(id: String, params: String?)
     case newReleases, charts, moodsAndGenres
@@ -178,14 +183,24 @@ public enum Route: Codable, Hashable, Sendable {
     case releaseRadar
 
     public static let likedSongs = Route.playlist(BuiltInPlaylist.likedMusic)
+
+    /// A pinnable page's kind and ID for its card
+    var cardID: (kind: CardKind, id: String)? {
+        switch self {
+        case .album(let id): (.album, id)
+        case .playlist(let id): (.playlist, id)
+        case .artist(let id): (.artist, id)
+        case .podcast(let id): (.podcast, id)
+        default: nil
+        }
+    }
 }
 
 enum BuiltInPlaylist {
     /// Liked music, an auto playlist.
     static let likedMusic = "LM"
-    /// Episodes for later, a podcast page, which doesn't open as a playlist.
-    static let episodesForLater = "SE"
     /// The "Shuffle all" row.
     static let shuffleAll = "MLCT"
-    static let skippedInLists: Set = [likedMusic, shuffleAll, episodesForLater]
+    static let episodesForLater = "SE"
+    static let skippedInLists: Set = [likedMusic, shuffleAll]
 }

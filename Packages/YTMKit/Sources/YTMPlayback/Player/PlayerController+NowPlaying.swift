@@ -92,6 +92,10 @@ extension PlayerController {
         guard lyricsFor != id else { return }
         lyricsFor = id
         lyricsLoad?.cancel()
+        if current.isEpisode {
+            lyrics = .unavailable
+            return
+        }
         if let cached = lyricsCache[id] {
             lyrics = cached.map(LyricsState.loaded) ?? .unavailable
             return

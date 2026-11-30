@@ -27,17 +27,22 @@ extension Renderers {
         let thumbnails = Thumbnail.list(in: renderer)
         // Without a video type, a wide thumbnail means a video; album tracks are songs.
         let first = thumbnails[0]
-        let isVideo = isVideo(watch, context: context) ?? (context.album == nil && first.exists && first["width"].int != first["height"].int)
+        let type = musicVideoType(watch)
+        let isVideo = isVideo(type: type, context: context) ?? (context.album == nil && first.exists && first["width"].int != first["height"].int)
 
+        // An episode's show is no artist, and its date takes the album's place
+        let episode = type == episodeType ? episodeDetails(segments) : nil
         var track = Track(
             id: id,
             title: title,
-            artists: artists,
+            artists: episode == nil ? artists : shows(details),
             album: album(details) ?? context.album,
             duration: duration,
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
             trackNumber: renderer["index"].text.flatMap { Int($0) },
-            isVideo: isVideo
+            isVideo: isVideo,
+            isUpload: type == uploadType,
+            episode: episode
         )
         if context.entries { track.setVideoId = renderer["playlistItemData", "playlistSetVideoId"].string }
         return track

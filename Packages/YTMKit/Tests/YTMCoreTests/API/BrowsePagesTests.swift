@@ -471,6 +471,7 @@ private actor Counter {
         var header = PageHeader(title: "Currents", subtitle: "Tame Impala", thumbnail: "https://lh3.googleusercontent.com/a=w544-h544-l90-rj")
         let album = try #require(Card(pinning: .album("MPREb1"), header))
         #expect(album.kind == .album && album.id == "MPREb1" && album.thumbnail == "https://lh3.googleusercontent.com/a=w240-h240-l90-rj")
+        #expect(Card(pinning: .podcast("PLshow"), header)?.route == .podcast("PLshow"))
         header.banner = true
         header.thumbnail = "https://lh3.googleusercontent.com/b=w1440-h600-p-l90-rj"
         #expect(Card(pinning: .artist("UC1"), header)?.thumbnail == header.thumbnail, "a banner keeps its shape")

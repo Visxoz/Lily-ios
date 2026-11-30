@@ -56,6 +56,7 @@ extension AppModel {
         case .album: .libraryAlbums
         case .playlist: .libraryPlaylists
         case .artist: .libraryArtists
+        case .podcast: .libraryPodcasts
         default: nil
         }
     }

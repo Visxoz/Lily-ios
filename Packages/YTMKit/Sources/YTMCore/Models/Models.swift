@@ -39,15 +39,19 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     public var setVideoId: String?
     /// Takes this play out of the account's YouTube history, on that page's rows alone and never saved
     public var historyToken: String?
+    /// Saved only when true, so older files decode
+    private var upload: Bool?
+    /// An episode's date and minute-rounded length in YouTube's words, maybe empty, nil for songs
+    public var episode: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo
+        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode
     }
 
     public init(
         id: String, title: String, artists: [ArtistRef] = [], album: AlbumRef? = nil,
         duration: Int? = nil, thumbnail: String? = nil, trackNumber: Int? = nil,
-        isVideo: Bool = false
+        isVideo: Bool = false, isUpload: Bool = false, episode: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -57,9 +61,26 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
         self.thumbnail = thumbnail
         self.trackNumber = trackNumber
         self.isVideo = isVideo
+        upload = isUpload ? true : nil
+        self.episode = episode
     }
 
+    /// The account's own upload, private and without radio
+    public var isUpload: Bool { upload == true }
+
+    /// Never scrobbled, counted in Replay or seeding a radio
+    public var isEpisode: Bool { episode != nil }
+
+    public var seedsRadio: Bool { !isUpload && !isEpisode }
+
     public var artistNames: String { ArtistRef.joined(artists) }
+
+    /// A row's second line, an episode's date then show
+    public var byline: String {
+        guard let episode, !episode.isEmpty else { return artistNames }
+        return artists.isEmpty ? episode : "\(episode) • \(artistNames)"
+    }
+
     public var firstArtistId: String? { artists.lazy.compactMap(\.id).first }
     public var seconds: Double { Double(duration ?? 0) }
 
@@ -82,6 +103,9 @@ extension ArtistRef {
 }
 
 extension [Track] {
+    /// Counts as episodes and starts no radio
+    public var areEpisodes: Bool { !isEmpty && allSatisfy(\.isEpisode) }
+
     /// Without `blocked` artists' songs; the same array, uncopied, with none blocked.
     public func leavingOut(_ blocked: Blocked) -> [Track] {
         blocked.isEmpty ? self : filter { !blocked.has($0) }
@@ -104,6 +128,8 @@ public enum CardKind: String, Codable, Hashable, Sendable {
     case album, playlist, artist, genre
     /// A single song, played with a radio after it.
     case song
+    /// A show, by its playlist ID
+    case podcast
 }
 
 public struct Card: Codable, Hashable, Sendable, Identifiable {
@@ -139,20 +165,14 @@ public struct Card: Codable, Hashable, Sendable, Identifiable {
         )
     }
 
-    /// An album, playlist or artist page as a card, for pinning; nil for other pages, or one without a title yet.
+    /// A pinnable page as a card, nil for others or without a title
     public init?(pinning route: Route, _ header: PageHeader) {
-        let (kind, id): (CardKind, String)
-        switch route {
-        case .album(let album): (kind, id) = (.album, album)
-        case .playlist(let playlist): (kind, id) = (.playlist, playlist)
-        // The artist's own ID, as Library's card and its songs name it, should the route be an alias.
-        case .artist(let artist): (kind, id) = (.artist, header.artistId ?? artist)
-        default: return nil
-        }
-        guard !header.title.isEmpty else { return nil }
+        guard let (kind, id) = route.cardID, !header.title.isEmpty else { return nil }
         // A banner stays wide, as the image pipeline asks for it in its own shape.
         let art = header.banner ? header.thumbnail : header.thumbnail.map { Thumbnail.resized($0, edge: Thumbnail.card) }
-        self.init(kind: kind, id: id, title: header.title, subtitle: header.subtitle, thumbnail: art)
+        // The artist's own ID should the route be an alias
+        let own = kind == .artist ? header.artistId ?? id : id
+        self.init(kind: kind, id: own, title: header.title, subtitle: header.subtitle, thumbnail: art)
     }
 
     /// An artist's card as the artist, for blocking.
@@ -172,6 +192,7 @@ public struct Card: Codable, Hashable, Sendable, Identifiable {
         case .playlist: .playlist(id)
         case .artist: .artist(id)
         case .genre: .genre(id)
+        case .podcast: .podcast(id)
         case .song: nil
         }
     }

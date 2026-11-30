@@ -36,6 +36,22 @@ private struct PageBody: View {
         _model = State(initialValue: PageModel(route: route, app: app))
     }
 
+    private static let warmAfter = Duration.seconds(1)
+
+    /// The song likeliest tapped, never a blocked artist's
+    private var likelyTap: Track? {
+        switch route {
+        case .album, .playlist, .podcast, .search:
+            let blocked = app.blocked
+            for case .tracks(let section) in model.page?.sections ?? [] {
+                if let song = section.tracks.first(where: { !$0.isBy(anyOf: blocked) }) { return song }
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
     var body: some View {
         ZStack {
             switch model.phase {

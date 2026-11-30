@@ -6,7 +6,7 @@ extension YTMusic {
     public func tracks(of card: Card) async throws -> [Track] {
         switch card.kind {
         case .album: try await albumPage(card.id).headerTracks
-        case .playlist: try await playlistTracks(card.id)
+        case .playlist, .podcast: try await playlistTracks(card.id)
         case .artist: try await artist(card.id).songs
         case .genre, .song: []
         }

@@ -60,7 +60,7 @@ extension YTMusic {
 }
 
 public enum SearchKind: String, Codable, CaseIterable, Sendable {
-    case songs, videos, artists, albums, playlists
+    case songs, videos, artists, albums, playlists, podcasts, episodes
 
     var params: String {
         switch self {
@@ -70,6 +70,9 @@ public enum SearchKind: String, Codable, CaseIterable, Sendable {
         case .artists: "EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"
         // YouTube Music's own playlists.
         case .playlists: "EgeKAQQoADgBahIQAxAEEAkQDhAKEAUQERAQEBU%3D"
+        // The others' tail leaves these unfiltered
+        case .podcasts: "EgWKAQJQAWoMEA4QChADEAQQCRAF"
+        case .episodes: "EgWKAQJIAWoMEA4QChADEAQQCRAF"
         }
     }
 
@@ -80,6 +83,8 @@ public enum SearchKind: String, Codable, CaseIterable, Sendable {
         case .artists: "Artists"
         case .albums: "Albums"
         case .playlists: "Playlists"
+        case .podcasts: "Podcasts"
+        case .episodes: "Episodes"
         }
     }
 }

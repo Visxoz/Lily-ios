@@ -51,7 +51,7 @@ extension PlayerController {
         switch card.kind {
         case .song:
             if let track = card.track { startRadio(from: track) }
-        case .album, .playlist:
+        case .album, .playlist, .podcast:
             guard let route = card.route else { return }
             let music = music
             await load({
@@ -76,7 +76,7 @@ extension PlayerController {
     public func startRadio(from card: Card, page: (@MainActor @Sendable () async throws -> Page)? = nil) async {
         switch card.kind {
         case .playlist:
-            await startRadio(playlistId: YTMusic.radioId(forPlaylist: card.id))
+            if card.seedsRadio { await startRadio(playlistId: YTMusic.radioId(forPlaylist: card.id)) }
         case .song:
             if let track = card.track { startRadio(from: track) }
         case .album, .artist:
@@ -91,7 +91,7 @@ extension PlayerController {
                     player.say("Nothing to play here")
                 }
             }
-        case .genre:
+        case .genre, .podcast:
             break
         }
     }
@@ -125,10 +125,14 @@ extension PlayerController {
         }
     }
 
-    /// Plays `track` now and queues a radio based on it.
+    /// Plays `track` and queues its radio, alone for an upload or episode
     public func startRadio(from track: Track) {
         // Shuffled, if on, so the radio is shuffled in as it arrives.
         replaceQueue(with: [track], start: 0, shuffle: settings.value.shuffle != .off)
+        guard track.seedsRadio else {
+            startCurrent(blending: true)
+            return
+        }
         // Autoplay would otherwise ask for the same radio once this starts.
         playback.extending = true
         startCurrent(blending: true)
@@ -166,8 +170,8 @@ extension PlayerController {
     /// Queues a radio when the last song starts, so playback carries on.
     func extendWithRadioIfEnding() {
         guard settings.value.autoplay, repeatMode == .off, queue.peekNext(repeat: repeatMode) == nil,
-              !playback.extending, let seed = queue.current?.id else { return }
-        queueRadio(of: seed, forAutoplay: true)
+              !playback.extending, let seed = queue.current, seed.seedsRadio else { return }
+        queueRadio(of: seed.id, forAutoplay: true)
     }
 
     /// A song's radio that fails falls back on autoplay's. Another queue, or clearing what is up next, cancels it,

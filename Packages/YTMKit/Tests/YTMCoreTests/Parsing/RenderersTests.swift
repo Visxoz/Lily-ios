@@ -164,17 +164,12 @@ private let homePage = #"""
         #expect(Renderers.twoRowCard(playlist)?.subtitle == "Playlist • 53 songs")
     }
 
-    @Test func skipsBuiltInPlaylistsAndPodcasts() throws {
+    @Test func skipsBuiltInPlaylists() throws {
         let liked = try json(#"""
         {"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Liked music"}]}}}],
          "navigationEndpoint":{"browseEndpoint":{"browseId":"VLLM","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
         """#)
         #expect(Renderers.listCard(liked) == nil)
-        let podcast = try json(#"""
-        {"title":{"runs":[{"text":"A show"}]},
-         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPSPx","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"}}}}}
-        """#)
-        #expect(Renderers.twoRowCard(podcast) == nil)
     }
 
     @Test func tellsVideosByTheirType() throws {

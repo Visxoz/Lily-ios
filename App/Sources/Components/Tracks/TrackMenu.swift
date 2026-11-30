@@ -10,7 +10,9 @@ struct TrackMenu: View {
         // The player says what it queued.
         Button("Play next") { app.player.playNext([track]) }
         Button("Add to queue") { app.player.addToQueue([track]) }
-        Button("Start radio") { app.player.startRadio(from: track) }
+        if track.seedsRadio {
+            Button("Start radio") { app.player.startRadio(from: track) }
+        }
         TrackDownloadItem(track: track)
 
         TrackLibraryMenu(track: track)
@@ -69,7 +71,9 @@ struct CardMenu: View {
     var body: some View {
         if card.kind != .genre {
             Button("Play") { app.play(card) }
-            Button("Start radio") { app.startRadio(from: card) }
+            if card.seedsRadio {
+                Button("Start radio") { app.startRadio(from: card) }
+            }
             PinItem(card: card)
         }
         CardDownloadItem(card: card)

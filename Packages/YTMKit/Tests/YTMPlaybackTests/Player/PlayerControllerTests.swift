@@ -124,6 +124,53 @@ struct PlayerControllerTests {
         #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1, "autoplay doesn't ask for it again")
     }
 
+    @Test func anUploadPlaysWithoutARadio() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.anyRadio = songs("b")
+        }
+        _ = await started(rig)
+        rig.player.startRadio(from: Track(id: "u", title: "Upload", isUpload: true))
+        await rig.settle()
+        await rig.soundStarts()
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(rig.music.calls.contains("premium u") && !rig.music.calls.contains("stream u"), "played as an upload")
+        #expect(rig.player.queue.items.map(\.id) == ["u"])
+        #expect(!rig.music.calls.contains { $0.hasPrefix("radio") }, "YouTube makes no radio of an upload, nor autoplay")
+    }
+
+    @Test func anEpisodePlaysAloneAndUnscrobbled() async {
+        let rig = await started()
+        rig.music.set { $0.anyRadio = songs("b") }
+        var episode = song("e")
+        episode.episode = "Nov 17"
+        rig.player.startRadio(from: episode)
+        await rig.settle()
+        await rig.soundStarts()
+        // Past half, so the play counts
+        rig.tick(through: 0...150)
+        rig.player.setPaused(true)
+        await rig.settle()
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["e"])
+        #expect(!rig.music.calls.contains { $0.hasPrefix("radio") }, "no radio of it, nor autoplay after it")
+        #expect(rig.history.history.tracks.map(\.id) == ["e"], "kept in the history")
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
+        #expect(await rig.scrobblers[0].scrobbled.isEmpty)
+        #expect(rig.player.replay.stats.isEmpty, "nor in Replay")
+    }
+
+    @Test func aSongPastTheHalfIsScrobbled() async {
+        let rig = await started().play([song("a")])
+        rig.tick(through: 0...150)
+        await rig.settle()
+        #expect(await rig.scrobblers[0].scrobbled == ["a"], "as the episode above would be")
+        #expect(!rig.player.replay.stats.isEmpty)
+    }
+
     @Test func shuffleCyclesThroughSmartShuffleAndBack() async {
         let rig = await started()
         rig.music.set { $0.anyRadio = (0..<12).map { song("r\($0)") } }

@@ -35,10 +35,12 @@ public enum Formatting {
         return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
     }
 
-    /// A playlist header's "120 songs • 6 hr 2 min": `count` when YouTube gave the whole list's, else the tracks
-    /// loaded.
-    static func playlistMeta(count: Int?, tracks: [Track]) -> String {
-        ([songs(count ?? tracks.count)] + [totalTime(tracks)].compactMap(\.self)).joined(separator: " • ")
+    /// `count` if YouTube gave it, else the tracks once the list is `whole`
+    static func playlistMeta(count: Int?, tracks: [Track], whole: Bool = true) -> String {
+        // Counting a partial list would undercount
+        guard let n = count ?? (whole ? tracks.count : nil) else { return "" }
+        let items = tracks.areEpisodes ? (n == 1 ? "1 episode" : "\(n) episodes") : songs(n)
+        return ([items] + [totalTime(tracks)].compactMap(\.self)).joined(separator: " • ")
     }
 
     /// "3:45" or "1:02:05" → seconds; nil for any other text.

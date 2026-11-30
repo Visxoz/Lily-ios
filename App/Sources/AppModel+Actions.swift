@@ -47,7 +47,7 @@ extension AppModel {
 
     /// An album's or playlist's page fresh in the cache, else fetched into it.
     private func cardPage(_ card: Card) -> (@MainActor @Sendable () async throws -> Page)? {
-        guard card.kind == .album || card.kind == .playlist, let route = card.route else { return nil }
+        guard [.album, .playlist, .podcast].contains(card.kind), let route = card.route else { return nil }
         return { [self] in
             // An expired copy may be missing songs added since.
             if let kept = pageCache[route], kept.isFresh { return kept.page }

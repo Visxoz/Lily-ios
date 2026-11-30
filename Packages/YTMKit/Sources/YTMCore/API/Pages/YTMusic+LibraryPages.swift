@@ -10,14 +10,17 @@ extension YTMusic {
         async let albums = try? libraryShelf(.albums)
         async let artists = try? libraryShelf(.artists)
         async let songs = try? libraryShelf(.songs)
+        async let podcasts = try? libraryShelf(.podcasts)
         let playlists = try await libraryPlaylists(all: false)
         let (albumShelf, artistShelf, songShelf) = await (albums ?? .missing, artists ?? .missing, songs ?? .missing)
+        let podcastShelf = await podcasts ?? .missing
         let liked = Renderers.tracks(LibraryList.items(songShelf))
         let moreSongs = liked.count > Self.librarySongsShown || Renderers.continuation(songShelf) != nil
         let sections: [Section?] = [
             .cards("Playlists", playlists.cards, layout: .grid, more: playlists.hasMore ? .libraryPlaylists : nil),
             Self.librarySection(.albums, albumShelf),
             Self.librarySection(.artists, artistShelf),
+            Self.librarySection(.podcasts, podcastShelf),
             .tracks("Songs", Array(liked.prefix(Self.librarySongsShown)), mode: .section, more: moreSongs ? .librarySongs : nil),
         ]
         return Page(sections: sections.compactMap(\.self))
@@ -40,7 +43,7 @@ extension YTMusic {
             return Page(header: header, sections: [section], more: more)
         case .playlists:
             cards = try await libraryPlaylists(all: true).cards
-        case .albums, .artists:
+        case .albums, .artists, .podcasts:
             cards = try await libraryCards(try await libraryShelf(list), all: true)
         }
         return Page(header: header, sections: [Section.cards("", cards, layout: .grid)].compactMap(\.self))
@@ -71,10 +74,8 @@ extension YTMusic {
         let shelf = try await libraryShelf(.playlists)
         let saved = try await libraryCards(shelf, all: all)
         let likedCard = await liked
-        // Episodes for Later is a podcast page, which does not open as a playlist; Liked music leads the list already.
-        let playlists = saved.filter {
-            $0.id != BuiltInPlaylist.episodesForLater && (likedCard == nil || $0.id != BuiltInPlaylist.likedMusic)
-        }
+        // Liked music already leads
+        let playlists = saved.filter { likedCard == nil || $0.id != BuiltInPlaylist.likedMusic }
         return ((likedCard.map { [$0] } ?? []) + playlists, !all && Renderers.continuation(shelf) != nil)
     }
 
@@ -135,7 +136,7 @@ private extension Card {
 }
 
 enum LibraryList: CaseIterable {
-    case playlists, albums, artists, songs
+    case playlists, albums, artists, songs, podcasts
 
     init?(_ route: Route) {
         guard let list = Self.allCases.first(where: { $0.route == route }) else { return nil }
@@ -148,6 +149,7 @@ enum LibraryList: CaseIterable {
         case .albums: .libraryAlbums
         case .artists: .libraryArtists
         case .songs: .librarySongs
+        case .podcasts: .libraryPodcasts
         }
     }
 
@@ -157,6 +159,7 @@ enum LibraryList: CaseIterable {
         case .albums: "Albums"
         case .artists: "Artists"
         case .songs: "Songs"
+        case .podcasts: "Podcasts"
         }
     }
 
@@ -167,6 +170,8 @@ enum LibraryList: CaseIterable {
         case .albums: "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
         case .artists: "4qmFsgIyEh5GRW11c2ljX2xpYnJhcnlfY29ycHVzX2FydGlzdHMaEGdnTUdLZ1FJQUJBQm9BWUI%3D"
         case .songs: "4qmFsgIoEhRGRW11c2ljX2xpa2VkX3ZpZGVvcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
+        // `FEmusic_library_non_music_audio_list`, recently added first
+        case .podcasts: "4qmFsgI0EiRGRW11c2ljX2xpYnJhcnlfbm9uX211c2ljX2F1ZGlvX2xpc3QaDGdnTUdLZ1FJQUJBQg%3D%3D"
         }
     }
 

@@ -17,11 +17,11 @@ struct HeardSongs {
 }
 
 extension [Track] {
-    /// Leaves out heard songs, videos with `songsOnly` and songs over `maxMinutes` unless it's 0, unknown lengths
+    /// `maxMinutes` 0 is no limit, unknown lengths
     /// staying, bringing back heard songs if none would be left, then the whole list
     func radioPicks(heard: HeardSongs, maxMinutes: Int, songsOnly: Bool) -> [Track] {
         let maxSeconds = maxMinutes > 0 ? maxMinutes * 60 : Int.max
-        let allowed = filter { ($0.duration ?? 0) <= maxSeconds && !(songsOnly && $0.isVideo) }
+        let allowed = filter { ($0.duration ?? 0) <= maxSeconds && !(songsOnly && ($0.isVideo || $0.isEpisode)) }
         let fresh = allowed.filter { !heard.contains($0.id) }
         if !fresh.isEmpty { return fresh }
         return allowed.isEmpty ? self : allowed

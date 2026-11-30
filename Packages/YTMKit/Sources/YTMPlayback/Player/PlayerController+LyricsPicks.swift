@@ -8,7 +8,7 @@ extension PlayerController {
 
     /// Every source's lyrics for the playing song, asked only when choosing as it asks every site
     public func lyricsSources() async -> [LyricsSource: Lyrics] {
-        guard let current else { return [:] }
+        guard let current, !current.isEpisode else { return [:] }
         return await music.lyrics(for: current, from: Set(LyricsSource.allCases))
     }
 
@@ -44,6 +44,7 @@ extension PlayerController {
     func lyricsFetch(for song: Track) -> (picked: LyricsSource?, fetch: @Sendable () async throws -> (lyrics: Lyrics?, provisional: Bool)) {
         let (music, source, saved) = (music, lyricsPicks[song.id].source, downloads.lyrics)
         return (source, {
+            if song.isEpisode { return (nil, false) }
             if let kept = await saved.read(song.id) { return (kept, false) }
             if let source { return (await music.lyrics(for: song, from: [source])[source], false) }
             let start = ContinuousClock.now

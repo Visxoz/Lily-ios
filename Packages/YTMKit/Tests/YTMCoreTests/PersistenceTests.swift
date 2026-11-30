@@ -132,7 +132,7 @@ import Testing
     }
 
     @Test func aPinThatWontReadLosesOnlyItself() throws {
-        let file = #"{"pinned": [{"kind": "album", "id": "MPREb1", "title": "Currents", "subtitle": ""}, {"kind": "podcast", "id": "x"}], "pinsAccount": {"name": "Lily"}}"#
+        let file = #"{"pinned": [{"kind": "album", "id": "MPREb1", "title": "Currents", "subtitle": ""}, {"kind": "station", "id": "x"}], "pinsAccount": {"name": "Lily"}}"#
         let settings = try decode(file)
         #expect(settings.pinned.map(\.id) == ["MPREb1"] && settings.pinsAccount?.name == "Lily")
         var empty = Settings()

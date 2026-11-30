@@ -255,7 +255,7 @@ extension Route {
     /// Library and its See all pages of cards.
     var showsPinBadges: Bool {
         switch self {
-        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists: true
+        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryPodcasts, .libraryUploadedAlbums: true
         default: false
         }
     }

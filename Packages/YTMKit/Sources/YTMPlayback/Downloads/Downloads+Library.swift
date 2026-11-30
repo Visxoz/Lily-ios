@@ -159,11 +159,12 @@ extension Downloads {
     /// last picks, if nothing has played yet or a radio fails.
     private func smartPicks(_ count: Int) async -> [Track]? {
         // Before seeding, so no blocked artist's radio is asked for.
-        let played = history.history.tracks.leavingOut(settings.blocked)
+        // Episodes aren't music
+        let played = history.history.tracks.leavingOut(settings.blocked).filter { !$0.isEpisode }
         guard !played.isEmpty else { return nil }
         let music = music
         let radios = await withTaskGroup(of: [Track]?.self) { group in
-            for seed in played.prefix(Self.smartSeeds) {
+            for seed in played.lazy.filter(\.seedsRadio).prefix(Self.smartSeeds) {
                 group.addTask { try? await music.radio(videoId: seed.id) }
             }
             var radios: [[Track]?] = []
