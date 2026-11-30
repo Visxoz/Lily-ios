@@ -8,12 +8,10 @@ struct SectionHeader: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
 
-    /// English title is Home's key, translated only when shown
-    private static let speedDial = YTMusic.homeShelves.first { $0.layout == .speedDial }?.title
-
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title == Self.speedDial ? String(localized: "Speed dial") : title)
+            // YouTube's English titles are keys, one with no entry shows as it is
+            Text(String(localized: String.LocalizationValue(title)))
                 .scaledFont(24, weight: .heavy)
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
