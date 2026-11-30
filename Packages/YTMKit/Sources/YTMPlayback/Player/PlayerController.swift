@@ -84,6 +84,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let chooser: StreamChooser
     @ObservationIgnored let recorder: PlayRecorder
     public let downloads: Downloads
+    public let replay: ReplayStore
     @ObservationIgnored var nowPlaying: NowPlayingCenter?
     @ObservationIgnored private var audioSession: AudioSessionController?
     @ObservationIgnored private let toastSink: AsyncStream<String>.Continuation
@@ -173,7 +174,8 @@ public struct MotionClip: Sendable {
         self.audio = audio
         self.store = store
         chooser = StreamChooser(music: music)
-        recorder = PlayRecorder(history: history, settings: settings, music: music, scrobbling: scrobbling)
+        replay = ReplayStore(store: store)
+        recorder = PlayRecorder(history: history, replay: replay, settings: settings, music: music, scrobbling: scrobbling)
         (toasts, toastSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
         downloads = Downloads(music: music, chooser: chooser, settings: settings, history: history, store: store, toasts: toastSink)
         downloads.lyrics.player = self
@@ -211,10 +213,12 @@ public struct MotionClip: Sendable {
     ) async {
         guard !hasStarted else { return }
         hasStarted = true
-        let (history, store) = (history, store)
+        let (history, store, replay) = (history, store, replay)
         async let session = SessionSnapshot.load(from: store)
         async let picks = Self.readLyricsPicks(store)
         async let historyRead: Void = history.load()
+        // Megabytes nothing at launch waits on
+        Task { await replay.load() }
         await settings.load()
         // After the settings, which say what network downloads may use.
         await downloads.load()

@@ -75,11 +75,26 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Deletes the file after any saves already queued, which it overtakes.
+    /// After queued saves, which it overtakes, with any copy set aside
     public func remove(_ file: StoreFile) {
         _ = nextTicket(for: file)
         let url = url(file)
-        queue.async { try? FileManager.default.removeItem(at: url) }
+        queue.async {
+            for url in [url, Self.aside(url)] { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    /// Moves an undecodable file aside after queued saves, leaving one locked before first unlock
+    public func setAside(_ file: StoreFile) {
+        let url = url(file)
+        queue.async {
+            guard (try? Data(contentsOf: url, options: .mappedIfSafe)) != nil else { return }
+            try? FileManager.default.moveItem(at: url, to: Self.aside(url))
+        }
+    }
+
+    private static func aside(_ url: URL) -> URL {
+        url.appendingPathExtension("unreadable")
     }
 
     private func nextTicket(for file: StoreFile) -> UInt64 {

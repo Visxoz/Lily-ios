@@ -125,7 +125,7 @@ extension PlayerController {
             audio.resume()
         }
         isPlaying = !paused
-        if paused { recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube) }
+        if paused { recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen) }
         updateBuffering()
         publishPlayback()
     }
@@ -386,7 +386,7 @@ extension PlayerController {
         isPlaying = false
         // Play carries on a song stopped on a dropped connection or refused output as the same play.
         let reopening = queue.current.map { playback.reopening($0.id) } ?? false
-        recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube)
+        recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
         updateBuffering()
         publishPlayback()
     }

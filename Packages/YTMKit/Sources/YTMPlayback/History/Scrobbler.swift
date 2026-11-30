@@ -9,12 +9,17 @@ struct Scrobbler {
         /// The `playCountsAfter` setting as the play started
         let countsAfter: Double
         var heard = 0.0
+        /// Of `heard`, what Replay hasn't taken
+        var untaken = 0.0
         /// Heard long enough for Speed dial.
         var counted = false
+        var scrobbled = false
         var lastTick: (position: Double, at: ContinuousClock.Instant)?
     }
 
     private var playing: Listening?
+
+    var heardSeconds: Double { playing?.heard ?? 0 }
 
     /// Forward by no more than the song time `elapsed` plays at `speed`, so a seek adds nothing while a delayed tick
     /// loses nothing, as the sound plays on its own thread.
@@ -37,14 +42,15 @@ struct Scrobbler {
     }
 
     /// `heard` is the song once its play counts for Speed dial, `scrobble` the play once it counts for scrobbling,
-    /// each only that once, and as no delay offered passes four minutes Speed dial's rule is met first, so ending the
-    /// listening at the scrobble loses nothing
+    /// each once, listening going on for Replay's time
     mutating func heard(
         position: Double, length: Double, speed: Double, at now: ContinuousClock.Instant = .now
     ) -> (heard: Track?, scrobble: (track: Track, startedAt: Date)?) {
         guard var listening = playing else { return (nil, nil) }
         if let last = listening.lastTick {
-            listening.heard += Self.playedThrough(moved: position - last.position, elapsed: now - last.at, speed: speed)
+            let played = Self.playedThrough(moved: position - last.position, elapsed: now - last.at, speed: speed)
+            listening.heard += played
+            listening.untaken += played
         }
         listening.lastTick = (position, now)
         var heard: Track?
@@ -52,12 +58,27 @@ struct Scrobbler {
             listening.counted = true
             heard = listening.track
         }
-        guard Self.counts(heard: listening.heard, length: length) else {
-            playing = listening
-            return (heard, nil)
+        var scrobble: (track: Track, startedAt: Date)?
+        if !listening.scrobbled, Self.counts(heard: listening.heard, length: length) {
+            listening.scrobbled = true
+            scrobble = (listening.track, listening.startedAt)
         }
-        playing = nil
-        return (heard, (track: listening.track, startedAt: listening.startedAt))
+        playing = listening
+        return (heard, scrobble)
+    }
+
+    /// Else a seek while paused passes for time played
+    mutating func seeked() {
+        playing?.lastTick = nil
+    }
+
+    /// Once the play counts, seconds since last taken, its start naming the month
+    mutating func takeHeard() -> (track: Track, seconds: Double, startedAt: Date)? {
+        guard var listening = playing, listening.counted else { return nil }
+        let seconds = listening.untaken
+        listening.untaken = 0
+        playing = listening
+        return (listening.track, seconds, listening.startedAt)
     }
 }
 

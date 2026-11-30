@@ -120,7 +120,7 @@ struct PageSkeleton: View {
                     // Grids: a discography, most often, or new releases.
                     HeaderBones(art: false, label: false)
                     GridBones()
-                case .library, .downloads:
+                case .library, .downloads, .replay:
                     SectionBones(layouts: [.grid])
                 case .explore:
                     SectionBones(layouts: [.chips, .chips])

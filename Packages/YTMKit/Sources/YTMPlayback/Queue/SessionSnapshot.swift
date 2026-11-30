@@ -59,6 +59,8 @@ extension PlayerController {
         sessionSaving.cancel()
         writeSession()
         history.saveNow()
+        recorder.addToReplay(plays: 0)
+        replay.saveNow()
         settings.saveNow()
         downloads.saveIfPending()
     }

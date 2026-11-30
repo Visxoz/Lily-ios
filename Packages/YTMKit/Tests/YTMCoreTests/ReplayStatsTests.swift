@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import YTMCore
+
+struct ReplayStatsTests {
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    private func day(_ year: Int, _ month: Int) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: 15)) ?? .distantPast
+    }
+
+    private func song(_ id: String, by artists: [ArtistRef] = [], album: String? = nil) -> Track {
+        Track(id: id, title: "Song \(id)", artists: artists, album: album.map { AlbumRef(id: $0, name: "Album \($0)") }, thumbnail: "https://i.ytimg.com/\(id).jpg")
+    }
+
+    private func play(_ track: Track, _ stats: inout ReplayStats, times: Int = 1, seconds: Double = 0, in date: Date) {
+        for _ in 0..<times { stats.add(track, plays: 1, seconds: seconds, at: date, calendar: calendar) }
+    }
+
+    @Test func ranksByPlaysThenTime() {
+        var stats = ReplayStats()
+        let now = day(2026, 11)
+        play(song("a"), &stats, times: 3, seconds: 60, in: now)
+        play(song("b"), &stats, times: 3, seconds: 100, in: now)
+        play(song("c"), &stats, seconds: 600, in: now)
+        let summary = stats.summary(of: .allTime, top: 2)
+        #expect(summary.songs.map(\.id) == ["b", "a"], "ties go to the longer heard, limited to two")
+        #expect(summary.plays == 7)
+        #expect(summary.minutes == (180 + 300 + 600) / 60)
+    }
+
+    @Test func timeOnlyJoinsAPlayAlreadyCounted() {
+        var stats = ReplayStats()
+        let early = stats.add(song("a"), plays: 0, seconds: 30, at: day(2026, 11), calendar: calendar)
+        #expect(!early && stats.isEmpty)
+        play(song("a"), &stats, seconds: 20, in: day(2026, 11))
+        #expect(stats.summary(of: .allTime, top: 5).minutes == 1, "never none once anything was heard")
+        let more = stats.add(song("a"), plays: 0, seconds: 70, at: day(2026, 11), calendar: calendar)
+        let tiny = stats.add(song("a"), plays: 0, seconds: 0.2, at: day(2026, 11), calendar: calendar)
+        #expect(more)
+        #expect(!tiny, "nothing to add")
+        #expect(stats.summary(of: .allTime, top: 5).minutes == 2, "90 s to the nearest minute")
+        #expect(stats.summary(of: .allTime, top: 5).plays == 1)
+    }
+
+    @Test func periodsGoByTheCalendarMonthAndYear() {
+        var stats = ReplayStats()
+        let november = ReplayMonth(year: 2026, month: 11)
+        play(song("a"), &stats, in: day(2026, 11))
+        play(song("b"), &stats, in: day(2026, 10))
+        play(song("c"), &stats, in: day(2025, 12))
+        #expect(stats.summary(of: .month(november), top: 5).songs.map(\.id) == ["a"])
+        #expect(Set(stats.summary(of: .year(2026), top: 5).songs.map(\.id)) == ["a", "b"])
+        #expect(stats.summary(of: .allTime, top: 5).plays == 3)
+        #expect(stats.periods(now: day(2026, 11), calendar: calendar) == [
+            .month(november), .year(2026), .allTime,
+            .month(ReplayMonth(year: 2026, month: 10)), .month(ReplayMonth(year: 2025, month: 12)), .year(2025),
+        ])
+        #expect(stats.periods(now: day(2027, 1), calendar: calendar).prefix(3) == [.month(ReplayMonth(year: 2027, month: 1)), .year(2027), .allTime], "an empty month still leads")
+    }
+
+    @Test func artistsAndAlbumsComeFromTheSongs() {
+        var stats = ReplayStats()
+        let now = day(2026, 11)
+        let x = ArtistRef(id: "UCx", name: "X")
+        play(song("a", by: [x], album: "A"), &stats, times: 2, in: now)
+        play(song("b", by: [ArtistRef(id: nil, name: "x")], album: "A"), &stats, in: now)
+        play(song("c", by: [ArtistRef(id: "UCy", name: "Y")]), &stats, times: 2, in: now)
+        play(song("d", by: [ArtistRef(id: nil, name: "Nobody")]), &stats, times: 5, in: now)
+        let summary = stats.summary(of: .allTime, top: 5)
+        #expect(summary.artists.map(\.id) == ["UCx", "UCy"], "by name, those with no ID anywhere left out as they open no page")
+        #expect(summary.artists.first?.subtitle == "3 plays")
+        #expect(summary.albums.map(\.id) == ["A"])
+        #expect(summary.albums.first?.thumbnail != nil)
+    }
+
+    @Test func keepsThirtySixMonthsAndEachMonthsMostPlayed() {
+        var stats = ReplayStats()
+        for month in 0...ReplayStats.monthLimit {
+            play(song("m\(month)"), &stats, in: day(2020 + month / 12, month % 12 + 1))
+        }
+        #expect(stats.months.count == ReplayStats.monthLimit)
+        #expect(stats.tracks["m0"] == nil, "the oldest month's songs go with it")
+        #expect(stats.tracks["m\(ReplayStats.monthLimit)"] != nil)
+
+        var full = ReplayStats()
+        let now = day(2026, 11)
+        for id in 0..<ReplayStats.songLimit {
+            play(song("s\(id)"), &full, times: 2, seconds: Double(id + 1), in: now)
+        }
+        play(song("new"), &full, in: now)
+        let month = full.months.first?.songs ?? [:]
+        #expect(month.count == ReplayStats.songLimit)
+        #expect(month["new"] != nil, "the song just played is spared")
+        #expect(month["s0"] == nil && full.tracks["s0"] == nil, "the least played goes")
+        let summary = full.summary(of: .allTime, top: 5)
+        #expect(summary.plays == 2 * ReplayStats.songLimit + 1, "a dropped song's plays stay in the month's total")
+        #expect(summary.minutes == ReplayStats.songLimit * (ReplayStats.songLimit + 1) / 60)
+        full.add(song("s0"), plays: 0, seconds: 60, at: now, calendar: calendar)
+        #expect(full.summary(of: .allTime, top: 5).minutes == summary.minutes + 1, "and so does its time")
+    }
+
+    @Test func aFileMissingFieldsStillReads() throws {
+        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 2, "seconds": 120}, "b": {"plays": 1, "seconds": 60}}}], "tracks": {"a": {"title": "Song a"}}}"#
+        let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
+        let summary = stats.summary(of: .allTime, top: 5)
+        #expect(summary.plays == 3, "a month without its total sums its songs")
+        #expect(summary.minutes == 3)
+        #expect(summary.songs == [Track(id: "a", title: "Song a")], "a song kept by its title alone, one with none left out")
+    }
+
+    @Test func aSongKeepsWhatItsRowNeeds() throws {
+        let video = Track(
+            id: "v", title: "Video", artists: [ArtistRef(id: "UCx", name: "X")], album: AlbumRef(id: "A", name: "Album A"),
+            duration: 213, thumbnail: "https://i.ytimg.com/v.jpg", isVideo: true, isUpload: true
+        )
+        var stats = ReplayStats()
+        play(video, &stats, in: day(2026, 11))
+        play(song("b"), &stats, in: day(2026, 11))
+        let data = try JSONEncoder().encode(stats)
+        let saved = try JSONDecoder().decode(ReplayStats.self, from: data)
+        #expect(saved.summary(of: .allTime, top: 5).songs.first(where: { $0.id == "v" }) == video)
+        #expect(!String(decoding: data, as: UTF8.self).contains("false"), "flags saved only when true")
+    }
+
+    @Test func playsBeforeTheFileWasReadJoinIt() {
+        var saved = ReplayStats()
+        play(song("a"), &saved, times: 2, in: day(2026, 11))
+        var early = ReplayStats()
+        play(song("a"), &early, in: day(2026, 11))
+        play(song("b"), &early, in: day(2026, 11))
+        saved.merge(early)
+        let summary = saved.summary(of: .allTime, top: 5)
+        #expect(summary.songs.map(\.id) == ["a", "b"])
+        #expect(summary.plays == 4)
+    }
+}

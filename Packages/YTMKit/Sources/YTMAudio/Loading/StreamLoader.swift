@@ -85,8 +85,9 @@ final class StreamLoader {
             return await replay(from: 0, upTo: total, onBytes)
         }
         // The start `warm` fetched, and any blocks a run cut short left, are on disk already.
-        var delivered = available
-        if delivered > 0, let failure = await replay(from: 0, upTo: delivered, onBytes) {
+        // Nothing is passed on, so nothing is read back
+        var delivered = delivering ? available : .max
+        if delivering, delivered > 0, let failure = await replay(from: 0, upTo: delivered, onBytes) {
             return failure
         }
         var retries = 0

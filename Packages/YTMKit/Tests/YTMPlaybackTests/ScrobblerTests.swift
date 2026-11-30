@@ -76,4 +76,35 @@ struct ScrobblerTests {
         }
         #expect(scrobbled == ["a"], "30 s heard of 60, once")
     }
+
+    @Test func aSeekWhilePausedCountsNothing() {
+        var scrobbler = Scrobbler()
+        scrobbler.start(song("a"), countsAfter: 1)
+        let start = ContinuousClock.now
+        _ = scrobbler.heard(position: 0, length: 200, speed: 1, at: start)
+        scrobbler.seeked()
+        _ = scrobbler.heard(position: 180, length: 200, speed: 1, at: start + .seconds(600))
+        let counted = scrobbler.heard(position: 181, length: 200, speed: 1, at: start + .seconds(601))
+        #expect(counted.heard?.id == "a")
+        let taken = scrobbler.takeHeard()
+        #expect(taken?.seconds == 1, "ten minutes paused and three sought add nothing")
+    }
+
+    @Test func replayTakesTheTimeOnceThePlayCounts() {
+        var scrobbler = Scrobbler()
+        scrobbler.start(song("a"), countsAfter: 2)
+        let start = ContinuousClock.now
+        _ = scrobbler.heard(position: 0, length: 200, speed: 1, at: start)
+        _ = scrobbler.heard(position: 1, length: 200, speed: 1, at: start + .seconds(1))
+        let early = scrobbler.takeHeard()
+        #expect(early == nil, "not counted yet")
+        _ = scrobbler.heard(position: 2, length: 200, speed: 1, at: start + .seconds(2))
+        let first = scrobbler.takeHeard()
+        let again = scrobbler.takeHeard()
+        #expect(first?.seconds == 2)
+        #expect(again?.seconds == 0, "taken once")
+        _ = scrobbler.heard(position: 3, length: 200, speed: 1, at: start + .seconds(3))
+        let later = scrobbler.takeHeard()
+        #expect(later?.seconds == 1)
+    }
 }

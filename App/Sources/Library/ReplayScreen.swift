@@ -1,0 +1,121 @@
+import SwiftUI
+import YTMCore
+import YTMPlayback
+
+/// From the phone's own plays, so it works offline
+struct ReplayScreen: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let replay = app.player.replay
+        Group {
+            if replay.stats.isEmpty {
+                PageStatus(phase: .empty("Play some music and your Replay builds here."), tint: Theme.routeTint(.replay))
+            } else {
+                ReplayContent(replay: replay)
+            }
+        }
+        .navigationTitle("Replay")
+    }
+}
+
+private struct ReplayContent: View {
+    /// Songs, artists and albums each
+    private static let top = 10
+
+    let replay: ReplayStore
+
+    @Environment(\.theme) private var theme
+    /// Nil for this month
+    @State private var chosen: ReplayPeriod?
+    /// Off the main actor, all time runs to thousands of songs
+    @State private var summary: ReplaySummary?
+
+    private struct Shown: Hashable {
+        let period: ReplayPeriod
+        let revision: Int
+    }
+
+    var body: some View {
+        let calendar = Calendar.autoupdatingCurrent
+        let current = ReplayMonth(.now, calendar: calendar)
+        let period = chosen ?? .month(current)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let summary {
+                        let minutes = Text("\(summary.minutes.formatted()) \(summary.minutes == 1 ? "minute" : "minutes") listened").fontWeight(.bold)
+                        let plays = Text(Formatting.plays(summary.plays)).foregroundStyle(theme.textSecondary)
+                        (summary.plays == 0 ? Text("Nothing played yet") : Text("\(minutes)  •  \(plays)"))
+                            .scaledFont(14)
+                            .foregroundStyle(theme.text)
+                    }
+                    ChoiceMenu(
+                        label: "Period",
+                        choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, Self.title($0, current: current, calendar: calendar)) },
+                        // Blank until the new period loads, never stale numbers
+                        selection: Binding { period } set: {
+                            if $0 != period { summary = nil }
+                            chosen = $0
+                        }
+                    )
+                }
+                .padding(.horizontal, Metrics.pagePadding)
+                .padding(.top, 8)
+                if let summary {
+                    // Width unused, keyed by title so a missing section moves none
+                    ForEach(Self.sections(summary), id: \.title) { SectionRows(section: $0, width: 0) }
+                }
+                ClearRow()
+            }
+            .padding(.bottom, Metrics.pageBottom)
+        }
+        .background(alignment: .top) {
+            PageTint(colour: Theme.routeTint(.replay), top: 0)
+                .ignoresSafeArea(edges: .top)
+        }
+        .background(theme.panel)
+        .task(id: Shown(period: period, revision: replay.revision)) {
+            let found = await offMain { [stats = replay.stats, top = Self.top] in stats.summary(of: period, top: top) }
+            if !Task.isCancelled { summary = found }
+        }
+    }
+
+    private static func sections(_ summary: ReplaySummary) -> [YTMCore.Section] {
+        [
+            YTMCore.Section.tracks("Top songs", summary.songs, mode: .section),
+            YTMCore.Section.cards("Top artists", summary.artists, layout: .carousel),
+            YTMCore.Section.cards("Top albums", summary.albums, layout: .carousel),
+        ].compactMap(\.self)
+    }
+
+    private static func title(_ period: ReplayPeriod, current: ReplayMonth, calendar: Calendar) -> String {
+        switch period {
+        case .month(current): "This month"
+        case .year(current.year): "This year"
+        case .allTime: "All time"
+        case .month(let month):
+            calendar.date(from: DateComponents(year: month.year, month: month.month))?.formatted(.dateTime.month(.wide).year()) ?? ""
+        case .year(let year): String(year)
+        }
+    }
+}
+
+/// Own view, so the dialog doesn't recompute the page
+private struct ClearRow: View {
+    @Environment(AppModel.self) private var app
+    @State private var confirming = false
+
+    var body: some View {
+        SettingRow(label: "Clear Replay", detail: "Replay is kept on this phone only.") {
+            PillButton(title: "Clear", small: true) { confirming = true }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.top, 40)
+        .confirmationDialog("Clear Replay?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Clear", role: .destructive) { app.player.replay.clear() }
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+}
