@@ -62,9 +62,6 @@ struct EqualiserScreen: View {
                 }
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(theme.menu)
-        .navigationTitle("Equaliser")
         .alert("Save preset", isPresented: $naming) {
             TextField("Name", text: $presetName)
             Button("Cancel", role: .cancel) {}

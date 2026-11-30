@@ -16,6 +16,9 @@ enum TTML {
             words: orEmpty(reader.words),
             translations: orEmpty(reader.extras[Extra.translation.rawValue]),
             romanised: orEmpty(reader.extras[Extra.romanised.rawValue]),
+            trailing: reader.trailing,
+            background: orEmpty(reader.background),
+            backgroundWords: orEmpty(reader.backgroundWords),
             source: source
         )
     }
@@ -76,6 +79,9 @@ enum TTML {
         var words: [[Lyrics.Word]] = []
         /// Each line's translation and romanisation, by `Extra`.
         var extras: [[String]] = Extra.each([])
+        var background: [String] = []
+        var backgroundWords: [[Lyrics.Word]] = []
+        var trailing = IndexSet()
         var timed = false
 
         // Only <body>'s <p> is sung; <head> holds the extras by line key.
@@ -84,9 +90,17 @@ enum TTML {
         private var begin: Double?
         private var end: Double?
         private var key: String?
+        private var agent: String?
+        /// The first of these to sing leads
+        private var persons: Set<String> = []
+        private var lead: String?
         private var lineWords: [Lyrics.Word] = []
         /// Text since the last span boundary, its whitespace collapsed.
         private var pending = ""
+        /// Whichever of the line and its background isn't being read
+        private var aside: (words: [Lyrics.Word], pending: String) = ([], "")
+        /// Spans holding the open background span
+        private var backgroundDepth: Int?
         private var spans: [Span] = []
         /// The head's first translation and romanisation, by line key.
         private var byKey: [[String: String]] = Extra.each([:])
@@ -111,6 +125,8 @@ enum TTML {
             switch Self.local(elementName) {
             case "body":
                 inBody = true
+            case "agent" where !inBody:
+                if Self.attribute("type", in: attributes) == "person", let id = Self.attribute("id", in: attributes) { persons.insert(id) }
             case "translation" where !inBody:
                 open(.translation)
             case "transliteration" where !inBody:
@@ -126,17 +142,26 @@ enum TTML {
                 begin = Self.time("begin", in: attributes)
                 end = Self.time("end", in: attributes)
                 key = Self.attribute("key", in: attributes)
+                agent = Self.attribute("agent", in: attributes)
             case "span" where inLine:
-                let kind: Extra? = switch Self.attribute("role", in: attributes) {
+                let role = Self.attribute("role", in: attributes)
+                let kind: Extra? = switch role {
                 case "x-translation": .translation
                 case "x-roman": .romanised
                 default: nil
                 }
                 if let kind {
-                    if inline[kind.rawValue].isEmpty { capture = Capture(kind: kind, key: nil) } else { skipped = 1 }
+                    // The background's own go unread
+                    if inline[kind.rawValue].isEmpty, backgroundDepth == nil { capture = Capture(kind: kind, key: nil) } else { skipped = 1 }
                     return
                 }
                 flush()
+                if role == "x-bg", backgroundDepth == nil {
+                    backgroundDepth = spans.count
+                    swapAside()
+                    // Apart from an earlier background
+                    Self.append(" ", to: &pending)
+                }
                 if !spans.isEmpty { spans[spans.count - 1].hasChild = true }
                 spans.append(Span(begin: Self.time("begin", in: attributes), end: Self.time("end", in: attributes)))
             default:
@@ -161,7 +186,12 @@ enum TTML {
             case "body": inBody = false
             case "translation", "transliteration": section = nil
             case "p" where inLine: endLine()
-            case "span" where inLine: endSpan()
+            case "span" where inLine:
+                endSpan()
+                if spans.count == backgroundDepth {
+                    swapAside()
+                    backgroundDepth = nil
+                }
             default: break
             }
         }
@@ -210,12 +240,19 @@ enum TTML {
         }
 
         private func endLine() {
-            flush()
-            if let last = lineWords.indices.last, lineWords[last].text.hasSuffix(" ") { lineWords[last].text.removeLast() }
-            let text = lineWords.isEmpty ? pending.trimmingCharacters(in: .whitespaces) : lineWords.map(\.text).joined()
+            var line = finish()
+            swapAside()
+            var behind = finish()
+            // A background-only line stands alone
+            if line.text.isEmpty { swap(&line, &behind) }
+            let text = line.text
             if !text.isEmpty {
-                let start = min(begin ?? .infinity, lineWords.first?.start ?? .infinity)
+                let start = min(begin ?? .infinity, line.words.first?.start ?? .infinity, behind.words.first?.start ?? .infinity)
                 timed = timed || start.isFinite
+                if let agent, persons.contains(agent) {
+                    lead = lead ?? agent
+                    if agent != lead { trailing.insert(lines.count) }
+                }
                 for kind in Extra.allCases {
                     let i = kind.rawValue
                     var extra = inline[i]
@@ -226,14 +263,32 @@ enum TTML {
                 lines.append(text)
                 starts.append(start.isFinite ? start : starts.last ?? 0)
                 if let end { ends.append(end) }
-                words.append(lineWords)
+                words.append(line.words)
+                background.append(behind.text)
+                backgroundWords.append(behind.words)
             }
             inLine = false
             key = nil
+            agent = nil
             inline = Extra.each("")
             lineWords = []
             pending = ""
+            aside = ([], "")
+            backgroundDepth = nil
             spans = []
+        }
+
+        /// Without a trailing space
+        private func finish() -> (text: String, words: [Lyrics.Word]) {
+            flush()
+            if let last = lineWords.indices.last, lineWords[last].text.hasSuffix(" ") { lineWords[last].text.removeLast() }
+            return (lineWords.isEmpty ? pending.trimmingCharacters(in: .whitespaces) : lineWords.map(\.text).joined(), lineWords)
+        }
+
+        /// As a background span opens or closes
+        private func swapAside() {
+            swap(&lineWords, &aside.words)
+            swap(&pending, &aside.pending)
         }
 
         /// Untimed text, such as a space or comma, joins the word before it; before the first word it waits for that

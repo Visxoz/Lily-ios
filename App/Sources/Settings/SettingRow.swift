@@ -37,6 +37,26 @@ struct SettingRow<Control: View>: View {
     }
 }
 
+/// A Settings subscreen, rows in one column
+struct SettingScreen<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let content: Content
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(theme.menu)
+        .navigationTitle(title)
+    }
+}
+
 extension View {
     /// A text field's look in Settings.
     func settingField() -> some View {

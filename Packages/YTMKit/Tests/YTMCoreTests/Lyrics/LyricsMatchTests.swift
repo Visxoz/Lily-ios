@@ -101,6 +101,24 @@ import Testing
         #expect(LyricsMatch.agrees(Lyrics(lines: lines, starts: starts), candidate))
     }
 
+    @Test func backgroundVocalsCountAsTheirLinesWords() {
+        let reference = Lyrics(lines: ["Alpha (beta gamma delta)", "(epsilon zeta) eta"])
+        #expect(LyricsMatch.agrees(reference, Lyrics(lines: ["Alpha", "eta"], background: ["(beta gamma delta)", "(epsilon zeta)"])))
+    }
+
+    @Test func aLineOpeningWithItsBackgroundStillGivesItsTiming() {
+        let reference = Lyrics(lines: ["(Ooh) alpha beta", "(Aah) gamma delta"], starts: [10, 14])
+        func candidate(_ late: Double) -> Lyrics {
+            func word(_ text: String, _ start: Double) -> Lyrics.Word { Lyrics.Word(text: text, start: start + late, end: start + late + 1) }
+            return Lyrics(
+                lines: ["alpha beta", "gamma delta"], starts: [10 + late, 14 + late], words: [[word("alpha beta", 11)], [word("gamma delta", 15)]],
+                background: ["(Ooh)", "(Aah)"], backgroundWords: [[word("(Ooh)", 10)], [word("(Aah)", 14)]]
+            )
+        }
+        #expect(LyricsMatch.agrees(reference, candidate(0)))
+        #expect(!LyricsMatch.agrees(reference, candidate(3)), "out of time, though every line opens with its background")
+    }
+
     @Test func eachCJKCharacterIsAWord() {
         let reference = Lyrics(lines: ["あいうえお かきくけこ", "さしすせそ"], starts: [5, 9])
         #expect(LyricsMatch.agrees(reference, Lyrics(lines: ["あいう", "えおかきくけこさしすせそ"], starts: [5.1, 7])))

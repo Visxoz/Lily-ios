@@ -218,6 +218,12 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var translations: [String]
     /// Each line in Latin letters, likewise.
     public var romanised: [String]
+    /// A duet's second singer's lines, shown trailing
+    public var trailing: IndexSet
+    /// Each line's background vocals, not in its words, likewise
+    public var background: [String]
+    /// Their timed words, likewise
+    public var backgroundWords: [[Word]]
     /// Where they come from, such as "Source: Musixmatch".
     public var source: String
 
@@ -231,6 +237,9 @@ public struct Lyrics: Codable, Hashable, Sendable {
         self.words = words
         self.translations = translations
         self.romanised = romanised
+        self.trailing = trailing
+        self.background = background
+        self.backgroundWords = backgroundWords
         self.source = source
     }
 
@@ -238,6 +247,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var isWordSynced: Bool { isSynced && words.count == lines.count }
     public var hasTranslations: Bool { !translations.isEmpty && translations.count == lines.count }
     public var isRomanised: Bool { !romanised.isEmpty && romanised.count == lines.count }
+    public var hasBackground: Bool { !background.isEmpty && background.count == lines.count }
+    public var isBackgroundWordSynced: Bool { isSynced && backgroundWords.count == lines.count }
 
     /// The line playing at `time`, for synced lyrics.
     public func lineIndex(at time: Double) -> Int? {
@@ -268,6 +279,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
         let lineEnds = ends.count == lines.count ? ends : nil
         var spans: [(start: Double, end: Double)] = []
         for (i, line) in lines.enumerated() {
+            // Background vocals are sung too, so no fade cuts them
+            if backgroundWords.indices.contains(i) { spans += backgroundWords[i].map { (start: $0.start, end: $0.end) } }
             if words.indices.contains(i), !words[i].isEmpty {
                 spans += words[i].map { (start: $0.start, end: $0.end) }
                 continue

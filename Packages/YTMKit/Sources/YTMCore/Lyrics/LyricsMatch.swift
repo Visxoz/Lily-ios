@@ -166,7 +166,10 @@ enum LyricsMatch {
         var tokens: [Token] = []
         for (line, text) in lyrics.lines.enumerated() {
             let first = tokens.count
-            for word in words(text) {
+            // Background vocals in sung order, as YouTube's lines hold them
+            let behind = lyrics.hasBackground ? lyrics.background[line] : ""
+            let opens = firstStart(lyrics.backgroundWords, line) < firstStart(lyrics.words, line)
+            for word in words(behind.isEmpty ? text : opens ? behind + " " + text : text + " " + behind) {
                 var rest = word
                 while let alone = rest.firstIndex(where: standsAlone) {
                     let next = rest.index(after: alone)

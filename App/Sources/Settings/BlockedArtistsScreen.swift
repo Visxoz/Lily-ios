@@ -18,8 +18,5 @@ struct BlockedArtistsScreen: View {
                 }
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(theme.menu)
-        .navigationTitle("Blocked artists")
     }
 }

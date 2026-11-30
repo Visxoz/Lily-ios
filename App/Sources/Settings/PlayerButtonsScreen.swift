@@ -20,8 +20,5 @@ struct PlayerButtonsScreen: View {
                 .disabled(full && !on)
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(theme.menu)
-        .navigationTitle("Player buttons")
     }
 }

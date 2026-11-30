@@ -75,7 +75,7 @@ struct TrackRow: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("More")
-            .padding(.trailing, Metrics.rowPadding + (length == nil ? 0 : Metrics.rowDuration))
+            .padding(.trailing, Metrics.rowPadding + (track.duration == nil ? 0 : Metrics.rowDuration))
         }
         .modifier(TrackSwipe(track: track))
         .contextMenu { TrackMenu(track: track) }

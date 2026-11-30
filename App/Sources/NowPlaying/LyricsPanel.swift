@@ -82,6 +82,8 @@ private struct LyricsLines: View {
     private func lines(romanise: Bool, translate: Bool, offset: Double) -> some View {
         let synced = lyrics.isSynced
         let wordSynced = lyrics.isWordSynced
+        let background = lyrics.hasBackground
+        let backgroundWordSynced = lyrics.isBackgroundWordSynced
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(lyrics.lines.indices, id: \.self) { index in
@@ -192,6 +194,10 @@ private struct LyricLine: View {
     let words: [Lyrics.Word]
     /// Each shown beneath the line unless empty.
     let romanised: String, translation: String
+    /// Background vocals beneath the line, filled as it is
+    let background: String, backgroundWords: [Lyrics.Word]
+    /// A duet's second singer, on the trailing edge
+    let trailing: Bool
     let lit: Bool
     /// Seconds the words fill later, earlier below zero
     let offset: Double
@@ -199,40 +205,73 @@ private struct LyricLine: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let edge: Alignment = trailing ? .trailing : .leading
+        VStack(alignment: edge.horizontal, spacing: 4) {
             Group {
-                if words.isEmpty {
-                    Text(text)
+                if words.isEmpty, backgroundWords.isEmpty {
+                    sung(Text(text), Text(background))
                 } else {
-                    let sung = words.reduce(Text(verbatim: "")) { line, word in
-                        let tagged = Text(verbatim: word.text).customAttribute(SungWord(start: word.start, end: word.end))
-                        return Text("\(line)\(tagged)")
+                    let line = SungText(text, words: words), behind = SungText(background, words: backgroundWords)
+                    // 30 fps is smooth at half the redraws, one clock for both
+                    Playhead(interval: 1.0 / 30) { time in
+                        VStack(alignment: edge.horizontal, spacing: 4) { sung(line.at(time - offset), behind.at(time - offset)) }
                     }
-                    let end = words.reduce(0.0) { max($0, $1.start, $1.end) }
-                    // 30 fps sweeps a word smoothly at half the redraws; capped at `end`, a sung line stops changing through a gap.
-                    Playhead(interval: 1.0 / 30) { time in sung.textRenderer(SungFill(time: min(time - offset, end))) }
-                        .accessibilityLabel(text)
                 }
             }
             // Swapped at once as a line starts or ends, so its two forms never stand together mid-fade.
             .transition(.identity)
-            .scaledFont(22, weight: .bold)
-            .foregroundStyle(theme.text)
             if !romanised.isEmpty { extra(romanised) }
             if !translation.isEmpty { extra(translation) }
         }
+        .multilineTextAlignment(trailing ? .trailing : .leading)
         .opacity(lit ? 1 : SungFill.dim)
         // A line filling in word by word dims its own unsung words, so it lights at once.
         .animation(words.isEmpty ? Theme.normal : nil, value: lit)
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: edge)
         .contentShape(Rectangle())
+    }
+
+    /// The line over its background
+    @ViewBuilder private func sung(_ line: some View, _ behind: some View) -> some View {
+        line
+            .scaledFont(22, weight: .bold)
+            .foregroundStyle(theme.text)
+        if !background.isEmpty {
+            behind
+                .scaledFont(18, weight: .bold)
+                .foregroundStyle(theme.textSecondary)
+        }
     }
 
     private func extra(_ text: String) -> some View {
         Text(verbatim: text)
             .scaledFont(16, weight: .semibold)
             .foregroundStyle(theme.textSecondary)
+    }
+}
+
+/// Words tagged to fill as sung, built once not every tick
+private struct SungText {
+    let text: Text
+    let end: Double
+
+    init(_ plain: String, words: [Lyrics.Word]) {
+        if words.isEmpty {
+            text = Text(plain)
+        } else {
+            text = words.reduce(Text(verbatim: "")) { line, word in
+                let tagged = Text(verbatim: word.text).customAttribute(SungWord(start: word.start, end: word.end))
+                return Text("\(line)\(tagged)")
+            }
+            .accessibilityLabel(plain)
+        }
+        end = words.reduce(0.0) { max($0, $1.start, $1.end) }
+    }
+
+    /// Capped at `end`, so a sung line holds through a gap
+    func at(_ time: Double) -> some View {
+        text.textRenderer(SungFill(time: min(time, end)))
     }
 }
 
