@@ -49,7 +49,7 @@ struct BackupRows: View {
 
     private func backUp() async {
         do {
-            let data = try await Self.encode(app.settings.value)
+            let data = try await offMain { [settings = app.settings.value] in try SettingsBackup.data(of: settings) }
             let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
             backup = BackupFile(name: "Lily settings \(day).json", data: data)
         } catch {
