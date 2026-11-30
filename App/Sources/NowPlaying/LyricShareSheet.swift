@@ -62,8 +62,7 @@ struct LyricShareSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius))
                 HStack {
                     Text("Pick up to five lines")
-                        .scaledFont(13)
-                        .foregroundStyle(theme.textSecondary)
+                        .settingNote()
                     Spacer()
                     PillButton(title: "Share", primary: true, small: true, action: share)
                 }

@@ -4,7 +4,6 @@ import YTMCore
 
 struct EqualiserScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.theme) private var theme
     @State private var naming = false
     @State private var presetName = ""
 
@@ -24,48 +23,44 @@ struct EqualiserScreen: View {
         let own = settings.value.equaliserPresets
         let presets = Self.builtIn + own
         // Scrolling only where ten bands outgrow the screen, as on iPhone Duo's inner display held landscape.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                SettingRow(label: "Preset", detail: "A starting point; the bands below fine-tune it.") {
-                    HStack(spacing: 12) {
-                        Menu {
-                            ForEach(presets.indices, id: \.self) { index in
-                                Button(presets[index].name) { choose(presets[index].gains) }
-                            }
-                            Divider()
-                            Button("Save as preset") {
-                                presetName = ""
-                                naming = true
-                            }
-                            if !own.isEmpty {
-                                Menu("Delete preset") {
-                                    ForEach(own.indices, id: \.self) { index in
-                                        Button(own[index].name, role: .destructive) {
-                                            app.settings.value.removeEqualiserPreset(named: own[index].name)
-                                        }
+        SettingScreen(title: "Equaliser") {
+            SettingRow(label: "Preset", detail: "A starting point; the bands below fine-tune it.") {
+                HStack(spacing: 12) {
+                    Menu {
+                        ForEach(presets.indices, id: \.self) { index in
+                            Button(presets[index].name) { choose(presets[index].gains) }
+                        }
+                        Divider()
+                        Button("Save as preset") {
+                            presetName = ""
+                            naming = true
+                        }
+                        if !own.isEmpty {
+                            Menu("Delete preset") {
+                                ForEach(own.indices, id: \.self) { index in
+                                    Button(own[index].name, role: .destructive) {
+                                        app.settings.value.removeEqualiserPreset(named: own[index].name)
                                     }
                                 }
                             }
-                        } label: {
-                            PillLabel(title: Self.title(of: gains, in: presets), small: true)
                         }
-                        Toggle("Equaliser", isOn: $settings.value.equaliserEnabled)
-                            .labelsHidden()
+                    } label: {
+                        PillLabel(title: Self.title(of: gains, in: presets), small: true)
                     }
-                }
-                // Closer together than the screen's rows, so ten bands fit.
-                VStack(spacing: 8) {
-                    ForEach(EqualiserBands.frequencies.indices, id: \.self) { band in
-                        BandRow(
-                            label: Self.label(EqualiserBands.frequencies[band]),
-                            gain: gains.indices.contains(band) ? gains[band] : 0,
-                            enabled: settings.value.equaliserEnabled
-                        ) { set(band, to: $0) }
-                    }
+                    Toggle("Equaliser", isOn: $settings.value.equaliserEnabled)
+                        .labelsHidden()
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            // Tighter than other rows, so ten bands fit
+            VStack(spacing: 8) {
+                ForEach(EqualiserBands.frequencies.indices, id: \.self) { band in
+                    BandRow(
+                        label: Self.label(EqualiserBands.frequencies[band]),
+                        gain: gains.indices.contains(band) ? gains[band] : 0,
+                        enabled: settings.value.equaliserEnabled
+                    ) { set(band, to: $0) }
+                }
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(theme.menu)

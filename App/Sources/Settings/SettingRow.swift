@@ -42,6 +42,21 @@ extension View {
     func settingField() -> some View {
         modifier(SettingField())
     }
+
+    /// A note between rows
+    func settingNote() -> some View {
+        modifier(SettingNote())
+    }
+}
+
+private struct SettingNote: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .scaledFont(13)
+            .foregroundStyle(theme.textSecondary)
+    }
 }
 
 private struct SettingField: ViewModifier {
