@@ -135,12 +135,12 @@ final class AudioGraph {
         return true
     }
 
-    /// Percent wet, low to sound a room not a cave, lower for longer tails
+    /// Percent wet, lower for longer tails
     private static func wetDryMix(_ preset: AVAudioUnitReverbPreset) -> Float {
         switch preset {
-        case .mediumRoom: 20
-        case .mediumHall: 15
-        default: 12
+        case .mediumRoom: 40
+        case .mediumHall: 35
+        default: 30
         }
     }
 
