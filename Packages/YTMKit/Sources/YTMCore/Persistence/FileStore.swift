@@ -97,3 +97,30 @@ public final class FileStore: Sendable {
     /// Shared, and only used on `queue`, one encode at a time.
     private static let encoder = JSONEncoder()
 }
+
+extension Duration {
+    /// Zero without `start`, or for one ahead of `now` from a clock since put right
+    static func left(of interval: Duration, since start: Date?, now: Date) -> Duration {
+        guard let start, start <= now else { return .zero }
+        return max(interval - .seconds(now.timeIntervalSince(start)), .zero)
+    }
+}
+
+/// A downloaded list kept as a file
+extension URL {
+    /// Zero without a file
+    func timeLeft(under age: Duration) -> Duration {
+        let modified = try? resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return .left(of: age, since: modified, now: .now)
+    }
+
+    /// Failures only logged, as the copy is fetched again
+    func save(_ data: Data, log: Logger) {
+        do {
+            try FileManager.default.createDirectory(at: deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: self, options: .atomic)
+        } catch {
+            log.error("\(self.lastPathComponent, privacy: .public) could not be saved: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}

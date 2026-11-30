@@ -39,13 +39,7 @@ public actor GoogleAuth {
 
     /// How long until the next renewal is due; all of `interval` signed out, zero when none was noted within it.
     public func renewalDue(every interval: Duration) -> Duration {
-        cookie == nil ? interval : Self.due(after: renewed, now: .now, every: interval)
-    }
-
-    static func due(after renewed: Date?, now: Date, every interval: Duration) -> Duration {
-        // One noted ahead of now came from a clock since put right, so it says nothing.
-        guard let renewed, renewed <= now else { return .zero }
-        return max(interval - .seconds(now.timeIntervalSince(renewed)), .zero)
+        cookie == nil ? interval : Duration.left(of: interval, since: renewed, now: .now)
     }
 
     func noteRenewal() {

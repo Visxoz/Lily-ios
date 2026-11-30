@@ -24,8 +24,7 @@ public enum AIArtists {
         held: Bool, store: FileStore, after ready: @Sendable () async -> Void
     ) async throws -> (listed: ListedArtists, due: Duration) {
         let file = store.aiArtists
-        let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let due = dueAfter(GoogleAuth.due(after: modified, now: .now, every: freshFor))
+        let due = dueAfter(file.timeLeft(under: freshFor))
         if due != nil || !held, let csv = try? Data(contentsOf: file), let listed = parse(csv) {
             return (listed, due ?? .zero)
         }

@@ -71,10 +71,10 @@ import Testing
     @Test func renewsAnIntervalAfterTheLast() {
         let now = Date(timeIntervalSince1970: 10_000)
         let hour = Duration.seconds(3_600)
-        #expect(GoogleAuth.due(after: nil, now: now, every: hour) == .zero, "never renewed")
-        #expect(GoogleAuth.due(after: now.addingTimeInterval(-600), now: now, every: hour) == .seconds(3_000))
-        #expect(GoogleAuth.due(after: now.addingTimeInterval(-7_200), now: now, every: hour) == .zero)
-        #expect(GoogleAuth.due(after: now.addingTimeInterval(86_400), now: now, every: hour) == .zero, "noted under a clock since put right")
+        #expect(Duration.left(of: hour, since: nil, now: now) == .zero, "never renewed")
+        #expect(Duration.left(of: hour, since: now.addingTimeInterval(-600), now: now) == .seconds(3_000))
+        #expect(Duration.left(of: hour, since: now.addingTimeInterval(-7_200), now: now) == .zero)
+        #expect(Duration.left(of: hour, since: now.addingTimeInterval(86_400), now: now) == .zero, "noted under a clock since put right")
     }
 
     @Test func takesOnlyTheSameLoginsCookies() async throws {
