@@ -1,0 +1,69 @@
+# Run by hand, it builds main into the nightly pre-release, replacing the last one. GitHub's latest
+# release skips pre-releases, so the app's update check and the stores' source never offer it.
+name: Nightly
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  nightly:
+    name: Nightly
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # The whole history, for the notes' commits since the last release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Add the Last.fm keys
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [[ -z $LASTFM_API_KEY || -z $LASTFM_API_SECRET ]]; then
+            echo "::error::The LASTFM_API_KEY and LASTFM_API_SECRET secrets are missing."
+            exit 1
+          fi
+          printf 'LASTFM_API_KEY = %s\nLASTFM_API_SECRET = %s\n' "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > Config/Secrets.xcconfig
+
+      - name: Build Lily.ipa
+        run: zsh scripts/build-ipa.sh
+
+      - name: Publish the nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          previous=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          {
+            printf 'Built from %s and not offered as an update: open `Lily.ipa` with your store by hand. The stores stay on %s.\n\n' "${GITHUB_SHA::7}" "$previous"
+            zsh scripts/release-notes.sh --plain nightly "$previous"
+          } > "$RUNNER_TEMP/notes.md"
+
+          if gh release view nightly --repo "$REPO" > /dev/null 2>&1; then
+            gh release delete nightly --repo "$REPO" --yes
+          fi
+          # Deleting a release keeps its tag, which would hold the new nightly on the old commit.
+          tagged=$(gh api "repos/$REPO/git/matching-refs/tags/nightly" --jq 'any(.[]; .ref == "refs/tags/nightly")')
+          if [[ $tagged == true ]]; then
+            gh api --method DELETE "repos/$REPO/git/refs/tags/nightly"
+          fi
+          gh release create nightly build/Lily.ipa --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
+            --title "Lily nightly (${GITHUB_SHA::7})" --notes-file "$RUNNER_TEMP/notes.md"
