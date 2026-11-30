@@ -64,23 +64,6 @@ struct BackupRows: View {
             app.showToast(sentence(for: error))
         }
     }
-
-    @concurrent
-    private static func encode(_ settings: Settings) async throws -> Data {
-        try SettingsBackup.data(of: settings)
-    }
-
-    @concurrent
-    private static func decode(_ url: URL) async throws -> Settings {
-        // Files outside the app's container are readable only while their security scope is held
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        // A backup is a few KB, so past 1 MB is refused as not one, never read whole
-        let data = try file.read(upToCount: 1_000_001) ?? Data()
-        return try SettingsBackup.settings(from: data.count > 1_000_000 ? Data() : data)
-    }
 }
 
 /// Nonisolated, as the exporter reads it off the main actor

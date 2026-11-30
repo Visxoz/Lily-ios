@@ -52,8 +52,10 @@ import Testing
         let fresh = try step(repeats, [("a", "S1"), ("d", "S4")], next: "t3")
         #expect(fresh.headerTracks.map(\.id) == ["a", "b", "c", "d"], "the entries seen are handed on")
         #expect(fresh.more == .tracks(token: "t3", seen: ["S1", "S2", "S3", "S4"], fetched: 7))
-        #expect(fresh.header?.count == 4)
-        #expect(try step(fresh, [], next: "t4").more == nil, "an empty batch ends the playlist")
+        #expect(fresh.header?.count == nil && fresh.header?.meta == "", "uncounted while YouTube gave no length and more may come")
+        let whole = try step(fresh, [], next: "t4")
+        #expect(whole.more == nil, "an empty batch ends the playlist")
+        #expect(whole.header?.count == 4)
     }
 
     @Test func stopsAtTheCapCountingRepeats() throws {

@@ -76,14 +76,16 @@ extension Renderers {
         var seen = Set<String>()
         let (tracks, fetched) = playlistRows(shelf["contents"].array, entries: own, seen: &seen)
         let token = continuation(shelf)
+        // An empty batch ends the list too
+        let whole = token == nil || tracks.isEmpty
         // The whole list's count is worth reading only when this batch isn't all of it.
-        let count = token == nil ? tracks.count : trackCount(header)
+        let count = whole ? tracks.count : trackCount(header)
         var pageHeader = PageHeader(
             label: "Playlist",
             // Album playlists can come without a header; their tracks name the album.
             title: header["title"].text ?? tracks.first?.album?.name ?? "",
             subtitle: playlistOwner(header) ?? "",
-            meta: Formatting.playlistMeta(count: count, tracks: tracks),
+            meta: Formatting.playlistMeta(count: count, tracks: tracks, whole: whole),
             description: description(header),
             thumbnail: Thumbnail.pick(Thumbnail.list(in: header), edge: Thumbnail.header),
             radioId: YTMusic.radioId(forPlaylist: id),
@@ -98,7 +100,7 @@ extension Renderers {
         return Page(
             header: pageHeader,
             sections: [Section.tracks("", tracks, mode: .section)].compactMap(\.self),
-            more: token.flatMap { tracks.isEmpty ? nil : .tracks(token: $0, seen: seen, fetched: fetched) }
+            more: whole ? nil : token.map { .tracks(token: $0, seen: seen, fetched: fetched) }
         )
     }
 
@@ -129,10 +131,11 @@ extension Renderers {
             page.more = .tracks(token: next, seen: seen, fetched: total)
         }
         if page.header != nil {
-            // The header counts the whole playlist when YouTube said how long it is, else the tracks loaded.
-            let count = max(page.header?.count ?? 0, section.tracks.count)
+            // YouTube's count if it gave one, else once all loaded
+            let whole = page.more == nil
+            let count = whole || page.header?.count != nil ? max(page.header?.count ?? 0, section.tracks.count) : nil
             page.header?.count = count
-            page.header?.meta = Formatting.playlistMeta(count: count, tracks: section.tracks)
+            page.header?.meta = Formatting.playlistMeta(count: count, tracks: section.tracks, whole: whole)
         }
         return page
     }

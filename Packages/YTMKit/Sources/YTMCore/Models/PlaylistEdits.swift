@@ -121,7 +121,7 @@ extension Page {
     /// Counts `change` more songs in the header, whose count takes in those past the ones loaded.
     private mutating func recount(_ change: Int) {
         let count = header?.count.map { max($0 + change, 0) }
-        let meta = Formatting.playlistMeta(count: count, tracks: headerTracks)
+        let meta = Formatting.playlistMeta(count: count, tracks: headerTracks, whole: more == nil)
         header?.count = count
         header?.meta = meta
     }

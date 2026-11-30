@@ -38,8 +38,8 @@ struct SeekAheadTests {
                 "the seek's block on to the end once the header is read, then the gaps")
         #expect(rest.lowerBound > 0 && rest.upperBound == megabyte, "the first block's rest, left for the seek")
         let decoded = try DecodableFile(file).decode(from: start + shift)
-        let error = zip(output[480..<decoded.count], decoded[480...]).map { abs($0 - $1) }.max() ?? .infinity
-        #expect(error < 1e-6, "the item from where the seek landed, on through the switch to the whole file's packets")
+        #expect(largestError(output[480..<decoded.count], decoded[480...]) < 1e-6,
+                "the item from where the seek landed, on through the switch to the whole file's packets")
         #expect(output[decoded.count...].allSatisfy { $0 == 0 }, "to its exact end")
         #expect(playback.events.last == .finished)
         let cached = await playback.state { $0.cache.completeFile(for: item.cacheKey, length: length) }

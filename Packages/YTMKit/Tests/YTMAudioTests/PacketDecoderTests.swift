@@ -83,8 +83,7 @@ struct PacketDecoderTests {
                 #expect(part.count == 3_000)
                 #expect(bestLag(part[..<1_000], in: whole, at: target) == 0, "seek to \(target)")
                 // AAC is exact after its pre-roll; Opus settles within its 80 ms.
-                let error = zip(part, whole[target...]).map { abs($0 - $1) }.max() ?? 0
-                #expect(error < (file.source.format?.isOpus == true ? 0.05 : 1e-5))
+                #expect(largestError(part, whole[target...]) < (file.source.format?.isOpus == true ? 0.05 : 1e-5))
             }
         }
     }
@@ -175,6 +174,6 @@ struct PacketDecoderTests {
         }
         let whole = try file.decode(from: reached)
         #expect(out.count == whole.count && reached + Int64(out.count) == 144_000, "to the exact end")
-        #expect((zip(out, whole).map { abs($0 - $1) }.max() ?? .infinity) < 1e-6)
+        #expect(largestError(out, whole) < 1e-6)
     }
 }

@@ -5,6 +5,12 @@ extension PlaybackEngine {
         let item: AudioItem
         let loader: StreamLoader
         let task: Task<Void, Never>
+        /// A read to the end is under way
+        var whole = false
+
+        func serves(_ other: AudioItem) -> Bool {
+            item.url == other.url && item.cacheKey == other.cacheKey
+        }
     }
 
     /// Replaces any earlier warm-up.
@@ -26,6 +32,7 @@ extension PlaybackEngine {
         warmed = Warmed(item: track.item, loader: track.loader, task: task)
     }
 
+    /// Stops a whole read, so the download carries on from it
     func takeWarmed(_ item: AudioItem) -> Warmed? {
         guard let warmed, warmed.item.url == item.url, warmed.item.cacheKey == item.cacheKey else { return nil }
         self.warmed = nil
