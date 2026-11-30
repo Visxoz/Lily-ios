@@ -263,4 +263,7 @@ extension Route {
     var pagesOnScroll: Bool {
         if case .search(_, _?) = self { true } else { false }
     }
+    var isSearch: Bool {
+        if case .search = self { true } else { false }
+    }
 }

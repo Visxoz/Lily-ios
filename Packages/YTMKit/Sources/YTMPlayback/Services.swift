@@ -53,7 +53,8 @@ extension YTMusic: MusicService {
     var speed: Double { get set }
     func play(_ item: AudioItem, from seconds: Double, paused: Bool)
     func setNext(_ item: AudioItem?, _ transition: Transition, sung: Sung)
-    func warm(_ item: AudioItem)
+    func warm(_ item: AudioItem, guess: Bool)
+    func warmWhole(_ item: AudioItem) async -> Bool
     func pause()
     func resume()
     func stop(keepingOutput: Bool)

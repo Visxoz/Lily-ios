@@ -127,9 +127,14 @@ import Network
         engine.send { $0.setNext(item, transition, sung: sung, session: session) }
     }
 
-    /// Fetches the start of an item likely to play next, so a skip to it starts sooner; only the last is warmed.
-    public func warm(_ item: AudioItem) {
-        engine.send { $0.warm(item) }
+    /// Fetches an item's start for a quicker skip, keeping only the last one and the last `guess`
+    public func warm(_ item: AudioItem, guess: Bool) {
+        engine.send { $0.warm(item, guess: guess) }
+    }
+
+    /// Caches an item whole, true once whole, a cancel keeps what it read
+    public func warmWhole(_ item: AudioItem) async -> Bool {
+        await engine.warmWhole(item)
     }
 
     public func pause() {

@@ -58,8 +58,12 @@ extension PlayerController {
             }
         })
         listening.append(Task { [weak self] in
-            for await _ in Observations({ downloads.metered }) {
-                self?.followQuality()
+            for await _ in Observations({ (downloads.metered, downloads.online, downloads.constrained) }) {
+                guard let self else { return }
+                followQuality()
+                guard !mayFetchAhead else { continue }
+                prefetcher.stopReadingAhead()
+                if let guess = prefetcher.guess { dropGuess(guess) }
             }
         })
     }

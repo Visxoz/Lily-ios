@@ -72,15 +72,16 @@ final class StreamLoader {
         held.runEnd(from: offset)
     }
 
-    /// Returns why it failed, or nil once complete or cancelled. `onBytes` gets every byte once, in order
-    /// from the start; `onElsewhere` follows each piece that lands past them.
+    /// Nil once complete or cancelled, `onBytes` gets bytes in order, `onElsewhere` pieces past them, all without `delivering`
     func run(
         isolation: isolated (any Actor)? = #isolation,
         source: any ByteSource,
+        delivering: Bool = true,
         onBytes: (Data) -> Void,
         onElsewhere: () -> Void = {}
     ) async -> AudioFailure? {
         if isComplete {
+            guard delivering else { return nil }
             return await replay(from: 0, upTo: total, onBytes)
         }
         // The start `warm` fetched, and any blocks a run cut short left, are on disk already.
@@ -165,7 +166,8 @@ final class StreamLoader {
                     failingSince = nil
                 }
                 if error as? ByteSourceError == .refused {
-                    guard refreshes < Self.maxRefreshes, let fresh = await refreshed(again: refreshes > 0) else { return .refused }
+                    // A fresh URL can change how later songs resolve
+                    guard delivering, refreshes < Self.maxRefreshes, let fresh = await refreshed(again: refreshes > 0) else { return .refused }
                     refreshes += 1
                     url = fresh.url
                     headers = fresh.headers

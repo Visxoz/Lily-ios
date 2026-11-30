@@ -52,6 +52,8 @@ final class FakeMusic: MusicService {
         var held: Set<String> = []
         var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
         var calls: [String] = []
+        /// Free stream sizes, 1000 bytes otherwise
+        var lengths: [String: Int64] = [:]
     }
 
     let state = Mutex(State())
@@ -107,7 +109,9 @@ final class FakeMusic: MusicService {
         if state.withLock(\.unreachable) { throw YTMError(.network, "You're offline.") }
         if state.withLock({ $0.failing.contains(videoId) }) { throw YTMError(.unplayable, "No audio.") }
         if state.withLock({ $0.refused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
-        return Self.stream(videoId)
+        var stream = Self.stream(videoId)
+        if let length = state.withLock({ $0.lengths[videoId] }) { stream.contentLength = length }
+        return stream
     }
 
     func cutOffStreams(of client: String) {
@@ -262,6 +266,10 @@ final class FakeMusic: MusicService {
     private(set) var played: [(item: AudioItem, from: Double, paused: Bool)] = []
     private(set) var next: AudioItem?
     private(set) var warmed: [AudioItem] = []
+    private(set) var guessed: [AudioItem] = []
+    /// Each answered with `wholeReads`
+    private(set) var readWhole: [AudioItem] = []
+    var wholeReads = true
     private(set) var nextTransition = Transition.gapless
     private(set) var nextSung = Sung()
     private(set) var seeks: [Double] = []
@@ -291,8 +299,13 @@ final class FakeMusic: MusicService {
         log.append("next \(item?.id ?? "nil")")
     }
 
-    func warm(_ item: AudioItem) {
-        warmed.append(item)
+    func warm(_ item: AudioItem, guess: Bool) {
+        if guess { guessed.append(item) } else { warmed.append(item) }
+    }
+
+    func warmWhole(_ item: AudioItem) async -> Bool {
+        readWhole.append(item)
+        return wholeReads
     }
 
     func pause() { log.append("pause") }

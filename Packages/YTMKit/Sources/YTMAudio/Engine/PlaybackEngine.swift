@@ -41,6 +41,7 @@ actor PlaybackEngine {
     var producing: Track?
     var next: Track?
     var warmed: Warmed?
+    var guessed: Warmed?
     /// The level items are normalised to, a gain on YouTube's reference loudness (0.5 is 6 dB under); nil for none.
     var normalise: Float? = 1
     var pauseOnUnplug = true
@@ -243,8 +244,9 @@ actor PlaybackEngine {
 
     func shutDown() {
         clear()
-        warmed?.task.cancel()
+        for warm in [warmed, guessed] { warm?.task.cancel() }
         warmed = nil
+        guessed = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         graph.engine.stop()
         events.finish()

@@ -242,7 +242,7 @@ public struct MotionClip: Sendable {
     private func updateTicking() {
         ticking?.cancel()
         ticking = nil
-        guard isPlaying else { return }
+        guard isPlaying else { return prefetcher.stopReadingAhead() }
         ticking = Task { [weak self] in
             while true {
                 do {
@@ -261,6 +261,7 @@ public struct MotionClip: Sendable {
         let position = audio.currentTime
         recorder.heard(position: position, length: playback.duration, speed: audio.speed, reporting: reportsToYouTube)
         updateGapless(at: position)
+        readAhead()
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)
     }
 

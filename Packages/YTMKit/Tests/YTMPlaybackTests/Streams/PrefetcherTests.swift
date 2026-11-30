@@ -41,6 +41,21 @@ struct PrefetcherTests {
         #expect(prefetcher.has("a"))
     }
 
+    @Test func keepsAtMostMaxKeptDroppingTheOldestButThePlayingSongs() {
+        var prefetcher = StreamPrefetcher()
+        let now = ContinuousClock.now
+        prefetcher.storePlaying("p", .init(stream: FakeMusic.stream("p"), resolvedAt: now, epoch: prefetcher.epoch), at: now)
+        for index in 1...StreamPrefetcher.maxKept {
+            let at = now + .milliseconds(index)
+            prefetcher.store("\(index)", .init(stream: FakeMusic.stream("\(index)"), resolvedAt: at, epoch: prefetcher.epoch), at: at)
+        }
+        #expect(prefetcher.has("p"), "the oldest, but playing")
+        #expect(!prefetcher.has("1"))
+        #expect(prefetcher.has("2") && prefetcher.has("\(StreamPrefetcher.maxKept)"))
+        prefetcher.store("2", .init(stream: FakeMusic.stream("2"), resolvedAt: now, epoch: prefetcher.epoch), at: now)
+        #expect(prefetcher.has("3"), "storing one kept again drops nothing")
+    }
+
     @Test func dropsAResolveCleared() async {
         var prefetcher = StreamPrefetcher()
         let task = prefetcher.begin("a") { FakeMusic.stream("a") }

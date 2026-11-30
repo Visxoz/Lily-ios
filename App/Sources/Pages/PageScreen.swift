@@ -73,6 +73,14 @@ private struct PageBody: View {
         .task(id: model.step) {
             if !route.pagesOnScroll { await model.loadMore(in: app) }
         }
+        // After a pause, so flicking through pages warms nothing
+        .task(id: likelyTap?.id) {
+            guard let song = likelyTap, (try? await Task.sleep(for: Self.warmAfter)) != nil else { return }
+            // Shuffled Play starts anywhere, read here so other settings don't redraw the page
+            guard route.isSearch || app.settings.value.shuffle == .off else { return }
+            app.player.warmGuess(song)
+        }
+        .onDisappear { if let id = likelyTap?.id { app.player.dropGuess(id) } }
         // Read only where used: pins lead Library, albums may go by artist, and a saved queue joins its playlists.
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
         .onChange(of: route.listsAlbums && app.albumsByArtist) { model.rearrange(in: app) }

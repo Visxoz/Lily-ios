@@ -39,8 +39,10 @@ import YTMCore
     }
     /// Nil until the system first reports, so nothing downloads before then.
     public private(set) var online: Bool?
-    /// Cellular or a hotspot as last online, for the Wi-Fi only setting and the player's quality
+    /// Cellular or a hotspot, for Wi-Fi only, quality and work ahead
     private(set) var metered = false
+    /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
+    private(set) var constrained = false
     /// Tried again when the app or the network comes back.
     var failed: Set<String> = [] {
         didSet { revision += 1 }
@@ -351,20 +353,25 @@ import YTMCore
     }
 
     private func watchNetwork() {
-        let (paths, sink) = AsyncStream.makeStream(of: (online: Bool, metered: Bool).self, bufferingPolicy: .bufferingNewest(1))
-        monitor.pathUpdateHandler = { sink.yield((online: $0.status == .satisfied, metered: $0.isExpensive)) }
+        let (paths, sink) = AsyncStream.makeStream(
+            of: (online: Bool, metered: Bool, constrained: Bool).self, bufferingPolicy: .bufferingNewest(1)
+        )
+        monitor.pathUpdateHandler = {
+            sink.yield((online: $0.status == .satisfied, metered: $0.isExpensive, constrained: $0.isConstrained))
+        }
         monitor.start(queue: DispatchQueue(label: "Lily.Downloads.network", qos: .utility))
         watching = Task { [weak self] in
             for await path in paths {
-                self?.follow(online: path.online, metered: path.metered)
+                self?.follow(online: path.online, metered: path.metered, constrained: path.constrained)
             }
         }
     }
 
-    func follow(online: Bool, metered: Bool) {
+    func follow(online: Bool, metered: Bool, constrained: Bool = false) {
         let could = canDownload
         if self.online != online { self.online = online }
         if online, self.metered != metered { self.metered = metered }
+        if online, self.constrained != constrained { self.constrained = constrained }
         if canDownload != could { networkChanged() }
     }
 

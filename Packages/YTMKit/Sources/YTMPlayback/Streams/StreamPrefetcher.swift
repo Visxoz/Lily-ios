@@ -6,6 +6,8 @@ import YTMCore
 /// about six hours; one older than an hour is asked for again, unless it is the playing song's and wholly cached.
 struct StreamPrefetcher {
     static let freshFor = Duration.seconds(60 * 60)
+    /// Capped as guesses' streams are kept too
+    static let maxKept = 100
 
     struct Prefetched {
         let stream: ResolvedStream
@@ -21,6 +23,10 @@ struct StreamPrefetcher {
     private var pending: [String: Task<ResolvedStream, any Error>] = [:]
     /// Bumped by `clear`, so a stream resolved before it, for the old quality or account, is never kept again.
     private(set) var epoch = 0
+    /// A song the user may tap
+    var guess: String?
+    /// `key` is the playing item's ID and those read ahead
+    var readingAhead: (key: [String], task: Task<Void, Never>)?
 
     func has(_ id: String, at now: ContinuousClock.Instant = .now) -> Bool {
         kept(id, at: now) != nil
@@ -41,6 +47,12 @@ struct StreamPrefetcher {
     mutating func store(_ id: String, _ prefetched: Prefetched, at now: ContinuousClock.Instant = .now) -> Bool {
         guard prefetched.epoch == epoch, !prefetched.stream.url.isFileURL else { return false }
         streams = streams.filter { now - $0.value.resolvedAt < Self.freshFor }
+        // Never the playing song's, Previous or a restart would resolve it again
+        let playingID = playing?.id
+        if streams[id] == nil, streams.count >= Self.maxKept,
+           let oldest = streams.lazy.filter({ $0.key != playingID }).min(by: { $0.value.resolvedAt < $1.value.resolvedAt }) {
+            streams[oldest.key] = nil
+        }
         streams[id] = prefetched
         return true
     }
@@ -94,6 +106,13 @@ struct StreamPrefetcher {
         playing = nil
         for task in pending.values { task.cancel() }
         pending.removeAll()
+        stopReadingAhead()
+    }
+
+    /// A later tick carries on from what it read
+    mutating func stopReadingAhead() {
+        readingAhead?.task.cancel()
+        readingAhead = nil
     }
 }
 
@@ -120,17 +139,18 @@ extension PlayerController {
     }
 
     /// The stream is kept only if `keep` says so once it lands, and its start warmed while `warm` allows.
-    func resolveAhead(_ track: Track, keep: @escaping @MainActor (PlayerController) -> Bool = { _ in true }) {
+    /// A `guess` never counts for Premium
+    func resolveAhead(_ track: Track, guess: Bool = false, keep: @escaping @MainActor (PlayerController) -> Bool = { _ in true }) {
         // The engine holds the queued song's stream; one that failed to open resolves afresh.
         guard localStream(track.id) == nil, heldStream(track.id) == nil,
               gapless.queued?.trackID != track.id || gapless.queuedFailed else { return }
         if let kept = prefetcher.kept(track.id) {
             // A kept stream may have lost its part file since; the engine skips a file cached or open.
-            if current?.id != track.id || isStopped { warm(track, kept.stream) }
+            if current?.id != track.id || isStopped { warm(track, kept.stream, guess: guess) }
             return
         }
         guard !prefetcher.isPending(track.id) else { return }
-        let task = prefetcher.begin(track.id, resolver(for: track.id))
+        let task = prefetcher.begin(track.id, resolver(for: track, counting: !guess))
         Task { [weak self] in
             let result = await task.result
             guard let self else { return }
@@ -141,7 +161,7 @@ extension PlayerController {
             case .success(let stream):
                 guard keep(self) else { return }
                 prefetcher.store(track.id, .init(stream: stream, resolvedAt: .now, epoch: prefetcher.epoch))
-                warm(track, stream)
+                warm(track, stream, guess: guess)
             case .failure(let error):
                 Logger.playback.debug("\(track.id, privacy: .public): could not resolve ahead: \(sentence(for: error), privacy: .public)")
             }
@@ -172,11 +192,12 @@ extension PlayerController {
         id == current?.id && audio.bufferedFraction >= 1 ? prefetcher.held(id) : nil
     }
 
-    /// Only while `track` is still next, or the stopped song Play starts: the engine warms one song, and a stream
-    /// landing late for another would replace the real one's.
-    func warm(_ track: Track, _ stream: ResolvedStream) {
-        guard queue.peekNext(repeat: repeatMode)?.id == track.id || (isStopped && current?.id == track.id),
-              let item = try? audioItem(for: track, stream: stream) else { return }
-        audio.warm(item)
+    /// Only for the song wanted, as one landing late would replace the real one
+    func warm(_ track: Track, _ stream: ResolvedStream, guess: Bool = false) {
+        let wanted = guess
+            ? prefetcher.guess == track.id && mayGuess
+            : queue.peekNext(repeat: repeatMode)?.id == track.id || (isStopped && current?.id == track.id)
+        guard wanted, let item = try? audioItem(for: track, stream: stream) else { return }
+        audio.warm(item, guess: guess)
     }
 }

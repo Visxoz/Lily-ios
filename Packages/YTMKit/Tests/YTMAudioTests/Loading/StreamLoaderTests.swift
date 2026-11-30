@@ -60,6 +60,19 @@ struct StreamLoaderTests {
         #expect(asked.again.withLock { $0 } == [false, true, true], "the same client once more, then each of the others")
     }
 
+    @Test func aReadOnlyIntoTheCacheEndsAtARefusalAskingNoFreshURL() async throws {
+        let stale = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=10000&lmt=1"))
+        let asked = Asked()
+        let item = AudioItem(id: "x", url: stale, headers: [:], contentLength: 10_000, cacheKey: "x-\(UUID())", loudnessDB: 0) { again in
+            asked.again.withLock { $0.append(again) }
+            return (url: stale, headers: [:])
+        }
+        let loader = try StreamLoader(item: item, cache: cache)
+        let failure = await loader.run(source: MemoryByteSource(files: [:], refuseFrom: 0), delivering: false) { _ in }
+        #expect(failure == .refused && !loader.isComplete)
+        #expect(asked.again.withLock { $0 }.isEmpty, "the song resolves afresh when it plays")
+    }
+
     @Test func refusesAFreshURLForAnotherFile() async throws {
         let stale = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=10000&lmt=1"))
         let other = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=10000&lmt=2&n=fresh"))
