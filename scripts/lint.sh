@@ -12,6 +12,18 @@ report=$(xcrun swift-format lint --recursive --parallel $swift 2>&1) || { print 
 problems=$(
   print -r -- $report | grep -E "\[($rules)\]" || :
   grep -rnE '\b(TODO|FIXME)\b' $swift || :
+  # Untranslated, empty, stale or missing plural forms
+  jq -r --argjson forms '{"en":"one other","tr":"one other","de":"one other","es":"many one other","pt":"many one other",
+    "fr":"many one other","it":"many one other","ja":"other","ko":"other","zh-Hans":"other","ru":"few many one other"}' '
+    .strings | to_entries[] | .key as $key | .value
+    | (select(.shouldTranslate != false) | ($forms | keys - ["en"]) - (.localizations // {} | keys)
+        | select(. != []) | "lacks \(join(" "))"),
+      (select(.extractionState == "stale") | "is stale"),
+      (.localizations // {} | to_entries[] | .key as $lang | .value
+        | (.. | .stringUnit? | select(.value == "") | "is empty in \($lang)"),
+          ((., .substitutions[]?) | .variations.plural // empty | keys | join(" ")
+            | select(. != $forms[$lang]) | "has \($lang) plural forms \(.)"))
+    | "\(input_filename): \($key) \(.)"' App/*.xcstrings
 )
 
 for script in scripts/*.sh; do zsh --no-exec $script; done
