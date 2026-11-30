@@ -11,7 +11,8 @@ struct ProxyRow: View {
     @State private var failure = ""
 
     var body: some View {
-        SettingRow(label: "Proxy", detail: failure.isEmpty ? detail : failure, detailRoom: detail, stacked: true) {
+        let shown: LocalizedStringResource = failure.isEmpty ? detail : "\(failure)"
+        SettingRow(label: "Proxy", detail: shown, detailRoom: detail, stacked: true) {
             HStack(spacing: 12) {
                 TextField("Proxy address", text: $text, prompt: Text(saved?.address ?? "http://host:port").foregroundStyle(theme.textDim))
                     .keyboardType(.URL)
@@ -31,7 +32,7 @@ struct ProxyRow: View {
         .onChange(of: text) { failure = "" }
     }
 
-    private var detail: String {
+    private var detail: LocalizedStringResource {
         switch (saved?.address != nil, saved?.pending ?? false) {
         case (true, false): "Connects through this proxy."
         case (true, true): "Connects through this proxy from Lily's next start."

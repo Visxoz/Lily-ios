@@ -52,7 +52,7 @@ private struct UpNextLine: View {
         // With repeat-one, or one song on repeat-all, the next song is this one again.
         let next = mode == .one || queue.count < 2 ? nil : queue.peekNext(repeat: mode)
         // Always laid out, so the artwork above keeps its size as the line comes and goes.
-        Text(verbatim: next.map { "Next: \($0.title)  \u{2022}  \($0.artistNames)" } ?? " ")
+        (next.map { Text("Next: \($0.title)  \u{2022}  \($0.artistNames)") } ?? Text(verbatim: " "))
             .scaledFont(13)
             .foregroundStyle(theme.textSecondary)
             .lineLimit(1)
@@ -79,9 +79,9 @@ private struct RatingButtons: View {
         TrackDownloadButton(track: track)
     }
 
-    private func button(_ icon: Icon, on: Bool, label: String, action: @escaping () -> Void) -> some View {
+    private func button(_ icon: Icon, on: Bool, label: LocalizedStringResource, action: @escaping () -> Void) -> some View {
         IconButton(icon: icon, size: 40, iconSize: 22, colour: on ? theme.text : theme.textSecondary, feedback: .selection, action: action)
-            .accessibilityLabel(label)
+            .accessibilityLabel(Text(plain: label))
             .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

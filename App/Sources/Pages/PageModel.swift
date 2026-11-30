@@ -194,7 +194,7 @@ final class PageModel {
             } else {
                 // What was shown stays and carries on from where it was.
                 rearrange(in: app)
-                app.showToast(sentence(for: error))
+                app.showToast("\(sentence(for: error))")
                 step += 1
             }
         }

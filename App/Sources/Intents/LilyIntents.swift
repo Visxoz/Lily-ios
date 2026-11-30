@@ -77,10 +77,9 @@ nonisolated struct LilyShortcuts: AppShortcutsProvider {
 
 /// Spoken by Siri, or shown by Shortcuts, in place of acting
 nonisolated private struct Refusal: Error, CustomLocalizedStringResourceConvertible {
-    let message: String
-    var localizedStringResource: LocalizedStringResource { "\(message)" }
+    let localizedStringResource: LocalizedStringResource
 }
 
 private func run(_ action: AppAction) async throws {
-    if let refusal = await AppModel.shared.perform(action) { throw Refusal(message: refusal) }
+    if let refusal = await AppModel.shared.perform(action) { throw Refusal(localizedStringResource: refusal) }
 }

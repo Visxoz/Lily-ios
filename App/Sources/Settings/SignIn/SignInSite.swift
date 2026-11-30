@@ -3,10 +3,12 @@ import YTMCore
 
 /// A site whose own page signs in, and what its cookies hand the app once it has.
 struct SignInSite<Session> {
-    let title: String
+    let title: LocalizedStringResource
     let startURL: URL?
-    /// Begins the sentence shown when the page can't go on.
-    let failure: String
+    /// Page process ended
+    let stopped: LocalizedStringResource
+    /// Load failed, with the system's reason
+    let failure: (String) -> LocalizedStringResource
     /// Whether the page may show `url`.
     let allows: (URL) -> Bool
     /// Which refused links open in the browser.
@@ -26,7 +28,8 @@ extension SignInSite<[HTTPCookie]> {
                 string: "https://accounts.google.com/ServiceLogin?service=youtube&passive=true"
                     + "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
             ),
-            failure: "Couldn't sign in with Google:",
+            stopped: "Couldn't sign in with Google: the sign-in page stopped.",
+            failure: { "Couldn't sign in with Google: \($0)" },
             allows: SignInHosts.allows,
             opensInBrowser: SignInHosts.opensInBrowser,
             isSignedInHost: SignInHosts.isYouTube,
@@ -38,10 +41,12 @@ extension SignInSite<[HTTPCookie]> {
 extension SignInSite<String> {
     /// The web player's session cookie, the only sign-in Spotify gives Canvas to.
     static var spotify: Self {
-        Self(
-            title: "Spotify",
+        let brand = "Spotify"
+        return Self(
+            title: "\(brand)",
             startURL: URL(string: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"),
-            failure: "Couldn't sign in to Spotify:",
+            stopped: "Couldn't sign in to Spotify: the sign-in page stopped.",
+            failure: { "Couldn't sign in to Spotify: \($0)" },
             allows: SpotifyHosts.allows,
             opensInBrowser: SpotifyHosts.opensInBrowser,
             isSignedInHost: { $0 == SpotifyHosts.player },

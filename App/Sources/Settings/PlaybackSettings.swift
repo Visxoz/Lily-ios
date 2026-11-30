@@ -11,7 +11,7 @@ struct PlaybackSettings: View {
         qualityRow("Audio quality on Wi-Fi", $settings.value.quality)
         qualityRow("Audio quality on mobile data", $settings.value.meteredQuality)
         SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true) {
-            ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted())×") }, selection: $settings.value.speed)
+            ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted() + "×")") }, selection: $settings.value.speed)
         }
         ToggleRow(
             label: "Automix",
@@ -25,7 +25,7 @@ struct PlaybackSettings: View {
                     if settings.value.crossfade {
                         Menu {
                             ForEach(Settings.crossfadeLengths, id: \.self) { seconds in
-                                Button(Self.length(seconds)) { settings.value.crossfadeSeconds = seconds }
+                                Button { settings.value.crossfadeSeconds = seconds } label: { Text(plain: Self.length(seconds)) }
                             }
                         } label: {
                             PillLabel(title: Self.length(settings.value.crossfadeSeconds), small: true)
@@ -100,25 +100,25 @@ struct PlaybackSettings: View {
         StorageRow()
     }
 
-    private static func length(_ seconds: Double) -> String {
+    private static func length(_ seconds: Double) -> LocalizedStringResource {
         "\(seconds.formatted()) s"
     }
 
-    private static func minutes(_ minutes: Int) -> String {
+    private static func minutes(_ minutes: Int) -> LocalizedStringResource {
         minutes == 0 ? "No limit" : "\(minutes) min"
     }
 
-    private func qualityRow(_ label: String, _ quality: Binding<AudioQuality>) -> some View {
+    private func qualityRow(_ label: LocalizedStringResource, _ quality: Binding<AudioQuality>) -> some View {
         SettingRow(label: label, detail: qualityDetail(quality.wrappedValue), stacked: true) {
             ChoicePills(choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")], selection: quality)
         }
     }
 
-    private func qualityDetail(_ quality: AudioQuality) -> String {
+    private func qualityDetail(_ quality: AudioQuality) -> LocalizedStringResource {
         switch quality {
         case .low: "About 50 kbps, a third of the data of Normal. For a metered connection."
         case .normal: "About 130 kbps, as YouTube Music plays without Premium."
-        case .high: app.player.premiumStatus.summary
+        case .high: "\(app.player.premiumStatus.summary)"
         }
     }
 }
@@ -132,7 +132,7 @@ private struct StorageRow: View {
         SettingRow(label: "Audio cache", detail: detail) {
             HStack(spacing: 12) {
                 ChoiceMenu(
-                    label: "Cache size", choices: Settings.audioCacheSizes.map { ($0, Self.bytes($0)) },
+                    label: "Cache size", choices: Settings.audioCacheSizes.map { ($0, "\(Self.bytes($0))") },
                     selection: Binding(get: { limit }, set: setLimit)
                 )
                 PillButton(title: "Clear", small: true) {
@@ -147,7 +147,7 @@ private struct StorageRow: View {
         .task { size = await app.audio.cacheSizeBytes }
     }
 
-    private var detail: String {
+    private var detail: LocalizedStringResource {
         guard let size else { return "Songs played lately, kept so they play again without the network." }
         return "\(Self.bytes(size)) of songs played lately, kept so they play again without the network."
     }

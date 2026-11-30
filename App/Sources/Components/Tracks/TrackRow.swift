@@ -24,7 +24,7 @@ struct TrackRow: View {
                     .frame(width: Metrics.rowMore, height: Metrics.rowHeight)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel("More options")
             .padding(.trailing, Metrics.rowPadding + (track.duration == nil ? 0 : Metrics.rowDuration))
         }
         .modifier(TrackSwipe(track: track))
@@ -120,7 +120,7 @@ struct TrackColumns: View {
 
     var body: some View {
         HStack(spacing: Metrics.rowSpacing) {
-            Text("#")
+            Text(verbatim: "#")
                 .frame(width: Metrics.rowNumber)
             Text("Title")
                 .frame(maxWidth: .infinity, alignment: .leading)

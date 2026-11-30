@@ -9,12 +9,13 @@ struct EqualiserScreen: View {
 
     private static let builtIn = EqualiserBands.presets.map { EqualiserPreset(name: $0.name, gains: $0.gains) }
 
-    static func summary(_ settings: Settings) -> String {
+    static func summary(_ settings: Settings) -> LocalizedStringResource {
         settings.equaliserEnabled ? title(of: settings.equaliserGains, in: builtIn + settings.equaliserPresets) : "Off"
     }
 
-    private static func title(of gains: [Float], in presets: [EqualiserPreset]) -> String {
-        presets.first { $0.gains == gains }?.name ?? "Custom"
+    private static func title(of gains: [Float], in presets: [EqualiserPreset]) -> LocalizedStringResource {
+        guard let name = presets.first(where: { $0.gains == gains })?.name else { return "Custom" }
+        return "\(name)"
     }
 
     var body: some View {
@@ -117,7 +118,7 @@ private struct BandRow: View {
             BarSlider(value: Double(gain / EqualiserBands.maxGain + 1) / 2, changed: set, committed: set)
                 .disabled(!enabled)
                 .accessibilityLabel(label)
-            Text("\(gain > 0 ? "+" : "")\(Int(gain.rounded())) dB")
+            Text(verbatim: "\(Int(gain.rounded()).formatted(.number.sign(strategy: .always(includingZero: false)))) dB")
                 .monospacedDigit()
                 .foregroundStyle(enabled ? theme.text : theme.textDim)
                 .frame(width: 48, alignment: .trailing)

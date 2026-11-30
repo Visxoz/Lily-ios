@@ -32,7 +32,7 @@ struct LibraryScreen: View {
                 } label: {
                     Image(icon: .more)
                 }
-                .accessibilityLabel("More")
+                .accessibilityLabel("More options")
             }
         }
         .modifier(PlaylistImportAction(asked: $importing))

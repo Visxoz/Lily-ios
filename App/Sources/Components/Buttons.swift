@@ -134,7 +134,7 @@ struct PlayButton: View {
 /// A page header's labelled button: the accent for the main action, a tonal wash for the rest.
 struct ActionPill: View {
     let icon: Icon
-    let title: String
+    let title: LocalizedStringResource
     var primary = false
     /// The icon alone, in a circle, where the row is too narrow for the words.
     var compact = false
@@ -149,7 +149,7 @@ struct ActionPill: View {
             HStack(spacing: 8) {
                 IconView(icon: icon, size: 22, colour: foreground)
                 if !compact {
-                    Text(title)
+                    Text(plain: title)
                         .scaledFont(15, weight: .bold)
                         .foregroundStyle(foreground)
                         .lineLimit(1)
@@ -165,12 +165,12 @@ struct ActionPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(PressScale(scale: 0.96))
-        .accessibilityLabel(title)
+        .accessibilityLabel(Text(plain: title))
     }
 }
 
 struct PillButton: View {
-    let title: String
+    let title: LocalizedStringResource
     var primary = false
     var small = false
     let action: () -> Void
@@ -185,7 +185,7 @@ struct PillButton: View {
 
 /// A `PillButton`'s look, for links and menus that open something rather than act.
 struct PillLabel: View {
-    let title: String
+    let title: LocalizedStringResource
     var primary = false
     var small = false
 
@@ -193,7 +193,7 @@ struct PillLabel: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Text(title)
+        Text(plain: title)
             .scaledFont(small ? 13 : 14, weight: .bold)
             .foregroundStyle(primary ? theme.textInverse : theme.text)
             // A pill is one line: a row squeezes its description instead.
@@ -214,7 +214,7 @@ struct PillLabel: View {
 }
 
 struct Pill: View {
-    let title: String
+    let title: LocalizedStringResource
     let active: Bool
     var compact = false
     let action: () -> Void
@@ -224,7 +224,7 @@ struct Pill: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            Text(plain: title)
                 .scaledFont(compact ? 13 : 14, weight: .semibold)
                 .foregroundStyle(active ? theme.textInverse : theme.text)
                 .lineLimit(1)
@@ -241,7 +241,7 @@ struct Pill: View {
 }
 
 struct PillGroup: View {
-    let titles: [String]
+    let titles: [LocalizedStringResource]
     @Binding var selection: Int
 
     /// Tighter pills only when the row won't fit, and scrolling only when even those won't, so no title is cut

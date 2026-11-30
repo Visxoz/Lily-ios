@@ -59,7 +59,8 @@ private struct VersionRow: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        SettingRow(label: "Lily \(version)") {
+        let name = "Lily \(version)"
+        SettingRow(label: "\(name)") {
             if app.hasUpdate {
                 update
                     .buttonStyle(PressScale(scale: 0.95))
@@ -124,11 +125,13 @@ private struct AccountRow: View {
                 AccountPhoto(size: 40)
                     .accessibilityHidden(true)
             }
+            // Typed, an optional ternary extracts only its first string
+            let detail: LocalizedStringResource = app.isSignedIn
+                ? "Your library and history come from your YouTube account."
+                : "Sign in to see your library and history."
             SettingRow(
-                label: app.isSignedIn ? app.account?.name ?? "Signed in" : "Not signed in",
-                detail: app.isSignedIn
-                    ? "Your library and history come from your YouTube account."
-                    : "Sign in to see your library and history."
+                label: app.isSignedIn ? app.account.map { "\($0.name)" } ?? "Signed in" : "Not signed in",
+                detail: detail
             ) {
                 if app.isSignedIn {
                     PillButton(title: "Sign out", small: true) { Task { await app.signOut() } }

@@ -47,7 +47,7 @@ private struct SettingsTabs: View {
     @Environment(\.theme) private var theme
     @Namespace private var underline
 
-    private static let titles = ["Playback", "Sound", "Downloads", "Appearance", "Account"]
+    private static let titles: [LocalizedStringResource] = ["Playback", "Sound", "Downloads", "Appearance", "Account"]
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -74,10 +74,13 @@ private struct SettingsTabs: View {
             selection = index
         } label: {
             // One weight for both states, so the row never shifts.
-            Text(Self.titles[index])
+            Text(plain: Self.titles[index])
                 .scaledFont(13, weight: .semibold)
                 .foregroundStyle(active ? theme.text : theme.textSecondary)
-                .fixedSize()
+                // Shrinks to its column in the grid
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: group == "row", vertical: true)
                 .frame(height: 44)
                 .overlay(alignment: .bottom) {
                     if active {

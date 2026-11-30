@@ -138,8 +138,9 @@ struct PageContent: View {
     /// The page's header, else its top artist's, as a banner.
     private var shownHeader: PageHeader? {
         page.header ?? topArtist.map {
-            // Without a count, the card's subtitle is only "Artist", which the label already says.
-            PageHeader(label: "Artist", title: $0.title, subtitle: $0.subtitle == "Artist" ? "" : $0.subtitle, thumbnail: $0.thumbnail, banner: true)
+            let label = String(localized: "Artist")
+            // No count, the subtitle repeats the label
+            return PageHeader(label: label, title: $0.title, subtitle: $0.subtitle == label ? "" : $0.subtitle, thumbnail: $0.thumbnail, banner: true)
         }
     }
 
@@ -311,7 +312,7 @@ private struct Greeting: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(Self.greeting(hour: Calendar.current.component(.hour, from: .now)))
+        Text(plain: Self.greeting(hour: Calendar.current.component(.hour, from: .now)))
             .scaledFont(32, weight: .heavy)
             .foregroundStyle(theme.text)
             .lineLimit(1)
@@ -321,7 +322,7 @@ private struct Greeting: View {
             .frame(height: Metrics.greetingHeight, alignment: .bottom)
     }
 
-    private static func greeting(hour: Int) -> String {
+    private static func greeting(hour: Int) -> LocalizedStringResource {
         switch hour {
         case 4..<12: "Good morning"
         case 12..<18: "Good afternoon"

@@ -5,7 +5,10 @@ struct CrashReportsRow: View {
     @Binding var files: [URL]
 
     var body: some View {
-        SettingRow(label: "Crash and freeze reports", detail: detail) {
+        SettingRow(
+            label: "Crash and freeze reports",
+            detail: "\(files.count) reports from iOS of times Lily crashed or froze. Share them with a developer to help fix it."
+        ) {
             HStack(spacing: 12) {
                 ShareLink(items: files) { PillLabel(title: "Share", small: true) }
                     .buttonStyle(PressScale(scale: 0.96))
@@ -17,10 +20,5 @@ struct CrashReportsRow: View {
                 }
             }
         }
-    }
-
-    private var detail: String {
-        let count = files.count == 1 ? "One report" : "\(files.count) reports"
-        return "\(count) from iOS of times Lily crashed or froze. Share them with a developer to help fix it."
     }
 }

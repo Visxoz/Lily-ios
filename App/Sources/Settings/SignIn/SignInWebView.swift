@@ -108,7 +108,7 @@ struct SignInWebView<Session>: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            parent.onFailure("\(parent.site.failure) the sign-in page stopped.")
+            parent.onFailure(String(localized: parent.site.stopped))
         }
 
         /// Hands over the session once the site sets it; false while the page is still signing in.
@@ -126,7 +126,7 @@ struct SignInWebView<Session>: UIViewRepresentable {
         /// navigation or a refused response stops the last one on purpose.
         private func failed(_ error: any Error) {
             guard let error = error as? URLError, error.code != .cancelled else { return }
-            parent.onFailure("\(parent.site.failure) \(error.localizedDescription)")
+            parent.onFailure(String(localized: parent.site.failure(error.localizedDescription)))
         }
 
         private func leave(for url: URL) {

@@ -41,11 +41,25 @@ struct UpNextPanel: View, Equatable {
     private var editing: Bool { editMode.isEditing }
 
     private func header(count: Int) -> some View {
+        let selected: LocalizedStringKey? = editing && !selection.isEmpty ? "\(selection.count) selected" : nil
+        // Count alone when the name won't fit
+        return ViewThatFits(in: .horizontal) {
+            headerRow(selected ?? "Queue  •  \(count) songs", count: count)
+            headerRow(selected ?? "\(count) songs", count: count)
+        }
+        .frame(height: 44)
+        .padding(.horizontal, NowPlayingScreen.padding)
+        .animation(Theme.fast, value: editing)
+    }
+
+    private func headerRow(_ title: LocalizedStringKey, count: Int) -> some View {
         HStack(spacing: 14) {
-            Text(editing && !selection.isEmpty ? "\(selection.count) selected" : "Queue  •  \(Formatting.songs(count))")
+            Text(title)
                 .scaledFont(15, weight: .bold)
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
+                // Count first, actions shrink
+                .layoutPriority(1)
             Spacer()
             if editing {
                 Group {
@@ -65,9 +79,6 @@ struct UpNextPanel: View, Equatable {
                 }
             }
         }
-        .frame(height: 44)
-        .padding(.horizontal, NowPlayingScreen.padding)
-        .animation(Theme.fast, value: editing)
     }
 
     private func list(_ queue: Queue<Track>) -> some View {
@@ -139,7 +150,7 @@ struct UpNextPanel: View, Equatable {
 }
 
 private struct PanelAction: View {
-    let title: String
+    let title: LocalizedStringResource
     let action: () -> Void
 
     @Environment(\.theme) private var theme
@@ -147,10 +158,11 @@ private struct PanelAction: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            Text(plain: title)
                 .scaledFont(13, weight: .semibold)
                 .foregroundStyle(isEnabled ? theme.textSecondary : theme.textDim)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }

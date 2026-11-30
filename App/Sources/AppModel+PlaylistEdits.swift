@@ -37,7 +37,7 @@ extension AppModel {
         guard let taken = editPage(route, shown: model, { $0.takeEntry(entry) }) else { return }
         sendPlaylistEdit(
             { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
-            failure: "Couldn't remove \u{201C}\(track.title)\u{201D}",
+            failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
             undo: { [self] in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
             // The Library pages show each playlist's song count.
             applied: { [self] in [Route.library, .libraryPlaylists].forEach(forget) }
@@ -56,7 +56,7 @@ extension AppModel {
         guard let moved = editPage(route, shown: model, { $0.shiftEntry(entry, before: successor.entry, at: to) }) else { return }
         sendPlaylistEdit(
             { [api] in try await api.moveInPlaylist(id, entry: entry, before: successor.entry) },
-            failure: "Couldn't move the song",
+            failure: { "Couldn't move the song: \($0)" },
             // Back before the entry it followed.
             undo: { [self] in editPage(route, shown: model) { $0.shiftEntry(entry, before: moved.next, at: moved.from) } }
         )
@@ -69,7 +69,7 @@ extension AppModel {
         guard !name.isEmpty, name != old else { return }
         sendPlaylistEdit(
             { [api] in try await api.renamePlaylist(id, title: name) },
-            failure: "Couldn't rename the playlist",
+            failure: { "Couldn't rename the playlist: \($0)" },
             applied: { [self] in
                 editPage(model.route, shown: model) { page -> Void? in page.header?.title = name }
                 editLibraryPlaylist(id) { cards, at in cards[at].title = name }
@@ -80,14 +80,14 @@ extension AppModel {
     /// Not shown until YouTube has it.
     func setPrivacy(_ privacy: PlaylistPrivacy, in model: PageModel) {
         guard let id = ownPlaylist(model), model.page?.header?.privacy != privacy else { return }
-        let shown = switch privacy {
+        let shown: LocalizedStringResource = switch privacy {
         case .public: "Anyone can find the playlist now"
         case .unlisted: "Anyone with the link can see the playlist now"
         case .private: "Only you can see the playlist now"
         }
         sendPlaylistEdit(
             { [api] in try await api.setPrivacy(privacy, ofPlaylist: id) },
-            failure: "Couldn't change who can see the playlist",
+            failure: { "Couldn't change who can see the playlist: \($0)" },
             success: shown,
             applied: { [self] in editPage(model.route, shown: model) { page -> Void? in page.header?.privacy = privacy } }
         )
@@ -99,7 +99,7 @@ extension AppModel {
         guard let id = ownPlaylist(model), let title = model.page?.header?.title else { return }
         sendPlaylistEdit(
             { [api] in try await api.deletePlaylist(id) },
-            failure: "Couldn't delete \u{201C}\(title)\u{201D}",
+            failure: { "Couldn't delete \u{201C}\(title)\u{201D}: \($0)" },
             success: "Deleted \u{201C}\(title)\u{201D}",
             applied: { [self] in
                 let route = model.route
@@ -138,8 +138,8 @@ extension AppModel {
     /// that asked.
     private func sendPlaylistEdit(
         _ request: @escaping () async throws -> Void,
-        failure: String,
-        success: String? = nil,
+        failure: @escaping (String) -> LocalizedStringResource,
+        success: LocalizedStringResource? = nil,
         undo: @escaping () -> Void = {},
         applied: @escaping () -> Void = {}
     ) {
@@ -149,7 +149,7 @@ extension AppModel {
                 try await request()
             } catch {
                 if generation == accountGeneration { undo() }
-                return showToast("\(failure): \(sentence(for: error))")
+                return showToast(failure(sentence(for: error)))
             }
             if let success { showToast(success) }
             if generation == accountGeneration { applied() }

@@ -13,8 +13,8 @@ struct PlayerButtonsScreen: View {
             ForEach(PlayerAction.allCases, id: \.self) { action in
                 let on = buttons.contains(action)
                 ToggleRow(
-                    label: action.name,
-                    detail: action == .airPlay ? "Off, it is in Control Centre alone, as a menu can't hold it." : "",
+                    label: "\(action.name)",
+                    detail: action == .airPlay ? "Off, it is in Control Centre alone, as a menu can't hold it." : nil,
                     isOn: Binding { on } set: { _ in app.settings.value.togglePlayerButton(action) }
                 )
                 .disabled(full && !on)

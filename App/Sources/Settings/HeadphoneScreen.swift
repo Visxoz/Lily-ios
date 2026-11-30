@@ -16,9 +16,9 @@ struct HeadphoneScreen: View {
     @State private var fetching: AutoEq.Model?
     @State private var pickFailure = ""
 
-    static func summary(_ settings: Settings, on output: OutputDevice?) -> String {
+    static func summary(_ settings: Settings, on output: OutputDevice?) -> LocalizedStringResource {
         guard let profile = settings.headphoneProfile(for: output?.uid), profile.on else { return "Off" }
-        return profile.name
+        return "\(profile.name)"
     }
 
     var body: some View {
@@ -38,8 +38,9 @@ struct HeadphoneScreen: View {
     @ViewBuilder
     private func correction(for output: OutputDevice) -> some View {
         let profile = app.settings.value.headphoneProfile(for: output.uid)
-        let detail = profile?.name ?? "Find your headphones below to correct their sound."
-        SettingRow(label: output.name, detail: pickFailure.isEmpty ? detail : pickFailure, detailRoom: detail) {
+        let detail: LocalizedStringResource = profile.map { "\($0.name)" } ?? "Find your headphones below to correct their sound."
+        let shown: LocalizedStringResource = pickFailure.isEmpty ? detail : "\(pickFailure)"
+        SettingRow(label: "\(output.name)", detail: shown, detailRoom: detail) {
             if let profile {
                 HStack(spacing: 12) {
                     PillButton(title: "Remove", small: true) { app.settings.value.removeHeadphoneProfile(for: profile.device) }
@@ -75,7 +76,7 @@ struct HeadphoneScreen: View {
         if models != nil {
             let trimmed = query.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty, found.query == query, found.models.isEmpty {
-                Text("No headphones match \u{201C}\(trimmed)\u{201D}.")
+                Text("No headphones match “\(trimmed)”.")
                     .settingNote()
             }
             LazyVStack(alignment: .leading, spacing: 0) {

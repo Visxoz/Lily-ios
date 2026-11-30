@@ -13,7 +13,7 @@ extension EnvironmentValues {
 }
 
 extension PlaylistPrivacy {
-    var title: String {
+    var title: LocalizedStringResource {
         switch self {
         case .public: "Public"
         case .unlisted: "Unlisted"

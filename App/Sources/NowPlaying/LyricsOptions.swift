@@ -44,14 +44,15 @@ struct LyricsOptions: View {
                 settings.value.lyricsTranslation.toggle()
             }
         }
-        Pill(title: pick.source?.name ?? "Source", active: pick.source != nil, compact: true) { choosingSource = true }
+        Pill(title: pick.source.map { "\($0.name)" } ?? "Source", active: pick.source != nil, compact: true) { choosingSource = true }
         if lyrics.isSynced {
-            let offset = pick.tenths == 0 ? "0.0 s" : String(format: "%+.1f s", pick.seconds)
+            let offset: LocalizedStringResource =
+                "\(pick.seconds.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))) s"
             Pill(title: "Earlier", active: false, compact: true) { time { $0 - 1 } }
                 .buttonRepeatBehavior(.enabled)
             Pill(title: offset, active: pick.tenths != 0, compact: true) { time { _ in 0 } }
                 .accessibilityLabel("Reset timing")
-                .accessibilityValue(offset)
+                .accessibilityValue(Text(plain: offset))
             Pill(title: "Later", active: false, compact: true) { time { $0 + 1 } }
                 .buttonRepeatBehavior(.enabled)
         }
@@ -68,7 +69,7 @@ struct LyricsOptions: View {
         if let sources, sources.id == app.player.current?.id {
             Pill(title: "Automatic", active: pick.source == nil, compact: true) { choose(nil, from: sources) }
             ForEach(LyricsSource.allCases.filter { sources.found[$0] != nil || $0 == pick.source }, id: \.self) { source in
-                Pill(title: source.name, active: pick.source == source, compact: true) { choose(source, from: sources) }
+                Pill(title: "\(source.name)", active: pick.source == source, compact: true) { choose(source, from: sources) }
             }
         } else {
             Spinner(size: 32)

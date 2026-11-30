@@ -43,7 +43,7 @@ struct ReleaseRadarScreen: View {
 
     private var status: PageStatus.Phase {
         if offline {
-            .failed(message: "Release Radar couldn't reach YouTube.") { Task { await refresh() } }
+            .failed(message: String(localized: "Release Radar couldn't reach YouTube.")) { Task { await refresh() } }
         } else if read {
             .empty("No new releases from the artists you follow yet.")
         } else {

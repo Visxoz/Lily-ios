@@ -128,11 +128,18 @@ private struct LyricsLines: View {
                         .accessibilityAddTraits(synced ? .isButton : [])
                 }
                 let translatedHere = !lyrics.hasTranslations && translations.contains { !$0.isEmpty }
-                let foot = [lyrics.source, translatedHere ? "Translated on this phone" : ""].filter { !$0.isEmpty }
-                if !foot.isEmpty {
-                    Text(foot.joined(separator: "\n"))
-                        .scaledFont(12)
-                        .foregroundStyle(theme.textSecondary)
+                if !lyrics.source.isEmpty || translatedHere {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Stored in English, compared and saved
+                        if lyrics.source.hasPrefix("Source: ") {
+                            Text("Source: \(String(lyrics.source.dropFirst("Source: ".count)))")
+                        } else if !lyrics.source.isEmpty {
+                            Text(lyrics.source)
+                        }
+                        if translatedHere { Text("Translated on this phone") }
+                    }
+                    .scaledFont(12)
+                    .foregroundStyle(theme.textSecondary)
                 }
             }
             .scrollTargetLayout()
@@ -290,11 +297,8 @@ private struct SungText {
         if words.isEmpty {
             text = Text(plain)
         } else {
-            text = words.reduce(Text(verbatim: "")) { line, word in
-                let tagged = Text(verbatim: word.text).customAttribute(SungWord(start: word.start, end: word.end))
-                return Text("\(line)\(tagged)")
-            }
-            .accessibilityLabel(plain)
+            let tagged = words.map { Text(verbatim: $0.text).customAttribute(SungWord(start: $0.start, end: $0.end)) }
+            text = Text(joining: tagged).accessibilityLabel(plain)
         }
         end = words.reduce(0.0) { max($0, $1.start, $1.end) }
     }

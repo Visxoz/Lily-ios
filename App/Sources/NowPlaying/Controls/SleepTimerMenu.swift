@@ -15,6 +15,7 @@ struct SleepTimerMenu: View {
         let player = app.player
         let timer = player.sleepTimer
         let status = status(timer)
+        let value = status ?? String(localized: "Off")
         Menu {
             if let status {
                 Section(status) {
@@ -32,7 +33,7 @@ struct SleepTimerMenu: View {
             if inMenu {
                 // The button's dot can't show in a menu.
                 Text(PlayerAction.sleepTimer.name)
-                Text(status ?? "Off")
+                Text(value)
             } else {
                 IconLabel(icon: .bedtime, size: 44, iconSize: 22, active: timer != nil)
             }
@@ -40,14 +41,14 @@ struct SleepTimerMenu: View {
         // Top to bottom, whichever way it opens.
         .menuOrder(.fixed)
         .accessibilityLabel(PlayerAction.sleepTimer.name)
-        .accessibilityValue(status ?? "Off")
+        .accessibilityValue(value)
     }
 
     private func status(_ timer: SleepTimer?) -> String? {
         switch timer {
-        case .at(let date): "Pauses at \(date.formatted(date: .omitted, time: .shortened))"
-        case .songs(1): "Stops at the end of this song"
-        case .songs(let left): "Stops after this song and \(left - 1) more"
+        case .at(let date): String(localized: "Pauses at \(date.formatted(date: .omitted, time: .shortened))")
+        case .songs(1): String(localized: "Stops at the end of this song")
+        case .songs(let left): String(localized: "Stops after this song and \(left - 1) more")
         case nil: nil
         }
     }

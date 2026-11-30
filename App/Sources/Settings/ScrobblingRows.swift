@@ -52,9 +52,9 @@ private struct ScrobblingRow<Connect: View>: View {
 
     let service: ScrobbleService
     /// The detail while signed out.
-    let about: String
+    let about: LocalizedStringResource
     /// The detail while connecting.
-    let waiting: String
+    let waiting: LocalizedStringResource
     /// Whether `connect` goes beneath the label.
     var stacked = false
     @ViewBuilder let connect: Connect
@@ -65,7 +65,7 @@ private struct ScrobblingRow<Connect: View>: View {
 
     var body: some View {
         let connecting = app.isConnecting(service)
-        SettingRow(label: service.name, detail: detail(connecting), stacked: stacked && !connecting && phase == .signedOut) {
+        SettingRow(label: "\(service.name)", detail: detail(connecting), stacked: stacked && !connecting && phase == .signedOut) {
             if connecting {
                 PillButton(title: "Cancel", small: true) { app.cancelConnect(service) }
             } else if case .connected = phase {
@@ -83,7 +83,7 @@ private struct ScrobblingRow<Connect: View>: View {
         .task(id: connecting) { phase = await service.username.map(Phase.connected) ?? .signedOut }
     }
 
-    private func detail(_ connecting: Bool) -> String {
+    private func detail(_ connecting: Bool) -> LocalizedStringResource {
         if !service.isAvailable { return "Not available in this build." }
         if connecting { return waiting }
         if case .connected(let name) = phase { return "Scrobbling what you play as \(name)." }

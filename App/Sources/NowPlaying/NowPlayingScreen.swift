@@ -291,13 +291,12 @@ private struct NowPlayingTopBar: View {
             Menu {
                 ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
                 TrackDownloadItem(track: track)
-                TrackLinks(track: track)
             } label: {
                 IconView(icon: .more, size: 22, colour: colour)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel("More options")
         }
         .padding(.horizontal, NowPlayingScreen.padding - 8)
         .padding(.top, 12)
@@ -314,6 +313,11 @@ private struct NowPlayingTopBar: View {
         case .saveToPlaylist: if app.isSignedIn { Button(action.name) { app.addToPlaylist(track) } }
         case .pin: PinItem(card: Card(song: track))
         case .bestPart: BestPartButton(inMenu: true)
+        case .goToArtist: Button(action.name) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
+        case .goToAlbum: Button(action.name) { app.openAlbum(of: track) }.disabled(track.album == nil)
+        case .copyLink: Button(action.name) { app.copyLink(track.link) }
+        case .share: Button(action.name) { app.share(track.link, title: track.title) }
+        case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
         }
     }
 }

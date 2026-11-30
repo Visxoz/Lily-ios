@@ -24,7 +24,7 @@ extension AppModel {
     static let shared = AppModel()
 
     /// Quick actions' and intents' one way in, returning why nothing was done if it wasn't
-    func perform(_ action: AppAction) async -> String? {
+    func perform(_ action: AppAction) async -> LocalizedStringResource? {
         // On a cold launch the restored song, and the recent searches a search adds to, wait for the player's start
         for await restored in Observations({ self.isRestored }) where restored { break }
         guard !Task.isCancelled else { return nil }
@@ -46,6 +46,7 @@ extension AppModel {
         case .previous: player.previous()
         }
         // Each does nothing with nothing queued, which only needs saying
-        return player.current == nil ? "Nothing is queued in Lily." : nil
+        guard player.current == nil else { return nil }
+        return "Nothing is queued in Lily."
     }
 }

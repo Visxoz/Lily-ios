@@ -87,12 +87,12 @@ private struct FollowAppearance: ViewModifier {
 }
 
 private struct TabLabel: View {
-    let title: String
+    let title: LocalizedStringResource
     let icon: Icon
 
     var body: some View {
         Label {
-            Text(title)
+            Text(plain: title)
         } icon: {
             Image(icon: icon)
         }

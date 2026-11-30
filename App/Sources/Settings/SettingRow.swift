@@ -1,11 +1,11 @@
 import SwiftUI
 
 struct SettingRow<Control: View>: View {
-    let label: String
-    var detail = ""
+    let label: LocalizedStringResource
+    var detail: LocalizedStringResource?
     /// A detail whose height this one keeps, so a shorter one put in its place, as an error, doesn't move the
     /// rows below.
-    var detailRoom = ""
+    var detailRoom: LocalizedStringResource?
     var stacked = false
     @ViewBuilder let control: Control
 
@@ -17,14 +17,14 @@ struct SettingRow<Control: View>: View {
             : AnyLayout(HStackLayout(spacing: 24))
         layout {
             VStack(alignment: .leading, spacing: 2) {
-                Text(label)
+                Text(plain: label)
                     .scaledFont(15, weight: .semibold)
                     .foregroundStyle(theme.text)
-                if !detail.isEmpty {
+                if let detail {
                     // One cell for both, so it is as tall as the taller.
                     ZStack(alignment: .topLeading) {
-                        if !detailRoom.isEmpty { Text(detailRoom).hidden() }
-                        Text(detail)
+                        if let detailRoom { Text(plain: detailRoom).hidden() }
+                        Text(plain: detail)
                             .foregroundStyle(theme.textSecondary)
                     }
                     .scaledFont(13)
@@ -96,20 +96,20 @@ private struct SettingField: ViewModifier {
 }
 
 struct ToggleRow: View {
-    let label: String
-    let detail: String
+    let label: LocalizedStringResource
+    var detail: LocalizedStringResource?
     @Binding var isOn: Bool
 
     var body: some View {
         SettingRow(label: label, detail: detail) {
-            Toggle(label, isOn: $isOn)
+            Toggle(isOn: $isOn) { Text(plain: label) }
                 .labelsHidden()
         }
     }
 }
 
 struct ChoicePills<Value: Hashable>: View {
-    let choices: [(value: Value, title: String)]
+    let choices: [(value: Value, title: LocalizedStringResource)]
     @Binding var selection: Value
 
     var body: some View {
@@ -126,21 +126,23 @@ struct ChoicePills<Value: Hashable>: View {
 
 /// A pill naming the choice made that opens a menu of them, called `label` by VoiceOver
 struct ChoiceMenu<Value: Hashable>: View {
-    let label: String
-    let choices: [(value: Value, title: String)]
+    let label: LocalizedStringResource
+    let choices: [(value: Value, title: LocalizedStringResource)]
     @Binding var selection: Value
 
     var body: some View {
-        let title = choices.first { $0.value == selection }?.title ?? ""
+        let title = choices.first { $0.value == selection }.map { String(localized: $0.title) } ?? ""
         Menu {
             // A picker, so the choice made is ticked
-            Picker(label, selection: $selection) {
-                ForEach(choices.indices, id: \.self) { Text(choices[$0].title).tag(choices[$0].value) }
+            Picker(selection: $selection) {
+                ForEach(choices.indices, id: \.self) { Text(plain: choices[$0].title).tag(choices[$0].value) }
+            } label: {
+                Text(plain: label)
             }
         } label: {
-            PillLabel(title: title, small: true)
+            PillLabel(title: "\(title)", small: true)
         }
-        .accessibilityLabel(label)
+        .accessibilityLabel(Text(plain: label))
         .accessibilityValue(title)
     }
 }

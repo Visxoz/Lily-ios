@@ -217,7 +217,7 @@ struct PageHeaderView: View {
                         Button("Rename") { edit(.rename) }
                         Divider()
                         Picker("Who can see it", selection: privacy) {
-                            ForEach(PlaylistPrivacy.allCases, id: \.self) { Text($0.title).tag($0) }
+                            ForEach(PlaylistPrivacy.allCases, id: \.self) { Text(plain: $0.title).tag($0) }
                         }
                         .pickerStyle(.inline)
                         Divider()
@@ -228,7 +228,7 @@ struct PageHeaderView: View {
                         .frame(width: target, height: 44)
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("More")
+                .accessibilityLabel("More options")
             }
         }
     }
@@ -308,7 +308,7 @@ private struct HeaderText<Trailing: View>: View {
         let subtitle = Text(header.subtitle).fontWeight(.bold)
         let meta = Text(header.meta).foregroundStyle(secondary)
         switch (header.subtitle.isEmpty, header.meta.isEmpty) {
-        case (false, false): Text("\(subtitle)  •  \(meta)")
+        case (false, false): Text(joining: [subtitle, Text(verbatim: "  •  "), meta])
         case (false, true): subtitle
         case (true, false): meta
         case (true, true): EmptyView()

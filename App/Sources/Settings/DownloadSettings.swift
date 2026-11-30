@@ -33,7 +33,7 @@ struct DownloadSettings: View {
                 ChoicePills(choices: [25, 50, 100, 200].map { ($0, "\($0) songs") }, selection: $settings.value.smartDownloadCount)
             }
         }
-        SettingRow(label: "Downloads", detail: "\(Formatting.songs(downloads.songCount)), \(downloads.bytes.formatted(.byteCount(style: .file)))") {
+        SettingRow(label: "Downloads", detail: "\(downloads.songCount) songs, \(downloads.bytes.formatted(.byteCount(style: .file)))") {
             PillButton(title: "Remove all", small: true) { confirming = true }
                 .disabled(downloads.isEmpty)
         }

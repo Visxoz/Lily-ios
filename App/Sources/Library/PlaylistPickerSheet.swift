@@ -53,7 +53,7 @@ struct PlaylistPickerSheet: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     row("New playlist", new: true) { naming = true }
                     ForEach(playlists) { playlist in
-                        row(playlist.title, ticked: playlist.contains) { add(to: playlist) }
+                        row("\(playlist.title)", ticked: playlist.contains) { add(to: playlist) }
                     }
                     if playlists.isEmpty {
                         Text("You have no playlists of your own yet.")
@@ -78,13 +78,13 @@ struct PlaylistPickerSheet: View {
         }
     }
 
-    private func row(_ title: String, new: Bool = false, ticked: Bool = false, action: @escaping () -> Void) -> some View {
+    private func row(_ title: LocalizedStringResource, new: Bool = false, ticked: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 if new {
                     IconView(icon: .add, size: 20, colour: theme.text)
                 }
-                Text(title)
+                Text(plain: title)
                     .scaledFont(14, weight: new ? .semibold : .regular)
                     .foregroundStyle(theme.text)
                     .lineLimit(1)

@@ -33,7 +33,7 @@ struct SignInScreen<Session>: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.panel)
-                .navigationTitle(site.title)
+                .navigationTitle(Text(plain: site.title))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

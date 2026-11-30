@@ -30,14 +30,14 @@ struct PlaylistImportAction: ViewModifier {
             guard !file.rows.isEmpty else { return app.showToast("Found no songs in \u{201C}\(file.name)\u{201D}") }
             app.sheet = .importPlaylist(file)
         } catch {
-            app.showToast(sentence(for: error))
+            app.showToast("\(sentence(for: error))")
         }
     }
 
     @concurrent
     private static func read(_ url: URL) async throws -> PlaylistFile {
         guard let data = try PickedFile.data(at: url, limit: maxBytes) else {
-            throw YTMError(.refused, "The file is too big to be a playlist.")
+            throw YTMError(.refused, String(localized: "The file is too big to be a playlist."))
         }
         let (rows, cut) = ImportRow.rows(in: data)
         return PlaylistFile(name: url.deletingPathExtension().lastPathComponent, rows: rows, cut: cut)

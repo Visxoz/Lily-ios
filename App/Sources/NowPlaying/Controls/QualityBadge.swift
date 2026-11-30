@@ -12,7 +12,7 @@ struct QualityBadge: View {
         let filled = stream.isPremium && compact
         HStack(spacing: 0) {
             if stream.isPremium, !compact {
-                Text("PREMIUM")
+                Text(verbatim: "PREMIUM")
                     .scaledFont(10, weight: .heavy)
                     .foregroundStyle(theme.onColour)
                     .padding(.horizontal, 6)

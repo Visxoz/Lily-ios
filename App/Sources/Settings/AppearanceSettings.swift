@@ -7,12 +7,13 @@ struct AppearanceSettings: View {
     var body: some View {
         @Bindable var settings = app.settings
         let accent = settings.value.accent
+        let accentDetail: LocalizedStringResource = accent == .artwork ? "Follows the artwork of the song playing." : "\(accent.name)"
         SettingRow(label: "Theme", stacked: true) {
             ChoicePills(choices: [(Look.dark, "Dark"), (.light, "Light"), (.black, "Black"), (.system, "System")], selection: $settings.value.look)
         }
         SettingRow(
             label: "Accent colour",
-            detail: accent == .artwork ? "Follows the artwork of the song playing." : accent.name,
+            detail: accentDetail,
             stacked: true
         ) {
             HStack(spacing: 6) {
@@ -45,9 +46,9 @@ struct AppearanceSettings: View {
         )
     }
 
-    private func swipeRow(_ label: String, detail: String = "", _ selection: Binding<SwipeAction>) -> some View {
+    private func swipeRow(_ label: LocalizedStringResource, detail: LocalizedStringResource? = nil, _ selection: Binding<SwipeAction>) -> some View {
         SettingRow(label: label, detail: detail) {
-            ChoiceMenu(label: label, choices: SwipeAction.allCases.map { ($0, $0.name) }, selection: selection)
+            ChoiceMenu(label: label, choices: SwipeAction.allCases.map { ($0, "\($0.name)") }, selection: selection)
         }
     }
 }
@@ -58,12 +59,12 @@ private struct SpotifyRow: View {
     @State private var signedIn: Bool?
 
     var body: some View {
-        SettingRow(
-            label: "Spotify Canvas",
-            detail: signedIn == true
-                ? "Signed in: songs with a Canvas show it."
-                : "Each song's moving art from Spotify, where it has one, ahead of Apple Music's album covers. Uses your Spotify account."
-        ) {
+        // Typed, an optional ternary extracts only its first string
+        let detail: LocalizedStringResource = signedIn == true
+            ? "Signed in: songs with a Canvas show it."
+            : "Each song's moving art from Spotify, where it has one, ahead of Apple Music's album covers. Uses your Spotify account."
+        let brand = "Spotify Canvas"
+        SettingRow(label: "\(brand)", detail: detail) {
             switch signedIn {
             case true?:
                 PillButton(title: "Sign out", small: true) {

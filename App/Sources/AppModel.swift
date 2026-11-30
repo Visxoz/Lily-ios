@@ -135,7 +135,7 @@ final class AppModel {
         theme = Theme(settings: settings.value, artworkAccent: nil, system: .dark)
         // Here, for the app's life: a view's task would end with a scene teardown, and the one-consumer stream with it.
         Task { [weak self, toasts = player.toasts] in
-            for await message in toasts { self?.showToast(message) }
+            for await message in toasts { self?.showToast("\(message)") }
         }
     }
 
@@ -331,14 +331,14 @@ final class AppModel {
             let message: String?
             do {
                 try await signIn(service)
-                message = await service.username.map { "Scrobbling to \(service.name) as \($0)" }
+                message = await service.username.map { String(localized: "Scrobbling to \(service.name) as \($0)") }
             } catch {
                 // Cancelled, the user stopped waiting, which needs no word.
                 message = Task.isCancelled ? nil : sentence(for: error)
             }
             guard let self, !Task.isCancelled else { return }
             scrobbleWaits[id] = nil
-            if let message { showToast(message) }
+            if let message { showToast("\(message)") }
         }
     }
 
@@ -347,8 +347,8 @@ final class AppModel {
     }
 
     /// `undo` adds an Undo button
-    func showToast(_ message: String, undo: (() -> Void)? = nil) {
-        toast = Toast(id: (toast?.id ?? 0) + 1, message: message, undo: undo)
+    func showToast(_ message: LocalizedStringResource, undo: (() -> Void)? = nil) {
+        toast = Toast(id: (toast?.id ?? 0) + 1, message: String(localized: message), undo: undo)
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: Self.toastFor)

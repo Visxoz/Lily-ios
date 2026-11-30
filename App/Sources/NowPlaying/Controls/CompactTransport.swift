@@ -26,11 +26,11 @@ struct CompactTransport<Title: View>: View {
         .haptic(.skip, trigger: skips)
     }
 
-    private func skip(_ icon: Icon, _ label: String, action: @escaping () -> Void) -> some View {
+    private func skip(_ icon: Icon, _ label: LocalizedStringResource, action: @escaping () -> Void) -> some View {
         IconButton(icon: icon, size: 44, iconSize: 26, colour: theme.text) {
             skips += 1
             action()
         }
-        .accessibilityLabel(label)
+        .accessibilityLabel(Text(plain: label))
     }
 }

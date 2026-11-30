@@ -5,7 +5,7 @@ struct PageStatus: View {
     enum Phase {
         case loading(Route)
         case failed(message: String, retry: () -> Void)
-        case empty(String)
+        case empty(LocalizedStringResource)
     }
 
     let phase: Phase
@@ -32,7 +32,7 @@ struct PageStatus: View {
                 }
                 .padding(48)
             case .empty(let message):
-                Message(text: message)
+                Message(text: String(localized: message))
                     .padding(48)
             }
         }

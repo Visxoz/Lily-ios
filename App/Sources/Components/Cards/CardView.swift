@@ -57,7 +57,7 @@ private struct PinBadge: View {
     var body: some View {
         if app.isPinned(card) {
             IconView(icon: .pin, size: 14, colour: theme.accent)
-                .accessibilityLabel("Pinned")
+                .accessibilityLabel("Pinned to your library")
         }
     }
 }

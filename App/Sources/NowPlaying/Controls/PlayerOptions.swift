@@ -4,13 +4,18 @@ import YTMCore
 extension PlayerAction {
     var name: String {
         switch self {
-        case .sleepTimer: "Sleep timer"
+        case .sleepTimer: String(localized: "Sleep timer")
         case .airPlay: "AirPlay"
-        case .lyrics: "Lyrics"
-        case .upNext: "Up next"
-        case .saveToPlaylist: "Save to playlist"
-        case .pin: "Pin to library"
-        case .bestPart: "Best part"
+        case .lyrics: String(localized: "Lyrics")
+        case .upNext: String(localized: "Up next")
+        case .saveToPlaylist: String(localized: "Save to playlist")
+        case .pin: String(localized: "Pin to library")
+        case .bestPart: String(localized: "Best part")
+        case .goToArtist: String(localized: "Go to artist")
+        case .goToAlbum: String(localized: "Go to album")
+        case .copyLink: String(localized: "Copy link")
+        case .share: String(localized: "Share")
+        case .block: String(localized: "Block artist")
         }
     }
 }
@@ -42,24 +47,32 @@ struct PlayerOptions: View {
         switch action {
         case .sleepTimer: SleepTimerMenu()
         case .airPlay: AirPlayButton()
-        case .lyrics: opener(.lyrics, icon: .lyrics, action: action)
-        case .upNext: opener(.upNext, icon: .queue, action: action)
-        case .saveToPlaylist:
-            IconButton(icon: .saveToPlaylist, size: 44, iconSize: 22) { app.addToPlaylist(track) }
-                // Dimmed, not hidden, so signing in doesn't shift the row.
-                .disabled(!app.isSignedIn)
-                .accessibilityLabel(action.name)
+        case .lyrics: plain(.lyrics, action) { open(.lyrics) }
+        case .upNext: plain(.queue, action) { open(.upNext) }
+        // Dimmed, not hidden, so signing in doesn't shift the row.
+        case .saveToPlaylist: plain(.saveToPlaylist, action) { app.addToPlaylist(track) }.disabled(!app.isSignedIn)
         case .pin:
             let card = Card(song: track)
             IconButton(icon: .pin, size: 44, iconSize: 22, active: app.isPinned(card)) { app.togglePin(card) }
                 .disabled(!app.canPin)
                 .accessibilityLabel(app.pinTitle(card))
         case .bestPart: BestPartButton()
+        case .goToArtist: plain(.account, action) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
+        case .goToAlbum: plain(.album, action) { app.openAlbum(of: track) }.disabled(track.album == nil)
+        case .copyLink: plain(.link, action) { app.copyLink(track.link) }
+        case .share: plain(.share, action) { app.share(track.link, title: track.title) }
+        case .block:
+            let artist = track.artists.first
+            IconButton(icon: .block, size: 44, iconSize: 22, active: artist.map(app.isBlocked) ?? false) {
+                if let artist { app.toggleBlock(artist) }
+            }
+            .disabled(artist == nil)
+            .accessibilityLabel(artist.map(app.blockTitle) ?? action.name)
         }
     }
 
-    private func opener(_ tab: PanelTab, icon: Icon, action: PlayerAction) -> some View {
-        IconButton(icon: icon, size: 44, iconSize: 22) { open(tab) }
+    private func plain(_ icon: Icon, _ action: PlayerAction, run: @escaping () -> Void) -> some View {
+        IconButton(icon: icon, size: 44, iconSize: 22, action: run)
             .accessibilityLabel(action.name)
     }
 }

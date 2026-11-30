@@ -44,7 +44,7 @@ struct ProgressRing: View {
         .padding(line / 2)
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel(fraction > 0 ? "Downloading, \(Int(fraction * 100)) percent" : "Waiting to download")
+        .accessibilityLabel(fraction > 0 ? Text("Downloading, \(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))") : Text("Waiting to download"))
     }
 }
 
@@ -118,10 +118,10 @@ struct TrackDownloadButton: View {
             DownloadStateIcon(state: state, size: 22, frame: 40)
         }
         .buttonStyle(PressScale(scale: 0.88, animation: .easeOut(duration: 0.09)))
-        .accessibilityLabel(label(state))
+        .accessibilityLabel(Text(plain: label(state)))
     }
 
-    private func label(_ state: DownloadState) -> String {
+    private func label(_ state: DownloadState) -> LocalizedStringResource {
         switch state {
         case .none: "Download"
         case .waiting, .downloading: "Downloading"

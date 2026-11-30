@@ -9,11 +9,18 @@ extension AppModel {
         let (now, id) = subscribe ? (header.subscribed, header.channelId) : (header.saved, header.playlistId)
         guard let now, let id, !libraryEdits.contains(id) else { return }
         let on = !now
-        let (done, what) = switch (subscribe, on) {
-        case (false, true): ("Saved to your library", "save it to your library")
-        case (false, false): ("Removed from your library", "remove it from your library")
-        case (true, true): ("Subscribed to \(header.title)", "subscribe")
-        case (true, false): ("Unsubscribed from \(header.title)", "unsubscribe")
+        // Split, a switched tuple extracts only its first string
+        let done: LocalizedStringResource = switch (subscribe, on) {
+        case (false, true): "Saved to your library"
+        case (false, false): "Removed from your library"
+        case (true, true): "Subscribed to \(header.title)"
+        case (true, false): "Unsubscribed from \(header.title)"
+        }
+        let failed: (String) -> LocalizedStringResource = switch (subscribe, on) {
+        case (false, true): { "Couldn't save it to your library: \($0)" }
+        case (false, false): { "Couldn't remove it from your library: \($0)" }
+        case (true, true): { "Couldn't subscribe: \($0)" }
+        case (true, false): { "Couldn't unsubscribe: \($0)" }
         }
         libraryEdits.insert(id)
         let route = model.route
@@ -33,7 +40,7 @@ extension AppModel {
             // Again on success too, as a load answered before YouTube had the change shows it undone.
             showInLibrary(route, model, subscribe: subscribe, id: id, on: failure == nil ? on : !on)
             if let failure {
-                showToast("Couldn't \(what): \(sentence(for: failure))")
+                showToast(failed(sentence(for: failure)))
                 return
             }
             // The Library pages list what was saved, so they load afresh.
@@ -65,6 +72,10 @@ extension AppModel {
         blocked.contains(where: artist.matches)
     }
 
+    func blockTitle(_ artist: ArtistRef) -> String {
+        isBlocked(artist) ? String(localized: "Unblock \(artist.name)") : String(localized: "Block \(artist.name)")
+    }
+
     func toggleBlock(_ artist: ArtistRef) {
         showToast(settings.value.toggleBlock(artist) ? "Blocked \(artist.name)" : "Unblocked \(artist.name)")
     }
@@ -74,7 +85,7 @@ extension AppModel {
 
     /// For the menu and the player's button.
     func pinTitle(_ card: Card) -> String {
-        isPinned(card) ? "Unpin from library" : PlayerAction.pin.name
+        isPinned(card) ? String(localized: "Unpin from library") : PlayerAction.pin.name
     }
 
     func isPinned(_ card: Card) -> Bool {

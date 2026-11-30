@@ -20,7 +20,7 @@ struct Scrubber: View {
                 BarSlider(
                     value: length > 0 ? position / length : 0,
                     buffered: player.bufferedFraction,
-                    valueText: "\(played) of \(total)",
+                    valueText: String(localized: "\(played) of \(total)"),
                     changed: { scrubbing = $0 }
                 ) { fraction in
                     player.seek(to: fraction * length)

@@ -44,15 +44,15 @@ private struct ReplayContent: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let summary {
-                        let minutes = Text("\(summary.minutes.formatted()) \(summary.minutes == 1 ? "minute" : "minutes") listened").fontWeight(.bold)
+                        let minutes = Text("\(summary.minutes) minutes listened").fontWeight(.bold)
                         let plays = Text(Formatting.plays(summary.plays)).foregroundStyle(theme.textSecondary)
-                        (summary.plays == 0 ? Text("Nothing played yet") : Text("\(minutes)  •  \(plays)"))
+                        (summary.plays == 0 ? Text("Nothing played yet") : Text(joining: [minutes, Text(verbatim: "  •  "), plays]))
                             .scaledFont(14)
                             .foregroundStyle(theme.text)
                     }
                     ChoiceMenu(
                         label: "Period",
-                        choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, Self.title($0, current: current, calendar: calendar)) },
+                        choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, "\(Self.title($0, current: current, calendar: calendar))") },
                         // Blank until the new period loads, never stale numbers
                         selection: Binding { period } set: {
                             if $0 != period { summary = nil }
@@ -83,17 +83,17 @@ private struct ReplayContent: View {
 
     private static func sections(_ summary: ReplaySummary) -> [YTMCore.Section] {
         [
-            YTMCore.Section.tracks("Top songs", summary.songs, mode: .section),
-            YTMCore.Section.cards("Top artists", summary.artists, layout: .carousel),
-            YTMCore.Section.cards("Top albums", summary.albums, layout: .carousel),
+            YTMCore.Section.tracks(String(localized: "Top songs"), summary.songs, mode: .section),
+            YTMCore.Section.cards(String(localized: "Top artists"), summary.artists, layout: .carousel),
+            YTMCore.Section.cards(String(localized: "Top albums"), summary.albums, layout: .carousel),
         ].compactMap(\.self)
     }
 
     private static func title(_ period: ReplayPeriod, current: ReplayMonth, calendar: Calendar) -> String {
         switch period {
-        case .month(current): "This month"
-        case .year(current.year): "This year"
-        case .allTime: "All time"
+        case .month(current): String(localized: "This month")
+        case .year(current.year): String(localized: "This year")
+        case .allTime: String(localized: "All time")
         case .month(let month):
             calendar.date(from: DateComponents(year: month.year, month: month.month))?.formatted(.dateTime.month(.wide).year()) ?? ""
         case .year(let year): String(year)

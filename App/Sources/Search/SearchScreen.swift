@@ -5,7 +5,7 @@ struct SearchScreen: View {
     private static let suggestDelay: Duration = .milliseconds(150)
     private static let suggestFrom = 2
     private static let suggestionLimit = 8
-    private static let filters = ["All"] + SearchKind.allCases.map(\.title)
+    private static let filters: [LocalizedStringResource] = ["All"] + SearchKind.allCases.map { "\($0.title)" }
 
     @Environment(AppModel.self) private var app
     @State private var query = ""

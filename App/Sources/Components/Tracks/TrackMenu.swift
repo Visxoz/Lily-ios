@@ -102,7 +102,7 @@ struct BlockItem: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Button(app.isBlocked(artist) ? "Unblock \(artist.name)" : "Block \(artist.name)") { app.toggleBlock(artist) }
+        Button(app.blockTitle(artist)) { app.toggleBlock(artist) }
     }
 }
 

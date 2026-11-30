@@ -72,12 +72,12 @@ private struct ImportStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if cut {
-                Text("Only the first \(ImportRow.maxRows.formatted()) songs are here, as many as a playlist holds.")
+                Text("Only the first \(ImportRow.maxRows) songs are here, as many as a playlist holds.")
             }
             if let songs = matches.songs {
-                Text(songs.isEmpty ? "No songs to add" : "\(Formatting.songs(songs.count)) will be added")
+                Text(songs.isEmpty ? "No songs to add" : "\(songs.count) songs will be added")
                 if !matches.failed.isEmpty {
-                    Text("Couldn't search for \(Formatting.songs(matches.failed.count)). YouTube may be busy or you may be offline.")
+                    Text("Couldn't search for \(matches.failed.count) songs. YouTube may be busy or you may be offline.")
                     PillButton(title: "Retry", small: true) { matches.attempt += 1 }
                 }
             } else {
@@ -99,12 +99,12 @@ private struct MatchRow: View {
         let shown = song ?? row.track
         TrackRowLabel(
             track: shown, number: index + 1, numbered: false, dimmed: song == nil,
-            note: found == .matched || found == .searching ? nil : found.rawValue
+            note: found == .matched || found == .searching ? nil : String(localized: found.label)
         )
         .padding(.horizontal, Metrics.pagePadding)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([shown.title, shown.artistNames].filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityValue(found.rawValue)
+        .accessibilityValue(Text(plain: found.label))
     }
 
     private func state(matched: Bool) -> RowState {
@@ -114,11 +114,17 @@ private struct MatchRow: View {
     }
 }
 
-private enum RowState: String {
-    case matched = "Matched"
-    case noMatch = "No match"
-    case failed = "Couldn't search"
-    case searching = "Searching"
+private enum RowState {
+    case matched, noMatch, failed, searching
+
+    var label: LocalizedStringResource {
+        switch self {
+        case .matched: "Matched"
+        case .noMatch: "No match"
+        case .failed: "Couldn't search"
+        case .searching: "Searching"
+        }
+    }
 }
 
 /// A class, so answers change collections in place

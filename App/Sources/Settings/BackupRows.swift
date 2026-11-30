@@ -22,7 +22,7 @@ struct BackupRows: View {
         ) { result in
             switch result {
             case .success: app.showToast("Settings backed up")
-            case .failure(let error): app.showToast(sentence(for: error))
+            case .failure(let error): app.showToast("\(sentence(for: error))")
             }
         }
         SettingRow(label: "Restore settings", detail: "Replaces your settings with a backup's.") {
@@ -51,9 +51,9 @@ struct BackupRows: View {
         do {
             let data = try await offMain { [settings = app.settings.value] in try SettingsBackup.data(of: settings) }
             let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
-            backup = BackupFile(name: "Lily settings \(day).json", data: data)
+            backup = BackupFile(name: String(localized: "Lily settings \(day).json"), data: data)
         } catch {
-            app.showToast(sentence(for: error))
+            app.showToast("\(sentence(for: error))")
         }
     }
 
@@ -62,7 +62,7 @@ struct BackupRows: View {
             // Backups are a few KB, past 1 MB isn't one
             restoring = try await offMain { try SettingsBackup.settings(from: PickedFile.data(at: picked.get(), limit: 1_000_000) ?? Data()) }
         } catch {
-            app.showToast(sentence(for: error))
+            app.showToast("\(sentence(for: error))")
         }
     }
 }

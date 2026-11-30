@@ -7,7 +7,7 @@ struct SoundSettings: View {
     var body: some View {
         @Bindable var settings = app.settings
         SettingRow(
-            label: "Normalise volume", detail: Self.normaliseDetail(settings.value.normalise), detailRoom: Self.normaliseDetail(.off),
+            label: "Normalise volume", detail: Self.normaliseDetail(settings.value.normalise), detailRoom: Self.normaliseRoom,
             stacked: true
         ) {
             ChoicePills(choices: [(Normalise.off, "Off"), (.quiet, "Quiet"), (.normal, "Normal")], selection: $settings.value.normalise)
@@ -35,13 +35,13 @@ struct SoundSettings: View {
         )
         ToggleRow(label: "Mono", detail: "Both sides in each ear, for listening with one earbud.", isOn: $settings.value.mono)
         let balance = Self.balanceDetail(settings.value.balance)
-        SettingRow(label: "Balance", detail: balance) {
+        SettingRow(label: "Balance", detail: "\(balance)") {
             BarSlider(value: Double(settings.value.balance + 1) / 2, valueText: balance, changed: setBalance, committed: setBalance)
                 .frame(width: 160)
                 .accessibilityLabel("Balance")
         }
         SettingRow(label: "Reverb", detail: "Plays the music as if in a room, a hall or a cathedral.") {
-            ChoiceMenu(label: "Reverb", choices: Reverb.allCases.map { ($0, $0.name) }, selection: $settings.value.reverb)
+            ChoiceMenu(label: "Reverb", choices: Reverb.allCases.map { ($0, "\($0.name)") }, selection: $settings.value.reverb)
         }
     }
 
@@ -55,11 +55,17 @@ struct SoundSettings: View {
     }
 
     private static func balanceDetail(_ balance: Float) -> String {
-        guard balance != 0 else { return "Centre" }
-        return "\(balance < 0 ? "Left" : "Right") \(Int((abs(balance) * 100).rounded()))%"
+        guard balance != 0 else { return String(localized: "Centre") }
+        let percent = Double(abs(balance)).formatted(.percent.precision(.fractionLength(0)))
+        return balance < 0 ? String(localized: "Left \(percent)") : String(localized: "Right \(percent)")
     }
 
-    private static func normaliseDetail(_ normalise: Normalise) -> String {
+    /// Longest in this language, keeps the row's height
+    private static let normaliseRoom = Normalise.allCases.map { normaliseDetail($0) }.max {
+        String(localized: $0).count < String(localized: $1).count
+    }
+
+    private static func normaliseDetail(_ normalise: Normalise) -> LocalizedStringResource {
         switch normalise {
         case .off: "Plays every track as it was mastered, leaving loud ones loud and quiet ones quiet."
         case .quiet: "Plays every track at a similar loudness, a little quieter than Normal."

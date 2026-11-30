@@ -24,7 +24,7 @@ struct AccountButton: View {
                 .contentShape(Circle())
         }
         .accessibilityLabel("Settings")
-        .accessibilityValue(app.hasUpdate ? "Update available" : "")
+        .accessibilityValue(app.hasUpdate ? String(localized: "Update available") : "")
     }
 }
 
