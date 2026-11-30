@@ -112,13 +112,13 @@ import Network
         engine.send { $0.shutDown() }
     }
 
-    /// Replaces anything playing without a fade.
-    public func play(_ item: AudioItem, from seconds: Double = 0, paused: Bool = false) {
+    /// `blending` blends out of the item sounding if this one is ready soon at its rate
+    public func play(_ item: AudioItem, from seconds: Double = 0, paused: Bool = false, blending: Bool = false) {
         session += 1
         currentID = item.id
         isPlaying = !paused
         let session = session
-        engine.send { $0.play(item, from: seconds, paused: paused, session: session) }
+        engine.send { $0.play(item, from: seconds, paused: paused, blending: blending, session: session) }
     }
 
     /// Replaces any item queued before; nil clears it. Its download starts now.

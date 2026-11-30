@@ -274,6 +274,8 @@ final class FakeMusic: MusicService {
     private(set) var nextSung = Sung()
     private(set) var seeks: [Double] = []
     private(set) var log: [String] = []
+    /// Items that blended out of the one before
+    private(set) var blended: [String] = []
     /// Records of whole files in the play cache, by cache key
     var cached: [String: Data] = [:]
 
@@ -285,8 +287,9 @@ final class FakeMusic: MusicService {
         cached.filter { $0.key.hasPrefix(prefix) }.map(\.value)
     }
 
-    func play(_ item: AudioItem, from seconds: Double, paused: Bool) {
+    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool) {
         played.append((item, seconds, paused))
+        if blending { blended.append(item.id) }
         currentTime = seconds
         next = nil
         log.append("play \(item.id)")

@@ -26,7 +26,7 @@ extension PlayerController {
         let shuffling = settings.value.shuffle != .off
         let start = index ?? (shuffling ? queue.randomBelow(tracks.count) : 0)
         replaceQueue(with: tracks, start: start, shuffle: shuffling)
-        startCurrent()
+        startCurrent(blending: true)
         return true
     }
 
@@ -131,7 +131,7 @@ extension PlayerController {
         replaceQueue(with: [track], start: 0, shuffle: settings.value.shuffle != .off)
         // Autoplay would otherwise ask for the same radio once this starts.
         playback.extending = true
-        startCurrent()
+        startCurrent(blending: true)
         queueRadio(of: track.id, forAutoplay: false)
     }
 

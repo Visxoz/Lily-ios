@@ -1,0 +1,67 @@
+import AVFoundation
+
+/// Fade on skip, blending out of the item sounding once the new one is ready
+extension PlaybackEngine {
+    static let skipBlendSeconds = 0.4
+    /// Short so a join stays whole, long enough that a lost render cycle barely clicks
+    static let joinFadeInSeconds = 0.001
+    /// Any longer feels slower than a cut
+    static let skipWait = DispatchTimeInterval.milliseconds(300)
+
+    /// False away from 1x, where held sound doubles a join, or in Automix's varispeed, which it would undo
+    func blend(into item: AudioItem, from seconds: Double) -> Bool {
+        guard !paused, graph.speed == 1, playerRunning, skippedFrom == nil, let from = heard, producing === from,
+              from.warp == nil, fade == nil, !scheduled.isEmpty else { return false }
+        dropNext()
+        guard let track = open(item, at: seconds, announcingStart: true) else {
+            clear()
+            return true
+        }
+        skippedFrom = from
+        hear(track, from: seconds)
+        // Offline has no clock, so the caller cuts the wait
+        guard !graph.engine.isInManualRenderingMode else { return true }
+        let session = session
+        queue.asyncAfter(deadline: .now() + Self.skipWait) { [self] in
+            assumeIsolated { engine in
+                if engine.session == session { engine.cutSkip() }
+            }
+        }
+        return true
+    }
+
+    func cutSkip() {
+        if skippedFrom != nil { restartPlayer(dropping: true) }
+    }
+
+    /// False while the item skipped to opens, then blends or cuts
+    func settleSkip() -> Bool {
+        guard let from = skippedFrom, let track = producing else { return true }
+        let supply: PacketDecoder.Supply = track.sampleRate == nil ? .waiting : track.supply()
+        if track.failure == nil, supply == .waiting { return false }
+        // Another rate can't share the player
+        let resume = !paused && track.sampleRate == from.sampleRate && supply != .ended ? unrendered(from) : nil
+        // Within what's decoded, so never waiting on the download
+        let frames = resume.map { min(Int64(Self.skipBlendSeconds * $0.rate), from.position - $0.frame) } ?? 0
+        if let resume, frames > 0 {
+            from.seek(to: Double(resume.frame) / resume.rate)
+            fade = Fade(from: from, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: .crossfade, rate: resume.rate))
+            // Made before the stop, so the restart is back to back
+            if let (buffer, entry) = nextBuffer() {
+                // Only at 1x, so no held sound, and the reverb's tail rings on
+                resetPlayer(joining: true)
+                schedule(buffer, entry)
+                return true
+            }
+        }
+        fade = nil
+        resetPlayer(dropping: true)
+        return true
+    }
+
+    /// The frame after the last render, which the device plays whatever the player does
+    private func unrendered(_ track: Track) -> (frame: Int64, rate: Double)? {
+        guard let rate = track.sampleRate, let (seconds, _, pace) = sounding(track) else { return nil }
+        return (Int64(((seconds + graph.renderSeconds * pace) * rate).rounded()), rate)
+    }
+}

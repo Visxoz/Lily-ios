@@ -37,6 +37,11 @@ struct PlaybackSettings: View {
             }
         }
         ToggleRow(
+            label: "Fade on skip",
+            detail: "Blends briefly into the song you skip to, rather than cutting. At 1× speed only.",
+            isOn: $settings.value.fadeOnSkip
+        )
+        ToggleRow(
             label: "Pause when unplugged",
             detail: "Pauses when headphones or the device playing are unplugged, rather than carrying on through another.",
             isOn: $settings.value.pauseOnUnplug

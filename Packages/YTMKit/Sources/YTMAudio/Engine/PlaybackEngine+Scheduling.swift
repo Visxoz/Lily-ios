@@ -2,6 +2,7 @@ import AVFoundation
 
 extension PlaybackEngine {
     func fill() {
+        guard settleSkip() else { return }
         // Paused with the output stopped, `resume` remakes the schedule, so one buffer is enough to announce the start.
         let target = paused && !graph.engine.isRunning ? 1 : frames(Self.aheadSeconds)
         while aheadFrames < target, let (buffer, entry) = nextBuffer() {
@@ -17,7 +18,7 @@ extension PlaybackEngine {
         Int(seconds * (producing?.sampleRate ?? 48_000))
     }
 
-    private func nextBuffer() -> (AVAudioPCMBuffer, Scheduled)? {
+    func nextBuffer() -> (AVAudioPCMBuffer, Scheduled)? {
         while let track = producing, track.decoder != nil {
             if let fade {
                 return mixedBuffer(track, under: fade)
@@ -184,7 +185,7 @@ extension PlaybackEngine {
         return true
     }
 
-    private func schedule(_ buffer: AVAudioPCMBuffer, _ entry: Scheduled) {
+    func schedule(_ buffer: AVAudioPCMBuffer, _ entry: Scheduled) {
         var entry = entry
         if scheduled.isEmpty, graph.playerFormat != buffer.format {
             resetPlayer()
@@ -193,9 +194,9 @@ extension PlaybackEngine {
                 return
             }
         }
-        if fadeInNext, let out = buffer.floatChannelData {
-            Crossfade.fadeIn(out, count: entry.frames, over: Int(Self.fadeInSeconds * buffer.format.sampleRate))
-            fadeInNext = false
+        if let fadeIn = fadeInNext, let out = buffer.floatChannelData {
+            Crossfade.fadeIn(out, count: entry.frames, over: Int(fadeIn * buffer.format.sampleRate))
+            fadeInNext = nil
         }
         // The player ran dry before this buffer, so it starts the next item at once.
         if scheduled.isEmpty, let heard, entry.track !== heard {
@@ -330,8 +331,11 @@ extension PlaybackEngine {
         aheadFrames = 0
         playerFrames = 0
         playerRunning = false
-        fadeInNext = true
-        graph.resetSound(dropping: dropping)
+        fadeInNext = joining ? Self.joinFadeInSeconds : Self.fadeInSeconds
+        if !joining { graph.resetSound(dropping: dropping) }
+        // Nothing left to blend out of
+        skippedFrom?.cancel()
+        skippedFrom = nil
     }
 
     func startPlayer() {
@@ -356,15 +360,20 @@ extension PlaybackEngine {
         guard let heard, let rate = heard.sampleRate,
               let last = scheduled.last(where: { $0.track === heard }) else { return }
         let end = Double(last.first + last.song) / rate
-        guard playerRunning, let (sample, hostTime) = graph.renderedSample(),
-              let entry = scheduled.first(where: { $0.track === heard && sample < $0.start + Int64($0.frames) })
-        else {
+        guard let (seconds, hostTime, pace) = sounding(heard) else {
             clock.pin(min(clock.position(), end), since: nil)
             return
         }
+        clock.pin(seconds, since: hostTime, limit: end, pace: pace)
+    }
+
+    /// `track`'s second at the last render's host time, and its song seconds per second
+    func sounding(_ track: Track) -> (seconds: Double, hostTime: UInt64?, pace: Double)? {
+        guard playerRunning, let rate = track.sampleRate, let (sample, hostTime) = graph.renderedSample(),
+              let entry = scheduled.first(where: { $0.track === track && sample < $0.start + Int64($0.frames) }) else { return nil }
         let pace = Double(entry.song) / Double(entry.frames)
         let frame = Double(entry.first) + Double(max(sample - entry.start, 0)) * pace
-        clock.pin(max(frame / rate - graph.held * pace, 0), since: hostTime, limit: end, pace: pace)
+        return (max(frame / rate - graph.held * pace, 0), hostTime, pace)
     }
 
     func updateBuffering() {

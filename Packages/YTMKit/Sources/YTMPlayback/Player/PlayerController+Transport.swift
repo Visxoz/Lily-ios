@@ -26,7 +26,7 @@ extension PlayerController {
     public func next() {
         playback.failures = 0
         countSleepSong()
-        next(user: true)
+        next(user: true, blending: true)
     }
 
     /// Skips a song disliked or blocked, stopping on it at the queue's end or a repeat of it alone, rather than
@@ -58,7 +58,7 @@ extension PlayerController {
         }
         if queue.back(repeat: repeatMode) != nil {
             playback.failures = 0
-            startCurrent()
+            startCurrent(blending: true)
         }
     }
 
@@ -66,7 +66,7 @@ extension PlayerController {
         if queue.jump(to: index) != nil {
             forgetCurrentRefusal()
             playback.failures = 0
-            startCurrent()
+            startCurrent(blending: true)
         }
     }
 
@@ -131,10 +131,10 @@ extension PlayerController {
     }
 
     /// With `user` false the song played through, which ends the run of failures.
-    func next(user: Bool) {
+    func next(user: Bool, blending: Bool = false) {
         if !user { playback.failures = 0 }
         if queue.advance(user: user, repeat: repeatMode) != nil {
-            startCurrent()
+            startCurrent(blending: blending)
             return
         }
         guard settings.value.autoplay, !queue.isEmpty, let seed = queue.current?.id else {
@@ -152,7 +152,7 @@ extension PlayerController {
                 await pending.value
                 guard let self, !Task.isCancelled, playback.generation == generation else { return }
                 if queue.advance(user: true, repeat: repeatMode) != nil {
-                    startCurrent()
+                    startCurrent(blending: blending)
                     return
                 }
             }
@@ -166,18 +166,20 @@ extension PlayerController {
             case .failure(let error): Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
             }
             if queue.advance(user: true, repeat: repeatMode) != nil {
-                startCurrent()
+                startCurrent(blending: blending)
             } else {
                 stopAtQueueEnd()
             }
         }
     }
 
-    func startCurrent() {
+    /// `blending` for a song the user chose, with Fade on skip and its stream at hand
+    func startCurrent(blending: Bool = false) {
         guard let track = queue.current else {
             stop()
             return
         }
+        let blends = blending && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id
         // Choosing a song since a call began outranks resuming when it ends.
         forgetInterruptionResume()
         let recorded = playback.playRecorded == playback.generation
@@ -203,17 +205,18 @@ extension PlayerController {
         for task in [resolving, queueing, autoplay, reopenWait] { task?.cancel() }
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
+        let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
         // The output runs on while the stream resolves, so iOS keeps the app running, and the system's Now Playing,
         // through a slow fetch.
-        audio.stop(keepingOutput: true)
+        if !blends || prefetched == nil { audio.stop(keepingOutput: true) }
         playback.itemID = nil
         present(track, at: resumePosition())
         updateBuffering()
         publishPlayback()
         // A stream resolved ahead needs no await, so the song loads on this turn and the quality badge never shows
         // empty in between.
-        if let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id) {
-            load(track, prefetched)
+        if let prefetched {
+            load(track, prefetched, blending: blends)
             return
         }
         stream = nil
@@ -236,17 +239,19 @@ extension PlayerController {
         }
     }
 
-    private func load(_ track: Track, _ prefetched: StreamPrefetcher.Prefetched) {
+    private func load(_ track: Track, _ prefetched: StreamPrefetcher.Prefetched, blending: Bool = false) {
         show(prefetched.stream)
         let start = resumePosition()
         do {
             let item = try audioItem(for: track, stream: prefetched.stream)
             playback.itemID = item.id
             activateAudioSession()
-            audio.play(item, from: start, paused: !isPlaying)
+            audio.play(item, from: start, paused: !isPlaying, blending: blending)
             // Kept with when it was resolved, so previous, a jump back or repeat one plays it again without asking.
             prefetcher.storePlaying(track.id, prefetched)
         } catch {
+            // The old song was left sounding for the blend
+            if blending { audio.stop(keepingOutput: true) }
             playbackFailed(track.title, error.message)
         }
     }

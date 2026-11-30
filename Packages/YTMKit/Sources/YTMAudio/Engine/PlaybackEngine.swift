@@ -51,6 +51,8 @@ actor PlaybackEngine {
     var nextSung = Sung()
     var plan: FadePlan?
     var fade: Fade?
+    /// Still sounding while the item skipped to opens
+    var skippedFrom: Track?
     /// The item heard has ended, and the next is still opening.
     var awaitingNext = false
 
@@ -62,7 +64,8 @@ actor PlaybackEngine {
     /// Bumped as the player or the output stops, so completions of its old buffers are ignored.
     var generation = 0
     var playerRunning = false
-    var fadeInNext = true
+    /// The next buffer's fade-in seconds
+    var fadeInNext: Double? = PlaybackEngine.fadeInSeconds
     var paused = false
     var buffering = false
     /// Bumped by every pause and resume, so a stale delayed stop does nothing.
@@ -102,8 +105,9 @@ actor PlaybackEngine {
 
     // MARK: Commands
 
-    func play(_ item: AudioItem, from seconds: Double, paused: Bool, session: UInt64) {
+    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool = false, session: UInt64) {
         self.session = session
+        if blending, !paused, blend(into: item, from: seconds) { return }
         observeOutputChanges()
         clear()
         self.paused = paused
@@ -113,13 +117,18 @@ actor PlaybackEngine {
         guard let track = open(item, at: seconds, announcingStart: true) else { return }
         // Sent after the download's first job, so the output wakes while the first range is in flight, not after it.
         if !paused { send { _ = $0.graph.start() } }
+        hear(track, from: seconds)
+        // Said afresh for the new item
+        buffering = false
+        updateBuffering()
+    }
+
+    /// Clock held until its first sound
+    func hear(_ track: Track, from seconds: Double) {
         heard = track
         producing = track
         clock.pin(seconds, since: nil)
         describeHeard()
-        // Said again for the new item, as the player drops what came before it.
-        buffering = false
-        updateBuffering()
     }
 
     func setNext(_ item: AudioItem?, _ transition: Transition, sung: Sung = Sung(), session: UInt64) {
