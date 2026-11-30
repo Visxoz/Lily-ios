@@ -10,6 +10,7 @@ enum AppSheet: Identifiable, Hashable {
     case signIn
     case spotifySignIn
     case addToPlaylist(Track)
+    case importPlaylist(PlaylistFile)
 
     var id: Self { self }
 }

@@ -30,21 +30,29 @@ extension PlayerController {
     /// Saves the queue as a private playlist, such as "Queue 14 November 2026", answering its card for Library to
     /// show at once, as YouTube's list of playlists takes a while to hold one just made. Signed in only.
     public func saveQueueAsPlaylist() async -> Card? {
-        let ids = Array(queue.items.map(\.id))
+        await savePlaylist(Date.now.formatted(Self.playlistTitle), songs: Array(queue.items))
+    }
+
+    /// Saves `songs` as a private playlist, toasting the outcome
+    public func savePlaylist(_ title: String, songs: [Track]) async -> Card? {
+        let ids = songs.map(\.id)
         guard !ids.isEmpty else { return nil }
-        let thumbnail = queue.items.lazy.compactMap(\.thumbnail).first
-        let title = Date.now.formatted(Self.playlistTitle)
+        let thumbnail = songs.lazy.compactMap(\.thumbnail).first
         say("Saving \(Formatting.songs(ids.count)) as a playlist…")
+        let id: String, saved: Int
         do {
-            let id = try await music.createPlaylist(title: title, videoIds: ids)
+            id = try await music.createPlaylist(title: title, videoIds: ids)
+            saved = ids.count
             say("Saved as “\(title)”")
-            return Card(
-                kind: .playlist, id: id, title: title, subtitle: "Playlist • \(Formatting.songs(ids.count))", thumbnail: thumbnail
-            )
+        } catch let partly as PartlySaved {
+            id = partly.playlistId
+            saved = partly.saved
+            say("Saved only the first \(Formatting.songs(saved)) to “\(title)”: \(sentence(for: partly.reason))")
         } catch {
             say("Couldn't save the playlist: \(sentence(for: error))")
             return nil
         }
+        return Card(kind: .playlist, id: id, title: title, subtitle: "Playlist • \(Formatting.songs(saved))", thumbnail: thumbnail)
     }
 
     private static let playlistTitle = Date.VerbatimFormatStyle(

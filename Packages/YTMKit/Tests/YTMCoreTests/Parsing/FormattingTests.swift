@@ -27,6 +27,7 @@ import Testing
         #expect(Formatting.seconds("1:02:05") == 3725)
         #expect(Formatting.seconds("3.2M plays") == nil)
         #expect(Formatting.seconds("3:4") == nil)
+        #expect(Formatting.seconds("999999999999999999:00") == nil, "too long for a clock")
         #expect(Formatting.count("1.66K subscribers") == 1660)
         #expect(Formatting.count("3.2M plays") == 3_200_000)
         #expect(Formatting.count("12,345 views") == 12345)

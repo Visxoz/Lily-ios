@@ -47,7 +47,8 @@ public enum Formatting {
         guard (2...3).contains(parts.count), parts.dropFirst().allSatisfy({ $0.count == 2 }) else { return nil }
         var total = 0
         for part in parts {
-            guard !part.isEmpty, part.allSatisfy(\.isASCIIDigit), let n = Int(part) else { return nil }
+            // Over six digits is no clock and could overflow
+            guard (1...6).contains(part.count), part.allSatisfy(\.isASCIIDigit), let n = Int(part) else { return nil }
             total = total * 60 + n
         }
         return total

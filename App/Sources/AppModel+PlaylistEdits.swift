@@ -115,11 +115,15 @@ extension AppModel {
         )
     }
 
-    /// Signed in or out meanwhile, the playlist is the last account's, so Library is left be.
     func saveQueueAsPlaylist() {
+        savePlaylist { [player] in await player.saveQueueAsPlaylist() }
+    }
+
+    /// Library is left be if the account changes meanwhile
+    func savePlaylist(_ save: @escaping () async -> Card?) {
         let generation = accountGeneration
         Task {
-            guard let card = await player.saveQueueAsPlaylist(), generation == accountGeneration else { return }
+            guard let card = await save(), generation == accountGeneration else { return }
             editLibraryPlaylists { cards in
                 guard !cards.contains(where: { $0.id == card.id }) else { return false }
                 // First among the account's own, after Liked music.

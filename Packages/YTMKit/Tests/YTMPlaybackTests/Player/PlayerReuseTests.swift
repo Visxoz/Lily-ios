@@ -191,6 +191,13 @@ struct PlayerReuseTests {
         #expect(rig.player.libraryRevision == 0, "Library keeps its copy, which the card joins")
     }
 
+    @Test func aPlaylistPartlySavedStillAnswersItsCard() async throws {
+        let rig = await started()
+        rig.music.set { $0.playlistTakes = 1 }
+        let card = try #require(await rig.player.savePlaylist("Mine", songs: [song("a"), song("b")]))
+        #expect(card.id == "PL1" && card.subtitle == "Playlist • 1 song", "the playlist YouTube made, with the songs it took")
+    }
+
     @Test func aSkipWhileASongsRadioLoadsWaitsForIt() async {
         let rig = await started()
         rig.music.set { $0.radios["a"] = songs("b", "c") }

@@ -126,6 +126,8 @@ private struct SheetContent: View {
                 }
             case .addToPlaylist(let track):
                 PlaylistPickerSheet(track: track)
+            case .importPlaylist(let file):
+                PlaylistImportSheet(file: file)
             }
         }
         .overlay(alignment: .bottom) { ToastView() }

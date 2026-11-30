@@ -44,7 +44,13 @@ extension YTMusic {
         guard let id = created["playlistId"].string, !id.isEmpty else {
             throw YTMError(.parse, "YouTube didn't return the new playlist.")
         }
-        try await addToPlaylist(id, videoIds: Array(videoIds.dropFirst(first.count)))
+        for start in stride(from: first.count, to: videoIds.count, by: Self.perRequest) {
+            do {
+                try await addToPlaylist(id, videoIds: Array(videoIds[start..<min(start + Self.perRequest, videoIds.count)]))
+            } catch {
+                throw PartlySaved(playlistId: id, saved: start, reason: error)
+            }
+        }
         return id
     }
 
@@ -150,6 +156,13 @@ extension YTMusic {
         }
         return try await innerTube.post(endpoint, body: body, retries: retries)
     }
+}
+
+/// Made with only its first songs, adding the rest failed
+public struct PartlySaved: Error {
+    public let playlistId: String
+    public let saved: Int
+    public let reason: any Error
 }
 
 extension Rating {

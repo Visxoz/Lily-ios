@@ -59,7 +59,8 @@ struct BackupRows: View {
 
     private func read(_ picked: Result<URL, any Error>) async {
         do {
-            restoring = try await Self.decode(picked.get())
+            // Backups are a few KB, past 1 MB isn't one
+            restoring = try await offMain { try SettingsBackup.settings(from: PickedFile.data(at: picked.get(), limit: 1_000_000) ?? Data()) }
         } catch {
             app.showToast(sentence(for: error))
         }

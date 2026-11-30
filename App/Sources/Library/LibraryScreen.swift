@@ -3,6 +3,7 @@ import YTMCore
 
 struct LibraryScreen: View {
     @Environment(AppModel.self) private var app
+    @State private var importing = false
 
     var body: some View {
         Group {
@@ -34,6 +35,7 @@ struct LibraryScreen: View {
                 .accessibilityLabel("More")
             }
         }
+        .modifier(PlaylistImportAction(asked: $importing))
     }
 }
 

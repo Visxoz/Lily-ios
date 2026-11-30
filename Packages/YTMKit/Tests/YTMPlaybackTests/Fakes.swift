@@ -46,6 +46,8 @@ final class FakeMusic: MusicService {
         /// Batch tokens, as `PL#1`, that fail as YouTube's do: the page ends there, not whole.
         var failingBatches: Set<String> = []
         var ratings: [String: Rating] = [:]
+        /// Songs saved before a new playlist fails
+        var playlistTakes: Int?
         /// Where a play reported goes on to send its watch time.
         var watchTime: WatchTime?
         /// Streams, pages and cards' tracks held back until `release`, as a slow network.
@@ -236,6 +238,9 @@ final class FakeMusic: MusicService {
 
     func createPlaylist(title: String, videoIds: [String]) async throws -> String {
         log("create \(videoIds.count)")
+        if let takes = state.withLock(\.playlistTakes) {
+            throw PartlySaved(playlistId: "PL1", saved: takes, reason: YTMError(.refused, "YouTube didn't change the playlist."))
+        }
         return "PL1"
     }
 

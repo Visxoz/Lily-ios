@@ -32,11 +32,31 @@ enum LyricsMatch {
     /// The same name, the same version, a shared artist and within 3 s. Remasters count as the same, as their
     /// words and timing are.
     static func sameSong(_ track: Track, title: String, artist: String, duration: Double?) -> Bool {
-        guard let length = track.duration, let duration, abs(Double(length) - duration) <= 3,
-              parts(track.title) == parts(title)
-        else { return false }
+        guard let length = track.duration, let duration, abs(Double(length) - duration) <= 3 else { return false }
+        return sameName(track, title: title, artist: artist)
+    }
+
+    /// `sameSong` for a song without a length
+    static func sameName(_ track: Track, title: String, artist: String) -> Bool {
+        guard parts(track.title) == parts(title) else { return false }
         let theirs = Set(credits(artist))
         return track.artists.contains { credits($0.name).contains(where: theirs.contains) }
+    }
+
+    /// Every credited artist among the song's, when nothing else matches
+    static func allArtists(_ track: Track, artist: String) -> Bool {
+        let ours = Set(track.artists.flatMap { credits($0.name) }), theirs = credits(artist)
+        return !theirs.isEmpty && theirs.allSatisfy(ours.contains)
+    }
+
+    /// The same album name, editions aside
+    static func sameAlbum(_ album: String, _ other: String) -> Bool {
+        parts(album).name == parts(other).name
+    }
+
+    /// Editions a playlist keeps apart though their lyrics match
+    static func sameEdition(_ title: String, _ other: String) -> Bool {
+        parts(title, versions: editionWords).versions == parts(other, versions: editionWords).versions
     }
 
     /// Whether the candidate has mostly the reference's words in their order and, when both are timed, starts
@@ -94,6 +114,9 @@ enum LyricsMatch {
         "live", "remix", "mix", "acoustic", "sped", "slowed", "nightcore", "instrumental", "karaoke", "demo", "edit",
         "extended", "drumless", "reprise", "unplugged", "version", "cover", "orchestral", "rework",
     ]
+    private static let editionWords: Set<Substring> = [
+        "8d", "clean", "acapella", "acappella", "capella", "cappella", "recorded", "dub",
+    ]
 
     /// Calls `body` with each stretch outside brackets and each bracketed group, brackets included, in order.
     private static func scan(_ text: Substring, _ body: (Substring, _ bracketed: Bool) -> Void) {
@@ -121,7 +144,7 @@ enum LyricsMatch {
     }
 
     /// The name outside brackets and before any " - " suffix, and the version words in the rest.
-    private static func parts(_ title: String) -> (name: String, versions: Set<Substring>) {
+    private static func parts(_ title: String, versions kinds: Set<Substring> = versionWords) -> (name: String, versions: Set<Substring>) {
         var outside = "", rest = ""
         let kept = Self.title(title)
         scan(kept[...]) { part, bracketed in
@@ -135,7 +158,7 @@ enum LyricsMatch {
         // A title of symbols keeps them, lest "✨" and "🪐" both have no name and pass as one.
         if name.isEmpty { name = folded(outside).filter { !$0.isWhitespace } }
         if name.isEmpty { name = key(kept) }
-        return (name, Set(words(rest).filter(versionWords.contains)))
+        return (name, Set(words(rest).filter(kinds.contains)))
     }
 
     // MARK: - Artists
@@ -182,6 +205,11 @@ enum LyricsMatch {
             if lyrics.isSynced, first < tokens.count { tokens[first].start = lyrics.starts[line] }
         }
         return tokens
+    }
+
+    /// Infinite for a line without words
+    private static func firstStart(_ words: [[Lyrics.Word]], _ line: Int) -> Double {
+        words.indices.contains(line) ? words[line].first?.start ?? .infinity : .infinity
     }
 
     /// Han, kana and hangul.
