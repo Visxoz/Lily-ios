@@ -47,15 +47,34 @@ import Testing
         #expect(plain?.translations == [] && plain?.romanised == [])
     }
 
-    @Test func keepsBackgroundVocalsInlineAndTakesTranslatedSpansAside() {
+    @Test func setsBackgroundVocalsApartAndTakesTranslatedSpansAside() {
         let head = #"<translations><translation xml:lang="fr"><text for="L1">Tête</text></translation></translations>"#
         let read = lyrics(#"""
-            <p begin="1.000" end="2.500" lrc:key="L1"><span begin="1.000" end="1.500">Lorem</span> <span ttm:role="x-bg"><span begin="1.400" end="2.000">(Ip-</span><span begin="2.000" end="2.500">sum)</span></span><span ttm:role="x-translation" xml:lang="fr"><span begin="1.000" end="2.000">Autre</span></span><span ttm:role="x-roman">Roma</span></p>
+            <p begin="1.000" end="2.500" lrc:key="L1"><span begin="1.000" end="1.500">Lorem</span> <span ttm:role="x-bg"><span begin="1.400" end="2.000">(Ip-</span><span begin="2.000" end="2.500">sum)</span><span ttm:role="x-translation">Fond</span></span> <span begin="2.000" end="2.500">dolor</span><span ttm:role="x-translation" xml:lang="fr"><span begin="1.000" end="2.000">Autre</span></span><span ttm:role="x-roman">Roma</span></p>
+            <p begin="3.000" end="4.000"><span ttm:role="x-bg"><span begin="3.000" end="4.000">(Echo)</span></span></p>
             """#, head: head)
-        #expect(read?.lines == ["Lorem (Ip-sum)"])
-        #expect(read?.words == [[word("Lorem ", 1, 1.5), word("(Ip-", 1.4, 2), word("sum)", 2, 2.5)]])
-        #expect(read?.translations == ["Autre"], "the line's own over the head's")
-        #expect(read?.romanised == ["Roma"])
+        #expect(read?.lines == ["Lorem dolor", "(Echo)"], "a line sung only in the background is a line of its own")
+        #expect(read?.words == [[word("Lorem ", 1, 1.5), word("dolor", 2, 2.5)], [word("(Echo)", 3, 4)]])
+        #expect(read?.background == ["(Ip-sum)", ""])
+        #expect(read?.backgroundWords == [[word("(Ip-", 1.4, 2), word("sum)", 2, 2.5)], []])
+        #expect(read?.translations == ["Autre", ""], "the line's own over the head's, and never the background's")
+        #expect(read?.romanised == ["Roma", ""])
+        #expect(lyrics(#"<p begin="1.000" end="2.000">Lorem</p>"#)?.background == [], "none without any")
+    }
+
+    @Test func setsASecondSingersLinesTrailing() {
+        let agents = #"<ttm:agent type="person" xml:id="v2"/><ttm:agent type="group" xml:id="v1000"/>"#
+        let read = lyrics(#"""
+            <p begin="1.000" ttm:agent="v2">Lorem</p>
+            <p begin="2.000" ttm:agent="v1">Ipsum</p>
+            <p begin="3.000" ttm:agent="v1000">Dolor</p>
+            <p begin="4.000" ttm:agent="v3">Sit</p>
+            <p begin="5.000">Amet</p>
+            <p begin="6.000" ttm:agent="v1">Consectetur</p>
+            """#, head: agents, timing: "Line")
+        #expect(read?.trailing == [1, 5], "the first person to sing leads, as do groups and agents undeclared or missing")
+        let solo = lyrics(#"<p begin="1.000" ttm:agent="v1">Lorem</p><p begin="2.000" ttm:agent="v1">Ipsum</p>"#, timing: "Line")
+        #expect(solo?.trailing == [])
     }
 
     @Test func readsLineTimedDocuments() {

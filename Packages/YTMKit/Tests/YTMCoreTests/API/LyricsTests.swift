@@ -68,6 +68,19 @@ import Testing
         #expect(lyrics.sung == [0..<3, 12..<17, 22..<25, 35..<40])
     }
 
+    @Test func sungCountsBackgroundVocals() {
+        var lyrics = timedLines(["One"], [1], words: [words([(1, 2)])])
+        lyrics.backgroundWords = [words([(4, 5)])]
+        #expect(lyrics.sung == [1..<2, 4..<5])
+    }
+
+    @Test func decodesLyricsSavedBeforeDuetsAndBackgroundVocals() throws {
+        let saved = #"{"lines":["One"],"starts":[1],"ends":[],"words":[],"translations":[],"romanised":[],"source":"S"}"#
+        #expect(try JSONDecoder().decode(Lyrics.self, from: Data(saved.utf8)) == Lyrics(lines: ["One"], starts: [1], source: "S"))
+        let duet = Lyrics(lines: ["One", "Two"], trailing: [1], background: ["", "(two)"], backgroundWords: [[], words([(1, 2)])])
+        #expect(try JSONDecoder().decode(Lyrics.self, from: JSONEncoder().encode(duet)) == duet)
+    }
+
     @Test func sungIsUnknownWithoutTiming() {
         #expect(Lyrics(lines: ["One", "Two"]).sung == nil)
         #expect(Lyrics(lines: []).sung == nil)

@@ -11,9 +11,11 @@ struct LyricsPanel: View {
     @Environment(AppModel.self) private var app
     /// Here rather than in the options, which go while a pick reloads the lyrics
     @State private var sources: LyricsOptions.Sources?
+    @State private var phone = PhoneLyrics()
 
     var body: some View {
         let player = app.player
+        let settings = app.settings.value
         Group {
             switch player.lyrics {
             case .loading:
@@ -26,7 +28,12 @@ struct LyricsPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .skeleton()
             case .loaded(let lyrics):
-                LyricsLines(lyrics: lyrics, showsOptions: showsOptions, sources: $sources, close: close)
+                let made = phone.made(for: lyrics.lines)
+                LyricsLines(lyrics: lyrics, phone: made, showsOptions: showsOptions, sources: $sources, close: close)
+                    .phoneLyrics(
+                        phone, made: made, for: lyrics, id: player.current?.id, showsOptions: showsOptions,
+                        translating: settings.lyricsTranslation, romanising: settings.lyricsRomanisation
+                    )
             case .idle, .unavailable, .failed:
                 // A source with none always shows the options, the only way to another or back to Automatic
                 LyricsLines(
@@ -43,6 +50,8 @@ struct LyricsPanel: View {
 /// Scrolling by hand stops the following until a few seconds after the list comes to rest.
 private struct LyricsLines: View {
     let lyrics: Lyrics
+    /// The phone's translation and romanisation, for lyrics lacking their own
+    let phone: PhoneLyrics.Made?
     let showsOptions: Bool
     @Binding var sources: LyricsOptions.Sources?
     let close: () -> Void
@@ -67,19 +76,35 @@ private struct LyricsLines: View {
 
     var body: some View {
         let settings = app.settings.value
-        let romanise = settings.lyricsRomanisation && lyrics.isRomanised
-        let translate = settings.lyricsTranslation && lyrics.hasTranslations
+        let romanised = settings.lyricsRomanisation ? lyrics.romanised(or: phone) : []
+        let translations = settings.lyricsTranslation ? lyrics.translations(or: phone) : []
         VStack(spacing: 0) {
-            if showsOptions { LyricsOptions(lyrics: lyrics, sources: $sources, current: $current) }
-            lines(romanise: romanise, translate: translate, offset: app.player.lyricsPick.seconds)
+            if showsOptions {
+                LyricsOptions(
+                    lyrics: lyrics, romanises: lyrics.isRomanised || phone?.romaniser != nil,
+                    translates: lyrics.hasTranslations || phone?.pair != nil, sources: $sources, current: $current
+                )
+            }
+            lines(romanised: romanised, translations: translations, offset: app.player.lyricsPick.seconds)
+                // Only the lines fade, not the options or header
+                .mask {
+                    VStack(spacing: 0) {
+                        // Solid at rest, so the first line is clear
+                        Self.topFade
+                            .overlay { Color.black.opacity(underTop ? 0 : 1) }
+                            .animation(Theme.normal, value: underTop)
+                            .frame(height: Self.topFadeHeight)
+                        SidePanel.fade
+                    }
+                }
         }
         // Rows change height as extras show or hide.
-        .onChange(of: romanise) { glide() }
-        .onChange(of: translate) { glide() }
+        .onChange(of: romanised.isEmpty) { glide() }
+        .onChange(of: translations.isEmpty) { glide() }
     }
 
     /// `offset` moves the lines later, earlier below zero
-    private func lines(romanise: Bool, translate: Bool, offset: Double) -> some View {
+    private func lines(romanised: [String], translations: [String], offset: Double) -> some View {
         let synced = lyrics.isSynced
         let wordSynced = lyrics.isWordSynced
         let background = lyrics.hasBackground
@@ -90,8 +115,11 @@ private struct LyricsLines: View {
                     LyricLine(
                         text: lyrics.lines[index],
                         words: wordSynced && index == current ? lyrics.words[index] : [],
-                        romanised: romanise ? lyrics.romanised[index] : "",
-                        translation: translate ? lyrics.translations[index] : "",
+                        romanised: romanised.isEmpty ? "" : romanised[index],
+                        translation: translations.isEmpty ? "" : translations[index],
+                        background: background ? lyrics.background[index] : "",
+                        backgroundWords: backgroundWordSynced && index == current ? lyrics.backgroundWords[index] : [],
+                        trailing: lyrics.trailing.contains(index),
                         lit: !synced || index == current,
                         // Only the lit line fills by the clock, so a nudge redraws it alone
                         offset: index == current ? offset : 0
@@ -99,8 +127,10 @@ private struct LyricsLines: View {
                         .onTapGesture { if synced { seek(to: index, offset: offset) } }
                         .accessibilityAddTraits(synced ? .isButton : [])
                 }
-                if !lyrics.source.isEmpty {
-                    Text(lyrics.source)
+                let translatedHere = !lyrics.hasTranslations && translations.contains { !$0.isEmpty }
+                let foot = [lyrics.source, translatedHere ? "Translated on this phone" : ""].filter { !$0.isEmpty }
+                if !foot.isEmpty {
+                    Text(foot.joined(separator: "\n"))
                         .scaledFont(12)
                         .foregroundStyle(theme.textSecondary)
                 }

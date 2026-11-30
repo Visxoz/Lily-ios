@@ -8,6 +8,8 @@ struct LyricsOptions: View {
     typealias Sources = (id: String, found: [LyricsSource: Lyrics])
 
     let lyrics: Lyrics
+    /// From the lyrics or the phone
+    let romanises: Bool, translates: Bool
     /// Asked for only once the sources are opened
     @Binding var sources: Sources?
     /// The line lit, which Share starts at
@@ -32,12 +34,12 @@ struct LyricsOptions: View {
     private var options: some View {
         let settings = app.settings
         let pick = app.player.lyricsPick
-        if lyrics.isRomanised {
+        if romanises {
             Pill(title: "Romanisation", active: settings.value.lyricsRomanisation, compact: true) {
                 settings.value.lyricsRomanisation.toggle()
             }
         }
-        if lyrics.hasTranslations {
+        if translates {
             Pill(title: "Translation", active: settings.value.lyricsTranslation, compact: true) {
                 settings.value.lyricsTranslation.toggle()
             }

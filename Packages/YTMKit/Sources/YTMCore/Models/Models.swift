@@ -250,7 +250,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
 
     public init(
         lines: [String], starts: [Double] = [], ends: [Double] = [], words: [[Word]] = [], translations: [String] = [],
-        romanised: [String] = [], source: String = ""
+        romanised: [String] = [], trailing: IndexSet = [], background: [String] = [], backgroundWords: [[Word]] = [],
+        source: String = ""
     ) {
         self.lines = lines
         self.starts = starts
@@ -262,6 +263,21 @@ public struct Lyrics: Codable, Hashable, Sendable {
         self.background = background
         self.backgroundWords = backgroundWords
         self.source = source
+    }
+
+    /// Older saves lack duets and background vocals
+    public init(from decoder: any Decoder) throws {
+        let file = try decoder.container(keyedBy: CodingKeys.self)
+        lines = try file.decode([String].self, forKey: .lines)
+        starts = try file.decode([Double].self, forKey: .starts)
+        ends = try file.decode([Double].self, forKey: .ends)
+        words = try file.decode([[Word]].self, forKey: .words)
+        translations = try file.decode([String].self, forKey: .translations)
+        romanised = try file.decode([String].self, forKey: .romanised)
+        trailing = try file.decodeIfPresent(IndexSet.self, forKey: .trailing) ?? []
+        background = try file.decodeIfPresent([String].self, forKey: .background) ?? []
+        backgroundWords = try file.decodeIfPresent([[Word]].self, forKey: .backgroundWords) ?? []
+        source = try file.decode(String.self, forKey: .source)
     }
 
     public var isSynced: Bool { !starts.isEmpty && starts.count == lines.count }
