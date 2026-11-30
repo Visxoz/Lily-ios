@@ -10,6 +10,14 @@ derived=$out/DerivedData
 app=$derived/Build/Products/Release-iphoneos/Lily.app
 
 rm -rf "$out/Payload" "$out/Lily.ipa"
+# CI passes the Last.fm keys, a local build keeps its own file
+if [[ -n ${CI:-} ]]; then
+  if [[ -z ${LASTFM_API_KEY:-} || -z ${LASTFM_API_SECRET:-} ]]; then
+    print "::error::The LASTFM_API_KEY and LASTFM_API_SECRET secrets are missing."
+    exit 1
+  fi
+  printf 'LASTFM_API_KEY = %s\nLASTFM_API_SECRET = %s\n' "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > "$root/Config/Secrets.xcconfig"
+fi
 # Post-processing strips the symbol table, which otherwise names every source
 # file and object file by its full path on the build machine.
 xcodebuild -project "$root/Lily.xcodeproj" -scheme Lily -configuration Release \

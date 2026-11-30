@@ -1,49 +1,100 @@
-# Run by hand, it builds main into the nightly pre-release, replacing the last one. GitHub's latest
-# release skips pre-releases, so the app's update check and the stores' source never offer it.
+# Builds new app changes on main as a pre-release named after the next version, which the update
+# check and stores never offer as they only read the latest release
 name: Nightly
 
 on:
+  schedule:
+    # Off the hour, GitHub delays or drops runs on it
+    - cron: '47 23 * * *'
   workflow_dispatch:
 
 permissions: {}
 
+# Never cancelled mid publish
 concurrency:
   group: nightly
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:
     shell: bash
 
 jobs:
+  prepare:
+    name: Prepare
+    # Forks have neither the secrets nor the runner
+    if: github.repository == 'Visxoz/Lily-ios' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+      skip: ${{ steps.version.outputs.skip }}
+    steps:
+      # History for the tags, file contents only at HEAD
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - id: version
+        run: |
+          skip() {
+            echo "$1"
+            echo skip=true >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          tags=$(git tag --points-at HEAD 'v*')
+          [[ -z $tags ]] || skip "HEAD already has a release or nightly: $tags"
+          previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
+          git diff --quiet "$previous" HEAD -- App Packages Lily.xcodeproj Config scripts/build-ipa.sh \
+            && skip "Nothing in the app changed since $previous."
+
+          version=$(grep -oE 'MARKETING_VERSION = [^;]+' Lily.xcodeproj/project.pbxproj | cut -d' ' -f3 | sort -u)
+          if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::MARKETING_VERSION should be one version, the same in every configuration, not: $version"
+            exit 1
+          fi
+          # An untagged version is mid release, its build would never be offered that release
+          git rev-parse -q --verify "refs/tags/v$version" > /dev/null || skip "$version is being released."
+          version=$(awk -F. -v OFS=. '{ while (NF < 3) $(NF + 1) = 0; $NF++; print }' <<< "$version")
+          day=$(date -u +%Y%m%d)
+          build=$day
+          n=1
+          while git rev-parse -q --verify "refs/tags/v$version-nightly.$build" > /dev/null; do
+            n=$((n + 1))
+            build=$day.$n
+          done
+          echo "Nightly $version-nightly.$build, since $previous."
+          printf 'version=%s\nprevious=%s\n' "$version-nightly.$build" "$previous" >> "$GITHUB_OUTPUT"
+
   nightly:
     name: Nightly
-    if: github.ref == 'refs/heads/main'
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:
       contents: write
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
     steps:
-      # The whole history, for the notes' commits since the last release.
+      # History for the notes, file contents only at HEAD
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
-      - name: Add the Last.fm keys
+      - name: Build Lily.ipa
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-        run: |
-          if [[ -z $LASTFM_API_KEY || -z $LASTFM_API_SECRET ]]; then
-            echo "::error::The LASTFM_API_KEY and LASTFM_API_SECRET secrets are missing."
-            exit 1
-          fi
-          printf 'LASTFM_API_KEY = %s\nLASTFM_API_SECRET = %s\n' "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > Config/Secrets.xcconfig
-
-      - name: Build Lily.ipa
         run: zsh scripts/build-ipa.sh
 
       - name: Publish the nightly
@@ -51,19 +102,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          previous=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
           {
-            printf 'Built from %s and not offered as an update: open `Lily.ipa` with your store by hand. The stores stay on %s.\n\n' "${GITHUB_SHA::7}" "$previous"
-            zsh scripts/release-notes.sh --plain nightly "$previous"
+            printf 'A nightly build of the newest changes, which may have rough edges. It is never offered as an update: open `Lily.ipa` with your store by hand.\n\n'
+            printf 'Since %s:\n\n' "${PREVIOUS#v}"
+            zsh scripts/release-notes.sh --plain "$VERSION" "$PREVIOUS"
           } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" build/Lily.ipa --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
+            --title "Lily $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
-          if gh release view nightly --repo "$REPO" > /dev/null 2>&1; then
-            gh release delete nightly --repo "$REPO" --yes
-          fi
-          # Deleting a release keeps its tag, which would hold the new nightly on the old commit.
-          tagged=$(gh api "repos/$REPO/git/matching-refs/tags/nightly" --jq 'any(.[]; .ref == "refs/tags/nightly")')
-          if [[ $tagged == true ]]; then
-            gh api --method DELETE "repos/$REPO/git/refs/tags/nightly"
-          fi
-          gh release create nightly build/Lily.ipa --repo "$REPO" --target "$GITHUB_SHA" --prerelease \
-            --title "Lily nightly (${GITHUB_SHA::7})" --notes-file "$RUNNER_TEMP/notes.md"
+      # Keeps the newest seven, tags too
+      - name: Remove old nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          old=$(gh release list --repo "$REPO" --limit 200 --json tagName,isPrerelease,publishedAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9.]+-nightly\\.")))] | sort_by(.publishedAt) | reverse | .[7:] | .[].tagName')
+          for tag in $old; do
+            echo "Removing $tag."
+            gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes
+          done

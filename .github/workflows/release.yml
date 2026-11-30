@@ -80,18 +80,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Add the Last.fm keys
+      - name: Build Lily.ipa
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-        run: |
-          if [[ -z $LASTFM_API_KEY || -z $LASTFM_API_SECRET ]]; then
-            echo "::error::The LASTFM_API_KEY and LASTFM_API_SECRET secrets are missing."
-            exit 1
-          fi
-          printf 'LASTFM_API_KEY = %s\nLASTFM_API_SECRET = %s\n' "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > Config/Secrets.xcconfig
-
-      - name: Build Lily.ipa
         run: zsh scripts/build-ipa.sh
 
       - name: Write the app source
