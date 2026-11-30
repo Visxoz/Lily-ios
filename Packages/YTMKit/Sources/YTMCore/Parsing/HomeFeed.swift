@@ -8,17 +8,21 @@ enum HomeFeed {
     static let continuations = 8
     static let listLimit = 10
     /// The web feed's Listen again, which YouTube's phone apps show as Speed dial.
-    static let speedDialId = "FEmusic_listen_again"
+    private static let speedDialId = "FEmusic_listen_again"
     static let speedDialTitle = "Speed dial"
     /// For when the title leads nowhere; the feed is always in English (`InnerTube.language`).
     private static let speedDialTitles: Set<String> = ["Listen again", speedDialTitle]
+    private static let quickPicksTitle = "Quick picks"
+    private static let mixedForYouTitle = "Mixed for you"
+    /// Home's title for a shelf by where its More leads
+    private static let titlesByMore = [speedDialId: speedDialTitle, "FEmusic_mixed_for_you": mixedForYouTitle]
     /// The shelves Home shows, in this order: those made from the account's own listening.
     static let shelfOrder = [
-        speedDialTitle, "Quick picks", "Forgotten favorites", "Trending songs for you", "Mixed for you",
+        speedDialTitle, quickPicksTitle, "Forgotten favorites", "Trending songs for you", mixedForYouTitle,
         "Fresh finds, old favorites",
     ]
     /// Of `shelfOrder`, the song lists; the rest are carousels, but Speed dial.
-    static let songShelves: Set = ["Quick picks", "Trending songs for you"]
+    static let songShelves: Set = [quickPicksTitle, "Trending songs for you"]
     /// The latest plays mixed into YouTube's Speed dial, which seldom has them, one after every `recentEvery` of its
     /// own picks, so they never lead it.
     static let recentPlays = 5
@@ -70,26 +74,33 @@ enum HomeFeed {
             switch Renderers.section(wrapped, context: context) {
             case .tracks(var shelf)?:
                 shelf.tracks = Array(shelf.tracks.prefix(listLimit))
+                // A known list keeps its title, as Trending can come as a copy of Quick picks
+                if !shelfOrder.contains(shelf.title), isQuickPicks(wrapped) { shelf.title = quickPicksTitle }
                 return .tracks(shelf)
             case let section?:
-                return asSpeedDial(section)
+                return withKnownTitle(section)
             case nil:
                 return nil
             }
         }
     }
 
-    /// Listen again as Speed dial; any other section as it is.
-    private static func asSpeedDial(_ section: Section) -> Section {
-        guard case .cards(var shelf) = section, isSpeedDial(shelf), !shelf.cards.isEmpty else { return section }
-        shelf.title = speedDialTitle
-        shelf.layout = .speedDial
-        return .cards(shelf)
+    /// Quick picks whatever YouTube calls it, the only list whose songs start their own radio
+    private static func isQuickPicks(_ wrapped: JSON) -> Bool {
+        let row = wrapped.onlyValue?.value["contents"][0]["musicResponsiveListItemRenderer"] ?? .missing
+        let title = Renderers.columnText(row["flexColumns"][0]).runs.first ?? .missing
+        return title["navigationEndpoint", "watchEndpoint", "playlistId"].string?.hasPrefix("RDAMVM") == true
     }
 
-    private static func isSpeedDial(_ shelf: CardSection) -> Bool {
-        if case .browse(let id, _)? = shelf.more, id == speedDialId { return true }
-        return speedDialTitles.contains(shelf.title)
+    /// Card shelves under Home's titles, whatever YouTube calls them
+    private static func withKnownTitle(_ section: Section) -> Section {
+        guard case .cards(var shelf) = section, !shelf.cards.isEmpty else { return section }
+        if case .browse(let id, _)? = shelf.more, let title = titlesByMore[id] { shelf.title = title }
+        if speedDialTitles.contains(shelf.title) {
+            shelf.title = speedDialTitle
+            shelf.layout = .speedDial
+        }
+        return .cards(shelf)
     }
 
     /// YouTube orders shelves differently each load, so each in `shelfOrder` is held until all above it arrive and
@@ -125,7 +136,7 @@ enum HomeFeed {
     /// A whole feed, such as the saved one, as `release` shows it; one saved by an earlier version has Listen again
     /// under that name.
     static func arranged(_ sections: [Section]) -> [Section] {
-        var held = sections.map(asSpeedDial)
+        var held = sections.map(withKnownTitle)
         return release(&held, after: [], done: true)
     }
 

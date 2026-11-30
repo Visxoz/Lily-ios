@@ -35,6 +35,21 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(mixes.layout == .carousel && mixes.cards[0].subtitle == "Juice WRLD, MXZI", "subtitles as YouTube words them")
     }
 
+    @Test func knowsShelvesByWhatTheyHoldNotTheirTitles() throws {
+        let radioRow = #"{"musicResponsiveListItemRenderer":{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song","navigationEndpoint":{"watchEndpoint":{"videoId":"r1","playlistId":"RDAMVMr1","params":"wAEB"}}}]}}}]}}"#
+        let mixes = #"{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Your mixes","navigationEndpoint":{"browseEndpoint":{"browseId":"FEmusic_mixed_for_you"}}}]}}},"contents":[\#(mixTile)]}}"#
+        let page = try json(#"""
+        {"continuationContents":{"sectionListContinuation":{"contents":[
+          \#(carousel("Covers and remixes", [row(1)])), \#(carousel("Song mixes", [radioRow])), \#(mixes),
+          \#(carousel("Trending songs for you", [radioRow]))]}}}
+        """#)
+        #expect(
+            HomeFeed.nextPage(page).sections.map(\.title)
+                == ["Covers and remixes", "Quick picks", "Mixed for you", "Trending songs for you"],
+            "a list whose songs each start a radio is Quick picks, one whose More opens a known page takes its title"
+        )
+    }
+
     @Test func readsSongListsAndGridsAmongTheCarousels() throws {
         let page = try json(#"""
         {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
