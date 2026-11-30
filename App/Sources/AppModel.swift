@@ -47,7 +47,7 @@ final class AppModel {
 
     var tab: AppTab = .home
     var sheet: AppSheet? {
-        // Closing Now Playing under its picker or lyric card leaves their bindings set, so it would reopen with them
+        // Else Now Playing would reopen with its picker or lyric card
         didSet {
             guard sheet != .nowPlaying else { return }
             if nowPlayingPicker != nil { nowPlayingPicker = nil }
@@ -64,7 +64,7 @@ final class AppModel {
     var lyricShare: LyricShare?
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
-    /// A search from a quick action, Siri or Shortcuts, taken by the Search tab as it shows, empty for the field alone
+    /// From a quick action, Siri or Shortcuts, empty to open the field alone
     var requestedSearch: String?
     /// The last session is restored, which quick actions and intents wait for
     private(set) var isRestored = false
@@ -85,7 +85,7 @@ final class AppModel {
     private(set) var blocked: [ArtistRef] = []
     /// Whether Library lists albums by artist, kept apart likewise.
     private(set) var albumsByArtist = false
-    /// Kept apart likewise, so shuffle or mute don't redraw the player.
+    /// Kept apart likewise, so shuffle or mute don't redraw the player
     private(set) var playerButtons = Settings().playerButtons
     /// Likewise, as every song row reads them
     private(set) var swipes = (left: Settings().swipeLeft, right: Settings().swipeRight)
@@ -120,6 +120,7 @@ final class AppModel {
     /// Each scrobbling service's wait to connect, which outlives Settings.
     private var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var downloadTime = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored var historyTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
 
     init() {
@@ -193,7 +194,7 @@ final class AppModel {
         for await _ in done {}
     }
 
-    /// Replaces each mirrored setting only when it changes, so views reading it redraw only then.
+    /// Assigned only on change, so views reading them redraw only then
     func followMirroredSettings() async {
         let changes = Observations { [settings] in
             (
@@ -346,7 +347,6 @@ final class AppModel {
         scrobbleWaits.removeValue(forKey: ObjectIdentifier(service))?.cancel()
     }
 
-    /// `undo` adds an Undo button
     func showToast(_ message: LocalizedStringResource, undo: (() -> Void)? = nil) {
         toast = Toast(id: (toast?.id ?? 0) + 1, message: String(localized: message), undo: undo)
         toastTask?.cancel()
@@ -357,7 +357,6 @@ final class AppModel {
         }
     }
 
-    /// Closes only a toast with Undo, running that first when `undoing`
     func closeToast(undoing: Bool) {
         guard let undo = toast?.undo else { return }
         if undoing { undo() }
