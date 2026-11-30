@@ -93,7 +93,7 @@ extension PlayerController {
         gapless.markTried(nextID)
         // A resolve ahead is only waited on, so a skip that cancels this still starts the song from it; one handed
         // back keeps its resolve time.
-        let source = streamSource(for: nextID, owning: false)
+        let source = streamSource(for: next, owning: false)
         let generation = playback.generation
         queueing = Task { [weak self] in
             let result = await Result(source)

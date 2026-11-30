@@ -269,10 +269,10 @@ import YTMCore
                 let signedIn = await music.isSignedIn
                 var stream = try await chooser.resolve(
                     videoId: track.id, wantPremium: signedIn && quality == .high, signedIn: signedIn, quality: quality,
-                    counting: false
+                    upload: track.isUpload, counting: false
                 )
                 let item = try PlayerController.audioItem(
-                    id: track.id, videoId: track.id, stream: stream, chooser: chooser, quality: quality, signedIn: signedIn,
+                    id: track.id, videoId: track.id, upload: track.isUpload, stream: stream, chooser: chooser, quality: quality, signedIn: signedIn,
                     local: false
                 )
                 try await audio.download(item, progress: report)

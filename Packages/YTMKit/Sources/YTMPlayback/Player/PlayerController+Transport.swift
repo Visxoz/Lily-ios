@@ -222,7 +222,7 @@ extension PlayerController {
         }
         stream = nil
 
-        let source = streamSource(for: track.id)
+        let source = streamSource(for: track)
         let generation = playback.generation
         resolving = Task { [weak self] in
             async let resolved = Result { try await source() }

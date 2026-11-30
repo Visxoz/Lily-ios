@@ -313,12 +313,16 @@ public struct MotionClip: Sendable {
     }
 
     /// Captures the settings and account now, so the work can run, and run again, off the main actor.
-    func resolver(for videoId: String) -> @Sendable () async throws -> ResolvedStream {
+    func resolver(for track: Track, counting: Bool = true) -> @Sendable () async throws -> ResolvedStream {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
+        let (videoId, upload) = (track.id, track.isUpload)
         let wantPremium = signedIn && quality == .high && playback.forceFree != videoId
         let reopening = playback.reopening(videoId)
         return cachedFallback(for: videoId) {
-            try await chooser.resolve(videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, reopening: reopening)
+            try await chooser.resolve(
+                videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, upload: upload, counting: counting,
+                reopening: reopening
+            )
         }
     }
 
@@ -334,7 +338,7 @@ public struct MotionClip: Sendable {
     func audioItem(for track: Track, stream: ResolvedStream) throws(YTMError) -> AudioItem {
         itemSerial += 1
         return try Self.audioItem(
-            id: "\(track.id)#\(itemSerial)", videoId: track.id, stream: stream,
+            id: "\(track.id)#\(itemSerial)", videoId: track.id, upload: track.isUpload, stream: stream,
             chooser: chooser, quality: streamQuality, signedIn: signedIn, local: downloads.holds(stream.url),
             record: { Self.record(of: stream) }
         )
@@ -342,8 +346,8 @@ public struct MotionClip: Sendable {
 
     /// `local` for a downloaded song's own file, the one URL the allowlist doesn't cover.
     nonisolated static func audioItem(
-        id: String, videoId: String, stream: ResolvedStream, chooser: StreamChooser, quality: AudioQuality, signedIn: Bool,
-        local: Bool, record: (@Sendable () -> Data?)? = nil
+        id: String, videoId: String, upload: Bool, stream: ResolvedStream, chooser: StreamChooser, quality: AudioQuality,
+        signedIn: Bool, local: Bool, record: (@Sendable () -> Data?)? = nil
     ) throws(YTMError) -> AudioItem {
         guard local || HostAllowlist.allows(stream.url) else { throw YTMError.blocked }
         // YouTube's loudness against its reference level, turned down or up while normalising.
@@ -356,7 +360,7 @@ public struct MotionClip: Sendable {
             refresh: { again in
                 let fresh = try await chooser.refresh(
                     videoId: videoId, wasPremium: stream.isPremium, itag: stream.itag,
-                    cutOff: again ? client.withLock { $0 } : nil, signedIn: signedIn, quality: quality
+                    cutOff: again ? client.withLock { $0 } : nil, signedIn: signedIn, quality: quality, upload: upload
                 )
                 client.withLock { $0 = fresh.client }
                 guard fresh.itag == stream.itag, fresh.contentLength == stream.contentLength else { throw Self.otherFile }

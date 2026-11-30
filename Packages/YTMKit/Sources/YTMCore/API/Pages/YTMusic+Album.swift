@@ -31,8 +31,9 @@ struct AlbumDetails {
     var tracks: [Track]
     var versions: Section?
 
+    /// A signed-out read can't see an upload's playlist
     var needsPlaylist: Bool {
-        tracks.contains(where: \.isVideo) || (tracks.last?.trackNumber ?? 0) < trackCount
+        !Renderers.isUploadPage(ref.id) && (tracks.contains(where: \.isVideo) || (tracks.last?.trackNumber ?? 0) < trackCount)
     }
 
     /// Swaps each music video for the playlist's song of the same title, and adds the playlist's tracks beyond the
@@ -70,7 +71,8 @@ struct AlbumDetails {
             meta: meta.compactMap(\.self).joined(separator: " • "),
             description: description,
             thumbnail: Thumbnail.pick(cover, edge: Thumbnail.header),
-            radioId: playlistId.map(YTMusic.radioId(forPlaylist:)),
+            // Uploads have no radio
+            radioId: Renderers.isUploadPage(ref.id) ? nil : playlistId.map(YTMusic.radioId(forPlaylist:)),
             playlistId: playlistId
         )
         header.saved = saved

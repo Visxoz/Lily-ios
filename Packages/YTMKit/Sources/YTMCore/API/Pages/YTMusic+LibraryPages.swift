@@ -36,17 +36,17 @@ extension YTMusic {
         switch list {
         case .songs:
             let shelf = try await libraryShelf(list)
-            var seen = Set<String>()
-            let (tracks, fetched) = Renderers.playlistRows(LibraryList.items(shelf), seen: &seen)
-            guard let section = Section.tracks("", tracks, mode: .section) else { return Page(header: header, sections: []) }
-            let more = Renderers.continuation(shelf).map { Continuation.tracks(token: $0, seen: seen, fetched: fetched) }
-            return Page(header: header, sections: [section], more: more)
+            return Self.songsPage(header, LibraryList.items(shelf), next: Renderers.continuation(shelf))
         case .playlists:
             cards = try await libraryPlaylists(all: true).cards
         case .albums, .artists, .podcasts:
             cards = try await libraryCards(try await libraryShelf(list), all: true)
         }
-        return Page(header: header, sections: [Section.cards("", cards, layout: .grid)].compactMap(\.self))
+        return Self.cardsPage(header, cards)
+    }
+
+    static func cardsPage(_ header: PageHeader, _ cards: [Card]) -> Page {
+        Page(header: header, sections: [Section.cards("", cards, layout: .grid)].compactMap(\.self))
     }
 
     /// Library as it last loaded, shown at once on the next start; the caller keeps it to the account it is for.
@@ -61,6 +61,14 @@ extension YTMusic {
 
     func requireSignIn(_ message: String) async throws {
         guard await auth.isSignedIn else { throw YTMError(.notSignedIn, message) }
+    }
+
+    /// The first batch, `more` fetches the rest
+    static func songsPage(_ header: PageHeader, _ items: [JSON], next token: String?) -> Page {
+        var seen = Set<String>()
+        let (tracks, fetched) = Renderers.playlistRows(items, seen: &seen)
+        guard let section = Section.tracks("", tracks, mode: .section) else { return Page(header: header, sections: []) }
+        return Page(header: header, sections: [section], more: token.map { .tracks(token: $0, seen: seen, fetched: fetched) })
     }
 
     private static func librarySection(_ list: LibraryList, _ shelf: JSON) -> Section? {
@@ -88,7 +96,7 @@ extension YTMusic {
         LibraryList.shelf(in: try await innerTube.continuation(list.token))
     }
 
-    private func libraryCards(_ shelf: JSON, all: Bool) async throws -> [Card] {
+    func libraryCards(_ shelf: JSON, all: Bool) async throws -> [Card] {
         var cards = Renderers.cards(LibraryList.items(shelf))
         if all { try await following(shelf, authenticated: true) { cards += Renderers.cards($0) } }
         return cards

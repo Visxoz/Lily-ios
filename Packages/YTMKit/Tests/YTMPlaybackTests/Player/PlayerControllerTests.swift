@@ -386,9 +386,20 @@ struct PlayerControllerTests {
         var stream = FakeMusic.stream("q")
         stream.loudnessDb = -2
         let item = try PlayerController.audioItem(
-            id: "q#1", videoId: "q", stream: stream, chooser: Rig().player.chooser, quality: .high, signedIn: false, local: false
+            id: "q#1", videoId: "q", upload: false, stream: stream, chooser: Rig().player.chooser, quality: .high, signedIn: false,
+            local: false
         )
         #expect(item.loudnessDB == 2)
+    }
+
+    @Test func anUploadKeepsItsMarkWhenItsURLIsRefreshed() async throws {
+        let music = FakeMusic()
+        let item = try PlayerController.audioItem(
+            id: "u#1", videoId: "u", upload: true, stream: FakeMusic.stream("u"), chooser: StreamChooser(music: music), quality: .high,
+            signedIn: true, local: false
+        )
+        _ = try await item.refresh(false)
+        #expect(music.calls == ["suspect", "premium u"], "only the signed-in web client")
     }
 
     @Test func pullsTheBufferedFractionOfTheSongLoaded() async {

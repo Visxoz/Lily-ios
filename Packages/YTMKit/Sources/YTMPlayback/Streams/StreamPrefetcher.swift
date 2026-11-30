@@ -170,7 +170,8 @@ extension PlayerController {
 
     /// Unless `owning`, a pending resolve is waited on but left in place, so cancelling the wait, as a skip does to
     /// gapless queueing, leaves it running.
-    func streamSource(for id: String, owning: Bool = true) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
+    func streamSource(for track: Track, owning: Bool = true) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
+        let id = track.id
         if let prefetched = localStream(id) ?? heldStream(id) ?? prefetcher.take(id) { return { prefetched } }
         let epoch = prefetcher.epoch
         if !owning, let pending = prefetcher.pendingTask(id) {
@@ -182,7 +183,7 @@ extension PlayerController {
                 return .init(stream: stream, resolvedAt: .now, epoch: epoch)
             }
         }
-        let resolve = resolver(for: id)
+        let resolve = resolver(for: track)
         return { .init(stream: try await resolve(), resolvedAt: .now, epoch: epoch) }
     }
 

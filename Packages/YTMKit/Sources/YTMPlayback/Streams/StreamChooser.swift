@@ -19,8 +19,7 @@ struct PremiumCounters {
     /// Songs in a row without Premium formats before an unknown account counts as without it, as some songs simply
     /// have no Premium version.
     static let notPremiumAfter = 3
-    /// The same for a known Premium account: only a long run of uploads reaches it, and a lapsed subscription soon
-    /// does.
+    /// For a known Premium account, reached by a lapsed subscription or many music videos
     static let lapsedAfter = 20
     /// Cool-off after Premium keeps failing, and between background checks of an account taken as without Premium.
     static let backoff = Duration.seconds(10 * 60)
@@ -110,8 +109,10 @@ final class StreamChooser: Sendable {
     /// A song refused for good within the hour fails again at once
     @concurrent
     func resolve(
-        videoId: String, wantPremium: Bool, signedIn: Bool, quality: AudioQuality, counting: Bool = true, reopening: Bool = false
+        videoId: String, wantPremium: Bool, signedIn: Bool, quality: AudioQuality, upload: Bool = false, counting: Bool = true,
+        reopening: Bool = false
     ) async throws -> ResolvedStream {
+        if upload { return try await uploaded(videoId, signedIn: signedIn, quality: quality) }
         let (refusal, epoch) = refused.withLock { ($0.refusal(of: videoId), $0.epoch) }
         if let refusal { throw refusal }
         if wantPremium {
@@ -132,9 +133,14 @@ final class StreamChooser: Sendable {
     /// as the song already counted when first resolved, but has the player checked sooner.
     @concurrent
     func refresh(
-        videoId: String, wasPremium: Bool, itag: Int, cutOff: String?, signedIn: Bool, quality: AudioQuality
+        videoId: String, wasPremium: Bool, itag: Int, cutOff: String?, signedIn: Bool, quality: AudioQuality, upload: Bool
     ) async throws -> ResolvedStream {
         Logger.playback.info("\(videoId, privacy: .public): stream refused partway; asking for a fresh URL")
+        if upload {
+            // Same player script as Premium URLs
+            await music.suspectPremiumPlayer()
+            return try await uploaded(videoId, signedIn: signedIn, quality: quality)
+        }
         if let cutOff { music.cutOffStreams(of: cutOff) }
         guard wasPremium else { return try await free(videoId, signedIn: signedIn, quality: quality, itag: itag) }
         await music.suspectPremiumPlayer()
@@ -174,6 +180,16 @@ final class StreamChooser: Sendable {
             }
         }
         return nil
+    }
+
+    /// Private, so only the signed-in client plays them, and never Premium so nothing falls back on free
+    private func uploaded(_ videoId: String, signedIn: Bool, quality: AudioQuality) async throws -> ResolvedStream {
+        guard signedIn else { throw YTMError(.notSignedIn, "Sign in to play your uploads.") }
+        guard case .stream(var stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) else {
+            throw YTMError(.unplayable, "YouTube offered no audio the app can play.")
+        }
+        stream.isPremium = false
+        return stream
     }
 
     private func recheck(_ videoId: String) async {

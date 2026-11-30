@@ -251,7 +251,7 @@ final class PageModel {
 
 extension Route {
     var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
-    var listsAlbums: Bool { self == .library || self == .libraryAlbums }
+    var listsAlbums: Bool { self == .library || self == .libraryAlbums || self == .libraryUploadedAlbums }
     /// Library and its See all pages of cards.
     var showsPinBadges: Bool {
         switch self {
