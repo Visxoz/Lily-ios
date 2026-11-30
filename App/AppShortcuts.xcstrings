@@ -1,0 +1,570 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Next song in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Nächster Titel in ${applicationName}",
+              "Nächsten Titel in ${applicationName} abspielen",
+              "Diesen Titel in ${applicationName} überspringen",
+              "Überspring den Titel in ${applicationName}"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Next song in ${applicationName}",
+              "Skip this song in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Siguiente canción en ${applicationName}",
+              "Canción siguiente en ${applicationName}",
+              "Salta esta canción en ${applicationName}",
+              "Pasa a la siguiente canción en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Morceau suivant dans ${applicationName}",
+              "Passe au morceau suivant dans ${applicationName}",
+              "Passe ce morceau dans ${applicationName}",
+              "Suivant dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Brano successivo su ${applicationName}",
+              "Salta questo brano su ${applicationName}",
+              "Passa al brano successivo su ${applicationName}",
+              "Prossimo brano su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}で次の曲",
+              "${applicationName}で次の曲を再生",
+              "${applicationName}でこの曲をスキップ"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 다음 곡",
+              "${applicationName}에서 다음 곡 재생",
+              "${applicationName}에서 이 노래 건너뛰기"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Próxima música no ${applicationName}",
+              "Pular esta música no ${applicationName}",
+              "Pular música no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Следующая песня в ${applicationName}",
+              "Включи следующую песню в ${applicationName}",
+              "Пропусти песню в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında sonraki parça",
+              "${applicationName} uygulamasında bu parçayı atla",
+              "${applicationName} sonraki parça",
+              "${applicationName} parçayı atla"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中播放下一首",
+              "${applicationName} 下一首",
+              "在 ${applicationName} 中跳过这首歌"
+            ]
+          }
+        }
+      }
+    },
+    "Pause ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} pausieren",
+              "Pausiere ${applicationName}",
+              "${applicationName} anhalten"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Pause ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Pausa ${applicationName}",
+              "Pausar ${applicationName}",
+              "Pon en pausa ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Mets ${applicationName} en pause",
+              "Pause ${applicationName}",
+              "Mettre ${applicationName} en pause"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Metti in pausa ${applicationName}",
+              "Ferma ${applicationName}",
+              "Ferma la musica su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}を一時停止",
+              "${applicationName}で一時停止"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} 일시 정지",
+              "${applicationName} 멈춰"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Pausar o ${applicationName}",
+              "Pausar ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Пауза в ${applicationName}",
+              "Поставь ${applicationName} на паузу",
+              "Приостанови ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} duraklat",
+              "${applicationName} uygulamasını duraklat",
+              "${applicationName} uygulamasında müziği durdur"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "暂停 ${applicationName}",
+              "在 ${applicationName} 中暂停播放"
+            ]
+          }
+        }
+      }
+    },
+    "Play ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} abspielen",
+              "Musik in ${applicationName} abspielen",
+              "${applicationName} fortsetzen",
+              "Setz ${applicationName} fort"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Play ${applicationName}",
+              "Resume ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Reproduce ${applicationName}",
+              "Reproducir ${applicationName}",
+              "Reanuda ${applicationName}",
+              "Pon música en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Lance la lecture dans ${applicationName}",
+              "Lance la musique dans ${applicationName}",
+              "Reprends la lecture dans ${applicationName}",
+              "Reprends ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Riproduci ${applicationName}",
+              "Riprendi ${applicationName}",
+              "Riprendi la musica su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}を再生",
+              "${applicationName}で再生",
+              "${applicationName}を再開"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} 재생",
+              "${applicationName} 다시 재생",
+              "${applicationName} 이어서 재생"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Tocar no ${applicationName}",
+              "Reproduzir no ${applicationName}",
+              "Continuar no ${applicationName}",
+              "Retomar o ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Включи ${applicationName}",
+              "Воспроизведи ${applicationName}",
+              "Продолжи воспроизведение в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} çal",
+              "${applicationName} ile müzik çal",
+              "${applicationName} uygulamasında çal",
+              "${applicationName} uygulamasında devam et",
+              "${applicationName} uygulamasında müziği sürdür"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "播放 ${applicationName}",
+              "继续播放 ${applicationName}",
+              "在 ${applicationName} 中播放音乐"
+            ]
+          }
+        }
+      }
+    },
+    "Previous song in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Vorheriger Titel in ${applicationName}",
+              "Vorherigen Titel in ${applicationName} abspielen",
+              "Einen Titel zurück in ${applicationName}"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Previous song in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Canción anterior en ${applicationName}",
+              "Vuelve a la canción anterior en ${applicationName}",
+              "Pon la canción anterior en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Morceau précédent dans ${applicationName}",
+              "Reviens au morceau précédent dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Brano precedente su ${applicationName}",
+              "Torna al brano precedente su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}で前の曲",
+              "${applicationName}で前の曲を再生",
+              "${applicationName}で前の曲に戻る"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 이전 곡",
+              "${applicationName}에서 이전 곡 재생"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Música anterior no ${applicationName}",
+              "Voltar uma música no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Предыдущая песня в ${applicationName}",
+              "Включи предыдущую песню в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında önceki parça",
+              "${applicationName} önceki parça",
+              "${applicationName} uygulamasında önceki parçaya dön"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中播放上一首",
+              "${applicationName} 上一首"
+            ]
+          }
+        }
+      }
+    },
+    "Search ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "In ${applicationName} suchen",
+              "${applicationName} durchsuchen",
+              "Suche in ${applicationName}"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Search ${applicationName}",
+              "Search in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Busca en ${applicationName}",
+              "Buscar en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Recherche dans ${applicationName}",
+              "Rechercher dans ${applicationName}",
+              "Cherche dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Cerca su ${applicationName}",
+              "Cerca in ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}で検索",
+              "${applicationName}を検索"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 검색",
+              "${applicationName} 검색"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Buscar no ${applicationName}",
+              "Pesquisar no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Поиск в ${applicationName}",
+              "Найди в ${applicationName}",
+              "Искать в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında ara",
+              "${applicationName} ara",
+              "${applicationName} ile ara",
+              "${applicationName} uygulamasında arama yap"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "搜索 ${applicationName}",
+              "在 ${applicationName} 中搜索"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
