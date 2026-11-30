@@ -3,7 +3,7 @@ import os
 import YTMCore
 
 extension ContinuousClock.Instant {
-    /// Late, as iOS suspended the app, which mustn't then start playing by itself.
+    /// Late means iOS suspended the app, which mustn't then play by itself
     var overslept: Bool { .now - self > .seconds(2) }
 }
 
@@ -13,7 +13,7 @@ extension PlayerController {
     /// Opening a song again after its connection dropped, each try waiting `reopenAfter` longer than the last.
     static let maxReopens = 3
     static let reopenAfter = Duration.seconds(5)
-    /// An output iOS refused is tried every `reopenOutputAfter` for about half a minute.
+    /// An output iOS refused is tried every `reopenOutputAfter` for about half a minute
     static let maxOutputReopens = 30
     static let reopenOutputAfter = Duration.seconds(1)
 
@@ -25,7 +25,10 @@ extension PlayerController {
     /// failures no longer count towards the run that stops playback.
     public func next() {
         playback.failures = 0
-        countSleepSong()
+        // Only if it moves on, so a Next that stays put leaves the count
+        if queue.peekNext(user: true, repeat: repeatMode) != nil || (settings.value.autoplay && queue.current?.seedsRadio == true) {
+            countSleepSong()
+        }
         next(user: true, blending: true)
     }
 
@@ -94,22 +97,21 @@ extension PlayerController {
         say(String(localized: "Paused, as the device playing was unplugged"))
     }
 
-    /// Pauses until Play as the system volume was turned all the way down, keeping the queue and position
     func volumeTurnedDown() {
         guard settings.value.pauseAtZeroVolume, isPlaying else { return }
         setPaused(true)
         say(String(localized: "Paused, as the volume was turned all the way down"))
     }
 
-    /// Playing with nothing loaded, or while waiting to reopen the song, starts the song shown at once.
+    /// Play with nothing loaded or a reopen waiting starts the song at once
     public func setPaused(_ paused: Bool) {
         guard current != nil else { return }
-        // A play or pause since a call began outranks resuming when it ends.
+        // A play or pause since a call began outranks resuming when it ends
         forgetInterruptionResume()
         if !paused, isStopped || (playback.reopen != nil && playback.itemID == nil) {
             // Replayed, as after stopping at the queue's end.
             playback.failures = 0
-            // So a later drop may carry on by itself again, `carryOn` plays through here and marks its own after
+            // So a later drop may carry on again, `carryOn` marks its own after this
             playback.carriedOn = nil
             forgetCurrentRefusal()
             startCurrent()
@@ -117,8 +119,8 @@ extension PlayerController {
         }
         if paused {
             forgetCarryOn()
-            // Counts what was heard since the last tick, up to a second.
-            if isPlaying { onTick() }
+            // What was heard since the last tick, up to a second
+            if isPlaying { countHeard() }
             audio.pause()
         } else {
             activateAudioSession()
@@ -174,14 +176,14 @@ extension PlayerController {
         }
     }
 
-    /// `blending` for a song the user chose, with Fade on skip and its stream at hand
+    /// `blending` for a song the user chose
     func startCurrent(blending: Bool = false) {
         guard let track = queue.current else {
             stop()
             return
         }
         let blends = blending && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id
-        // Choosing a song since a call began outranks resuming when it ends.
+        // Choosing a song since a call began outranks resuming when it ends
         forgetInterruptionResume()
         let recorded = playback.playRecorded == playback.generation
         playback.generation += 1
@@ -262,8 +264,7 @@ extension PlayerController {
         return resume.position
     }
 
-    /// Opens the song again where it stopped, a few times while the connection is gone, then stops on it, so Play
-    /// carries on, as does the network's return once for the song
+    /// Retries a few times, then stops so Play or the network's return carries on
     func connectionLost() {
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("lost the connection")
@@ -275,7 +276,7 @@ extension PlayerController {
         }
     }
 
-    /// iOS can refuse the output, as after a call. The song isn't at fault, so it keeps its stream and tries again.
+    /// iOS may refuse the output after a call, not the song's fault so its stream is kept
     func outputFailed() {
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("the audio output couldn't start")
@@ -283,7 +284,7 @@ extension PlayerController {
                gaveUp: "The audio output couldn't start. Press play to carry on.")
     }
 
-    /// `wait` gives each try's wait from its number, answering whether it gave up on the song while playing
+    /// `wait` takes the try's number, true if it gave up while playing
     @discardableResult
     private func reopen(
         _ id: String, wait: (Int) -> Duration, maxTries: Int, trying: LocalizedStringResource?, gaveUp: LocalizedStringResource
@@ -323,7 +324,7 @@ extension PlayerController {
         return false
     }
 
-    /// Stops on the song where it got to, so Play carries on.
+    /// Stops on the song where it got to, so Play carries on
     private func stopHolding() {
         let held = resumePosition()
         stop()
@@ -387,7 +388,7 @@ extension PlayerController {
         gapless.unqueue(into: &prefetcher)
         audio.stop(keepingOutput: false)
         isPlaying = false
-        // Play carries on a song stopped on a dropped connection or refused output as the same play.
+        // A dropped or refused song carries on as the same play
         let reopening = queue.current.map { playback.reopening($0.id) } ?? false
         recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
         updateBuffering()

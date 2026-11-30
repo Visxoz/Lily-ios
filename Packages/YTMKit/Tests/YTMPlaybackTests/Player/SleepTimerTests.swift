@@ -75,6 +75,17 @@ struct SleepTimerTests {
         #expect(rig.player.sleepTimer == .endOfSong, "the stop moves to the song skipped to")
     }
 
+    @Test func nextOnTheLastSongWithAutoplayOffLeavesTheCount() async {
+        let rig = await started().play(songs("a"))
+        rig.settings.value.autoplay = false
+        rig.player.apply(rig.settings.value)
+        rig.player.setSleepTimer(.songs(3))
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.player.current?.id == "a")
+        #expect(rig.player.sleepTimer == .songs(3))
+    }
+
     /// With autoplay on, its radio comes back empty
     @Test(arguments: [false, true]) func theQueueRunningOutEndsTheCount(autoplay: Bool) async {
         let rig = await started().play(songs("a"))

@@ -16,8 +16,7 @@ public struct MotionClip: Sendable {
 /// Call `start()` once at launch. A result that arrives after the player has moved on is dropped. The position is
 /// never observed: read `currentTime` from a `TimelineView`. Everything else that changes is observable.
 @MainActor @Observable public final class PlayerController {
-    /// How often the sound is checked while playing, for gapless queueing, scrobbling and Now Playing's position.
-    /// Once a second is plenty for all three, and it runs for hours with the screen off.
+    /// Plenty for gapless, scrobbling and Now Playing, and light for hours with the screen off
     nonisolated static let tick = Duration.seconds(1)
     static let maxConsecutiveFailures = 3
 
@@ -43,7 +42,7 @@ public struct MotionClip: Sendable {
     }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
-    /// The playing song's most replayed curve once loaded, nil for songs without one
+    /// Most replayed curve, nil for songs without one
     public internal(set) var replayCurve: ReplayCurve?
     /// How the account rated the song playing; `.none` signed out.
     public internal(set) var rating = Rating.none {
@@ -102,7 +101,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var signedIn = false
     /// The settings last put into effect, to tell what a change changed.
     @ObservationIgnored var applied: Settings?
-    /// The quality streams kept ahead were resolved at, which the network changes as well as the settings
+    /// Quality of streams kept ahead, which the network changes as well as settings
     @ObservationIgnored var qualityInForce = AudioQuality.high
     @ObservationIgnored let sessionSaving = Debounce()
     /// The song whose lyrics are shown or loading.
@@ -118,11 +117,11 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var replayCurves: [String: ReplayCurve?] = [:]
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
-    /// Block AI music's failed loads in a row, each doubling the wait for the next.
+    /// Block AI music's failed loads in a row
     @ObservationIgnored var aiArtistsFailures = 0
-    /// When Block AI music's list is next wanted; nil while it is off or loading.
+    /// Block AI music's next load, nil while off or loading
     @ObservationIgnored var aiArtistsDue: ContinuousClock.Instant?
-    /// Set as Block AI music goes on, so loads take the list's songs out until a fresh one succeeds, retries included.
+    /// Set as Block AI music goes on, loads and retries purge until a fresh list
     @ObservationIgnored var aiArtistsPurgeOwed = false
     @ObservationIgnored private var itemSerial: UInt64 = 0
     @ObservationIgnored private var hasStarted = false
@@ -149,11 +148,11 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var lyricsLoad: Task<Void, Never>?
     @ObservationIgnored var replayCurveLoad: Task<Void, Never>?
     @ObservationIgnored var ratingLoad: Task<Void, Never>?
-    /// The wait before reopening a song whose connection dropped, and between looks for the network once stopped
+    /// Before reopening a dropped song, or between network checks once stopped
     @ObservationIgnored var reopenWait: Task<Void, Never>?
     /// A timed sleep's wait.
     @ObservationIgnored var sleepWait: Task<Void, Never>?
-    /// Block AI music's list being read or fetched.
+    /// Block AI music's list being read or fetched
     @ObservationIgnored var aiArtistsLoad: Task<Void, Never>?
 
     public convenience init(
@@ -230,7 +229,7 @@ public struct MotionClip: Sendable {
         premiumStatus = chooser.status
         apply(settings.value)
         followSettings()
-        // At once, from the copy kept however old, so the first plays leave them out; a fetch waits for the launch.
+        // From the kept copy however old, so the first plays leave them out
         loadAIArtists(asked: false, after: launchLoad)
         lyricsPicks = await picks
         let restored = restoreSession(await session)
@@ -263,12 +262,19 @@ public struct MotionClip: Sendable {
 
     func onTick() {
         syncPremiumStatus()
-        guard playback.started else { return }
-        let position = audio.currentTime
-        recorder.heard(position: position, length: playback.duration, speed: audio.speed, reporting: reportsToYouTube)
+        guard let position = countHeard() else { return }
         updateGapless(at: position)
         readAhead()
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)
+    }
+
+    /// The position heard to, nil before the song sounds
+    @discardableResult
+    func countHeard() -> Double? {
+        guard playback.started else { return nil }
+        let position = audio.currentTime
+        recorder.heard(position: position, length: playback.duration, speed: audio.speed, reporting: reportsToYouTube)
+        return position
     }
 
     // MARK: Shared helpers
@@ -388,7 +394,7 @@ public struct MotionClip: Sendable {
         playback.extending = false
     }
 
-    /// A song chosen gets a real try even if YouTube refused it within the hour
+    /// A chosen song gets a real try despite a refusal within the hour
     func forgetCurrentRefusal() {
         if let id = queue.current?.id { chooser.forgetRefusal(of: id) }
     }
