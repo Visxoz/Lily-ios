@@ -102,14 +102,19 @@ extension AppModel {
     /// UIKit's sheet with a plain URL, as Messenger's extension closes at once on ShareLink's.
     func share(_ link: String, title: String) {
         guard let url = URL(string: link) else { return }
-        share([SharedLink(url: url, title: title)])
+        share(SharedItem(item: url, title: title))
+    }
+
+    /// Also the sheet's thumbnail
+    func share(_ image: UIImage, title: String) {
+        share(SharedItem(item: image, title: title))
     }
 
     /// Over whatever is in front, Now Playing's sheets too
-    func share(_ items: [Any]) {
+    private func share(_ item: SharedItem) {
         guard var top = UIApplication.shared.activeWindow?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
-        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
         // A popover in regular width (the opened Duo) needs an anchor; iOS keeps it off the fold.
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view
@@ -121,26 +126,33 @@ extension AppModel {
 }
 
 /// Gives the sheet its title; nonisolated, as UIKit names no thread for these calls.
-nonisolated private final class SharedLink: NSObject, UIActivityItemSource {
-    let url: URL
+nonisolated private final class SharedItem: NSObject, UIActivityItemSource {
+    /// A `URL` or a `UIImage`
+    let item: Any
     let title: String
 
-    init(url: URL, title: String) {
-        self.url = url
+    init(item: Any, title: String) {
+        self.item = item
         self.title = title
     }
 
-    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any { url }
+    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any { item }
 
     func activityViewController(_ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
-        url
+        item
     }
 
     func activityViewControllerLinkMetadata(_ activityViewController: UIActivityViewController) -> LPLinkMetadata? {
         let metadata = LPLinkMetadata()
-        metadata.originalURL = url
-        metadata.url = url
         metadata.title = title
+        if let url = item as? URL {
+            metadata.originalURL = url
+            metadata.url = url
+        } else if let image = item as? UIImage {
+            let provider = NSItemProvider(object: image)
+            metadata.imageProvider = provider
+            metadata.iconProvider = provider
+        }
         return metadata
     }
 }

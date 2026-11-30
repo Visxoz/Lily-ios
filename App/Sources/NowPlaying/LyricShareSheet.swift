@@ -129,6 +129,6 @@ struct LyricShareSheet: View {
         renderer.scale = LyricCard.exportScale
         renderer.isOpaque = true
         guard let image = renderer.uiImage else { return }
-        app.share([image])
+        app.share(image, title: [shared.track.title, shared.track.artistNames].filter { !$0.isEmpty }.joined(separator: "  •  "))
     }
 }
