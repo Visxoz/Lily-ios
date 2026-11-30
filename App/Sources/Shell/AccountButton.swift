@@ -9,7 +9,7 @@ struct AccountButton: View {
 
     var body: some View {
         Button { app.sheet = .settings } label: {
-            AccountPhoto(size: 26)
+            AccountPhoto(size: 36)
                 .overlay(alignment: .topTrailing) {
                     if app.hasUpdate {
                         // Ringed, so it shows against the accent fill of a photo still loading.
@@ -20,6 +20,8 @@ struct AccountButton: View {
                             .offset(x: 2, y: -2)
                     }
                 }
+                // Laid out smaller than drawn, or the toolbar pads its glass into a pill
+                .frame(width: 26, height: 26)
                 .frame(width: edge, height: edge)
                 .contentShape(Circle())
         }
