@@ -130,9 +130,7 @@ private extension Card {
     /// From the composed subtitle, "Album • Artist • 2024": what lies between the type, which always leads, and any year.
     // shortcut: a four-digit artist without a year reads as the year; an artist on Card would tell them apart.
     var albumArtist: String {
-        var parts = subtitle.components(separatedBy: " • ").dropFirst()
-        if let year = parts.last, Formatting.isYear(year) { parts.removeLast() }
-        return parts.joined(separator: " • ")
+        subtitle.components(separatedBy: " • ").dropFirst().dropLast(year == nil ? 0 : 1).joined(separator: " • ")
     }
 }
 

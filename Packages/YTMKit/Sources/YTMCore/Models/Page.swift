@@ -172,6 +172,10 @@ public enum Route: Codable, Hashable, Sendable {
     case newReleases, charts, moodsAndGenres
     /// The songs, albums and playlists kept on the phone, which the app lists itself.
     case downloads
+    /// Listening stats kept on the phone
+    case replay
+    /// Built on the phone from followed and most played artists
+    case releaseRadar
 
     public static let likedSongs = Route.playlist(BuiltInPlaylist.likedMusic)
 }

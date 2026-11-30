@@ -29,7 +29,15 @@ struct TabRoot<Content: View>: View {
                 }
                 .navigationDestination(for: Route.self) { route in
                     Group {
-                        if route == .downloads { DownloadsScreen() } else { PageScreen(route: route) }
+                        if route == .downloads {
+                            DownloadsScreen()
+                        } else if route == .releaseRadar {
+                            ReleaseRadarScreen()
+                        } else if route == .replay {
+                            ReplayScreen()
+                        } else {
+                            PageScreen(route: route)
+                        }
                     }
                     .modifier(MiniPlayerRoom(tab: tab))
                 }

@@ -20,6 +20,8 @@ extension YTMusic {
         case .charts: try await chartsPage()
         case .moodsAndGenres: try await moodsAndGenresPage()
         case .downloads: throw YTMError(.notFound, "Downloads are kept on the phone, not on YouTube.")
+        case .replay: throw YTMError(.notFound, "Replay is kept on the phone, not on YouTube.")
+        case .releaseRadar: throw YTMError(.notFound, "Release Radar is made on the phone, not on YouTube.")
         }
     }
 

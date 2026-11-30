@@ -30,6 +30,11 @@ extension YTMusic {
         return artist.id == id ? artist : try await fetchArtist(artist.id)
     }
 
+    /// The page's latest releases in one signed-out request
+    func latestReleases(of id: String) async throws -> [Card] {
+        try Renderers.artist(try await innerTube.browse(id, authenticated: false), id: id, signedIn: false).releases.map(\.card)
+    }
+
     /// As the account sees it, for whether it is subscribed.
     private func fetchArtist(_ id: String) async throws -> ArtistDetails {
         let (response, signedIn) = try await asAccount(true) { try await self.innerTube.browse(id, authenticated: $0) }

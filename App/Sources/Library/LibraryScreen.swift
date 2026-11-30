@@ -18,6 +18,21 @@ struct LibraryScreen: View {
                 Button { app.open(.downloads) } label: { Image(icon: .downloaded) }
                     .accessibilityLabel("Downloads")
             }
+            // One menu, so the title keeps its room
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Release Radar") { app.open(.releaseRadar) }
+                    Button("Replay") { app.open(.replay) }
+                    if app.isSignedIn {
+                        Button("Uploads") { app.open(.libraryUploads) }
+                        Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }
+                    }
+                    Button("Import playlist") { importing = true }
+                } label: {
+                    Image(icon: .more)
+                }
+                .accessibilityLabel("More")
+            }
         }
     }
 }

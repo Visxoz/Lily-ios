@@ -90,6 +90,7 @@ extension YTMusic {
     public func forgetSavedPages() {
         store.remove(.home)
         store.remove(.library)
+        store.remove(.radar)
         pages.removeAll()
     }
 
