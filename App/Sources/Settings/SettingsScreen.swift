@@ -38,6 +38,8 @@ struct SettingsScreen: View {
                 }
             }
         }
+        // Else the bar title keeps its old colour
+        .preferredColorScheme(theme.colorScheme)
     }
 }
 
