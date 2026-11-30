@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Synchronization
 import YTMAudio
 @testable import YTMCore
@@ -268,6 +268,7 @@ final class FakeMusic: MusicService {
     var cacheLimitBytes = Int64.max
     var isMuted = false
     var speed = 1.0
+    var reverb: AVAudioUnitReverbPreset?
     private(set) var played: [(item: AudioItem, from: Double, paused: Bool)] = []
     private(set) var next: AudioItem?
     private(set) var warmed: [AudioItem] = []

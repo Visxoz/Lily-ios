@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import YTMAudio
 import YTMCore
 
@@ -51,7 +51,8 @@ extension YTMusic: MusicService {
     var cacheLimitBytes: Int64 { get set }
     var isMuted: Bool { get set }
     var speed: Double { get set }
-    func play(_ item: AudioItem, from seconds: Double, paused: Bool)
+    var reverb: AVAudioUnitReverbPreset? { get set }
+    func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool)
     func setNext(_ item: AudioItem?, _ transition: Transition, sung: Sung)
     func warm(_ item: AudioItem, guess: Bool)
     func warmWhole(_ item: AudioItem) async -> Bool

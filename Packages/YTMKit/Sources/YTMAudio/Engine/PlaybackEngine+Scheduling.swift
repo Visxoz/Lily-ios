@@ -322,9 +322,8 @@ extension PlaybackEngine {
         fill()
     }
 
-    /// Drops the schedule and what follows fades in, `dropping` for a seek or a skip so the time-pitch's held sound
-    /// is never heard
-    func resetPlayer(dropping: Bool = false) {
+    /// `dropping` cuts held sound and the reverb's tail, `joining` keeps sound unbroken, its fade-in only softening the join
+    func resetPlayer(dropping: Bool = false, joining: Bool = false) {
         generation += 1
         graph.player.stop()
         scheduled.removeAll()

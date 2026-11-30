@@ -78,6 +78,13 @@ public enum SwipeAction: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Smallest space first
+public enum Reverb: String, Codable, CaseIterable, Sendable {
+    case off, room, hall, cathedral
+
+    public var name: String { rawValue.capitalized }
+}
+
 /// Equaliser gains the user saved under a name of their own
 public struct EqualiserPreset: Codable, Equatable, Sendable {
     public var name: String
@@ -148,6 +155,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var mono = false
     /// From -1, the left side alone, to 1, the right.
     public var balance: Float = 0
+    public var reverb: Reverb = .off
     /// Report songs played to the signed-in account's YouTube history.
     public var youtubeHistory = true
     /// Plays go to neither the phone's history nor YouTube's, though scrobbling carries on
@@ -305,6 +313,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&mono, .mono)
         file.read(&balance, .balance)
         balance = min(max(balance, -1), 1)
+        file.read(&reverb, .reverb)
         file.read(&youtubeHistory, .youtubeHistory)
         file.read(&historyPaused, .historyPaused)
         file.read(&playCountsAfter, .playCountsAfter) { Self.playCountDelays.contains($0) }

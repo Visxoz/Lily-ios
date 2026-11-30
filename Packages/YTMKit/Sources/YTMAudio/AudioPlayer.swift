@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Network
 
 /// Every call returns at once; the work happens on the engine's own queue, in the order called.
@@ -50,6 +50,14 @@ import Network
         didSet {
             let speed = speed
             engine.send { $0.setSpeed(speed) }
+        }
+    }
+
+    /// Nil for none, seeks and skips cut its tail
+    public var reverb: AVAudioUnitReverbPreset? {
+        didSet {
+            let reverb = reverb
+            engine.send { $0.setReverb(reverb) }
         }
     }
 

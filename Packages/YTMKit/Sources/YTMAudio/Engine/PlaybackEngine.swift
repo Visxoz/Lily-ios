@@ -220,7 +220,15 @@ actor PlaybackEngine {
     /// carries on from where it was, as after a device change. Paused, `resume` does that.
     func setSpeed(_ speed: Double) {
         clock.setSpeed(speed)
-        guard graph.setSpeed(speed) else { return }
+        if graph.setSpeed(speed) { carryOnRewired() }
+    }
+
+    /// Live between presets, on or off rewires as a speed to or from 1x does
+    func setReverb(_ preset: AVAudioUnitReverbPreset?) {
+        if graph.setReverb(preset) { carryOnRewired() }
+    }
+
+    private func carryOnRewired() {
         // The rewiring stopped the output, whose flushed schedule mustn't count as played.
         stopOutput()
         guard heard != nil, !paused else { return }

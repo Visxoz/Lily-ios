@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Observation
 import YTMAudio
 import YTMCore
@@ -92,6 +92,8 @@ extension PlayerController {
         if audio.widen != new.widen { audio.widen = new.widen }
         if audio.mono != new.mono { audio.mono = new.mono }
         if audio.balance != new.balance { audio.balance = new.balance }
+        let reverb = Self.reverb(new.reverb)
+        if audio.reverb != reverb { audio.reverb = reverb }
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
         if audio.cacheLimitBytes != new.audioCacheBytes { audio.cacheLimitBytes = new.audioCacheBytes }
         if audio.speed != new.speed {
@@ -147,6 +149,15 @@ extension PlayerController {
         case .off: nil
         case .quiet: 0.5
         case .normal: 1
+        }
+    }
+
+    private static func reverb(_ reverb: Reverb) -> AVAudioUnitReverbPreset? {
+        switch reverb {
+        case .off: nil
+        case .room: .mediumRoom
+        case .hall: .mediumHall
+        case .cathedral: .cathedral
         }
     }
 

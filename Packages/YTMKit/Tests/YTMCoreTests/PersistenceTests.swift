@@ -68,6 +68,12 @@ import Testing
         #expect(try decode(#"{"balance": -3}"#).balance == -1)
     }
 
+    @Test func keepsOnlyAReverbSettingsOffers() throws {
+        #expect(Settings().reverb == .off)
+        #expect(try decode(#"{"reverb": "hall"}"#).reverb == .hall)
+        #expect(try decode(#"{"reverb": "cave"}"#).reverb == .off, "not offered")
+    }
+
     @Test func keepsOnlyASpeedSettingsOffers() throws {
         #expect(Settings().speed == 1)
         #expect(try decode(#"{"speed": 1.2}"#).speed == 1.2)

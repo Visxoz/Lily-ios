@@ -40,6 +40,9 @@ struct SoundSettings: View {
                 .frame(width: 160)
                 .accessibilityLabel("Balance")
         }
+        SettingRow(label: "Reverb", detail: "Plays the music as if in a room, a hall or a cathedral.") {
+            ChoiceMenu(label: "Reverb", choices: Reverb.allCases.map { ($0, $0.name) }, selection: $settings.value.reverb)
+        }
     }
 
     /// Whole percents, snapping to centre near the middle. A drag reports every move, most within the same
