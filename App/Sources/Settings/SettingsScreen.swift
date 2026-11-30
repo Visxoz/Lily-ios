@@ -26,6 +26,7 @@ struct SettingsScreen: View {
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
                 case .equaliser: EqualiserScreen()
+                case .headphones: HeadphoneScreen()
                 case .blockedArtists: BlockedArtistsScreen()
                 case .playerButtons: PlayerButtonsScreen()
                 }
@@ -93,6 +94,7 @@ private struct SettingsTabs: View {
 
 enum SettingsPage: Hashable {
     case equaliser
+    case headphones
     case blockedArtists
     case playerButtons
 }

@@ -29,7 +29,8 @@ public struct EqualiserBands {
 
     /// Missing gains are 0.
     static func clamped(_ gains: [Float]) -> Gains {
-        Gains { gains.indices.contains($0) ? min(max(gains[$0], -maxGain), maxGain) : 0 }
+        // A non-finite gain would fill the filters with NaN
+        Gains { gains.indices.contains($0) && gains[$0].isFinite ? min(max(gains[$0], -maxGain), maxGain) : 0 }
     }
 
     /// The preamp that cancels the peak of the combined boost. Neighbouring bands overlap and their boosts add,

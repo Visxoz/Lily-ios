@@ -44,6 +44,8 @@ struct EqualiserBandsTests {
         #expect(peak.power(at: 1_000, rate: 22_050) == 1)
         let clamped = EqualiserBands.clamped([30, -30])
         #expect(clamped.indices.map { clamped[$0] } == [12, -12, 0, 0, 0, 0, 0, 0, 0, 0])
+        let unsound = EqualiserBands.clamped([.nan, .infinity, 3])
+        #expect(unsound.indices.map { unsound[$0] } == [0, 0, 3, 0, 0, 0, 0, 0, 0, 0], "a non-finite gain is flat")
     }
 }
 

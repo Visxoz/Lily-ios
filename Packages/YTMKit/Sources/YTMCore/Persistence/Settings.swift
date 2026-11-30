@@ -141,6 +141,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var equaliserGains: [Float] = Array(repeating: 0, count: Settings.equaliserFrequencies.count)
     /// The user's own presets, oldest first, offered after the standard ones
     public var equaliserPresets: [EqualiserPreset] = []
+    /// By output device, oldest first
+    public var headphoneProfiles: [HeadphoneProfile] = []
     public var crossfeed = false
     public var widen = false
     public var mono = false
@@ -296,6 +298,8 @@ public struct Settings: Codable, Equatable, Sendable {
         equaliserPresets = Array(presets.filter {
             !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.gains.count == Self.equaliserFrequencies.count
         }.prefix(Self.maxEqualiserPresets))
+        let profiles: [HeadphoneProfile] = file.readEach(.headphoneProfiles) ?? []
+        headphoneProfiles = Array(profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles))
         file.read(&crossfeed, .crossfeed)
         file.read(&widen, .widen)
         file.read(&mono, .mono)

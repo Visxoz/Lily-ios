@@ -59,6 +59,8 @@ public struct MotionClip: Sendable {
     public internal(set) var lastSeek = Seek(count: 0, to: 0)
     /// Never kept between launches.
     public internal(set) var sleepTimer: SleepTimer?
+    /// The device playing, nil in tests
+    public internal(set) var output: OutputDevice?
 
     /// Messages for the user. One consumer, which must live as long as the player: cancelling the loop that reads
     /// it ends the stream for good.
@@ -297,7 +299,7 @@ public struct MotionClip: Sendable {
     }
 
     func activateAudioSession() {
-        audioSession?.activate()
+        audioSession?.activate(player: self)
     }
 
     /// A call's end then leaves playback paused.

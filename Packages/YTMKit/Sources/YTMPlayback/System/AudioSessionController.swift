@@ -85,6 +85,7 @@ import UIKit
             guard let self, let player else { return }
             MainActor.assumeIsolated {
                 self.readVolume()
+                player.outputChanged(to: Self.output())
                 // Apple's reason for headphones unplugged and Bluetooth, AirPlay, CarPlay or USB going away.
                 let unplugged = reason == .oldDeviceUnavailable
                 // Whatever the setting, a song dropped then never carries on through the speaker
@@ -99,6 +100,7 @@ import UIKit
                 player.outputUnplugged()
             }
         }
+        player.outputChanged(to: Self.output())
     }
 
     isolated deinit {
@@ -109,7 +111,9 @@ import UIKit
     }
 
     /// Must run before the engine plays; a no-op once active, until the system takes the session away.
-    func activate() {
+    func activate(player: PlayerController) {
+        // A route change while suspended may go unreported
+        defer { player.outputChanged(to: Self.output()) }
         guard !isActive else { return }
         do {
             // Long-form audio routes as Music does, so AirPods can take the sound over from the car.
@@ -152,6 +156,7 @@ import UIKit
         isActive = false
         forgetResume()
         player.mediaServicesReset()
+        player.outputChanged(to: Self.output())
     }
 
     private func resume(_ player: PlayerController, recommended: Bool) {
@@ -232,15 +237,37 @@ import UIKit
     private static func outputs() -> [String] {
         AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
     }
+
+    private static let wiredPorts: [AVAudioSession.Port] = [.headphones, .usbAudio]
+    private static let headphonePorts: [AVAudioSession.Port] = wiredPorts + [.bluetoothA2DP, .bluetoothLE]
+
+    /// Headphones take the whole route
+    private static func output() -> OutputDevice? {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first.map {
+            OutputDevice(
+                uid: $0.uid, name: $0.portName, isHeadphones: headphonePorts.contains($0.portType), isWired: wiredPorts.contains($0.portType)
+            )
+        }
+    }
     #else
     init(player _: PlayerController) {}
 
-    func activate() {}
+    func activate(player _: PlayerController) {}
 
     func forgetResume() {}
 
     func watchVolume(_: Bool, player _: PlayerController) {}
     #endif
+}
+
+/// Known by its port's UID, which a Bluetooth device keeps between connections
+public struct OutputDevice: Equatable, Sendable {
+    public let uid: String
+    public let name: String
+    /// Bluetooth ones include car kits and speakers
+    public let isHeadphones: Bool
+    /// The UID is the socket's, shared by every pair plugged in
+    public let isWired: Bool
 }
 
 /// The system volume and the outputs it was read on, so a new output's own volume is never taken for a turn down

@@ -44,6 +44,8 @@ extension Settings {
         restored.muted = muted
         restored.shuffle = shuffle
         restored.repeatMode = repeatMode
+        // Keyed by this phone's devices
+        restored.headphoneProfiles = headphoneProfiles
         if backup.pins(for: pinsAccount ?? backup.pinsAccount).isEmpty {
             restored.pinned = pinned
             restored.pinsAccount = pinsAccount

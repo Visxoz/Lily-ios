@@ -18,6 +18,12 @@ struct SoundSettings: View {
             }
             .buttonStyle(PressScale(scale: 0.96))
         }
+        SettingRow(label: "Headphone correction", detail: HeadphoneScreen.summary(settings.value, on: app.player.output)) {
+            NavigationLink(value: SettingsPage.headphones) {
+                PillLabel(title: "Choose", small: true)
+            }
+            .buttonStyle(PressScale(scale: 0.96))
+        }
         ToggleRow(
             label: "Crossfeed",
             detail: "For headphones: blends a little of each side into the other, as speakers do.",

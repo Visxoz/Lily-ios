@@ -99,8 +99,9 @@ extension PlayerController {
             nowPlaying?.speed = new.speed
             publishPlayback()
         }
-        if old?.equaliserEnabled != new.equaliserEnabled || old?.equaliserGains != new.equaliserGains {
-            audio.equaliser = (new.equaliserEnabled, new.equaliserGains)
+        if old?.equaliserEnabled != new.equaliserEnabled || old?.equaliserGains != new.equaliserGains
+            || old?.headphoneProfiles != new.headphoneProfiles {
+            audio.equaliser = new.equaliser(on: output?.uid)
         }
         if old?.pauseAtZeroVolume != new.pauseAtZeroVolume { watchVolume(new.pauseAtZeroVolume) }
         guard let old else {
@@ -131,6 +132,13 @@ extension PlayerController {
             dropQueuedNext()
         }
         if old.transition != new.transition { prefetchSung() }
+    }
+
+    /// Reaches the engine only with a correction saved
+    func outputChanged(to new: OutputDevice?) {
+        guard new != output else { return }
+        output = new
+        if let applied, !applied.headphoneProfiles.isEmpty { audio.equaliser = applied.equaliser(on: new?.uid) }
     }
 
     /// The engine's gain on top of the loudness correction: Quiet's 0.5 is 6 dB under Normal before the boost cap.

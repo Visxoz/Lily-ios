@@ -37,15 +37,19 @@ import Testing
         settings.keepPins(for: account)
         settings.premiumAccount = true
         settings.noPremium = true
+        let buds = HeadphoneProfile(device: "buds", name: "Buds", gains: Array(repeating: 1, count: 10))
+        settings.saveHeadphoneProfile(buds)
         let data = try SettingsBackup.data(of: settings)
         #expect(!String(decoding: data, as: UTF8.self).contains(account.name))
         let backup = try SettingsBackup.settings(from: data)
         #expect(backup.account == nil && !backup.premiumAccount && !backup.noPremium && backup.pinsAccount == nil)
+        #expect(backup.headphoneProfiles.isEmpty, "keyed by this phone's devices")
 
         var phone = Settings()
         phone.account = other
         phone.premiumAccount = true
         phone.muted = true
+        phone.saveHeadphoneProfile(buds)
         var file = backup
         file.account = account
         file.noPremium = true
@@ -53,6 +57,7 @@ import Testing
         let restored = phone.restoring(file)
         #expect(restored.account == other && restored.premiumAccount && !restored.noPremium, "the file's are ignored")
         #expect(restored.muted && restored.shuffle == .off)
+        #expect(restored.headphoneProfiles == [buds], "this phone's corrections, the file having none")
     }
 
     @Test func pinsStayWithTheirAccount() throws {

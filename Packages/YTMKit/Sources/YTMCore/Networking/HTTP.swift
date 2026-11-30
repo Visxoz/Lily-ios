@@ -162,6 +162,14 @@ enum HTTP {
         return Data(body)
     }
 
+    /// Nil past `limit`, `extra` admitting one more host
+    static func body(of url: URL, allowing extra: String, limit: Int) async throws -> Data? {
+        let stream = try await bytes(for: URLRequest(url: url), allowing: extra)
+        // Ends the download if reading stops early
+        defer { stream.task.cancel() }
+        return try await body(of: stream, limit: limit)
+    }
+
     /// To a temporary file the caller moves, so a large body never sits in memory; checked as `data` is, without retries.
     static func download(_ request: URLRequest) async throws -> URL {
         guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }

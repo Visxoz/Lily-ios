@@ -32,16 +32,8 @@ public enum AIArtists {
         await ready()
         // A load replaced or switched off while waiting never starts its fetch.
         try Task.checkCancellation()
-        let bytes = try await HTTP.bytes(for: URLRequest(url: url), allowing: host)
-        // Ends the download when reading stops early.
-        defer { bytes.task.cancel() }
-        guard let csv = try await HTTP.body(of: bytes, limit: limit), let listed = parse(csv) else { throw unread }
-        do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try csv.write(to: file, options: .atomic)
-        } catch {
-            log.error("ai-artists.csv could not be saved: \(error.localizedDescription, privacy: .public)")
-        }
+        guard let csv = try await HTTP.body(of: url, allowing: host, limit: limit), let listed = parse(csv) else { throw unread }
+        file.save(csv, log: log)
         return (listed, freshFor)
     }
 
