@@ -114,4 +114,34 @@ struct ReplayTests {
         // FileStore names the set-aside copy
         #expect(try Data(contentsOf: file.appendingPathExtension("unreadable")) == Data("{".utf8))
     }
+
+    @Test func aFileLockedBeforeFirstUnlockIsNeverSavedOver() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-replay-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "replay.json")
+        let path = file.path(percentEncoded: false)
+        var old = ReplayStats()
+        old.add(song("a"), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent)
+        let bytes = try JSONEncoder().encode(old)
+        try bytes.write(to: file)
+        // Unreadable as a locked file is, though the folder still takes a write over it
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+        let store = FileStore(directory: directory)
+        let replay = ReplayStore(store: store)
+        await replay.load()
+        replay.add(song("b"), plays: 1, seconds: 60, startedAt: .now)
+        replay.saveNow()
+        await replay.load()
+        // Waits for queued saves
+        #expect(store.isUnreadable(.replay))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        #expect(try Data(contentsOf: file) == bytes)
+        await replay.load()
+        replay.add(song("c"), plays: 1, seconds: 60, startedAt: .now)
+        replay.saveNow()
+        let saved = try #require(store.load(ReplayStats.self, from: .replay))
+        #expect(["a", "b", "c"].allSatisfy { saved.months.first?.songs[$0] == ReplayStats.Tally(plays: 1, seconds: 60) })
+    }
 }

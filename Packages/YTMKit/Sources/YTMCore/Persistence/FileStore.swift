@@ -42,7 +42,7 @@ public final class FileStore: Sendable {
         directory.appending(path: "Downloads", directoryHint: .isDirectory)
     }
 
-    /// The AI artists list as fetched, kept as CSV rather than JSON.
+    /// Kept as fetched, CSV rather than JSON
     var aiArtists: URL {
         directory.appending(path: "ai-artists.csv", directoryHint: .notDirectory)
     }
@@ -67,19 +67,17 @@ public final class FileStore: Sendable {
     public func save<T: Encodable & Sendable>(_ value: T, to file: StoreFile) {
         let ticket = nextTicket(for: file)
         let url = url(file)
-        queue.async { [directory] in
+        queue.async {
             guard self.isLatest(ticket, for: file) else { return }
             do {
-                let data = try Self.encoder.encode(value)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
+                try url.save(Self.encoder.encode(value), log: Self.log)
             } catch {
                 Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 
-    /// After queued saves, which it overtakes, with any copy set aside
+    /// Overtakes queued saves, any copy set aside going too
     public func remove(_ file: StoreFile) {
         _ = nextTicket(for: file)
         let url = url(file)
@@ -88,7 +86,16 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Moves an undecodable file aside after queued saves, leaving one locked before first unlock
+    /// There but unreadable as before first unlock, waits for queued saves so call it off the main actor
+    package func isUnreadable(_ file: StoreFile) -> Bool {
+        let url = url(file)
+        return queue.sync {
+            FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+                && (try? Data(contentsOf: url, options: .mappedIfSafe)) == nil
+        }
+    }
+
+    /// For an undecodable file, one locked before first unlock stays
     public func setAside(_ file: StoreFile) {
         let url = url(file)
         queue.async {
@@ -125,7 +132,7 @@ extension Duration {
     }
 }
 
-/// A downloaded list kept as a file
+/// Files written whole
 extension URL {
     /// Zero without a file
     func timeLeft(under age: Duration) -> Duration {
@@ -133,13 +140,16 @@ extension URL {
         return .left(of: age, since: modified, now: .now)
     }
 
-    /// Failures only logged, as the copy is fetched again
-    func save(_ data: Data, log: Logger) {
+    /// Failures only logged, as a copy is fetched or saved again
+    @discardableResult
+    package func save(_ data: Data, log: Logger) -> Bool {
         do {
             try FileManager.default.createDirectory(at: deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: self, options: .atomic)
+            return true
         } catch {
             log.error("\(self.lastPathComponent, privacy: .public) could not be saved: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 }

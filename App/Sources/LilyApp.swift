@@ -20,7 +20,7 @@ struct LilyApp: App {
                 .environment(app)
                 .cappedTypeSize()
         }
-        // From the first phase, so a launch off screen, as by Siri, isn't counted as on screen
+        // Initial, so a background launch by Siri isn't counted as on screen
         .onChange(of: scenePhase != .background, initial: true) { app.player.downloads.setOnScreen($1) }
         .onChange(of: scenePhase) { _, phase in
             app.hideArtwork(phase == .background)
@@ -33,6 +33,8 @@ struct LilyApp: App {
             case .active:
                 app.player.downloads.resume()
                 app.player.refreshAIArtistsIfDue()
+                // Read again if the phone was locked at launch
+                Task { await app.player.replay.load() }
             default:
                 break
             }
