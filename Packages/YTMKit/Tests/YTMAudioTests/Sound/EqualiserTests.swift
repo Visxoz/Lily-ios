@@ -10,10 +10,6 @@ struct EqualiserTests {
         (0..<frames).map { Float(sin(2 * .pi * hz * Double($0) / rate) * level) }
     }
 
-    private func peak(_ samples: ArraySlice<Float>) -> Float {
-        samples.map(abs).max() ?? 0
-    }
-
     private func largestStep(_ samples: ArraySlice<Float>) -> Float {
         zip(samples, samples.dropFirst()).map { abs($1 - $0) }.max() ?? 0
     }

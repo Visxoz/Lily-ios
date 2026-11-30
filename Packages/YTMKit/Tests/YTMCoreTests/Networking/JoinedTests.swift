@@ -22,18 +22,18 @@ private actor Gate {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct JoinedTests {
-    /// Two waiters on `key`, the second started once the first's call is under way
+    /// Two waiters, the second joining the first's call under way
     private func twoWaiters(_ joined: Joined<String, Int>, _ gate: Gate) async throws -> (Task<Int, any Error>, Task<Int, any Error>) {
         let work: @Sendable () async throws -> Int = {
             await gate.pass()
-            // So a call cancelled with a waiter still on it fails the waiter
+            // So a cancelled call fails a waiter still on it
             try Task.checkCancellation()
             return 7
         }
         let first = Task { try await joined.value(for: "key", work) }
         while await gate.runs == 0 { await Task.yield() }
         let second = Task { try await joined.value(for: "key", work) }
-        // Long enough for the second to join, else it would run the work again and fail the count
+        // Long enough for the second to join
         try await Task.sleep(for: .milliseconds(200))
         return (first, second)
     }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import YTMCore
 
-// Cut from signed-out search, show, playlist and Explore answers, names invented
+// Cut from signed-out answers, names invented
 @Suite struct EpisodeTests {
     private let episodeWatch = watchConfig("MUSIC_VIDEO_TYPE_PODCAST_EPISODE")
 
@@ -53,8 +53,6 @@ import Testing
     }
 
     @Test func keepsTheEpisodeMarkOnDisk() throws {
-        let old = try JSONDecoder().decode(Track.self, from: Data(#"{"id":"s","title":"Song","artists":[],"isVideo":false}"#.utf8))
-        #expect(!old.isEpisode, "saved before episodes")
         let episode = Track(id: "e", title: "Episode", episode: "")
         let again = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(episode))
         #expect(again.isEpisode && again.episode == "")

@@ -73,7 +73,7 @@ import Testing
         }
         #expect(try await body(3) == Data([0, 1, 2]))
         #expect(try await body(4)?.count == 4, "exactly the limit")
-        // Left open, so only a read that stops past the limit returns.
+        // Left open, so returning at all proves the read stopped
         #expect(try await body(5, ends: false) == nil)
         let (stalled, continuation) = AsyncThrowingStream.makeStream(of: UInt8.self)
         continuation.finish(throwing: URLError(.timedOut))

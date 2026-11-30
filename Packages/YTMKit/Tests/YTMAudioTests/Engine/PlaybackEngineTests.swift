@@ -29,7 +29,7 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         let output = await playback.render(seconds: 2.5)
-        let decoded = try DecodableFile(files["one", default: Data()]).decode() + DecodableFile(files["two", default: Data()]).decode()
+        let decoded = try DecodableFile("one", in: files).decode() + DecodableFile("two", in: files).decode()
         expectSame(output[480..<96_000], decoded[480...], "the second item's first frame follows the first's last")
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
@@ -44,7 +44,7 @@ struct PlaybackEngineTests {
         let steady = output[12_000..<24_000]
         let crossings = zip(steady, steady.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count
         #expect(abs(crossings - 220) < 22, "still 440 Hz, not the 550 Hz a record would give")
-        // Behind the player's frame by what the time-pitch holds, so it matches the sound heard
+        // Behind the player's frame by what the time-pitch holds, as heard
         let position = await playback.pinnedPosition()
         #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "1.25 s of the song heard each second")
         _ = await playback.render(seconds: 2)
@@ -72,8 +72,8 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .crossfade(0.5), session: 1) }
         let output = await playback.render(seconds: 6)
-        let outgoing = try DecodableFile(files["one", default: Data()]).decode()
-        let incoming = try DecodableFile(files["two", default: Data()]).decode()
+        let outgoing = try DecodableFile("one", in: files).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
         // The fade ends where the first item's sound does, and brings in the second's first
         // sound; the codec rings on a little past the one and leads the other.
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
@@ -107,8 +107,8 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
         let output = await playback.render(seconds: 16)
-        let outgoing = try DecodableFile(files["one", default: Data()]).decode()
-        let incoming = try DecodableFile(files["two", default: Data()]).decode()
+        let outgoing = try DecodableFile("one", in: files).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
         let lead = incoming.firstIndex { abs($0) >= Crossfade.silence } ?? 0
         let length = Int(Automix.minSeconds * Fixtures.rate)
@@ -133,8 +133,8 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
         let output = await playback.render(seconds: 26)
-        let outgoing = try DecodableFile(files["one", default: Data()]).decode()
-        let incoming = try DecodableFile(files["two", default: Data()]).decode()
+        let outgoing = try DecodableFile("one", in: files).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
         let lead = incoming.firstIndex { abs($0) >= Crossfade.silence } ?? 0
         // The blend's length is where the second item carries on after the first's sound ends.
@@ -179,8 +179,8 @@ struct PlaybackEngineTests {
         for _ in 0..<100 where !playback.events.contains(.finished) {
             output += await playback.render(seconds: 0.5)
         }
-        let outgoing = try DecodableFile(files["one", default: Data()]).decode()
-        let incoming = try DecodableFile(files["two", default: Data()]).decode()
+        let outgoing = try DecodableFile("one", in: files).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
         expectSame(output[480..<start], outgoing[480...], "the first item whole up to the varispeed")
         // Its first frames pass as they are, then the ramp, then the blend at the incoming item's tempo.
         let ramp = Varispeed.reach + Int(curve.ramp)

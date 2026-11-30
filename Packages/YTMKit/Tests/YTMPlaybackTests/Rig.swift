@@ -32,7 +32,7 @@ final class ObservedChange: Sendable {
         player = PlayerController(
             music: music, settings: settings, history: history, scrobbling: scrobblers, audio: audio, store: store, system: false
         )
-        // Download lyrics stay off until a test puts the app on screen, then skip the pause between songs
+        // No pause between songs, and no lyrics fetched until a test goes on screen
         player.downloads.lyrics.pause = .zero
     }
 
@@ -87,8 +87,7 @@ final class ObservedChange: Sendable {
 
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {
     await rig.player.start()
-    // Wi-Fi rather than the test Mac's possibly metered network, the yield lets a report already on its way land
-    // before the cancelled watch ends
+    // Wi-Fi, not the test Mac's network, once a report already on its way lands
     rig.player.downloads.watching?.cancel()
     await rig.yieldToTasks()
     rig.player.downloads.follow(online: true, metered: false)

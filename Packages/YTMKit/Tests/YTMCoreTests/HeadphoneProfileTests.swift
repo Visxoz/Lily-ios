@@ -35,7 +35,6 @@ import Testing
     @Test func readsOnlyWholeProfiles() throws {
         let file = #"{"headphoneProfiles": [{"device": "a", "name": "A", "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1], "on": true}, "#
             + #"{"device": "b", "name": "B", "gains": [1, 2], "on": true}, {"device": 4}]}"#
-        let settings = try JSONDecoder().decode(Settings.self, from: Data(file.utf8))
-        #expect(settings.headphoneProfiles.map(\.device) == ["a"])
+        #expect(try settings(file).headphoneProfiles.map(\.device) == ["a"])
     }
 }

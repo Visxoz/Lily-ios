@@ -50,6 +50,12 @@ import Testing
     #expect(try JSONDecoder().decode(Route.self, from: saved) == .search("x"))
 }
 
+@Test func decodesATrackSavedBeforeEpisodesAndUploads() throws {
+    let saved = Data(#"{"id":"s","title":"Song","artists":[],"isVideo":false}"#.utf8)
+    let old = try JSONDecoder().decode(Track.self, from: saved)
+    #expect(!old.isEpisode && !old.isUpload)
+}
+
 @Test func decodesAPageHeaderSavedBeforeItReadOwnershipAndLibraryState() throws {
     let saved = Data(#"{"label":"Playlist","title":"Road trip","subtitle":"","meta":"12 songs","banner":false}"#.utf8)
     let header = try JSONDecoder().decode(PageHeader.self, from: saved)

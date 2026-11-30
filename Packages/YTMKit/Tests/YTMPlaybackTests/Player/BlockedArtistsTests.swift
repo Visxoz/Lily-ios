@@ -135,14 +135,14 @@ struct BlockedArtistsTests {
         #expect(rig.player.queue.items.map(\.id) == ["a"])
     }
 
-    /// A fresh copy kept in the rig's store, so the list loads from it and never from the network.
+    /// Fresh in the rig's store, so the list never loads from the network
     private func keepAIList(in rig: Rig) throws {
         let file = rig.store.aiArtists
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(("artist,id\n" + (0..<AIArtists.minNames).map { "Artist \($0),\($0)\n" }.joined()).utf8).write(to: file)
     }
 
-    /// By an artist on the kept list, which no `song(id)` is.
+    /// By an artist on the kept list, which no `song(id)` is
     private func aiSong(_ id: String) -> Track {
         var track = song(id)
         track.artists = [ArtistRef(id: nil, name: "Artist 0")]
@@ -164,7 +164,7 @@ struct BlockedArtistsTests {
 
     @Test func aListThatFailedAsBlockAIWentOnTakesItsSongsOutOnceItLoads() async throws {
         let rig = await started().play([aiSong("a"), song("b"), aiSong("c"), song("d")])
-        // On without a load, as after one failed with no copy kept.
+        // On without a load, as after one failed with no copy kept
         rig.player.applied?.blockAI = true
         rig.settings.value.blockAI = true
         rig.player.aiArtistsPurgeOwed = true
@@ -189,7 +189,7 @@ struct BlockedArtistsTests {
         await rig.player.start()
         #expect(!rig.player.aiArtistsPurgeOwed)
         await rig.player.aiArtistsLoad?.value
-        // The launch load may finish before the session is restored; this one comes after.
+        // The launch load may beat the session restore, this one comes after
         rig.player.aiArtistsDue = .now
         rig.player.refreshAIArtistsIfDue()
         await rig.player.aiArtistsLoad?.value

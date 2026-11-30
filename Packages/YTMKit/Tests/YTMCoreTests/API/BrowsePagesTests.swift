@@ -36,7 +36,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     }
 
     @Test func knowsShelvesByWhatTheyHoldNotTheirTitles() throws {
-        let radioRow = #"{"musicResponsiveListItemRenderer":{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song","navigationEndpoint":{"watchEndpoint":{"videoId":"r1","playlistId":"RDAMVMr1","params":"wAEB"}}}]}}}]}}"#
+        let radioRow = #"{"musicResponsiveListItemRenderer":{"flexColumns":[\#(column(#"{"text":"Song","navigationEndpoint":{"watchEndpoint":{"videoId":"r1","playlistId":"RDAMVMr1","params":"wAEB"}}}"#))]}}"#
         let mixes = #"{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Your mixes","navigationEndpoint":{"browseEndpoint":{"browseId":"FEmusic_mixed_for_you"}}}]}}},"contents":[\#(mixTile)]}}"#
         let page = try json(#"""
         {"continuationContents":{"sectionListContinuation":{"contents":[

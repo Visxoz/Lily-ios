@@ -283,7 +283,7 @@ struct PlayerControllerTests {
         let rig = Rig()
         rig.music.set {
             $0.signedIn = true
-            // Smart Shuffle may seed from "a" too, which would otherwise bring only songs already queued.
+            // Else Smart Shuffle seeding from `a` brings only songs already queued
             $0.firstRadios["a"] = (0..<12).map { song("x\($0)") }
             $0.anyRadio = (0..<12).map { song("r\($0)") }
         }

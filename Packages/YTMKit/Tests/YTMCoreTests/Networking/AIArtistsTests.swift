@@ -19,7 +19,7 @@ import Testing
         #expect(AIArtists.dueAfter(.zero) == nil, "lapsed or missing")
     }
 
-    /// Only cases that never fetch, as a fetch would reach GitHub.
+    /// Only cases that never fetch, as a fetch would reach GitHub
     @Test func aKeptCopyIsUsedWhileFreshAndWhenStaleWithNoneHeld() async throws {
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-ai-\(UUID().uuidString)"))
         let file = store.aiArtists

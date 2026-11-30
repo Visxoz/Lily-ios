@@ -38,15 +38,13 @@ struct CarryOnTests {
         await rig.soundStarts()
         #expect(rig.player.playback.carriedOn == nil, "it played, so a later drop is a new one")
 
-        rig.player.playback.reopen = ("a", PlayerController.maxReopens)
-        rig.player.handle(.dropped(id: try #require(rig.playing).id))
+        try dropAgain(rig)
         #expect(rig.player.reopenWait?.isCancelled == false, "waiting for the network again, with no Play between")
 
         rig.player.carryOn()
         await rig.settle()
         // Still gone, the tries run out again before it sounds
-        rig.player.playback.reopen = ("a", PlayerController.maxReopens)
-        rig.player.handle(.dropped(id: try #require(rig.playing).id))
+        try dropAgain(rig)
         #expect(!rig.player.isPlaying && rig.player.reopenWait?.isCancelled == true, "left to Play")
     }
 
@@ -83,8 +81,13 @@ struct CarryOnTests {
     /// Plays a, then drops its connection one time too many, 42 s in
     private func dropForGood(_ rig: Rig) async throws {
         await rig.play(songs("a", "b"))
-        rig.player.playback.reopen = ("a", PlayerController.maxReopens)
         rig.audio.currentTime = 42
+        try dropAgain(rig)
+    }
+
+    /// Drops a's connection one time too many
+    private func dropAgain(_ rig: Rig) throws {
+        rig.player.playback.reopen = ("a", PlayerController.maxReopens)
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
     }
 }

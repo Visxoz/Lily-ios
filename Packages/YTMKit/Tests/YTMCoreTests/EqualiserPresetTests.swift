@@ -30,7 +30,6 @@ import Testing
         let zeros = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"
         let file = #"{"equaliserPresets": [{"name": "Car", "gains": \#(zeros)}, {"name": " ", "gains": \#(zeros)}, "#
             + #"{"name": "Short", "gains": [1, 2]}, {"name": 4}]}"#
-        let settings = try JSONDecoder().decode(Settings.self, from: Data(file.utf8))
-        #expect(settings.equaliserPresets.map(\.name) == ["Car"])
+        #expect(try settings(file).equaliserPresets.map(\.name) == ["Car"])
     }
 }

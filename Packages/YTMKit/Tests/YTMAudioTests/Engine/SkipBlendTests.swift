@@ -6,6 +6,10 @@ import Testing
 struct SkipBlendTests {
     private let long = Fixtures.signal(frames: 240_000)
 
+    private func files(two: Data? = nil) throws -> [String: Data] {
+        ["one": try Fixtures.opusWebM(long), "two": try two ?? Fixtures.opusWebM(long.map { -$0 })]
+    }
+
     /// Plays one for a second then blends to `name`, `first` and `also` sent in the same turn
     private func skipping(
         to name: String, _ files: [String: Data], source: (any ByteSource)? = nil,
@@ -39,12 +43,12 @@ struct SkipBlendTests {
     }
 
     @Test func blendsOnFromTheLastFrameRenderedIntoTheIncomingFromItsStart() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(long.map { -$0 })]
+        let files = try self.files()
         let (playback, before) = try await skipping(to: "two", files)
         await downloaded(playback)
         let output = await playback.render(seconds: 1)
-        let outgoing = try DecodableFile(files["one", default: Data()]).decode(from: Int64(before.count))
-        let incoming = try DecodableFile(files["two", default: Data()]).decode()
+        let outgoing = try DecodableFile("one", in: files).decode(from: Int64(before.count))
+        let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
         let join = Int(PlaybackEngine.joinFadeInSeconds * Fixtures.rate)
         let mixed = (0..<length).map { frame in
@@ -59,18 +63,18 @@ struct SkipBlendTests {
     }
 
     @Test func cutsToAnItemOfAnotherRate() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.aacMP4(Fixtures.signal(frames: 88_200))]
+        let files = try self.files(two: Fixtures.aacMP4(Fixtures.signal(frames: 88_200)))
         let (playback, _) = try await skipping(to: "two", files)
         await downloaded(playback)
         #expect(!(await outgoingLeft(playback)))
     }
 
     @Test func playsOnWhileTheIncomingOpensThenCutsOnceItTakesTooLong() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(long)]
+        let files = try self.files(two: Fixtures.opusWebM(long))
         let source = StallingByteSource(files: files, stalling: "two", after: 1)
         let (playback, before) = try await skipping(to: "two", files, source: source)
         let output = await playback.render(seconds: 0.1)
-        let outgoing = try DecodableFile(files["one", default: Data()]).decode()
+        let outgoing = try DecodableFile("one", in: files).decode()
         #expect(largestError(output[...], outgoing[before.count...]) < 1e-6, "the outgoing on as scheduled")
         await playback.state { $0.cutSkip() }
         #expect(!(await outgoingLeft(playback)))
@@ -78,7 +82,7 @@ struct SkipBlendTests {
     }
 
     @Test func cutsAsTheIncomingFails() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": Data(repeating: 0x55, count: 4_096)]
+        let files = try self.files(two: Data(repeating: 0x55, count: 4_096))
         let (playback, _) = try await skipping(to: "two", files)
         await downloaded(playback)
         #expect(!(await outgoingLeft(playback)))
@@ -86,55 +90,56 @@ struct SkipBlendTests {
     }
 
     @Test func aSeekWhileTheIncomingOpensCutsToTheSeek() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(long.map { -$0 })]
+        let files = try self.files()
         let (playback, _) = try await skipping(to: "two", files) { $0.seek(to: 1.5, session: 2) }
         await downloaded(playback)
         let output = await playback.render(seconds: 0.5)
-        let decoded = try DecodableFile(files["two", default: Data()]).decode(from: 72_000, limit: 24_000)
+        let decoded = try DecodableFile("two", in: files).decode(from: 72_000, limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from the seek")
     }
 
     @Test func aPauseWhileTheIncomingOpensResumesOnTheIncoming() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(long.map { -$0 })]
+        let files = try self.files()
         let (playback, _) = try await skipping(to: "two", files) { $0.pause() }
         await downloaded(playback)
         playback.engine.send { $0.resume() }
         let output = await playback.render(seconds: 1)
         // Past the mixer's glide, within where a blend would be
-        let incoming = try DecodableFile(files["two", default: Data()]).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
         #expect(largestError(output[4_800..<length], incoming[4_800...]) < 1e-6, "paused, it cut rather than blend")
     }
 
     @Test func cutsAwayFromOneSpeed() async throws {
         // The incoming opens silent, so early sound is the outgoing
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 240_000, silence: 24_000))]
+        let files = try self.files(two: Fixtures.opusWebM(Fixtures.signal(frames: 240_000, silence: 24_000)))
         let (playback, _) = try await skipping(to: "two", files, setUp: { $0.setSpeed(1.25) })
         #expect(!(await outgoingLeft(playback)), "played as with the setting off")
         await downloaded(playback)
         let output = await playback.render(seconds: 0.5)
-        #expect((output[..<14_400].map { abs($0) }.max() ?? 1) < 0.01, "nothing of the outgoing, the held sound dropped")
+        #expect(peak(output[..<14_400]) < 0.01, "nothing of the outgoing, the held sound dropped")
         // Behind by what the time-pitch holds, as at any start
         let position = await playback.pinnedPosition()
         #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "the incoming's own time, from its start")
     }
 
     @Test func cutsDuringAVarispeed() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(long.map { -$0 })]
+        let files = try self.files()
         // As Automix ramps before its blend
         let (playback, _) = try await skipping(to: "two", files, first: { $0.heard?.startWarp(Varispeed(ramp: 48_000, speed: 1.04)) })
         #expect(!(await outgoingLeft(playback)), "played as with the setting off")
         let output = await playback.render(seconds: 0.5)
-        let decoded = try DecodableFile(files["two", default: Data()]).decode(limit: 24_000)
+        let decoded = try DecodableFile("two", in: files).decode(limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from its start")
     }
 
     @Test func aSecondSkipWhileTheFirstWaitsPlaysItAlone() async throws {
-        let files = ["one": try Fixtures.opusWebM(long), "two": try Fixtures.opusWebM(long.map { -$0 }), "three": try Fixtures.opusWebM(long)]
+        var files = try self.files()
+        files["three"] = try Fixtures.opusWebM(long)
         let three = try AudioItem.fixture("three", in: files)
         let (playback, _) = try await skipping(to: "two", files) { $0.play(three, from: 0, paused: false, blending: true, session: 3) }
         let output = await playback.render(seconds: 0.5)
-        let decoded = try DecodableFile(files["three", default: Data()]).decode(limit: 24_000)
+        let decoded = try DecodableFile("three", in: files).decode(limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the third alone from its start")
         #expect(!playback.events.contains(.started(id: "two")))
     }

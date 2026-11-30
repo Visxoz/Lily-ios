@@ -68,7 +68,7 @@ struct StreamLoaderTests {
             return (url: stale, headers: [:])
         }
         let loader = try StreamLoader(item: item, cache: cache)
-        let failure = await loader.run(source: MemoryByteSource(files: [:], refuseFrom: 0), delivering: false) { _ in }
+        let failure = await loader.run(source: MemoryByteSource(files: [:], refuseFrom: 0), delivering: false)
         #expect(failure == .refused && !loader.isComplete)
         #expect(asked.again.withLock { $0 }.isEmpty, "the song resolves afresh when it plays")
     }
@@ -136,11 +136,11 @@ struct StreamLoaderTests {
         let (a, b, c) = try (AudioItem.fixture("a", length: file.count), AudioItem.fixture("b", length: file.count),
                              AudioItem.fixture("c", length: file.count))
         var playing: StreamLoader? = try StreamLoader(item: a, cache: cache)
-        _ = await playing?.run(source: source) { _ in }
-        _ = try await StreamLoader(item: b, cache: cache).run(source: source) { _ in }
+        _ = await playing?.run(source: source)
+        _ = try await StreamLoader(item: b, cache: cache).run(source: source)
         #expect(cache.completeFile(for: a.cacheKey, length: Int64(file.count)) != nil, "still playing")
         playing = nil
-        _ = try await StreamLoader(item: c, cache: cache).run(source: source) { _ in }
+        _ = try await StreamLoader(item: c, cache: cache).run(source: source)
         #expect(cache.completeFile(for: a.cacheKey, length: Int64(file.count)) == nil)
     }
 
@@ -199,7 +199,7 @@ private struct IgnoringRanges: ByteSource {
     }
 }
 
-/// Answers every range with the whole file, as `RangeDelegate` reports a 200 to one.
+/// Every range answered whole, as `RangeDelegate` reports a 200
 private struct WholeFileOnly: ByteSource {
     func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
         AsyncThrowingStream { $0.finish(throwing: ByteSourceError.notPartial) }

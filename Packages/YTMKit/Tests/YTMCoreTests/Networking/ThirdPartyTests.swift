@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import YTMCore
 
-/// Answers each request with the next status and headers queued, then with 200
+/// Answers with the queued statuses and headers, then 200
 private final class BusyServer: URLProtocol {
     static let answers = Mutex<[(status: Int, headers: [String: String])]>([])
     static let requests = Mutex(0)
@@ -56,7 +56,7 @@ private final class BusyServer: URLProtocol {
         await #expect(throws: YTMError(status: 429)) { try await ask(thirdParty, "https://lrclib.net/api/search") }
         #expect(BusyServer.requests.withLock(\.self) == 1, "on hold, so not asked")
         #expect(thirdParty.isHeld("lrclib.net"))
-        // Another host is asked as ever, and a 503 that names no time holds nothing
+        // Another host is still asked, a 503 naming no time holds nothing
         await #expect(throws: YTMError(status: 503)) { try await ask(thirdParty, "https://lrc.red/api/v1") }
         try await ask(thirdParty, "https://lrc.red/api/v1")
         #expect(BusyServer.requests.withLock(\.self) == 3)

@@ -2,16 +2,15 @@ import Foundation
 import Testing
 @testable import YTMCore
 
-/// A `next` answer as the field mask leaves it, a deletion then the heat map of `markers`, whose seconds are
-/// sent in milliseconds as YouTube does
+/// A `next` answer, a deletion before the heat map, in milliseconds as YouTube sends
 private func next(_ markers: [(start: Int, length: Int, value: Double)]) throws -> JSON {
     let list = markers.map { #"{"startMillis":"\#($0.start * 1000)","durationMillis":"\#($0.length * 1000)","intensityScoreNormalized":\#($0.value)}"# }
-    return try JSON(data: Data(#"""
+    return try json(#"""
     {"frameworkUpdates":{"entityBatchUpdate":{"mutations":[
       {"entityKey":"a","type":"ENTITY_MUTATION_TYPE_DELETE"},
       {"payload":{"macroMarkersListEntity":{"markersList":{"markerType":"MARKER_TYPE_HEATMAP","markers":[\#(list.joined(separator: ","))]}}}}
     ]}}}
-    """#.utf8))
+    """#)
 }
 
 @Suite struct ReplayCurveTests {
@@ -34,8 +33,8 @@ private func next(_ markers: [(start: Int, length: Int, value: Double)]) throws 
     }
 
     @Test func songsWithFewPlaysHaveNone() throws {
-        #expect(ReplayCurve(next: try JSON(data: Data("{}".utf8))) == nil)
+        #expect(ReplayCurve(next: try json("{}")) == nil)
         let empty = #"{"frameworkUpdates":{"entityBatchUpdate":{"mutations":[{},{"payload":{}}]}}}"#
-        #expect(ReplayCurve(next: try JSON(data: Data(empty.utf8))) == nil, "as YouTube answers them through the mask")
+        #expect(ReplayCurve(next: try json(empty)) == nil, "as YouTube answers them through the mask")
     }
 }

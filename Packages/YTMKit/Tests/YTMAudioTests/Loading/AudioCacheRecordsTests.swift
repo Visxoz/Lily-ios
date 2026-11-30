@@ -32,7 +32,7 @@ struct AudioCacheRecordsTests {
         )
         let loader = try StreamLoader(item: item, cache: cache)
         #expect(cache.records(prefix: "song-").isEmpty, "not while the part is under way")
-        let failure = await loader.run(source: MemoryByteSource(files: ["song": file])) { _ in }
+        let failure = await loader.run(source: MemoryByteSource(files: ["song": file]))
         #expect(failure == nil)
         #expect(cache.records(prefix: "song-") == [Data("stream".utf8)])
     }

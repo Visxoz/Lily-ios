@@ -93,7 +93,7 @@ extension PlayerControllerTests {
     @Test func theNextTwoSongsAreReadWholeOnceThePlayingOneIsWhole() async {
         let rig = await playingWholly(songs("a", "b", "c", "d"), rig: started())
         await rig.player.prefetcher.readingAhead?.task.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#", "c#"])
+        #expect(read(rig) == ["b#", "c#"])
         #expect(rig.music.calls.filter { $0 == "stream b" }.count == 1, "the stream resolved ahead is read")
         rig.player.onTick()
         await rig.settle()
@@ -106,7 +106,7 @@ extension PlayerControllerTests {
         rig.audio.currentTime = 75
         rig.player.onTick()
         await rig.player.prefetcher.readingAhead?.task.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"])
+        #expect(read(rig) == ["b#"])
     }
 
     @Test(arguments: [false, true])
@@ -129,7 +129,7 @@ extension PlayerControllerTests {
         #expect(rig.player.prefetcher.readingAhead == nil)
         rig.music.release("c")
         await rig.settle()
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"])
+        #expect(read(rig) == ["b#"])
     }
 
     @Test func aQueueEditRestartsTheReadOnTheNextTickWithWhatIsNextNow() async {
@@ -142,9 +142,9 @@ extension PlayerControllerTests {
         rig.music.release("c")
         await rig.settle()
         await rig.player.prefetcher.readingAhead?.task.value
-        let read = rig.audio.readWhole.map { $0.id.prefix(2) }
-        #expect(!read.contains("c#"))
-        #expect(read.last == "d#")
+        let wholes = read(rig)
+        #expect(!wholes.contains("c#"))
+        #expect(wholes.last == "d#")
     }
 
     @Test func anEditFurtherDownTheQueueLeavesTheReadGoing() async {
@@ -160,7 +160,7 @@ extension PlayerControllerTests {
         rig.music.release("c")
         await rig.settle()
         await reading?.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#", "c#"])
+        #expect(read(rig) == ["b#", "c#"])
     }
 
     @Test func theSleepTimerReadsOnlyTheSongsThatWillPlay() async {
@@ -175,7 +175,7 @@ extension PlayerControllerTests {
         rig.audio.currentTime = 16
         rig.player.onTick()
         await rig.player.prefetcher.readingAhead?.task.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"])
+        #expect(read(rig) == ["b#"])
     }
 
     @Test func aSongOverThirtyMegabytesIsLeftToStream() async {
@@ -183,7 +183,7 @@ extension PlayerControllerTests {
         rig.music.set { $0.lengths = ["c": 40_000_000] }
         _ = await playingWholly(songs("a", "b", "c", "d"), rig: rig)
         await rig.player.prefetcher.readingAhead?.task.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"])
+        #expect(read(rig) == ["b#"])
     }
 
     @Test func aReadThatDoesNotFinishStopsTheRest() async {
@@ -191,7 +191,7 @@ extension PlayerControllerTests {
         rig.audio.wholeReads = false
         _ = await playingWholly(songs("a", "b", "c"), rig: rig)
         await rig.player.prefetcher.readingAhead?.task.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"])
+        #expect(read(rig) == ["b#"])
     }
 
     @Test func readingAheadStopsWhereTheCacheCouldNotHoldItBesideThePlayingSong() async {
@@ -200,7 +200,7 @@ extension PlayerControllerTests {
         rig.player.apply(rig.settings.value)
         _ = await playingWholly(songs("a", "b", "c"), rig: rig)
         await rig.player.prefetcher.readingAhead?.task.value
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"], "a, b and c come to 3000 bytes")
+        #expect(read(rig) == ["b#"], "a, b and c come to 3000 bytes")
     }
 
     @Test func aSkipStopsReadingAheadKeepingTheStreamItHad() async {
@@ -210,8 +210,13 @@ extension PlayerControllerTests {
         rig.player.next()
         rig.music.release("c")
         await rig.settle()
-        #expect(rig.audio.readWhole.map { $0.id.prefix(2) } == ["b#"])
+        #expect(read(rig) == ["b#"])
         #expect(rig.player.prefetcher.has("c"))
+    }
+
+    /// The first two characters of each song read whole
+    private func read(_ rig: Rig) -> [Substring] {
+        rig.audio.readWhole.map { $0.id.prefix(2) }
     }
 
     /// Plays `tracks` wholly cached, ticking `heard` seconds from `start`

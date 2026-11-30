@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import YTMCore
 
-// Cut from what ytmusicapi and youtui parse, as uploads are private, names invented
+// From ytmusicapi and youtui as uploads are private, names invented
 @Suite struct UploadsTests {
     private let uploadWatch = watchConfig("MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK")
 
-    /// As the songs list has them, the artist's upload link of unknown page type
+    /// A songs list row, its artist link of unknown page type
     private var songRow: String {
         #"""
         {"musicResponsiveListItemRenderer":{
@@ -22,7 +22,7 @@ import Testing
     }
 
     private let shuffleRow = #"""
-    {"musicResponsiveListItemRenderer":{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Shuffle all"}]}}}],
+    {"musicResponsiveListItemRenderer":{"flexColumns":[\#(column(#"{"text":"Shuffle all"}"#))],
       "navigationEndpoint":{"watchPlaylistEndpoint":{"playlistId":"MLPT"}}}}
     """#
 
@@ -105,9 +105,7 @@ import Testing
         #expect(track.isUpload && track.trackNumber == 1 && track.artists.map(\.name) == ["The Lanterns"])
     }
 
-    @Test func theMarkIsSavedOnlyForUploadsAndOlderFilesDecode() throws {
-        let older = try JSONDecoder().decode(Track.self, from: Data(#"{"id":"a","title":"Old","artists":[],"isVideo":false}"#.utf8))
-        #expect(!older.isUpload)
+    @Test func theMarkIsSavedOnlyForUploads() throws {
         let song = try JSONEncoder().encode(Track(id: "s", title: "Song"))
         #expect(!String(decoding: song, as: UTF8.self).contains("upload"))
         let upload = try JSONEncoder().encode(Track(id: "u", title: "Upload", isUpload: true))

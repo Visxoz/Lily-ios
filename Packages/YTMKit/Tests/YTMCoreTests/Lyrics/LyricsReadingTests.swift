@@ -31,6 +31,8 @@ import YTMCore
         #expect(
             LyricsReading.romanised(["Walking home (oh-oh, yeah)", "мир"], by: .japanese) == ["", "mir"],
             "other scripts in a Japanese song")
+        let ascii = "Walking home (oh-oh, yeah) at 2:45! \"Why?\" #1 & 100% ok."
+        #expect(ascii.applyingTransform(.toLatin, reverse: false) == ascii, "so ASCII lines are safely skipped")
     }
 
     @Test func translatesEachSungLineOnce() {

@@ -8,8 +8,8 @@ struct LyricsPickTests {
     private let own = Lyrics(lines: ["la"])
     private let kugou = Lyrics(lines: ["la"], starts: [1], source: "Source: KuGou")
 
-    /// Started with `picks` saved, as by an earlier launch, and showing song a's lyrics
-    private func showing(_ picks: LyricsPicks = LyricsPicks()) async -> Rig {
+    /// Started with `picks` saved and song a's lyrics showing
+    private func showing(_ picks: LyricsPicks = LyricsPicks(), set: @Sendable (inout FakeMusic.State) -> Void = { _ in }) async -> Rig {
         let rig = Rig()
         rig.store.save(picks, to: .lyrics)
         await rig.player.start()
@@ -17,6 +17,7 @@ struct LyricsPickTests {
             $0.lyrics["a"] = own
             $0.lyricsSources["a"] = [.youtube: own, .kugou: kugou]
         }
+        rig.music.set(set)
         rig.player.showsLyrics = true
         rig.player.play(songs("a"))
         await rig.settle()
@@ -103,18 +104,10 @@ struct LyricsPickTests {
     @Test func lyricsFoundWhileASiteIsOnHoldAreKeptOnlyFromAPickedSource() async {
         var picks = LyricsPicks()
         picks["b"] = LyricsPick(source: .kugou)
-        let rig = Rig()
-        rig.store.save(picks, to: .lyrics)
-        await rig.player.start()
-        rig.music.set { [own, kugou] in
+        let rig = await showing(picks) { [kugou] in
             $0.lyricsOnHold = true
-            $0.lyrics["a"] = own
             $0.lyricsSources["b"] = [.kugou: kugou]
         }
-        rig.player.showsLyrics = true
-        rig.player.play(songs("a"))
-        await rig.settle()
-        await rig.player.lyricsLoad?.value
         #expect(rig.player.lyrics == .loaded(own), "shown all the same")
         #expect(rig.player.lyricsCache["a"] == nil, "only what the other sites had, so asked again")
         rig.player.prefetchLyrics(of: song("b"))

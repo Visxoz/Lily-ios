@@ -25,13 +25,13 @@ struct PlaybackEngineReverbTests {
     }
 
     @Test func ringsOnPastTheEndWithinFullScale() async throws {
-        // Loud enough to reach the limiter, though not proof it follows the reverb
+        // Loud enough to reach the limiter, not proof it follows the reverb
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 24_000).map { $0 * 2.3 }, loudnessDB: 6)
         playback.engine.send { $0.setReverb(.cathedral) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 1)
         #expect(output.allSatisfy { abs($0) <= 1 }, "never past full scale")
-        #expect((output[30_000...].map(abs).max() ?? 0) > 1e-3, "a tail after the song's 24,000 frames")
+        #expect(peak(output[30_000...]) > 1e-3, "a tail after the song's 24,000 frames")
     }
 
     @Test func changesRoomWhilePlaying() async throws {
@@ -44,7 +44,7 @@ struct PlaybackEngineReverbTests {
             playback.engine.send { $0.setReverb(preset) }
             let output = await playback.render(seconds: 1.5)
             // Half a second past the tone
-            return output[60_000...].map(abs).max() ?? 0
+            return peak(output[60_000...])
         }
         let (room, cathedral) = try await (tail(after: .mediumRoom), tail(after: .cathedral))
         #expect(cathedral > room * 4, "the cathedral's longer tail")
@@ -57,12 +57,12 @@ struct PlaybackEngineReverbTests {
         playback.engine.send { $0.setReverb(.cathedral) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.render(seconds: 0.75)
-        let tail = before[30_000...].map(abs).max() ?? 0
+        let tail = peak(before[30_000...])
         #expect(tail > 1e-3, "the tone's tail ringing into the silence")
         playback.engine.send { $0.seek(to: 1.5, session: 1) }
         let output = await playback.render(seconds: 0.3)
         // Reset leaves about a tenth of the tail, unreset it rings near full
-        #expect((output.map(abs).max() ?? 1) < tail / 4, "the silence seeked to, little of the tone before")
+        #expect(!output.isEmpty && peak(output) < tail / 4, "the silence seeked to, little of the tone before")
     }
 
     @Test func carriesOnAsItIsTurnedOnAndOff() async throws {
@@ -77,7 +77,7 @@ struct PlaybackEngineReverbTests {
             }
             let output = await playback.render(seconds: 0.25)
             rendered += output.count
-            #expect((output[2_400...].map(abs).max() ?? 0) > 0.1, "sounding again after the short gap")
+            #expect(peak(output[2_400...]) > 0.1, "sounding again after the short gap")
             let position = await playback.pinnedPosition()
             #expect(abs(position * Fixtures.rate - Double(rendered)) < 2_400, "on from where it was, not from the start")
         }

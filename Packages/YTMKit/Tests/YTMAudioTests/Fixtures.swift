@@ -382,6 +382,16 @@ func largestError(_ output: some Sequence<Float>, _ expected: some Sequence<Floa
     zip(output, expected).lazy.map { abs($0 - $1) }.max() ?? .infinity
 }
 
+func peak(_ samples: some Sequence<Float>) -> Float {
+    samples.lazy.map(abs).max() ?? 0
+}
+
+extension DecodableFile {
+    init(_ name: String, in files: [String: Data]) throws {
+        try self.init(files[name, default: Data()])
+    }
+}
+
 /// Two channels held as a decoder holds its frames, for the engine's stages to read and write.
 final class StereoBuffer {
     let count: Int
