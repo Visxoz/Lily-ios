@@ -47,22 +47,26 @@ struct PageContent: View {
     }
 
     var body: some View {
+        // Read once, as a top artist's header is built afresh each time
+        let header = shownHeader
+        let bannerWidth = bannerPixelWidth(header)
+        let source = tintSource(header, bannerWidth: bannerWidth)
         // Not a Group, so a change of layout doesn't restart the tasks below.
         ZStack {
-            if #available(iOS 27.1, *), let header = splitHeader {
+            if #available(iOS 27.1, *), let split = splitHeader {
                 ArrangementView {
                     // At the foot of its half, under the thumb, unless it is too tall to fit.
                     ViewThatFits(in: .vertical) {
-                        headerView(header).frame(maxHeight: .infinity, alignment: .bottom)
-                        ScrollView { headerView(header) }
+                        headerView(split, source: source, bannerWidth: bannerWidth).frame(maxHeight: .infinity, alignment: .bottom)
+                        ScrollView { headerView(split, source: source, bannerWidth: bannerWidth) }
                     }
                 } secondary: {
-                    scroller
+                    scroller(header, source: source, bannerWidth: bannerWidth)
                 }
                 .arrangementViewStyle(.split)
-                .background(alignment: .top) { tint.modifier(PastEdges()) }
+                .background(alignment: .top) { tint(header, source: source).modifier(PastEdges()) }
             } else {
-                scroller
+                scroller(header, source: source, bannerWidth: bannerWidth)
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide = $0 }
@@ -81,22 +85,22 @@ struct PageContent: View {
             }
         }
         .modifier(Refresh(model: model))
-        .task(id: tintSource) {
-            // Cleared too, as a refreshed search may no longer be led by an artist.
-            guard let tintSource else {
+        .task(id: source) {
+            // Cleared, as a refreshed search may lose its top artist
+            guard let source else {
                 backdrop = nil
                 return
             }
             // Held in the view too, as another page may empty the cache while this one stays in a stack.
-            if let cached = Self.backdrops[tintSource.key] {
+            if let cached = Self.backdrops[source.key] {
                 backdrop = cached
                 return
             }
-            if let found = await ArtworkColours.backdrop(url: tintSource.url, pixelEdge: tintSource.pixels, maxWidth: tintSource.width) {
+            if let found = await ArtworkColours.backdrop(url: source.url, pixelEdge: source.pixels, maxWidth: source.width) {
                 backdrop = found
                 // Emptied once full rather than evicted one by one: past 64 pages, a revisit only fades in again.
                 if Self.backdrops.count >= 64 { Self.backdrops.removeAll() }
-                Self.backdrops[tintSource.key] = found
+                Self.backdrops[source.key] = found
             }
         }
         // The cards' art is fetched as the page is built, rather than as each scrolls in, and stops once it is left.
@@ -116,18 +120,18 @@ struct PageContent: View {
         return header
     }
 
-    private var tint: PageTint {
-        let shown = shownBackdrop
+    private func tint(_ header: PageHeader?, source: TintSource?) -> PageTint {
+        let shown = shownBackdrop(source)
         // Tinted, not frosted, under a banner on a wide screen, where more glass would read as a band of blur.
-        let frosted = isWide && shownHeader?.banner == true ? nil : shown?.frosted
+        let frosted = isWide && header?.banner == true ? nil : shown?.frosted
         return PageTint(colour: shown?.tint ?? Theme.routeTint(route), frosted: frosted, top: frame.top)
     }
 
-    private var shownBackdrop: PageBackdrop? {
-        backdrop ?? tintSource.flatMap { Self.backdrops[$0.key] }
+    private func shownBackdrop(_ source: TintSource?) -> PageBackdrop? {
+        backdrop ?? source.flatMap { Self.backdrops[$0.key] }
     }
 
-    /// A search led by an artist, which opens as the artist's page does.
+    /// A search led by an artist, which opens as the artist's page does
     private var topArtist: Card? {
         guard case .search(_, nil) = route, case .cards(let top)? = page.sections.first, top.layout == .top,
               let card = top.cards.first, card.kind == .artist, card.thumbnail != nil
@@ -135,7 +139,7 @@ struct PageContent: View {
         return card
     }
 
-    /// The page's header, else its top artist's, as a banner.
+    /// The page's header, else its top artist's, as a banner
     private var shownHeader: PageHeader? {
         page.header ?? topArtist.map {
             let label = String(localized: "Artist")
@@ -144,18 +148,18 @@ struct PageContent: View {
         }
     }
 
-    private func headerView(_ header: PageHeader) -> PageHeaderView {
-        // A search's top artist stands in for the page: its banner opens the artist and its buttons play it.
+    private func headerView(_ header: PageHeader, source: TintSource?, bannerWidth: Int?) -> PageHeaderView {
+        // A top artist stands in for the page
         let artist = topArtist
         return PageHeaderView(
             header: header,
             canPlay: canPlay || artist != nil,
             canShuffle: canPlay || header.shufflePlaylistId != nil,
             canRadio: header.radioId != nil || artist != nil,
-            backdrop: shownBackdrop,
+            backdrop: shownBackdrop(source),
             topInset: frame.top,
-            bannerPixelWidth: bannerPixelWidth,
-            bannerPixels: tintSource?.pixels,
+            bannerPixelWidth: bannerWidth,
+            bannerPixels: source?.pixels,
             extendsBanner: frame.side > 0,
             isWide: isWide,
             download: canPlay && Downloads.isDownloadable(route) ? DownloadButton(route: route, page: page) : nil,
@@ -172,7 +176,7 @@ struct PageContent: View {
         }
     }
 
-    private var scroller: some View {
+    private func scroller(_ header: PageHeader?, source: TintSource?, bannerWidth: Int?) -> some View {
         let isSplit = splitHeader != nil
         let width = frame.width - 2 * Metrics.pagePadding
         return ScrollView {
@@ -183,11 +187,11 @@ struct PageContent: View {
                 if route == .library, let model {
                     PinnedRow(model: model, width: width)
                 }
-                if !isSplit, let header = shownHeader {
-                    headerView(header)
+                if !isSplit, let header {
+                    headerView(header, source: source, bannerWidth: bannerWidth)
                 }
                 let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
-                // The top artist's section is the banner above.
+                // The top artist's section is the banner above
                 ForEach(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1), id: \.self) { index in
                     SectionRows(section: page.sections[index], width: width)
                         // Its own songs are the first section's; any after are YouTube's suggestions.
@@ -222,7 +226,7 @@ struct PageContent: View {
             .padding(.bottom, Metrics.pageBottom)
             .background(alignment: .top) {
                 if !isSplit {
-                    tint.modifier(PastEdges())
+                    tint(header, source: source).modifier(PastEdges())
                 }
             }
         }
@@ -242,7 +246,7 @@ struct PageContent: View {
             )
         } action: { measured in
             var measured = measured
-            // Held while the search's choices cover the results, as its bar drops the filters, which would reload a banner.
+            // Held while searching, as the bar losing its filters would reload the banner
             if app.isSearching, topArtist != nil, frame.width > 0 { measured.top = frame.top }
             frame = measured
         }
@@ -279,18 +283,18 @@ struct PageContent: View {
         await ImagePipeline.shared.prefetch(cards, pixelEdge: CardView.artPixels(scale: displayScale))
     }
 
-    private var tintSource: TintSource? {
-        guard let header = shownHeader, let url = header.thumbnail, !header.banner || bannerPixelWidth != nil else { return nil }
+    private func tintSource(_ header: PageHeader?, bannerWidth: Int?) -> TintSource? {
+        guard let header, let url = header.thumbnail, !header.banner || bannerWidth != nil else { return nil }
         let artPixels = ArtworkImage.pixels(edge: PageHeaderView.artEdge(header, topInset: frame.top), scale: displayScale)
-        // A square photo across a banner fills its width too, so a wide screen doesn't stretch it.
-        // shortcut: on iPhone Duo open its unseen height is decoded too (about 13 MB); cut height in ImagePipeline if memory tells.
-        let pixels = topArtist == nil ? artPixels : max(artPixels, bannerPixelWidth ?? 0)
-        return TintSource(url: url, pixels: pixels, width: bannerPixelWidth)
+        // A square photo fills a banner's width, so wide screens don't stretch it
+        // shortcut: the open Duo decodes the unseen height too, about 13 MB, cut it in ImagePipeline if memory tells
+        let pixels = topArtist == nil ? artPixels : max(artPixels, bannerWidth ?? 0)
+        return TintSource(url: url, pixels: pixels, width: bannerWidth)
     }
 
     /// A banner's width in pixels, which its decode and the tint's are cut to so they share it; none until measured.
-    private var bannerPixelWidth: Int? {
-        guard shownHeader?.banner == true, frame.width > 0 else { return nil }
+    private func bannerPixelWidth(_ header: PageHeader?) -> Int? {
+        guard header?.banner == true, frame.width > 0 else { return nil }
         return Int((frame.width * displayScale).rounded(.up))
     }
 }

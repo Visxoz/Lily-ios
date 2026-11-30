@@ -16,30 +16,16 @@ struct MiniPlayer: View {
     let transition: Namespace.ID
 
     @Environment(AppModel.self) private var app
-    @Environment(\.theme) private var theme
     /// The finger's distance across, zero at rest
     @State private var drag: CGFloat = 0
     @State private var skips = 0
 
     var body: some View {
         if let track = app.player.current, Self.shown(on: tab, in: app) {
-            // Held within its gap to the art and the buttons, and fading, so it never runs over them
-            let slide = SidewaysPan.resisted(drag, within: 12)
             HStack(spacing: 12) {
                 ArtworkView(url: track.thumbnail, size: Self.art, radius: 8)
                 CompactTransport(playSize: 42) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
-                            .scaledFont(15, weight: .semibold)
-                            .foregroundStyle(theme.text)
-                        Text(track.artistNames)
-                            .scaledFont(13)
-                            .foregroundStyle(theme.textSecondary)
-                    }
-                    .lineLimit(1)
-                    .offset(x: slide)
-                    .opacity(1 - abs(slide) / 24)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    MiniTitle(track: track, drag: $drag)
                 }
             }
             .padding(.leading, 10)
@@ -76,6 +62,31 @@ struct MiniPlayer: View {
     }
 }
 
+/// Reads the drag itself, so a swipe redraws the title alone
+private struct MiniTitle: View {
+    let track: Track
+    @Binding var drag: CGFloat
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        // Kept within its gaps and faded, so it never covers the art or buttons
+        let slide = SidewaysPan.resisted(drag, within: 12)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(track.title)
+                .scaledFont(15, weight: .semibold)
+                .foregroundStyle(theme.text)
+            Text(track.artistNames)
+                .scaledFont(13)
+                .foregroundStyle(theme.textSecondary)
+        }
+        .lineLimit(1)
+        .offset(x: slide)
+        .opacity(1 - abs(slide) / 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// Pulled only twice a second while playing, as a 2-point line moves too little to need more.
 struct MiniProgress: View {
     @Environment(AppModel.self) private var app
@@ -99,11 +110,11 @@ struct MiniProgress: View {
 }
 
 extension EnvironmentValues {
-    /// On the pager page scrolled wholly out of sight, which stays mounted, so its clocks rest.
+    /// A pager page wholly out of sight stays mounted, so its clocks rest
     @Entry var offPage = false
 }
 
-/// The playing position, pulled every `interval` while playing and never while paused, `held` or off the page.
+/// Polled every `interval`, never while paused, `held` or off the page
 struct Playhead<Content: View>: View {
     let interval: Double
     var held = false
