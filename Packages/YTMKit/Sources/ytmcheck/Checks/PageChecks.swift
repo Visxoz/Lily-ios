@@ -99,7 +99,8 @@ enum PageChecks {
                 findings.expect(!continues || count(page) > first, "search › \(kind): \(first) at first, none followed")
                 findings.note("\(kind): \(first), then \(count(page))")
                 if kind == .songs { findings.expect(page.tracks("").allSatisfy { !$0.isVideo }, "search › songs: a video among them") }
-                if kind == .videos { findings.expect(page.tracks("").allSatisfy(\.isVideo), "search › videos: a song among them") }
+                // Video podcasts show up here too
+                if kind == .videos { findings.expect(page.tracks("").allSatisfy { $0.isVideo || $0.isEpisode }, "search › videos: a song among them") }
             }
         }
 
