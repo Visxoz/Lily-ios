@@ -16,7 +16,7 @@ struct SpeedDial: View {
     static let gap: CGFloat = 5
     static let radius: CGFloat = 10
 
-    /// The die ends the last page, as YouTube's does.
+    /// The die ends the last page, as YouTube's does
     private enum Tile {
         case card(Card)
         case die
@@ -117,11 +117,11 @@ private struct SpeedDialTile: View {
                 .padding(.trailing, 4)
                 .padding(.bottom, 6)
                 .padding(.top, 8)
-                // On the title, not the tile, so the strip grows with the text.
+                // On the title, not the tile, so the strip grows with the text
                 .background(Self.shade)
             }
             .frame(width: size, height: size)
-            // Dark behind an artist's round art, so the strip darkens its corners evenly.
+            // Dark behind an artist's round art, so the strip darkens its corners evenly
             .background(card.kind == .artist ? Color.black : theme.elevated)
             .clipShape(RoundedRectangle(cornerRadius: SpeedDial.radius))
             .overlay {
@@ -153,11 +153,10 @@ private struct SpeedDialDie: View {
         } label: {
             ZStack {
                 let glow = [theme.accent.opacity(0.35), theme.accent.opacity(0)]
-                // Black with paled dots in the dark looks; a light tile with softened ones in Light.
                 let light = theme.isLight
                 let dot = theme.accent.mix(with: theme.onColour, by: light ? 0.45 : 0.6).opacity(light ? 1 : 0.75)
                 light ? theme.elevated : Color.black
-                // The accent glows in from two opposite corners, as on YouTube's.
+                // Two corner glows, as on YouTube's
                 RadialGradient(colors: glow, center: .topTrailing, startRadius: 0, endRadius: size * 0.6)
                 RadialGradient(colors: glow, center: .bottomLeading, startRadius: 0, endRadius: size * 0.6)
                 // A die's three, corner to corner.

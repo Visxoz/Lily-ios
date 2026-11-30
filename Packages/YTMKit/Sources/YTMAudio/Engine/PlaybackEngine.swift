@@ -323,7 +323,7 @@ actor PlaybackEngine {
         generation += 1
         playerRunning = false
         clock.hold()
-        // iOS wakes the app after a call only for an output it stopped itself.
+        // iOS wakes the app after a call only for an output it stopped itself
         if !unlessInterrupted || graph.engine.isRunning { graph.engine.stop() }
     }
 }

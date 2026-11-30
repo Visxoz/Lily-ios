@@ -27,10 +27,7 @@ struct AppearanceSettings: View {
         }
         SpotifyRow()
         SettingRow(label: "Player buttons", detail: "Which actions sit on the player as buttons.") {
-            NavigationLink(value: SettingsPage.playerButtons) {
-                PillLabel(title: "Choose", small: true)
-            }
-            .buttonStyle(PressScale(scale: 0.96))
+            PillLink(title: "Choose", page: .playerButtons)
         }
         swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
         swipeRow("Swipe left on a song", $settings.value.swipeLeft)

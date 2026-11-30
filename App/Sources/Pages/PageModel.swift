@@ -79,7 +79,7 @@ final class PageModel {
         show(kept.page, for: app)
     }
 
-    /// The old page stays while the new one loads, and its saved copy should that fail, as offline
+    /// The old page stays while loading, its saved copy if that fails
     func refresh(in app: AppModel) async {
         app.pageCache[route] = nil
         await load(in: app, cached: false)
@@ -129,7 +129,7 @@ final class PageModel {
             }
             show(page, for: app, saved: saved)
         }
-        // A page saved on the phone stands in as an expired copy when memory has none
+        // A saved page stands in, expired, when memory has none
         if cached, source == nil, app.keptPage(route) == nil {
             await app.seedSaved(route)
             guard isCurrent(generation, account, in: app) else { return }
@@ -160,8 +160,7 @@ final class PageModel {
         do {
             var page = try await app.fetchPage(route)
             guard isCurrent(generation, account, in: app) else { return }
-            // Edited while it loaded, as by removing a song during a pull to refresh, the page shown is newer, and
-            // carries on from where it was, as this load dropped any step in flight.
+            // Edited meanwhile, the page shown is newer and resumes the step this load dropped
             guard edits == app.pageEdits[route] || self.page == nil else {
                 step += 1
                 return

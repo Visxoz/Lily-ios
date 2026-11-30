@@ -34,7 +34,7 @@ final class HTTPByteSource: ByteSource {
             configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
             configuration.httpCookieStorage = nil
             configuration.httpShouldSetCookies = false
-            // Idle time, the first byte's wait included, reset by every packet: a stalled range is retried sooner.
+            // Idle time, first byte included, reset per packet, so a stalled range retries sooner
             configuration.timeoutIntervalForRequest = 10
             configuration.proxyConfigurations = proxies()
             let session = URLSession(configuration: configuration)

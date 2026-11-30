@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import YTMCore
 
 /// What Home Screen quick actions, Siri and Shortcuts ask of the app
 enum AppAction {
@@ -20,12 +19,12 @@ enum AppAction {
 }
 
 extension AppModel {
-    /// The one model, which quick actions and intents reach outside SwiftUI's environment
+    /// For quick actions and intents, which live outside SwiftUI's environment
     static let shared = AppModel()
 
-    /// Quick actions' and intents' one way in, returning why nothing was done if it wasn't
+    /// The one way in for quick actions and intents, returning any refusal
     func perform(_ action: AppAction) async -> LocalizedStringResource? {
-        // On a cold launch the restored song, and the recent searches a search adds to, wait for the player's start
+        // On a cold launch, waits for the restored song and recent searches
         for await restored in Observations({ self.isRestored }) where restored { break }
         guard !Task.isCancelled else { return nil }
         switch action {

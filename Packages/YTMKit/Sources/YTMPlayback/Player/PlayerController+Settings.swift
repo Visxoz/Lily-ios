@@ -39,7 +39,7 @@ extension PlayerController {
         settings.value.premiumAccount = false
         settings.value.noPremium = false
         signedIn = await music.isSignedIn
-        // Once the account is known, so a refusal from a resolve made signed in or out as before isn't kept
+        // Once the account is known, so an earlier resolve's refusal isn't kept
         chooser.reset()
         // Streams kept are the old account's, Premium ones too.
         prefetcher.clear()
@@ -68,7 +68,7 @@ extension PlayerController {
         })
     }
 
-    /// Drops streams resolved ahead at another quality, leaving the playing song, and answers whether it did
+    /// Drops streams ahead at another quality, sparing the playing song
     @discardableResult func followQuality() -> Bool {
         let quality = streamQuality
         guard quality != qualityInForce else { return false }

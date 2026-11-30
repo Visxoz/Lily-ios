@@ -17,7 +17,7 @@ final class Track {
     private(set) var failure: AudioFailure?
     /// Its last frame has been decoded, or it failed.
     private(set) var finished = false
-    /// A buffer of it is scheduled and, unless paused, the output has started.
+    /// A buffer of it is scheduled and, unless paused, the output has started
     var hasSounded = false
     private(set) var leadTrimmed = false
     /// Automix's varispeed, read in place of the decoder's frames while it plays.
@@ -25,7 +25,7 @@ final class Track {
     /// Automix's analyses, kept as each decodes seconds of the file.
     private var analysedTail: (end: Int64, analysis: Automix.Analysis)?
     private var analysedIntro: Automix.Analysis?
-    /// Crossfade's sound end, found once.
+    /// Crossfade's sound end, found once
     private var foundEnd: Int64?
     private var startAt: Double
     /// The file's first bytes, until there are enough to tell its container.
@@ -205,7 +205,7 @@ final class Track {
     /// `measure` the `measured` frames before them too. Nil until the file is complete.
     func soundEnd(limit: Int64, measuring measured: Int64 = 0, _ measure: (Crossfade.Channels, Int) -> Void = { _, _ in }) -> Int64? {
         guard let length else { return nil }
-        // Each seek or resume plans the fade again, and a complete file's end never moves.
+        // Each seek or resume plans the fade again, and a complete file's end never moves
         if measured == 0, let foundEnd { return foundEnd }
         let cut = max(length - limit, 0)
         var end = cut

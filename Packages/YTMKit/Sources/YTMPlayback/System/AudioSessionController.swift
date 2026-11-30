@@ -8,19 +8,19 @@ import UIKit
 /// engine follows the new output itself.
 @MainActor final class AudioSessionController {
     #if os(iOS)
-    /// iOS may not report the volume while the session is inactive, so it's read afresh as the session starts
+    /// iOS may not report the volume while inactive, so it's read afresh on start
     private var isActive = false {
         didSet { if isActive { readVolume() } }
     }
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
-    /// iOS has said to resume; the wait for the route to settle.
+    /// iOS said to resume, waiting for the route to settle
     private var resumeRecommended = false
     private var settling: Task<Void, Never>?
-    /// Background time held while that resume waits.
+    /// Background time held while that resume waits
     private var awake = UIBackgroundTaskIdentifier.invalid
     private static let settleTime = Duration.milliseconds(1500)
-    /// iOS's refusals of a session asked for from the background.
+    /// iOS's refusals of a session asked for from the background
     private static let backgroundRefusals: [AVAudioSession.ErrorCode] = [.cannotInterruptOthers, .cannotStartPlaying]
     private var observers: [NotificationCenter.ObservationToken] = []
     /// The media services reset and route changes have no typed messages, so they are observed by name.
@@ -86,12 +86,12 @@ import UIKit
             MainActor.assumeIsolated {
                 self.readVolume()
                 player.outputChanged(to: Self.output())
-                // Apple's reason for headphones unplugged and Bluetooth, AirPlay, CarPlay or USB going away.
+                // Apple's reason for headphones unplugged or Bluetooth, AirPlay, CarPlay or USB going away
                 let unplugged = reason == .oldDeviceUnavailable
-                // Whatever the setting, a song dropped then never carries on through the speaker
+                // Whatever the setting, a dropped song never carries on through the speaker
                 if unplugged { player.forgetCarryOn() }
                 guard unplugged, player.settings.value.pauseOnUnplug else {
-                    // The route moved, so a resume waits for it afresh.
+                    // The route moved, so a resume waits for it afresh
                     if self.resumeRecommended { self.resumeWhenSettled(player) }
                     return
                 }
@@ -126,14 +126,14 @@ import UIKit
         }
     }
 
-    /// A session that mixes is let in where iOS refuses one that silences others; once in, it takes over.
+    /// iOS admits a mixing session where it refuses a silencing one, which then takes over
     private func activateMixing() {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, options: .mixWithOthers)
             try session.setActive(true)
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-            // Only now, so a session left mixing is asked for again by the next play.
+            // Only now, so a session left mixing is asked for again by the next play
             isActive = true
         } catch {
             Logger.playback.error("Nor could one that mixes: \(error.localizedDescription, privacy: .public)")
@@ -141,12 +141,12 @@ import UIKit
     }
 
     private func interrupted(_ player: PlayerController) {
-        // Taken again, so a resume waits for the next recommendation.
+        // Taken again, so a resume waits for the next recommendation
         stopWaiting()
         player.forgetCarryOn()
-        // A second notice while paused for the first, as when the phone locks during a call, keeps its resume.
+        // A second notice, as when the phone locks mid-call, keeps the first's resume
         guard player.isPlaying else { return }
-        // After the pause, which forgets any resume.
+        // After the pause, which forgets any resume
         player.setPaused(true)
         resumeAfterInterruption = true
     }
@@ -163,7 +163,7 @@ import UIKit
         guard recommended, resumeAfterInterruption else { return forgetResume() }
         resumeRecommended = true
         if awake == .invalid {
-            // Out of time: the wait stops, the resume is kept.
+            // Out of time, the wait stops but the resume is kept
             awake = UIApplication.shared.beginBackgroundTask(withName: "Resume") { [weak self] in
                 self?.stopWaiting()
                 self?.endBackgroundTime()
@@ -178,7 +178,7 @@ import UIKit
         }
     }
 
-    /// A resume fails while an app hanging up still holds the output, so it waits for the route to settle.
+    /// A resume fails while a hanging-up app holds the output, so the route settles first
     private func resumeWhenSettled(_ player: PlayerController) {
         settling?.cancel()
         settling = nil
@@ -188,7 +188,7 @@ import UIKit
             try? await Task.sleep(until: due)
             guard let self, let player, !Task.isCancelled, resumeAfterInterruption else { return }
             guard !due.overslept else { return forgetResume() }
-            // Back on a call's ports; its route change waits afresh.
+            // Back on a call's ports, its route change waits afresh
             guard !onCall else { return }
             forgetResume()
             player.setPaused(false)
@@ -270,12 +270,12 @@ public struct OutputDevice: Equatable, Sendable {
     public let isWired: Bool
 }
 
-/// The system volume and the outputs it was read on, so a new output's own volume is never taken for a turn down
+/// Read with its outputs, so a new output's volume is never taken for a turn down
 struct VolumeReading {
     let level: Float
     let route: [String]
 
-    /// Only a change, so a volume already at zero as play is pressed is left alone
+    /// Only a change, so a volume already at zero on play is left alone
     func turnedDown(to new: VolumeReading) -> Bool {
         new.level == 0 && level > 0 && new.route == route
     }

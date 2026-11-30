@@ -81,8 +81,7 @@ struct SidePanel: View {
     }
 }
 
-/// Only over loaded lyrics, as a source without any shows the options anyway and other messages have none, and
-/// its own view so the lyrics loading redraws it alone
+/// Own view, so the lyrics loading redraws it alone
 private struct LyricsOptionsButton: View {
     @Binding var shown: Bool
 

@@ -1,6 +1,6 @@
 import AppIntents
 
-// Nonisolated, as the protocols' static requirements are, with only `perform` on the main actor where the model is
+// Nonisolated like the protocols' statics, `perform` alone on the main actor
 
 nonisolated struct PlayIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play"
@@ -38,7 +38,7 @@ nonisolated struct PreviousSongIntent: AudioPlaybackIntent {
     }
 }
 
-// Its parameter, a mutable stored property, can't be nonisolated, so only the statics and init are
+// A mutable stored parameter can't be nonisolated, so only statics and init are
 struct SearchIntent: AppIntent {
     nonisolated static let title: LocalizedStringResource = "Search Lily"
     nonisolated static let supportedModes: IntentModes = .foreground(.immediate)

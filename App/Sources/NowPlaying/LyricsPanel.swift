@@ -3,7 +3,7 @@ import YTMCore
 
 /// The player loads lyrics only while this shows, which Now Playing tells it.
 struct LyricsPanel: View {
-    /// The options row above loaded lyrics, toggled from the panel's header and always shown stood
+    /// Toggled from the panel's header, always shown when stood
     let showsOptions: Bool
     /// For a pull down past the top of the lines.
     let close: () -> Void
@@ -35,7 +35,7 @@ struct LyricsPanel: View {
                         translating: settings.lyricsTranslation, romanising: settings.lyricsRomanisation
                     )
             case .idle, .unavailable, .failed:
-                // A source with none always shows the options, the only way to another or back to Automatic
+                // Options always show here, the only way to another source or Automatic
                 LyricsLines(
                     lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), phone: nil,
                     showsOptions: player.lyrics == .unavailable && player.current?.isEpisode != true, sources: $sources, close: close
@@ -219,7 +219,7 @@ private struct LyricClock: View {
         .onChange(of: player.lastSeek) { _, seek in changed(line(at: seek.to)) }
     }
 
-    /// A millisecond over, as a tapped line's start moved by the offset and back can round to just before it
+    /// A millisecond over, as offset arithmetic can round a line's start just short
     private func line(at time: Double) -> Int? {
         lyrics.lineIndex(at: time - offset + 0.001)
     }
@@ -269,7 +269,6 @@ private struct LyricLine: View {
         .contentShape(Rectangle())
     }
 
-    /// The line over its background
     @ViewBuilder private func sung(_ line: some View, _ behind: some View) -> some View {
         line
             .scaledFont(22, weight: .bold)

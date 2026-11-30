@@ -1,13 +1,12 @@
-import Foundation
 import YTMCore
 
 /// Songs read ahead so a dead spot doesn't stop the music
 extension PlayerController {
     /// So skimming reads nothing
-    static let readAheadAfter = 15.0
+    private static let readAheadAfter = 15.0
     static let readAheadSongs = 2
     /// A long mix is left to stream
-    static let readAheadMaxBytes: Int64 = 30_000_000
+    private static let readAheadMaxBytes: Int64 = 30_000_000
 
     var mayFetchAhead: Bool {
         downloads.online == true && !downloads.metered && !downloads.constrained

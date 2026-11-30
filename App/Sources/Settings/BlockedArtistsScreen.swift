@@ -12,7 +12,7 @@ struct BlockedArtistsScreen: View {
             }
             ForEach(app.blocked, id: \.self) { artist in
                 SettingRow(label: "\(artist.name)") {
-                    // No toast, it would sit behind Settings and the row going is enough
+                    // No toast, the row going is enough
                     PillButton(title: "Unblock", small: true) { app.settings.value.blockedArtists.removeAll(where: artist.matches) }
                         .accessibilityLabel("Unblock \(artist.name)")
                 }

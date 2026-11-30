@@ -1,10 +1,9 @@
 import SwiftUI
 import YTMCore
 
-/// The picture lyrics are shared as, drawn alike for preview and export at a fixed size and type, so neither the
-/// screen nor Dynamic Type changes what is sent
+/// Fixed size and type, so neither screen nor Dynamic Type changes what is sent
 struct LyricCard: View {
-    /// Four by five, which Messages and Photos show whole, exported at `exportScale` as 1080 by 1350 pixels
+    /// Four by five, which Messages and Photos show whole, exported 1080 by 1350
     static let size = CGSize(width: 360, height: 450)
     static let exportScale: CGFloat = 3
     /// Black's, whatever the app's look, as the mesh is made for white text
@@ -34,7 +33,7 @@ struct LyricCard: View {
                 }
                 .lineLimit(1)
             }
-            // Smaller type only where five long lines would not fit, rather than cut them short
+            // Smaller type only where five long lines won't fit
             ViewThatFits(in: .vertical) {
                 lines(size: 26)
                 lines(size: 22)
@@ -52,7 +51,7 @@ struct LyricCard: View {
             if let mesh = shared.mesh { ArtworkMesh(mesh: mesh) } else { theme.panel }
         }
         .environment(\.theme, theme)
-        // Bold Text too, which the renderer wouldn't see, so the preview steps down where the export does
+        // Bold Text too, unseen by the renderer, so preview and export match
         .dynamicTypeSize(.large)
         .environment(\.legibilityWeight, .regular)
     }

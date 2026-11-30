@@ -124,7 +124,7 @@ struct ChoicePills<Value: Hashable>: View {
     }
 }
 
-/// A pill naming the choice made that opens a menu of them, called `label` by VoiceOver
+/// A pill naming the choice, opening a menu, `label` is for VoiceOver
 struct ChoiceMenu<Value: Hashable>: View {
     let label: LocalizedStringResource
     let choices: [(value: Value, title: LocalizedStringResource)]

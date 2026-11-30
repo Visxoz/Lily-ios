@@ -117,7 +117,7 @@ struct StreamPrefetcher {
 }
 
 extension PlayerController {
-    /// Smart Shuffle first, as the next song may be its pick; the rest waits for the first sound, which calls this again.
+    /// Smart Shuffle first as it may pick the next, the rest waits for the first sound
     func prefetchNext() {
         topUpSmartShuffle()
         // Last, so it waits for the lyrics fetched ahead rather than asking too.
@@ -138,8 +138,7 @@ extension PlayerController {
         resolveAhead(next)
     }
 
-    /// The stream is kept only if `keep` says so once it lands, and its start warmed while `warm` allows.
-    /// A `guess` never counts for Premium
+    /// `keep` decides once it lands, a `guess` never counts for Premium
     func resolveAhead(_ track: Track, guess: Bool = false, keep: @escaping @MainActor (PlayerController) -> Bool = { _ in true }) {
         // The engine holds the queued song's stream; one that failed to open resolves afresh.
         guard localStream(track.id) == nil, heldStream(track.id) == nil,

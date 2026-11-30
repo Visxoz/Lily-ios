@@ -1,7 +1,7 @@
 import Foundation
 
 extension Array where Element: Sendable {
-    /// Stops starting once `take` answers false or on cancelling, still taking those under way, returns those unstarted
+    /// Stops starting once `take` answers false, returns those unstarted
     @discardableResult
     func concurrently<Answer: Sendable>(
         _ width: Int, _ work: @escaping @Sendable (Element) async -> Answer, take: (Answer) async -> Bool

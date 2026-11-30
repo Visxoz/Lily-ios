@@ -13,16 +13,10 @@ struct SoundSettings: View {
             ChoicePills(choices: [(Normalise.off, "Off"), (.quiet, "Quiet"), (.normal, "Normal")], selection: $settings.value.normalise)
         }
         SettingRow(label: "Equaliser", detail: EqualiserScreen.summary(settings.value)) {
-            NavigationLink(value: SettingsPage.equaliser) {
-                PillLabel(title: "Adjust", small: true)
-            }
-            .buttonStyle(PressScale(scale: 0.96))
+            PillLink(title: "Adjust", page: .equaliser)
         }
         SettingRow(label: "Headphone correction", detail: HeadphoneScreen.summary(settings.value, on: app.player.output)) {
-            NavigationLink(value: SettingsPage.headphones) {
-                PillLabel(title: "Choose", small: true)
-            }
-            .buttonStyle(PressScale(scale: 0.96))
+            PillLink(title: "Choose", page: .headphones)
         }
         ToggleRow(
             label: "Crossfeed",

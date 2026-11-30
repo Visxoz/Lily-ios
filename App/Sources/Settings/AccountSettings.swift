@@ -8,7 +8,7 @@ struct AccountSettings: View {
     var body: some View {
         @Bindable var settings = app.settings
         AccountRow()
-            // Read on a row always shown, so the reports' row takes no room until there are some
+            // On a row always shown, so the empty reports row takes no room
             .task { crashReports = await CrashReports.files() }
         let paused = settings.value.historyPaused
         if app.isSignedIn {

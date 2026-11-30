@@ -38,7 +38,7 @@ extension EnvironmentValues {
     @Entry var historyRows: HistoryRows?
 }
 
-/// History's Remove from history item, on YouTube's rows only those carrying a token
+/// History's Remove from history item
 struct HistoryItem: View {
     let track: Track
 

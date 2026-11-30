@@ -37,7 +37,7 @@ final class PacketDecoder {
     private var converterUsed = false
     private let cookie: Data?
     private let inputFormat: AVAudioFormat
-    /// 64 × 1,536 bytes outgrows any packet, whose size the index holds in 16 bits.
+    /// 64 × 1,536 bytes outgrows any packet, whose size the index holds in 16 bits
     private let input: AVAudioCompressedBuffer
     private let output: AVAudioPCMBuffer
     private let channels: UnsafePointer<UnsafeMutablePointer<Float>>

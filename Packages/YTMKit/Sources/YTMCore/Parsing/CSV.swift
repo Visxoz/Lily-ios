@@ -5,7 +5,7 @@ enum CSV {
     /// Wider is no table, and costs a string per comma
     static let maxFields = 1_000
 
-    /// Until `body` answers false, read as bytes since `\r\n` is one character, false past `maxFields`
+    /// As bytes since `\r\n` is one character, false past `maxFields`
     @discardableResult
     static func forEachRecord(in data: Data, _ body: ([String]) -> Bool) -> Bool {
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {

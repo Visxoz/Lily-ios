@@ -85,8 +85,7 @@ extension YTMusic {
         await innerTube.forgetVisitorData()
     }
 
-    /// Saved pages belong to the account they were saved under, and this isn't async so a read or save asked for
-    /// after it comes after it
+    /// Not async so a later read or save comes after it
     public func forgetSavedPages() {
         store.remove(.home)
         store.remove(.library)

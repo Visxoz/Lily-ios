@@ -3,22 +3,25 @@ import Foundation
 /// KuGou's lyrics, timed word by word, which fill in many Chinese and Japanese songs Apple Music lacks.
 enum KuGou {
     static let source = "Source: KuGou"
+    private static let searchHost = "mobileservice.kugou.com"
+    private static let lyricsHost = "krcs.kugou.com"
+    static let hosts = [searchHost, lyricsHost]
 
     /// Three requests to China, one after another.
     static func lyrics(for track: Track) async throws -> Lyrics? {
         guard let artist = LyricsMatch.artist(track), let duration = track.duration,
               let songs = try await LyricsSite.get(
-                  "mobileservice.kugou.com", "/api/v3/search/song",
+                  searchHost, "/api/v3/search/song",
                   ["format": "json", "keyword": "\(LyricsMatch.title(track.title)) \(artist)", "page": "1", "pagesize": "20", "showtype": "1"]
               ),
               let hash = hash(in: songs, for: track),
               // The hash names the recording; a search by name alone often finds another version's lyrics.
               let found = try await LyricsSite.get(
-                  "krcs.kugou.com", "/search", ["ver": "1", "man": "yes", "client": "mobi", "keyword": "", "duration": String(duration * 1000), "hash": hash]
+                  lyricsHost, "/search", ["ver": "1", "man": "yes", "client": "mobi", "keyword": "", "duration": String(duration * 1000), "hash": hash]
               ),
               let pick = candidate(in: found, for: track),
               let file = try await LyricsSite.get(
-                  "krcs.kugou.com", "/download",
+                  lyricsHost, "/download",
                   ["ver": "1", "client": "pc", "id": pick.id, "accesskey": pick.key, "fmt": "krc", "charset": "utf8"]
               ),
               let content = try? JSON(data: file)["content"].string, let text = Tencent.krcText(content)

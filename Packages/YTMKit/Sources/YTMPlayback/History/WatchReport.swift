@@ -2,8 +2,7 @@ import Foundation
 import os
 import YTMCore
 
-/// A play's watch-time pings, as the web player sends them: the stretches heard, on YouTube's schedule, on pausing
-/// and as the play ends, unlike `Scrobbler` which counts only time played through
+/// A play's watch-time pings as the web player sends them, unlike `Scrobbler`'s time played through
 struct WatchReport {
     enum Flush {
         /// On the web player's schedule.

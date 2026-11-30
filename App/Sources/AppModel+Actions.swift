@@ -99,7 +99,7 @@ extension AppModel {
         showToast("Link copied")
     }
 
-    /// UIKit's sheet with a plain URL, as Messenger's extension closes at once on ShareLink's.
+    /// UIKit's sheet, as Messenger's extension closes at once on ShareLink's
     func share(_ link: String, title: String) {
         guard let url = URL(string: link) else { return }
         share(SharedItem(item: url, title: title))
@@ -115,7 +115,7 @@ extension AppModel {
         guard var top = UIApplication.shared.activeWindow?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
-        // A popover in regular width (the opened Duo) needs an anchor; iOS keeps it off the fold.
+        // The open Duo's popover needs an anchor, iOS keeps it off the fold
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view
             popover.sourceRect = top.view.bounds
@@ -125,7 +125,7 @@ extension AppModel {
     }
 }
 
-/// Gives the sheet its title; nonisolated, as UIKit names no thread for these calls.
+/// Gives the sheet its title, nonisolated as UIKit calls it on any thread
 nonisolated private final class SharedItem: NSObject, UIActivityItemSource {
     /// A `URL` or a `UIImage`
     let item: Any

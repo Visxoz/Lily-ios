@@ -1,6 +1,6 @@
 import Foundation
 
-/// Releases by when first seen, as YouTube gives years alone, each page read daily at most
+/// Releases dated when first seen, as YouTube gives years alone
 public struct ReleaseRadar: Codable, Equatable, Sendable {
     struct Release: Codable, Equatable, Sendable {
         var card: Card
@@ -11,7 +11,7 @@ public struct ReleaseRadar: Codable, Equatable, Sendable {
     static let readsAtOnce = 3
     static let day: TimeInterval = 24 * 60 * 60
     static let keptFor = 60 * day
-    static let knownPerArtist = 50
+    private static let knownPerArtist = 50
     static let artistsKept = 100
 
     /// Newest first

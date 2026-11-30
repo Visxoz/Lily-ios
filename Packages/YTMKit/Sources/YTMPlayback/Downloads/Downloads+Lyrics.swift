@@ -1,24 +1,25 @@
 import Foundation
+import os
 import YTMCore
 
-/// Downloaded lyrics, a JSON file per song in `Downloads/Lyrics`, empty for a song with none so it isn't asked again
+/// Downloaded lyrics, a JSON file per song, empty for none so it isn't asked again
 /// Disk work runs in order on one queue, off the main actor
 @MainActor final class DownloadedLyrics {
     /// Songs with a file, fetched as the song's pick stood
     private(set) var saved: Set<String> = []
-    /// Fetched this launch, so a picked source's empty answer, perhaps a timeout, is asked at most once
+    /// Fetched this launch, a picked source's empty answer, perhaps a timeout, retried next launch
     var asked: Set<String> = []
     /// Fetches that threw, tried again after the rest
     var failed: Set<String> = []
-    /// A fetch threw, most likely for the network, so the rest wait for downloads to resume
+    /// A fetch threw, likely the network, so the rest wait for downloads to resume
     var halted = false
-    /// Fetched only while on screen, as the sites are other people's free services, and set from the first phase
+    /// Fetched only on screen, as the sites are others' free services
     var onScreen = false
     /// Between songs, as each asks several sites
     var pause = Duration.seconds(10)
     /// One song's at a time, once the audio is done
     var loading: Task<Void, Never>?
-    /// Whose fetch is used, so a source picked by hand is honoured
+    /// Its fetch honours a source picked by hand
     weak var player: PlayerController?
     private let directory: URL
     private let queue = DispatchQueue(label: "Lily.Downloads.lyrics", qos: .utility)
@@ -31,7 +32,7 @@ import YTMCore
         loading?.cancel()
     }
 
-    /// Nil unless saved, `.some(nil)` for a song saved as having none, and a file gone or unreadable is saved again
+    /// Nil unless saved, `.some(nil)` for none, a lost or unreadable file is fetched again
     func read(_ id: String) async -> Lyrics?? {
         guard saved.contains(id), let url = file(id) else { return nil }
         let found = await onQueue { () -> Lyrics?? in
@@ -50,15 +51,13 @@ import YTMCore
     /// Never over a copy already saved, which a changed pick removes first
     func save(_ lyrics: Lyrics?, for id: String) {
         guard let url = file(id), saved.insert(id).inserted else { return }
-        let directory = directory
         queue.async {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let data: Data? = if let lyrics { try? JSONEncoder().encode(lyrics) } else { Data() }
-            try? data?.write(to: url, options: .atomic)
+            if let data { url.save(data, log: .playback) }
         }
     }
 
-    /// Also asked again, should the song be downloaded again or its pick change
+    /// Asked again if the song is downloaded again or its pick changes
     func remove(_ ids: [String]) {
         asked.subtract(ids)
         failed.subtract(ids)
@@ -69,7 +68,7 @@ import YTMCore
         }
     }
 
-    /// Once the index is read, deletes the files of songs no longer downloaded and notes the rest
+    /// Once the index is read, deletes files of songs no longer downloaded
     func load(keeping ids: Set<String>) async {
         let directory = directory
         saved = await onQueue { () -> Set<String> in
@@ -82,13 +81,13 @@ import YTMCore
         }
     }
 
-    /// Nil for an ID that isn't a plain file name, as YouTube's always are
+    /// Nil for an ID that isn't a plain file name, as YouTube's are
     private func file(_ id: String) -> URL? {
-        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+        guard !id.isEmpty, id.isYouTubeIDText else { return nil }
         return directory.appending(path: id, directoryHint: .notDirectory)
     }
 
-    /// After the writes already queued, without holding a thread while they finish
+    /// After queued writes, without holding a thread meanwhile
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { done in
             queue.async { done.resume(returning: work()) }
@@ -97,21 +96,19 @@ import YTMCore
 }
 
 extension Downloads {
-    /// As the app comes on screen and leaves it, since downloaded lyrics are fetched only meanwhile
     public func setOnScreen(_ onScreen: Bool) {
         lyrics.onScreen = onScreen
         if !onScreen { lyrics.loading?.cancel() }
     }
 
-    /// Fetches one song's lyrics then the next, only while no audio downloads so they never take a download's place
-    /// `reconcile` calls it on a network downloads may use
+    /// One song then the next, never while audio downloads, `reconcile` checks the network
     func fetchLyrics() {
         guard lyrics.onScreen, !lyrics.halted, progress.isEmpty, lyrics.loading == nil, !music.lyricsHeld(since: .now), let player = lyrics.player
         else { return }
         let pending = index.songs.keys.filter { !lyrics.saved.contains($0) && !lyrics.asked.contains($0) }
-        // Those that threw go last, so one YouTube always refuses holds up no other
+        // Failed ones last, so one always refused holds up no other
         guard let id = pending.first(where: { !lyrics.failed.contains($0) }) ?? pending.first, let song = index.songs[id]?.track else { return }
-        // Those the player holds, as for a song downloaded while it played, need no request
+        // The player's cached lyrics need no request
         if let held = player.lyricsCache[id] {
             lyrics.asked.insert(id)
             keepLyrics(held, for: id)
@@ -124,7 +121,7 @@ extension Downloads {
             if !Task.isCancelled {
                 switch result {
                 case .success(let found) where found.provisional:
-                    // Only what the sites not on hold had, so asked again once downloads resume
+                    // Held sites weren't asked, so it's asked again once downloads resume
                     lyrics.halted = true
                 case .success(let found):
                     // A pick changed meanwhile is asked again
@@ -142,7 +139,7 @@ extension Downloads {
         }
     }
 
-    /// Saves a downloaded song's lyrics as its pick stands, the rest stay in the player's cache alone
+    /// Downloaded songs only, others stay in the player's cache
     func keepLyrics(_ found: Lyrics?, for id: String) {
         if index.songs[id] != nil { lyrics.save(found, for: id) }
     }

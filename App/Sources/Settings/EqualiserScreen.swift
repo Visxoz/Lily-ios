@@ -82,8 +82,7 @@ struct EqualiserScreen: View {
     }
 
     private func save() {
-        if !app.settings.value.saveEqualiserPreset(named: presetName),
-           app.settings.value.equaliserPresets.count >= Settings.maxEqualiserPresets {
+        if !app.settings.value.saveEqualiserPreset(named: presetName) {
             app.showToast("You can keep \(Settings.maxEqualiserPresets) presets. Delete one to save another.")
         }
     }

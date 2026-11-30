@@ -14,7 +14,7 @@ extension YTMusic {
         store.save(radar, to: .radar)
     }
 
-    /// Reads due artists, keeping what's read before a cancel, stops when offline
+    /// Keeps reads made before a cancel, stops when offline
     @concurrent
     public func refreshReleaseRadar(_ radar: ReleaseRadar, library: Page?, heard: [Track], at now: Date) async -> (radar: ReleaseRadar, offline: Bool) {
         var radar = radar

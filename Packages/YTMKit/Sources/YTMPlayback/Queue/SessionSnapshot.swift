@@ -60,9 +60,10 @@ extension PlayerController {
         writeSession()
         history.saveNow()
         recorder.addToReplay(plays: 0)
-        replay.saveNow()
         settings.saveNow()
         downloads.saveIfPending()
+        // Last, so in iOS's brief time small writes don't wait on its megabyte encode
+        replay.saveNow()
     }
 
     private func writeSession() {
@@ -86,7 +87,7 @@ extension PlayerController {
         playback.resume = (track.id, session.position)
         playback.duration = track.duration.map(Double.init) ?? session.duration
         playback.heldPosition = session.position
-        // Taken as on Wi-Fi until the network first reports, then mobile data at another quality drops it
+        // Wi-Fi until the network reports, then mobile data at another quality drops it
         followQuality()
         if let saved = session.stream, saved.quality == qualityInForce {
             let age = Duration.seconds(Date.now.timeIntervalSince(saved.resolved))
@@ -107,7 +108,7 @@ extension PlayerController {
         preparePremium()
         guard let restored, current?.id == restored.id else { return }
         if ratingGeneration == rating { loadRating(of: restored.id) }
-        // So the first play needn't wait on YouTube, nor on googlevideo's first answer.
+        // So the first play needn't wait on YouTube, nor on googlevideo's first answer
         guard isStopped else { return }
         resolveAhead(restored)
     }

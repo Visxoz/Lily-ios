@@ -42,7 +42,7 @@ public struct ReplaySummary: Sendable {
     public let albums: [Card]
 }
 
-/// On-device listening per month, each song kept once, artists and albums worked out from songs
+/// On-device listening per month, artists and albums worked out from songs
 public struct ReplayStats: Codable, Sendable {
     static let monthLimit = 36
     static let songLimit = 300
@@ -77,7 +77,7 @@ public struct ReplayStats: Codable, Sendable {
         var thumbnail: String?
         /// Keeps an album's songs gapless in order
         var trackNumber: Int?
-        // Nil not false so most save neither, named as in `Track` so its records still read
+        // Nil over false so most save neither, named as in `Track` so its records read
         var isVideo: Bool?
         var upload: Bool?
 
@@ -209,7 +209,7 @@ public struct ReplayStats: Codable, Sendable {
         if !months.contains(where: { $0.songs[id] != nil }) { tracks[id] = nil }
     }
 
-    /// Ties go to the longer heard, then by name for a stable order
+    /// Ties to the longer heard, then by name for a stable order
     private static func top<Item>(_ ranked: some Sequence<Ranked<Item>>, _ count: Int, name: (Item) -> String) -> [Ranked<Item>] {
         Array(ranked.sorted { $0.tally != $1.tally ? $0.tally > $1.tally : name($0.item) < name($1.item) }.prefix(count))
     }

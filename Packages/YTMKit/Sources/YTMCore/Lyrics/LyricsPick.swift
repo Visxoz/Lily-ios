@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where a song's lyrics may be chosen from by hand, raw values besides YouTube's being the hub's names
+/// Lyrics sources to pick by hand, raw values besides YouTube's are the hub's names
 public enum LyricsSource: String, CaseIterable, Codable, Sendable {
     case youtube
     case betterLyrics = "golyrics"
@@ -32,7 +32,7 @@ public struct LyricsPick: Codable, Equatable, Sendable {
 
     /// Nil chooses automatically
     public var source: LyricsSource?
-    /// How far the lines move later, earlier below zero, in tenths of a second so steps add up exactly
+    /// Lines moved later, earlier below zero, in tenths so steps add up exactly
     public var tenths: Int
 
     public init(source: LyricsSource? = nil, tenths: Int = 0) {
@@ -56,7 +56,7 @@ public struct LyricsPicks: Codable, Sendable {
 
     public init() {}
 
-    /// Setting one moves it first, and one set back to automatic and on time is dropped
+    /// Setting moves it first, an automatic on-time pick is dropped
     public subscript(id: String) -> LyricsPick {
         get { songs.first { $0.id == id }?.pick ?? LyricsPick() }
         set {

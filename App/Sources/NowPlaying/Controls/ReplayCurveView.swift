@@ -1,8 +1,7 @@
 import SwiftUI
 import YTMCore
 
-/// YouTube's most replayed curve rising to the scrubber's track, kept out of the playhead's timeline so it redraws only
-/// as the curve changes, and asked for only while on screen, not off the pager's page nor with the phone locked
+/// Outside the playhead's timeline, so it redraws only when the curve changes
 struct ReplayCurveView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
@@ -24,7 +23,7 @@ struct ReplayCurveView: View {
     }
 }
 
-/// The player's button, or with `inMenu` its menu's item, which a song without a best part leaves out
+/// The player's button, or with `inMenu` its menu item
 struct BestPartButton: View {
     var inMenu = false
 

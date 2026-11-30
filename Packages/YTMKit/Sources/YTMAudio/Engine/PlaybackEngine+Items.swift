@@ -92,7 +92,7 @@ extension PlaybackEngine {
         plan = nil
     }
 
-    /// A next item keeps its download, as it's often the song skipped to, and one that played out keeps its tail
+    /// Next keeps its download, often skipped to, and a played out item keeps its tail
     func clear() {
         let dropping = heard != nil
         for track in [heard, fade?.from].compactMap(\.self) {

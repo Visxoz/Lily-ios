@@ -29,13 +29,14 @@ struct TabRoot<Content: View>: View {
                 }
                 .navigationDestination(for: Route.self) { route in
                     Group {
-                        if route == .downloads {
+                        switch route {
+                        case .downloads:
                             DownloadsScreen()
-                        } else if route == .releaseRadar {
+                        case .releaseRadar:
                             ReleaseRadarScreen()
-                        } else if route == .replay {
+                        case .replay:
                             ReplayScreen()
-                        } else {
+                        default:
                             PageScreen(route: route)
                         }
                     }

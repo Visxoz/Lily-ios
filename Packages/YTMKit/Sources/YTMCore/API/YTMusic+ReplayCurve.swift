@@ -1,21 +1,21 @@
 import Foundation
 
-/// YouTube's most replayed heat map, how often each stretch of the song is played again
+/// YouTube's most replayed heat map
 public struct ReplayCurve: Equatable, Sendable {
-    /// `count` of them, evenly spaced over the song, each from 0 to 1
+    /// `count` evenly spaced values from 0 to 1
     public let intensities: [Double]
-    /// Start of the most replayed stretch after the intro in seconds, nil when nothing past it stands out
+    /// Seconds to the most replayed stretch past the intro, nil if none stands out
     public let peak: Double?
 }
 
 extension ReplayCurve {
     static let count = 100
-    /// Every play starts at the intro so it always leads, hence the peak is sought after 10 s or 5 per cent of the song
+    /// Seconds, every play starts in the intro so it always leads and the peak is sought past it
     static let intro = 10.0
-    static let introShare = 0.05
-    /// How far above the dip before it the peak must be, on YouTube's scale of 0 to 1
+    private static let introShare = 0.05
+    /// The peak's least rise over the dip before it, on YouTube's 0 to 1 scale
     static let rise = 0.1
-    /// Trims YouTube's answer of some 450 KB to the heat map's 10 KB
+    /// Trims YouTube's 450 KB answer to the heat map's 10 KB
     static let fieldMask = "frameworkUpdates.entityBatchUpdate.mutations.payload.macroMarkersListEntity.markersList"
 
     /// Nil when YouTube has none, as for songs with few plays
@@ -41,7 +41,7 @@ extension ReplayCurve {
         }
         self.intensities = intensities
 
-        // Measured from the dip before it, so a curve that only falls from the intro or stays flat has no peak
+        // From the dip before it, so a falling or flat curve has no peak
         let skip = max(Self.intro, total * Self.introShare)
         var lowest = Double.infinity
         var best: (start: Double, value: Double)?
@@ -54,8 +54,7 @@ extension ReplayCurve {
 }
 
 extension YTMusic {
-    /// From YouTube's website, as YouTube Music's answers have no heat map, and not retried as it's only decoration
-    /// asked again when next shown
+    /// From the web client as YouTube Music has none, unretried as it's asked again when shown
     @concurrent
     public func replayCurve(videoId: String) async throws -> ReplayCurve? {
         let next = try await innerTube.post(

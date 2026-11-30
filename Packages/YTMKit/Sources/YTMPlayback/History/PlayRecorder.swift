@@ -26,9 +26,8 @@ import YTMCore
     }
 
     /// `reportToYouTube` adds the song to the account's history, so its recommendations and Listen again follow what
-    /// plays here too, then reports the time heard. Gapless, repeat and restarting start a play without stopping, so
-    /// the last one's time goes first, and with history paused only scrobbling hears of it, as the caller passes no
-    /// `reportToYouTube`
+    /// plays here, the last play's time going first as gapless, repeat and restart never stop
+    /// With history paused the caller passes no `reportToYouTube`, so only scrobbling hears of it
     func record(_ track: Track, reportToYouTube: Bool, paused: Bool, onScreen: Bool) {
         flushWatch(.last, paused: paused, reporting: reportToYouTube, onScreen: onScreen)
         kept = !settings.value.historyPaused

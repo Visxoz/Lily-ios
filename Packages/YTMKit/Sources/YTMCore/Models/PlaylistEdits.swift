@@ -41,12 +41,12 @@ extension Page {
         return put
     }
 
-    /// Takes a play out of YouTube's History by its row's token, uncounted as History shows no count
+    /// Uncounted as History shows no count
     public mutating func takeHistoryRow(_ token: String) -> (at: Int, track: Track)? {
         takeSong(where: { $0.historyToken == token }).map { ($0.at, $0.track) }
     }
 
-    /// Puts a taken play back at `at`, unless the songs hold it already
+    /// Unless the songs hold it already
     public mutating func putHistoryRow(_ track: Track, at: Int) -> Int? {
         putSong(track, unless: { $0.historyToken == track.historyToken }) { min(at, $0.count) }
     }
@@ -92,7 +92,7 @@ extension Page {
         return true
     }
 
-    /// Takes the first song `matching` out of the page's songs, answering where it was, the song and the one after it
+    /// Answers where it was, the song and the one after it
     private mutating func takeSong(where matching: (Track) -> Bool) -> (at: Int, track: Track, next: Track?)? {
         editSongs { tracks -> (at: Int, track: Track, next: Track?)? in
             guard let at = tracks.firstIndex(where: matching) else { return nil }
@@ -101,8 +101,7 @@ extension Page {
         }
     }
 
-    /// Puts `track` among the page's songs where `index` says, answering where, nil should a song `matching` be there
-    /// already as in a fresh copy
+    /// Nil if a song `matching` is there already, as in a fresh copy
     private mutating func putSong(_ track: Track, unless matching: (Track) -> Bool, at index: ([Track]) -> Int) -> Int? {
         editSongs { tracks -> Int? in
             guard !tracks.contains(where: matching) else { return nil }

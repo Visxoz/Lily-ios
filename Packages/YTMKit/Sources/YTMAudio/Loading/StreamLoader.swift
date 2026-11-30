@@ -72,12 +72,12 @@ final class StreamLoader {
         held.runEnd(from: offset)
     }
 
-    /// Nil once complete or cancelled, `onBytes` gets bytes in order, `onElsewhere` pieces past them, all without `delivering`
+    /// Nil once complete or cancelled, `onBytes` in order, `onElsewhere` for the rest
     func run(
         isolation: isolated (any Actor)? = #isolation,
         source: any ByteSource,
         delivering: Bool = true,
-        onBytes: (Data) -> Void,
+        onBytes: (Data) -> Void = { _ in },
         onElsewhere: () -> Void = {}
     ) async -> AudioFailure? {
         if isComplete {
@@ -186,7 +186,7 @@ final class StreamLoader {
                     try? await Task.sleep(for: delay)
                     continue
                 }
-                // A whole file in place of a range comes again however often asked.
+                // A whole file for a range comes again on every retry
                 guard retries < Self.maxRetries, error as? ByteSourceError != .notPartial else {
                     Logger.audio.warning("A download failed after \(retries) retries: \(Self.reason(error), privacy: .public)")
                     return .download

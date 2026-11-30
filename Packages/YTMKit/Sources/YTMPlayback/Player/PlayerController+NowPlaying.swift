@@ -114,7 +114,7 @@ extension PlayerController {
             switch result {
             case .success(let found):
                 lyrics = found.map(LyricsState.loaded) ?? .unavailable
-                // A picked source finding none may have failed, so it's asked again when next shown
+                // A picked source's none may be a failure, so asked again when shown
                 if found == nil, picked != nil { lyricsFor = nil }
             case .failure(let error):
                 // Asked again when next shown.
@@ -141,13 +141,10 @@ extension PlayerController {
         }
     }
 
-    /// Keeps `found` for `id`, starting over once the cache is full, unless the pick has changed since, a picked
-    /// source found none, which may be a failure as its fetch never throws, or the answer is `provisional`
+    /// A picked source's none isn't kept, as its fetch never throws so it may be a failure
     func remember(_ found: Lyrics?, for id: String, picked: LyricsSource?, provisional: Bool = false) {
         guard lyricsPicks[id].source == picked, found != nil || picked == nil, !provisional else { return }
-        if lyricsCache.count >= Self.lyricsCacheLimit { lyricsCache.removeAll() }
-        // `.some`, as nil assigned through the subscript would remove the entry.
-        lyricsCache[id] = .some(found)
+        lyricsCache.keep(found, for: id, limit: Self.lyricsCacheLimit)
         downloads.keepLyrics(found, for: id)
     }
 

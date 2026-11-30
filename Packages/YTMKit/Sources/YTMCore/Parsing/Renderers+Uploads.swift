@@ -9,7 +9,7 @@ extension Renderers {
         browseId.hasPrefix("FEmusic_library_privately_owned_")
     }
 
-    /// Library's selected second tab, the shelf or grid at times in an item section
+    /// The selected tab's shelf or grid, at times in an item section
     static func uploadsShelf(in response: JSON) -> JSON {
         let tabs = response["contents", "singleColumnBrowseResultsRenderer", "tabs"].array.map { $0["tabRenderer"] }
         let tab = tabs.first(where: { $0["selected"].bool == true }) ?? tabs.first ?? .missing
@@ -22,7 +22,7 @@ extension Renderers {
 
 extension Card {
     /// YouTube makes no radio of uploads
-    public var isUpload: Bool { track?.isUpload ?? Renderers.isUploadPage(id) }
+    var isUpload: Bool { track?.isUpload ?? Renderers.isUploadPage(id) }
 
     public var seedsRadio: Bool {
         track?.seedsRadio ?? (!isUpload && kind != .podcast && !(kind == .playlist && id == BuiltInPlaylist.episodesForLater))

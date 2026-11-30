@@ -1,7 +1,7 @@
 import Foundation
 
 public struct AudioItem: Sendable {
-    /// The URL parameters that name the file served, its format, length and encode
+    /// URL parameters naming the file, its format, length and encode
     public static let fileParameters = ["itag", "clen", "lmt"]
 
     /// Stable for one entry of the queue, so events name the entry they concern.
@@ -17,7 +17,7 @@ public struct AudioItem: Sendable {
     /// A fresh URL and headers for the same file, asked for when the old URL is refused part way through. Told
     /// whether the last fresh URL was refused too.
     public let refresh: @Sendable (_ again: Bool) async throws -> (url: URL, headers: [String: String])
-    /// Asked for once the file is whole in the cache and kept with it, so it replays without asking for a stream
+    /// Asked once the file is cached whole, kept with it to replay without a stream
     public let record: (@Sendable () -> Data?)?
 
     public init(
@@ -56,7 +56,7 @@ public enum AudioEvent: Sendable, Equatable {
     /// The item's download gave up on a connection that stopped answering; for the item queued by `setNext`, it was
     /// dropped as for `failed`.
     case dropped(id: String)
-    /// The system wouldn't give the item the output, as while a call holds it; the item is dropped as for `failed`.
+    /// The system withheld the output, as during a call, dropped as for `failed`
     case outputFailed(id: String)
     case buffering(Bool)
     /// A seek in the current item dropped the next one, which had already started following it; queue it again.

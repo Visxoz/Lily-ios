@@ -13,7 +13,7 @@ final class AudioCache {
     private let files = FileManager.default
     /// Loaders on each file name, as the same song can play twice at once.
     private var reading: [String: Int] = [:]
-    static let partExtension = "part"
+    private static let partExtension = "part"
 
     /// Works on the disk, so it is made on the engine's queue. Trims to the cap, if it has one.
     init(_ location: Location) {
@@ -135,6 +135,11 @@ final class AudioCache {
 
     private func partURL(for key: String) -> URL {
         directory.appending(path: "\(Self.safeName(key)).\(UUID().uuidString).\(Self.partExtension)")
+    }
+
+    func cachedFiles(prefix: String) -> [URL] {
+        let prefix = Self.safeName(prefix)
+        return contents().filter { $0.pathExtension != Self.partExtension && $0.lastPathComponent.hasPrefix(prefix) }
     }
 
     private func contents(keys: [URLResourceKey] = []) -> [URL] {

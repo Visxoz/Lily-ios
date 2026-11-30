@@ -27,8 +27,7 @@ public enum LyricsHub {
         var byProvider: [String: Lyrics] = [:]
     }
 
-    /// Nil without a pass, which is then fetched for the songs after, or when the hub fails, and with `providers` reads
-    /// until those sites have answered rather than until the choice is settled
+    /// Nil without a pass, fetched for later songs, or on failure, `providers` read until they answer
     static func lyrics(for track: Track, awaiting providers: Set<String>? = nil) async -> Found? {
         guard let jwt = await HubPass.shared.current(), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
@@ -37,7 +36,7 @@ public enum LyricsHub {
         request.httpBody = LyricsSite.query([
             "videoId": track.id, "song": track.title, "artist": track.artistNames, "duration": track.duration.map(String.init), "token": jwt,
         ]).map { Data($0.utf8) }
-        // A song's lyrics loading while being fetched ahead share the one answer
+        // A song loading while fetched ahead shares one answer
         return try? await reads.value(for: Read(body: request.httpBody, providers: providers)) { [request] in
             await read(request, jwt: jwt, awaiting: providers)
         }
@@ -205,7 +204,7 @@ actor HubPass {
     }
 
     private func renew() {
-        // Not while the hub is on hold, as no pass could be had and the check would be wasted
+        // Not while the hub is on hold, no pass could be had
         guard !renewing, ContinuousClock.now >= retryAfter, let check, !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
         renewing = true
         Task {

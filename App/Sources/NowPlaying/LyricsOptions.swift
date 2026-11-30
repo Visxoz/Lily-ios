@@ -1,8 +1,7 @@
 import SwiftUI
 import YTMCore
 
-/// One row above the lines, so it doesn't scroll away, of the lyrics' extras, the song's source and timing, and
-/// Share, the source swapping the row for the choice of sources rather than opening another
+/// Above the lines, so it doesn't scroll away
 struct LyricsOptions: View {
     /// Every source's lyrics, and the song they were found for
     typealias Sources = (id: String, found: [LyricsSource: Lyrics])
@@ -88,7 +87,7 @@ struct LyricsOptions: View {
         app.player.pickLyrics(source, found: source.flatMap { sources.found[$0] }, for: sources.id)
     }
 
-    /// From the timing as it is when pressed, as a held press repeats before the view redraws
+    /// Reads the model's timing, as a held press repeats before the view redraws
     private func time(_ change: (Int) -> Int) {
         guard let id = app.player.current?.id else { return }
         app.player.setLyricsTiming(tenths: change(app.player.lyricsPick.tenths), for: id)

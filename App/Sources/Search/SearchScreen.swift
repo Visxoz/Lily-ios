@@ -15,7 +15,7 @@ struct SearchScreen: View {
     @State private var shown: String?
     /// An index into `filters`; each new search starts on All, with its top result.
     @State private var filter = 0
-    /// Counts asks for the field, as `isSearching` may already be on with the keyboard gone
+    /// Counts asks for the field, `isSearching` may be on with the keyboard gone
     @State private var focusRequests = 0
 
     var body: some View {

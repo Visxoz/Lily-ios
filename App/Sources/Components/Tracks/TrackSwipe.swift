@@ -12,8 +12,7 @@ extension SwipeAction {
     }
 }
 
-/// A song row's swipes as chosen in Settings, doing what the menu items of those names do, which VoiceOver has
-/// instead, attaching nothing while neither does anything
+/// The swipes chosen in Settings, VoiceOver uses the menu items instead
 struct TrackSwipe: ViewModifier {
     /// How far the finger must carry the row to act
     private static let reach: CGFloat = 72
@@ -38,7 +37,7 @@ struct TrackSwipe: ViewModifier {
                 .offset(x: SidewaysPan.resisted(drag, within: Self.reach * 1.5))
                 .background {
                     if drag != 0, let icon = (drag < 0 ? left : right).icon {
-                        // Its side set on the icon, which keeps it as the icon fades out on release
+                        // Aligned on the icon so it keeps its side while fading out
                         IconView(icon: icon, size: 22, colour: abs(drag) < Self.reach ? theme.textSecondary : theme.accent)
                             .opacity(min(abs(drag) / Self.reach, 1))
                             .padding(.horizontal, Metrics.rowPadding)
@@ -48,7 +47,7 @@ struct TrackSwipe: ViewModifier {
                 }
                 .gesture(
                     SidewaysPan(
-                        // Only a clearly sideways drag, so a diagonal flick while scrolling queues nothing
+                        // Clearly sideways only, so a diagonal flick while scrolling queues nothing
                         begins: { velocity, from in
                             abs(velocity.x) > 2 * abs(velocity.y)
                                 && (velocity.x < 0 ? left != SwipeAction.none : right != SwipeAction.none && from >= Self.backSwipeEdge)

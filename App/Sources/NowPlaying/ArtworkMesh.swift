@@ -1,7 +1,7 @@
 import SwiftUI
 import YTMCore
 
-/// The artwork's colours where they sit in it, as a blurred copy would show them without the cost of blurring
+/// The artwork's colours in place, like a blurred copy without the cost
 struct ArtworkMesh: View {
     private static let edge = ArtworkPalette.meshEdge
     private static let points = (0..<edge * edge).map { cell in

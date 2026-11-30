@@ -41,7 +41,7 @@ extension PlaybackEngine {
         let task = Task { [self] in
             await before.value
             guard !Task.isCancelled, !loader.isComplete else { return }
-            _ = await loader.run(source: source, delivering: false) { _ in }
+            _ = await loader.run(source: source, delivering: false)
         }
         self.warmed = Warmed(item: warmed.item, loader: loader, task: task, whole: true)
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }

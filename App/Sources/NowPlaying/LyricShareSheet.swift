@@ -1,7 +1,7 @@
 import SwiftUI
 import YTMCore
 
-/// What a lyric card is made of, taken as it opens, so a song changing underneath leaves it be
+/// Taken as the card opens, so a song change underneath leaves it be
 struct LyricShare: Identifiable {
     let track: Track
     /// The sung lines without breaks, never empty
@@ -16,7 +16,7 @@ struct LyricShare: Identifiable {
 }
 
 extension AppModel {
-    /// Over Now Playing once the card's small artwork is in hand, starting at `current`, the line the lyrics show lit
+    /// Opens once the small artwork is in hand, starting at the lit line
     func shareLyrics(_ lyrics: Lyrics, from current: Int?) async {
         // Breaks left out, so none is picked alone or counts towards the five
         let lines = lyrics.lines.filter { !Lyrics.isBreak($0) }
@@ -86,7 +86,7 @@ struct LyricShareSheet: View {
     private var lines: some View {
         ScrollViewReader { scroller in
             ScrollView {
-                // Not lazy, as the lyrics panel's isn't, so the first line picked is there to scroll to
+                // Not lazy, so the first line picked is there to scroll to
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(shared.lines.indices, id: \.self) { index in
                         let picked = run.contains(index)
@@ -112,8 +112,7 @@ struct LyricShareSheet: View {
         }
     }
 
-    /// An end of a longer run lets go of it, so one line always stays, the line beside either end joins it, the far
-    /// end letting go past `maxLines`, and any other line starts a new run
+    /// An end drops off, a neighbour joins up to `maxLines`, any other starts afresh
     private static func picking(_ index: Int, in run: ClosedRange<Int>) -> ClosedRange<Int> {
         if run.count > 1, index == run.lowerBound { return index + 1...run.upperBound }
         if run.count > 1, index == run.upperBound { return run.lowerBound...index - 1 }
@@ -122,7 +121,7 @@ struct LyricShareSheet: View {
         return index...index
     }
 
-    /// Drawn afresh at the export's scale and handed to iOS's share sheet, Lily itself sending nothing
+    /// Handed to iOS's share sheet, Lily itself sends nothing
     private func share() {
         let renderer = ImageRenderer(content: LyricCard(shared: shared, run: run))
         renderer.scale = LyricCard.exportScale

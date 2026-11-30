@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shown once iOS has reported a crash or freeze, so the reports can be handed to a developer
+/// Shown once iOS reports a crash or freeze
 struct CrashReportsRow: View {
     @Binding var files: [URL]
 

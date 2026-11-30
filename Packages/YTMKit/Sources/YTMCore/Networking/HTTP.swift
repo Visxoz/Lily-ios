@@ -23,8 +23,16 @@ enum HTTP {
         "open.spotify.com", "open.spotifycdn.com", "api-partner.spotify.com", "spclient.wg.spotify.com", "canvaz.scdn.co",
         "lrc.red", "lrclib.net", "mobileservice.kugou.com", "krcs.kugou.com", "lyrics.api.dacubeking.com",
     ]
+    /// Fetched only by callers naming it, never from a response
+    static let githubFiles = "raw.githubusercontent.com"
 
-    /// `extra` is one more exact host, for a caller's own request alone.
+    /// As the `Date` and `Retry-After` headers send them
+    static let date = Date.ParseStrategy(
+        format: "\(weekday: .abbreviated), \(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) GMT",
+        locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt
+    )
+
+    /// `extra` is one more exact host, for this request alone
     static func isAllowed(_ url: URL, allowing extra: String? = nil) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), !host.isEmpty else {
             return false
@@ -123,16 +131,13 @@ enum HTTP {
         }
     }
 
-    /// The body as it arrives, checked as `data` is, without retries. Only the answer's status is checked here:
-    /// reading the bytes can still fail, as on a stall. `allowing` admits one more host, not for redirects, `answered`
-    /// sees the answer
+    /// Not retried, `allowing` admits one more host but not its redirects
     static func bytes(
-        for request: URLRequest, allowing extra: String? = nil, session: URLSession = api,
-        answered: (HTTPURLResponse) -> Void = { _ in }
+        for request: URLRequest, allowing extra: String? = nil, answered: (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> URLSession.AsyncBytes {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await api.bytes(for: request)
             let http = response as? HTTPURLResponse
             if let http { answered(http) }
             let status = http?.statusCode ?? 0
@@ -146,9 +151,9 @@ enum HTTP {
         }
     }
 
-    /// `bytes` whole, or nil once past `limit`, reading no further. A failed read surfaces as a failed request does.
+    /// `bytes` whole or nil past `limit`, a failed read surfaced like a failed request
     static func body<Bytes: AsyncSequence>(of bytes: Bytes, limit: Int) async throws -> Data? where Bytes.Element == UInt8 {
-        // An array appends a byte far faster than `Data` does.
+        // Appends far faster than `Data`
         var body: [UInt8] = []
         body.reserveCapacity(min(limit, 64 << 10))
         do {
@@ -186,7 +191,7 @@ enum HTTP {
         }
     }
 
-    /// A cancelled request as the task's cancellation; any other failure worded without its URL.
+    /// Failures worded without their URL
     private static func surfaced(_ error: URLError) -> any Error {
         error.code == .cancelled ? CancellationError() : YTMError(error)
     }
@@ -236,11 +241,12 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
 
 extension YTMError {
     public static let blocked = YTMError(.refused, String(localized: "The app blocked a request to a site it doesn't use."))
+    package static let offline = YTMError(.network, String(localized: "You're offline."))
 
     init(_ error: URLError) {
         let message = switch error.code {
         case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
-            String(localized: "You're offline.")
+            Self.offline.message
         case .timedOut:
             String(localized: "The server took too long to answer.")
         case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:

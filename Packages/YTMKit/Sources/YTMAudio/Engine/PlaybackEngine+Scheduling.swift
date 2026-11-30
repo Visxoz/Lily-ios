@@ -3,7 +3,7 @@ import AVFoundation
 extension PlaybackEngine {
     func fill() {
         guard settleSkip() else { return }
-        // Paused with the output stopped, `resume` remakes the schedule, so one buffer is enough to announce the start.
+        // Paused with the output stopped, `resume` remakes the schedule, so one buffer announces the start
         let target = paused && !graph.engine.isRunning ? 1 : frames(Self.aheadSeconds)
         while aheadFrames < target, let (buffer, entry) = nextBuffer() {
             schedule(buffer, entry)
@@ -212,7 +212,7 @@ extension PlaybackEngine {
         }
         if !playerRunning, !paused {
             startPlayer()
-            // The output refused and dropped the track, so it never sounded.
+            // The output refused, so the track never sounded
             guard playerRunning else { return }
         }
         if !entry.track.hasSounded {
@@ -322,7 +322,7 @@ extension PlaybackEngine {
         fill()
     }
 
-    /// `dropping` cuts held sound and the reverb's tail, `joining` keeps sound unbroken, its fade-in only softening the join
+    /// `dropping` cuts held sound and the reverb's tail, `joining` resets no sound and fades in briefly
     func resetPlayer(dropping: Bool = false, joining: Bool = false) {
         generation += 1
         graph.player.stop()
@@ -354,7 +354,7 @@ extension PlaybackEngine {
         }
     }
 
-    /// Pins the clock to the frame of `heard` sounding now, which trails the rendered one by what the time-pitch holds
+    /// Pins the clock to `heard`'s audible frame, the rendered one less what the time-pitch holds
     func pinClock() {
         guard let heard, let rate = heard.sampleRate,
               let last = scheduled.last(where: { $0.track === heard }) else { return }

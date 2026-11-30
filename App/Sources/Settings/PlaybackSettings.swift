@@ -70,7 +70,7 @@ struct PlaybackSettings: View {
         ToggleRow(
             label: "Block AI music",
             detail: "Experimental. Leaves out songs by artists on a community list.",
-            // On only once the alert is confirmed, off at once.
+            // On only once the alert is confirmed, off at once
             isOn: Binding(get: { settings.value.blockAI }, set: { on in
                 if on { confirmingBlockAI = true } else { settings.value.blockAI = false }
             })
@@ -85,10 +85,7 @@ struct PlaybackSettings: View {
             label: "Blocked artists",
             detail: "Their songs are left out of what plays unless you pick one yourself. Block an artist from a song's or artist's menu."
         ) {
-            NavigationLink(value: SettingsPage.blockedArtists) {
-                PillLabel(title: "Manage", small: true)
-            }
-            .buttonStyle(PressScale(scale: 0.96))
+            PillLink(title: "Manage", page: .blockedArtists)
         }
         if app.hasHinge {
             ToggleRow(

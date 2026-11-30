@@ -1,24 +1,20 @@
 import Foundation
 import os
 
-/// Artists a community list names as making AI-generated music, kept for a day beside the settings. Nothing is read
-/// or fetched until `load` is called.
+/// Artists a community list names as making AI-generated music, kept a day
 public enum AIArtists {
-    /// A copy this old is asked for again.
+    /// Refetched at this age
     public static let freshFor: Duration = .seconds(24 * 60 * 60)
 
-    /// Kept out of the shared allowlist, so a YouTube response or a redirect can never point at GitHub's user files.
-    private static let host = "raw.githubusercontent.com"
-    private static let url = URL(string: "https://\(host)/CennoxX/spotify-ai-blocker/main/SpotifyAiArtists.csv")
-    /// Ten times the list's size today; the download stops past it, so a bigger body is never held.
+    private static let url = URL(string: "https://\(HTTP.githubFiles)/CennoxX/spotify-ai-blocker/main/SpotifyAiArtists.csv")
+    /// Ten times the list today
     private static let limit = 4 << 20
-    /// Fewer is a cut-off or wrong answer, which never replaces a good copy.
+    /// Fewer means a cut-off or wrong answer
     static let minNames = 100
     private static let unread = YTMError(.parse, "The list of AI artists couldn't be read.")
     private static let log = Logger(subsystem: "Lily", category: "AIArtists")
 
-    /// The list, with how long until the next fetch is wanted, zero for a stale copy. Fetched once `ready` returns
-    /// unless the kept copy is under a day old, or is any age while none is `held`.
+    /// The list and when it is next due, fetched after `ready` unless fresh
     @concurrent
     public static func load(
         held: Bool, store: FileStore, after ready: @Sendable () async -> Void
@@ -30,14 +26,14 @@ public enum AIArtists {
         }
         guard let url else { throw unread }
         await ready()
-        // A load replaced or switched off while waiting never starts its fetch.
+        // A load replaced or switched off while waiting never fetches
         try Task.checkCancellation()
-        guard let csv = try await HTTP.body(of: url, allowing: host, limit: limit), let listed = parse(csv) else { throw unread }
+        guard let csv = try await HTTP.body(of: url, allowing: HTTP.githubFiles, limit: limit), let listed = parse(csv) else { throw unread }
         file.save(csv, log: log)
         return (listed, freshFor)
     }
 
-    /// With no timer, a copy within a minute of lapsing is fetched now rather than at the next return to the app.
+    /// With no timer, a copy within a minute of lapsing is fetched now
     static func dueAfter(_ left: Duration) -> Duration? {
         left > .seconds(60) ? left : nil
     }
@@ -47,8 +43,7 @@ public enum AIArtists {
         return listed.count >= minNames ? listed : nil
     }
 
-    /// `artist,id` lines under a header, the ID Spotify's; split at the last comma, as a name may hold one. By
-    /// scalar, so a CRLF line's `\r` falls in its ID.
+    /// Split at the last comma as names hold them, by scalar so `\r` stays in the ID
     static func names(_ csv: String) -> some Sequence<Substring> {
         csv.unicodeScalars.split(separator: "\n").dropFirst().lazy.compactMap { line in
             guard let comma = line.lastIndex(of: ","),

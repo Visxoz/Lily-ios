@@ -75,7 +75,7 @@ private final class Limits {
     /// Which limit stopped the script, read once it has returned.
     private(set) var reason: String?
 
-    /// Looked up once. RTLD_DEFAULT, which Swift doesn't import: every loaded image.
+    /// Minus two is `RTLD_DEFAULT`, which Swift doesn't import
     private static let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSContextGroupSetExecutionTimeLimit")
         .map { unsafeBitCast($0, to: SetLimit.self) }
 

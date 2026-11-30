@@ -1,14 +1,14 @@
 import AVFoundation
 
-/// Fade on skip, blending out of the item sounding once the new one is ready
+/// Skips blend from the sounding item once the new one is ready
 extension PlaybackEngine {
     static let skipBlendSeconds = 0.4
     /// Short so a join stays whole, long enough that a lost render cycle barely clicks
     static let joinFadeInSeconds = 0.001
     /// Any longer feels slower than a cut
-    static let skipWait = DispatchTimeInterval.milliseconds(300)
+    private static let skipWait = DispatchTimeInterval.milliseconds(300)
 
-    /// False away from 1x, where held sound doubles a join, or in Automix's varispeed, which it would undo
+    /// False off 1x, where held sound doubles a join, or during Automix's varispeed, which it undoes
     func blend(into item: AudioItem, from seconds: Double) -> Bool {
         guard !paused, graph.speed == 1, playerRunning, skippedFrom == nil, let from = heard, producing === from,
               from.warp == nil, fade == nil, !scheduled.isEmpty else { return false }
@@ -48,7 +48,7 @@ extension PlaybackEngine {
             fade = Fade(from: from, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: .crossfade, rate: resume.rate))
             // Made before the stop, so the restart is back to back
             if let (buffer, entry) = nextBuffer() {
-                // Only at 1x, so no held sound, and the reverb's tail rings on
+                // At 1x nothing is held, and the reverb's tail rings on
                 resetPlayer(joining: true)
                 schedule(buffer, entry)
                 return true
@@ -59,7 +59,7 @@ extension PlaybackEngine {
         return true
     }
 
-    /// The frame after the last render, which the device plays whatever the player does
+    /// The frame after the last render, which the device plays regardless
     private func unrendered(_ track: Track) -> (frame: Int64, rate: Double)? {
         guard let rate = track.sampleRate, let (seconds, _, pace) = sounding(track) else { return nil }
         return (Int64(((seconds + graph.renderSeconds * pace) * rate).rounded()), rate)

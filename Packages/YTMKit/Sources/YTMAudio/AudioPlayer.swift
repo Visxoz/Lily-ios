@@ -45,7 +45,7 @@ import Network
         }
     }
 
-    /// Changes the tempo and keeps the pitch, positions, lengths and fades stay in the song's own time
+    /// Keeps the pitch, and positions, lengths and fades stay in song time
     public var speed = 1.0 {
         didSet {
             let speed = speed
@@ -120,7 +120,7 @@ import Network
         engine.send { $0.shutDown() }
     }
 
-    /// `blending` blends out of the item sounding if this one is ready soon at its rate
+    /// `blending` blends from the sounding item if this is ready soon at its rate
     public func play(_ item: AudioItem, from seconds: Double = 0, paused: Bool = false, blending: Bool = false) {
         session += 1
         currentID = item.id
@@ -135,12 +135,12 @@ import Network
         engine.send { $0.setNext(item, transition, sung: sung, session: session) }
     }
 
-    /// Fetches an item's start for a quicker skip, keeping only the last one and the last `guess`
+    /// Fetches an item's start for a quicker skip, keeping the last one and the last `guess`
     public func warm(_ item: AudioItem, guess: Bool) {
         engine.send { $0.warm(item, guess: guess) }
     }
 
-    /// Caches an item whole, true once whole, a cancel keeps what it read
+    /// True once cached whole, a cancel keeps what it read
     public func warmWhole(_ item: AudioItem) async -> Bool {
         await engine.warmWhole(item)
     }
@@ -194,7 +194,7 @@ import Network
         await engine.clearCache()
     }
 
-    /// The records kept with the whole files in the cache whose keys start with `prefix`
+    /// Records of whole cached files whose keys start with `prefix`
     public func cachedRecords(prefix: String) async -> [Data] {
         await engine.cachedRecords(prefix: prefix)
     }

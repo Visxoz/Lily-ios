@@ -3,7 +3,7 @@ import YTMCore
 
 struct QualityBadge: View {
     let stream: ResolvedStream
-    /// Drops the Premium label for a full row; the fill marks Premium instead.
+    /// Drops the Premium label for a full row, the fill marks Premium instead
     var compact = false
 
     @Environment(\.theme) private var theme
@@ -32,7 +32,7 @@ struct QualityBadge: View {
             RoundedRectangle(cornerRadius: 4)
                 .strokeBorder(stream.isPremium ? theme.accent : theme.ink.opacity(0.19), lineWidth: 1)
         }
-        // So a compact badge still reads as Premium.
+        // So a compact badge still reads as Premium
         .accessibilityElement()
         .accessibilityLabel(stream.isPremium ? "Premium, \(stream.badge)" : stream.badge)
     }

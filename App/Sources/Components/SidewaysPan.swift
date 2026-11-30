@@ -1,9 +1,9 @@
 import SwiftUI
 import YTMPlayback
 
-/// Begins only on a mostly sideways move, and never shared, so it can't scroll the page or pager or close the sheet
+/// Never shared, so a sideways move can't also scroll or close the sheet
 struct SidewaysPan: UIGestureRecognizerRepresentable {
-    /// Whether a move at that velocity may begin from that many points across the nearest scroll view
+    /// Whether to begin, given velocity and points across the nearest scroll view
     var begins: (_ velocity: CGPoint, _ from: CGFloat) -> Bool = { _, _ in true }
     let moved: (CGFloat) -> Void
     /// The distance across and the speed in points per second
@@ -38,7 +38,7 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        /// The page's own space, which on iPhone Duo's inner display starts beside the column of tabs, not the window's
+        /// Page space, which on the Duo's inner display starts beside the tab column
         let converter: SidewaysPan.CoordinateSpaceConverter
         var begins: (CGPoint, CGFloat) -> Bool
 
@@ -58,7 +58,7 @@ struct SidewaysPan: UIGestureRecognizerRepresentable {
 }
 
 extension PlayerController {
-    /// Skips the way a sideways swipe went, left to the next song, answering whether it carried far enough
+    /// Left skips to the next song, true if the swipe carried far enough
     func skip(swiped x: CGFloat, velocity: CGFloat) -> Bool {
         // A flick's resting point at normal deceleration, skipping only the way it was dragged
         let travel = x + velocity / 2

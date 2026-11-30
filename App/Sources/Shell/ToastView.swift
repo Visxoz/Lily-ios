@@ -30,7 +30,7 @@ struct ToastView: View {
                             Text("Undo")
                                 .scaledFont(14, weight: .bold)
                                 .foregroundStyle(theme.accent)
-                                // Inside the label and past the padding, so the tap needn't land on the word
+                                // Past the padding, so the tap needn't land on the word
                                 .contentShape(Rectangle().inset(by: -12))
                         }
                         .buttonStyle(PressScale(scale: 0.95))
@@ -54,7 +54,7 @@ struct ToastView: View {
             }
         }
         .animation(Theme.normal, value: app.toast)
-        // Only a toast with Undo takes taps, others let them through to the page
+        // Only a toast with Undo takes taps, others pass through
         .allowsHitTesting(app.toast?.undo != nil)
     }
 }

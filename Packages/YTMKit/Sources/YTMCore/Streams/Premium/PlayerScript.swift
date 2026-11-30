@@ -17,8 +17,7 @@ struct PlayerScript: Codable, Sendable {
     }
 
     private static let iframeAPI = "https://www.youtube.com/iframe_api"
-    /// A version this build couldn't read fails alike until YouTube ships another, so its script isn't fetched again;
-    /// forgotten at relaunch, so an update that reads it tries afresh.
+    /// A version this build can't read, not refetched until relaunch
     private static let unreadable = Mutex<String?>(nil)
 
     /// Inputs the player must change before a new version is trusted, as it is cached until YouTube's next one.
@@ -26,7 +25,7 @@ struct PlayerScript: Codable, Sendable {
     static let checkN = "abcdefghijklmnop"
     static let checkSignature = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz"
 
-    /// `known` or the saved one, unless YouTube has a newer one, else fetched, trimmed, checked and saved.
+    /// `known` or the saved script if still current, else fetched and checked
     @concurrent
     static func load(store: FileStore, known: PlayerScript? = nil) async throws -> PlayerScript {
         let iframe = try await fetch(iframeAPI)
@@ -51,7 +50,7 @@ struct PlayerScript: Codable, Sendable {
             throw error
         }
         let trimmed = clock.now
-        // A solve that throws may only have run out of time or memory, so only a wrong answer marks the version.
+        // A throw may be time or memory, so only a wrong answer marks the version
         let check = try await player.solve(n: checkN, signature: checkSignature)
         guard check.n != checkN, check.signature != checkSignature else {
             unreadable.withLock { $0 = id }
@@ -145,7 +144,7 @@ actor PlayerScripts {
         let task = Task {
             defer { loading = nil }
             do {
-                // The script held, so a check decodes nothing from disk.
+                // Passing `known` spares decoding it from disk
                 let script = try await fetch(store, known)
                 if let old = current?.script.id, old != script.id {
                     Logger.premium.info("player \(script.id, privacy: .public) replaces \(old, privacy: .public)")

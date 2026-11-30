@@ -27,7 +27,7 @@ struct Scrobbler {
         moved > 0 && moved <= (elapsed + PlayerController.tick).seconds * speed ? moved : 0
     }
 
-    /// Speed dial's rule, `after` seconds or half a shorter song, and the full `after` for an unknown length
+    /// Speed dial's rule, `after` seconds or half a shorter song
     static func playCounts(heard: Double, length: Double, after: Double) -> Bool {
         heard >= (length > 0 ? min(after, length / 2) : after)
     }
@@ -42,7 +42,7 @@ struct Scrobbler {
     }
 
     /// `heard` is the song once its play counts for Speed dial, `scrobble` the play once it counts for scrobbling,
-    /// each once, listening going on for Replay's time
+    /// each once, while Replay's time keeps counting
     mutating func heard(
         position: Double, length: Double, speed: Double, at now: ContinuousClock.Instant = .now
     ) -> (heard: Track?, scrobble: (track: Track, startedAt: Date)?) {

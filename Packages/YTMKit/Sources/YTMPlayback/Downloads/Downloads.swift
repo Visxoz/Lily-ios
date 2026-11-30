@@ -114,7 +114,7 @@ import YTMCore
     }
 
     public func download(_ track: Track) {
-        // Chosen or retried, so a refusal within the hour is asked afresh before the download starts
+        // Chosen or retried, so a refusal within the hour is asked afresh
         chooser.forgetRefusal(of: track.id)
         if !wantedIDs.contains(track.id) {
             failed.remove(track.id)
@@ -207,7 +207,7 @@ import YTMCore
         if old.blockedArtists != new.blockedArtists { leaveOut(Blocked(artists: new.blockedArtists)) }
     }
 
-    /// Picks now blocked go now, rather than at the next daily refresh.
+    /// Picks now blocked go now, not at the next daily refresh
     func leaveOut(_ blocked: Blocked) {
         let kept = index.smart.leavingOut(blocked)
         guard kept.count != index.smart.count else { return }
@@ -313,8 +313,7 @@ import YTMCore
             let reason = (error as? AudioFailure)?.message ?? sentence(for: error)
             Logger.playback.info("\(track.id, privacy: .public): download failed: \(reason, privacy: .public)")
             failed.insert(track.id)
-            // The server answered without the song, so it's marked failed and not retried every minute, yet the queue
-            // still waits a minute in case YouTube refuses every song, as when throttled
+            // The server answered without it, so not retried, yet the queue rests a minute against throttling
             if error as? AudioFailure == .download || (error as? YTMError)?.kind == .unplayable { rest() }
         }
         reconcile()

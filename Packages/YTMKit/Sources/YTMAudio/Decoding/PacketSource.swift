@@ -83,7 +83,7 @@ struct PacketIndex {
 
     /// Nil past the packets listed so far.
     func packet(holding frame: Int64) -> (index: Int, start: Int64)? {
-        // A seek waiting on its packet asks on every piece, so a frame past the list returns before any walk.
+        // A waiting seek asks on every piece, so skip the walk past the list
         guard frame >= firstFrame, frame < firstFrame + frames else { return nil }
         var start = firstFrame
         for (index, entry) in entries.enumerated() {

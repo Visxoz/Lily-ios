@@ -45,7 +45,7 @@ public struct PlayHistory: Codable, Sendable {
         skipped.remove(id)
     }
 
-    /// Takes the song out for `putBack`, its skip staying so a play that counts meanwhile comes back heard
+    /// For `putBack`, the skip stays so a play counted meanwhile comes back heard
     public mutating func remove(_ id: String) -> (track: Track, at: Int)? {
         guard let at = tracks.firstIndex(where: { $0.id == id }) else { return nil }
         return (tracks.remove(at: at), at)

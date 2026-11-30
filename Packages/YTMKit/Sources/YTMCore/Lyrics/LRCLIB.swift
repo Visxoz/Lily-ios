@@ -2,18 +2,20 @@ import Foundation
 
 /// LRCLIB's community lyrics, found by name and length, as it knows no video IDs.
 enum LRCLIB {
+    static let host = "lrclib.net"
+
     // shortcut: line timing only; its YAML `lyricsfile` has word timing for many songs, worth reading if lrc.red
     // goes quiet.
     static func lyrics(for track: Track) async throws -> Lyrics? {
         guard let artist = LyricsMatch.artist(track), let duration = track.duration else { return nil }
         let title = LyricsMatch.title(track.title)
         if let data = try await LyricsSite.get(
-            "lrclib.net", "/api/get", ["track_name": title, "artist_name": artist, "duration": String(duration)]
+            host, "/api/get", ["track_name": title, "artist_name": artist, "duration": String(duration)]
         ), let found = lyrics(data, for: track) {
             return found
         }
         // The exact lookup wants the length to the second, which a record a little off misses.
-        guard let data = try await LyricsSite.get("lrclib.net", "/api/search", ["track_name": title, "artist_name": artist]) else { return nil }
+        guard let data = try await LyricsSite.get(host, "/api/search", ["track_name": title, "artist_name": artist]) else { return nil }
         return lyrics(searched: data, for: track)
     }
 

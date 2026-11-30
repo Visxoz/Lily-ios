@@ -13,7 +13,7 @@ extension YTMusic {
     /// Failures in a row that mean YouTube is refusing
     private static let failuresToStop = 5
 
-    /// One search per distinct title and artist, rows left unasked reported failed
+    /// One search per title and artist, unasked rows reported failed
     @concurrent
     public func findSongs(for rows: [ImportRow], found: @Sendable ([ImportRow], SongMatch) async -> Void) async {
         await Self.findSongs(for: rows, found: found) { query in

@@ -31,7 +31,7 @@ final class PhoneLyrics {
         found.flatMap { $0.lines == lines ? $0 : nil }
     }
 
-    /// Once per song even when the lyrics have their own, as another source may not
+    /// Even when the lyrics have their own, as another source may not
     func find(for lyrics: Lyrics, id: String) async {
         if var kept = Self.kept[id], kept.lines == lyrics.lines {
             if let pair = kept.pair, Self.refused.contains(Self.key(pair)) { kept.pair = nil }
@@ -110,7 +110,7 @@ extension View {
         let wanted = showsOptions || translating || romanising
         return task(id: wanted ? lines : nil) { if let id, wanted { await phone.find(for: lyrics, id: id) } }
         .task(id: romanise) { if romanise { await phone.romanise() } }
-        // Nil once made or while off, as a session used after its configuration changes traps
+        // Nil once made or off, as a session outliving its configuration traps
         .translationTask(translate ? made?.pair : nil) { @Sendable session in
             let requests = LyricsReading.translatable(lines).map { TranslationSession.Request(sourceText: $0, clientIdentifier: nil) }
             let answers: [String]

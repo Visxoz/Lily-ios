@@ -13,7 +13,7 @@ final class AudioGraph {
     private var level: Float = 1
     private var silenced = false
     private(set) var speed = 1.0
-    private(set) var reverbPreset: AVAudioUnitReverbPreset?
+    private var reverbPreset: AVAudioUnitReverbPreset?
 
     /// Renders into `offlineFormat` on demand rather than to the device, for tests.
     init(offlineFormat: AVAudioFormat? = nil) {
@@ -31,7 +31,7 @@ final class AudioGraph {
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         let format = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2)
         // A standard format gives the engine no reason to refuse
-        // At 1x the time-pitch stays out of the path, so the sound is the decoder's unstretched
+        // At 1x the time-pitch stays out, leaving the decoder's sound untouched
         var chain: [AVAudioNode] = [mixer]
         if speed != 1 { chain.append(timePitch) }
         // Ahead of the limiter, which catches the level it adds
@@ -106,7 +106,7 @@ final class AudioGraph {
         unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (crossfeed, widen, mono, balance) }
     }
 
-    /// True if the time-pitch joined or left the path, which stops the engine to rewire it
+    /// True if the time-pitch joined or left the path, which stops the engine
     func setSpeed(_ speed: Double) -> Bool {
         let rewired = (speed == 1) != (self.speed == 1)
         self.speed = speed

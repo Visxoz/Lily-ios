@@ -1,6 +1,6 @@
 import YTMCore
 
-/// The songs played since launch, so radios leave them out, never saved and forgetting the first heard past `limit`
+/// Songs played since launch, which radios leave out, never saved
 struct HeardSongs {
     static let limit = 1_000
     private var ids: Set<String> = []
@@ -17,8 +17,7 @@ struct HeardSongs {
 }
 
 extension [Track] {
-    /// `maxMinutes` 0 is no limit, unknown lengths
-    /// staying, bringing back heard songs if none would be left, then the whole list
+    /// `maxMinutes` 0 is no limit, falling back to heard songs then the whole list
     func radioPicks(heard: HeardSongs, maxMinutes: Int, songsOnly: Bool) -> [Track] {
         let maxSeconds = maxMinutes > 0 ? maxMinutes * 60 : Int.max
         let allowed = filter { ($0.duration ?? 0) <= maxSeconds && !(songsOnly && ($0.isVideo || $0.isEpisode)) }
@@ -29,8 +28,7 @@ extension [Track] {
 }
 
 extension PlayerController {
-    /// A radio's or autoplay's songs as the settings ask, blocked artists' left out first so the fallbacks never bring
-    /// them back, empty if every song is by one
+    /// Blocked artists are left out first so the fallbacks never bring them back
     func radioPicks(_ tracks: [Track]) -> [Track] {
         tracks.leavingOut(settings.blocked).radioPicks(heard: heard, maxMinutes: settings.value.radioMaxMinutes, songsOnly: settings.value.radioSongsOnly)
     }

@@ -37,12 +37,12 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     /// The entry's own ID in the account's playlist it was read from, which removing or moving it takes. Never
     /// saved, as it means nothing away from that playlist's page.
     public var setVideoId: String?
-    /// Takes this play out of the account's YouTube history, on that page's rows alone and never saved
+    /// On history rows alone, never saved
     public var historyToken: String?
     /// Saved only when true, so older files decode
     private var upload: Bool?
-    /// An episode's date and minute-rounded length in YouTube's words, maybe empty, nil for songs
-    public var episode: String?
+    /// An episode's date and rounded length in YouTube's words, maybe empty, nil for songs
+    var episode: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode
@@ -104,7 +104,7 @@ extension ArtistRef {
 
 extension [Track] {
     /// Counts as episodes and starts no radio
-    public var areEpisodes: Bool { !isEmpty && allSatisfy(\.isEpisode) }
+    var areEpisodes: Bool { !isEmpty && allSatisfy(\.isEpisode) }
 
     /// Without `blocked` artists' songs; the same array, uncopied, with none blocked.
     public func leavingOut(_ blocked: Blocked) -> [Track] {
@@ -358,7 +358,7 @@ public struct Account: Codable, Hashable, Sendable {
 
 /// A failure fit to show: a sentence, never a URL or cookie.
 public struct YTMError: Error, Hashable, Sendable, CustomStringConvertible {
-    /// `unavailable` is a refusal a retry soon won't change, as for a song taken down or age restricted
+    /// `unavailable` is a refusal a retry won't change, as for a song taken down
     public enum Kind: String, Hashable, Sendable {
         case network, http, parse, unplayable, unavailable, notSignedIn, notFound, refused
     }

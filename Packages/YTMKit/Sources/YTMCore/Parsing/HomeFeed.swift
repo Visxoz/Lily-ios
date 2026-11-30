@@ -74,7 +74,7 @@ enum HomeFeed {
             switch Renderers.section(wrapped, context: context) {
             case .tracks(var shelf)?:
                 shelf.tracks = Array(shelf.tracks.prefix(listLimit))
-                // A known list keeps its title, as Trending can come as a copy of Quick picks
+                // A known list keeps its title, Trending can be a copy of Quick picks
                 if !shelfOrder.contains(shelf.title), isQuickPicks(wrapped) { shelf.title = quickPicksTitle }
                 return .tracks(shelf)
             case let section?:
@@ -85,7 +85,7 @@ enum HomeFeed {
         }
     }
 
-    /// Quick picks whatever YouTube calls it, the only list whose songs start their own radio
+    /// By its songs starting their own radio, whatever YouTube calls it
     private static func isQuickPicks(_ wrapped: JSON) -> Bool {
         let row = wrapped.onlyValue?.value["contents"][0]["musicResponsiveListItemRenderer"] ?? .missing
         let title = Renderers.columnText(row["flexColumns"][0]).runs.first ?? .missing

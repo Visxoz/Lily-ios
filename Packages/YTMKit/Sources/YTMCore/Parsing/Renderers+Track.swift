@@ -17,9 +17,11 @@ extension Renderers {
         // The details are found by their links and shapes rather than their column order, which differs between lists.
         let details = columns.dropFirst().flatMap(\.runs)
         let segments = columns.dropFirst().flatMap { Renderers.segments($0.runs) }
-        var artists = linkedArtists(details)
-        if artists.isEmpty { artists = unlinkedArtists(segments) }
-        if artists.isEmpty { artists = context.artists }
+        let type = musicVideoType(watch)
+        // An episode's show is no artist, and its date takes the album's place
+        let episode = type == episodeType ? episodeDetails(segments) : nil
+        var artists = episode == nil ? Self.artists(details, type: type, else: segments) : shows(details)
+        if artists.isEmpty, episode == nil { artists = context.artists }
         let fixed = renderer["fixedColumns"][0]
         let duration = columnText(fixed).text.flatMap(Formatting.seconds)
             ?? segments.lazy.compactMap { Formatting.seconds(text($0)) }.last
@@ -27,15 +29,12 @@ extension Renderers {
         let thumbnails = Thumbnail.list(in: renderer)
         // Without a video type, a wide thumbnail means a video; album tracks are songs.
         let first = thumbnails[0]
-        let type = musicVideoType(watch)
         let isVideo = isVideo(type: type, context: context) ?? (context.album == nil && first.exists && first["width"].int != first["height"].int)
 
-        // An episode's show is no artist, and its date takes the album's place
-        let episode = type == episodeType ? episodeDetails(segments) : nil
         var track = Track(
             id: id,
             title: title,
-            artists: episode == nil ? artists : shows(details),
+            artists: artists,
             album: album(details) ?? context.album,
             duration: duration,
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),

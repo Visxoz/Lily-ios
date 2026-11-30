@@ -53,6 +53,7 @@ public enum LyricsReading {
                 kCFStringTokenizerUnitWordBoundary | kCFStringTokenizerAttributeLatinTranscription,
                 Locale(identifier: "ja") as CFLocale) : nil
         return lines.map { line in
+            guard !line.utf8.allSatisfy({ $0 < 0x80 }) else { return "" }
             let latin =
                 romaniser == .japanese && readsInJapanese(line)
                 ? tokenizer.map { japanese(line, with: $0) } ?? line : line.applyingTransform(.toLatin, reverse: false) ?? line

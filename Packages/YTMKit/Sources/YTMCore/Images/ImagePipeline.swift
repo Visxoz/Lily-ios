@@ -29,11 +29,6 @@ public final class ImagePipeline: Sendable {
     private static let kept = FileStore.shared.downloads.appending(path: "Artwork", directoryHint: .isDirectory)
     /// How long the URL cache's copy is used before it is fetched again, as artwork can change under the same URL.
     private static let maxAge: TimeInterval = 30 * 24 * 60 * 60
-    /// HTTP's dates, as `Sun, 06 Nov 1994 08:49:37 GMT`, `Retry-After`'s too
-    static let httpDate = Date.ParseStrategy(
-        format: "\(weekday: .abbreviated), \(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) GMT",
-        locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt
-    )
 
     let memory = MemoryCache(limit: memoryLimit)
     private let downloads = Downloads()
@@ -77,9 +72,9 @@ public final class ImagePipeline: Sendable {
     /// Into the disk URL cache without decoding, so memory stays bounded. Nothing more starts once cancelled.
     public func prefetch(_ urls: [String], pixelEdge: Int) async {
         var seen = Set<String>()
-        let wanted = urls.map { (url: $0, key: Self.key($0, pixelEdge)) }.filter { seen.insert($0.key).inserted }
-        await wanted.concurrently(Self.prefetchWidth) { [memory, downloads] art -> Void in
-            guard memory[art.key] == nil else { return }
+        let wanted = urls.map { (url: $0, key: Self.key($0, pixelEdge)) }
+            .filter { memory[$0.key] == nil && seen.insert($0.key).inserted }
+        await wanted.concurrently(Self.prefetchWidth) { [downloads] art -> Void in
             await downloads.prefetch(art.key) { await Self.download(art.url, edge: pixelEdge) }
         } take: { _ in true }
     }
@@ -178,7 +173,7 @@ public final class ImagePipeline: Sendable {
     /// By the date the server sent it; one without a date it can read counts as in date.
     static func isStale(_ response: URLResponse, now: Date) -> Bool {
         guard let sent = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date"),
-              let date = try? Date(sent, strategy: httpDate)
+              let date = try? Date(sent, strategy: HTTP.date)
         else { return false }
         return now.timeIntervalSince(date) > maxAge
     }

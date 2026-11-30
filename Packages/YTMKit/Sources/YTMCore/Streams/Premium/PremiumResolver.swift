@@ -62,7 +62,7 @@ struct PremiumResolver: Sendable {
                 ))
             }
         }
-        // Reversed so the last client's answer wins, else the last connection failure
+        // Reversed so the last client's answer wins
         throw StreamResolver.failure(errors.reversed())
     }
 

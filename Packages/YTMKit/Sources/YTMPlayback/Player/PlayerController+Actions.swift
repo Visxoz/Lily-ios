@@ -204,7 +204,7 @@ extension PlayerController {
         }
     }
 
-    /// A radio's picks once each, as a song's radio leaves out the song itself but may repeat others
+    /// Once each, as a radio may repeat songs already queued
     func appendUnique(_ tracks: [Track]) {
         var known = Set(queue.items.map(\.id))
         appendShuffledIn(radioPicks(tracks.filter { known.insert($0.id).inserted }))

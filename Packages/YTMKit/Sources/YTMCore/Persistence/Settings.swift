@@ -59,7 +59,7 @@ public enum Accent: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// The player's actions, in the order its buttons show.
+/// The player's actions in the order its buttons show
 public enum PlayerAction: String, Codable, CaseIterable, Sendable {
     case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin, bestPart, goToArtist, goToAlbum, copyLink, share, block
 }
@@ -112,19 +112,19 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let crossfadeLengths: [Double] = [1, 2, 3, 4, 5, 6, 8, 10, 12]
     /// The audio cache caps Settings offers, in bytes.
     public static let audioCacheSizes: [Int64] = [20, 40, 100, 250, 500, 1_000, 2_000].map { $0 * 1_000_000 }
-    /// The longest songs radios may play that Settings offers, in minutes, 0 for no limit
+    /// Radio song length caps in minutes, 0 for none
     public static let radioLengths = [0, 5, 8, 10, 15]
-    /// The `playCountsAfter` delays Settings offers, in seconds
+    /// `playCountsAfter` choices in seconds
     public static let playCountDelays = [10, 30, 60]
-    /// The player's row fits no more.
+    /// The player's row fits no more
     public static let maxPlayerButtons = 5
     /// So the menu offering them stays short
     public static let maxEqualiserPresets = 20
 
     public var muted = false
-    /// The stream quality on any network that isn't metered
+    /// On networks that aren't metered
     public var quality: AudioQuality = .high
-    /// The stream quality on a metered network, as cellular and hotspots are
+    /// On metered networks such as cellular and hotspots
     public var meteredQuality: AudioQuality = .high
     public var normalise: Normalise = .normal
     /// Fade each track into the next, rather than playing them gaplessly.
@@ -137,23 +137,23 @@ public struct Settings: Codable, Equatable, Sendable {
     public var fadeOnSkip = false
     /// Pauses as the device playing is unplugged, rather than carrying on through the next.
     public var pauseOnUnplug = true
-    /// Pauses as the system volume is turned all the way down, nothing playing again until Play
+    /// Pauses at zero system volume, staying paused until Play
     public var pauseAtZeroVolume = false
     /// Songs played lately kept on the phone, past which the least recently played go.
     public var audioCacheBytes: Int64 = 500_000_000
-    /// One of `speeds`, changing the tempo and keeping the pitch
+    /// One of `speeds`, keeping the pitch
     public var speed = 1.0
     public var autoplay = true
-    /// Radios and autoplay leave out songs longer than this many minutes, 0 for no limit
+    /// Radios and autoplay leave out longer songs, 0 for no limit
     public var radioMaxMinutes = 0
-    /// Radios and autoplay leave out music videos and other videos
+    /// Radios and autoplay leave out videos
     public var radioSongsOnly = false
     public var shuffle: ShuffleMode = .off
     public var repeatMode: RepeatMode = .off
     public var equaliserEnabled = false
     /// Each band's gain in dB, kept while the equaliser is off.
     public var equaliserGains: [Float] = Array(repeating: 0, count: Settings.equaliserFrequencies.count)
-    /// The user's own presets, oldest first, offered after the standard ones
+    /// Oldest first, offered after the standard ones
     public var equaliserPresets: [EqualiserPreset] = []
     /// By output device, oldest first
     public var headphoneProfiles: [HeadphoneProfile] = []
@@ -165,9 +165,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var reverb: Reverb = .off
     /// Report songs played to the signed-in account's YouTube history.
     public var youtubeHistory = true
-    /// Plays go to neither the phone's history nor YouTube's, though scrobbling carries on
+    /// Neither history records plays, scrobbling carries on
     public var historyPaused = false
-    /// Seconds a song must play, or half of a shorter one, before its play reaches Speed dial, one of `playCountDelays`
+    /// Seconds, or half a shorter song, before a play reaches Speed dial
     public var playCountsAfter = 30
     public var ratingButtons = true
     public var playerButtons: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
@@ -199,11 +199,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var pinsAccount: Account?
     /// Artists whose songs play only when chosen, oldest first; unlike pins, every account's on this phone.
     public var blockedArtists: [ArtistRef] = []
-    /// Leaves out the artists a community list names as making AI music.
+    /// Leaves out artists a community list names as making AI music
     public var blockAI = false
     /// Library's albums by artist rather than as YouTube Music sorts them.
     public var albumsByArtist = false
-    /// A tap of the Taptic Engine as Lily's own controls are used.
+    /// Taptic taps as Lily's own controls are used
     public var haptics = true
     /// Nothing until chosen, as the system's back swipe goes that way too
     public var swipeRight: SwipeAction = .none
@@ -222,15 +222,14 @@ public struct Settings: Codable, Equatable, Sendable {
         return blocking
     }
 
-    /// Adds or removes `action`; a full player takes no more.
+    /// A full player takes no more
     public mutating func togglePlayerButton(_ action: PlayerAction) {
         if playerButtons.remove(action) == nil, playerButtons.count < Self.maxPlayerButtons {
             playerButtons.insert(action)
         }
     }
 
-    /// Saves the bands as `name` trimmed, over any preset of that name in any case, answering false for an empty name
-    /// or a full list
+    /// Replaces a same-named preset in any case, false for an empty name or full list
     public mutating func saveEqualiserPreset(named name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return false }
@@ -245,7 +244,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return true
     }
 
-    /// Matches `name` exactly, as the menu offering it shows it
+    /// Exact match, as the menu shows the name
     public mutating func removeEqualiserPreset(named name: String) {
         equaliserPresets.removeAll { $0.name == name }
     }
@@ -325,7 +324,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&historyPaused, .historyPaused)
         file.read(&playCountsAfter, .playCountsAfter) { Self.playCountDelays.contains($0) }
         file.read(&ratingButtons, .ratingButtons)
-        // Over the cap, the first shown.
+        // Over the cap, the first shown
         if let actions: [PlayerAction] = file.readEach(.playerButtons) {
             playerButtons = Set(PlayerAction.allCases.filter(actions.contains).prefix(Self.maxPlayerButtons))
         }
@@ -395,7 +394,7 @@ extension KeyedDecodingContainer {
         }
     }
 
-    /// Read one by one, so a bad element loses only itself; nil without the key.
+    /// One by one so a bad element loses only itself, nil without the key
     func readEach<T: Decodable>(_ key: Key) -> [T]? {
         (try? decodeIfPresent([Readable<T>].self, forKey: key))?.compactMap(\.value)
     }

@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import YTMCore
 
-/// Backing settings up to a file, and restoring them from one, on this phone or another
+/// Settings to a file and back, on this phone or another
 struct BackupRows: View {
     @Environment(AppModel.self) private var app
     @State private var backup: BackupFile?

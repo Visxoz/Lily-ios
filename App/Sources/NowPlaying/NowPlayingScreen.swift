@@ -29,10 +29,9 @@ struct NowPlayingScreen: View {
     @State private var page: Page? = .artwork
     @State private var tab = PanelTab.upNext
     @State private var shape = Shape()
-    /// Off the artwork page, which the fixed clip behind the pager can't follow, so it gives way to the still on the page.
-    /// Until then the panel is out of sight and its clocks rest.
+    /// Off the artwork page, which the fixed clip can't follow
     @State private var paging = false
-    /// The artwork page wholly scrolled away, so its clocks rest.
+    /// The artwork page wholly scrolled away, so its clocks rest
     @State private var artworkGone = false
 
     var body: some View {
@@ -86,8 +85,7 @@ struct NowPlayingScreen: View {
             app.nowPlayingShown = false
             app.player.showsLyrics = false
         }
-        // Set here, not as the lyrics appear, as opening or closing the phone swaps lyrics views in no set order.
-        // Locking the phone leaves the screen up, so lyrics nobody sees would load for every song.
+        // Here, as folding swaps lyrics views in no set order, off once locked as the screen stays up
         .onChange(of: lyricsShown && scenePhase != .background, initial: true) { app.player.showsLyrics = $1 }
         .modifier(FoldToScrub(isSideBySide: layout == .sideBySide))
     }
@@ -134,7 +132,7 @@ struct NowPlayingScreen: View {
         .scrollPosition(id: $page, anchor: .center)
         // Off the artwork page, not merely touched or dragged by the zoom's close, which leaves the pager still.
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 0.5 } action: { paging = $1 }
-        // The two pages are of a height, so the artwork is gone once the offset passes half the content.
+        // Pages are equal height, so the artwork is gone past half
         .onScrollGeometryChange(for: Bool.self) {
             $0.contentSize.height > 0 && $0.contentOffset.y + $0.contentInsets.top > $0.contentSize.height / 2 - 0.5
         } action: { artworkGone = $1 }
@@ -271,8 +269,7 @@ private struct CompactControls: View {
     }
 }
 
-/// The menu holds the actions not on the player, bar AirPlay. It leaves out rating, which is beside the title, and
-/// queueing, of no use for the song playing.
+/// Its menu skips rating, by the title, and queueing, no use for the playing song
 private struct NowPlayingTopBar: View {
     let track: Track
     var overClip = false
@@ -306,7 +303,7 @@ private struct NowPlayingTopBar: View {
     private func item(_ action: PlayerAction) -> some View {
         switch action {
         case .sleepTimer: SleepTimerMenu(inMenu: true)
-        // A menu can't hold a route picker.
+        // A menu can't hold a route picker
         case .airPlay: EmptyView()
         case .lyrics: Button(action.name) { open(.lyrics) }
         case .upNext: Button(action.name) { open(.upNext) }

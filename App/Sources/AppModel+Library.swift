@@ -80,10 +80,9 @@ extension AppModel {
         showToast(settings.value.toggleBlock(artist) ? "Blocked \(artist.name)" : "Unblocked \(artist.name)")
     }
 
-    /// Pins are the account's, so they wait for it to load.
+    /// Pins are the account's, so they wait for it to load
     var canPin: Bool { account != nil }
 
-    /// For the menu and the player's button.
     func pinTitle(_ card: Card) -> String {
         isPinned(card) ? String(localized: "Unpin from library") : PlayerAction.pin.name
     }

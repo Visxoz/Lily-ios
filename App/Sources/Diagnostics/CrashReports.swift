@@ -1,13 +1,13 @@
 import Foundation
 import MetricKit
 
-/// MetricKit's reports of Lily's crashes and freezes, kept to share by hand, as a sideloaded app has no crash service
+/// Kept to share by hand, as a sideloaded app has no crash service
 nonisolated final class CrashReports: NSObject, MXMetricManagerSubscriber, Sendable {
     private static let shared = CrashReports()
     private static let folder = URL.cachesDirectory.appending(path: "Crash reports", directoryHint: .isDirectory)
     private static let kept = 20
 
-    /// Given one that lives as long as the app, as MetricKit doesn't say it keeps its subscribers
+    /// Shared, as MetricKit may not retain its subscribers
     static func start() {
         MXMetricManager.shared.add(shared)
     }
@@ -23,7 +23,7 @@ nonisolated final class CrashReports: NSObject, MXMetricManagerSubscriber, Senda
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// MetricKit names no queue for this, so the writing is sent off it
+    /// MetricKit names no queue, so writing is sent off it
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         let reports = payloads
             .filter { !($0.crashDiagnostics ?? []).isEmpty || !($0.hangDiagnostics ?? []).isEmpty }
@@ -44,13 +44,13 @@ nonisolated final class CrashReports: NSObject, MXMetricManagerSubscriber, Senda
         }
     }
 
-    /// The names hold an ISO 8601 time, so they sort by when each report was made
+    /// Names hold an ISO 8601 time, so they sort by date
     private static func stored() -> [URL] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return urls.sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
-    /// The index keeps apart reports of one delivery that end in the same second
+    /// The index separates reports of one delivery ending in the same second
     private static func name(_ end: Date, _ index: Int) -> String {
         "Lily report \(end.formatted(Date.ISO8601FormatStyle(timeSeparator: .omitted))) \(index).json"
     }

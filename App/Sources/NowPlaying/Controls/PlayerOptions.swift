@@ -31,13 +31,13 @@ struct PlayerOptions: View {
             VolumeControl()
             HStack(spacing: 4) {
                 if let stream = app.player.stream {
-                    // A full row has no room for the whole badge.
+                    // A full row has no room for the whole badge
                     QualityBadge(stream: stream, compact: app.playerButtons.count == Settings.maxPlayerButtons)
                 }
                 Spacer()
                 ForEach(PlayerAction.allCases.filter(app.playerButtons.contains), id: \.self) { button($0) }
             }
-            // Even with no buttons, so the controls above stay put.
+            // Even with no buttons, so the controls above stay put
             .frame(minHeight: 44)
         }
     }
@@ -49,7 +49,7 @@ struct PlayerOptions: View {
         case .airPlay: AirPlayButton()
         case .lyrics: plain(.lyrics, action) { open(.lyrics) }
         case .upNext: plain(.queue, action) { open(.upNext) }
-        // Dimmed, not hidden, so signing in doesn't shift the row.
+        // Dimmed, not hidden, so signing in doesn't shift the row
         case .saveToPlaylist: plain(.saveToPlaylist, action) { app.addToPlaylist(track) }.disabled(!app.isSignedIn)
         case .pin:
             let card = Card(song: track)

@@ -19,7 +19,7 @@ extension SensoryFeedback {
 }
 
 extension View {
-    /// `sensoryFeedback`, silent while haptics are off in Settings.
+    /// `sensoryFeedback`, silent while haptics are off in Settings
     func haptic(_ feedback: SensoryFeedback?, trigger: some Equatable) -> some View {
         modifier(Haptic(feedback: feedback, trigger: trigger))
     }
@@ -31,7 +31,7 @@ private struct Haptic<Trigger: Equatable>: ViewModifier {
 
     @Environment(AppModel.self) private var app
 
-    /// Read as the feedback plays, not in `body`, so a settings change doesn't redraw this.
+    /// Read as it plays, not in `body`, so settings changes don't redraw this
     func body(content: Content) -> some View {
         content.sensoryFeedback(trigger: trigger) { _, _ in app.settings.value.haptics ? feedback : nil }
     }
@@ -178,6 +178,18 @@ struct PillButton: View {
     var body: some View {
         Button(action: action) {
             PillLabel(title: title, primary: primary, small: small)
+        }
+        .buttonStyle(PressScale(scale: 0.96))
+    }
+}
+
+struct PillLink: View {
+    let title: LocalizedStringResource
+    let page: SettingsPage
+
+    var body: some View {
+        NavigationLink(value: page) {
+            PillLabel(title: title, small: true)
         }
         .buttonStyle(PressScale(scale: 0.96))
     }

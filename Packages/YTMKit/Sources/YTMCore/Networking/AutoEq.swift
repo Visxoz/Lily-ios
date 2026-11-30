@@ -9,8 +9,6 @@ public enum AutoEq {
         let path: String
     }
 
-    /// Outside the shared allowlist, like the AI artists list
-    private static let host = "raw.githubusercontent.com"
     private static let results = "/jaakkopasanen/AutoEq/master/results/"
     /// AutoEq adds models rarely
     private static let freshFor: Duration = .seconds(7 * 24 * 60 * 60)
@@ -52,7 +50,6 @@ public enum AutoEq {
         return gains
     }
 
-    /// Ignoring case and accents
     @concurrent
     public static func search(_ query: String, in models: [Model]) async -> [Model] {
         let query = query.trimmingCharacters(in: .whitespaces)
@@ -68,10 +65,10 @@ public enum AutoEq {
 
     /// Only under `results`, as the path comes from the list
     private static func fetch(_ path: String, limit: Int, unread: YTMError) async throws -> Data {
-        guard let url = URL(string: "https://\(host)\(path)"), url.standardized.path(percentEncoded: true).hasPrefix(results) else {
+        guard let url = URL(string: "https://\(HTTP.githubFiles)\(path)"), url.standardized.path(percentEncoded: true).hasPrefix(results) else {
             throw YTMError.blocked
         }
-        guard let body = try await HTTP.body(of: url, allowing: host, limit: limit) else { throw unread }
+        guard let body = try await HTTP.body(of: url, allowing: HTTP.githubFiles, limit: limit) else { throw unread }
         return body
     }
 

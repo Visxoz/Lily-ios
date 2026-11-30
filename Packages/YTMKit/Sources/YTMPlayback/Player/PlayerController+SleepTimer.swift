@@ -36,7 +36,7 @@ extension PlayerController {
         prefetchSung()
     }
 
-    /// Counts a song ended or skipped, leaving the last to `songEnded` so skipping it moves the stop to the next
+    /// Never below one, so skipping the last song moves the stop on
     func countSleepSong() {
         if case .songs(let left) = sleepTimer, left > 1 { sleepTimer = .songs(left - 1) }
     }
@@ -51,7 +51,7 @@ extension PlayerController {
         stop()
     }
 
-    /// A queue run out ends a count of songs, so it isn't left armed for the next play
+    /// Ends a song count so it isn't left armed for the next play
     func stopAtQueueEnd() {
         if case .songs = sleepTimer { sleepTimer = nil }
         stop()

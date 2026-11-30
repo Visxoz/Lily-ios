@@ -1,7 +1,6 @@
 import Foundation
 
-/// Settings as a file to keep or carry to another phone, in an envelope naming Lily so no other JSON is taken for one,
-/// as `Settings` reads any object
+/// In an envelope naming Lily, as `Settings` reads any JSON object
 public enum SettingsBackup {
     private static let app = "Lily"
     private static let version = 1
@@ -20,7 +19,7 @@ public enum SettingsBackup {
         return try encoder.encode(Envelope(app: app, version: version, settings: Settings().restoring(settings)))
     }
 
-    /// Read whole, throwing for any other file, so call it off the main actor
+    /// Throws for any other file, call it off the main actor
     public static func settings(from data: Data) throws -> Settings {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.app == app, envelope.version > 0 else {
             throw YTMError(.parse, String(localized: "This file isn't a Lily settings backup."))
@@ -33,9 +32,8 @@ public enum SettingsBackup {
 }
 
 extension Settings {
-    /// `backup` in place of these, keeping this phone's session and player state so the song playing isn't upset, and
-    /// its pins unless the backup's belong to the account owning this phone's, or to any when none does, so pins never
-    /// reach another account
+    /// Keeps this phone's session and player state, and its pins unless the backup has some for their owner
+    /// or any owner when unowned, so pins never reach another account
     public func restoring(_ backup: Settings) -> Settings {
         var restored = backup
         restored.account = account

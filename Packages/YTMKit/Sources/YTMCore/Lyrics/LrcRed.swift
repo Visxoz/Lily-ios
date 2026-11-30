@@ -3,6 +3,7 @@ import Foundation
 /// Apple Music's lyrics, often word by word, as lrc.red keeps them by ISRC.
 enum LrcRed {
     static let source = "Source: lrc.red"
+    static let host = "lrc.red"
 
     static func lyrics(for track: Track) async throws -> Lyrics? {
         guard let artist = LyricsMatch.artist(track) else { return nil }
@@ -14,7 +15,7 @@ enum LrcRed {
             let simplified = (LyricsMatch.simplified(title), LyricsMatch.simplified(artist))
             if simplified != (title, artist) { isrc = try await search(simplified.0, simplified.1, for: track) }
         }
-        guard let isrc, let ttml = try await LyricsSite.get("lrc.red", "/s/\(isrc).ttml") else { return nil }
+        guard let isrc, let ttml = try await LyricsSite.get(host, "/s/\(isrc).ttml") else { return nil }
         return TTML.lyrics(ttml, source: source)
     }
 
@@ -28,7 +29,7 @@ enum LrcRed {
     private static func search(_ title: String, _ artist: String, for track: Track) async throws -> String? {
         guard let duration = track.duration,
               // No album: lrc.red takes it as a filter, and YouTube's often names another edition.
-              let results = try await LyricsSite.get("lrc.red", "/api/v1", ["track": title, "artist": artist, "duration": String(duration)])
+              let results = try await LyricsSite.get(host, "/api/v1", ["track": title, "artist": artist, "duration": String(duration)])
         else { return nil }
         return isrc(in: results, for: track)
     }

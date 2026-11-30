@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AudioFailure: Error, Equatable, Sendable {
-    /// The server answered every retry, but never with the song's bytes.
+    /// Every retry answered, never with the song's bytes
     case download
     /// The connection stopped answering and stayed gone a minute.
     case dropped

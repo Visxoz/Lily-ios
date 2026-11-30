@@ -1,9 +1,9 @@
 import Foundation
 
 extension YTMusic {
-    /// Whether a lyrics site was on hold since `start`, leaving lyrics found then incomplete and not worth keeping
+    /// Lyrics found while a site was on hold are incomplete, not worth keeping
     public func lyricsHeld(since start: ContinuousClock.Instant) -> Bool {
-        [LyricsHub.host, "lrc.red", "lrclib.net", "mobileservice.kugou.com", "krcs.kugou.com"].contains { ThirdParty.shared.isHeld($0, at: start) }
+        ([LyricsHub.host, LrcRed.host, LRCLIB.host] + KuGou.hosts).contains { ThirdParty.shared.isHeld($0, at: start) }
     }
 
     /// YouTube's lyrics, or another site's better ones that agree with them. Nil when there are none.
@@ -37,8 +37,7 @@ extension YTMusic {
         return Lyrics.chosen(youtube: own, apple: apple, others: others)
     }
 
-    /// Lyrics from each of `sources` that has them, for choosing by hand so unchecked against YouTube's, with the hub
-    /// asked only for the sites it alone has so a source asked by itself gives what it gave among the rest
+    /// Unchecked as chosen by hand, the hub asked only for its own sites so each answers as among the rest
     @concurrent
     public func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics] {
         let (track, next) = (try? await withLength(song)) ?? (song, nil)
@@ -55,8 +54,7 @@ extension YTMusic {
         return found
     }
 
-    /// A site asked directly, held to a few seconds as the lyrics wait on it, LRCLIB longer as it may search after a
-    /// miss, nil for sources asked otherwise
+    /// Held to seconds as the lyrics wait on it, LRCLIB longer as it may search after a miss
     private static func asked(_ source: LyricsSource, for track: Track) async -> Lyrics? {
         switch source {
         case .kugou: await LyricsSite.within(.seconds(4)) { try await KuGou.lyrics(for: track) }
