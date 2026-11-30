@@ -76,23 +76,12 @@ public final class ImagePipeline: Sendable {
 
     /// Into the disk URL cache without decoding, so memory stays bounded. Nothing more starts once cancelled.
     public func prefetch(_ urls: [String], pixelEdge: Int) async {
-        await withTaskGroup(of: Void.self) { group in
-            var seen = Set<String>()
-            var running = 0
-            for url in urls {
-                if running == Self.prefetchWidth {
-                    _ = await group.next()
-                    running -= 1
-                }
-                guard !Task.isCancelled else { return }
-                let key = Self.key(url, pixelEdge)
-                guard seen.insert(key).inserted, memory[key] == nil else { continue }
-                group.addTask { [downloads] in
-                    await downloads.prefetch(key) { await Self.download(url, edge: pixelEdge) }
-                }
-                running += 1
-            }
-        }
+        var seen = Set<String>()
+        let wanted = urls.map { (url: $0, key: Self.key($0, pixelEdge)) }.filter { seen.insert($0.key).inserted }
+        await wanted.concurrently(Self.prefetchWidth) { [memory, downloads] art -> Void in
+            guard memory[art.key] == nil else { return }
+            await downloads.prefetch(art.key) { await Self.download(art.url, edge: pixelEdge) }
+        } take: { _ in true }
     }
 
     /// Opens the artwork hosts' connections while YouTube builds Home, so its first art needn't.
