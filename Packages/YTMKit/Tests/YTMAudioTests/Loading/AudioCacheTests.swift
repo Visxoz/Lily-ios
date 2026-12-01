@@ -82,6 +82,20 @@ struct AudioCacheTests {
         #expect(cache.completeFile(for: "new", length: 10) != nil)
     }
 
+    @Test func anAdoptionThatCantLandFailsAndLeavesNoPart() throws {
+        let cache = AudioCache(.init(directory: directory, limit: .max))
+        let source = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data(count: 10).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        #expect(cache.adopt(source, as: "song") && cache.completeFile(for: "song", length: 10) != nil)
+        // A folder in the file's place, which no rename replaces
+        try FileManager.default.createDirectory(at: directory.appending(path: "taken/inside"), withIntermediateDirectories: true)
+        #expect(!cache.adopt(source, as: "taken"))
+        #expect(!cache.adopt(source.appendingPathExtension("gone"), as: "gone"))
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
+        #expect(Set(names) == ["song", "taken"], "no part left behind")
+    }
+
     @Test func namesFilesSafely() throws {
         let cache = AudioCache(.init(directory: directory, limit: 1 << 20))
         let part = try cache.makePart(for: "../escape")

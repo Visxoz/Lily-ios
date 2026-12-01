@@ -22,6 +22,11 @@ public actor AudioDownloader {
         directory.appending(path: AudioCache.safeName(key))
     }
 
+    /// Only a file in its own folder
+    public nonisolated func holds(_ url: URL) -> Bool {
+        url.isFileURL && url == file(for: url.lastPathComponent)
+    }
+
     /// Throws `CancellationError` when cancelled and `AudioFailure` otherwise.
     public func download(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
         if cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil || adoptPlayed(item) { return }
@@ -38,6 +43,15 @@ public actor AudioDownloader {
         }
         if let failure { throw failure }
         guard loader.isComplete else { throw CancellationError() }
+    }
+
+    /// Copies a file on the phone in by path, over any held under `key` only once whole
+    public func keep(_ file: URL, as key: String) throws(AudioFailure) {
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        // Made first, as the room is the folder's volume's
+        let cache = cache
+        try checkRoom(for: Int64(size))
+        guard cache.adopt(file, as: key) else { throw .damaged }
     }
 
     public func remove(_ keys: [String]) {

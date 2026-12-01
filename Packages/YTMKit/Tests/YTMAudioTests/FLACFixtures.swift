@@ -102,31 +102,39 @@ enum FLACWriter {
         return [UInt8(truncatingIfNeeded: 0xFF << (7 - tail.count)) | UInt8(rest)] + tail
     }
 
-    /// `fLaC` and STREAMINFO as the last block, then `frames`, a `maxFrameSize` of 0 unknown
+    /// `fLaC` and STREAMINFO, then `blocks`, then `frames`, a `maxFrameSize` of 0 unknown
     static func stream(
         _ frames: [[UInt8]], blockSizes: ClosedRange<Int>, total: Int, channels: Int = 1, bits: Int = 16, rate: Int = 44_100,
-        maxFrameSize: Int = 0
+        maxFrameSize: Int = 0, blocks: [(type: UInt8, body: [UInt8])] = []
     ) -> Data {
         let packed = UInt64(rate) << 44 | UInt64(channels - 1) << 41 | UInt64(bits - 1) << 36 | UInt64(total)
-        var bytes: [UInt8] = Array("fLaC".utf8) + [0x80, 0, 0, 34]
-        bytes += MP4Writer.u16(UInt16(blockSizes.lowerBound)) + MP4Writer.u16(UInt16(blockSizes.upperBound))
-        bytes += [UInt8](repeating: 0, count: 3) + MP4Writer.u32(UInt32(maxFrameSize)).dropFirst()
-        bytes += MP4Writer.u64(packed) + [UInt8](repeating: 0, count: 16)
-        return Data(bytes + frames.joined())
+        var info = MP4Writer.u16(UInt16(blockSizes.lowerBound)) + MP4Writer.u16(UInt16(blockSizes.upperBound))
+        info += [UInt8](repeating: 0, count: 3) + MP4Writer.u32(UInt32(maxFrameSize)).dropFirst()
+        info += MP4Writer.u64(packed) + [UInt8](repeating: 0, count: 16)
+        return Data(Array("fLaC".utf8) + metadata([(0, info)] + blocks) + frames.joined())
     }
 
-    /// `file`'s STREAMINFO with `blocks` after it, the last flagged so, then its frames from `audioStart`, all after
-    /// an ID3v2 tag of `tag` bytes
+    /// `file`'s STREAMINFO with `blocks` after it, then its frames from `audioStart`, all after an ID3v2 tag of `tag`
+    /// bytes
     static func rewrapped(_ file: Data, audioStart: Int, blocks: [(type: UInt8, body: [UInt8])], tag: Int) -> Data {
-        let all = [(type: UInt8(0), body: Array(file[8..<42]))] + blocks
         var bytes: [UInt8] = Array("ID3".utf8) + [4, 0, 0]
         bytes += (0..<4).map { UInt8(tag >> (7 * (3 - $0)) & 0x7F) }
         bytes += [UInt8](repeating: 0, count: tag) + Array("fLaC".utf8)
-        for (index, block) in all.enumerated() {
-            bytes.append(block.type | (index == all.count - 1 ? 0x80 : 0))
-            bytes += MP4Writer.u32(UInt32(block.body.count)).dropFirst()
-            bytes += block.body
+        return Data(bytes + metadata([(0, Array(file[8..<42]))] + blocks) + file[audioStart...])
+    }
+
+    /// The last flagged so
+    private static func metadata(_ blocks: [(type: UInt8, body: [UInt8])]) -> [UInt8] {
+        blocks.enumerated().flatMap { index, block in
+            [block.type | (index == blocks.count - 1 ? 0x80 : 0)] + MP4Writer.u32(UInt32(block.body.count)).dropFirst() + block.body
         }
-        return Data(bytes + file[audioStart...])
+    }
+
+    /// A VORBIS_COMMENT block's body, `count` stated in place of the comments' own
+    static func comments(_ comments: [String], count: Int? = nil) -> [UInt8] {
+        func length(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+        let vendor = Array("Lily".utf8)
+        return length(vendor.count) + vendor + length(count ?? comments.count)
+            + comments.flatMap { length($0.utf8.count) + Array($0.utf8) }
     }
 }

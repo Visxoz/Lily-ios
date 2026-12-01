@@ -54,16 +54,18 @@ final class AudioCache {
         return url
     }
 
-    func commit(_ part: URL, as key: String, record: Data? = nil) {
+    @discardableResult
+    func commit(_ part: URL, as key: String, record: Data? = nil) -> Bool {
         let url = file(for: key)
         if let record { Self.keep(record, on: part) }
         // rename(2) replaces any older file atomically, and readers of the part keep reading, as their descriptors
         // follow the file.
         guard rename(part.path(percentEncoded: false), url.path(percentEncoded: false)) == 0 else {
             discard(part)
-            return
+            return false
         }
         evict(sparing: url.lastPathComponent)
+        return true
     }
 
     func discard(_ part: URL) {
@@ -73,9 +75,14 @@ final class AudioCache {
     /// APFS clones the copy, so it takes no time.
     func adopt(_ file: URL, as key: String) -> Bool {
         let part = partURL(for: key)
-        guard (try? files.copyItem(at: file, to: part)) != nil else { return false }
-        commit(part, as: key)
-        return true
+        do {
+            try files.copyItem(at: file, to: part)
+        } catch {
+            // A copy cut short by a full disk
+            discard(part)
+            return false
+        }
+        return commit(part, as: key)
     }
 
     /// The bytes of complete files.
