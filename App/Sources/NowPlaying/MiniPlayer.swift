@@ -1,64 +1,59 @@
 import SwiftUI
 import YTMCore
 
-/// As tall as the tab bar it sits above, so its controls are easy to reach.
+/// The tab bar's accessory, shrunk by the system between the minimised bar's buttons as a page scrolls down
 struct MiniPlayer: View {
-    private static let height: CGFloat = 64
-    private static let art: CGFloat = 44
-    /// The tab bar's own margins, so the two line up.
-    private static let margin: CGFloat = 20
-    private static let bottomGap: CGFloat = 8
-    /// The height it takes from the page, gap below included.
-    static let room = height + bottomGap
+    private static let art: CGFloat = 32
 
     /// Names it as the source Now Playing's zoom grows out of.
-    let tab: AppTab
     let transition: Namespace.ID
 
     @Environment(AppModel.self) private var app
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     /// The finger's distance across, zero at rest
     @State private var drag: CGFloat = 0
     @State private var skips = 0
+    @State private var height: CGFloat = 0
 
     var body: some View {
-        if let track = app.player.current, Self.shown(on: tab, in: app) {
+        if let track = app.player.current {
+            // Inline there's room for play alone
+            let inline = placement == .inline
             HStack(spacing: 12) {
-                ArtworkView(url: track.thumbnail, size: Self.art, radius: 8)
-                CompactTransport(playSize: 42) {
+                ArtworkView(url: track.thumbnail, size: Self.art, radius: 6)
+                CompactTransport(playSize: 34, skipping: !inline) {
                     MiniTitle(track: track, drag: $drag)
                 }
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 8)
-            .frame(height: Self.height)
+            .padding(.leading, 8)
+            .padding(.trailing, 6)
+            .frame(maxHeight: .infinity)
             // Inside the capsule, clear of its rounded ends.
             .overlay(alignment: .bottom) {
                 MiniProgress()
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 4)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 3)
             }
             .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: Capsule())
+            // The system sets it, taller expanded than inline
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
             // on the last frame.
-            .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: Self.height / 2)) }
+            .matchedTransitionSource(id: AppSheet.nowPlaying, in: transition) { $0.clipShape(.rect(cornerRadius: height / 2)) }
             .onTapGesture { app.sheet = .nowPlaying }
             .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
             .haptic(.skip, trigger: skips)
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
-            .padding(.horizontal, Self.margin)
-            .padding(.bottom, Self.bottomGap)
+            .accessibilityActions {
+                if inline { Button("Next") { app.player.next() } }
+            }
         }
     }
 
     private func ended(_ x: CGFloat, velocity: CGFloat) {
         if app.player.skip(swiped: x, velocity: velocity) { skips += 1 }
         withAnimation(Theme.normal) { drag = 0 }
-    }
-
-    static func shown(on tab: AppTab, in app: AppModel) -> Bool {
-        app.player.current != nil && !(tab == .search && app.isSearching)
     }
 }
 
@@ -81,6 +76,8 @@ private struct MiniTitle: View {
                 .foregroundStyle(theme.textSecondary)
         }
         .lineLimit(1)
+        // Within the accessory's height, which the system fixes
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .offset(x: slide)
         .opacity(1 - abs(slide) / 24)
         .frame(maxWidth: .infinity, alignment: .leading)

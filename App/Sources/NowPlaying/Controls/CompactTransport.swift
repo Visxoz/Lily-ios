@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Play and next beside a song's title, with previous too while the title still fits whole.
+/// Play beside a song's title, and while skipping next, with previous too while the title still fits whole
 struct CompactTransport<Title: View>: View {
     let playSize: CGFloat
+    var skipping = true
     @ViewBuilder let title: Title
 
     @Environment(AppModel.self) private var app
@@ -12,16 +13,22 @@ struct CompactTransport<Title: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Play and next outside, so they're built once and keep their state as previous comes and goes.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
+            // Play and next outside, so they keep their state as previous comes and goes
+            if skipping {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        title
+                        skip(.previous, "Previous") { app.player.previous() }
+                    }
                     title
-                    skip(.previous, "Previous") { app.player.previous() }
                 }
+            } else {
                 title
             }
             PlayPauseButton(size: playSize)
-            skip(.next, "Next") { app.player.next() }
+            if skipping {
+                skip(.next, "Next") { app.player.next() }
+            }
         }
         .haptic(.skip, trigger: skips)
     }

@@ -9,29 +9,31 @@ struct RootView: View {
         @Bindable var app = app
         TabView(selection: $app.tab) {
             Tab(value: AppTab.home) {
-                TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
+                TabRoot(tab: .home) { PageScreen(route: .home) }
             } label: {
                 TabLabel(title: "Home", icon: app.tab == .home ? .home : .homeOutline)
             }
             Tab(value: AppTab.explore) {
-                TabRoot(tab: .explore, transition: transition) { PageScreen(route: .explore) }
+                TabRoot(tab: .explore) { PageScreen(route: .explore) }
             } label: {
                 TabLabel(title: "Explore", icon: .explore)
             }
             Tab(value: AppTab.library) {
-                TabRoot(tab: .library, transition: transition) { LibraryScreen() }
+                TabRoot(tab: .library) { LibraryScreen() }
             } label: {
                 TabLabel(title: "Library", icon: .library)
             }
             Tab(value: AppTab.history) {
-                TabRoot(tab: .history, transition: transition) { HistoryScreen() }
+                TabRoot(tab: .history) { HistoryScreen() }
             } label: {
                 TabLabel(title: "History", icon: .history)
             }
             Tab(value: AppTab.search, role: .search) {
-                TabRoot(tab: .search, transition: transition) { SearchScreen() }
+                TabRoot(tab: .search) { SearchScreen() }
             }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .modifier(MiniPlayerAccessory(transition: transition))
         .sheet(item: presented { $0 != .nowPlaying }) { sheet in
             SheetContent(sheet: sheet, transition: transition)
         }
@@ -76,6 +78,25 @@ private struct FollowPlayer: ViewModifier {
     }
 }
 
+/// Apart from RootView, so a song change or search re-runs this rather than the whole tab tree
+private struct MiniPlayerAccessory: ViewModifier {
+    let transition: Namespace.ID
+
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        let player = MiniPlayer(transition: transition)
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: app.player.current != nil && !(app.tab == .search && app.isSearching)) {
+                player
+            }
+        } else {
+            // shortcut: iOS 26.0 can't hide it, so it stays while searching and empty while nothing plays, fine as the phone runs 27
+            content.tabViewBottomAccessory { player }
+        }
+    }
+}
+
 /// Apart from RootView, so an appearance change re-runs this rather than the whole tab tree.
 private struct FollowAppearance: ViewModifier {
     @Environment(AppModel.self) private var app
@@ -111,7 +132,7 @@ private struct SheetContent: View {
             switch sheet {
             case .nowPlaying:
                 NowPlayingScreen()
-                    .navigationTransition(.zoom(sourceID: app.tab, in: transition))
+                    .navigationTransition(.zoom(sourceID: AppSheet.nowPlaying, in: transition))
             case .settings:
                 SettingsScreen()
             case .signIn:
