@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+@testable import YTMCore
+
+@Suite struct SpotifyLibraryTests {
+    private let search = String(repeating: "0123456789abcdef", count: 4)
+    private let other = String(repeating: "fedcba9876543210", count: 4)
+    private let stalled = YTMError(.parse, "stalled")
+
+    private var config: SpotifyCanvas.Config {
+        SpotifyCanvas.Config(version: 3, secret: "k", search: search, library: nil, playlist: other, liked: search)
+    }
+
+    // MARK: - Script
+
+    @Test func readsImportsHashesWhereTheScriptHasThem() throws {
+        let script = #"""
+            {secret:'k',version:3};let a=new x.l("searchSuggestions","query","\#(search)",null),
+            b=new x.l("libraryV3","query","\#(other)",null),c=new x.l("fetchPlaylistContents","query","\#(other)",null);
+            """#
+        let config = try #require(SpotifyCanvas.config(inScript: Data(script.utf8)))
+        #expect(config.search == search && config.library == other && config.playlist == other)
+        #expect(config.liked == nil, "one the script lacks doesn't cost Canvas the rest")
+    }
+
+    @Test func decodesAConfigKeptBeforeImport() throws {
+        let kept = #"{"version":3,"secret":"k","search":"\#(search)"}"#
+        let config = try JSONDecoder().decode(SpotifyCanvas.Config.self, from: Data(kept.utf8))
+        #expect(config == SpotifyCanvas.Config(version: 3, secret: "k", search: search))
+    }
+
+    // MARK: - Library
+
+    @Test func readsThePlaylistsAndLikedSongsPassingOverFolders() throws {
+        let answer = #"""
+            {"data":{"me":{"libraryV3":{"__typename":"LibraryPage","totalCount":5,"items":[
+            {"item":{"__typename":"LibraryPseudoPlaylistResponseWrapper","_uri":"spotify:collection:tracks",
+              "data":{"__typename":"PseudoPlaylist","uri":"spotify:collection:tracks","name":"Liked Songs","count":321}}},
+            {"item":{"__typename":"LibraryFolderResponseWrapper","_uri":"spotify:user:me:folder:1",
+              "data":{"__typename":"Folder","uri":"spotify:user:me:folder:1","name":"Old"}}},
+            {"item":{"__typename":"PlaylistResponseWrapper","_uri":"spotify:playlist:a",
+              "data":{"__typename":"Playlist","uri":"spotify:playlist:a","name":"Road trip"}}},
+            {"item":{"__typename":"LibraryPseudoPlaylistResponseWrapper","_uri":"spotify:collection:your-episodes",
+              "data":{"__typename":"PseudoPlaylist","uri":"spotify:collection:your-episodes","name":"Your Episodes","count":2}}},
+            {"item":{"__typename":"PlaylistResponseWrapper","_uri":"spotify:playlist:b","data":{"__typename":"NotFound"}}}
+            ]}}}}
+            """#
+        let page = try #require(SpotifyCanvas.library(in: json(answer)))
+        #expect(page.items == [
+            SpotifyPlaylist(uri: "spotify:collection:tracks", name: "Liked Songs", count: 321),
+            SpotifyPlaylist(uri: "spotify:playlist:a", name: "Road trip", count: nil),
+        ])
+        #expect(page.read == 5 && page.total == 5)
+        #expect(try SpotifyCanvas.library(in: json(#"{"data":{"me":null}}"#)) == nil, "signed out isn't an empty library")
+    }
+
+    // MARK: - Songs
+
+    @Test func readsAPlaylistsSongsPassingOverWhatIsNoSong() throws {
+        let answer = #"""
+            {"data":{"playlistV2":{"__typename":"Playlist","content":{"totalCount":7,"items":[
+            {"itemV2":{"__typename":"TrackResponseWrapper","data":{"__typename":"Track","uri":"spotify:track:1",
+              "name":"Get Lucky (feat. Pharrell Williams)","albumOfTrack":{"name":"Random Access Memories"},
+              "artists":{"items":[{"profile":{"name":"Daft Punk"}},{"profile":{"name":"Pharrell Williams"}}]},
+              "trackDuration":{"totalMilliseconds":369626}}}},
+            {"itemV2":{"__typename":"TrackResponseWrapper","data":{"__typename":"Track","uri":"spotify:track:2","name":"Loose",
+              "albumOfTrack":null,"artists":{"items":[{"profile":{"name":"Band"}}]},"trackDuration":{"totalMilliseconds":205000}}}},
+            {"itemV2":{"__typename":"LocalTrackResponseWrapper","data":{"__typename":"LocalTrack","uri":"spotify:local:Me::Demo:200",
+              "name":"Demo","artistName":"Me"}}},
+            {"itemV2":{"__typename":"TrackResponseWrapper","data":{"__typename":"NotFound"}}},
+            {"itemV2":{"__typename":"EpisodeOrChapterResponseWrapper","data":{"__typename":"Episode","name":"Show"}}},
+            {"itemV2":{"__typename":"TrackResponseWrapper","data":{"__typename":"Track","name":"Nobody's","artists":{"items":[]}}}},
+            {"itemV2":null}
+            ]}}}}
+            """#
+        let query = SpotifyCanvas.TrackQuery(uri: "spotify:playlist:a", config: config)
+        #expect(query.operation == "fetchPlaylistContents" && query.hash == other && query.variables["uri"] as? String == "spotify:playlist:a")
+        let page = try #require(query.tracks(in: json(answer)))
+        #expect(page.items == [
+            ImportRow(
+                title: "Get Lucky (feat. Pharrell Williams)", artist: "Daft Punk, Pharrell Williams", album: "Random Access Memories",
+                duration: 369.626
+            ),
+            ImportRow(title: "Loose", artist: "Band", duration: 205),
+        ])
+        #expect(page.read == 7 && page.total == 7, "every entry counts toward the next page")
+    }
+
+    @Test func readsLikedSongsByTheirOwnLength() throws {
+        let answer = #"""
+            {"data":{"me":{"library":{"tracks":{"__typename":"UserLibraryTrackPage","totalCount":1,"items":[
+            {"track":{"_uri":"spotify:track:1","data":{"__typename":"Track","name":"Song",
+              "artists":{"items":[{"profile":{"name":"Band"}}]},"albumOfTrack":{"name":"Record"},
+              "duration":{"totalMilliseconds":225000}}}}]}}}}}
+            """#
+        let liked = SpotifyCanvas.TrackQuery(uri: SpotifyCanvas.likedSongs, config: config)
+        #expect(liked.operation == "fetchLibraryTracks" && liked.hash == search && liked.variables.isEmpty)
+        let page = try #require(liked.tracks(in: json(answer)))
+        #expect(page.items == [ImportRow(title: "Song", artist: "Band", album: "Record", duration: 225)])
+        let playlist = SpotifyCanvas.TrackQuery(uri: "spotify:playlist:a", config: config)
+        #expect(try playlist.tracks(in: json(answer)) == nil, "a playlist's answer is read only as one")
+        let uncounted = #"{"data":{"me":{"library":{"tracks":{"items":[]}}}}}"#
+        #expect(try liked.tracks(in: json(uncounted)) == nil, "without a count it could end early unseen")
+    }
+
+    // MARK: - Paging
+
+    @Test func pagesUntilTheCountOrTheCap() async throws {
+        var asked: [Int] = []
+        let found = try await SpotifyCanvas.pages(cap: 250, failing: stalled) { offset in
+            asked.append(offset)
+            return SpotifyCanvas.Page(items: Array(offset..<offset + 100), read: 100, total: 1000)
+        }
+        #expect(asked == [0, 100, 200], "stops once past the cap")
+        #expect(found.items == Array(0..<250) && found.cut, "kept to the cap")
+
+        asked = []
+        let whole = try await SpotifyCanvas.pages(cap: 3, failing: stalled) { offset in
+            asked.append(offset)
+            return SpotifyCanvas.Page(items: [offset], read: 100, total: 250)
+        }
+        #expect(asked == [0, 100, 200] && whole.items == [0, 100, 200] && !whole.cut, "the cap counts items kept, not entries")
+    }
+
+    @Test func cutsOnlyWhereSongsAreLeft() async throws {
+        let exact = try await SpotifyCanvas.pages(cap: 2, failing: stalled) { _ in SpotifyCanvas.Page(items: [1, 2], read: 2, total: 2) }
+        #expect(exact.items == [1, 2] && !exact.cut, "exactly the cap")
+        let more = try await SpotifyCanvas.pages(cap: 2, failing: stalled) { _ in SpotifyCanvas.Page(items: [1, 2], read: 2, total: 5) }
+        #expect(more.items == [1, 2] && more.cut, "the cap with more to come")
+        let past = try await SpotifyCanvas.pages(cap: 2, failing: stalled) { _ in SpotifyCanvas.Page(items: [1, 2, 3], read: 3, total: 3) }
+        #expect(past.items == [1, 2] && past.cut, "past the cap")
+    }
+
+    @Test func pagesFromWhereTheLastEndedAndFailsOnAnEmptyOneShortOfTheCount() async throws {
+        var asked: [Int] = []
+        do {
+            _ = try await SpotifyCanvas.pages(cap: .max, failing: stalled) { offset in
+                asked.append(offset)
+                return offset == 0 ? SpotifyCanvas.Page(items: [1, 2], read: 30, total: 1000) : SpotifyCanvas.Page(items: [], read: 0, total: 1000)
+            }
+            Issue.record("an empty page short of the count ended the list")
+        } catch let error as YTMError {
+            #expect(error == stalled)
+        }
+        #expect(asked == [0, 30], "a short page isn't taken for a full one, and an empty one stops the paging")
+        let empty = try await SpotifyCanvas.pages(cap: .max, failing: stalled) { _ in SpotifyCanvas.Page(items: [Int](), read: 0, total: 0) }
+        #expect(empty.items.isEmpty && !empty.cut, "an empty playlist is no failure")
+    }
+}

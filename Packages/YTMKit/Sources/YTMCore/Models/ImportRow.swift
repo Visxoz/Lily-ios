@@ -54,21 +54,26 @@ public struct ImportRow: Hashable, Sendable {
     }
 
     /// Nil without an ID or title and artist, or with an overlong field
+    init?(checking title: String, artist: String, album: String, duration: Double?, videoId: String?) {
+        guard videoId != nil || !(title.isEmpty || artist.isEmpty),
+              [title, artist, album].allSatisfy({ $0.utf8.count <= Self.maxField })
+        else { return nil }
+        // Under a day, so a junk length can't overflow
+        self.init(title: title, artist: artist, album: album, duration: duration.flatMap { $0 > 0 && $0 < 86_400 ? $0 : nil }, videoId: videoId)
+    }
+
     private init?(_ record: [String], _ columns: Columns) {
         func field(_ column: Int?) -> String {
             guard let column, column < record.count else { return "" }
             return record[column].trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let videoId = try? YTMusic.videoId(field(columns.videoId))
-        let title = field(columns.title), album = field(columns.album)
         // Exportify escapes commas in names
         let artist = field(columns.artist).replacingOccurrences(of: "\\,", with: ",")
-        guard videoId != nil || !(title.isEmpty || artist.isEmpty),
-              [title, artist, album].allSatisfy({ $0.utf8.count <= Self.maxField })
-        else { return nil }
         let duration = Double(field(columns.milliseconds)).map { $0 / 1000 } ?? Formatting.seconds(field(columns.clock)).map { Double($0) }
-        // Under a day, so a junk length can't overflow
-        self.init(title: title, artist: artist, album: album, duration: duration.flatMap { $0 > 0 && $0 < 86_400 ? $0 : nil }, videoId: videoId)
+        self.init(
+            checking: field(columns.title), artist: artist, album: field(columns.album), duration: duration,
+            videoId: try? YTMusic.videoId(field(columns.videoId))
+        )
     }
 
     /// Each field's column, by name in any case

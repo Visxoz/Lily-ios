@@ -2,11 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import YTMCore
 
-/// Library's CSV playlist import, signed in only
+/// Library's playlist import from a CSV or from Spotify once signed in there, while signed in to YouTube Music
 struct PlaylistImportAction: ViewModifier {
     /// Set by Library's menu
     @Binding var asked: Bool
     @Environment(AppModel.self) private var app
+    @State private var choosing = false
     @State private var picking = false
 
     /// Far above any real export
@@ -17,7 +18,14 @@ struct PlaylistImportAction: ViewModifier {
             .onChange(of: asked) { _, now in
                 guard now else { return }
                 asked = false
-                if app.isSignedIn { picking = true } else { app.showToast("Sign in to import a playlist") }
+                guard app.isSignedIn else { return app.showToast("Sign in to import a playlist") }
+                Task {
+                    if await MotionArtwork.shared.isSignedInToSpotify { choosing = true } else { picking = true }
+                }
+            }
+            .confirmationDialog("Import playlist", isPresented: $choosing, titleVisibility: .visible) {
+                Button("From a file") { picking = true }
+                Button("From Spotify") { app.sheet = .importFromSpotify }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText]) { result in
                 Task { await open(result) }
