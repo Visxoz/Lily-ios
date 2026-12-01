@@ -7,6 +7,22 @@ import Testing
 enum Fixtures {
     static let rate = 48_000.0
 
+    /// `data` read by the source it sniffs as, in pieces of `piece` bytes
+    static func parse(_ data: Data, piece: Int) throws -> any PacketSource {
+        let source = try data.withUnsafeBytes { try PacketSources.make(sniffing: $0) }
+        var offset = 0
+        while offset < data.count {
+            let end = min(offset + piece, data.count)
+            try data[offset..<end].withUnsafeBytes { try source.parse($0) }
+            offset = end
+        }
+        return source
+    }
+
+    static func entries(_ source: any PacketSource) -> [[Int]] {
+        source.packets.entries.map { [Int($0.offset), Int($0.size), Int($0.frames)] }
+    }
+
     /// A tone that changes pitch every 10 ms and starts after `silence`
     /// frames, so any frame lost, repeated or shifted shows.
     static func signal(frames: Int, silence: Int = 0) -> [Float] {

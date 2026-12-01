@@ -8,8 +8,8 @@ protocol PacketSource: AnyObject {
     var packets: PacketIndex { get }
     /// Codec frames of padding after the music, known once the last packet is read.
     var trailingFrames: Int64 { get }
-    /// Where a seek can start listing packets without the bytes before, from the container's index: WebM's Cues or
-    /// MP4's sidx, which YouTube puts before the first packet.
+    /// Where a seek can start listing packets without the bytes before, from the index before the first packet,
+    /// WebM's Cues, MP4's sidx or FLAC's SEEKTABLE
     var seekPoints: [SeekPoint] { get }
     /// Reads the next bytes of the file; every byte comes once, in order.
     func parse(_ bytes: UnsafeRawBufferPointer) throws
@@ -18,7 +18,7 @@ protocol PacketSource: AnyObject {
     func resumed(at point: SeekPoint) -> any PacketSource
 }
 
-/// A Cluster or fragment's start, and the codec frame of its first packet.
+/// A Cluster, fragment or FLAC frame's start, and the codec frame of its first packet
 struct SeekPoint {
     let frame: Int64
     let offset: Int64
@@ -46,6 +46,7 @@ struct SourceFormat {
 
     var sampleRate: Double { description.mSampleRate }
     var isOpus: Bool { description.mFormatID == kAudioFormatOpus }
+    var isFLAC: Bool { description.mFormatID == kAudioFormatFLAC }
 }
 
 /// Eight bytes a packet, so even an hour's mix indexes in under two megabytes.
@@ -81,6 +82,19 @@ struct PacketIndex {
         self.frames += Int64(frames)
     }
 
+    /// For a container whose packets carry no size, as FLAC's frames, the last one's end moving until the next starts
+    mutating func resizeLast(to size: Int) throws {
+        guard let last = entries.last else { return }
+        guard let size = UInt16(exactly: size), size > 0 else { throw AudioFailure.unsupported }
+        entries[entries.count - 1] = Entry(offset: last.offset, size: size, frames: last.frames)
+    }
+
+    /// For a last packet found damaged, which a decoder never takes before the next is listed
+    mutating func removeLast() {
+        guard let last = entries.popLast() else { return }
+        frames -= Int64(last.frames)
+    }
+
     /// Nil past the packets listed so far.
     func packet(holding frame: Int64) -> (index: Int, start: Int64)? {
         // A waiting seek asks on every piece, so skip the walk past the list
@@ -112,6 +126,10 @@ enum PacketSources {
         guard head.count >= sniffLength else { throw .damaged }
         if head.prefix(4).elementsEqual([0x1A, 0x45, 0xDF, 0xA3]) {
             return WebMDemuxer()
+        }
+        // Of what plays, only FLAC may lead with an ID3v2 tag
+        if head.prefix(4).elementsEqual("fLaC".utf8) || head.prefix(3).elementsEqual("ID3".utf8) {
+            return FLACDemuxer()
         }
         let box = head[4..<8]
         if box.elementsEqual("ftyp".utf8) || box.elementsEqual("styp".utf8) || box.elementsEqual("moov".utf8) {

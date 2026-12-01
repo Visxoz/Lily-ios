@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// Cuts the codec's padding at both ends, so gapless joins are exact. One decoder serves every codec AudioToolbox
-/// has, Opus and AAC alike.
+/// has, Opus, AAC and FLAC alike
 final class PacketDecoder {
     enum Supply: Equatable {
         /// At least one.
@@ -81,7 +81,14 @@ final class PacketDecoder {
         let delay = format.isOpus ? Self.opusDecoderDelay : 0
         leadingFrames = format.leadingFrames
         itemOffset = max(format.leadingFrames - delay, 0)
-        preRoll = format.isOpus ? Self.opusPreRoll : 2 * Int64(description.mFramesPerPacket)
+        preRoll = if format.isOpus {
+            Self.opusPreRoll
+        } else if format.isFLAC {
+            // Its frames decode alone
+            0
+        } else {
+            2 * Int64(description.mFramesPerPacket)
+        }
         seek(to: 0)
     }
 

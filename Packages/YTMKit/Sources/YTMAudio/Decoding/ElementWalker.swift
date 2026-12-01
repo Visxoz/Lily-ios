@@ -1,4 +1,4 @@
-/// Walks EBML elements or MP4 boxes as the bytes arrive in pieces of any size. Only the element being read,
+/// Walks EBML elements, MP4 boxes or FLAC's metadata blocks as the bytes arrive in pieces of any size, where only the element being read,
 /// which is always small, is ever copied, and only when it is split across two pieces.
 struct ElementWalker {
     struct Header {

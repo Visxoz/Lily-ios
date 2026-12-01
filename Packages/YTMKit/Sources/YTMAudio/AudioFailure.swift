@@ -7,7 +7,7 @@ public enum AudioFailure: Error, Equatable, Sendable {
     case dropped
     /// The server kept refusing the stream, even at a fresh URL.
     case refused
-    /// The file is not Opus in WebM or AAC in MP4, or has more than two channels.
+    /// The file is not Opus in WebM, AAC in MP4 or FLAC, or has more than two channels
     case unsupported
     /// The file broke off or its container makes no sense.
     case damaged

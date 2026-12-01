@@ -1,0 +1,292 @@
+import AudioToolbox
+import Foundation
+
+/// FLAC as a `.flac` file holds it, after any ID3v2 tag, its frames carrying no length, so each ends where its CRC
+/// checks and the next header follows numbered next, or the last at its last CRC match
+final class FLACDemuxer: PacketSource {
+    private(set) var format: SourceFormat?
+    private(set) var packets = PacketIndex()
+    private(set) var seekPoints: [SeekPoint] = []
+    private var walker = ElementWalker(maxHeaderLength: FLAC.maxBlockHeaderLength, header: FLAC.header)
+    private var stream: FLAC.StreamInfo?
+    /// SEEKTABLE's points, until the first frame they count from is found
+    private var table: [SeekPoint] = []
+    private var marked = false
+    private var lastBlockSeen = false
+    /// Out of order metadata, noted as the walker reads it
+    private var refusal: AudioFailure?
+    /// Where the frames start, once the metadata has been read
+    private var audioStart: Int64?
+    /// The file offset of the next byte to arrive
+    private var position: Int64 = 0
+    /// The frame being read, listed once its CRC first checks and moved on at each later match
+    private var reading: (offset: Int64, frames: Int, listed: Bool)?
+    /// A CRC zero before a sync code that is not the next frame's, where the frame being read ends unless it reads on
+    /// to the next frame's header, with the header there unless damaged
+    private var held: (offset: Int64, header: FLAC.FrameHeader?)?
+    /// The sample the next frame must start on, numbered as the file numbers them
+    private var expected: Int64 = 0
+    /// The first frame's sample, above 0 in a file cut from a longer one
+    private var base: Int64 = 0
+    /// Fixed blocks' size, from the first frame as STREAMINFO's may differ
+    private var fixedBlock: Int64?
+    /// Nil until the first frame
+    private var varies: Bool?
+    /// Over the bytes so far of the frame being read
+    private var crc: UInt16 = 0
+    /// The last bytes of a piece, where a header may start
+    private(set) var carry: [UInt8] = []
+    /// A tag follows the last frame, so nothing after is read
+    private var trailed = false
+
+    var trailingFrames: Int64 {
+        guard let total = stream?.totalSamples, total > 0 else { return 0 }
+        return max(packets.firstFrame + packets.frames - total, 0)
+    }
+
+    func parse(_ bytes: UnsafeRawBufferPointer) throws {
+        let start = position
+        position += Int64(bytes.count)
+        var audio = bytes
+        if audioStart == nil {
+            try walker.walk(bytes, action: action) { header, body, _ in try readBlock(header.id, body) }
+            if let refusal { throw refusal }
+            guard let audioStart else { return }
+            audio = UnsafeRawBufferPointer(rebasing: bytes[Int(audioStart - start)...])
+        }
+        guard let stream else { throw AudioFailure.damaged }
+        try readFrames(audio, from: position - Int64(audio.count), stream)
+    }
+
+    /// Holds the metadata to its order, any ID3v2 tag first, the marker, STREAMINFO, the other blocks, then frames
+    private func action(_ header: ElementWalker.Header, _ offset: Int64) -> ElementWalker.Action {
+        switch header.id {
+        case FLAC.tag where offset == 10:
+            return .skip
+        case FLAC.marker where !marked:
+            marked = true
+            return .skip
+        case FLAC.audio where lastBlockSeen:
+            startAudio(at: offset)
+            return .skip
+        case let id where id < FLAC.audio && marked && !lastBlockSeen:
+            lastBlockSeen = id & 0x80 != 0
+            switch id & 0x7F {
+            case FLAC.streamInfo where format == nil && header.size == 34:
+                return .read
+            // Type 127 is forbidden
+            case let type where format == nil || type == 0x7F:
+                refusal = .damaged
+                return .skip
+            case FLAC.seekTable where header.size ?? .max <= FLAC.longestSeekTable:
+                return .read
+            default:
+                return .skip
+            }
+        default:
+            refusal = marked ? .damaged : .unsupported
+            return .skip
+        }
+    }
+
+    private func readBlock(_ id: UInt32, _ body: UnsafeRawBufferPointer) throws {
+        if id & 0x7F == FLAC.seekTable, let stream {
+            table = try FLAC.seekPoints(body, rate: stream.sampleRate)
+            return
+        }
+        let stream = try FLAC.StreamInfo(body)
+        self.stream = stream
+        format = SourceFormat(
+            description: stream.description, cookie: FLAC.cookie(streamInfo: body), leadingFrames: 0, duration: stream.duration
+        )
+    }
+
+    /// The first point is the first frame's, as the engine expects of a container's index
+    private func startAudio(at offset: Int64) {
+        audioStart = offset
+        // The packet index holds offsets in 32 bits, so a point past them is damage
+        let points = table.map { SeekPoint(frame: $0.frame, offset: offset + $0.offset) }.filter { $0.offset <= Int64(UInt32.max) }
+        seekPoints = SeekPoint.ordered([SeekPoint(frame: 0, offset: offset)] + points)
+        table = []
+    }
+
+    func resumed(at point: SeekPoint) -> any PacketSource {
+        let source = FLACDemuxer()
+        source.format = format
+        source.stream = stream
+        source.varies = varies
+        source.fixedBlock = fixedBlock
+        source.base = base
+        source.audioStart = point.offset
+        source.position = point.offset
+        source.expected = base + point.frame
+        source.packets = PacketIndex(firstFrame: point.frame)
+        return source
+    }
+
+    /// Lists the frames in `bytes`, which start at file offset `start`, carrying the last few on when a header may
+    /// start in them
+    private func readFrames(_ bytes: UnsafeRawBufferPointer, from start: Int64, _ stream: FLAC.StreamInfo) throws {
+        if !carry.isEmpty {
+            let carried = carry.count
+            carry.append(contentsOf: bytes.prefix(FLAC.maxFrameHeaderLength - 1))
+            let stop = try carry.withUnsafeBytes { try scan($0, from: start - Int64(carried), upTo: carried, stream) }
+            guard stop == carried else {
+                // Still short of a header, which only a piece this small leaves
+                carry.removeFirst(stop)
+                return
+            }
+            carry.removeAll(keepingCapacity: true)
+        }
+        let stop = try scan(bytes, from: start, upTo: bytes.count, stream)
+        carry.append(contentsOf: bytes[stop...])
+    }
+
+    /// Reads `bytes` from file offset `start` up to `limit`, the bytes past it only as a header's, and returns where it
+    /// stopped short of a header's bytes, else `limit`
+    private func scan(_ bytes: UnsafeRawBufferPointer, from start: Int64, upTo limit: Int, _ stream: FLAC.StreamInfo) throws -> Int {
+        guard !trailed else { return limit }
+        return try FLAC.crc16Table.withUnsafeBufferPointer { table throws -> Int in
+            var crc = self.crc
+            defer { self.crc = crc }
+            var lost = resync(stream)
+            for index in 0..<limit {
+                let offset = start + Int64(index)
+                // Zero over the frame so far is where it may end, by chance once in 64 KB, so only a match the next
+                // header follows is sure
+                if crc == 0 || (bytes[index] == 0xFF && offset >= lost) {
+                    let rest = UnsafeRawBufferPointer(rebasing: bytes[index...])
+                    switch FLAC.candidate(rest, in: stream) {
+                    case .incomplete:
+                        if crc == 0 {
+                            try close(at: offset, sure: false, stream)
+                        }
+                        // Should the file end within the bytes held back, the last frame ends with it
+                        if rest.reduce(crc, { FLAC.crc16($0, $1, table) }) == 0 {
+                            try close(at: start + Int64(bytes.count), sure: false, stream)
+                        }
+                        return index
+                    case .frame(let header):
+                        if try boundary(header, at: offset, zero: crc == 0, stream) {
+                            crc = 0
+                        }
+                    case .damaged where crc == 0:
+                        try hold(nil, at: offset, stream)
+                    // Its frames would restart the numbering
+                    case .joined:
+                        throw AudioFailure.unsupported
+                    // Only past the samples STREAMINFO counts, when it counts them
+                    case .trailer where reading != nil && expected - base >= stream.totalSamples:
+                        try close(at: offset, sure: false, stream)
+                        trailed = true
+                        return limit
+                    default:
+                        if crc == 0 {
+                            try close(at: offset, sure: false, stream)
+                        }
+                    }
+                    guard reading != nil else { throw AudioFailure.damaged }
+                    lost = resync(stream)
+                }
+                crc = FLAC.crc16(crc, bytes[index], table)
+            }
+            // The last frame ends at the file's end, where no header follows
+            if crc == 0 {
+                try close(at: start + Int64(limit), sure: false, stream)
+            }
+            return limit
+        }
+    }
+
+    /// Whether a frame begins at `header`, where the frame being read ends at the next frame's header, where a held
+    /// frame proves real with a CRC zero and a header after it, or where reading resumes after damage
+    private func boundary(_ header: FLAC.FrameHeader, at offset: Int64, zero: Bool, _ stream: FLAC.StreamInfo) throws -> Bool {
+        if zero, follows(header) {
+            // A real boundary, so the sound would stop here, as it would at a frame out of sequence before it
+            guard header.plays, !heldIsFrame(endingAt: offset, stream) else { throw AudioFailure.unsupported }
+            try close(at: offset, sure: true, stream)
+        } else if zero, let held, let next = held.header {
+            // Numbered ahead it follows an edit, while a restart or a change of format would stop the sound
+            guard next.plays, next.varies == varies, sample(of: next) > expected else { throw AudioFailure.unsupported }
+            begin(next, at: held.offset)
+            return try boundary(header, at: offset, zero: true, stream)
+        } else if zero, try hold(header, at: offset, stream) {
+            return false
+        } else if offset >= resync(stream), header.plays, resumes(header, stream) {
+            // Dropped unless a sync code follows its end, so the decoder only ever gets whole frames
+            if held == nil, reading?.listed == true {
+                packets.removeLast()
+            }
+        } else {
+            return false
+        }
+        begin(header, at: offset)
+        return true
+    }
+
+    /// Ends the frame being read at `offset` unless it reads on to the next frame's header, which tells a false sync
+    /// within it from its end, so a held end is always where the frame is listed
+    @discardableResult
+    private func hold(_ header: FLAC.FrameHeader?, at offset: Int64, _ stream: FLAC.StreamInfo) throws -> Bool {
+        guard held == nil, let frame = reading, offset - frame.offset <= Int64(stream.longestFrame) else { return false }
+        try close(at: offset, sure: false, stream)
+        held = (offset, header)
+        return true
+    }
+
+    /// A held header delimited by a CRC zero is a frame of its own when its bytes fit its block, a false sync within
+    /// a frame running on past them
+    private func heldIsFrame(endingAt offset: Int64, _ stream: FLAC.StreamInfo) -> Bool {
+        guard let held, let header = held.header else { return false }
+        return !header.plays || offset - held.offset <= Int64(stream.verbatim(header.blockSize))
+    }
+
+    /// Where a header numbered ahead resumes reading, past the frame being read at its held end or at its longest
+    private func resync(_ stream: FLAC.StreamInfo) -> Int64 {
+        held?.offset ?? reading.map { $0.offset + Int64(stream.longestFrame) } ?? .max
+    }
+
+    /// The first frame sets how the file numbers its samples
+    private func begin(_ header: FLAC.FrameHeader, at offset: Int64) {
+        if varies == nil {
+            varies = header.varies
+            fixedBlock = header.varies ? nil : Int64(header.blockSize)
+            base = sample(of: header) - packets.firstFrame
+        }
+        reading = (offset, header.blockSize, false)
+        held = nil
+        expected = sample(of: header) + Int64(header.blockSize)
+    }
+
+    /// Fixed blocks are numbered by frame
+    private func sample(of header: FLAC.FrameHeader) -> Int64 {
+        header.varies ? header.number : header.number * (fixedBlock ?? Int64(header.blockSize))
+    }
+
+    /// Numbered as the frame after the last, so a false sync within a frame never passes for the next, the first
+    /// taken as it comes so a file cut from a longer one plays
+    private func follows(_ header: FLAC.FrameHeader) -> Bool {
+        guard let varies else { return true }
+        return header.varies == varies && sample(of: header) == expected
+    }
+
+    /// After damage, a frame numbered ahead within the samples STREAMINFO counts
+    private func resumes(_ header: FLAC.FrameHeader, _ stream: FLAC.StreamInfo) -> Bool {
+        let first = sample(of: header)
+        return header.varies == varies && first >= expected && (stream.totalSamples == 0 || first - base < stream.totalSamples)
+    }
+
+    /// Lists the frame being read as ending at `offset`, or moves its end there, though a match not sure leaves a held
+    /// end be, and past the longest frame is in data after the last
+    private func close(at offset: Int64, sure: Bool, _ stream: FLAC.StreamInfo) throws {
+        guard let frame = reading, offset > frame.offset else { return }
+        let size = Int(offset - frame.offset)
+        guard sure || (held == nil && size <= stream.longestFrame) else { return }
+        if frame.listed {
+            try packets.resizeLast(to: size)
+        } else {
+            try packets.append(offset: frame.offset, size: size, frames: frame.frames)
+            reading?.listed = true
+        }
+    }
+}
