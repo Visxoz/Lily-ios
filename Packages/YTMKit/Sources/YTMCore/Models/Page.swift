@@ -9,7 +9,7 @@ public enum QueueMode: String, Codable, Hashable, Sendable {
 }
 
 public enum CardLayout: String, Codable, Hashable, Sendable {
-    case carousel, grid, chips
+    case carousel, grid, chips, chipRows
     /// One large card for the best search match.
     case top
     /// YouTube Music's Speed dial: pages of three by three tiles.

@@ -12,9 +12,9 @@ extension YTMusic {
         async let videos = newVideos()
         let chips = try await moodsAndGenres()
         let sections: [Section?] = [
-            .cards(String(localized: "Moods & moments"), chips.moods, layout: .chips),
-            .cards(String(localized: "Genres"), chips.genres, layout: .chips),
-            .cards(String(localized: "New albums & singles"), await albums, layout: .grid),
+            .cards(String(localized: "Moods & moments"), chips.moods, layout: .chipRows, more: .moodsAndGenres),
+            .cards(String(localized: "New albums & singles"), await albums, layout: .carousel, more: .newReleases),
+            .cards(String(localized: "Genres"), chips.genres, layout: .chipRows, more: .moodsAndGenres),
             .tracks(String(localized: "New music videos"), Array(await videos.prefix(Self.shelfLimit)), mode: .radio),
         ]
         return Page(sections: sections.compactMap(\.self))

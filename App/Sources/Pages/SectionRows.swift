@@ -27,6 +27,9 @@ struct SectionRows: View {
                     .padding(.bottom, 8)
             case .grid where width > 0:
                 CardGrid(cards: cards.cards, width: width)
+            case .chipRows:
+                GenreRows(cards: cards.cards)
+                    .padding(.bottom, 8)
             case .chips where width > 0:
                 GenreGrid(cards: cards.cards, width: width)
             case .speedDial where width > 0:

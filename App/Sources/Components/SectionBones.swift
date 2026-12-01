@@ -39,6 +39,7 @@ struct SectionBones: View {
             case .speedDial?: SpeedDialBones()
             case .grid?: GridBones()
             case .chips?: ChipBones()
+            case .chipRows?: ChipRowBones()
             case .carousel?, .top?: CarouselBones()
             }
         }
@@ -130,8 +131,26 @@ private struct SpeedDialBones: View {
 private struct ChipBones: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.chipMinWidth), spacing: Metrics.chipGap)], spacing: Metrics.chipGap) {
-            ForEach(0..<8, id: \.self) { _ in Bone(height: Metrics.chipHeight, radius: 8) }
+            ForEach(0..<8, id: \.self) { _ in Bone(height: Metrics.chipHeight, radius: GenreTile.radius) }
         }
         .padding(.horizontal, Metrics.pagePadding)
+    }
+}
+
+private struct ChipRowBones: View {
+    var body: some View {
+        VStack(spacing: Metrics.chipGap) {
+            ForEach(0..<2, id: \.self) { _ in
+                HStack(spacing: Metrics.chipGap) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Bone(width: Metrics.chipMinWidth, height: Metrics.chipHeight, radius: GenreTile.radius)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .padding(.bottom, 8)
     }
 }

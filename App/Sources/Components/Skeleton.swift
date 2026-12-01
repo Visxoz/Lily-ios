@@ -125,7 +125,7 @@ struct PageSkeleton: View {
                 case .library, .downloads, .yourFiles, .replay:
                     SectionBones(layouts: [.grid])
                 case .explore:
-                    SectionBones(layouts: [.chips, .chips])
+                    SectionBones(layouts: [.chipRows, .carousel])
                 case .moodsAndGenres:
                     HeaderBones(art: false, label: false)
                     SectionBones(layouts: [.chips])

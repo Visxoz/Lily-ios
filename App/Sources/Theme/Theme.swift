@@ -20,6 +20,10 @@ nonisolated struct Theme: Equatable, Sendable {
     /// The accent into `accentShade`, as Lily's icon runs orchid to violet
     var accentGradient: LinearGradient { Self.iconGradient(accent, accentShade) }
 
+    func accentBlend(_ weight: Double) -> RGB {
+        accentRGB.mixed(with: accentShadeRGB, weight: weight)
+    }
+
     static let panelRadius: CGFloat = 8
     /// Every queue row is this tall, so a dragged row's place is arithmetic.
     static let queueRow: CGFloat = 60
@@ -33,6 +37,8 @@ nonisolated struct Theme: Equatable, Sendable {
     let accent: Color
     /// The accent turned 50°, darker
     private let accentShade: Color
+    private let accentRGB: RGB
+    private let accentShadeRGB: RGB
 
     let panel: Color
     let elevated: Color
@@ -69,13 +75,15 @@ nonisolated struct Theme: Equatable, Sendable {
         self.look = look
         self.followsSystem = followsSystem
         self.accent = Color(rgb: accent)
+        accentRGB = accent
         var (hue, saturation, brightness, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         UIColor(red: accent.r, green: accent.g, blue: accent.b, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         var (r, g, b): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
         UIColor(hue: (hue + 1 - 50.0 / 360).truncatingRemainder(dividingBy: 1), saturation: saturation, brightness: brightness * 0.88, alpha: 1)
             .getRed(&r, green: &g, blue: &b, alpha: &alpha)
         // Capped, as blue turns to a cyan too bright for white
-        accentShade = Color(rgb: ArtworkPalette.readable(RGB(r: r, g: g, b: b), look: .light))
+        accentShadeRGB = ArtworkPalette.readable(RGB(r: r, g: g, b: b), look: .light)
+        accentShade = Color(rgb: accentShadeRGB)
         panel = pick(0xffffff, 0x000000, 0x121212)
         elevated = pick(0xf0f0f0, 0x141414, 0x1f1f1f)
         highlight = pick(0xe0e0e0, 0x222222, 0x2a2a2a)
@@ -114,11 +122,10 @@ nonisolated struct Theme: Equatable, Sendable {
         tint(colour ?? homeTint)
     }
 
-    /// The tint of a page without artwork; nil for Home, History and Downloads, whose tint follows the accent.
+    /// The tint of a page without artwork; nil for Home, Explore, History and Downloads, whose tint follows the accent.
     static func routeTint(_ route: Route) -> RGB? {
         switch route {
-        case .home, .history, .downloads: nil
-        case .explore: RGB(hex: 0x1e3264)
+        case .home, .explore, .history, .downloads: nil
         case .library: RGB(hex: 0x3d1f5c)
         case .search: RGB(hex: 0x2a2a2a)
         default: RGB(hex: 0x333333)
