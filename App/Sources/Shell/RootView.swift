@@ -11,28 +11,27 @@ struct RootView: View {
             Tab(value: AppTab.home) {
                 TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
             } label: {
-                TabLabel(title: "Home", icon: app.tab == .home ? .home : .homeOutline)
+                TabLabel(tab: .home, selected: app.tab == .home)
             }
             Tab(value: AppTab.explore) {
                 TabRoot(tab: .explore, transition: transition) { PageScreen(route: .explore) }
             } label: {
-                TabLabel(title: "Explore", icon: .explore)
+                TabLabel(tab: .explore, selected: false)
             }
             Tab(value: AppTab.library) {
                 TabRoot(tab: .library, transition: transition) { LibraryScreen() }
             } label: {
-                TabLabel(title: "Library", icon: .library)
+                TabLabel(tab: .library, selected: false)
             }
             Tab(value: AppTab.history) {
                 TabRoot(tab: .history, transition: transition) { HistoryScreen() }
             } label: {
-                TabLabel(title: "History", icon: .history)
+                TabLabel(tab: .history, selected: false)
             }
             Tab(value: AppTab.search, role: .search) {
                 TabRoot(tab: .search, transition: transition) { SearchScreen() }
             }
         }
-        .modifier(MinimisingTabBar())
         .sheet(item: presented { $0 != .nowPlaying }) { sheet in
             SheetContent(sheet: sheet, transition: transition)
         }
@@ -77,18 +76,6 @@ private struct FollowPlayer: ViewModifier {
     }
 }
 
-/// Minimises on scrolling down and restores once a scroll settles, apart from RootView so a settling scroll re-runs
-/// this rather than the whole tab tree
-private struct MinimisingTabBar: ViewModifier {
-    @Environment(AppModel.self) private var app
-
-    func body(content: Content) -> some View {
-        // shortcut: iOS 27.2 restores only on scrolling up, so it's held at never a moment after each scroll, drop
-        // once iOS restores a settled bar itself
-        content.tabBarMinimizeBehavior(app.tabBarHeld ? .never : .onScrollDown)
-    }
-}
-
 /// Apart from RootView, so an appearance change re-runs this rather than the whole tab tree.
 private struct FollowAppearance: ViewModifier {
     @Environment(AppModel.self) private var app
@@ -99,15 +86,16 @@ private struct FollowAppearance: ViewModifier {
     }
 }
 
+/// The Duo's side column, the system's bar there
 private struct TabLabel: View {
-    let title: LocalizedStringResource
-    let icon: Icon
+    let tab: AppTab
+    let selected: Bool
 
     var body: some View {
         Label {
-            Text(plain: title)
+            Text(plain: tab.title)
         } icon: {
-            Image(icon: icon)
+            Image(icon: tab.icon(selected: selected))
         }
     }
 }

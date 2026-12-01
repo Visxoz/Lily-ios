@@ -24,7 +24,7 @@ enum AppTab: Hashable, CaseIterable {
 @Observable
 final class TabNavigation {
     var routes: [Route] = []
-    /// The mini player shrunk while a page scrolls down, here so a flip redraws the player alone
+    /// The tab bar and mini player shrunk while a page scrolls, here so a flip redraws those two alone
     var compact = false
 }
 
@@ -68,9 +68,6 @@ final class AppModel {
     var lyricShare: LyricShare?
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
-    /// The tab bar is held at full size a moment after a scroll settles, which restores it
-    private(set) var tabBarHeld = false
-    private var tabBarRelease: Task<Void, Never>?
     /// From a quick action, Siri or Shortcuts, empty to open the field alone
     var requestedSearch: String?
     /// The last session is restored, which quick actions and intents wait for
@@ -362,17 +359,6 @@ final class AppModel {
             try? await Task.sleep(for: Self.toastFor)
             guard !Task.isCancelled else { return }
             self?.toast = nil
-        }
-    }
-
-    /// Long enough for the bar to restore, short enough to be free again by the next scroll
-    func holdTabBar() {
-        tabBarHeld = true
-        tabBarRelease?.cancel()
-        tabBarRelease = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            self?.tabBarHeld = false
         }
     }
 

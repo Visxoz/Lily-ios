@@ -1,62 +1,44 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// The tab a page is in, whose mini player its scrolling compacts
+    /// The tab a page is in, whose bar and mini player its scrolling compacts
     @Entry var tabNavigation: TabNavigation?
 }
 
 extension View {
-    /// Compacts the tab's mini player as this page scrolls down, and has the tab bar restore once it settles
+    /// Compacts the tab's bar and mini player while this page scrolls either way, and restores them once it stops
     func tracksScroll() -> some View { modifier(ScrollTracking()) }
 }
 
-/// Compacts later than the tab bar minimises and expands sooner, so the capsule never lands on a full bar
 private struct ScrollTracking: ViewModifier {
-    /// The bar minimised 62 to 71 points into a scroll on iOS 27.2, a fast fling a little later
-    private static let down: CGFloat = 150
-    private static let up: CGFloat = 12
-    /// Past a lazy page settling its rows' heights, which only a finger's turn need beat
-    private static let upCoasting: CGFloat = 60
+    /// Past a tap's wobble and a lazy page settling its rows' heights
+    private static let travel: CGFloat = 30
 
-    @Environment(AppModel.self) private var app
     @Environment(\.tabNavigation) private var tab
-    @State private var dragging = false
-    /// A touch that never moved leaves the bar alone
-    @State private var moved = false
-    /// The furthest point back while a scroll runs, never read by the body so a scroll redraws nothing
-    @State private var turn: CGFloat?
+    /// Where a scroll began, never read by the body so a scroll redraws nothing
+    @State private var start: CGFloat?
 
     func body(content: Content) -> some View {
         content
-            .onScrollPhaseChange { old, phase, context in
-                dragging = phase == .interacting
-                if phase == .idle {
+            .onScrollPhaseChange { _, phase, context in
+                // A scroll to the top or a row is the app's, not the finger's
+                if phase == .idle || phase == .animating {
                     settle()
-                    return
+                } else if start == nil {
+                    start = context.geometry.contentOffset.y
                 }
-                if phase != .tracking { moved = true }
-                // A held bar stays full for the whole scroll, so the capsule does too
-                if old == .idle { turn = app.tabBarHeld ? nil : context.geometry.contentOffset.y }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                guard let start = turn, let tab else { return }
-                if tab.compact {
-                    turn = max(start, y)
-                    guard start - y > (dragging ? Self.up : Self.upCoasting) else { return }
-                } else {
-                    turn = min(start, y)
-                    guard y - start > Self.down else { return }
-                }
-                tab.compact.toggle()
-                turn = y
+            // A Bool, so the action runs once on passing the travel rather than every frame
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                start.map { abs(geometry.contentOffset.y - $0) > Self.travel } ?? false
+            } action: { _, past in
+                if past { tab?.compact = true }
             }
             .onDisappear(perform: settle)
     }
 
     private func settle() {
-        if moved { app.holdTabBar() }
-        moved = false
-        turn = nil
+        start = nil
         if tab?.compact == true { tab?.compact = false }
     }
 }

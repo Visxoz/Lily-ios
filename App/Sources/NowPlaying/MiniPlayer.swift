@@ -6,23 +6,18 @@ import YTMCore
 struct MiniPlayer: View {
     private static let height: CGFloat = 64
     private static let art: CGFloat = 44
-    /// The tab bar's own margins, so the two line up
-    private static let margin: CGFloat = 20
     private static let bottomGap: CGFloat = 8
     /// The height it takes from the page, gap below included
     static let room = height + bottomGap
-    // shortcut: fits iOS 27's minimised tab bar, 48-point buttons 28 in from each side, remeasure if it changes
-    private static let compactHeight: CGFloat = 48
     private static let compactArt: CGFloat = 32
-    private static let compactMargin: CGFloat = 86
-    /// From its centre above the full bar to the minimised buttons' centre
-    private static let compactDrop: CGFloat = 71
+    /// Clear of the shrunk bar's buttons either side
+    private static let compactMargin = TabBar.margin + TabBar.compactSize + TabBar.spacing
+    /// From its centre above the bar to the bar's centre
+    private static let compactDrop = height / 2 + bottomGap + TabBar.height / 2
 
     /// Names it as the source Now Playing's zoom grows out of.
     let tab: AppTab
     let transition: Namespace.ID
-    /// Not the Duo's side column, which has no row to shrink into
-    let barBelow: Bool
 
     @Environment(AppModel.self) private var app
     /// The finger's distance across, zero at rest
@@ -31,8 +26,8 @@ struct MiniPlayer: View {
 
     var body: some View {
         if let track = app.player.current, Self.shown(on: tab, in: app) {
-            let compact = barBelow && app.navigation(for: tab).compact
-            let height = compact ? Self.compactHeight : Self.height
+            let compact = TabBar.shown(on: tab, in: app) && app.navigation(for: tab).compact
+            let height = compact ? TabBar.compactSize : Self.height
             HStack(spacing: 12) {
                 ArtworkView(url: track.thumbnail, size: compact ? Self.compactArt : Self.art, radius: compact ? 6 : 8)
                 CompactTransport(playSize: compact ? 34 : 42, skipping: !compact) {
@@ -65,7 +60,7 @@ struct MiniPlayer: View {
             }
             // Laid out at full height either way, so compacting moves nothing else
             .frame(height: Self.height)
-            .padding(.horizontal, compact ? Self.compactMargin : Self.margin)
+            .padding(.horizontal, compact ? Self.compactMargin : TabBar.margin)
             .padding(.bottom, Self.bottomGap)
             .offset(y: compact ? Self.compactDrop : 0)
             .animation(Theme.normal, value: compact)
