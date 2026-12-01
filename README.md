@@ -42,7 +42,7 @@ Where an album has a moving cover, Now Playing plays it full screen as in Apple 
 <td width="33%" valign="top">
 
 ### Lyrics, word by word
-Tap the lyrics button in Now Playing for lyrics that light up word by word as they're sung. Tap a line to jump to it.
+Tap the lyrics button in Now Playing for lyrics that light up word by word as they're sung, duets and backing vocals included. Tap a line to jump to it, translate or romanise them on the phone, or share a few lines as a picture.
 
 </td>
 <td width="33%" valign="top">
@@ -56,19 +56,19 @@ Blends each song into the next like a DJ, over a fade-out or a quiet intro, on t
 <td width="33%" valign="top">
 
 ### Sound
-256 kbps Opus with Premium, volume levelling, a ten-band equaliser and wide stereo, on Apple's own audio engine.
+256 kbps Opus with Premium, volume levelling, a ten-band equaliser with AutoEq's correction for your headphones, wide stereo, and reverb that plays the music in a room, a hall or a cathedral, on Apple's own audio engine.
 
 </td>
 <td width="33%" valign="top">
 
 ### Takes it offline
-Download songs, albums and playlists to play anywhere. Smart downloads, in **Settings ▸ Downloads**, keeps the songs you play and more like them on the phone, picked afresh each day.
+Download songs, albums and playlists to play anywhere. Smart downloads, in **Settings ▸ Downloads**, keeps the songs you play and more like them on the phone, picked afresh each day. Albums, playlists and artists you've opened, and songs you've played lately, work offline too.
 
 </td>
 <td width="33%" valign="top">
 
 ### Native
-Swift and SwiftUI from top to bottom, with no web wrapper. It reopens on the song you left, at the second you left it.
+Swift and SwiftUI from top to bottom, with no web wrapper, in eleven languages. Siri and Shortcuts can play, pause, skip and search. It reopens on the song you left, at the second you left it.
 
 </td>
 </tr>
@@ -119,7 +119,7 @@ Or grab `Lily.ipa` from the [latest release](https://github.com/Visxoz/Lily-ios/
 
 ## Your account
 
-Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in on Google's own page. Home, Library and history become yours, and you can save albums and playlists, subscribe to artists, and edit your own playlists. What you play counts towards your YouTube history unless you turn off **YouTube history** in **Settings ▸ Account**. The sign-in is kept in the iPhone's Keychain, for this device only.
+Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in on Google's own page. Home, Library and history become yours, and you can save albums and playlists, subscribe to artists, and edit your own playlists. Library gathers your podcasts and the songs and albums you've uploaded. Signed in or not, Release Radar finds new releases from artists you play, and Replay shows what you played most each month. What you play counts towards your YouTube history unless you turn off **YouTube history** in **Settings ▸ Account**. The sign-in is kept in the iPhone's Keychain, for this device only.
 
 To scrobble, tap **Settings ▸ Account ▸ Last.fm ▸ Connect**, or paste your ListenBrainz user token under **ListenBrainz**.
 
@@ -138,7 +138,7 @@ flowchart LR
     premium["Premium<br/>web player's code, cut down natively,<br/>run in a throwaway JavaScriptCore"] -.-> url
     url --> dl["Download<br/>1 MB ranges, to a disk cache"]
     dl --> dec["Demux and decode<br/>WebM and MP4, Opus and AAC"]
-    dec --> fx["Levelling, EQ,<br/>gapless, Automix"]
+    dec --> fx["Levelling, EQ, reverb,<br/>gapless, Automix"]
     fx --> out(["AVAudioEngine"])
     pages --> ui["SwiftUI"]
 ```
@@ -147,7 +147,7 @@ Most YouTube clients get stream URLs that YouTube's player JavaScript has to uns
 
 Apple's AudioToolbox decodes Opus, but can't read the WebM files YouTube keeps it in, so the app reads them itself and hands AudioToolbox the packets as they download.
 
-The app talks only to YouTube's hosts, plus GitHub for updates (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB and KuGou (Tencent Music, in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
+The app talks only to YouTube's hosts, plus GitHub for updates and AutoEq's corrections (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB and KuGou (Tencent Music, in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
 
 The hub wants a pass from Cloudflare's check, which the app runs about once a day in a hidden web view. It follows the proxy set in iOS, or an HTTP or SOCKS5 proxy of your own entered in **Settings ▸ Account ▸ Proxy**, used from Lily's next start.
 
@@ -178,7 +178,7 @@ Every release is built by [GitHub Actions](.github/workflows/release.yml) from m
 
 Lily for iPhone is a port of [Lily for Windows](https://github.com/Visxoz/lily) and, like it, free software under the [GNU General Public License, version 3](LICENSE).
 
-Lyrics come partly from [Better Lyrics](https://github.com/better-lyrics/better-lyrics)' lyrics hub. Thanks to Better Lyrics for it.
+Lyrics come partly from [Better Lyrics](https://github.com/better-lyrics/better-lyrics)' lyrics hub. Thanks to Better Lyrics for it. Headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq).
 
 **Block AI music** in **Settings ▸ Playback** uses the list of AI artists from [spotify-ai-blocker](https://github.com/CennoxX/spotify-ai-blocker), which includes [loved.music](https://loved.music)'s AI Artists list under CC BY 4.0. Thanks to both.
 
