@@ -4937,66 +4937,66 @@
         }
       }
     },
-    "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music cover." : {
+    "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music or Tidal cover." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bewegte Cover: das Spotify Canvas eines Titels, sobald du dich unten anmeldest, sonst das Apple Music-Cover seines Albums."
+            "value" : "Bewegte Cover: das Spotify Canvas eines Titels, sobald du dich unten anmeldest, sonst das Apple Music- oder Tidal-Cover seines Albums."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Portadas en movimiento: el Spotify Canvas de la canción si inicias sesión abajo; si no, la portada de su álbum en Apple Music."
+            "value" : "Portadas en movimiento: el Spotify Canvas de la canción si inicias sesión abajo; si no, la portada de su álbum en Apple Music o Tidal."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Des illustrations qui bougent : le Spotify Canvas d’un morceau après connexion ci-dessous, sinon la pochette Apple Music de son album."
+            "value" : "Des illustrations qui bougent : le Spotify Canvas d’un morceau après connexion ci-dessous, sinon la pochette Apple Music ou Tidal de son album."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copertine in movimento: lo Spotify Canvas del brano dopo l’accesso qui sotto, altrimenti la copertina dell’album da Apple Music."
+            "value" : "Copertine in movimento: lo Spotify Canvas del brano dopo l’accesso qui sotto, altrimenti la copertina dell’album da Apple Music o Tidal."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "動くアートワーク:下でサインインすると曲のSpotify Canvasを、それ以外はアルバムのApple Musicのカバーを表示します。"
+            "value" : "動くアートワーク:下でサインインすると曲のSpotify Canvasを、それ以外はアルバムのApple MusicまたはTidalのカバーを表示します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "움직이는 아트워크: 아래에서 로그인하면 노래의 Spotify Canvas를, 그렇지 않으면 앨범의 Apple Music 커버를 표시합니다."
+            "value" : "움직이는 아트워크: 아래에서 로그인하면 노래의 Spotify Canvas를, 그렇지 않으면 앨범의 Apple Music 또는 Tidal 커버를 표시합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arte em movimento: o Spotify Canvas da música, após iniciar sessão abaixo; senão, a capa do álbum no Apple Music."
+            "value" : "Arte em movimento: o Spotify Canvas da música, após iniciar sessão abaixo; senão, a capa do álbum no Apple Music ou no Tidal."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Движущиеся обложки: Spotify Canvas песни после входа ниже, иначе обложка альбома из Apple Music."
+            "value" : "Движущиеся обложки: Spotify Canvas песни после входа ниже, иначе обложка альбома из Apple Music или Tidal."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hareket eden kapaklar: aşağıda giriş yaptıktan sonra parçanın Spotify Canvas’ı, yoksa albümün Apple Music kapağı."
+            "value" : "Hareketli kapaklar: aşağıda giriş yaptıktan sonra parçanın Spotify Canvas’ı, yoksa albümün Apple Music ya da Tidal kapağı."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "会动的插图：在下方登录 Spotify 后显示歌曲的 Spotify Canvas，否则显示其专辑的 Apple Music 封面。"
+            "value" : "动态插图：在下方登录 Spotify 后显示歌曲的 Spotify Canvas，否则显示其专辑的 Apple Music 或 Tidal 封面。"
           }
         }
       }

@@ -15,12 +15,13 @@ enum HTTP {
         "gstatic.com",
     ]
     /// On these hosts only: Last.fm's API and sign-in page, ListenBrainz's API, Apple Music's and Spotify's players,
-    /// APIs and clips, the lyrics sites, and GitHub's API for Lily's releases.
+    /// APIs and clips, Deezer's search, Tidal's API and clips, the lyrics sites, and GitHub's API for Lily's releases
     private static let hosts: Set<String> = [
         "ws.audioscrobbler.com", "www.last.fm", "api.listenbrainz.org", "api.github.com",
         "music.apple.com", "amp-api.music.apple.com", "mvod.itunes.apple.com",
         "is1-ssl.mzstatic.com", "is2-ssl.mzstatic.com", "is3-ssl.mzstatic.com", "is4-ssl.mzstatic.com", "is5-ssl.mzstatic.com",
         "open.spotify.com", "open.spotifycdn.com", "api-partner.spotify.com", "spclient.wg.spotify.com", "canvaz.scdn.co",
+        "api.deezer.com", "api.tidal.com", "resources.tidal.com",
         "lrc.red", "lrclib.net", "mobileservice.kugou.com", "krcs.kugou.com", "lyrics.api.dacubeking.com",
     ]
     /// Fetched only by callers naming it, never from a response

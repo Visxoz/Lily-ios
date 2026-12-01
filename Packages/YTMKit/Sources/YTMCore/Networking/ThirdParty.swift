@@ -18,6 +18,7 @@ final class ThirdParty: Sendable {
         let headers: [String: String]?
         let body: Data?
         let cellular: Bool
+        let constrained: Bool
         let session: ObjectIdentifier
 
         init(_ request: URLRequest, on session: URLSession) {
@@ -26,6 +27,7 @@ final class ThirdParty: Sendable {
             headers = request.allHTTPHeaderFields
             body = request.httpBody
             cellular = request.allowsExpensiveNetworkAccess
+            constrained = request.allowsConstrainedNetworkAccess
             self.session = ObjectIdentifier(session)
         }
     }

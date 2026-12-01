@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 import YTMCore
 
-/// Apple Music's square moving cover, laid over the still art, which is framed as the clip's first frame and stays
+/// Apple Music's or Tidal's square moving cover, laid over the still art, which is framed as the clip's first frame and stays
 /// underneath, so the clip only ever fades in and out on it. As in Apple Music, it freezes while the song is paused.
 struct MotionArtworkView: View {
     static let fade = Animation.easeInOut(duration: 0.5)

@@ -79,21 +79,14 @@ actor AppleMusicCatalogue {
     }
 
     private func searchRequest(_ term: String, jwt: String, cellular: Bool) throws -> URLRequest {
-        var search = URLComponents()
-        search.scheme = "https"
-        search.host = "amp-api.music.apple.com"
-        search.path = "/v1/catalog/\(storefront)/search"
-        search.queryItems = [
+        guard let url = MotionLookup.url("amp-api.music.apple.com", "/v1/catalog/\(storefront)/search", [
             URLQueryItem(name: "term", value: term),
             URLQueryItem(name: "types", value: "albums"),
             URLQueryItem(name: "limit", value: "10"),
             URLQueryItem(name: "extend", value: "editorialVideo"),
             // Only what the match reads: a quarter of the answer.
             URLQueryItem(name: "fields[albums]", value: "name,artistName,editorialVideo"),
-        ]
-        // Left as it is, a "+" in a name would be read as a space.
-        search.percentEncodedQuery = search.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = search.url else { throw YTMError(.parse, "The search's address couldn't be made.") }
+        ]) else { throw YTMError(.parse, "The search's address couldn't be made.") }
         var request = MotionLookup.request(url, cellular: cellular)
         request.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
         // Apple refuses the token from anywhere but its own player.

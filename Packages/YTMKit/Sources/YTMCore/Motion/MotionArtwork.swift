@@ -10,10 +10,12 @@ public enum MotionShape: String, Sendable, CaseIterable {
     case square, tall
 }
 
-/// A moving cover's master playlist, or a Canvas's one file, and a still of its first frame.
+/// A moving cover's master playlist, or a Canvas's or Tidal cover's one file, and a still of its first frame
 struct MotionCover: Sendable {
     let video: URL
     let still: URL?
+    /// Tried first where no metered network carries it, as Tidal offers
+    var sharper: URL?
 }
 
 /// Where a song's clip in one shape comes from, named as its file, so songs sharing their album's cover play it on.
@@ -24,7 +26,8 @@ public struct MotionSource: Sendable {
     public let canvas: Bool
 }
 
-/// Moving art kept on disk as clips and stills: a song's Spotify Canvas once signed in, and its album's Apple cover.
+/// Moving art kept on disk as clips and stills, a song's Spotify Canvas once signed in and its album's Apple cover,
+/// else its square Tidal one
 public actor MotionArtwork {
     public static let shared = MotionArtwork(
         directory: URL.cachesDirectory.appending(path: "motion", directoryHint: .isDirectory),
@@ -39,10 +42,12 @@ public actor MotionArtwork {
     private static let stillEdge = 720
     /// Prefixes a Canvas's lookup, so they can be forgotten together.
     private static let spotify = "spotify "
+    private static let tidal = "tidal "
 
     private let directory: URL
     private let catalogue: AppleMusicCatalogue
-    private let canvas: SpotifyCanvas
+    let canvas: SpotifyCanvas
+    private let tidalCovers = TidalCovers()
     /// By song or album, under way or answered; one that couldn't ask is dropped, so the next call asks again.
     private var lookups: [String: Task<[MotionShape: MotionCover]?, Never>] = [:]
     private var downloads: [URL: Download] = [:]
@@ -88,7 +93,8 @@ public actor MotionArtwork {
 
     // MARK: - Clips
 
-    /// The tall shape's Canvas where it has one, else the album's Apple cover; unless `fetching`, only a kept Canvas.
+    /// The tall shape's Canvas where it has one, else the album's Apple or Tidal cover, only a kept Canvas unless
+    /// `fetching`
     public func source(_ shape: MotionShape, for track: Track, fetching: Bool, cellular: Bool) async -> MotionSource? {
         if shape == .tall, let name = Self.clipName(track.id, "canvas3x4"), await canvas.isSignedIn {
             let source = MotionSource(name: name, shape: shape, track: track, canvas: true)
@@ -105,10 +111,10 @@ public actor MotionArtwork {
         let file = clip(source)
         if Self.touch(file) { return file }
         // A caller skipped during the shared search starts no download only to stop it.
-        guard let video = await covers(of: source, cellular: cellular)?[source.shape]?.video, !Task.isCancelled else { return nil }
+        guard let cover = await covers(of: source, cellular: cellular)?[source.shape], !Task.isCancelled else { return nil }
         // Another call may have finished it during the search.
         if Self.touch(file) { return file }
-        return await share(file, from: video, cellular: cellular)
+        return await share(file, from: cover, canvas: source.canvas, cellular: cellular)
     }
 
     /// The clip if it is already on the phone, never the network.
@@ -135,7 +141,7 @@ public actor MotionArtwork {
         directory.appending(path: source.name + ".mp4")
     }
 
-    /// A Canvas's by song, Apple's by album; only the ID's safe characters, as YouTube supplied it.
+    /// A Canvas's by song, Apple's and Tidal's by album, only the ID's safe characters as YouTube supplied it
     static func clipName(_ id: String, _ kind: String) -> String? {
         let name = id.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
         return name.isEmpty ? nil : "\(name)-\(kind)"
@@ -143,38 +149,55 @@ public actor MotionArtwork {
 
     private func covers(of source: MotionSource, cellular: Bool) async -> [MotionShape: MotionCover]? {
         let track = source.track
-        let key: String
-        let ask: @Sendable () async -> [MotionShape: MotionCover]?
         if source.canvas {
-            key = Self.spotify + track.id
-            ask = { [canvas] in
+            return await lookup(Self.spotify + track.id) { [canvas] in
                 await canvas.covers(
                     title: track.title, artists: track.artists.map(\.name), album: track.album?.name, duration: track.duration,
                     cellular: cellular
                 )
             }
-        } else {
-            guard let album = track.album, let artist = track.artists.first?.name else { return [:] }
-            key = album.id
-            ask = { [catalogue] in await catalogue.covers(album: album.name, artist: artist, cellular: cellular) }
         }
+        guard let album = track.album, let artist = track.artists.first?.name else { return [:] }
+        let apple = await lookup(album.id) { [catalogue] in await catalogue.covers(album: album.name, artist: artist, cellular: cellular) }
+        // Tidal's are square only, asked once Apple surely has none
+        guard source.shape == .square, let apple, apple[.square] == nil else { return apple }
+        let albumKey = Self.tidal + album.id
+        if let known = lookups[albumKey] { return await known.value }
+        // Kept by song unless Deezer matched it, as a song it missed says nothing of the next one
+        return await lookup(Self.tidal + track.id) { [tidalCovers] in
+            let answer = await tidalCovers.covers(
+                title: track.title, artist: artist, album: album.name, duration: track.duration, cellular: cellular
+            )
+            if let answer, answer.forAlbum { await self.keep(Task { answer.covers }, as: albumKey) }
+            return answer?.covers
+        }
+    }
+
+    /// Asked once for every caller, kept for the launch unless it couldn't ask
+    private func lookup(
+        _ key: String, _ ask: @escaping @Sendable () async -> [MotionShape: MotionCover]?
+    ) async -> [MotionShape: MotionCover]? {
         if let lookup = lookups[key] { return await lookup.value }
-        // An arbitrary one goes, as asking again costs only a search.
-        if lookups.count >= Self.lookupLimit { lookups.remove(at: lookups.startIndex) }
         let task = Task { await ask() }
-        lookups[key] = task
+        keep(task, as: key)
         let covers = await task.value
         if covers == nil, lookups[key] == task { lookups[key] = nil }
         return covers
     }
 
+    private func keep(_ task: Task<[MotionShape: MotionCover]?, Never>, as key: String) {
+        // An arbitrary one goes, as asking again costs only a search.
+        if lookups.count >= Self.lookupLimit { lookups.remove(at: lookups.startIndex) }
+        lookups[key] = task
+    }
+
     // MARK: - Downloads
 
     /// Joins the clip's download, or starts it; it stops a few seconds after every caller waiting for it is cancelled.
-    private func share(_ file: URL, from video: URL, cellular: Bool) async -> URL? {
+    private func share(_ file: URL, from cover: MotionCover, canvas: Bool, cellular: Bool) async -> URL? {
         // One allowed on cellular isn't joined once only Wi-Fi is.
         if !cellular, downloads[file]?.cellular == true { downloads.removeValue(forKey: file)?.task.cancel() }
-        let download = downloads[file] ?? start(file, from: video, cellular: cellular)
+        let download = downloads[file] ?? start(file, from: cover, canvas: canvas, cellular: cellular)
         downloads[file]?.waiters += 1
         downloads[file]?.joins += 1
         return await withTaskCancellationHandler {
@@ -184,11 +207,11 @@ public actor MotionArtwork {
         }
     }
 
-    private func start(_ file: URL, from video: URL, cellular: Bool) -> Download {
+    private func start(_ file: URL, from cover: MotionCover, canvas: Bool, cellular: Bool) -> Download {
         let id = nextID
         nextID += 1
         let task = Task { [weak self, directory] in
-            let saved = await Self.download(video, to: file, in: directory, cellular: cellular)
+            let saved = await Self.download(cover, to: file, in: directory, canvas: canvas, cellular: cellular)
             await self?.finish(file, id: id)
             return saved
         }
@@ -210,18 +233,22 @@ public actor MotionArtwork {
         if downloads[file]?.id == id, downloads[file]?.joins == joins { downloads.removeValue(forKey: file)?.task.cancel() }
     }
 
-    /// A Canvas's file cut to 3:4, or the one file an Apple cover's segments are ranges of, moved into place so it's
-    /// whole or absent.
+    /// A Canvas's file cut to the tall shape, Tidal's sharper file where it can be had, or the one file an Apple cover's
+    /// segments are ranges of, moved into place so it's whole or absent
     @concurrent
-    private static func download(_ video: URL, to file: URL, in directory: URL, cellular: Bool) async -> URL? {
+    private static func download(_ cover: MotionCover, to file: URL, in directory: URL, canvas: Bool, cellular: Bool) async -> URL? {
         do {
-            let playlist = video.pathExtension == "m3u8"
-            let media = playlist ? try await mediaFile(of: video, cellular: cellular) : video
-            let downloaded = try await HTTP.download(MotionLookup.request(media, cellular: cellular))
+            let playlist = cover.video.pathExtension == "m3u8"
+            let media = playlist ? try await mediaFile(of: cover.video, cellular: cellular) : cover.video
+            // One failed, as refused on a metered network, falls back to the cover's own
+            let sharp = if let sharper = cover.sharper { try? await HTTP.download(MotionLookup.request(sharper, cellular: false)) } else { nil as URL? }
+            // A cancel the sharper one swallowed asks for no other
+            if sharp == nil { try Task.checkCancellation() }
+            let downloaded = if let sharp { sharp } else { try await HTTP.download(MotionLookup.request(media, cellular: cellular)) }
             // Gone once moved or cut into another file.
             defer { try? FileManager.default.removeItem(at: downloaded) }
-            // Apple's covers come in 3:4 already.
-            let clip = try (playlist ? nil : CleanAperture.tall(downloaded)) ?? downloaded
+            // Only a Canvas is cut, as Apple's and Tidal's come in their shape already
+            let clip = try (canvas ? CleanAperture.tall(downloaded) : nil) ?? downloaded
             defer { if clip != downloaded { try? FileManager.default.removeItem(at: clip) } }
             // Recreated each time, as the system may empty Caches.
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -257,7 +284,7 @@ public actor MotionArtwork {
         (try? Data(contentsOf: file)).flatMap { ImagePipeline.decode($0, edge: stillEdge) }
     }
 
-    /// For a clip with no still beside it, as a Canvas, or where Apple has none or the clip landed first.
+    /// For a clip with no still beside it, as a Canvas or Tidal's, or where Apple has none or the clip landed first
     @concurrent
     private static func still(of clip: URL, savingTo file: URL) async -> CGImage? {
         let frames = AVAssetImageGenerator(asset: AVURLAsset(url: clip))
@@ -315,35 +342,6 @@ public actor MotionArtwork {
         for cover in covers where total > limit {
             for entry in cover where (try? FileManager.default.removeItem(at: entry.file)) != nil { total -= entry.size }
         }
-    }
-}
-
-/// What every catalogue's lookup shares: names as a match compares them, and requests kept to the setting's networks.
-enum MotionLookup {
-    /// The whole credit and each name it joins, never part of one, as "Low" in "Flowers".
-    static func credits(_ name: String) -> [String] {
-        [normalised(name)] + name.split { $0 == "," || $0 == "&" }.map { normalised(String($0)) }
-    }
-
-    static func normalised(_ name: String) -> String {
-        var name = name[...]
-        for suffix in [" - Single", " - EP"] where name.hasSuffix(suffix) {
-            name = name.dropLast(suffix.count)
-        }
-        let folded = name.folding(options: .diacriticInsensitive, locale: nil).lowercased()
-        return String(folded.unicodeScalars.filter(CharacterSet.alphanumerics.contains))
-    }
-
-    static func request(_ url: URL, cellular: Bool) -> URLRequest {
-        var request = URLRequest(url: url)
-        request.allowsExpensiveNetworkAccess = cellular
-        request.allowsConstrainedNetworkAccess = false
-        return request
-    }
-
-    /// On `HTTP.clips`, so a script of several MB ends only on silence, and playlists share their clip's connection.
-    static func fetch(_ url: URL, cellular: Bool) async throws -> Data {
-        try await ThirdParty.shared.data(for: request(url, cellular: cellular), session: HTTP.clips)
     }
 }
 

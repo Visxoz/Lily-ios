@@ -2,7 +2,8 @@ import AVFoundation
 import Foundation
 @testable import YTMCore
 
-/// Moving art: an Apple cover found and playable, none for a made-up album by a real artist, and a Canvas given a cookie.
+/// Moving art, an Apple cover found and playable, none for a made-up album by a real artist, a Tidal cover found and
+/// none where Tidal has none, and a Canvas given a cookie
 enum MotionChecks {
     /// In the run's own folder, and the UK's catalogue whatever this Mac's region.
     static let artwork = MotionArtwork(directory: Live.directory.appending(path: "motion", directoryHint: .isDirectory), storefront: "gb")
@@ -37,6 +38,15 @@ enum MotionChecks {
             }
             let found = await artwork.video(source, cellular: true)
             findings.expect(found == nil, "a made-up album has a cover")
+        }
+
+        await report.check("motion Tidal") { findings in
+            // Asked directly as Apple may have Lemonade's
+            let tidal = TidalCovers()
+            let found = await tidal.covers(title: "Formation", artist: "Beyoncé", album: "Lemonade", duration: nil, cellular: true)
+            findings.expect(found?.covers[.square] != nil, "Lemonade: no Tidal cover")
+            let none = await tidal.covers(title: "The Boxer", artist: "Simon & Garfunkel", album: "Greatest Hits", duration: nil, cellular: true)
+            findings.expect(none?.covers.isEmpty == true, "Greatest Hits: \(none == nil ? "Tidal couldn't be asked" : "a Tidal cover where it has none")")
         }
 
         await report.check("motion Spotify Canvas") { findings in
