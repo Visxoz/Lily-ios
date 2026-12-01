@@ -127,7 +127,10 @@ extension PlayerController {
             audio.resume()
         }
         isPlaying = !paused
-        if paused { recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen) }
+        if paused {
+            recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
+            keepEpisodePosition()
+        }
         updateBuffering()
         publishPlayback()
     }
@@ -182,7 +185,9 @@ extension PlayerController {
             stop()
             return
         }
-        let blends = blending && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id
+        keepEpisodePosition()
+        // Never between speeds, the outgoing item would take the incoming one's
+        let blends = blending && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && speed(for: track) == audio.speed
         // Choosing a song since a call began outranks resuming when it ends
         forgetInterruptionResume()
         let recorded = playback.playRecorded == playback.generation
@@ -213,6 +218,7 @@ extension PlayerController {
         // through a slow fetch.
         if !blends || prefetched == nil { audio.stop(keepingOutput: true) }
         playback.itemID = nil
+        resumeEpisode(track)
         present(track, at: resumePosition())
         updateBuffering()
         publishPlayback()
@@ -247,6 +253,8 @@ extension PlayerController {
         let start = resumePosition()
         do {
             let item = try audioItem(for: track, stream: prefetched.stream)
+            // Only now, a rewire to or from 1x stops the output kept on while the stream resolves
+            applySpeed()
             playback.itemID = item.id
             activateAudioSession()
             audio.play(item, from: start, paused: !isPlaying, blending: blending)
@@ -379,6 +387,7 @@ extension PlayerController {
 
     /// Stops the sound, keeping the song shown where it got to.
     func stop() {
+        keepEpisodePosition()
         playback.heldPosition = enginePosition
         playback.started = false
         playback.loading = false

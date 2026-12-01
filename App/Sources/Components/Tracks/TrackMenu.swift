@@ -23,16 +23,32 @@ struct TrackMenu: View {
     }
 }
 
+/// An episode's show, in place of an artist and album
+struct PodcastLink: View {
+    let episode: Track
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Button("Go to podcast") { if let show = episode.showId { app.open(.podcast(show)) } }
+            .disabled(episode.showId == nil)
+    }
+}
+
 struct TrackLinks: View {
     let track: Track
 
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Button("Go to artist") { app.openArtist(of: track) }
-            .disabled(track.firstArtistId == nil)
-        Button("Go to album") { app.openAlbum(of: track) }
-            .disabled(track.album == nil)
+        if track.isEpisode {
+            PodcastLink(episode: track)
+        } else {
+            Button("Go to artist") { app.openArtist(of: track) }
+                .disabled(track.firstArtistId == nil)
+            Button("Go to album") { app.openAlbum(of: track) }
+                .disabled(track.album == nil)
+        }
         LinkItems(link: track.link, title: track.title)
         if let artist = track.artists.first { BlockItem(artist: artist) }
     }

@@ -96,11 +96,8 @@ extension PlayerController {
         if audio.reverb != reverb { audio.reverb = reverb }
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
         if audio.cacheLimitBytes != new.audioCacheBytes { audio.cacheLimitBytes = new.audioCacheBytes }
-        if audio.speed != new.speed {
-            audio.speed = new.speed
-            nowPlaying?.speed = new.speed
-            publishPlayback()
-        }
+        // Only a change, an item loading takes its own as it plays
+        if old?.speed != new.speed { applySpeed() }
         if old?.equaliserEnabled != new.equaliserEnabled || old?.equaliserGains != new.equaliserGains
             || old?.headphoneProfiles != new.headphoneProfiles {
             audio.equaliser = new.equaliser(on: output?.uid)

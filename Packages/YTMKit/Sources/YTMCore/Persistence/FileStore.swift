@@ -17,6 +17,8 @@ public enum StoreFile: String, Sendable {
     case replay
     /// For the account signed in
     case radar
+    /// Where episodes were left and each show's speed
+    case episodes
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken

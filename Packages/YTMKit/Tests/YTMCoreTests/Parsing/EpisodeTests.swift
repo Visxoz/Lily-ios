@@ -35,6 +35,7 @@ import Testing
         #expect(episode.artists == [ArtistRef(id: nil, name: "Quiet Hours")], "the show, which is no artist page")
         #expect(episode.episode == "Nov 17" && episode.isEpisode && episode.byline == "Nov 17 • Quiet Hours")
         #expect(episode.duration == nil && episode.album == nil && !episode.isVideo)
+        #expect(episode.showId == "PLquiet", "Go to podcast's")
     }
 
     @Test func leavesTheTypeAndLengthOutOfTheDate() throws {
@@ -58,6 +59,15 @@ import Testing
         #expect(again.isEpisode && again.episode == "")
     }
 
+    @Test func keepsItsShowOnDiskWhereKnown() throws {
+        let episode = Track(id: "e", title: "Episode", episode: "", showId: "PLquiet")
+        #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(episode)).showId == "PLquiet")
+        let older = try JSONDecoder().decode(Track.self, from: Data(#"{"id":"e","title":"Episode","artists":[],"isVideo":false,"episode":""}"#.utf8))
+        #expect(older.isEpisode && older.showId == nil, "saved before shows were")
+        let song = String(decoding: try JSONEncoder().encode(Track(id: "s", title: "Song")), as: UTF8.self)
+        #expect(!song.contains("showId"))
+    }
+
     @Test func readsAShowsRowsWithTheirExactLength() throws {
         let fixed = #""fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"1:13:30"}]}}}],"#
         let episode = try track(row([column(title), column(show), column(#"{"text":"Nov 26, 2026"}"#)], fixed: fixed))
@@ -79,7 +89,7 @@ import Testing
         let episode = try track(item)
         #expect(episode.id == "ep2" && episode.title == "Tides and Lanterns")
         #expect(episode.episode == "1d ago • 4 hr 28 min", "the rounded length goes with the date")
-        #expect(episode.duration == nil && episode.artistNames == "Quiet Hours")
+        #expect(episode.duration == nil && episode.artistNames == "Quiet Hours" && episode.showId == "PLquiet")
         #expect(Renderers.episode(try json(#"{"title":{"runs":[{"text":"No ID"}]}}"#)) == nil)
         // As Episodes for later lists them
         var seen = Set<String>()

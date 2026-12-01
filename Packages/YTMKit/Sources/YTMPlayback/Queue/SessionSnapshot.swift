@@ -58,6 +58,7 @@ extension PlayerController {
     public func persistSession() {
         sessionSaving.cancel()
         writeSession()
+        episodeSaving.flush { saveEpisodes() }
         history.saveNow()
         recorder.addToReplay(plays: 0)
         settings.saveNow()
@@ -66,10 +67,15 @@ extension PlayerController {
         replay.saveNow()
     }
 
+    /// Where the song shown is, a start still to come counting, 0 once stopped
+    var sessionPosition: Double {
+        if let resume = playback.resume, resume.id == current?.id { resume.position }
+        else if playback.started { audio.currentTime } else { 0.0 }
+    }
+
     private func writeSession() {
-        let position = if let resume = playback.resume, resume.id == current?.id { resume.position }
-            else if playback.started { audio.currentTime } else { 0.0 }
-        guard var snapshot = SessionSnapshot(queue, position: position, duration: playback.duration) else { return }
+        keepEpisodePosition()
+        guard var snapshot = SessionSnapshot(queue, position: sessionPosition, duration: playback.duration) else { return }
         if let id = current?.id, let kept = prefetcher.kept(id) {
             snapshot.stream = .init(
                 stream: kept.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - kept.resolvedAt).seconds), quality: qualityInForce
@@ -84,9 +90,11 @@ extension PlayerController {
         let track = session.queue[session.index]
         replaceQueue(with: session.queue, start: session.index, shuffle: false)
         queue.markRecommended(session.recommended)
-        playback.resume = (track.id, session.position)
+        // A pause keeps an episode's place without writing the session
+        let position = track.isEpisode ? episodes.position(of: track) ?? 0 : session.position
+        playback.resume = (track.id, position)
         playback.duration = track.duration.map(Double.init) ?? session.duration
-        playback.heldPosition = session.position
+        playback.heldPosition = position
         // Wi-Fi until the network reports, then mobile data at another quality drops it
         followQuality()
         if let saved = session.stream, saved.quality == qualityInForce {
@@ -96,6 +104,7 @@ extension PlayerController {
             if age >= .zero, age < StreamPrefetcher.freshFor / 2 { prefetcher.store(track.id, .init(stream: saved.stream, resolvedAt: .now - age, epoch: prefetcher.epoch)) }
         }
         current = track
+        applySpeed()
         duration = playback.duration
         // Only a moving cover already on the phone, rather than fetch one for a song that may never play.
         nowPlaying?.show(track, duration: duration, animatedArt: settings.value.animatedArt, fetching: false)

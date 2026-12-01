@@ -91,6 +91,8 @@ extension PlayerController {
         if plan.stale { dropQueuedNext() }
         guard let (nextID, transition) = plan.due, let next else { return }
         gapless.markTried(nextID)
+        // Only resolved ahead, as `startCurrent` gives an episode its place and its show's speed
+        if next.isEpisode || queue.current?.isEpisode == true { return resolveAhead(next) }
         // A resolve ahead is only waited on, so a skip that cancels this still starts the song from it; one handed
         // back keeps its resolve time.
         let source = streamSource(for: next, owning: false)

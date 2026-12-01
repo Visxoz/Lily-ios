@@ -41,7 +41,8 @@ extension Renderers {
             trackNumber: renderer["index"].text.flatMap { Int($0) },
             isVideo: isVideo,
             isUpload: type == uploadType,
-            episode: episode
+            episode: episode,
+            showId: episode == nil ? nil : showId(details)
         )
         if context.entries { track.setVideoId = renderer["playlistItemData", "playlistSetVideoId"].string }
         return track

@@ -20,6 +20,14 @@ extension Renderers {
         }
     }
 
+    /// The show's playlist ID, which Go to podcast and its speed take
+    static func showId(_ runs: [JSON]) -> String? {
+        runs.lazy.compactMap { run in
+            guard case (.podcast, let id)? = page(run["navigationEndpoint"]) else { return nil }
+            return id
+        }.first
+    }
+
     /// The date alone, the rest shown elsewhere
     static func episodeDetails(_ segments: [[JSON]]) -> String {
         segments.filter { segment in !segment.contains { $0["navigationEndpoint"].exists } }
@@ -36,10 +44,11 @@ extension Renderers {
         // Minutes only, so shown with the date, not as the length
         let length = renderer["playbackProgress", "musicPlaybackProgressRenderer", "durationText"].runs.last?["text"].string
         let date = segments(renderer["subtitle"].runs).map(text).first { !$0.hasSuffix("view") && !$0.hasSuffix("views") }
+        let show = renderer["secondTitle"].runs
         return Track(
-            id: id, title: title, artists: shows(renderer["secondTitle"].runs),
+            id: id, title: title, artists: shows(show),
             thumbnail: Thumbnail.pick(Thumbnail.list(in: renderer), edge: Thumbnail.row),
-            episode: [date, length].compactMap(\.self).joined(separator: " • ")
+            episode: [date, length].compactMap(\.self).joined(separator: " • "), showId: showId(show)
         )
     }
 }

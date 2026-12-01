@@ -50,6 +50,9 @@ extension PlayerController {
     func present(_ track: Track, at position: Double) {
         let newSong = current?.id != track.id
         current = track
+        // Shown now, the engine takes it as the item loads
+        let wanted = speed(for: track)
+        if speed != wanted { speed = wanted }
         // Now not next tick, so the new song gets the network
         prefetcher.stopReadingAhead()
         // Autoplay's radio is dropped with its song only while that song plays.

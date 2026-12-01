@@ -43,15 +43,17 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     private var upload: Bool?
     /// An episode's date and rounded length in YouTube's words, maybe empty, nil for songs
     var episode: String?
+    /// An episode's show by its playlist ID, saved only when known so older files decode
+    public var showId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode
+        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode, showId
     }
 
     public init(
         id: String, title: String, artists: [ArtistRef] = [], album: AlbumRef? = nil,
         duration: Int? = nil, thumbnail: String? = nil, trackNumber: Int? = nil,
-        isVideo: Bool = false, isUpload: Bool = false, episode: String? = nil
+        isVideo: Bool = false, isUpload: Bool = false, episode: String? = nil, showId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -63,6 +65,7 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
         self.isVideo = isVideo
         upload = isUpload ? true : nil
         self.episode = episode
+        self.showId = showId
     }
 
     /// The account's own upload, private and without radio

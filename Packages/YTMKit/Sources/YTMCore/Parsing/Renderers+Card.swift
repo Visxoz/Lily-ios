@@ -16,7 +16,7 @@ extension Renderers {
                 id: videoId, title: title, artists: artists(subtitle, type: type, else: segments(subtitle)),
                 thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
                 isVideo: isVideo(type: type, context: context) ?? false, isUpload: type == uploadType,
-                episode: type == episodeType ? "" : nil
+                episode: type == episodeType ? "" : nil, showId: type == episodeType ? showId(subtitle) : nil
             )
             return Card(
                 kind: .song, id: videoId, title: title, subtitle: text(subtitle),

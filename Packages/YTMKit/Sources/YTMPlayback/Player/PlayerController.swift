@@ -34,6 +34,8 @@ public struct MotionClip: Sendable {
     public internal(set) var isBuffering = false
     /// The song's length in seconds; 0 until known.
     public internal(set) var duration = 0.0
+    /// An episode's show's own, else the one in Settings
+    public internal(set) var speed = 1.0
     /// The playing song's lyrics. They load while `showsLyrics` is set.
     public internal(set) var lyrics = LyricsState.idle
     /// Set while lyrics are on screen, so they load for each song.
@@ -42,6 +44,13 @@ public struct MotionClip: Sendable {
     }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
+    @ObservationIgnored var episodes = EpisodeMemory()
+    /// Unset until `start` reads them, so nothing saves over the file before
+    @ObservationIgnored var episodesLoaded = false
+    /// Waits while on screen, where iOS lets the app run on
+    @ObservationIgnored let episodeSaving = Debounce()
+    /// Playing ticks since an episode's place was last kept
+    @ObservationIgnored var episodeTicks = 0
     /// Most replayed curve, nil for songs without one
     public internal(set) var replayCurve: ReplayCurve?
     /// How the account rated the song playing; `.none` signed out.
@@ -217,6 +226,7 @@ public struct MotionClip: Sendable {
         let (history, store, replay) = (history, store, replay)
         async let session = SessionSnapshot.load(from: store)
         async let picks = Self.readLyricsPicks(store)
+        async let episodesRead = Self.readEpisodes(store)
         async let historyRead: Void = history.load()
         // Megabytes nothing at launch waits on
         Task { await replay.load() }
@@ -232,6 +242,10 @@ public struct MotionClip: Sendable {
         // From the kept copy however old, so the first plays leave them out
         loadAIArtists(asked: false, after: launchLoad)
         lyricsPicks = await picks
+        if let read = await episodesRead {
+            episodes = read
+            episodesLoaded = true
+        }
         let restored = restoreSession(await session)
         let rating = ratingGeneration
         Task { [weak self] in
@@ -263,6 +277,7 @@ public struct MotionClip: Sendable {
     func onTick() {
         syncPremiumStatus()
         guard let position = countHeard() else { return }
+        if current?.isEpisode == true { keepEpisodeEachMinute() }
         updateGapless(at: position)
         readAhead()
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)

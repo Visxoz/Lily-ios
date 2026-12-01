@@ -1,0 +1,192 @@
+import Foundation
+import Testing
+@testable import YTMCore
+@testable import YTMPlayback
+
+private func episode(_ id: String, show: String? = "PLshow") -> Track {
+    Track(id: id, title: "Episode \(id)", artists: [ArtistRef(id: nil, name: "Show")], duration: 3600, episode: "", showId: show)
+}
+
+@MainActor
+struct EpisodeMemoryTests {
+    @Test func keepsAPlaceAwayFromEitherEnd() {
+        var memory = EpisodeMemory()
+        let kept = episode("e")
+        memory.leave(kept, at: 600, length: 3600)
+        #expect(memory.position(of: kept) == 600)
+        memory.leave(kept, at: 9, length: 3600)
+        #expect(memory.position(of: kept) == nil, "barely begun, it starts over")
+        memory.leave(kept, at: 3571, length: 3600)
+        #expect(memory.position(of: kept) == nil, "all but finished, it starts over")
+        memory.leave(kept, at: 3569, length: 3600)
+        #expect(memory.position(of: kept) == 3569)
+        memory.leave(kept, at: 5000, length: 0)
+        #expect(memory.position(of: kept) == 5000, "a length unknown ends nothing")
+    }
+
+    @Test func neverKeepsASong() {
+        var memory = EpisodeMemory()
+        memory.leave(song("a"), at: 100, length: 200)
+        #expect(memory == EpisodeMemory())
+        #expect(memory.speed(of: song("a")) == nil)
+    }
+
+    @Test func keepsOnlyTheNewest() {
+        var memory = EpisodeMemory()
+        for n in 0...EpisodeMemory.positionLimit { memory.leave(episode("e\(n)"), at: 60, length: 3600) }
+        #expect(memory.position(of: episode("e0")) == nil, "the oldest gone")
+        #expect(memory.position(of: episode("e1")) == 60)
+        for n in 0...EpisodeMemory.speedLimit { memory.setSpeed(1.2, forShow: "PL\(n)") }
+        #expect(memory.speed(of: episode("x", show: "PL0")) == nil)
+        #expect(memory.speed(of: episode("x", show: "PL1")) == 1.2)
+    }
+
+    @Test func anEpisodePicksUpWhereItWasLeftAcrossLaunches() async throws {
+        let first = await started().play([episode("e")])
+        await first.tick(at: 600)
+        await first.play(songs("a"))
+        first.player.persistSession()
+
+        let second = await started(Rig(store: first.store))
+        await second.play([episode("e")])
+        #expect(try #require(second.audio.played.last).from == 600)
+    }
+
+    @Test func aPauseKeepsItsPlaceOverAnOlderSession() async throws {
+        let first = await started().play([episode("e")])
+        await first.tick(at: 120)
+        first.player.persistSession()
+        await first.tick(at: 600)
+        first.player.setPaused(true)
+
+        let second = await started(Rig(store: first.store))
+        #expect(second.player.currentTime == 600, "the session says 120")
+        second.player.togglePlayPause()
+        await second.settle()
+        #expect(try #require(second.audio.played.last).from == 600)
+    }
+
+    @Test func aStopKeepsItsPlace() async throws {
+        let rig = await started().play([episode("e")])
+        await rig.tick(at: 600)
+        rig.player.stop()
+        await rig.play(songs("a"))
+        await rig.play([episode("e")])
+        #expect(try #require(rig.audio.played.last).from == 600)
+    }
+
+    @Test func noEpisodeIsQueuedGaplessEitherWay() async {
+        for (tracks, near) in [([episode("e"), song("a")], 3590.0), ([song("a"), episode("e")], 190)] {
+            let rig = await started().play(tracks)
+            let next = tracks[1].id
+            // As if resolved over an hour ago, at the start of a long episode
+            rig.player.prefetcher.remove(next)
+            await rig.tick(at: near)
+            #expect(rig.audio.next == nil, "loaded afresh, so it picks up its place and speed")
+            #expect(rig.player.prefetcher.has(next), "resolved ahead all the same")
+        }
+    }
+
+    @Test func aNaturalEndForgetsThePlace() async throws {
+        let rig = await started().play([episode("e")])
+        await rig.tick(at: 600)
+        rig.player.setPaused(true)
+        rig.player.setPaused(false)
+        #expect(rig.player.episodes.position(of: episode("e")) == 600)
+        rig.audio.currentTime = 3595
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes)?.position(of: episode("e")) == nil)
+        await rig.play([episode("e")])
+        #expect(try #require(rig.audio.played.last).from == 0)
+    }
+
+    @Test func repeatOneStartsAnEpisodeOver() async throws {
+        let rig = await started()
+        rig.settings.value.repeatMode = .one
+        rig.player.apply(rig.settings.value)
+        await rig.play([episode("e")])
+        await rig.tick(at: 600)
+        rig.player.setPaused(true)
+        rig.player.setPaused(false)
+        await rig.tick(at: 3595)
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(rig.audio.played.count == 2)
+        #expect(try #require(rig.audio.played.last).from == 0)
+    }
+
+    @Test func anItemTakesItsSpeedOnlyAsItLoads() async {
+        let rig = await started().play([episode("e")])
+        rig.player.setShowSpeed(1.3)
+        await rig.play(songs("a"))
+        rig.music.set { $0.held = ["f"] }
+        rig.player.play([episode("f")])
+        await rig.yieldToTasks()
+        #expect(rig.audio.speed == 1, "the output runs on unchanged while the stream resolves")
+        rig.music.release("f")
+        await rig.settle()
+        #expect(rig.audio.speed == 1.3)
+    }
+
+    @Test func aRestoredEpisodeTakesItsShowsSpeed() async {
+        let first = await started().play([episode("e")])
+        first.player.setShowSpeed(1.3)
+        first.player.persistSession()
+
+        let second = await started(Rig(store: first.store))
+        #expect(second.audio.speed == 1.3 && second.player.speed == 1.3)
+    }
+
+    @Test func onScreenAPauseWaitsForTheSession() async {
+        let rig = await started().play([episode("e")])
+        rig.player.downloads.setOnScreen(true)
+        await rig.tick(at: 600)
+        rig.player.setPaused(true)
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes) == nil, "iOS lets an app on screen run on")
+        rig.player.persistSession()
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes)?.position(of: episode("e")) == 600)
+    }
+
+    @Test func keepsThePlaceEachMinuteOfAnEpisode() async {
+        let rig = await started().play([episode("e")])
+        rig.tick(through: 1...59)
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes) == nil)
+        rig.tick(through: 60...119)
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes)?.position(of: episode("e")) == 60, "once a minute")
+        rig.tick(through: 120...120)
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes)?.position(of: episode("e")) == 120)
+
+        let songRig = await started().play(songs("a"))
+        songRig.tick(through: 1...120)
+        #expect(songRig.store.load(EpisodeMemory.self, from: .episodes) == nil, "a song costs nothing")
+    }
+
+    @Test func anEpisodeAllButFinishedStartsOver() async throws {
+        let rig = await started().play([episode("e")])
+        await rig.tick(at: 3580)
+        await rig.play(songs("a"))
+        await rig.play([episode("e")])
+        #expect(try #require(rig.audio.played.last).from == 0)
+    }
+
+    @Test func anEpisodePlaysAtItsShowsSpeed() async {
+        let rig = await started()
+        rig.settings.value.speed = 1.1
+        rig.player.apply(rig.settings.value)
+        await rig.play(songs("a"))
+        rig.player.setShowSpeed(1.3)
+        #expect(rig.audio.speed == 1.1, "a song has no show")
+        await rig.play([episode("e")])
+        #expect(rig.audio.speed == 1.1, "Settings' until the show has its own")
+        rig.player.setShowSpeed(1.3)
+        #expect(rig.audio.speed == 1.3 && rig.player.speed == 1.3)
+        #expect(rig.settings.value.speed == 1.1, "the songs' speed stays")
+        await rig.play(songs("b"))
+        #expect(rig.audio.speed == 1.1)
+        await rig.play([episode("f")])
+        #expect(rig.audio.speed == 1.3, "every episode of the show")
+        await rig.play([episode("g", show: "PLother")])
+        #expect(rig.audio.speed == 1.1)
+    }
+}

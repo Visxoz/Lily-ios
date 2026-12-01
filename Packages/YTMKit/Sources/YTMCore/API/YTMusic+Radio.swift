@@ -75,7 +75,8 @@ extension Renderers {
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
             isVideo: isVideo,
             isUpload: type == uploadType,
-            episode: type == episodeType ? "" : nil
+            episode: type == episodeType ? "" : nil,
+            showId: type == episodeType ? showId(byline) : nil
         )
     }
 }
