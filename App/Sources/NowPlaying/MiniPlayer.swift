@@ -1,59 +1,84 @@
 import SwiftUI
 import YTMCore
 
-/// The tab bar's accessory, shrunk by the system between the minimised bar's buttons as a page scrolls down
+/// As tall as the tab bar below it, so it's easy to reach, shrunk between the minimised bar's buttons while a page
+/// scrolls down
 struct MiniPlayer: View {
-    private static let art: CGFloat = 32
+    private static let height: CGFloat = 64
+    private static let art: CGFloat = 44
+    /// The tab bar's own margins, so the two line up
+    private static let margin: CGFloat = 20
+    private static let bottomGap: CGFloat = 8
+    /// The height it takes from the page, gap below included
+    static let room = height + bottomGap
+    // shortcut: fits iOS 27's minimised tab bar, 48-point buttons 28 in from each side, remeasure if it changes
+    private static let compactHeight: CGFloat = 48
+    private static let compactArt: CGFloat = 32
+    private static let compactMargin: CGFloat = 86
+    /// From its centre above the full bar to the minimised buttons' centre
+    private static let compactDrop: CGFloat = 71
 
     /// Names it as the source Now Playing's zoom grows out of.
+    let tab: AppTab
     let transition: Namespace.ID
+    /// Not the Duo's side column, which has no row to shrink into
+    let barBelow: Bool
 
     @Environment(AppModel.self) private var app
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     /// The finger's distance across, zero at rest
     @State private var drag: CGFloat = 0
     @State private var skips = 0
-    @State private var height: CGFloat = 0
 
     var body: some View {
-        if let track = app.player.current {
-            // Inline there's room for play alone
-            let inline = placement == .inline
+        if let track = app.player.current, Self.shown(on: tab, in: app) {
+            let compact = barBelow && app.navigation(for: tab).compact
+            let height = compact ? Self.compactHeight : Self.height
             HStack(spacing: 12) {
-                ArtworkView(url: track.thumbnail, size: Self.art, radius: 6)
-                CompactTransport(playSize: 34, skipping: !inline) {
+                ArtworkView(url: track.thumbnail, size: compact ? Self.compactArt : Self.art, radius: compact ? 6 : 8)
+                CompactTransport(playSize: compact ? 34 : 42, skipping: !compact) {
                     MiniTitle(track: track, drag: $drag)
                 }
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 6)
-            .frame(maxHeight: .infinity)
+            .padding(.leading, compact ? 8 : 10)
+            .padding(.trailing, 8)
+            // Two lines of the largest text overflow the compact height
+            .dynamicTypeSize(...(compact ? DynamicTypeSize.xLarge : .xxxLarge))
+            .frame(height: height)
             // Inside the capsule, clear of its rounded ends.
             .overlay(alignment: .bottom) {
                 MiniProgress()
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 3)
+                    .padding(.horizontal, compact ? 24 : 28)
+                    .padding(.bottom, compact ? 3 : 4)
             }
             .contentShape(Capsule())
-            // The system sets it, taller expanded than inline
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .glassEffect(.regular.interactive(), in: Capsule())
             // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
             // on the last frame.
-            .matchedTransitionSource(id: AppSheet.nowPlaying, in: transition) { $0.clipShape(.rect(cornerRadius: height / 2)) }
+            .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: height / 2)) }
             .onTapGesture { app.sheet = .nowPlaying }
             .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
             .haptic(.skip, trigger: skips)
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
             .accessibilityActions {
-                if inline { Button("Next") { app.player.next() } }
+                if compact { Button("Next") { app.player.next() } }
             }
+            // Laid out at full height either way, so compacting moves nothing else
+            .frame(height: Self.height)
+            .padding(.horizontal, compact ? Self.compactMargin : Self.margin)
+            .padding(.bottom, Self.bottomGap)
+            .offset(y: compact ? Self.compactDrop : 0)
+            .animation(Theme.normal, value: compact)
         }
     }
 
     private func ended(_ x: CGFloat, velocity: CGFloat) {
         if app.player.skip(swiped: x, velocity: velocity) { skips += 1 }
         withAnimation(Theme.normal) { drag = 0 }
+    }
+
+    static func shown(on tab: AppTab, in app: AppModel) -> Bool {
+        app.player.current != nil && !(tab == .search && app.isSearching)
     }
 }
 
@@ -76,8 +101,6 @@ private struct MiniTitle: View {
                 .foregroundStyle(theme.textSecondary)
         }
         .lineLimit(1)
-        // Within the accessory's height, which the system fixes
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .offset(x: slide)
         .opacity(1 - abs(slide) / 24)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -269,6 +269,7 @@ struct PageContent: View {
         } action: { _, shown in
             sticky.shown = shown
         }
+        .tracksScroll()
     }
 
     private var canPlay: Bool {

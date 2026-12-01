@@ -62,6 +62,7 @@ private struct BringYourLibrary: View {
             .background(RoundedRectangle(cornerRadius: Theme.panelRadius).fill(theme.elevated))
             .padding(Metrics.pagePadding)
         }
+        .tracksScroll()
         .background(alignment: .top) {
             PageTint(colour: Theme.routeTint(.library), top: 0)
                 .ignoresSafeArea(edges: .top)

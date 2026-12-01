@@ -75,6 +75,7 @@ private struct ReplayContent: View {
             }
             .padding(.bottom, Metrics.pageBottom)
         }
+        .tracksScroll()
         .background(alignment: .top) {
             PageTint(colour: Theme.routeTint(.replay), top: 0)
                 .ignoresSafeArea(edges: .top)

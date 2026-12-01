@@ -200,6 +200,7 @@ private struct SearchChoices: View {
             }
         }
         .listStyle(.plain)
+        .tracksScroll()
         .scrollContentBackground(.hidden)
         .background(theme.panel)
         .scrollDismissesKeyboard(.immediately)
