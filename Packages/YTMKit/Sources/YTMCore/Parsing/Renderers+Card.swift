@@ -99,16 +99,15 @@ extension Renderers {
             let names = ArtistRef.joined(artists)
             return [type.label, names.isEmpty ? nil : names, year].compactMap(\.self).joined(separator: " • ")
         case .artist:
+            // Library's and uploaded artists count their songs
+            if let songs = songCount(segments.lazy.map(\.text)) { return Formatting.songs(songs) }
             let count = segments.lazy.compactMap { Formatting.count($0.text) }.first
             return count.map { String(localized: "\(Formatting.compact($0)) subscribers") } ?? String(localized: "Artist")
         case .playlist:
             // "Playlist • Channel • 12 songs": the count only for YouTube Music's own playlists.
             let channel = linkedArtists(runs).first?.name
             let byYouTube = segments.contains { $0.text.hasPrefix("YouTube") }
-            let songs = byYouTube
-                ? segments.lazy.filter { $0.text.hasSuffix(" song") || $0.text.hasSuffix(" songs") }
-                    .compactMap { Formatting.number($0.text) }.first
-                : nil
+            let songs = byYouTube ? songCount(segments.lazy.map(\.text)) : nil
             return [String(localized: "Playlist"), channel, songs.map(Formatting.songs)].compactMap(\.self).joined(separator: " • ")
         case .podcast:
             // Type first, whatever order YouTube gives
@@ -117,5 +116,9 @@ extension Renderers {
         case .genre, .song:
             return text(runs)
         }
+    }
+
+    private static func songCount(_ texts: some Collection<String>) -> Int? {
+        texts.lazy.filter { $0.hasSuffix(" song") || $0.hasSuffix(" songs") }.compactMap(Formatting.number).first
     }
 }

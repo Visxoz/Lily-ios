@@ -112,6 +112,7 @@ struct PageContent: View {
         .environment(\.showsPinBadges, route.showsPinBadges)
         .environment(\.historyRows, route == .history ? model.map(HistoryRows.youtube) ?? HistoryRows.local : nil)
         .modifier(PlaylistDialogs(dialog: $dialog, name: $newName, title: page.header?.title ?? "", model: model))
+        .modifier(UploadDialog(model: model))
     }
 
     /// An album's or playlist's header, beside its tracks rather than over them.
@@ -200,11 +201,14 @@ struct PageContent: View {
                     headerView(header, source: source, bannerWidth: bannerWidth)
                 }
                 let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
+                // Loaded whole, as a step landing after a delete would bring the row back
+                let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
                 // The top artist's section is the banner above
                 ForEach(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1), id: \.self) { index in
                     SectionRows(section: page.sections[index], width: width)
                         // Its own songs are the first section's; any after are YouTube's suggestions.
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
+                        .environment(\.uploadRows, index == 0 ? uploadRows : nil)
                 }
                 // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
                 if let more = page.more {

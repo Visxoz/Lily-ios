@@ -39,6 +39,8 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     public var setVideoId: String?
     /// On history rows alone, never saved
     public var historyToken: String?
+    /// On an upload's rows alone, what deleting it takes, never saved
+    public var uploadEntity: String?
     /// Saved only when true, so older files decode
     private var upload: Bool?
     /// An episode's date and rounded length in YouTube's words, maybe empty, nil for songs
@@ -180,7 +182,8 @@ public struct Card: Codable, Hashable, Sendable, Identifiable {
 
     /// An artist's card as the artist, for blocking.
     public var artist: ArtistRef? {
-        kind == .artist ? ArtistRef(id: id, name: title) : nil
+        // An uploaded artist is the account's own tags, no one to block
+        kind == .artist && !isUpload ? ArtistRef(id: id, name: title) : nil
     }
 
     /// The same song, album, playlist or artist, whichever page's card it is.

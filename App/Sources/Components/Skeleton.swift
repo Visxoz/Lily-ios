@@ -107,13 +107,15 @@ struct PageSkeleton: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 switch route {
-                case .album, .playlist, .podcast, .history, .librarySongs, .libraryUploads:
+                // An uploaded artist's page is a list of songs
+                case .album, .playlist, .podcast, .history, .librarySongs, .libraryUploads,
+                     .artist where route.isUpload:
                     HeaderBones(art: true)
                     tracks
                 case .artist:
                     BannerBones()
                     SectionBones(layouts: [nil])
-                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryPodcasts, .releaseRadar:
+                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryUploadedArtists, .libraryPodcasts, .releaseRadar:
                     HeaderBones(art: false)
                     GridBones()
                 case .browse, .newReleases:

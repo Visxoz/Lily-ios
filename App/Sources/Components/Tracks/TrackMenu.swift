@@ -75,6 +75,7 @@ struct TrackLibraryMenu: View {
             if let ownPlaylist {
                 Button("Remove from playlist") { app.removeFromPlaylist(track, in: ownPlaylist) }
             }
+            DeleteUploadItem(track: track)
         }
     }
 }

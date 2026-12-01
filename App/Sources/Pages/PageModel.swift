@@ -38,6 +38,8 @@ final class PageModel {
     @ObservationIgnored private var loadingMore = false
     /// The entry of the account's own playlist being dragged, which the rows it passes over mark the side of.
     @ObservationIgnored var dragged: String?
+    /// What Delete from uploads asks about, on the page so a row's menu can ask
+    var deletingUpload: UploadDeletion?
 
     /// Shows a page the cache still holds at once, so a page returned to has no skeleton or fade.
     init(route: Route, app: AppModel) {
@@ -251,10 +253,11 @@ final class PageModel {
 extension Route {
     var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
     var listsAlbums: Bool { self == .library || self == .libraryAlbums || self == .libraryUploadedAlbums }
+    var listsUploadedSongs: Bool { self == .libraryUploads || isUpload }
     /// Library and its See all pages of cards.
     var showsPinBadges: Bool {
         switch self {
-        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryPodcasts, .libraryUploadedAlbums: true
+        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryPodcasts, .libraryUploadedAlbums, .libraryUploadedArtists: true
         default: false
         }
     }

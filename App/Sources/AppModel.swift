@@ -110,8 +110,9 @@ final class AppModel {
     @ObservationIgnored var pageEdits: [Route: Int] = [:]
     /// Bumped by each save or subscribe shown, by the route of its page, so a copy fetched before one keeps what it set.
     @ObservationIgnored var libraryRevisions: [Route: Int] = [:]
-    /// What a save or subscribe still being answered changes, so a second press is ignored.
-    @ObservationIgnored var libraryEdits: Set<String> = []
+    /// What a save, subscribe or upload delete under way changes, so a second press is ignored, observed as Delete
+    /// from uploads hides meanwhile
+    var libraryEdits: Set<String> = []
     /// The launch's Home request, which the first load of Home takes over.
     @ObservationIgnored var homeAhead: Task<Page, any Error>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?

@@ -100,11 +100,12 @@ extension Page {
         for (index, section) in sections.enumerated() {
             // Most pages carry neither, so copy nothing
             guard case .tracks(var list) = section,
-                  list.tracks.contains(where: { $0.setVideoId != nil || $0.historyToken != nil })
+                  list.tracks.contains(where: { $0.setVideoId != nil || $0.historyToken != nil || $0.uploadEntity != nil })
             else { continue }
             for track in list.tracks.indices {
                 list.tracks[track].setVideoId = nil
                 list.tracks[track].historyToken = nil
+                list.tracks[track].uploadEntity = nil
             }
             page.sections[index] = .tracks(list)
         }

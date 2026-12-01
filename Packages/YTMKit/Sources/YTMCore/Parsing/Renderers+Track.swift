@@ -45,6 +45,7 @@ extension Renderers {
             showId: episode == nil ? nil : showId(details)
         )
         if context.entries { track.setVideoId = renderer["playlistItemData", "playlistSetVideoId"].string }
+        if track.isUpload { track.uploadEntity = uploadEntity(in: renderer) }
         return track
     }
 

@@ -43,12 +43,22 @@ extension Page {
 
     /// Uncounted as History shows no count
     public mutating func takeHistoryRow(_ token: String) -> (at: Int, track: Track)? {
-        takeSong(where: { $0.historyToken == token }).map { ($0.at, $0.track) }
+        takeRow(\.historyToken, token)
     }
 
     /// Unless the songs hold it already
     public mutating func putHistoryRow(_ track: Track, at: Int) -> Int? {
-        putSong(track, unless: { $0.historyToken == track.historyToken }) { min(at, $0.count) }
+        putRow(track, by: \.historyToken, at: at)
+    }
+
+    /// By `uploadEntity`, uncounted as an album's header words its own count
+    public mutating func takeUpload(_ entity: String) -> (at: Int, track: Track)? {
+        takeRow(\.uploadEntity, entity)
+    }
+
+    /// Unless the songs hold it already
+    public mutating func putUpload(_ track: Track, at: Int) -> Int? {
+        putRow(track, by: \.uploadEntity, at: at)
     }
 
     /// Moves the entry before `before`, as `putEntry` places it: from where to where, and the entry that followed it.
@@ -99,6 +109,14 @@ extension Page {
             let track = tracks.remove(at: at)
             return (at, track, tracks.indices.contains(at) ? tracks[at] : nil)
         }
+    }
+
+    private mutating func takeRow(_ key: KeyPath<Track, String?>, _ value: String) -> (at: Int, track: Track)? {
+        takeSong(where: { $0[keyPath: key] == value }).map { ($0.at, $0.track) }
+    }
+
+    private mutating func putRow(_ track: Track, by key: KeyPath<Track, String?>, at: Int) -> Int? {
+        putSong(track, unless: { $0[keyPath: key] == track[keyPath: key] }) { min(at, $0.count) }
     }
 
     /// Nil if a song `matching` is there already, as in a fresh copy

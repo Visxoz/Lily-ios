@@ -170,7 +170,7 @@ public enum Route: Codable, Hashable, Sendable {
     case genre(String)
     case libraryPlaylists, libraryAlbums, libraryArtists, librarySongs
     /// The account's uploads
-    case libraryUploads, libraryUploadedAlbums
+    case libraryUploads, libraryUploadedAlbums, libraryUploadedArtists
     case libraryPodcasts
     /// "More" on an artist's discography or a Home shelf.
     case browse(id: String, params: String?)
@@ -193,6 +193,20 @@ public enum Route: Codable, Hashable, Sendable {
         case .podcast(let id): (.podcast, id)
         default: nil
         }
+    }
+
+    /// An uploaded album's or artist's page
+    public var isUpload: Bool {
+        switch self {
+        case .album(let id), .artist(let id): Renderers.isUploadPage(id)
+        default: false
+        }
+    }
+
+    /// What deleting an uploaded album takes, its browse ID without the prefix as ytmusicapi's `delete_upload_entity`
+    public var uploadEntity: String? {
+        guard case .album(let id) = self, id.hasPrefix(Renderers.uploadedAlbumPrefix) else { return nil }
+        return String(id.dropFirst(Renderers.uploadedAlbumPrefix.count))
     }
 }
 

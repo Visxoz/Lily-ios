@@ -37,7 +37,7 @@ extension AppModel {
         guard let entry = track.setVideoId else { return showToast("Can't remove the song") }
         let route = model.route
         guard let taken = editPage(route, shown: model, { $0.takeEntry(entry) }) else { return }
-        sendPlaylistEdit(
+        sendEdit(
             { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
             failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
             undo: { [self] in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
@@ -56,7 +56,7 @@ extension AppModel {
         guard let successor = page.successor(from: from, to: to) else { return showToast("Can't move the song there") }
         let route = model.route
         guard let moved = editPage(route, shown: model, { $0.shiftEntry(entry, before: successor.entry, at: to) }) else { return }
-        sendPlaylistEdit(
+        sendEdit(
             { [api] in try await api.moveInPlaylist(id, entry: entry, before: successor.entry) },
             failure: { "Couldn't move the song: \($0)" },
             // Back before the entry it followed.
@@ -69,12 +69,12 @@ extension AppModel {
         guard let id = ownPlaylist(model), let old = model.page?.header?.title else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != old else { return }
-        sendPlaylistEdit(
+        sendEdit(
             { [api] in try await api.renamePlaylist(id, title: name) },
             failure: { "Couldn't rename the playlist: \($0)" },
             applied: { [self] in
                 editPage(model.route, shown: model) { page -> Void? in page.header?.title = name }
-                editLibraryPlaylist(id) { cards, at in cards[at].title = name }
+                editLibraryCard(id) { cards, at in cards[at].title = name }
             }
         )
     }
@@ -87,7 +87,7 @@ extension AppModel {
         case .unlisted: "Anyone with the link can see the playlist now"
         case .private: "Only you can see the playlist now"
         }
-        sendPlaylistEdit(
+        sendEdit(
             { [api] in try await api.setPrivacy(privacy, ofPlaylist: id) },
             failure: { "Couldn't change who can see the playlist: \($0)" },
             success: shown,
@@ -95,24 +95,17 @@ extension AppModel {
         )
     }
 
-    /// Takes it out of every tab's pages, so it is left should it be on screen and Back never lands on it, and off
-    /// the pins. A download of it stays, as removing that is the user's to choose.
+    /// A download of it stays, as removing that is the user's to choose
     func deletePlaylist(in model: PageModel) {
         guard let id = ownPlaylist(model), let title = model.page?.header?.title else { return }
-        sendPlaylistEdit(
+        sendEdit(
             { [api] in try await api.deletePlaylist(id) },
             failure: { "Couldn't delete \u{201C}\(title)\u{201D}: \($0)" },
             success: "Deleted \u{201C}\(title)\u{201D}",
             applied: { [self] in
-                let route = model.route
-                forget(route)
-                for tab in AppTab.allCases {
-                    let stack = navigation(for: tab)
-                    let kept = Route.forgetting(route, in: stack.routes)
-                    if kept != stack.routes { stack.routes = kept }
-                }
+                leave(model.route)
                 unpin(Card(kind: .playlist, id: id, title: title))
-                editLibraryPlaylist(id) { cards, at in cards.remove(at: at) }
+                editLibraryCard(id) { cards, at in cards.remove(at: at) }
             }
         )
     }
@@ -125,7 +118,7 @@ extension AppModel {
         let generation = accountGeneration
         Task {
             guard let card = await save(), generation == accountGeneration else { return }
-            editLibraryPlaylists { cards in
+            editLibraryCards(.playlist, on: Self.playlistPages) { cards in
                 guard !cards.contains(where: { $0.id == card.id }) else { return false }
                 // First among the account's own, after Liked music.
                 cards.insert(card, at: cards.firstIndex { $0.id.hasPrefix("PL") } ?? cards.endIndex)
@@ -135,9 +128,8 @@ extension AppModel {
         }
     }
 
-    /// Refused, toasts `failure` with the reason; through, any `success`. `undo` and `applied` run only for the account
-    /// that asked.
-    private func sendPlaylistEdit(
+    /// `undo` on refusal and `applied` on success run only for the account that asked
+    func sendEdit(
         _ request: @escaping () async throws -> Void,
         failure: @escaping (String) -> LocalizedStringResource,
         success: LocalizedStringResource? = nil,
@@ -157,23 +149,27 @@ extension AppModel {
         }
     }
 
-    private func editLibraryPlaylist(_ id: String, _ edit: (inout [Card], Int) -> Void) {
-        editLibraryPlaylists { cards in
-            guard let at = cards.firstIndex(where: { $0.kind == .playlist && $0.id == id }) else { return false }
+    static let playlistPages: [Route] = [.library, .libraryPlaylists]
+
+    func editLibraryCard(
+        _ id: String, kind: CardKind = .playlist, on routes: [Route] = AppModel.playlistPages, _ edit: (inout [Card], Int) -> Void
+    ) {
+        editLibraryCards(kind, on: routes) { cards in
+            guard let at = cards.firstIndex(where: { $0.kind == kind && $0.id == id }) else { return false }
             edit(&cards, at)
             return true
         }
     }
 
-    /// Shows a change to the account's playlists on Library's pages and the copy saved for the next start at once, as
-    /// YouTube's lists can take a moment to. `edit` answers whether it changed a section's cards.
-    private func editLibraryPlaylists(_ edit: (inout [Card]) -> Bool) {
-        for route in [Route.library, .libraryPlaylists] {
+    /// Shows a change to the cards of `kind` on `routes` and their saved copies at once, as YouTube's lists can take a
+    /// moment to, `edit` answers whether it changed a section's cards
+    private func editLibraryCards(_ kind: CardKind, on routes: [Route], _ edit: (inout [Card]) -> Bool) {
+        for route in routes {
             // An expired copy stays expired, rather than passing an old Library off as current.
             editPage(route, shown: nil, renewing: false) { page -> Void? in
                 var found = false
                 for index in page.sections.indices {
-                    guard case .cards(var section) = page.sections[index], section.cards.contains(where: { $0.kind == .playlist }),
+                    guard case .cards(var section) = page.sections[index], section.cards.contains(where: { $0.kind == kind }),
                           edit(&section.cards)
                     else { continue }
                     page.sections[index] = .cards(section)

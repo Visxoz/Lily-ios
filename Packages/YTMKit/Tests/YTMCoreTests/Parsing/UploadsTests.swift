@@ -26,6 +26,34 @@ import Testing
       "navigationEndpoint":{"watchPlaylistEndpoint":{"playlistId":"MLPT"}}}}
     """#
 
+    private let artistId = "FEmusic_library_privately_owned_artist_detaila_po_x"
+
+    /// Uploaded artists' list row, a count of songs where an artist's has subscribers
+    private var artistRow: String {
+        #"""
+        {"musicResponsiveListItemRenderer":{
+          "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://i9.ytimg.com/vi_locker/up1/locker.png?sqp=a&rs=b","width":120,"height":120}]}}},
+          "flexColumns":[\#(column(#"{"text":"The Lanterns"}"#)),\#(column(#"{"text":"11 songs"}"#))],
+          "navigationEndpoint":\#(browse(artistId, "MUSIC_PAGE_TYPE_ARTIST"))}}
+        """#
+    }
+
+    /// A song row whose menu's Delete song confirms by its entity, as ytmusicapi's `parse_uploaded_items` reads it
+    private func deletableRow(_ entity: String) -> String {
+        #"""
+        {"musicResponsiveListItemRenderer":{
+          "overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"up3",\#(uploadWatch)}}}}}},
+          "flexColumns":[
+            \#(column(#"{"text":"Night Ferry","navigationEndpoint":{"watchEndpoint":{"videoId":"up3"}}}"#)),
+            \#(column(#"{"text":"The Lanterns","navigationEndpoint":\#(browse(artistId, "MUSIC_PAGE_TYPE_UNKNOWN"))}"#))],
+          "menu":{"menuRenderer":{"items":[
+            {"menuServiceItemRenderer":{"serviceEndpoint":{"queueAddEndpoint":{"queueTarget":{"videoId":"up3"}}}}},
+            {"menuNavigationItemRenderer":{"icon":{"iconType":"DELETE"},"navigationEndpoint":{"confirmDialogEndpoint":{"content":{"confirmDialogRenderer":{
+              "confirmButton":{"buttonRenderer":{"command":{"musicDeletePrivatelyOwnedEntityCommand":{"entityId":"\#(entity)"}}}}}}}}}}]}},
+          "playlistItemData":{"videoId":"up3"}}}
+        """#
+    }
+
     /// Library's tab first and unselected, uploads second
     private func uploadsTab(_ list: String) -> String {
         #"""
@@ -103,6 +131,70 @@ import Testing
         #expect(page.header?.subtitle == "The Lanterns" && page.header?.meta.hasPrefix("2015") == true)
         let track = try #require(page.headerTracks.first)
         #expect(track.isUpload && track.trackNumber == 1 && track.artists.map(\.name) == ["The Lanterns"])
+    }
+
+    @Test func readsUploadedArtistsAsCardsCountingTheirSongs() throws {
+        let shelf = Renderers.uploadsShelf(in: try json(uploadsTab(#"""
+        {"contents":[{"musicShelfRenderer":{"contents":[\#(artistRow)],"continuations":[{"nextContinuationData":{"continuation":"MORE"}}]}}]}
+        """#)))
+        #expect(Renderers.continuation(shelf) == "MORE")
+        let card = try #require(Renderers.cards(LibraryList.items(shelf)).first)
+        #expect(card.kind == .artist && card.id == artistId && card.route == .artist(artistId) && card.title == "The Lanterns")
+        #expect(card.subtitle == Formatting.songs(11), "songs, not subscribers")
+        #expect(card.isUpload && !card.seedsRadio && card.artist == nil, "no radio and no one to block")
+        #expect(card.link == "https://music.youtube.com/browse/\(artistId)", "no channel")
+        #expect(Route.artist(artistId).isUpload && !Route.artist("UCx").isUpload)
+        #expect(Route.artist("UCx").link == "https://music.youtube.com/channel/UCx")
+    }
+
+    @Test func artistCardsCountSongsWhereTheySayAndElseSubscribers() throws {
+        func card(_ id: String, _ count: String, _ pageType: String) throws -> Card? {
+            Renderers.listCard(try json(#"{"flexColumns":[\#(column(#"{"text":"Someone"}"#)),\#(column(#"{"text":"\#(count)"}"#))],"navigationEndpoint":\#(browse(id, pageType))}"#))
+        }
+        #expect(try card("UCs", "16 songs", "MUSIC_PAGE_TYPE_ARTIST")?.subtitle == Formatting.songs(16), "Library's artists count songs")
+        #expect(try card("UCt", "152K subscribers", "MUSIC_PAGE_TYPE_ARTIST")?.subtitle == "152K subscribers")
+        let unseen = try card(artistId, "11 songs", "MUSIC_PAGE_TYPE_UNKNOWN")
+        #expect(unseen?.kind == .artist && unseen?.route == .artist(artistId), "an uploaded artist whatever its page type")
+    }
+
+    @Test func anUploadedArtistsPageListsItsSongsEachWithWhatDeletesIt() throws {
+        let response = try json(#"""
+        {"header":{"musicHeaderRenderer":{"title":{"runs":[{"text":"The Lanterns"}]}}},
+         "contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"selected":true,"content":{"sectionListRenderer":{"contents":[
+           {"musicShelfRenderer":{"contents":[\#(shuffleRow),\#(deletableRow("t_po_CICr2crg7OWpchDpjPjrBA"))],"continuations":[{"nextContinuationData":{"continuation":"NEXT"}}]}}]}}}}]}}}
+        """#)
+        let page = YTMusic.uploadedArtist(response)
+        #expect(page.header?.title == "The Lanterns")
+        #expect(page.headerTracks.count == 1, "the Shuffle all row isn't a song")
+        let track = try #require(page.headerTracks.first)
+        #expect(track.isUpload && track.uploadEntity == "t_po_CICr2crg7OWpchDpjPjrBA")
+        guard case .tracks(let next, _, _)? = page.more else { throw Unexpected() }
+        #expect(next == "NEXT")
+        #expect(page.kept.headerTracks.allSatisfy { $0.uploadEntity == nil }, "never saved")
+        let plain = try json(songRow)
+        #expect(Renderers.tracks([plain]).first?.uploadEntity == nil, "a row without Delete song")
+        let albums = try json(deletableRow("b_po_CICr2crg7OWpchIQSGFyYm91ciBMaWdodHM"))
+        #expect(Renderers.tracks([albums]).first?.uploadEntity == nil, "an album's entity would delete the whole album")
+
+        var edited = page
+        let removed = edited.takeUpload("t_po_CICr2crg7OWpchDpjPjrBA")
+        let taken = try #require(removed)
+        #expect(taken.at == 0 && edited.headerTracks.isEmpty)
+        let back = edited.putUpload(taken.track, at: taken.at)
+        let twice = edited.putUpload(taken.track, at: taken.at)
+        #expect(back == 0 && twice == nil, "never twice")
+    }
+
+    @Test func deletesBySongOrAlbumEntity() throws {
+        #expect(try YTMusic.deleteUploadBody("t_po_CICr2crg7OWpchDpjPjrBA") == ["entityId": "t_po_CICr2crg7OWpchDpjPjrBA"])
+        let album = Route.album("FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIQSGFyYm91ciBMaWdodHMaDFRoZSBMYW50ZXJucyIDZ3BtIGRlbHV4ZQ")
+        let entity = try #require(album.uploadEntity)
+        #expect(entity.hasPrefix("b_po_") && entity.utf8.count > 64, "longer than other edits' IDs")
+        #expect(try YTMusic.deleteUploadBody(entity) == ["entityId": entity])
+        #expect(Route.album("MPREb_x").uploadEntity == nil && Route.artist(artistId).uploadEntity == nil)
+        #expect(throws: YTMError.self) { try YTMusic.deleteUploadBody("") }
+        #expect(throws: YTMError.self) { try YTMusic.deleteUploadBody("t_po_\"}") }
+        #expect(throws: YTMError.self) { try YTMusic.deleteUploadBody(String(repeating: "A", count: 1_025)) }
     }
 
     @Test func theMarkIsSavedOnlyForUploads() throws {

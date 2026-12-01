@@ -234,6 +234,10 @@ struct PageHeaderView: View {
                         Divider()
                         Button("Delete playlist", role: .destructive) { edit(.delete) }
                     }
+                    if let model, app.isSignedIn, let entity = model.route.uploadEntity, !app.libraryEdits.contains(entity) {
+                        Divider()
+                        Button("Delete from uploads", role: .destructive) { model.deletingUpload = .album }
+                    }
                 } label: {
                     IconView(icon: .more, size: 24, colour: theme.textSecondary)
                         .frame(width: target, height: 44)

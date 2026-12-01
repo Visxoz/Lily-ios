@@ -90,6 +90,17 @@ extension YTMusic {
         try Self.performed(try await edit("playlist/delete", ["playlistId": try Self.youtubeId(playlistId)]))
     }
 
+    /// An upload's song by `Track.uploadEntity` or album by `Route.uploadEntity`, YouTube keeps no copy
+    @concurrent
+    public func deleteUpload(entity: String) async throws {
+        try Self.performed(try await edit("music/delete_privately_owned_entity", try Self.deleteUploadBody(entity), retries: 0))
+    }
+
+    /// As ytmusicapi's `delete_upload_entity`, an album's ID longer than other edits' as it grows with its names
+    static func deleteUploadBody(_ entity: String) throws -> [String: String] {
+        ["entityId": try youtubeId(entity, max: 1_024)]
+    }
+
     /// Saves an album or playlist to the library, by the playlist ID its header carries, or removes it.
     @concurrent
     public func setSaved(_ saved: Bool, playlistId: String) async throws {
@@ -134,8 +145,8 @@ extension YTMusic {
     }
 
     /// Throws unless `id` looks like a playlist, channel or entry ID, so nothing else reaches an edit request.
-    static func youtubeId(_ id: String) throws -> String {
-        guard (1...64).contains(id.utf8.count), id.isYouTubeIDText else { throw YTMError(.parse, String(localized: "That isn't a YouTube ID.")) }
+    static func youtubeId(_ id: String, max: Int = 64) throws -> String {
+        guard (1...max).contains(id.utf8.count), id.isYouTubeIDText else { throw YTMError(.parse, String(localized: "That isn't a YouTube ID.")) }
         return id
     }
 
@@ -145,7 +156,8 @@ extension YTMusic {
         return id
     }
 
-    /// Creating passes `retries` 0, as a timed-out create YouTube carried out would make a second playlist.
+    /// Creating and deleting an upload pass `retries` 0, as a timed-out create YouTube carried out would make a second
+    /// playlist and a repeated delete is refused as gone
     private func edit(_ endpoint: String, _ body: [String: Any], retries: Int = InnerTube.retries) async throws -> JSON {
         guard await auth.isSignedIn else {
             throw YTMError(.notSignedIn, String(localized: "Sign in to change your library."))

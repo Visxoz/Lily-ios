@@ -112,6 +112,16 @@ extension AppModel {
         api.pages.remove(route)
     }
 
+    /// A page deleted on YouTube, out of every tab's pages so it is left should it be on screen and Back never lands on it
+    func leave(_ route: Route) {
+        forget(route)
+        for tab in AppTab.allCases {
+            let stack = navigation(for: tab)
+            let kept = Route.forgetting(route, in: stack.routes)
+            if kept != stack.routes { stack.routes = kept }
+        }
+    }
+
     /// After an edit, so the saved copy matches the cache
     func resave(_ route: Route) {
         if let page = pageCache[route]?.page, page.more == nil {

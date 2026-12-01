@@ -40,13 +40,8 @@ struct PlaylistDialogs: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                 Button("Save", action: rename)
             }
-            .alert("Delete playlist", isPresented: shown(.delete)) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) {
-                    if let model { app.deletePlaylist(in: model) }
-                }
-            } message: {
-                Text("Delete \u{201C}\(title)\u{201D}? This can't be undone.")
+            .deleteAlert("Delete playlist", presenting: title, naming: { $0 }, isPresented: shown(.delete)) { _ in
+                if let model { app.deletePlaylist(in: model) }
             }
     }
 
@@ -56,6 +51,21 @@ struct PlaylistDialogs: ViewModifier {
 
     private func rename() {
         if let model { app.renamePlaylist(in: model, to: name) }
+    }
+}
+
+extension View {
+    /// Asks before a delete YouTube can't undo, `item` held while the alert closes
+    func deleteAlert<T>(
+        _ title: LocalizedStringResource, presenting item: T?, naming name: @escaping (T) -> String, isPresented: Binding<Bool>,
+        delete: @escaping (T) -> Void
+    ) -> some View {
+        alert(Text(title), isPresented: isPresented, presenting: item) { item in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { delete(item) }
+        } message: { item in
+            Text("Delete \u{201C}\(name(item))\u{201D}? This can't be undone.")
+        }
     }
 }
 

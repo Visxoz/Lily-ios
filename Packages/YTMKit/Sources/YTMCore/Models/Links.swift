@@ -11,7 +11,8 @@ extension Route {
         case .album(let id): siteLink("browse/", id)
         // Shows share as their episodes' playlist, as YouTube Music does
         case .playlist(let id), .podcast(let id): siteLink("playlist?list=", id)
-        case .artist(let id): siteLink("channel/", id)
+        // An uploaded artist has no channel
+        case .artist(let id): siteLink(isUpload ? "browse/" : "channel/", id)
         default: nil
         }
     }

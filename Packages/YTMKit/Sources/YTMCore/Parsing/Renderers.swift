@@ -111,7 +111,8 @@ extension Renderers {
     /// Playlists lose `VL`, shows lose `MPSP` to leave their episodes' playlist
     static func page(_ endpoint: JSON) -> (kind: PageKind, id: String)? {
         guard let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty,
-              let kind = PageKind(pageType: pageType(endpoint))
+              // An uploaded artist whatever its page type, as Uploaded artists would otherwise drop it
+              let kind = id.hasPrefix(uploadedArtistPrefix) ? PageKind.artist : PageKind(pageType: pageType(endpoint))
         else { return nil }
         switch kind {
         case .playlist: return (kind, playlistId(id))

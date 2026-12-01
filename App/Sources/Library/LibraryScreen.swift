@@ -27,6 +27,7 @@ struct LibraryScreen: View {
                     if app.isSignedIn {
                         Button("Uploads") { app.open(.libraryUploads) }
                         Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }
+                        Button("Uploaded artists") { app.open(.libraryUploadedArtists) }
                     }
                     Button("Import playlist") { importing = true }
                 } label: {
