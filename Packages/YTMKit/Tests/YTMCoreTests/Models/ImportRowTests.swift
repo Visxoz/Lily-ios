@@ -67,4 +67,13 @@ import Testing
         let long = String(repeating: "a", count: ImportRow.maxField + 1)
         #expect(rows("Title,Artist,Album\n\(long),Band,\nSong,\(long),\nSong,Band,\(long)\nSong,Band,\n") == [ImportRow(title: "Song", artist: "Band")])
     }
+
+    @Test func aSongFileIsSearchedOnlyWithItsLength() {
+        #expect(ImportRow.file(title: "Song", artist: "Band", album: "Record", duration: 225) == ImportRow(title: "Song", artist: "Band", album: "Record", duration: 225))
+        for duration in [0, -1, 86_400, .infinity, .nan] {
+            #expect(ImportRow.file(title: "Song", artist: "Band", album: "", duration: duration) == nil, "\(duration)")
+        }
+        #expect(ImportRow.file(title: "Song", artist: "", album: "", duration: 225) == nil, "no artist")
+        #expect(ImportRow.file(title: "", artist: "Band", album: "", duration: 225) == nil, "no title")
+    }
 }

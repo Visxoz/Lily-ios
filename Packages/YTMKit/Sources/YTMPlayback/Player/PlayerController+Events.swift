@@ -27,7 +27,7 @@ extension PlayerController {
                 gapless.queuedFailed = true
                 // Its stream may be kept too; the song then resolves afresh.
                 if let trackID = gapless.queued?.trackID { prefetcher.remove(trackID) }
-            } else if id == playback.itemID {
+            } else if id == playback.itemID, !fileStepsAside() {
                 playbackFailed(current?.title ?? "", message)
             }
         case .dropped(let id):

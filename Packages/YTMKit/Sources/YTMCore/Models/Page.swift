@@ -181,6 +181,8 @@ public enum Route: Codable, Hashable, Sendable {
     case replay
     /// Built on the phone from followed and most played artists
     case releaseRadar
+    /// The user's own files, which play in place of YouTube's streams
+    case yourFiles
 
     public static let likedSongs = Route.playlist(BuiltInPlaylist.likedMusic)
 

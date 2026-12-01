@@ -378,10 +378,10 @@ public struct Settings: Codable, Equatable, Sendable {
 }
 
 /// An element of a list, nil where it won't decode.
-private struct Readable<Value: Decodable>: Decodable {
-    let value: Value?
+package struct Readable<Value: Decodable>: Decodable {
+    package let value: Value?
 
-    init(from decoder: any Decoder) {
+    package init(from decoder: any Decoder) {
         value = try? decoder.singleValueContainer().decode(Value.self)
     }
 }

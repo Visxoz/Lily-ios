@@ -24,6 +24,7 @@ struct LibraryScreen: View {
                 Menu {
                     Button("Release Radar") { app.open(.releaseRadar) }
                     Button("Replay") { app.open(.replay) }
+                    Button("Your files") { app.open(.yourFiles) }
                     if app.isSignedIn {
                         Button("Uploads") { app.open(.libraryUploads) }
                         Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }

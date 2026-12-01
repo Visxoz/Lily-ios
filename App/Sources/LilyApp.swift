@@ -35,6 +35,7 @@ struct LilyApp: App {
                 app.player.refreshAIArtistsIfDue()
                 // Read again if the phone was locked at launch
                 Task { await app.player.replay.load() }
+                Task { await app.player.files.load() }
             default:
                 break
             }

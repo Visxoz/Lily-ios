@@ -12,6 +12,7 @@ enum AppSheet: Identifiable, Hashable {
     case addToPlaylist(Track)
     case importPlaylist(PlaylistFile)
     case importFromSpotify
+    case addFiles(PickedFiles)
 
     var id: Self { self }
 }

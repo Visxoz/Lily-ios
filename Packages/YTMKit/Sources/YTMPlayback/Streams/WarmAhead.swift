@@ -52,7 +52,9 @@ extension PlayerController {
         prefetcher.stopReadingAhead()
         // The engine refuses warm-ups during a whole read
         if let next = queue.peekNext(repeat: repeatMode), let kept = prefetcher.kept(next.id) { warm(next, kept.stream) }
-        let task = Task<Void, Never> { [weak self] in await self?.readWhole(upcoming, besides: playing.contentLength) ?? () }
+        // A file on the phone takes none of the play cache
+        let besides = playing.url.isFileURL ? 0 : playing.contentLength
+        let task = Task<Void, Never> { [weak self] in await self?.readWhole(upcoming, besides: besides) ?? () }
         prefetcher.readingAhead = (key, task)
     }
 

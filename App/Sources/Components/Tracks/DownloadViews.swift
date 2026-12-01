@@ -10,6 +10,15 @@ struct DownloadBadge: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        if app.player.files.holds(videoId) {
+            IconView(icon: .note, size: 14, colour: theme.textSecondary)
+                .accessibilityLabel("Your file")
+        } else {
+            badge
+        }
+    }
+
+    @ViewBuilder private var badge: some View {
         switch app.player.downloads.state(of: videoId) {
         case .none:
             EmptyView()
@@ -107,18 +116,19 @@ struct TrackDownloadButton: View {
 
     var body: some View {
         let downloads = app.player.downloads
-        let state = downloads.state(of: track.id)
+        let yours = app.player.files.holds(track.id)
+        let state = yours ? .downloaded : downloads.state(of: track.id)
         Button {
             switch state {
             case .none: downloads.download(track)
             case .waiting, .downloading: app.showToast("Already downloading")
-            case .downloaded: app.showToast("Already downloaded")
+            case .downloaded: app.showToast(yours ? "It plays from your file" : "Already downloaded")
             }
         } label: {
             DownloadStateIcon(state: state, size: 22, frame: 40)
         }
         .buttonStyle(PressScale(scale: 0.88, animation: .easeOut(duration: 0.09)))
-        .accessibilityLabel(Text(plain: label(state)))
+        .accessibilityLabel(Text(plain: yours ? "Your file" : label(state)))
     }
 
     private func label(_ state: DownloadState) -> LocalizedStringResource {
@@ -137,8 +147,12 @@ struct TrackDownloadItem: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let downloads = app.player.downloads
-        if downloads.state(of: track.id) == .none {
+        let (downloads, files) = (app.player.downloads, app.player.files)
+        if files.has(track.id) {
+            Button("Remove file", role: .destructive) { files.remove(track.id) }
+        }
+        // A file playing stands in for a download, one wanted all the same can still be removed
+        if downloads.state(of: track.id) == .none, !files.holds(track.id) {
             Button("Download") { downloads.download(track) }
         } else if downloads.canRemove(track.id) {
             Button("Remove download", role: .destructive) { downloads.remove(track) }

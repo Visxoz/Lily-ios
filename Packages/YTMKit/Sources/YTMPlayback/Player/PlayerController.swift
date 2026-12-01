@@ -347,9 +347,9 @@ public struct MotionClip: Sendable {
         }
     }
 
-    /// A downloaded song plays its file even online, until the file fails to play; then it streams.
+    /// The user's file, else a download, plays even online until it fails to play, then the song streams
     func localStream(_ videoId: String) -> StreamPrefetcher.Prefetched? {
-        guard playback.forceFree != videoId, let stream = downloads.stream(for: videoId) else { return nil }
+        guard playback.forceFree != videoId, let stream = files.stream(for: videoId) ?? downloads.stream(for: videoId) else { return nil }
         return .init(stream: stream, resolvedAt: .now, epoch: prefetcher.epoch)
     }
 
@@ -360,12 +360,12 @@ public struct MotionClip: Sendable {
         itemSerial += 1
         return try Self.audioItem(
             id: "\(track.id)#\(itemSerial)", videoId: track.id, upload: track.isUpload, stream: stream,
-            chooser: chooser, quality: streamQuality, signedIn: signedIn, local: downloads.holds(stream.url),
+            chooser: chooser, quality: streamQuality, signedIn: signedIn, local: downloads.holds(stream.url) || files.holds(stream.url),
             record: { Self.record(of: stream) }
         )
     }
 
-    /// `local` for a downloaded song's own file, the one URL the allowlist doesn't cover.
+    /// `local` for a downloaded song's own file or the user's, the URLs the allowlist doesn't cover.
     nonisolated static func audioItem(
         id: String, videoId: String, upload: Bool, stream: ResolvedStream, chooser: StreamChooser, quality: AudioQuality,
         signedIn: Bool, local: Bool, record: (@Sendable () -> Data?)? = nil

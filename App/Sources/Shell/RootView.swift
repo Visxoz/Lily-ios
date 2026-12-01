@@ -130,6 +130,8 @@ private struct SheetContent: View {
                 PlaylistImportSheet(file: file)
             case .importFromSpotify:
                 SpotifyImportSheet()
+            case .addFiles(let picked):
+                FileImportSheet(picked: picked)
             }
         }
         .overlay(alignment: .bottom) { ToastView() }

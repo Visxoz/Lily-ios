@@ -376,7 +376,7 @@ extension PlayerController {
 
     /// Reloads the current song from where it got to, or `position`, without counting a second play; at the very
     /// end it starts over.
-    private func restartCurrent(from position: Double? = nil) {
+    func restartCurrent(from position: Double? = nil) {
         guard let id = queue.current?.id else { return }
         let position = position ?? enginePosition
         let carryOn = playback.started && (playback.duration <= 0 || position < playback.duration - 1)

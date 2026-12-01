@@ -25,6 +25,7 @@ extension YTMusic {
         case .downloads: throw YTMError(.notFound, String(localized: "Downloads are kept on the phone, not on YouTube."))
         case .replay: throw YTMError(.notFound, String(localized: "Replay is kept on the phone, not on YouTube."))
         case .releaseRadar: throw YTMError(.notFound, String(localized: "Release Radar is made on the phone, not on YouTube."))
+        case .yourFiles: throw YTMError(.notFound, String(localized: "Your files are kept on the phone, not on YouTube."))
         }
     }
 

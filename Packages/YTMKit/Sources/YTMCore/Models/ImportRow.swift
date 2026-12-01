@@ -62,6 +62,11 @@ public struct ImportRow: Hashable, Sendable {
         self.init(title: title, artist: artist, album: album, duration: duration.flatMap { $0 > 0 && $0 < 86_400 ? $0 : nil }, videoId: videoId)
     }
 
+    /// A song file's, nil unless it can be searched with its length, as one without matches by name alone
+    public static func file(title: String, artist: String, album: String, duration: Double) -> ImportRow? {
+        ImportRow(checking: title, artist: artist, album: album, duration: duration, videoId: nil).flatMap { $0.duration == nil ? nil : $0 }
+    }
+
     private init?(_ record: [String], _ columns: Columns) {
         func field(_ column: Int?) -> String {
             guard let column, column < record.count else { return "" }

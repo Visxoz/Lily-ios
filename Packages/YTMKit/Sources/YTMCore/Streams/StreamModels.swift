@@ -20,6 +20,8 @@ public enum AudioCodec: String, Codable, Hashable, Sendable {
     case opus
     /// AAC-LC or HE-AAC in fragmented MP4.
     case aac
+    /// The user's own file
+    case flac
 }
 
 public struct ResolvedStream: Codable, Hashable, Sendable {

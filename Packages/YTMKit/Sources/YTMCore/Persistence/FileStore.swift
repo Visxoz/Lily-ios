@@ -19,6 +19,8 @@ public enum StoreFile: String, Sendable {
     case radar
     /// Where episodes were left and each show's speed
     case episodes
+    /// The user's own files, per phone
+    case files
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken
@@ -42,6 +44,11 @@ public final class FileStore: Sendable {
     /// Downloaded songs and their artwork, apart from the JSON files.
     public var downloads: URL {
         directory.appending(path: "Downloads", directoryHint: .isDirectory)
+    }
+
+    /// The user's own songs, apart from downloads, whose folders are swept of what they don't list
+    public var files: URL {
+        directory.appending(path: "Files", directoryHint: .isDirectory)
     }
 
     /// Kept as fetched, CSV rather than JSON
@@ -104,6 +111,12 @@ public final class FileStore: Sendable {
             guard (try? Data(contentsOf: url, options: .mappedIfSafe)) != nil else { return }
             try? FileManager.default.moveItem(at: url, to: Self.aside(url))
         }
+    }
+
+    /// Waits for queued saves so call it off the main actor
+    package func isSetAside(_ file: StoreFile) -> Bool {
+        let url = Self.aside(url(file))
+        return queue.sync { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
     }
 
     private static func aside(_ url: URL) -> URL {

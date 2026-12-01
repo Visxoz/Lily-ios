@@ -32,6 +32,8 @@ struct TabRoot<Content: View>: View {
                         switch route {
                         case .downloads:
                             DownloadsScreen()
+                        case .yourFiles:
+                            YourFilesScreen()
                         case .releaseRadar:
                             ReleaseRadarScreen()
                         case .replay:

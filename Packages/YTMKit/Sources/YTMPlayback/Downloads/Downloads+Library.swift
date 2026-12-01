@@ -34,7 +34,7 @@ extension Downloads {
         if tallies.revision != revision { tallies = (revision, [:]) }
         if let tally = tallies.byRoute[route] { return tally }
         guard let tracks = index.collections.first(where: { $0.route == route })?.tracks else { return nil }
-        let done = tracks.count { index.songs[$0.id] != nil || failed.contains($0.id) }
+        let done = tracks.count { index.songs[$0.id] != nil || failed.contains($0.id) || files.holds($0.id) }
         let tally = CollectionTally(ids: Set(tracks.map(\.id)), done: done, count: tracks.count)
         tallies.byRoute[route] = tally
         return tally
@@ -78,8 +78,10 @@ extension Downloads {
 
     private func buildPage() -> Page? {
         guard !isEmpty else { return nil }
-        let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track)
-        let coming = wanted.filter { index.songs[$0.id] == nil && !failed.contains($0.id) }
+        // Those held as the user's files are had too
+        let had = wanted.filter { index.songs[$0.id] == nil && files.holds($0.id) }
+        let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + had
+        let coming = wanted.filter { index.songs[$0.id] == nil && !failed.contains($0.id) && !files.holds($0.id) }
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
             Section.tracks(String(localized: "Songs"), songs, mode: .section),
@@ -93,7 +95,7 @@ extension Downloads {
     /// A downloaded album or playlist as the phone holds it, for when YouTube can't be reached.
     public func page(for route: Route) -> Page? {
         guard let collection = index.collections.first(where: { $0.route == route }) else { return nil }
-        let tracks = collection.tracks.filter { index.songs[$0.id] != nil }
+        let tracks = collection.tracks.filter { index.songs[$0.id] != nil || files.holds($0.id) }
         guard !tracks.isEmpty else { return nil }
         let album = if case .album = route { true } else { false }
         let header = PageHeader(

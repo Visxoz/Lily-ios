@@ -152,6 +152,7 @@ struct PageContent: View {
     private var headerIcon: Icon? {
         switch route {
         case .downloads: .download
+        case .yourFiles: .note
         case .history: .history
         default: nil
         }

@@ -3,7 +3,7 @@ import Foundation
 extension Array where Element: Sendable {
     /// Stops starting once `take` answers false, returns those unstarted
     @discardableResult
-    func concurrently<Answer: Sendable>(
+    package func concurrently<Answer: Sendable>(
         _ width: Int, _ work: @escaping @Sendable (Element) async -> Answer, take: (Answer) async -> Bool
     ) async -> ArraySlice<Element> {
         await withTaskGroup(of: Answer.self, returning: ArraySlice<Element>.self) { group in

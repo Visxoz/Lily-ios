@@ -27,8 +27,8 @@ import YTMCore
     var progress: [String: DownloadProgress] = [:] {
         didSet { if isActive == progress.isEmpty { isActive.toggle() } }
     }
-    /// Bumped as the index or failed songs change, so what is worked out from them is redone only then.
-    private(set) var revision = 0
+    /// Bumped as the index, failed songs or the user's files change, so what is worked out from them is redone only then.
+    var revision = 0
     @ObservationIgnored var builtPage: (key: PageKey, page: Page?)?
     @ObservationIgnored var tallies: (revision: Int, byRoute: [Route: CollectionTally]) = (0, [:])
     /// The app asks iOS for background time while this is true. Stored rather than worked out from
@@ -77,6 +77,8 @@ import YTMCore
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let audio: AudioDownloader
     @ObservationIgnored let lyrics: DownloadedLyrics
+    /// A song held as the user's file is had, so never fetched while it is
+    @ObservationIgnored lazy var files = YourFiles(music: music, store: store, toasts: toasts, downloads: self)
     @ObservationIgnored private let monitor = NWPathMonitor()
 
     init(
@@ -105,7 +107,8 @@ import YTMCore
     public func state(of videoId: String) -> DownloadState {
         if index.songs[videoId] != nil { return .downloaded }
         if let box = progress[videoId] { return .downloading(box.fraction) }
-        return wantedIDs.contains(videoId) && !failed.contains(videoId) ? .waiting : .none
+        guard wantedIDs.contains(videoId), !failed.contains(videoId) else { return .none }
+        return files.holds(videoId) ? .downloaded : .waiting
     }
 
     /// A song an album or playlist holds is removed with it, not on its own.
@@ -175,12 +178,12 @@ import YTMCore
         return stream
     }
 
-    /// Downloaded songs' files are the only local URLs the player may open.
+    /// Downloaded songs' files are, with the user's files, the only local URLs the player may open.
     func holds(_ url: URL) -> Bool {
-        url.isFileURL && url == audio.file(for: url.lastPathComponent)
+        audio.holds(url)
     }
 
-    /// Must finish before the player restores its song, which may be downloaded.
+    /// Must finish before the player restores its song, which may be downloaded or the user's file.
     func load() async {
         if let saved = await Self.read(store, audio) {
             index = saved
@@ -193,6 +196,7 @@ import YTMCore
                 await ImagePipeline.shared.keepOnly(artwork)
             }
         }
+        await files.load()
         watchNetwork()
     }
 
@@ -223,7 +227,7 @@ import YTMCore
 
     /// Cancels and deletes what is no longer wanted, then starts downloads up to the limit.
     func reconcile(saving: Bool = false) {
-        for (id, download) in active where !wantedIDs.contains(id) {
+        for (id, download) in active where !wantedIDs.contains(id) || files.holds(id) {
             download.task.cancel()
             active[id] = nil
             progress[id] = nil
@@ -243,7 +247,7 @@ import YTMCore
         guard canDownload, !held, !outOfRoom, resting == nil else { return }
         for track in wanted {
             guard active.count < Self.simultaneous else { break }
-            if index.songs[track.id] == nil, active[track.id] == nil, !failed.contains(track.id) { start(track) }
+            if index.songs[track.id] == nil, active[track.id] == nil, !failed.contains(track.id), !files.holds(track.id) { start(track) }
         }
         fetchLyrics()
     }
@@ -404,13 +408,9 @@ import YTMCore
     /// can be downloaded again; songs whose files are gone, as after a restore, are dropped to do so.
     @concurrent
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> DownloadIndex? {
-        var folder = store.downloads
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
+        store.downloads.keepOutOfBackups()
         guard var index = store.load(DownloadIndex.self, from: .downloads) else { return nil }
-        index.songs = index.songs.filter { FileManager.default.fileExists(atPath: audio.file(for: $0.value.key).path(percentEncoded: false)) }
+        index.songs = index.songs.filter { audio.file(for: $0.value.key).exists }
         return index
     }
 }
