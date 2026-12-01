@@ -63,6 +63,32 @@ struct ReplayStatsTests {
         #expect(stats.periods(now: day(2027, 1), calendar: calendar).prefix(3) == [.month(ReplayMonth(year: 2027, month: 1)), .year(2027), .allTime], "an empty month still leads")
     }
 
+    @Test func minutesByMonthKeepToTheYear() {
+        var stats = ReplayStats()
+        play(song("a"), &stats, seconds: 600, in: day(2026, 3))
+        play(song("b"), &stats, times: 2, seconds: 50, in: day(2026, 11))
+        play(song("c"), &stats, seconds: 6000, in: day(2025, 3))
+        var expected = Array(repeating: 0, count: 12)
+        expected[2] = 10
+        expected[10] = 2
+        #expect(stats.minutesByMonth(of: 2026) == expected, "100 s to the nearest minute, 2025 left out")
+        #expect(stats.minutesByMonth(of: 2024) == Array(repeating: 0, count: 12))
+    }
+
+    @Test func minutesByMonthKeepDroppedSongsTime() {
+        var stats = ReplayStats()
+        play(song("a"), &stats, seconds: 60, in: day(2026, 3))
+        // Time alone for a song the month does not hold, as once dropped
+        stats.add(song("b"), plays: 0, seconds: 540, at: day(2026, 3), calendar: calendar)
+        #expect(stats.minutesByMonth(of: 2026)[2] == 10)
+    }
+
+    @Test func minutesByMonthSkipAThirteenthMonth() throws {
+        let json = #"{"months": [{"key": {"year": 2026, "month": 13}, "songs": {"a": {"plays": 1, "seconds": 600}}}], "tracks": {}}"#
+        let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
+        #expect(stats.minutesByMonth(of: 2026) == Array(repeating: 0, count: 12))
+    }
+
     @Test func artistsAndAlbumsComeFromTheSongs() {
         var stats = ReplayStats()
         let now = day(2026, 11)
@@ -72,6 +98,7 @@ struct ReplayStatsTests {
         play(song("c", by: [ArtistRef(id: "UCy", name: "Y")]), &stats, times: 2, in: now)
         play(song("d", by: [ArtistRef(id: nil, name: "Nobody")]), &stats, times: 5, in: now)
         let summary = stats.summary(of: .allTime, top: 5)
+        #expect(summary.topSongPlays == 5, "d's, played the most")
         #expect(summary.artists.map(\.id) == ["UCx", "UCy"], "by name, those with no ID anywhere left out as they open no page")
         #expect(summary.artists.first?.subtitle == "3 plays")
         #expect(summary.albums.map(\.id) == ["A"])

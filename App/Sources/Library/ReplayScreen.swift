@@ -50,15 +50,20 @@ private struct ReplayContent: View {
                             .scaledFont(14)
                             .foregroundStyle(theme.text)
                     }
-                    ChoiceMenu(
-                        label: "Period",
-                        choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, "\(Self.title($0, current: current, calendar: calendar))") },
-                        // Blank until the new period loads, never stale numbers
-                        selection: Binding { period } set: {
-                            if $0 != period { summary = nil }
-                            chosen = $0
+                    HStack(spacing: 8) {
+                        ChoiceMenu(
+                            label: "Period",
+                            choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, "\(Self.title($0, current: current, calendar: calendar))") },
+                            // Blank until the new period loads, never stale numbers
+                            selection: Binding { period } set: {
+                                if $0 != period { summary = nil }
+                                chosen = $0
+                            }
+                        )
+                        if case .year(let year) = period, let summary, summary.plays > 0 {
+                            StoryButton(year: year, summary: summary, replay: replay)
                         }
-                    )
+                    }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.top, 8)
@@ -98,6 +103,22 @@ private struct ReplayContent: View {
             calendar.date(from: DateComponents(year: month.year, month: month.month))?.formatted(.dateTime.month(.wide).year()) ?? ""
         case .year(let year): String(year)
         }
+    }
+}
+
+/// Own view, so the cover doesn't recompute the page
+private struct StoryButton: View {
+    let year: Int
+    let summary: ReplaySummary
+    let replay: ReplayStore
+
+    @State private var playing = false
+
+    var body: some View {
+        PillButton(title: "Play your story", primary: true, small: true) { playing = true }
+            .fullScreenCover(isPresented: $playing) {
+                ReplayStory(year: year, summary: summary, replay: replay)
+            }
     }
 }
 

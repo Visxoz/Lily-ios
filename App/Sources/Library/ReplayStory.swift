@@ -1,0 +1,197 @@
+import SwiftUI
+import YTMCore
+import YTMPlayback
+
+/// A year's Replay a page at a time, tapped through or left to run
+struct ReplayStory: View {
+    static let pageTime: TimeInterval = 6
+    private static let top = 5
+    /// Longer is a hold, which only pauses
+    private static let tapTime: TimeInterval = 0.3
+
+    private enum Page {
+        case minutes, topSong, songs, artist, artists, albums, month, summary
+    }
+
+    /// Restarted by any reset of the page time, even one keeping the page
+    private struct Countdown: Equatable {
+        let since: Date
+        let running: Bool
+    }
+
+    let year: Int
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// As it opened, so plays landing meanwhile move no page
+    @State private var summary: ReplaySummary
+    @State private var months: [Int]
+    @State private var artwork: CGImage?
+    @State private var mesh: [RGB]?
+    @State private var page = 0
+    @State private var held = false
+    @State private var pressed = Date.now
+    /// Reset by SwiftUI should the system take the touch, which never ends the drag
+    @GestureState private var touching = false
+    /// On this page before the last pause
+    @State private var shown: TimeInterval = 0
+    /// When the page last ran on
+    @State private var since = Date.now
+    @State private var size = CGSize.zero
+
+    init(year: Int, summary: ReplaySummary, replay: ReplayStore) {
+        self.year = year
+        _summary = State(initialValue: summary)
+        _months = State(initialValue: replay.stats.minutesByMonth(of: year))
+    }
+
+    var body: some View {
+        let theme = LyricCard.theme
+        let pages = Self.pages(summary, months: months)
+        let last = pages.count - 1
+        let running = !held && !voiceOver && scenePhase == .active && page < last
+        let column = ZStack {
+            content(pages[page])
+                .frame(maxWidth: 560, maxHeight: .infinity)
+                .id(page)
+                .transition(.opacity)
+        }
+        .padding(.horizontal, 24)
+        // Not a Group, so a change of layout restarts no task below
+        ZStack {
+            if #available(iOS 27.1, *), Fold.isSplit(sizeClass, isWide: size.width > size.height) {
+                // To one side of the fold, the other left to the colours
+                ArrangementView { column } secondary: { Color.clear }
+                    .arrangementViewStyle(.split)
+            } else {
+                column
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 64)
+        .padding(.bottom, 24)
+        .contentShape(Rectangle())
+        .gesture(steps(count: pages.count))
+        .onChange(of: touching) { _, touching in
+            if !touching, held { held = false }
+        }
+        // Each pause folds the time run into `shown`
+        .onChange(of: running) { _, running in
+            if running { since = .now } else { shown += Date.now.timeIntervalSince(since) }
+        }
+        .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
+        // Siri or a change of account moves the app on behind it
+        .onChange(of: app.tab) { dismiss() }
+        .overlay(alignment: .top) {
+            HStack(spacing: 12) {
+                ReplayStoryBar(count: pages.count, page: page, since: running ? since : nil, shown: page == last ? Self.pageTime : shown)
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: go(to: page + 1, of: pages.count)
+                        case .decrement: go(to: page - 1, of: pages.count)
+                        @unknown default: break
+                        }
+                    }
+                IconButton(icon: .close, size: 40, iconSize: 22, colour: theme.text) { dismiss() }
+                    .accessibilityLabel("Close")
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
+            .padding(.top, 8)
+        }
+        .background {
+            Group {
+                if let mesh { ArtworkMesh(mesh: mesh) } else { theme.panel }
+            }
+            .ignoresSafeArea()
+        }
+        .environment(\.theme, theme)
+        .preferredColorScheme(.dark)
+        .cappedTypeSize()
+        .task { await load() }
+        .task(id: Countdown(since: since, running: running)) {
+            guard running else { return }
+            try? await Task.sleep(for: .seconds(max(0, Self.pageTime - shown)))
+            if !Task.isCancelled { go(to: page + 1, of: pages.count) }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ page: Page) -> some View {
+        switch page {
+        case .minutes:
+            StoryMinutes(year: year, minutes: summary.minutes)
+        case .topSong:
+            if let song = summary.songs.first { StoryTopSong(track: song, plays: summary.topSongPlays) }
+        case .songs:
+            StoryRanked(title: "Top songs", cards: summary.songs.prefix(Self.top).map(Card.init(song:)))
+        case .artist:
+            if let artist = summary.artists.first { StoryTopArtist(artist: artist) }
+        case .artists:
+            StoryRanked(title: "Top artists", cards: Array(summary.artists.prefix(Self.top)))
+        case .albums:
+            StoryRanked(title: "Top albums", cards: Array(summary.albums.prefix(Self.top)))
+        case .month:
+            StoryMonths(year: year, minutes: months)
+        case .summary:
+            StorySummary(year: year, summary: summary, artwork: artwork, mesh: mesh)
+        }
+    }
+
+    /// Each only with something to show, the summary always last
+    private static func pages(_ summary: ReplaySummary, months: [Int]) -> [Page] {
+        let shown: [(page: Page, has: Bool)] = [
+            (.minutes, summary.minutes > 0),
+            (.topSong, !summary.songs.isEmpty),
+            // One alone is the top song again
+            (.songs, summary.songs.count > 1),
+            (.artist, !summary.artists.isEmpty),
+            (.artists, summary.artists.count > 1),
+            (.albums, !summary.albums.isEmpty),
+            (.month, months.contains { $0 > 0 }),
+        ]
+        return shown.filter { $0.has }.map { $0.page } + [.summary]
+    }
+
+    /// Left third back, the rest on, a hold pauses and a swipe down closes
+    private func steps(count: Int) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($touching) { _, touching, _ in touching = true }
+            .onChanged { _ in
+                // Once a press, not on every move
+                guard !held else { return }
+                pressed = .now
+                held = true
+            }
+            .onEnded { drag in
+                // Not `drag.time`, a still finger's is when it landed
+                let tapped = Date.now.timeIntervalSince(pressed) < Self.tapTime
+                held = false
+                let move = drag.translation
+                if move.height > 80, move.height > abs(move.width) {
+                    dismiss()
+                } else if tapped, abs(move.width) < 10, abs(move.height) < 10 {
+                    go(to: drag.location.x < size.width / 3 ? page - 1 : page + 1, of: count)
+                }
+            }
+    }
+
+    /// Kept within the pages, back on the first starts it again
+    private func go(to index: Int, of count: Int) {
+        withAnimation(reduceMotion ? nil : Theme.normal) { page = min(max(index, 0), count - 1) }
+        shown = 0
+        since = .now
+    }
+
+    /// The top song's small artwork for the card and its colours behind
+    private func load() async {
+        guard let image = await LyricCard.artwork(summary.songs.first?.thumbnail), !Task.isCancelled else { return }
+        artwork = image
+        let colours = await ArtworkColours.of(image)
+        withAnimation(reduceMotion ? nil : Theme.normal) { mesh = colours.mesh }
+    }
+}

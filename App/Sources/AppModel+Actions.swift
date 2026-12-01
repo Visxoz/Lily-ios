@@ -1,5 +1,6 @@
 import Foundation
 import LinkPresentation
+import SwiftUI
 import UIKit
 import YTMCore
 
@@ -108,6 +109,15 @@ extension AppModel {
     /// Also the sheet's thumbnail
     func share(_ image: UIImage, title: String) {
         share(SharedItem(item: image, title: title))
+    }
+
+    /// A card drawn as it is sent, the lyric card's or Replay's
+    func share(card: some View, title: String) {
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = LyricCard.exportScale
+        renderer.isOpaque = true
+        guard let image = renderer.uiImage else { return }
+        share(image, title: title)
     }
 
     /// Over whatever is in front, Now Playing's sheets too

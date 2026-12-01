@@ -37,6 +37,8 @@ public struct ReplaySummary: Sendable {
     public let minutes: Int
     public let plays: Int
     public let songs: [Track]
+    /// Plays of the first in `songs`
+    public let topSongPlays: Int
     /// Without art, as none is kept for artists
     public let artists: [Card]
     public let albums: [Card]
@@ -158,11 +160,12 @@ public struct ReplayStats: Codable, Sendable {
             }
             if let album = song.album { albums[album.id, default: Ranked(item: song)].tally += tally }
         }
+        let top = Self.top(heard, count) { $0.song.title }
         return ReplaySummary(
-            // Rounded, and never zero once anything was heard
-            minutes: total.seconds > 0 ? max(1, (total.seconds + 30) / 60) : 0,
+            minutes: Self.minutes(total.seconds),
             plays: total.plays,
-            songs: Self.top(heard, count) { $0.song.title }.map { $0.item.song.track(id: $0.item.id) },
+            songs: top.map { $0.item.song.track(id: $0.item.id) },
+            topSongPlays: top.first?.tally.plays ?? 0,
             artists: Self.top(artists.values.filter { $0.item.id != nil }, count, name: \.name).compactMap { ranked in
                 ranked.item.id.map { Card(kind: .artist, id: $0, title: ranked.item.name, subtitle: Formatting.plays(ranked.tally.plays)) }
             },
@@ -175,6 +178,21 @@ public struct ReplayStats: Codable, Sendable {
                 }
             }
         )
+    }
+
+    /// Twelve, January first, with the time of songs since dropped
+    public func minutesByMonth(of year: Int) -> [Int] {
+        var seconds = Array(repeating: 0, count: 12)
+        // A calendar or a file can hold a thirteenth
+        for month in months where month.key.year == year && (1...12).contains(month.key.month) {
+            seconds[month.key.month - 1] += month.total.seconds
+        }
+        return seconds.map(Self.minutes)
+    }
+
+    /// Rounded, and never zero once anything was heard
+    private static func minutes(_ seconds: Int) -> Int {
+        seconds > 0 ? max(1, (seconds + 30) / 60) : 0
     }
 
     @discardableResult

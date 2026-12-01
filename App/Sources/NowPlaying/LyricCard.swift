@@ -7,7 +7,7 @@ struct LyricCard: View {
     static let size = CGSize(width: 360, height: 450)
     static let exportScale: CGFloat = 3
     /// Black's, whatever the app's look, as the mesh is made for white text
-    private static let theme = Theme(look: .black, accent: Theme.lily)
+    static let theme = Theme(look: .black, accent: Theme.lily)
 
     let shared: LyricShare
     let run: ClosedRange<Int>
@@ -45,15 +45,14 @@ struct LyricCard: View {
                 .scaledFont(13, weight: .bold)
                 .foregroundStyle(theme.textSecondary)
         }
-        .padding(28)
-        .frame(width: Self.size.width, height: Self.size.height)
-        .background {
-            if let mesh = shared.mesh { ArtworkMesh(mesh: mesh) } else { theme.panel }
-        }
-        .environment(\.theme, theme)
-        // Bold Text too, unseen by the renderer, so preview and export match
-        .dynamicTypeSize(.large)
-        .environment(\.legibilityWeight, .regular)
+        .shareCard(mesh: shared.mesh)
+    }
+
+    /// Small, as a card draws it, any copy already in memory first
+    static func artwork(_ url: String?) async -> CGImage? {
+        guard let url else { return nil }
+        if let image = ArtworkImage.cachedAnySize(url, preferring: ImagePipeline.smallEdge, scale: exportScale) { return image }
+        return await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.smallEdge)
     }
 
     private func lines(size: CGFloat) -> some View {
@@ -64,5 +63,20 @@ struct LyricCard: View {
         }
         .scaledFont(size, weight: .bold)
         .foregroundStyle(Self.theme.text)
+    }
+}
+
+extension View {
+    /// A shared card's size, look and type, the lyric card's and Replay's
+    func shareCard(mesh: [RGB]?) -> some View {
+        padding(28)
+            .frame(width: LyricCard.size.width, height: LyricCard.size.height, alignment: .topLeading)
+            .background {
+                if let mesh { ArtworkMesh(mesh: mesh) } else { LyricCard.theme.panel }
+            }
+            .environment(\.theme, LyricCard.theme)
+            // Bold Text too, unseen by the renderer, so preview and export match
+            .dynamicTypeSize(.large)
+            .environment(\.legibilityWeight, .regular)
     }
 }

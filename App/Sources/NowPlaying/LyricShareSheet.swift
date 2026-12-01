@@ -24,10 +24,7 @@ extension AppModel {
         // In a break, the line sung next
         let start = min(lyrics.lines.prefix(current ?? 0).count(where: { !Lyrics.isBreak($0) }), lines.count - 1)
         let mesh = artwork?.mesh
-        var image = track.thumbnail.flatMap { ArtworkImage.cachedAnySize($0, preferring: ImagePipeline.smallEdge, scale: LyricCard.exportScale) }
-        if image == nil, let url = track.thumbnail {
-            image = await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.smallEdge)
-        }
+        let image = await LyricCard.artwork(track.thumbnail)
         guard sheet == .nowPlaying, player.current?.id == track.id else { return }
         lyricShare = LyricShare(track: track, lines: lines, start: start, artwork: image, mesh: mesh)
     }
@@ -123,10 +120,6 @@ struct LyricShareSheet: View {
 
     /// Handed to iOS's share sheet, Lily itself sends nothing
     private func share() {
-        let renderer = ImageRenderer(content: LyricCard(shared: shared, run: run))
-        renderer.scale = LyricCard.exportScale
-        renderer.isOpaque = true
-        guard let image = renderer.uiImage else { return }
-        app.share(image, title: [shared.track.title, shared.track.artistNames].filter { !$0.isEmpty }.joined(separator: "  •  "))
+        app.share(card: LyricCard(shared: shared, run: run), title: [shared.track.title, shared.track.artistNames].filter { !$0.isEmpty }.joined(separator: "  •  "))
     }
 }
