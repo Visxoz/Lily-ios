@@ -235,7 +235,7 @@ extension PlayerController {
         resolving = Task { [weak self] in
             async let resolved = Result { try await source() }
             // The session starts while the stream resolves off the main actor, not after it. Not offline, where a
-            // song not downloaded fails and would only silence other apps.
+            // song with no copy on the phone fails and would only silence other apps.
             if let self, isPlaying, downloads.online != false { activateAudioSession() }
             let result = await resolved
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
@@ -355,7 +355,7 @@ extension PlayerController {
             return
         }
         playback.failures += 1
-        // Offline, YouTube Music skips songs not downloaded without a word, through the whole queue.
+        // Offline, YouTube Music skips songs with no copy on the phone without a word, through the whole queue.
         let offline = downloads.online == false
         if !offline { say(String(localized: "Couldn't play “\(title)”: \(message)")) }
         if playback.failures < (offline ? queue.count : Self.maxConsecutiveFailures), queue.peekNext(repeat: repeatMode) != nil {
