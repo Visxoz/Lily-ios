@@ -17,6 +17,8 @@
 
 New to sideloading? **[Here's how to get set up](#new-to-sideloading)**.
 
+<a href="https://github.com/Visxoz/lily"><img src="docs/windows.svg" width="300" alt="Lily for Windows"></a>
+
 <br>
 
 <img src="docs/hero.svg" width="100%" alt="Currents downloaded to play offline under the glass tab bar, Now Playing on the moving cover of SZA's SOS, and lyrics from Tame Impala's Currents lit word by word">

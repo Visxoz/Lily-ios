@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="76" viewBox="0 0 360 76">
+  <title>Lily for Windows</title>
+  <defs><style>text { font-family: -apple-system, 'SF Pro Display', system-ui, 'Segoe UI Variable Display', 'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif; }</style></defs>
+  <rect x="0.5" y="0.5" width="359" height="75" rx="18" fill="#221a28" stroke="#ffffff" stroke-opacity="0.08"/>
+  <g fill="#d65db1"><rect x="25" y="22" width="15" height="15" rx="1.5"/><rect x="42" y="22" width="15" height="15" rx="1.5"/><rect x="25" y="39" width="15" height="15" rx="1.5"/><rect x="42" y="39" width="15" height="15" rx="1.5"/></g>
+  <text x="72" y="36" font-size="20" font-weight="700" fill="#ffffff">Lily for Windows</text>
+  <text x="72" y="57" font-size="14" fill="#98989d">Windows 10 and 11 · free</text>
+  <g fill="none" stroke="#98989d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(318 26)"><path d="M2 18 L16 4 M6 3 H17 V14"/></g>
+</svg>
