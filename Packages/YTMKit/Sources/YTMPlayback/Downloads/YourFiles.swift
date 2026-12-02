@@ -39,7 +39,11 @@ struct YourFile: Codable, Sendable {
     private var failing: Set<String> = []
     @ObservationIgnored private var builtPage: (revision: Int, page: Page?)?
     /// Until the list is read, so a save never writes over it
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private(set) var loaded = false
+    /// Read with no entry lost nor a copy set aside, so what the list doesn't name may be swept
+    @ObservationIgnored private(set) var whole = false
+    /// Songs whose artwork is still to keep, once songs may download
+    @ObservationIgnored var artworkDue: Set<String> = []
     /// Shared by every caller until it ends
     @ObservationIgnored private var loading: Task<Void, Never>?
 
@@ -100,7 +104,7 @@ struct YourFile: Codable, Sendable {
             toasts.yield(String(localized: "Couldn't add files. Try again."))
             return
         }
-        var added = 0
+        var added: [String] = []
         var unknown: [String] = []
         var full = false
         for file in picked {
@@ -119,19 +123,24 @@ struct YourFile: Codable, Sendable {
             files[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now)
             failing.remove(id)
             if loudness == nil { unknown.append(id) }
-            added += 1
+            added.append(id)
             changed()
         }
         // Else the count would replace why the rest weren't added
         if !full {
-            toasts.yield(added == picked.count ? String(localized: "Added \(added) songs") : String(localized: "Added \(added) of \(picked.count) songs"))
+            let count = added.count
+            toasts.yield(count == picked.count ? String(localized: "Added \(count) songs") : String(localized: "Added \(count) of \(picked.count) songs"))
         }
         await fillLoudness(of: unknown)
+        artworkDue.formUnion(added)
+        // Not waited on, so the picked files' access ends with the copies
+        Task { await keepArtwork() }
     }
 
     public func remove(_ videoId: String) {
         guard files.removeValue(forKey: videoId) != nil else { return }
         changed()
+        downloads?.letGo([videoId])
         Task { [audio] in await audio.remove([videoId]) }
     }
 
@@ -140,7 +149,24 @@ struct YourFile: Codable, Sendable {
         let ids = Array(files.keys)
         files = [:]
         changed()
+        downloads?.letGo(ids)
         Task { [audio] in await audio.remove(ids) }
+    }
+
+    /// Kept for offline as a download's is, YouTube's else the file's own picture, one song at a time and only where
+    /// songs may download, so a phone merely offline never settles for the picture
+    func keepArtwork() async {
+        guard downloads?.canDownload == true, !artworkDue.isEmpty else { return }
+        let songs = artworkDue.compactMap { id in files[id]?.track.thumbnail.map { (art: $0, file: audio.file(for: id)) } }
+        artworkDue = []
+        await Self.keepArtwork(songs, in: store.downloads)
+    }
+
+    @concurrent
+    private static func keepArtwork(_ songs: [(art: String, file: URL)], in downloads: URL) async {
+        for song in songs {
+            await ImagePipeline.shared.keep(song.art, in: downloads) { FLACTags.picture(reading: song.file) }
+        }
     }
 
     /// YouTube's for the songs, kept only for files still without any
@@ -212,7 +238,10 @@ struct YourFile: Codable, Sendable {
                 loading = nil
                 guard let read else { return }
                 loaded = true
-                files = read
+                whole = read.whole
+                files = read.files
+                // Files added before their artwork was kept, or while it couldn't be fetched, checked once a launch
+                artworkDue = Set(read.files.keys)
                 downloads?.filesChanged()
             }
         }
@@ -222,22 +251,25 @@ struct YourFile: Codable, Sendable {
     /// Nil while locked before first unlock, files gone as after a restore dropped, and files without an entry swept
     /// before it returns, only after the whole list decoded with none set aside, so an entry lost never loses its file
     @concurrent
-    private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> [String: YourFile]? {
+    private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (files: [String: YourFile], whole: Bool)? {
         store.files.keepOutOfBackups()
         guard !store.isUnreadable(.files) else { return nil }
         guard let saved = store.load([String: Readable<YourFile>].self, from: .files) else {
+            // None yet is whole, unless a copy was set aside before
+            let none = !store.exists(.files)
             store.setAside(.files)
-            return [:]
+            return ([:], none && !store.isSetAside(.files))
         }
         let files = saved.compactMapValues(\.value)
+        let whole = files.count == saved.count && !store.isSetAside(.files)
         if files.count < saved.count {
             // Set aside as an undecodable list is, the rest written back at once
             store.setAside(.files)
             store.save(files, to: .files)
-        } else if !store.isSetAside(.files) {
+        } else if whole {
             await audio.removeAll(except: Set(files.keys))
         }
-        return files.filter { audio.file(for: $0.key).exists }
+        return (files.filter { audio.file(for: $0.key).exists }, whole)
     }
 }
 

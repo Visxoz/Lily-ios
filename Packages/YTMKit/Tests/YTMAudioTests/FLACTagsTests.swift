@@ -9,13 +9,55 @@ struct FLACTagsTests {
     }
 
     /// `data` as `name`.flac
-    private func read(_ data: Data, name: String = "Song") throws -> FLACTags {
+    private func written<T>(_ data: Data, name: String = "Song", _ body: (URL) throws -> T) throws -> T {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: name + ".flac")
         try data.write(to: url)
-        return try FLACTags(reading: url)
+        return try body(url)
+    }
+
+    private func read(_ data: Data, name: String = "Song") throws -> FLACTags {
+        try written(data, name: name) { try FLACTags(reading: $0) }
+    }
+
+    private func picture(_ data: Data) throws -> Data? {
+        try written(data) { FLACTags.picture(reading: $0) }
+    }
+
+    private let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]
+    private let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 4, 5]
+
+    @Test func thePictureIsTheFrontCoverElseTheFirst() throws {
+        let back = FLACWriter.picture(png, kind: 4)
+        let comments = FLACWriter.comments(["TITLE=Title"])
+        #expect(try picture(file([(6, back), (4, comments), (6, FLACWriter.picture(jpeg))])) == Data(jpeg))
+        #expect(try picture(file([(6, back), (6, FLACWriter.picture(jpeg, kind: 5))])) == Data(png))
+        #expect(try picture(file([(4, comments)])) == nil)
+    }
+
+    @Test func onlyAJPEGOrPNGIsTaken() throws {
+        let gif = FLACWriter.picture(Array("GIF89a".utf8))
+        let url = FLACWriter.picture(Array("-->https://example.com/a.jpg".utf8))
+        #expect(try picture(file([(6, gif), (6, url), (6, FLACWriter.picture(png, kind: 0))])) == Data(png))
+        #expect(try picture(file([(6, gif)])) == nil)
+    }
+
+    @Test func aPictureOverTheBoundIsPassedOver() throws {
+        let large = jpeg + [UInt8](repeating: 0, count: Int(FLACTags.largestPicture) - jpeg.count + 1)
+        #expect(try picture(file([(6, FLACWriter.picture(large)), (6, FLACWriter.picture(png, kind: 4))])) == Data(png))
+        let largest = Array(large.dropLast())
+        #expect(try picture(file([(6, FLACWriter.picture(largest))])) == Data(largest))
+    }
+
+    @Test func aPictureWhoseLengthsDontHoldIsPassedOver() throws {
+        var past = FLACWriter.picture(jpeg)
+        // The image's length, after the kind, the MIME type, the description and the size
+        past.replaceSubrange(38..<42, with: [0x00, 0x00, 0x10, 0x00])
+        var described = FLACWriter.picture(jpeg)
+        described.replaceSubrange(18..<22, with: [0xFF, 0xFF, 0xFF, 0x7F])
+        #expect(try picture(file([(6, past), (6, described), (6, FLACWriter.picture(png, kind: 4))])) == Data(png))
     }
 
     @Test func readsEachFieldPastAPicture() throws {
@@ -99,6 +141,10 @@ struct FLACTagsTests {
                     #expect(error is AudioFailure, "cut at \(length)")
                 }
             }
+        }
+        let pictured = file([(6, FLACWriter.picture(jpeg))])
+        for length in 0..<pictured.count {
+            #expect(try picture(pictured.prefix(length)) == nil, "cut at \(length)")
         }
     }
 }

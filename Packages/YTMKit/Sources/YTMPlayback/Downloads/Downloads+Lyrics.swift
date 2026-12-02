@@ -68,14 +68,14 @@ import YTMCore
         }
     }
 
-    /// Once the index is read, deletes files of songs no longer downloaded
-    func load(keeping ids: Set<String>) async {
+    /// Deletes files of songs neither downloaded nor held as the user's files, nil ids keeping every one
+    func load(keeping ids: Set<String>?) async {
         let directory = directory
         saved = await onQueue { () -> Set<String> in
             let files = FileManager.default
             var kept = Set<String>()
             for url in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-                if ids.contains(url.lastPathComponent) { kept.insert(url.lastPathComponent) } else { try? files.removeItem(at: url) }
+                if ids?.contains(url.lastPathComponent) != false { kept.insert(url.lastPathComponent) } else { try? files.removeItem(at: url) }
             }
             return kept
         }
@@ -105,9 +105,12 @@ extension Downloads {
     func fetchLyrics() {
         guard lyrics.onScreen, !lyrics.halted, progress.isEmpty, lyrics.loading == nil, !music.lyricsHeld(since: .now), let player = lyrics.player
         else { return }
-        let pending = index.songs.keys.filter { !lyrics.saved.contains($0) && !lyrics.asked.contains($0) }
+        let due = { [lyrics] (id: String) in !lyrics.saved.contains(id) && !lyrics.asked.contains(id) }
+        let pending = index.songs.keys.filter(due) + files.files.keys.filter(due)
         // Failed ones last, so one always refused holds up no other
-        guard let id = pending.first(where: { !lyrics.failed.contains($0) }) ?? pending.first, let song = index.songs[id]?.track else { return }
+        guard let id = pending.first(where: { !lyrics.failed.contains($0) }) ?? pending.first,
+              let song = index.songs[id]?.track ?? files.files[id]?.track
+        else { return }
         // The player's cached lyrics need no request
         if let held = player.lyricsCache[id] {
             lyrics.asked.insert(id)
@@ -139,8 +142,8 @@ extension Downloads {
         }
     }
 
-    /// Downloaded songs only, others stay in the player's cache
+    /// Songs downloaded or held as the user's files only, others stay in the player's cache
     func keepLyrics(_ found: Lyrics?, for id: String) {
-        if index.songs[id] != nil { lyrics.save(found, for: id) }
+        if index.songs[id] != nil || files.has(id) { lyrics.save(found, for: id) }
     }
 }

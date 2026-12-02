@@ -207,9 +207,9 @@ extension Downloads {
 
     /// Albums' and playlists' own covers, which their songs' artwork doesn't include.
     private func keepCollectionArtwork() {
-        let covers = index.collections.compactMap(\.thumbnail)
+        let (covers, folder) = (index.collections.compactMap(\.thumbnail), store.downloads)
         Task {
-            for cover in covers { await ImagePipeline.shared.keep(cover) }
+            for cover in covers { await ImagePipeline.shared.keep(cover, in: folder) }
         }
     }
 

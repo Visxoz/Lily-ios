@@ -1,9 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
-import ImageIO
 import os
-import UniformTypeIdentifiers
 
 /// Apple's 1:1 and 3:4 clips.
 public enum MotionShape: String, Sendable, CaseIterable {
@@ -291,11 +289,7 @@ public actor MotionArtwork {
         frames.maximumSize = CGSize(width: stillEdge, height: stillEdge * 4 / 3)
         frames.appliesPreferredTrackTransform = true
         guard let still = try? await frames.image(at: .zero).image else { return nil }
-        let data = NSMutableData()
-        if let jpeg = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) {
-            CGImageDestinationAddImage(jpeg, still, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-            if CGImageDestinationFinalize(jpeg) { try? (data as Data).write(to: file, options: .atomic) }
-        }
+        try? ImagePipeline.jpeg(still)?.write(to: file, options: .atomic)
         return still
     }
 

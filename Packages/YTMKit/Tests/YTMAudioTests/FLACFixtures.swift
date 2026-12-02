@@ -130,6 +130,13 @@ enum FLACWriter {
         }
     }
 
+    /// A PICTURE block's body, of `kind` 3 the front cover
+    static func picture(_ image: [UInt8], kind: UInt32 = 3) -> [UInt8] {
+        let mime = Array("image/jpeg".utf8)
+        return MP4Writer.u32(kind) + MP4Writer.u32(UInt32(mime.count)) + mime + MP4Writer.u32(0) + [UInt8](repeating: 0, count: 16)
+            + MP4Writer.u32(UInt32(image.count)) + image
+    }
+
     /// A VORBIS_COMMENT block's body, `count` stated in place of the comments' own
     static func comments(_ comments: [String], count: Int? = nil) -> [UInt8] {
         func length(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }

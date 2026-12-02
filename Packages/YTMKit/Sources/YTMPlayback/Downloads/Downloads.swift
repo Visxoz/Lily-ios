@@ -65,6 +65,10 @@ import YTMCore
     @ObservationIgnored private(set) var watching: Task<Void, Never>?
     /// Until the launch's own requests settle, so downloads don't slow Home or the first song.
     @ObservationIgnored private(set) var held = true
+    /// So what it holds is known
+    @ObservationIgnored private var indexRead = false
+    /// The index and the user's files were read whole, so kept lyrics and artwork no song names may be swept
+    @ObservationIgnored private var sweeps = false
     /// Finished songs save the index at most every 10 s, as it holds every song and a big download
     /// would otherwise rewrite it once a song.
     @ObservationIgnored private let indexSaving = Debounce(after: .seconds(10))
@@ -74,7 +78,7 @@ import YTMCore
     @ObservationIgnored let history: LocalHistory
     @ObservationIgnored let toasts: AsyncStream<String>.Continuation
     @ObservationIgnored private let chooser: StreamChooser
-    @ObservationIgnored private let store: FileStore
+    @ObservationIgnored let store: FileStore
     @ObservationIgnored private let audio: AudioDownloader
     @ObservationIgnored let lyrics: DownloadedLyrics
     /// A song held as the user's file is had, so never fetched while it is
@@ -169,6 +173,8 @@ import YTMCore
         resting = nil
         reconcile()
         refreshIfDue()
+        // Once the launch has settled
+        if !held, !files.artworkDue.isEmpty { Task { [files] in await files.keepArtwork() } }
     }
 
     func stream(for videoId: String) -> ResolvedStream? {
@@ -185,18 +191,20 @@ import YTMCore
 
     /// Must finish before the player restores its song, which may be downloaded or the user's file.
     func load() async {
-        if let saved = await Self.read(store, audio) {
+        let saved = await Self.read(store, audio)
+        if let saved {
             index = saved
-            await lyrics.load(keeping: Set(index.songs.keys))
             // Clears files left by downloads cut short. Only after a good read, as an unreadable
             // index's songs are still on the phone.
-            let (audio, keys, artwork) = (audio, Set(index.songs.values.map(\.key)), keptArtwork)
-            Task {
-                await audio.removeAll(except: keys)
-                await ImagePipeline.shared.keepOnly(artwork)
-            }
+            let (audio, keys) = (audio, Set(index.songs.values.map(\.key)))
+            Task { await audio.removeAll(except: keys) }
         }
         await files.load()
+        // Kept for the user's files too, so swept only once both lists are read whole
+        indexRead = saved != nil
+        sweeps = indexRead && files.whole
+        await lyrics.load(keeping: sweeps ? Set(index.songs.keys).union(files.files.keys) : nil)
+        letGo([])
         watchNetwork()
     }
 
@@ -236,12 +244,9 @@ import YTMCore
         if !unwanted.isEmpty {
             index.songs = index.songs.filter { wantedIDs.contains($0.key) }
             outOfRoom = false
-            lyrics.remove(unwanted.map(\.track.id))
-            let (audio, keys, artwork) = (audio, unwanted.map(\.key), keptArtwork)
-            Task {
-                await audio.remove(keys)
-                await ImagePipeline.shared.keepOnly(artwork)
-            }
+            let (audio, keys) = (audio, unwanted.map(\.key))
+            Task { await audio.remove(keys) }
+            letGo(unwanted.map(\.track.id))
         }
         if saving || !unwanted.isEmpty { saveNow() }
         guard canDownload, !held, !outOfRoom, resting == nil else { return }
@@ -252,23 +257,32 @@ import YTMCore
         fetchLyrics()
     }
 
-    /// Wanted songs' artwork, downloaded or not yet, and collections' covers.
+    /// Wanted songs' artwork, downloaded or not yet, collections' covers, and the songs' of the user's files
     var keptArtwork: Set<String> {
-        Set(wanted.compactMap(\.thumbnail) + index.collections.compactMap(\.thumbnail))
+        Set(wanted.compactMap(\.thumbnail) + index.collections.compactMap(\.thumbnail) + files.files.values.compactMap(\.track.thumbnail))
+    }
+
+    /// Their kept lyrics and artwork go unless a download or the user's file still needs them
+    func letGo(_ ids: [String]) {
+        // Only once both lists are read, as an unread one's songs may still need them
+        if indexRead, files.loaded { lyrics.remove(ids.filter { index.songs[$0] == nil && !files.has($0) }) }
+        guard sweeps else { return }
+        let (artwork, folder) = (keptArtwork, store.downloads)
+        Task { await ImagePipeline.shared.keepOnly(artwork, in: folder) }
     }
 
     private func start(_ track: Track) {
         serial += 1
         let serial = serial
         progress[track.id] = DownloadProgress()
-        let (music, chooser, audio, quality) = (music, chooser, audio, settings.value.downloadQuality)
+        let (music, chooser, audio, quality, folder) = (music, chooser, audio, settings.value.downloadQuality, store.downloads)
         let report: @Sendable (Double) -> Void = { [weak self] fraction in
             Task { @MainActor in self?.progressed(track.id, serial, fraction) }
         }
         let task = Task { [weak self] in
             let result = await Result { () async throws -> ResolvedStream in
                 // Alongside the song rather than after it, so the slot frees sooner.
-                let artwork = Task { if let art = track.thumbnail { await ImagePipeline.shared.keep(art) } }
+                let artwork = Task { if let art = track.thumbnail { await ImagePipeline.shared.keep(art, in: folder) } }
                 defer { artwork.cancel() }
                 let signedIn = await music.isSignedIn
                 var stream = try await chooser.resolve(
@@ -409,7 +423,8 @@ import YTMCore
     @concurrent
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> DownloadIndex? {
         store.downloads.keepOutOfBackups()
-        guard var index = store.load(DownloadIndex.self, from: .downloads) else { return nil }
+        // None yet is a good read, as a phone with the user's files alone has none
+        guard var index = store.load(DownloadIndex.self, from: .downloads) else { return store.exists(.downloads) ? nil : DownloadIndex() }
         index.songs = index.songs.filter { audio.file(for: $0.value.key).exists }
         return index
     }

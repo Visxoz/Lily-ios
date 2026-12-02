@@ -20,6 +20,12 @@ public struct FLACTags: Sendable, Equatable {
     /// Real files hold a handful, so endless padding ends the walk
     static let maxBlocks = 128
     private static let vorbisComment: UInt32 = 4
+    private static let pictureBlock: UInt32 = 6
+    private static let frontCover: UInt64 = 3
+    /// A larger picture is passed over, as covers run to a few MB
+    static let largestPicture: Int64 = 8 << 20
+    /// Enough for a picture block's fields before its image
+    private static let pictureHead: Int64 = 4_096
     /// Well past any real gain
     private static let gains = -30.0...30.0
     private static let wanted: Set = ["TITLE", "ARTIST", "ALBUM", "REPLAYGAIN_TRACK_GAIN"]
@@ -67,25 +73,14 @@ public struct FLACTags: Sendable, Equatable {
         try Int(reader.take(4).reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
     }
 
-    /// In the demuxer's order, any ID3v2 tag, the marker, STREAMINFO first, then the other blocks
+    /// STREAMINFO first, then the other blocks
     private static func read(_ file: FileHandle, name: String) throws -> FLACTags {
         let bytes = try Int64(file.seekToEnd())
-        var offset: Int64 = 0
-        var head = try header(file, at: offset)
-        if head.id == FLAC.tag {
-            offset = Int64(head.length) + (head.size ?? 0)
-            head = try header(file, at: offset)
-        }
-        guard head.id == FLAC.marker else { throw AudioFailure.unsupported }
-        offset += Int64(head.length)
         var stream: FLAC.StreamInfo?
         // Nil until the first comment block, the only one read
         var tagged: [String: [String]]?
-        for _ in 0..<maxBlocks {
-            let block = try header(file, at: offset)
-            guard block.id < FLAC.audio, let size = block.size else { throw AudioFailure.damaged }
-            let body = offset + Int64(block.length)
-            switch block.id & 0x7F {
+        try walk(file) { type, body, size in
+            switch type {
             case FLAC.streamInfo where stream == nil && size == 34:
                 stream = try read(file, at: body, count: 34).withUnsafeBytes { try FLAC.StreamInfo($0) }
             // Type 127 is forbidden
@@ -97,8 +92,6 @@ public struct FLACTags: Sendable, Equatable {
             default:
                 break
             }
-            offset = body + size
-            if block.id & 0x80 != 0 { break }
         }
         guard let stream else { throw AudioFailure.damaged }
         let comments = tagged ?? [:]
@@ -110,6 +103,47 @@ public struct FLACTags: Sendable, Equatable {
             album: comments["ALBUM"]?.first, seconds: stream.duration, bytes: bytes,
             gain: comments["REPLAYGAIN_TRACK_GAIN"]?.first.flatMap(gain)
         )
+    }
+
+    /// In the demuxer's order, any ID3v2 tag, the marker, then each block's type, where its body starts and its size
+    private static func walk(_ file: FileHandle, _ each: (_ type: UInt32, _ body: Int64, _ size: Int64) throws -> Void) throws {
+        var offset: Int64 = 0
+        var head = try header(file, at: offset)
+        if head.id == FLAC.tag {
+            offset = Int64(head.length) + (head.size ?? 0)
+            head = try header(file, at: offset)
+        }
+        guard head.id == FLAC.marker else { throw AudioFailure.unsupported }
+        offset += Int64(head.length)
+        for _ in 0..<maxBlocks {
+            let block = try header(file, at: offset)
+            guard block.id < FLAC.audio, let size = block.size else { throw AudioFailure.damaged }
+            let body = offset + Int64(block.length)
+            try each(block.id & 0x7F, body, size)
+            offset = body + size
+            if block.id & 0x80 != 0 { break }
+        }
+    }
+
+    /// A picture block's kind and where its JPEG or PNG lies, nil for any other image or one over `largestPicture`
+    private static func image(_ file: FileHandle, at body: Int64, size: Int64) throws -> (kind: UInt64, range: Range<Int64>)? {
+        // shortcut: a description past the head passes the picture over, read the head in parts should taggers write long ones
+        let head = try read(file, at: body, count: Int(min(size, pictureHead)))
+        return try? head.withUnsafeBytes { bytes throws -> (kind: UInt64, range: Range<Int64>)? in
+            var reader = ByteReader(bytes)
+            let kind = try reader.uint(4)
+            // The image's own bytes tell its type, so the MIME type is passed over
+            try reader.skip(Int(reader.uint(4)))
+            // The description, then the size and colours
+            try reader.skip(Int(reader.uint(4)) + 16)
+            let length = try Int64(reader.uint(4))
+            let start = body + Int64(reader.offset)
+            let magic = try Array(reader.take(4))
+            guard length <= largestPicture, start + length <= body + size,
+                  magic.starts(with: [0xFF, 0xD8, 0xFF]) || magic == [0x89, 0x50, 0x4E, 0x47]
+            else { return nil }
+            return (kind, start..<start + length)
+        }
     }
 
     private static func header(_ file: FileHandle, at offset: Int64) throws -> ElementWalker.Header {
@@ -137,5 +171,20 @@ extension FLACTags {
         } catch {
             throw error as? AudioFailure ?? .damaged
         }
+    }
+
+    /// The front cover, else the first picture, nil without a JPEG or PNG one or for a file that won't read
+    public static func picture(reading url: URL) -> Data? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        // Where each lies, so only the one taken is read
+        var front: Range<Int64>?
+        var first: Range<Int64>?
+        try? walk(file) { type, body, size in
+            guard type == pictureBlock, front == nil, let found = try image(file, at: body, size: size) else { return }
+            if found.kind == frontCover { front = found.range } else if first == nil { first = found.range }
+        }
+        guard let range = front ?? first else { return nil }
+        return try? read(file, at: range.lowerBound, count: range.count)
     }
 }

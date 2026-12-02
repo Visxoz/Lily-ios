@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import os
+import UniformTypeIdentifiers
 
 /// Artwork decoded off the main actor at the size shown, from memory, then the downloads' artwork, then
 /// `HTTP.media`'s disk URL cache, then the network.
@@ -26,7 +27,9 @@ public final class ImagePipeline: Sendable {
     private static let prefetchWidth = 4
     private static let log = Logger(subsystem: "Lily", category: "ImagePipeline")
     /// Downloaded songs' artwork, at the player's size, which serves every smaller one.
-    private static let kept = FileStore.shared.downloads.appending(path: "Artwork", directoryHint: .isDirectory)
+    private static let kept = artwork(in: FileStore.shared.downloads)
+    /// Past this a picture isn't decoded, as one declaring a huge size would need hundreds of MB
+    static let maxPixels = 40_000_000
     /// How long the URL cache's copy is used before it is fetched again, as artwork can change under the same URL.
     private static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
@@ -92,30 +95,54 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    /// Keeps `url`'s artwork on the phone until `keepOnly` lets it go, so it shows offline.
+    /// Keeps `url`'s artwork in the `downloads` folder until `keepOnly` lets it go, so it shows offline, else `picture`,
+    /// read only when the artwork is gone for good or its host isn't one the app uses
     @concurrent
-    public func keep(_ url: String) async {
-        let file = Self.keptFile(url)
-        guard !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)),
-              let request = Self.requestURL(url, edge: Self.playerEdge),
-              let data = try? await HTTP.data(for: URLRequest(url: request), session: HTTP.media).0
-        else { return }
-        try? FileManager.default.createDirectory(at: Self.kept, withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+    public func keep(_ url: String, in downloads: URL, else picture: @Sendable () -> Data? = { nil }) async {
+        let folder = Self.artwork(in: downloads)
+        let file = Self.keptFile(url, in: folder)
+        guard !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
+        var data: Data?
+        if let request = Self.requestURL(url, edge: Self.playerEdge) {
+            do {
+                data = try await HTTP.data(for: URLRequest(url: request), session: HTTP.media).0
+            } catch {
+                // A lost connection or a refusal that may pass leaves it for another time
+                guard let status = (error as? YTMError)?.status, [404, 410].contains(status) else { return }
+            }
+        }
+        // shortcut: a song sharing the dead URL shows the picture too, key pictures by song should one differ
+        // Empty for a picture that won't do, so it isn't read again and `fetch` passes over it
+        let kept = data ?? picture().flatMap { Self.decode($0, edge: Self.playerEdge) }.flatMap(Self.jpeg) ?? Data()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? kept.write(to: file, options: .atomic)
+    }
+
+    /// For keeping on disk
+    static func jpeg(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let jpeg = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(jpeg, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        return CGImageDestinationFinalize(jpeg) ? data as Data : nil
     }
 
     @concurrent
-    public func keepOnly(_ urls: Set<String>) async {
-        let names = Set(urls.map { Self.keptFile($0).lastPathComponent })
-        let files = (try? FileManager.default.contentsOfDirectory(at: Self.kept, includingPropertiesForKeys: nil)) ?? []
+    public func keepOnly(_ urls: Set<String>, in downloads: URL) async {
+        let folder = Self.artwork(in: downloads)
+        let names = Set(urls.map { Self.keptFile($0, in: folder).lastPathComponent })
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in files where !names.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
     }
 
-    private static func keptFile(_ url: String) -> URL {
+    private static func artwork(in downloads: URL) -> URL {
+        downloads.appending(path: "Artwork", directoryHint: .isDirectory)
+    }
+
+    private static func keptFile(_ url: String, in folder: URL = kept) -> URL {
         let name = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
-        return kept.appending(path: name)
+        return folder.appending(path: name)
     }
 
     /// By what is requested, so artwork stored at different sizes shares one decode and download; a cut one by width.
@@ -207,7 +234,8 @@ public final class ImagePipeline: Sendable {
         guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= maxPixels / height
         else { return nil }
         // ImageIO bounds the longer side, while the view crops to fill, so the shorter side must reach the edge drawn.
         // Never scaled up.
@@ -216,7 +244,8 @@ public final class ImagePipeline: Sendable {
         let longest = shorter > edge ? (longer * edge + shorter - 1) / shorter : longer
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(longest, 1),
+            // An extreme shape is bounded too, as a song file's own picture may be any
+            kCGImageSourceThumbnailMaxPixelSize: min(max(longest, 1), edge * 4),
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ] as CFDictionary

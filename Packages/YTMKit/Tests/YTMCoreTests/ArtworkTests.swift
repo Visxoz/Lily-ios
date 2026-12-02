@@ -212,6 +212,41 @@ private actor DownloadLog {
         let whole = try #require(ImagePipeline.decode(data as Data, edge: 600))
         #expect((whole.width, whole.height) == (400, 300), "never scaled up")
         #expect(ImagePipeline.decode(Data("not an image".utf8), edge: 100) == nil)
+        let kept = try #require(ImagePipeline.jpeg(scaled).flatMap { ImagePipeline.decode($0, edge: 150) })
+        #expect((kept.width, kept.height) == (200, 150), "kept as JPEG and read back")
+    }
+
+    @Test func keptArtworkIsSweptInItsOwnFolderAlone() async throws {
+        let folders = (0..<2).map { _ in FileManager.default.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)") }
+        defer { for folder in folders { try? FileManager.default.removeItem(at: folder) } }
+        let strays = folders.map { $0.appending(path: "Artwork/stray") }
+        for stray in strays {
+            try FileManager.default.createDirectory(at: stray.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: stray)
+        }
+        await ImagePipeline.shared.keepOnly([], in: folders[0])
+        #expect(strays.map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } == [false, true])
+    }
+
+    @Test func aPictureStandsInWhereTheArtworkCantBeHadAndOneThatWontDoIsSettled() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let picture = try #require(ImagePipeline.jpeg(image(40, 30) { x, _ in (UInt8(x), 0, 0) }))
+        // Hosts off the allowlist, so nothing is fetched
+        await ImagePipeline.shared.keep("https://example.com/a.jpg", in: folder) { picture }
+        await ImagePipeline.shared.keep("https://example.com/b.jpg", in: folder) { Data("not an image".utf8) }
+        await ImagePipeline.shared.keep("https://example.com/b.jpg", in: folder) { picture }
+        let kept = try FileManager.default.contentsOfDirectory(at: folder.appending(path: "Artwork"), includingPropertiesForKeys: nil)
+            .map { try Data(contentsOf: $0) }
+        #expect(kept.count == 2 && kept.contains(Data()), "the junk kept empty, not read again")
+        let decoded = try #require(kept.first { !$0.isEmpty }.flatMap { ImagePipeline.decode($0, edge: 30) })
+        #expect((decoded.width, decoded.height) == (40, 30))
+    }
+
+    @Test func anExtremeShapeIsBoundedOnItsLongerSide() throws {
+        let data = try #require(ImagePipeline.jpeg(image(100, 2_000) { _, y in (UInt8(y % 256), 0, 0) }))
+        let bounded = try #require(ImagePipeline.decode(data, edge: 50))
+        #expect((bounded.width, bounded.height) == (10, 200), "four times the edge, not the 1000 its shorter side asks")
     }
 
     @Test func cutsAWideDecodeToTheWidthShownAboutItsMiddle() throws {

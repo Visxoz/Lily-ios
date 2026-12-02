@@ -7,12 +7,19 @@ import Testing
 @MainActor
 struct YourFilesTests {
     /// A file of four bytes, as nothing here reads it
-    private func add(_ id: String, to rig: Rig, gain: Double? = -8) async throws {
+    private func add(_ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil) async throws {
         let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac")
         try Data("fLaC".utf8).write(to: source)
         defer { try? FileManager.default.removeItem(at: source) }
         let tags = FLACTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: gain)
-        await rig.player.files.add([PickedFLAC(url: source, tags: tags, song: song(id))])
+        await rig.player.files.add([PickedFLAC(url: source, tags: tags, song: track ?? song(id))])
+    }
+
+    /// Its artwork on a host off the allowlist, so never fetched, and the file has no picture
+    private func pictured(_ id: String) -> YTMCore.Track {
+        var track = song(id)
+        track.thumbnail = "https://example.com/\(id).jpg"
+        return track
     }
 
     private func streamed(_ id: String, _ rig: Rig) -> Bool {
@@ -208,8 +215,12 @@ struct YourFilesTests {
         var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(["a": entry("a")])) as? [String: Any])
         saved["b"] = ["track": 3]
         try JSONSerialization.data(withJSONObject: saved).write(to: list(of: folder))
+        let lyrics = store.downloads.appending(path: "Lyrics/b")
+        try FileManager.default.createDirectory(at: lyrics.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: lyrics)
         let rig = await started(Rig(store: store))
         #expect(rig.player.files.holds("a") && !rig.player.files.has("b"))
+        #expect(lyrics.exists, "kept with the lost entry's file")
         try await add("c", to: rig)
         let next = await started(Rig(store: store))
         await next.yieldToTasks()
@@ -237,6 +248,60 @@ struct YourFilesTests {
         #expect(downloads.songCount == 0, "nor counts as downloaded")
         rig.player.files.remove("a")
         #expect(downloads.progress["a"] != nil, "fetched once the file goes")
+    }
+
+    @Test func aFilesLyricsAndArtworkAreKeptTillNoDownloadNorFileNeedsThem() async throws {
+        let rig = await started()
+        let lyrics = Lyrics(lines: ["la"])
+        rig.music.set { $0.lyrics["a"] = lyrics }
+        let (a, b) = (pictured("a"), pictured("b"))
+        try await add("a", to: rig, song: a)
+        try await add("b", to: rig, song: b)
+        rig.player.downloads.setOnScreen(true)
+        rig.player.downloads.resume()
+        while let pass = rig.player.downloads.lyrics.loading { await pass.value }
+        let fetched = await rig.player.downloads.lyrics.read("a")
+        #expect(fetched == .some(lyrics) && rig.player.downloads.lyrics.saved == ["a", "b"])
+
+        // Nothing is swept beside an index that won't decode, whose songs may be on the phone
+        let stray = rig.store.downloads.appending(path: "Lyrics/stray")
+        try Data().write(to: stray)
+        rig.store.save(["not", "an index"], to: .downloads)
+        let unread = await started(Rig(store: rig.store))
+        unread.player.downloads.letGo(["stray"])
+        #expect(unread.player.downloads.lyrics.saved == ["a", "b", "stray"])
+
+        // A phone with files alone has no downloads index, yet reads them offline and sweeps the rest
+        try FileManager.default.removeItem(at: rig.store.downloads.deletingLastPathComponent().appending(path: "downloads.json"))
+        let next = await started(Rig(store: rig.store))
+        let downloads = next.player.downloads
+        downloads.follow(online: false, metered: false)
+        let kept = await downloads.lyrics.read("a")
+        #expect(kept == .some(lyrics) && downloads.lyrics.saved == ["a", "b"] && !stray.exists)
+        #expect(downloads.keptArtwork == ["https://example.com/a.jpg", "https://example.com/b.jpg"])
+
+        downloads.index.singles = [a]
+        downloads.index.songs = ["a": DownloadedSong(track: a, stream: FakeMusic.stream("a"), added: .now)]
+        next.player.files.remove("a")
+        next.player.files.remove("b")
+        #expect(downloads.lyrics.saved == ["a"] && downloads.keptArtwork == ["https://example.com/a.jpg"], "a's download still needs them")
+        downloads.remove(a)
+        #expect(downloads.lyrics.saved.isEmpty && downloads.keptArtwork.isEmpty)
+    }
+
+    @Test func aListSetAsideStillLetsARemovedDownloadsLyricsGo() async throws {
+        let (store, _) = try store(holding: [])
+        store.save(["not", "a list"], to: .files)
+        let rig = await started(Rig(store: store))
+        let downloads = rig.player.downloads
+        downloads.index.singles = [song("a")]
+        downloads.index.songs = ["a": DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)]
+        downloads.setOnScreen(true)
+        downloads.resume()
+        while let pass = downloads.lyrics.loading { await pass.value }
+        #expect(downloads.lyrics.saved == ["a"])
+        downloads.remove(song("a"))
+        #expect(downloads.lyrics.saved.isEmpty)
     }
 
     @Test func theSameFileIsKnownByItsLength() async throws {

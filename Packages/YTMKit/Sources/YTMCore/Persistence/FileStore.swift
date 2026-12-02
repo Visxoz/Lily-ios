@@ -104,6 +104,11 @@ public final class FileStore: Sendable {
         }
     }
 
+    /// Waits for saves already queued, so call it off the main actor
+    package func exists(_ file: StoreFile) -> Bool {
+        isThere(url(file))
+    }
+
     /// For an undecodable file, one locked before first unlock stays
     public func setAside(_ file: StoreFile) {
         let url = url(file)
@@ -115,8 +120,12 @@ public final class FileStore: Sendable {
 
     /// Waits for queued saves so call it off the main actor
     package func isSetAside(_ file: StoreFile) -> Bool {
-        let url = Self.aside(url(file))
-        return queue.sync { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+        isThere(Self.aside(url(file)))
+    }
+
+    /// After queued saves
+    private func isThere(_ url: URL) -> Bool {
+        queue.sync { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
     }
 
     private static func aside(_ url: URL) -> URL {
