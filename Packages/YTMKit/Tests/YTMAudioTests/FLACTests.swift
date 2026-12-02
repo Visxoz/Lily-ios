@@ -119,7 +119,8 @@ struct FLACTests {
         #expect(try DecodableFile(file).decode() == decoded(blocks))
     }
 
-    /// Behind an ID3v2 tag and a large picture of sync bytes, with three points and a placeholder in its seek table
+    /// Behind an ID3v2 tag and a large picture of sync bytes, with three points and a placeholder in its seek table,
+    /// decoding exactly from each point's packets alone
     @Test func resumesAtEachPointOfTheSeekTable() throws {
         let (plain, left) = try Fixtures.flac(frames: 60_000, bits: 16, rate: 44_100)
         let original = try Fixtures.parse(plain, piece: plain.count)
@@ -134,15 +135,19 @@ struct FLACTests {
         #expect(Fixtures.entries(whole) == Fixtures.entries(original).map { [$0[0] + shift, $0[1], $0[2]] })
         #expect(whole.seekPoints.map(\.frame) == points.map { $0.frame })
         #expect(whole.seekPoints.map(\.offset) == points.map { Int64($0.offset + audioStart + shift) })
+        let decodable = try DecodableFile(file)
         for point in whole.seekPoints.dropFirst() {
             let resumed = whole.resumed(at: point)
             try file[Int(point.offset)...].withUnsafeBytes { try resumed.parse($0) }
             let first = try #require(whole.packets.entries.firstIndex { Int64($0.offset) == point.offset })
             #expect(Fixtures.entries(resumed) == Array(Fixtures.entries(whole)[first...]), "from \(point.offset)")
             #expect(resumed.packets.firstFrame == point.frame)
+            let target = Int(point.frame) + 100
+            let part = try decodable.decode(from: Int64(target), limit: 2_000, packets: resumed.packets)
+            #expect(part == Array(left[target...].prefix(2_000)), "from \(point.offset)")
         }
         #expect(try Fixtures.entries(Fixtures.parse(file, piece: 1)) == Fixtures.entries(whole))
-        #expect(try DecodableFile(file).decode() == left)
+        #expect(try decodable.decode() == left)
     }
 
     @Test func refusesFLACItCannotPlayRight() throws {
@@ -193,26 +198,30 @@ struct FLACTests {
         #expect(throws: AudioFailure.unsupported) { try Fixtures.parse(file, piece: 4_096) }
     }
 
-    /// Frames of 64 samples, each its own, so any frame lost or moved shows
-    private func distinctBlocks(_ count: Int) -> [[Int16]] {
-        (0..<count).map { block in (0..<64).map { Int16(($0 + 7 * block) * 997 % 20_000 - 10_000) } }
+    /// Frames of `size` samples, each its own, so any frame lost or moved shows
+    private func distinctBlocks(_ count: Int, size: Int = 64) -> [[Int16]] {
+        (0..<count).map { block in (0..<size).map { Int16(($0 + 7 * block) * 997 % 20_000 - 10_000) } }
     }
 
     private func decoded(_ blocks: [[Int16]]) -> [Float] {
         blocks.joined().map { Float($0) / 32_768 }
     }
 
-    /// A corrupt sample byte costs the frames starting within a verbatim frame's length of its frame's start, past which
-    /// reading resumes, a chance header there leaving its rate to STREAMINFO passed over
-    @Test func resyncsAfterACorruptFrame() throws {
+    /// A corrupt sample byte costs its own frame alone, the next found within it, or with that one corrupt too the
+    /// frames starting within a verbatim frame's length, a chance header past it leaving its rate to STREAMINFO passed
+    /// over
+    @Test(arguments: [[3], [3, 4]])
+    func resyncsAfterACorruptFrame(corrupt: [Int]) throws {
         var blocks = distinctBlocks(10)
         blocks[4].replaceSubrange(2..<6, with: falseSync(number: 5, deferring: true))
         let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
         let size = frames[0].count
         var file = FLACWriter.stream(frames, blockSizes: 64...64, total: 640, maxFrameSize: size)
         let start = file.count - frames.joined().count
-        file[start + 3 * size + 20] ^= 0x55
-        let kept = (0..<10).filter { $0 != 3 && $0 != 4 }
+        for frame in corrupt {
+            file[start + frame * size + 30] ^= 0x55
+        }
+        let kept = (0..<10).filter { !corrupt.contains($0) }
         for piece in [1, 7, file.count] {
             let source = try Fixtures.parse(file, piece: piece)
             #expect(Fixtures.entries(source) == kept.map { [start + $0 * size, size, 64] }, "pieces of \(piece) bytes")
@@ -221,15 +230,16 @@ struct FLACTests {
     }
 
     /// A damaged header costs its own frame alone, as the frame before ends where a sync code follows its CRC zero,
-    /// with STREAMINFO's longest frame unknown
-    @Test func keepsTheFrameBeforeADamagedHeader() throws {
+    /// with STREAMINFO's longest frame unknown, or its sync code so no header is seen there
+    @Test(arguments: [4, 0])
+    func keepsTheFrameBeforeADamagedHeader(byte: Int) throws {
         let blocks = distinctBlocks(10)
         let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
         let size = frames[0].count
         var file = FLACWriter.stream(frames, blockSizes: 64...64, total: 640)
         let start = file.count - frames.joined().count
-        // Frame 5's number, which its CRC-8 then fails
-        file[start + 5 * size + 4] ^= 0x01
+        // Frame 5's number, which its CRC-8 then fails, or its first sync byte
+        file[start + 5 * size + byte] ^= 0x01
         let kept = (0..<10).filter { $0 != 5 }
         for piece in [1, 7, file.count] {
             let source = try Fixtures.parse(file, piece: piece)
@@ -247,7 +257,7 @@ struct FLACTests {
         var file = FLACWriter.stream(frames, blockSizes: 64...64, total: 640)
         let start = file.count - frames.joined().count
         file[start + 2 * size + 9 + 2 * 40] ^= 0x55
-        // Short of frame 4, the first past a verbatim frame's length from frame 2
+        // Short of frame 4, whose header proves frame 3
         let partial = try Fixtures.parse(file.prefix(start + 4 * size), piece: 1)
         #expect(Fixtures.entries(partial).map { $0[0] } == (0..<3).map { start + $0 * size })
         let decodable = try DecodableFile(file)
@@ -260,8 +270,103 @@ struct FLACTests {
         }
         #expect(try decoder.supply(state) == .waiting)
         #expect(out == decoded(Array(blocks[..<2])))
-        let kept = (0..<10).filter { $0 != 2 && $0 != 3 }
+        let kept = (0..<10).filter { $0 != 2 }
         #expect(Fixtures.entries(decodable.source) == kept.map { [start + $0 * size, size, 64] })
+        #expect(try decodable.decode() == decoded(kept.map { blocks[$0] }))
+    }
+
+    /// A file cut short plays and reports the frames before the cut, its last frame left out though listed at a chance
+    /// CRC zero, but kept when the cut is at its end or within the next header, after a damaged last header, or in a
+    /// file cut from a longer one that keeps its STREAMINFO, while the whole file keeps STREAMINFO's length
+    @Test func reportsTheLengthACutFilePlays() throws {
+        var blocks = distinctBlocks(10)
+        blocks[4] = matching(blocks[4], at: 20, number: 4)
+        let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
+        let size = frames[0].count
+        let file = FLACWriter.stream(frames, blockSizes: 64...64, total: 640)
+        let start = file.count - frames.joined().count
+        var damaged = file
+        damaged[start + 9 * size + 4] ^= 0x01
+        let cut = distinctBlocks(3)
+        let later = cut.enumerated().map { FLACWriter.frame($1, number: $0 + 5) }
+        let fromLonger = FLACWriter.stream(later, blockSizes: 64...64, total: 640)
+        let cases = [
+            (file.prefix(start + 4 * size + 9 + 2 * 21 + 4), Array(blocks[..<4])), (file, blocks),
+            (file.prefix(start + 5 * size), Array(blocks[..<5])),
+            (file.prefix(start + 5 * size + 3), Array(blocks[..<5])),
+            (damaged, Array(blocks[..<9])), (fromLonger, cut),
+        ]
+        for (index, (data, played)) in cases.enumerated() {
+            let decodable = try DecodableFile(data)
+            let decoder = try PacketDecoder(source: try #require(decodable.source.format), file: decodable.file)
+            #expect(decoder.length(of: decodable.state) == Int64(played.count * 64), "case \(index)")
+            #expect(try decodable.decode() == decoded(played), "case \(index)")
+            for piece in [1, 7] {
+                #expect(try Fixtures.parse(data, piece: piece).trailingFrames == decodable.source.trailingFrames, "case \(index)")
+            }
+        }
+    }
+
+    /// A frame listed whole before a damaged sync code is still dropped once a chance CRC zero moves its end into the
+    /// rival, as it then overlaps it
+    @Test func dropsAListedFrameRunningIntoTheRival() throws {
+        var blocks = distinctBlocks(10)
+        let size = FLACWriter.frame(blocks[0], number: 0).count
+        let build = { (blocks: [[Int16]]) in
+            let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
+            var file = FLACWriter.stream(frames, blockSizes: 64...4_096, total: 640)
+            // Frame 4's sync code
+            file[file.count - 6 * size] ^= 0x55
+            return file
+        }
+        let start = build(blocks).count - 10 * size
+        // Frame 3's CRC, run on through the damaged frame 4, zero after sample 10 of the rival frame 5
+        let sample = start + 5 * size + 9 + 2 * 10
+        blocks[5][10] = Int16(bitPattern: FLACWriter.crc16(build(blocks)[(start + 3 * size)..<sample]))
+        let file = build(blocks)
+        try #require(FLACWriter.crc16(file[(start + 3 * size)..<(sample + 2)]) == 0)
+        let kept = (0..<10).filter { $0 != 3 && $0 != 4 }
+        #expect(try Fixtures.entries(Fixtures.parse(file, piece: 7)) == kept.map { [start + $0 * size, size, 64] })
+        #expect(try DecodableFile(file).decode() == decoded(kept.map { blocks[$0] }))
+    }
+
+    /// A corrupt byte in a compressed frame, or in its sync code, costs that frame alone, however many fit a verbatim
+    /// frame's length
+    @Test(arguments: [1_000, 0])
+    func losesOnlyTheCorruptFrame(byte: Int) throws {
+        let (plain, left) = try Fixtures.flac(frames: 60_000, bits: 16, rate: 44_100)
+        let whole = try Fixtures.parse(plain, piece: plain.count)
+        var file = plain
+        file[Int(whole.packets[5].offset) + byte] ^= 0x55
+        var kept = Fixtures.entries(whole)
+        kept.remove(at: 5)
+        for piece in [7, 4_096, file.count] {
+            #expect(try Fixtures.entries(Fixtures.parse(file, piece: piece)) == kept, "pieces of \(piece) bytes")
+        }
+        var expected = left
+        expected.removeSubrange(Int(whole.packets.start(of: 5))..<Int(whole.packets.start(of: 6)))
+        #expect(try DecodableFile(file).decode() == expected)
+    }
+
+    /// A frame whose CRC checks but which the decoder fails costs that frame alone, not the rest of its batch, whether
+    /// later in the call after the restart, in a later batch or first in a call, while a failure straight after one
+    /// costs the rest of the batch, and blocks of 1,152 straddle the decoder's 8,192 frames of output
+    @Test(arguments: [
+        (64, [3, 100, 150], [3, 100, 150]), (64, [3, 132], [3, 132]), (64, [3, 4], Array(3..<68)),
+        (1_152, [7], [7]), (1_152, [8], [8]), (1_152, [2, 15], [2, 15]),
+    ])
+    func decodesPastAFrameItCannotDecode(size: Int, failed: [Int], lost: [Int]) throws {
+        let blocks = distinctBlocks(200, size: size)
+        var frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
+        for index in failed {
+            // A reserved subframe type, the frame's CRC made to check
+            var body = frames[index].dropLast(2)
+            body[body.endIndex - 1 - 2 * size] = 0x04
+            frames[index] = body + MP4Writer.u16(FLACWriter.crc16(body))
+        }
+        let decodable = try DecodableFile(FLACWriter.stream(frames, blockSizes: size...size, total: 200 * size))
+        #expect(decodable.source.packets.count == 200)
+        let kept = blocks.indices.filter { !lost.contains($0) }
         #expect(try decodable.decode() == decoded(kept.map { blocks[$0] }))
     }
 

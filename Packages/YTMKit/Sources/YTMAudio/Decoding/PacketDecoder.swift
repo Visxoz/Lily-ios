@@ -124,6 +124,7 @@ final class PacketDecoder {
         position = max(frame, 0)
         carry = 0..<0
         ended = false
+        failures = 0
     }
 
     /// The codec frame a pending seek needs its first packet from.
@@ -179,20 +180,24 @@ final class PacketDecoder {
             let status = converter.convert(to: output, error: &error) { [unowned self] _, status in
                 nextBuffer(state, status: status)
             }
-            if status == .error {
-                try recover(state)
-                continue
-            }
-            failures = 0
             let first = outputFrame
             let count = Int64(output.frameLength)
-            outputFrame += count
+            // The frames before a failed packet still come out
+            if status == .error {
+                try recover(state, decoded: first + count)
+            } else {
+                failures = 0
+                outputFrame += count
+            }
             let start = max(first, dropBefore)
             let stop = min(first + count, end)
             if stop > start {
                 carry = Int(start - first)..<Int(stop - first)
                 position = start - itemOffset
                 return .frames(carry.count)
+            }
+            if status == .error {
+                continue
             }
             if status == .endOfStream || first + count >= end {
                 ended = true
@@ -205,10 +210,16 @@ final class PacketDecoder {
     }
 
     /// One bad packet should not end the song; several in a row mean the file is broken.
-    private func recover(_ state: SourceState) throws {
-        failures += 1
+    private func recover(_ state: SourceState, decoded: Int64) throws {
+        // Frames out since the last restart make this failure the first again
+        failures = decoded > outputFrame ? 1 : failures + 1
         guard failures <= 3 else { throw AudioFailure.damaged }
-        try restart(at: nextPacket, frame: state.packets.start(of: nextPacket))
+        // Where frames decode alone only the failed one is lost, the rest of its batch if it fails again at once
+        if preRoll == 0, failures == 1, let failed = state.packets.packet(holding: decoded), failed.index < nextPacket {
+            try restart(at: failed.index + 1, frame: failed.start + Int64(state.packets[failed.index].frames))
+        } else {
+            try restart(at: nextPacket, frame: state.packets.start(of: nextPacket))
+        }
     }
 
     private func nextBuffer(_ source: SourceState, status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {

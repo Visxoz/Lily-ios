@@ -24,6 +24,8 @@ final class FLACDemuxer: PacketSource {
     /// A CRC zero before a sync code that is not the next frame's, where the frame being read ends unless it reads on
     /// to the next frame's header, with the header there unless damaged
     private var held: (offset: Int64, header: FLAC.FrameHeader?)?
+    /// First header numbered ahead within the frame being read, taken in its place once its own CRC checks
+    private var rival: (offset: Int64, header: FLAC.FrameHeader, crc: UInt16)?
     /// The sample the next frame must start on, numbered as the file numbers them
     private var expected: Int64 = 0
     /// The first frame's sample, above 0 in a file cut from a longer one
@@ -41,6 +43,11 @@ final class FLACDemuxer: PacketSource {
 
     var trailingFrames: Int64 {
         guard let total = stream?.totalSamples, total > 0 else { return 0 }
+        // A last frame short of STREAMINFO's count read on past its listed end ended at a chance CRC zero, so is cut
+        if let reading, reading.listed, held == nil, expected - base < total,
+           listedEnd < position - Int64(carry.count) {
+            return Int64(reading.frames)
+        }
         return max(packets.firstFrame + packets.frames - total, 0)
     }
 
@@ -149,12 +156,11 @@ final class FLACDemuxer: PacketSource {
         return try FLAC.crc16Table.withUnsafeBufferPointer { table throws -> Int in
             var crc = self.crc
             defer { self.crc = crc }
-            var lost = resync(stream)
+            var rivalled = rival != nil
             for index in 0..<limit {
                 let offset = start + Int64(index)
-                // Zero over the frame so far is where it may end, by chance once in 64 KB, so only a match the next
-                // header follows is sure
-                if crc == 0 || (bytes[index] == 0xFF && offset >= lost) {
+                // A zero may end the frame, by chance once in 64 KB, and a sync code may start a rival
+                if crc == 0 || bytes[index] == 0xFF && (index + 1 == bytes.count || bytes[index + 1] & 0xFE == 0xF8) {
                     let rest = UnsafeRawBufferPointer(rebasing: bytes[index...])
                     switch FLAC.candidate(rest, in: stream) {
                     case .incomplete:
@@ -186,9 +192,12 @@ final class FLACDemuxer: PacketSource {
                         }
                     }
                     guard reading != nil else { throw AudioFailure.damaged }
-                    lost = resync(stream)
+                    rivalled = rival != nil
                 }
                 crc = FLAC.crc16(crc, bytes[index], table)
+                if rivalled, let value = rival?.crc {
+                    rival?.crc = FLAC.crc16(value, bytes[index], table)
+                }
             }
             // The last frame ends at the file's end, where no header follows
             if crc == 0 {
@@ -199,7 +208,7 @@ final class FLACDemuxer: PacketSource {
     }
 
     /// Whether a frame begins at `header`, where the frame being read ends at the next frame's header, where a held
-    /// frame proves real with a CRC zero and a header after it, or where reading resumes after damage
+    /// frame or a rival proves real with a CRC zero and a header after it, or where reading resumes after damage
     private func boundary(_ header: FLAC.FrameHeader, at offset: Int64, zero: Bool, _ stream: FLAC.StreamInfo) throws -> Bool {
         if zero, follows(header) {
             // A real boundary, so the sound would stop here, as it would at a frame out of sequence before it
@@ -212,16 +221,35 @@ final class FLACDemuxer: PacketSource {
             return try boundary(header, at: offset, zero: true, stream)
         } else if zero, try hold(header, at: offset, stream) {
             return false
-        } else if offset >= resync(stream), header.plays, resumes(header, stream) {
-            // Dropped unless a sync code follows its end, so the decoder only ever gets whole frames
-            if held == nil, reading?.listed == true {
-                packets.removeLast()
+        } else if let rival, rival.crc == 0, header.varies == varies,
+                  sample(of: header) == sample(of: rival.header) + Int64(rival.header.blockSize) {
+            dropDamaged(before: rival.header, at: rival.offset)
+            begin(rival.header, at: rival.offset)
+            return try boundary(header, at: offset, zero: true, stream)
+        } else if header.plays, resumes(header, stream) {
+            // Within the frame being read only a rival, as the frame may yet check
+            guard offset >= resync(stream) else {
+                rival = rival ?? (offset, header, 0)
+                return false
             }
+            dropDamaged(before: header, at: offset)
         } else {
             return false
         }
         begin(header, at: offset)
         return true
+    }
+
+    /// Unlists the frame being read unless a held end or a frame missing before `header` shows it whole
+    private func dropDamaged(before header: FLAC.FrameHeader, at offset: Int64) {
+        guard held == nil, reading?.listed == true else { return }
+        if sample(of: header) == expected || listedEnd > offset {
+            packets.removeLast()
+        }
+    }
+
+    private var listedEnd: Int64 {
+        packets.entries.last.map { Int64($0.offset) + Int64($0.size) } ?? 0
     }
 
     /// Ends the frame being read at `offset` unless it reads on to the next frame's header, which tells a false sync
@@ -231,6 +259,8 @@ final class FLACDemuxer: PacketSource {
         guard held == nil, let frame = reading, offset - frame.offset <= Int64(stream.longestFrame) else { return false }
         try close(at: offset, sure: false, stream)
         held = (offset, header)
+        // Within a frame that ends here, so a false sync
+        rival = nil
         return true
     }
 
@@ -255,6 +285,7 @@ final class FLACDemuxer: PacketSource {
         }
         reading = (offset, header.blockSize, false)
         held = nil
+        rival = nil
         expected = sample(of: header) + Int64(header.blockSize)
     }
 

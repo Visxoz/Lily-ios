@@ -21,10 +21,13 @@ struct DecodableFile {
         )
     }
 
-    /// The left channel from `frame` on, up to `limit` frames.
-    func decode(from frame: Int64 = 0, limit: Int = .max) throws -> [Float] {
+    /// The left channel from `frame` on, up to `limit` frames, from `packets` in place of the whole file's
+    func decode(from frame: Int64 = 0, limit: Int = .max, packets: PacketIndex? = nil) throws -> [Float] {
         let decoder = try PacketDecoder(source: try #require(source.format), file: file)
         decoder.seek(to: frame)
+        let state = packets.map {
+            PacketDecoder.SourceState(packets: $0, available: self.state.available, complete: false, trailingFrames: 0)
+        } ?? self.state
         var out: [Float] = []
         while out.count < limit, case .frames(let count) = try decoder.supply(state) {
             let taken = min(count, limit - out.count)
