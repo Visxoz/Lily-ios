@@ -38,6 +38,13 @@ import Testing
         #expect(episode.showId == "PLquiet", "Go to podcast's")
     }
 
+    @Test func takesItsAuthorWithoutAShow() throws {
+        let author = #"{"text":"Harbour Radio","navigationEndpoint":\#(browse("UCharbour", "MUSIC_PAGE_TYPE_ARTIST"))}"#
+        let episode = try track(row([column(title), column(author), column(#"{"text":"Jun 13, 2024"}"#)]))
+        #expect(episode.artists == [ArtistRef(id: "UCharbour", name: "Harbour Radio")], "linked as an artist in a playlist")
+        #expect(episode.episode == "Jun 13, 2024" && episode.showId == nil && episode.byline == "Jun 13, 2024 • Harbour Radio")
+    }
+
     @Test func leavesTheTypeAndLengthOutOfTheDate() throws {
         let details = #"{"text":"Episode"},{"text":" • "},{"text":"Nov 22"},{"text":" • "},\#(show),{"text":" • "},{"text":"58:20"}"#
         let episode = try track(row([column(title), column(details)]))

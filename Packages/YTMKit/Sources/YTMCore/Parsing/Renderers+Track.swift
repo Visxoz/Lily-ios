@@ -18,10 +18,10 @@ extension Renderers {
         let details = columns.dropFirst().flatMap(\.runs)
         let segments = columns.dropFirst().flatMap { Renderers.segments($0.runs) }
         let type = musicVideoType(watch)
-        // An episode's show is no artist, and its date takes the album's place
+        // An episode's show else its linked author is its artist, and its date takes the album's place
         let episode = type == episodeType ? episodeDetails(segments) : nil
         var artists = episode == nil ? Self.artists(details, type: type, else: segments) : shows(details)
-        if artists.isEmpty, episode == nil { artists = context.artists }
+        if artists.isEmpty { artists = episode == nil ? context.artists : linkedArtists(details) }
         let fixed = renderer["fixedColumns"][0]
         let duration = columnText(fixed).text.flatMap(Formatting.seconds)
             ?? segments.lazy.compactMap { Formatting.seconds(text($0)) }.last
