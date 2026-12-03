@@ -231,8 +231,10 @@ struct PageHeaderView: View {
                             ForEach(PlaylistPrivacy.allCases, id: \.self) { Text(plain: $0.title).tag($0) }
                         }
                         .pickerStyle(.inline)
-                        Divider()
-                        Button("Delete playlist", role: .destructive) { edit(.delete) }
+                        if case .playlist(let id)? = model?.route, !app.libraryEdits.contains(id) {
+                            Divider()
+                            Button("Delete playlist", role: .destructive) { edit(.delete) }
+                        }
                     }
                     if let model, app.isSignedIn, let entity = model.route.uploadEntity, !app.libraryEdits.contains(entity) {
                         Divider()

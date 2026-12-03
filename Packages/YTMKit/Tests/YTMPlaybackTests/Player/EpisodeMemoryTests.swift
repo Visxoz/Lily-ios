@@ -135,7 +135,7 @@ struct EpisodeMemoryTests {
         first.player.persistSession()
 
         let second = await started(Rig(store: first.store))
-        #expect(second.audio.speed == 1.3 && second.player.speed == 1.3)
+        #expect(second.audio.speed == 1.3)
     }
 
     @Test func onScreenAPauseWaitsForTheSession() async {
@@ -180,7 +180,7 @@ struct EpisodeMemoryTests {
         await rig.play([episode("e")])
         #expect(rig.audio.speed == 1.1, "Settings' until the show has its own")
         rig.player.setShowSpeed(1.3)
-        #expect(rig.audio.speed == 1.3 && rig.player.speed == 1.3)
+        #expect(rig.audio.speed == 1.3)
         #expect(rig.settings.value.speed == 1.1, "the songs' speed stays")
         await rig.play(songs("b"))
         #expect(rig.audio.speed == 1.1)
@@ -188,5 +188,18 @@ struct EpisodeMemoryTests {
         #expect(rig.audio.speed == 1.3, "every episode of the show")
         await rig.play([episode("g", show: "PLother")])
         #expect(rig.audio.speed == 1.1)
+    }
+
+    @Test func aShowCanFollowSettingsAgain() async {
+        let rig = await started()
+        rig.settings.value.speed = 1.1
+        rig.player.apply(rig.settings.value)
+        await rig.play([episode("e")])
+        rig.player.setShowSpeed(1.3)
+        #expect(rig.player.showSpeed == 1.3)
+        rig.player.setShowSpeed(nil)
+        #expect(rig.player.showSpeed == nil && rig.audio.speed == 1.1)
+        await rig.play([episode("f")])
+        #expect(rig.audio.speed == 1.1, "for every episode of the show")
     }
 }

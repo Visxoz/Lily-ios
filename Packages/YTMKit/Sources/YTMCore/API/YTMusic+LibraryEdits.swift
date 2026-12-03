@@ -93,7 +93,7 @@ extension YTMusic {
     /// An upload's song by `Track.uploadEntity` or album by `Route.uploadEntity`, YouTube keeps no copy
     @concurrent
     public func deleteUpload(entity: String) async throws {
-        try Self.performed(try await edit("music/delete_privately_owned_entity", try Self.deleteUploadBody(entity), retries: 0))
+        try Self.performed(try await edit("music/delete_privately_owned_entity", try Self.deleteUploadBody(entity)))
     }
 
     /// As ytmusicapi's `delete_upload_entity`, an album's ID longer than other edits' as it grows with its names
@@ -156,8 +156,8 @@ extension YTMusic {
         return id
     }
 
-    /// Creating and deleting an upload pass `retries` 0, as a timed-out create YouTube carried out would make a second
-    /// playlist and a repeated delete is refused as gone
+    /// Creating passes `retries` 0, as a timed-out create YouTube carried out would make a second playlist, deletes
+    /// retry, as with none a timed-out one fails all the same
     private func edit(_ endpoint: String, _ body: [String: Any], retries: Int = InnerTube.retries) async throws -> JSON {
         guard await auth.isSignedIn else {
             throw YTMError(.notSignedIn, String(localized: "Sign in to change your library."))

@@ -16,6 +16,17 @@ struct PlayerReuseTests {
         #expect(!rig.music.calls.contains { $0.hasPrefix("playlist") || $0.hasPrefix("tracks") })
     }
 
+    @Test func anUploadedArtistsCardQueuesEveryBatch() async {
+        let rig = await started()
+        let id = "FEmusic_library_privately_owned_artist_detaila_po_x"
+        rig.music.set { $0.playlistBatches[id] = [songs("a", "b"), songs("c"), songs("d")] }
+        await rig.player.play(Card(kind: .artist, id: id, title: "The Lanterns"))
+        #expect(rig.player.current?.id == "a", "started on the first batch")
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c", "d"])
+        #expect(!rig.music.calls.contains { $0.hasPrefix("tracks") })
+    }
+
     @Test func headerPlayOnAPartlyLoadedPlaylistStartsAtOnce() async {
         let rig = await started()
         rig.music.set { $0.playlistBatches["PL"] = [songs("a", "b"), songs("c"), songs("d")] }

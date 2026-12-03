@@ -7,7 +7,7 @@ extension YTMusic {
         switch card.kind {
         case .album: try await albumPage(card.id).headerTracks
         case .playlist, .podcast: try await playlistTracks(card.id)
-        // shortcut: an uploaded artist's first batch alone, load the rest as the page does should that fall short
+        // The first batch alone, as Play goes by the page
         case .artist where Renderers.isUploadPage(card.id): try await uploadedArtistPage(card.id).headerTracks
         case .artist: try await artist(card.id).songs
         case .genre, .song: []

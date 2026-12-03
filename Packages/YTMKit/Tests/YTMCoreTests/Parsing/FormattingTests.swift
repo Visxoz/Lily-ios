@@ -15,9 +15,9 @@ import Testing
 
     @Test func totalsRunningTime() {
         let t = { (d: Int) in Track(id: "x", title: "x", duration: d) }
-        #expect(Formatting.totalTime([t(1500), t(2401)]) == "1 hr 6 min")
-        #expect(Formatting.totalTime([t(61)]) == "2 min")
-        #expect(Formatting.totalTime([]) == nil)
+        #expect(Formatting.totalTime(seconds: Formatting.length(of: [t(1500), t(2401)])) == "1 hr 6 min")
+        #expect(Formatting.totalTime(seconds: 61) == "2 min")
+        #expect(Formatting.totalTime(seconds: Formatting.length(of: [])) == nil)
         #expect(Formatting.playlistMeta(count: 120, tracks: [t(61)]) == "120 songs • 2 min")
         #expect(Formatting.playlistMeta(count: nil, tracks: [Track(id: "x", title: "x"), Track(id: "y", title: "y")]) == "2 songs")
     }

@@ -173,21 +173,22 @@ final class FakeMusic: MusicService {
     func page(_ route: Route) async throws -> Page {
         let id: String
         switch route {
-        case .playlist(let playlist), .album(let playlist): id = playlist
+        case .playlist(let playlist), .album(let playlist), .artist(let playlist): id = playlist
         default: throw YTMError(.notFound, "No such page.")
         }
         log("page \(id)")
         await waitWhileHeld(id)
         let batches = state.withLock { $0.playlistBatches[id] } ?? []
         return Page(
-            header: PageHeader(title: id, playlistId: id),
+            // An uploaded artist's page has no playlist
+            header: PageHeader(title: id, playlistId: route.isUpload ? nil : id),
             sections: [.tracks(TrackSection(title: "", tracks: batches.first ?? [], mode: .section))],
             more: batches.count > 1 ? .tracks(token: "\(id)#1") : nil
         )
     }
 
     func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool) {
-        guard case .tracks(let token, _, _)? = page.more, let id = page.header?.playlistId,
+        guard case .tracks(let token, _, _)? = page.more, let id = token.split(separator: "#").first.map(String.init),
               let step = token.split(separator: "#").last.flatMap({ Int($0) }),
               case .tracks(var section)? = page.sections.first else { return (page, true) }
         log("more \(token)")

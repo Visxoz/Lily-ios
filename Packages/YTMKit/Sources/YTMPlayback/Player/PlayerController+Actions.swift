@@ -39,10 +39,8 @@ extension PlayerController {
         }
     }
 
-    /// Returns once the songs have started, or failed to. An album or playlist plays from its first page, from
-    /// `page` when given (the app's cached copy), and the rest of a long playlist joins as it arrives; `whole` is
-    /// given the playlist once every batch has. A downloaded album or playlist plays from the phone when YouTube
-    /// can't load it.
+    /// Album, playlist or uploaded artist from its first page, the rest joining as it arrives, `whole` given it once
+    /// every batch has, a download when YouTube can't load it
     public func play(
         _ card: Card, page: (@MainActor @Sendable () async throws -> Page)? = nil,
         whole: (@MainActor @Sendable (Page) -> Void)? = nil
@@ -51,7 +49,9 @@ extension PlayerController {
         switch card.kind {
         case .song:
             if let track = card.track { startRadio(from: track) }
-        case .album, .playlist, .podcast:
+        // An uploaded artist's page is a list of its songs, loaded a batch at a time as a playlist is
+        case .album, .playlist, .podcast,
+             .artist where card.route?.isUpload == true:
             guard let route = card.route else { return }
             let music = music
             await load({

@@ -34,8 +34,8 @@ public struct MotionClip: Sendable {
     public internal(set) var isBuffering = false
     /// The song's length in seconds; 0 until known.
     public internal(set) var duration = 0.0
-    /// An episode's show's own, else the one in Settings
-    public internal(set) var speed = 1.0
+    /// The playing episode's show's own speed, nil while it follows Settings
+    public internal(set) var showSpeed: Double?
     /// The playing song's lyrics. They load while `showsLyrics` is set.
     public internal(set) var lyrics = LyricsState.idle
     /// Set while lyrics are on screen, so they load for each song.

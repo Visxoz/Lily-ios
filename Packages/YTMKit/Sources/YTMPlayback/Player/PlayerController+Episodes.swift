@@ -36,7 +36,8 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         Self.set(&positions, track.id, position < Self.startSeconds || ended ? nil : position, limit: Self.positionLimit)
     }
 
-    mutating func setSpeed(_ speed: Double, forShow id: String) {
+    /// Nil follows Settings again
+    mutating func setSpeed(_ speed: Double?, forShow id: String) {
         Self.set(&speeds, id, speed, limit: Self.speedLimit)
     }
 
@@ -50,8 +51,14 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
 }
 
 extension PlayerController {
-    /// For every episode of the playing one's show
-    public func setShowSpeed(_ speed: Double) {
+    /// Set only on a change, as it is observed
+    func updateShowSpeed() {
+        let own = episodes.speed(of: current)
+        if showSpeed != own { showSpeed = own }
+    }
+
+    /// For every episode of the playing one's show, nil following Settings again
+    public func setShowSpeed(_ speed: Double?) {
         guard let show = EpisodeMemory.show(of: current) else { return }
         episodes.setSpeed(speed, forShow: show)
         applySpeed()
@@ -63,8 +70,8 @@ extension PlayerController {
     }
 
     func applySpeed() {
-        let wanted = speed(for: current)
-        if speed != wanted { speed = wanted }
+        updateShowSpeed()
+        let wanted = showSpeed ?? settings.value.speed
         guard audio.speed != wanted else { return }
         audio.speed = wanted
         nowPlaying?.speed = wanted

@@ -63,7 +63,7 @@ struct AlbumDetails {
             track.album = track.album ?? ref
             return track
         }
-        let meta = [year.map(String.init), Formatting.songs(tracks.count), Formatting.totalTime(tracks)]
+        let meta = [year.map(String.init), Formatting.songs(tracks.count, seconds: Formatting.length(of: tracks))]
         var header = PageHeader(
             label: type.label,
             title: ref.name,

@@ -63,6 +63,14 @@ private struct PageBody: View {
                 PageStatus(phase: .failed(message: message) {
                     Task { await model.retry(in: app) }
                 }, tint: Theme.routeTint(route))
+            case .loaded(let page) where isEmptyUploads(page):
+                // An empty scroll over it, so a pull still refreshes and the tint stays put under the bar
+                ScrollView { Color.clear.containerRelativeFrame(.vertical) }
+                    .background {
+                        PageStatus(phase: .empty("Songs you upload to YouTube Music show up here."), tint: Theme.routeTint(route))
+                    }
+                    .refreshable { await model.refresh(in: app) }
+                    .navigationTitle(page.header?.title ?? "")
             case .loaded(let page):
                 PageContent(page: page, route: route, model: model)
                     // Rising, it reads as arriving rather than switched on.
@@ -101,5 +109,16 @@ private struct PageBody: View {
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
         .onChange(of: route.listsAlbums && app.albumsByArtist) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
+    }
+
+    /// Its last row deleted too, as nothing else on an uploads list says how it fills
+    private func isEmptyUploads(_ page: Page) -> Bool {
+        guard [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists].contains(route), page.more == nil else { return false }
+        return page.sections.allSatisfy { section in
+            switch section {
+            case .tracks(let s): s.tracks.isEmpty
+            case .cards(let s): s.cards.isEmpty
+            }
+        }
     }
 }

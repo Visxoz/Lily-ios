@@ -97,11 +97,9 @@ extension AppModel {
 
     /// A download of it stays, as removing that is the user's to choose
     func deletePlaylist(in model: PageModel) {
-        guard let id = ownPlaylist(model), let title = model.page?.header?.title else { return }
-        sendEdit(
-            { [api] in try await api.deletePlaylist(id) },
-            failure: { "Couldn't delete \u{201C}\(title)\u{201D}: \($0)" },
-            success: "Deleted \u{201C}\(title)\u{201D}",
+        guard let id = ownPlaylist(model), let title = model.page?.header?.title, !libraryEdits.contains(id) else { return }
+        sendDelete(
+            id, named: title, { [api] in try await api.deletePlaylist(id) },
             applied: { [self] in
                 leave(model.route)
                 unpin(Card(kind: .playlist, id: id, title: title))
@@ -147,6 +145,26 @@ extension AppModel {
             if let success { showToast(success) }
             if generation == accountGeneration { applied() }
         }
+    }
+
+    /// One delete per playlist or upload at a time, as a second is refused and would put a deleted row back
+    func sendDelete(
+        _ id: String, named title: String, _ request: @escaping () async throws -> Void, undo: @escaping () -> Void = {},
+        applied: @escaping () -> Void
+    ) {
+        // Before the request starts, so a second tap finds it
+        libraryEdits.insert(id)
+        sendEdit(
+            { [self] in
+                // Refused or not, and for any account
+                defer { libraryEdits.remove(id) }
+                try await request()
+            },
+            failure: { "Couldn't delete \u{201C}\(title)\u{201D}: \($0)" },
+            success: "Deleted \u{201C}\(title)\u{201D}",
+            undo: undo,
+            applied: applied
+        )
     }
 
     static let playlistPages: [Route] = [.library, .libraryPlaylists]

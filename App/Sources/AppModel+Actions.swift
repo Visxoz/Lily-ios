@@ -26,14 +26,16 @@ extension AppModel {
         open(route)
     }
 
-    /// An album or playlist plays from the page cached, and a long playlist's whole copy replaces its first page
-    /// once queued, so opening it next shows it all at once.
+    /// From the page cached, its whole copy kept once queued so it opens whole
     func play(_ card: Card) {
         let generation = accountGeneration
+        let edits = card.route.flatMap { pageEdits[$0] }
         Task {
             await player.play(card, page: cardPage(card), whole: { [self] whole in
                 // Only over a copy still half-loaded, as one completed meanwhile may be newer, and for this account.
-                guard generation == accountGeneration, let route = card.route, let kept = pageCache[route], kept.page.more != nil
+                // Unedited meanwhile too, as an uploaded artist's songs can be deleted while the rest loads
+                guard generation == accountGeneration, let route = card.route, let kept = pageCache[route], kept.page.more != nil,
+                      edits == pageEdits[route]
                 else { return }
                 pageCache[route]?.page = whole.keepingLibraryState(of: kept.page)
                 resave(route)
@@ -46,9 +48,9 @@ extension AppModel {
         Task { await player.startRadio(from: card, page: cardPage(card)) }
     }
 
-    /// An album's or playlist's page fresh in the cache, else fetched into it.
+    /// An album's, playlist's or uploaded artist's page fresh in the cache, else fetched into it
     private func cardPage(_ card: Card) -> (@MainActor @Sendable () async throws -> Page)? {
-        guard [.album, .playlist, .podcast].contains(card.kind), let route = card.route else { return nil }
+        guard let route = card.route, [.album, .playlist, .podcast].contains(card.kind) || route.isUpload else { return nil }
         return { [self] in
             // An expired copy may be missing songs added since.
             if let kept = pageCache[route], kept.isFresh { return kept.page }

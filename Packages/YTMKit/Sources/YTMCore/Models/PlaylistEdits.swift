@@ -51,14 +51,18 @@ extension Page {
         putRow(track, by: \.historyToken, at: at)
     }
 
-    /// By `uploadEntity`, uncounted as an album's header words its own count
+    /// By `uploadEntity`
     public mutating func takeUpload(_ entity: String) -> (at: Int, track: Track)? {
-        takeRow(\.uploadEntity, entity)
+        guard let taken = takeRow(\.uploadEntity, entity) else { return nil }
+        reword(taken.track, back: false)
+        return taken
     }
 
     /// Unless the songs hold it already
     public mutating func putUpload(_ track: Track, at: Int) -> Int? {
-        putRow(track, by: \.uploadEntity, at: at)
+        guard let put = putRow(track, by: \.uploadEntity, at: at) else { return nil }
+        reword(track, back: true)
+        return put
     }
 
     /// Moves the entry before `before`, as `putEntry` places it: from where to where, and the entry that followed it.
@@ -133,6 +137,18 @@ extension Page {
         guard header != nil, case .tracks(var section)? = sections.first, let result = edit(&section.tracks) else { return nil }
         sections[0] = .tracks(section)
         return result
+    }
+
+    /// The header's songs, worded last, as they are now `track` went or came back
+    private mutating func reword(_ track: Track, back: Bool) {
+        guard let meta = header?.meta, !meta.isEmpty else { return }
+        let tracks = headerTracks
+        let length = Formatting.length(of: tracks)
+        let change = back ? -1 : 1
+        let said = Formatting.songs(tracks.count + change, seconds: length + change * (track.duration ?? 0))
+        guard meta.hasSuffix(said) else { return }
+        header?.meta = String(meta.dropLast(said.count)) + Formatting.songs(tracks.count, seconds: length)
+        if header?.count != nil { header?.count = tracks.count }
     }
 
     /// Counts `change` more songs in the header, whose count takes in those past the ones loaded.

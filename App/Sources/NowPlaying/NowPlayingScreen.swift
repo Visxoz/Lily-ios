@@ -290,8 +290,9 @@ private struct NowPlayingTopBar: View {
                 TrackDownloadItem(track: track)
                 if track.isEpisode, track.showId != nil {
                     let player = app.player
-                    Picker("Speed for this podcast", selection: Binding(get: { player.speed }, set: { player.setShowSpeed($0) })) {
-                        ForEach(Settings.speeds, id: \.self) { Text(verbatim: $0.formatted() + "×").tag($0) }
+                    Picker("Speed for this podcast", selection: Binding(get: { player.showSpeed }, set: { player.setShowSpeed($0) })) {
+                        Text("As in Settings").tag(Double?.none)
+                        ForEach(Settings.speeds, id: \.self) { Text(verbatim: $0.formatted() + "×").tag(Double?.some($0)) }
                     }
                     .pickerStyle(.menu)
                 }

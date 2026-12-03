@@ -133,6 +133,35 @@ import Testing
         #expect(track.isUpload && track.trackNumber == 1 && track.artists.map(\.name) == ["The Lanterns"])
     }
 
+    @Test func aDeletedUploadRecountsTheHeaderAtOnceAndItsUndoToo() throws {
+        let songs = (1...3).map { n in
+            var track = Track(id: "up\(n)", title: "Song \(n)", duration: 600, isUpload: true)
+            track.uploadEntity = "t_po_\(n)"
+            return track
+        }
+        let ref = AlbumRef(id: "FEmusic_library_privately_owned_release_detailb_po_y", name: "Harbour Lights")
+        let album = AlbumDetails(
+            ref: ref, type: .album, artists: [], year: 2015, description: nil, cover: .missing, playlistId: nil,
+            saved: nil, trackCount: 3, tracks: songs, versions: nil
+        ).page
+        var edited = album
+        let removed = edited.takeUpload("t_po_2")
+        let taken = try #require(removed)
+        #expect(edited.header?.meta == "2015 • " + Formatting.songs(2, seconds: 1200), "the year kept")
+        #expect(edited.putUpload(taken.track, at: taken.at) == 1)
+        #expect(edited.header == album.header, "put back as it was")
+
+        var whole = Page(header: PageHeader(title: "Uploads"), sections: [.tracks(TrackSection(title: "", tracks: songs, mode: .section))])
+        whole.header?.count = 3
+        whole.header?.meta = Formatting.playlistMeta(count: 3, tracks: songs)
+        _ = whole.takeUpload("t_po_1")
+        #expect(whole.header?.count == 2 && whole.header?.meta == Formatting.playlistMeta(count: 2, tracks: Array(songs[1...])), "a list loaded whole")
+
+        var unworded = Page(header: PageHeader(title: "Uploads"), sections: [.tracks(TrackSection(title: "", tracks: songs, mode: .section))])
+        _ = unworded.takeUpload("t_po_1")
+        #expect(unworded.header?.meta == "" && unworded.header?.count == nil, "nothing said, nothing added")
+    }
+
     @Test func readsUploadedArtistsAsCardsCountingTheirSongs() throws {
         let shelf = Renderers.uploadsShelf(in: try json(uploadsTab(#"""
         {"contents":[{"musicShelfRenderer":{"contents":[\#(artistRow)],"continuations":[{"nextContinuationData":{"continuation":"MORE"}}]}}]}

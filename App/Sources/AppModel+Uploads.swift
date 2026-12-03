@@ -19,7 +19,7 @@ extension AppModel {
             guard let entity = track.uploadEntity, !libraryEdits.contains(entity) else { return }
             guard let taken = editPage(route, shown: model, { $0.takeUpload(entity) }) else { return }
             sendDelete(
-                entity, named: track.title,
+                entity, named: track.title, { [api] in try await api.deleteUpload(entity: entity) },
                 undo: { [self] in editPage(route, shown: model) { $0.putUpload(taken.track, at: taken.at) } },
                 applied: { [self] in
                     unpin(Card(song: track))
@@ -36,7 +36,7 @@ extension AppModel {
             // None when some are unknown, so every list that may hold them loads afresh
             let songs = known.count == page.headerTracks.count ? known : []
             sendDelete(
-                entity, named: title,
+                entity, named: title, { [api] in try await api.deleteUpload(entity: entity) },
                 applied: { [self] in
                     leave(route)
                     unpin(Card(kind: .album, id: id, title: title))
@@ -45,23 +45,6 @@ extension AppModel {
                 }
             )
         }
-    }
-
-    /// One delete per upload at a time, as a second is refused and would put a deleted row back
-    private func sendDelete(_ entity: String, named title: String, undo: @escaping () -> Void = {}, applied: @escaping () -> Void) {
-        // Before the request starts, so a second tap finds it
-        libraryEdits.insert(entity)
-        sendEdit(
-            { [self] in
-                // Refused or not, and for any account
-                defer { libraryEdits.remove(entity) }
-                try await api.deleteUpload(entity: entity)
-            },
-            failure: { "Couldn't delete \u{201C}\(title)\u{201D}: \($0)" },
-            success: "Deleted \u{201C}\(title)\u{201D}",
-            undo: undo,
-            applied: applied
-        )
     }
 
     /// Out of the other upload pages cached at once, as YouTube's may not show the delete yet, an empty list forgets them all
