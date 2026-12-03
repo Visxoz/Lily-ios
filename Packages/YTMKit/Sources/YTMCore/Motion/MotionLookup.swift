@@ -8,12 +8,21 @@ enum MotionLookup {
     }
 
     static func normalised(_ name: String) -> String {
+        String(folded(name).unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+    }
+
+    /// An album's name as a match compares it, one of only symbols as itself, so ÷ matches only ÷
+    static func album(_ name: String) -> String {
+        let normalised = normalised(name)
+        return normalised.isEmpty ? folded(name).trimmingCharacters(in: .whitespaces) : normalised
+    }
+
+    private static func folded(_ name: String) -> String {
         var name = name[...]
         for suffix in [" - Single", " - EP"] where name.hasSuffix(suffix) {
             name = name.dropLast(suffix.count)
         }
-        let folded = name.folding(options: .diacriticInsensitive, locale: nil).lowercased()
-        return String(folded.unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+        return name.folding(options: .diacriticInsensitive, locale: nil).lowercased()
     }
 
     /// The items surely the song, by title, a credit and the length where known, those on its album first
@@ -25,14 +34,14 @@ enum MotionLookup {
         let artist = normalised(artist)
         // A name of only symbols would match every other such name.
         guard !title.isEmpty, !artist.isEmpty else { return [] }
-        let album = album.map(normalised).flatMap { $0.isEmpty ? nil : $0 }
+        let album = album.map(Self.album).flatMap { $0.isEmpty ? nil : $0 }
         var onAlbum: [Item] = [], elsewhere: [Item] = []
         for item in items {
             let song = read(item)
             guard song.name.map(normalised) == title, song.artists.contains(where: { credits($0).contains(artist) }),
                   duration.map({ duration in song.seconds.map { abs($0 - Double(duration)) <= 3 } ?? false }) ?? true
             else { continue }
-            if song.album.map(normalised) == album { onAlbum.append(item) } else { elsewhere.append(item) }
+            if song.album.map(Self.album) == album { onAlbum.append(item) } else { elsewhere.append(item) }
         }
         return onAlbum + elsewhere
     }

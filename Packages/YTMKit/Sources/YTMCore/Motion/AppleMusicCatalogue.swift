@@ -57,13 +57,13 @@ actor AppleMusicCatalogue {
     /// The album whose name and artist surely match, first among those with a moving cover: a wrong cover is worse
     /// than none, so nothing looser is tried.
     static func covers(in albums: [JSON], album: String, artist: String) -> [MotionShape: MotionCover] {
-        let album = MotionLookup.normalised(album)
+        let album = MotionLookup.album(album)
         let artist = MotionLookup.normalised(artist)
-        // A name of only symbols, as "÷", would match every other such name.
+        // An artist of only symbols would match every other such artist
         guard !album.isEmpty, !artist.isEmpty else { return [:] }
         for item in albums {
             let attributes = item["attributes"]
-            guard let name = attributes["name"].string, MotionLookup.normalised(name) == album,
+            guard let name = attributes["name"].string, MotionLookup.album(name) == album,
                   let by = attributes["artistName"].string, MotionLookup.credits(by).contains(artist)
             else { continue }
             var covers: [MotionShape: MotionCover] = [:]

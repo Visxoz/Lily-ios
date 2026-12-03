@@ -139,8 +139,11 @@ import Testing
         #expect(try tall(albums(album("Christmas", by: "Flowers", video: "other")), album: "Christmas", artist: "Low") == nil)
     }
 
-    @Test func matchesNothingOnNamesOfOnlySymbols() throws {
+    @Test func matchesANameOfOnlySymbolsOnlyToItself() throws {
         #expect(try tall(albums(album("÷", by: "Ed Sheeran", video: "divide")), album: "+", artist: "Ed Sheeran") == nil)
+        #expect(try tall(albums(album("÷", by: "Ed Sheeran", video: "divide")), album: "÷", artist: "Ed Sheeran") != nil)
+        #expect(try tall(albums(album("÷ - Single", by: "Ed Sheeran", video: "divide")), album: "÷", artist: "Ed Sheeran") != nil, "a single by its own name")
+        #expect(try tall(albums(album("÷", by: "+", video: "divide")), album: "÷", artist: "+") == nil, "an artist of only symbols")
     }
 
     @Test func dropsVideosOffTheAllowedHosts() throws {
@@ -207,6 +210,24 @@ import Testing
         MotionArtwork.trim(folder, keeping: folder.appending(path: "kept.jpg"), limit: 250)
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         #expect(left == ["kept.jpg", "kept.mp4", "newest.mp4", "token"])
+    }
+
+    @Test func aClipKeptAtTheMeteredSizeLosesItsMarkOnceReplaced() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sharper = try #require(URL(string: "https://resources.tidal.com/videos/a/b/c/d/e/1280x1280.mp4"))
+        let small = folder.appending(path: "small.mp4"), kept = folder.appending(path: "x-square.mp4")
+        try Data(count: 10).write(to: small)
+        MotionArtwork.mark(small, sharper: sharper)
+        try MotionArtwork.place(small, at: kept)
+        #expect(MotionArtwork.sharper(of: kept) == sharper, "kept through the move")
+        let whole = folder.appending(path: "whole.mp4")
+        try Data(count: 20).write(to: whole)
+        try MotionArtwork.place(whole, at: kept)
+        #expect(MotionArtwork.sharper(of: kept) == nil)
+        #expect(try Data(contentsOf: kept).count == 20, "replaced")
+        #expect(!FileManager.default.fileExists(atPath: whole.path(percentEncoded: false)))
     }
 
     @Test func keptIsOnlyAClipAlreadyOnThePhone() async throws {

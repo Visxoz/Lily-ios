@@ -43,7 +43,7 @@ import Testing
         """#
 
     private func isrc(_ answer: String, title: String, artist: String, album: String, duration: Int? = nil) throws -> String? {
-        try TidalCovers.isrc(in: json(answer)["data"].array, title: title, artist: artist, album: album, duration: duration)
+        try TidalCovers.isrcs(in: json(answer)["data"].array, title: title, artist: artist, album: album, duration: duration).first
     }
 
     private func video(_ answer: String, album: String) throws -> String? {
@@ -66,6 +66,15 @@ import Testing
         #expect(try isrc(editions, title: "A", artist: "B", album: "LP") == "Y2")
         #expect(try isrc(editions, title: "A", artist: "B", album: "Live") == "X1")
         #expect(try isrc(#"{"data":[{"title":"A","isrc":" ","artist":{"name":"B"}}]}"#, title: "A", artist: "B", album: "LP") == nil)
+    }
+
+    @Test func keepsAnotherEditionsISRCForASecondAsk() throws {
+        let both = try TidalCovers.isrcs(in: json(formation)["data"].array, title: "Formation", artist: "Beyoncé", album: "Lemonade", duration: nil)
+        #expect(both == ["USSM11603186", "USSM11603193"], "clean and explicit")
+        let once = try TidalCovers.isrcs(in: json(saoko)["data"].array, title: "SAOKO", artist: "Rosalía", album: "MOTOMAMI", duration: nil)
+        #expect(once == ["USSM12109218"], "one recording on two albums")
+        let three = #"{"data":[{"title":"A","isrc":"X1","artist":{"name":"B"}},{"title":"A","isrc":"X2","artist":{"name":"B"}},{"title":"A","isrc":"X3","artist":{"name":"B"}}]}"#
+        #expect(try TidalCovers.isrcs(in: json(three)["data"].array, title: "A", artist: "B", album: "LP", duration: nil) == ["X1", "X2"], "one more ask at most")
     }
 
     @Test func needsTheExactTitleAndArtist() throws {
@@ -104,6 +113,18 @@ import Testing
         #expect(try video(boxerEditions, album: "+") == nil, "only symbols")
         #expect(try named(boxerEditions, album: "Greatest Hits"), "none is the album's where Tidal has it")
         #expect(try !named(formationEditions, album: "Homecoming"), "none is the song's where Tidal hasn't the album")
+    }
+
+    @Test func matchesANameOfOnlySymbolsByItself() throws {
+        let editions = #"""
+            {"items":[
+            {"album":{"title":"★","videoCover":"83d3cdf1-2d24-4a65-94b3-9979cb17695e"}},
+            {"album":{"title":"÷ (Deluxe)","videoCover":"83d3cdf1-2d24-4a65-94b3-9979cb17695f"}},
+            {"album":{"title":" ÷ ","videoCover":"07942bd5-bddc-4301-95bf-dc4cd2c593fa"}}
+            ]}
+            """#
+        #expect(try video(editions, album: "÷") == "https://resources.tidal.com/videos/07942bd5/bddc/4301/95bf/dc4cd2c593fa/640x640.mp4")
+        #expect(try !named(editions, album: "+"), "another album of only symbols isn't this one")
     }
 
     @Test func makesBothClipsFromTheCoverID() throws {

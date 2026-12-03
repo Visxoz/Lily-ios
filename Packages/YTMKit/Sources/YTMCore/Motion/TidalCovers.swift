@@ -21,39 +21,56 @@ actor TidalCovers {
             let found = try JSON(data: try await ThirdParty.shared.data(for: MotionLookup.request(search, cellular: cellular)))["data"]
             // A refusal, as a spent quota, comes with 200 and an error in place of results
             guard found.isArray else { throw YTMError(.parse, "Deezer's search answer couldn't be read.") }
-            guard let isrc = Self.isrc(in: found.array, title: title, artist: artist, album: album, duration: duration) else {
-                return ([:], false)
-            }
-            guard let editions = Self.editions(of: isrc) else { throw YTMError(.parse, "Tidal's address couldn't be made.") }
-            var request = MotionLookup.request(editions, cellular: cellular)
-            request.setValue(Self.token, forHTTPHeaderField: "x-tidal-token")
-            let items: JSON
-            do {
-                items = try JSON(data: try await ThirdParty.shared.data(for: request))["items"]
-            } catch let error as YTMError where error.status == 404 {
-                // Tidal hasn't this recording, which says nothing of the album's others
-                return ([:], false)
-            } catch let error as YTMError where error.status == 401 || error.status == 403 {
-                withdrawn = true
-                throw error
-            }
-            guard items.isArray else { throw YTMError(.parse, "Tidal's answer couldn't be read.") }
-            let match = Self.cover(in: items.array, album: album)
-            return (match.cover.map { [.square: $0] } ?? [:], match.named)
+            let isrcs = Self.isrcs(in: found.array, title: title, artist: artist, album: album, duration: duration)
+            guard let first = isrcs.first else { return ([:], false) }
+            let match = try await cover(of: first, album: album, cellular: cellular)
+            // Another edition, as the clean one to an explicit one, may hold the cover, asked once Tidal surely has the album without
+            guard match.cover == nil, match.named, isrcs.count > 1 else { return Self.answer(match) }
+            // One that fails leaves the first's answer, so the album isn't asked again
+            if let other = try? await cover(of: isrcs[1], album: album, cellular: cellular), other.cover != nil { return Self.answer(other) }
+            return Self.answer(match)
         } catch {
             Logger.motion.error("Tidal's cover couldn't be had: \(sentence(for: error), privacy: .public)")
             return nil
         }
     }
 
-    /// The ISRC of Deezer's track surely the song, one on its album first
-    static func isrc(in tracks: [JSON], title: String, artist: String, album: String, duration: Int?) -> String? {
-        MotionLookup.sure(tracks, title: title, artist: artist, album: album, duration: duration) { track in
+    /// The album's cover among the recording's editions
+    private func cover(of isrc: String, album: String, cellular: Bool) async throws -> (cover: MotionCover?, named: Bool) {
+        guard let editions = Self.editions(of: isrc) else { throw YTMError(.parse, "Tidal's address couldn't be made.") }
+        var request = MotionLookup.request(editions, cellular: cellular)
+        request.setValue(Self.token, forHTTPHeaderField: "x-tidal-token")
+        let items: JSON
+        do {
+            items = try JSON(data: try await ThirdParty.shared.data(for: request))["items"]
+        } catch let error as YTMError where error.status == 404 {
+            // Tidal hasn't this recording, which says nothing of the album's others
+            return (nil, false)
+        } catch let error as YTMError where error.status == 401 || error.status == 403 {
+            withdrawn = true
+            throw error
+        }
+        guard items.isArray else { throw YTMError(.parse, "Tidal's answer couldn't be read.") }
+        return Self.cover(in: items.array, album: album)
+    }
+
+    private static func answer(_ match: (cover: MotionCover?, named: Bool)) -> (covers: [MotionShape: MotionCover], forAlbum: Bool) {
+        (match.cover.map { [.square: $0] } ?? [:], match.named)
+    }
+
+    /// The ISRCs of Deezer's tracks surely the song, ones on its album first, two at most as one more edition is all asked
+    static func isrcs(in tracks: [JSON], title: String, artist: String, album: String, duration: Int?) -> [String] {
+        let sure = MotionLookup.sure(tracks, title: title, artist: artist, album: album, duration: duration) { track in
             (track["title"].string, track["artist", "name"].string.map { [$0] } ?? [], track["album", "title"].string, track["duration"].double)
         }
-        // Tidal finds nothing for one with spaces round it
-        .lazy.compactMap { $0["isrc"].string?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !$0.isEmpty }
+        var isrcs: [String] = []
+        for track in sure {
+            // Tidal finds nothing for one with spaces round it
+            guard let isrc = track["isrc"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !isrc.isEmpty, !isrcs.contains(isrc) else { continue }
+            isrcs.append(isrc)
+            if isrcs.count == 2 { break }
+        }
+        return isrcs
     }
 
     /// Every edition of the song, as Tidal gives only 10 unless asked
@@ -67,9 +84,9 @@ actor TidalCovers {
     /// The first edition named as the song's album with a moving cover, `named` when any edition is, as only then is
     /// none the album's
     static func cover(in tracks: [JSON], album: String) -> (cover: MotionCover?, named: Bool) {
-        let album = MotionLookup.normalised(album)
+        let album = MotionLookup.album(album)
         var named = false
-        for track in tracks where track["album", "title"].string.map(MotionLookup.normalised) == album {
+        for track in tracks where track["album", "title"].string.map(MotionLookup.album) == album {
             named = true
             if !album.isEmpty, let cover = track["album", "videoCover"].string.flatMap(clip) { return (cover, true) }
         }

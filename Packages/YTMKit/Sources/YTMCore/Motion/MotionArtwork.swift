@@ -50,6 +50,8 @@ public actor MotionArtwork {
     private var lookups: [String: Task<[MotionShape: MotionCover]?, Never>] = [:]
     private var downloads: [URL: Download] = [:]
     private var nextID: UInt64 = 0
+    /// Clips kept at the metered size being fetched whole, or whose server answered this launch
+    private var sharpening: Set<URL> = []
 
     private struct Download {
         /// So the old download ending can't clear one started afresh after its waiters left.
@@ -107,7 +109,10 @@ public actor MotionArtwork {
     /// a launch, and concurrent calls share one download.
     public func video(_ source: MotionSource, cellular: Bool) async -> URL? {
         let file = clip(source)
-        if Self.touch(file) { return file }
+        if Self.touch(file) {
+            sharpen(file)
+            return file
+        }
         // A caller skipped during the shared search starts no download only to stop it.
         guard let cover = await covers(of: source, cellular: cellular)?[source.shape], !Task.isCancelled else { return nil }
         // Another call may have finished it during the search.
@@ -231,6 +236,56 @@ public actor MotionArtwork {
         if downloads[file]?.id == id, downloads[file]?.joins == joins { downloads.removeValue(forKey: file)?.task.cancel() }
     }
 
+    /// Fetches a clip kept at the metered size at full size once no metered network carries it, the kept one playing meanwhile
+    private func sharpen(_ file: URL) {
+        guard !sharpening.contains(file), let sharper = Self.sharper(of: file) else { return }
+        sharpening.insert(file)
+        Task { [directory] in
+            // Refused off Wi-Fi, so tried again on the next play
+            if await !Self.sharpen(file, from: sharper, in: directory) { sharpening.remove(file) }
+        }
+    }
+
+    /// True once the server answered, whether or not with the clip
+    @concurrent
+    private static func sharpen(_ file: URL, from sharper: URL, in directory: URL) async -> Bool {
+        do {
+            let downloaded = try await HTTP.download(MotionLookup.request(sharper, cellular: false))
+            defer { try? FileManager.default.removeItem(at: downloaded) }
+            try place(downloaded, at: file)
+            trim(directory, keeping: file)
+            return true
+        } catch {
+            guard let status = (error as? YTMError)?.status else { return false }
+            // Tidal has no full size one, so the kept clip stays as it is
+            if !HTTP.isTransient(status: status) { removexattr(file.path(percentEncoded: false), sharperName, 0) }
+            return true
+        }
+    }
+
+    private static let sharperName = "local.lily.sharper"
+
+    /// The whole clip's address on one kept at the metered size, so a delete takes both and a replacement drops it
+    static func mark(_ clip: URL, sharper: URL) {
+        _ = Data(sharper.absoluteString.utf8).withUnsafeBytes { setxattr(clip.path(percentEncoded: false), sharperName, $0.baseAddress, $0.count, 0, 0) }
+    }
+
+    static func sharper(of clip: URL) -> URL? {
+        let path = clip.path(percentEncoded: false)
+        let size = getxattr(path, sharperName, nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        let read = data.withUnsafeMutableBytes { getxattr(path, sharperName, $0.baseAddress, size, 0, 0) }
+        return read == size ? URL(string: String(decoding: data, as: UTF8.self)) : nil
+    }
+
+    /// A rename replaces a kept clip atomically, and a player with it open keeps reading the old one
+    static func place(_ clip: URL, at file: URL) throws {
+        guard rename(clip.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
     /// A Canvas's file cut to the tall shape, Tidal's sharper file where it can be had, or the one file an Apple cover's
     /// segments are ranges of, moved into place so it's whole or absent
     @concurrent
@@ -248,13 +303,10 @@ public actor MotionArtwork {
             // Only a Canvas is cut, as Apple's and Tidal's come in their shape already
             let clip = try (canvas ? CleanAperture.tall(downloaded) : nil) ?? downloaded
             defer { if clip != downloaded { try? FileManager.default.removeItem(at: clip) } }
+            if sharp == nil, let sharper = cover.sharper { mark(clip, sharper: sharper) }
             // Recreated each time, as the system may empty Caches.
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            do {
-                try FileManager.default.moveItem(at: clip, to: file)
-            } catch where FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
-                // An earlier download of it landed first, as whole as this one.
-            }
+            try place(clip, at: file)
             trim(directory, keeping: file)
             return file
         } catch is CancellationError {
