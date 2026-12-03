@@ -486,14 +486,18 @@ struct FLACTests {
         // one, each read in time in proportion to its length
         var damaged = file
         damaged[file.count / 2] ^= 0x55
-        let clock = ContinuousClock()
         for (input, byte) in [(file, UInt8(0xFF)), (file, 0), (damaged.prefix(file.count / 2 + 100), 0xFF), (damaged.prefix(file.count / 2 + 100), 0)] {
-            // The quickest of three, as other tests share the machine
-            let quickest = { (count: Int) in
-                (0..<3).map { _ in clock.measure { survives(input + Data(repeating: byte, count: count)) } }.min() ?? .zero
+            // Thread CPU time, short and long in turn, the quickest of three each as other tests share the machine
+            let time = { (count: Int) -> UInt64 in
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                survives(input + Data(repeating: byte, count: count))
+                return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
             }
-            let (short, long) = (quickest(100_000), quickest(400_000))
-            #expect(long < short * 8, "runs of \(byte) took \(short) and \(long)")
+            var (short, long) = (UInt64.max, UInt64.max)
+            for _ in 0..<3 {
+                (short, long) = (min(short, time(100_000)), min(long, time(400_000)))
+            }
+            #expect(long < short * 8, "runs of \(byte) took \(short) and \(long) ns")
         }
     }
 
