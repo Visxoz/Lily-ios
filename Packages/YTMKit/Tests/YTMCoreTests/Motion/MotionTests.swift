@@ -230,6 +230,27 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: whole.path(percentEncoded: false)))
     }
 
+    @Test func aFullSizeClipFetchedBesideTakesItsPlaceAtTheNextPlay() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let motion = MotionArtwork(directory: folder, storefront: "us")
+        let track = Track(id: "t", title: "t", album: AlbumRef(id: "MPREb_x", name: "x"))
+        let square = try #require(await motion.source(.square, for: track, fetching: false, cellular: false))
+        let kept = folder.appending(path: "MPREb_x-square.mp4")
+        let beside = MotionArtwork.fullSize(of: kept)
+        #expect(beside.lastPathComponent == "MPREb_x-square.sharp.mp4")
+        try Data(count: 10).write(to: kept)
+        try Data(count: 20).write(to: beside)
+        #expect(await motion.video(square, cellular: false) == kept)
+        #expect(try Data(contentsOf: kept).count == 20)
+        #expect(!FileManager.default.fileExists(atPath: beside.path(percentEncoded: false)))
+        try FileManager.default.removeItem(at: kept)
+        try Data(count: 30).write(to: beside)
+        #expect(await motion.video(square, cellular: false) == kept, "the trim took the old one")
+        #expect(try Data(contentsOf: kept).count == 30)
+    }
+
     @Test func keptIsOnlyAClipAlreadyOnThePhone() async throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

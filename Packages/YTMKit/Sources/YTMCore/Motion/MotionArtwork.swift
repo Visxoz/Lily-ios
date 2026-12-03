@@ -109,6 +109,8 @@ public actor MotionArtwork {
     /// a launch, and concurrent calls share one download.
     public func video(_ source: MotionSource, cellular: Bool) async -> URL? {
         let file = clip(source)
+        // Before any player opens it, as one playing the old file may reopen it by name, and even if the trim took that one
+        try? Self.place(Self.fullSize(of: file), at: file)
         if Self.touch(file) {
             sharpen(file)
             return file
@@ -236,7 +238,7 @@ public actor MotionArtwork {
         if downloads[file]?.id == id, downloads[file]?.joins == joins { downloads.removeValue(forKey: file)?.task.cancel() }
     }
 
-    /// Fetches a clip kept at the metered size at full size once no metered network carries it, the kept one playing meanwhile
+    /// Fetches a clip kept at the metered size at full size beside it once no metered network carries it, for the next play
     private func sharpen(_ file: URL) {
         guard !sharpening.contains(file), let sharper = Self.sharper(of: file) else { return }
         sharpening.insert(file)
@@ -250,10 +252,11 @@ public actor MotionArtwork {
     @concurrent
     private static func sharpen(_ file: URL, from sharper: URL, in directory: URL) async -> Bool {
         do {
-            let downloaded = try await HTTP.download(MotionLookup.request(sharper, cellular: false))
+            let downloaded = try await downloadFullSize(sharper)
             defer { try? FileManager.default.removeItem(at: downloaded) }
-            try place(downloaded, at: file)
-            trim(directory, keeping: file)
+            let beside = fullSize(of: file)
+            try place(downloaded, at: beside)
+            trim(directory, keeping: beside)
             return true
         } catch {
             guard let status = (error as? YTMError)?.status else { return false }
@@ -261,6 +264,16 @@ public actor MotionArtwork {
             if !HTTP.isTransient(status: status) { removexattr(file.path(percentEncoded: false), sharperName, 0) }
             return true
         }
+    }
+
+    /// Tidal's 1280 clip, off metered networks only
+    private static func downloadFullSize(_ sharper: URL) async throws -> URL {
+        try await HTTP.download(MotionLookup.request(sharper, cellular: false))
+    }
+
+    /// Named as a clip so the trim takes it, should it be no use
+    static func fullSize(of clip: URL) -> URL {
+        clip.deletingPathExtension().appendingPathExtension("sharp.mp4")
     }
 
     private static let sharperName = "local.lily.sharper"
@@ -279,7 +292,7 @@ public actor MotionArtwork {
         return read == size ? URL(string: String(decoding: data, as: UTF8.self)) : nil
     }
 
-    /// A rename replaces a kept clip atomically, and a player with it open keeps reading the old one
+    /// A rename replaces a kept clip atomically
     static func place(_ clip: URL, at file: URL) throws {
         guard rename(clip.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -294,7 +307,10 @@ public actor MotionArtwork {
             let playlist = cover.video.pathExtension == "m3u8"
             let media = playlist ? try await mediaFile(of: cover.video, cellular: cellular) : cover.video
             // One failed, as refused on a metered network, falls back to the cover's own
-            let sharp = if let sharper = cover.sharper { try? await HTTP.download(MotionLookup.request(sharper, cellular: false)) } else { nil as URL? }
+            var sharp: URL?, refused = false
+            if let sharper = cover.sharper {
+                do { sharp = try await downloadFullSize(sharper) } catch { refused = (error as? YTMError)?.kind == .network }
+            }
             // A cancel the sharper one swallowed asks for no other
             if sharp == nil { try Task.checkCancellation() }
             let downloaded = if let sharp { sharp } else { try await HTTP.download(MotionLookup.request(media, cellular: cellular)) }
@@ -303,7 +319,7 @@ public actor MotionArtwork {
             // Only a Canvas is cut, as Apple's and Tidal's come in their shape already
             let clip = try (canvas ? CleanAperture.tall(downloaded) : nil) ?? downloaded
             defer { if clip != downloaded { try? FileManager.default.removeItem(at: clip) } }
-            if sharp == nil, let sharper = cover.sharper { mark(clip, sharper: sharper) }
+            if refused, let sharper = cover.sharper { mark(clip, sharper: sharper) }
             // Recreated each time, as the system may empty Caches.
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try place(clip, at: file)

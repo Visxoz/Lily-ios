@@ -126,6 +126,8 @@ private struct PeriodRow: View {
         .fullScreenCover(isPresented: Binding { playing && story != nil } set: { playing = $0 }) {
             if let story { ReplayStory(year: story.year, summary: story.summary, replay: replay) }
         }
+        // So it doesn't reopen by itself when a year with plays is back
+        .onChange(of: story == nil) { _, gone in if gone { playing = false } }
     }
 
     @ViewBuilder private var pills: some View {

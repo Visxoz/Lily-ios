@@ -26,8 +26,15 @@ actor TidalCovers {
             let match = try await cover(of: first, album: album, cellular: cellular)
             // Another edition, as the clean one to an explicit one, may hold the cover, asked once Tidal surely has the album without
             guard match.cover == nil, match.named, isrcs.count > 1 else { return Self.answer(match) }
-            // One that fails leaves the first's answer, so the album isn't asked again
-            if let other = try? await cover(of: isrcs[1], album: album, cellular: cellular), other.cover != nil { return Self.answer(other) }
+            do {
+                let other = try await cover(of: isrcs[1], album: album, cellular: cellular)
+                if other.cover != nil { return Self.answer(other) }
+            } catch let error as YTMError where error.kind == .network {
+                // Asked again, as a first ask that couldn't be made is
+                throw error
+            } catch {
+                // An answer Tidal refused leaves the first's, so the album isn't asked again
+            }
             return Self.answer(match)
         } catch {
             Logger.motion.error("Tidal's cover couldn't be had: \(sentence(for: error), privacy: .public)")
