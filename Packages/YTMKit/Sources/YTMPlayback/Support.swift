@@ -12,10 +12,7 @@ extension URL {
     /// Made, and left out of backups as the songs can be had again
     func keepOutOfBackups() {
         try? FileManager.default.createDirectory(at: self, withIntermediateDirectories: true)
-        var folder = self
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
+        excludeFromBackups()
     }
 
     var exists: Bool {

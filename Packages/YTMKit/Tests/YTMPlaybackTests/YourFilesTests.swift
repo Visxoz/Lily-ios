@@ -141,6 +141,23 @@ struct YourFilesTests {
         rig.music.release("a")
     }
 
+    @Test func aRemovalAsItsSongIsAddedAgainNeverDeletesTheNewCopy() async throws {
+        let rig = await started()
+        let copy = rig.store.files.appending(path: "Audio/a")
+        try await add("a", to: rig)
+        rig.player.files.remove("a")
+        try await add("a", to: rig)
+        await rig.yieldToTasks()
+        #expect(rig.player.files.holds("a") && copy.exists, "removed before the copy")
+        let again = Task { try await add("a", to: rig) }
+        await Task.yield()
+        rig.player.files.remove("a")
+        try await again.value
+        await rig.yieldToTasks()
+        // Under load the add may end before the removal, which then takes both
+        #expect(rig.player.files.holds("a") == copy.exists, "removed as it copies, never an entry without its copy")
+    }
+
     @Test func aFileThatWontCopyIsPassedOver() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
@@ -161,7 +178,7 @@ struct YourFilesTests {
         #expect(rig.player.downloads.progress["a"] == nil)
         rig.music.release("a")
         await rig.yieldToTasks()
-        #expect(rig.player.downloads.songCount == 0)
+        #expect(rig.player.downloads.index.songs.isEmpty)
     }
 
     @Test func aDownloadHeldAsAFileListsAsHad() async throws {
@@ -171,6 +188,8 @@ struct YourFilesTests {
         downloads.download(song("a"))
         try await add("a", to: rig)
         #expect(downloads.page?.headerTracks.map(\.id) == ["a"] && downloads.canRemove("a"))
+        let meta = "\(Formatting.songs(1)) • \(Int64(4).formatted(.byteCount(style: .file)))"
+        #expect(downloads.songCount == 1 && downloads.bytes == 4 && downloads.page?.header?.meta == meta, "counted as listed")
         downloads.remove(song("a"))
         #expect(downloads.isEmpty && downloads.page == nil && rig.player.files.holds("a"))
     }
@@ -193,24 +212,23 @@ struct YourFilesTests {
         #expect(folder.appending(path: "a").exists && folder.appending(path: "b").exists)
     }
 
-    @Test func anUndecodableListIsSetAsideAndItsFilesKeptForGood() async throws {
+    @Test func aListAnOlderBuildSetAsideKeepsItsFilesTillTheUserNextSaves() async throws {
         let (store, folder) = try store(holding: ["a"])
         store.save(["not", "a list"], to: .files)
+        store.setAside(.files)
+        _ = await started(Rig(store: store))
         let rig = await started(Rig(store: store))
+        await rig.yieldToTasks()
+        #expect(folder.appending(path: "a").exists && store.isSetAside(.files), "kept through launches without an add or remove")
         try await add("b", to: rig)
         await rig.yieldToTasks()
-        #expect(folder.appending(path: "a").exists && rig.player.files.holds("b"))
+        #expect(rig.player.files.holds("b") && !store.isSetAside(.files), "dropped once the add is written")
         let next = await started(Rig(store: store))
         await next.yieldToTasks()
-        #expect(folder.appending(path: "a").exists && next.player.files.holds("b"), "the launch after the add sweeps nothing")
-        next.player.files.removeAll()
-        try await add("c", to: next)
-        await next.yieldToTasks()
-        let last = await started(Rig(store: store))
-        #expect(folder.appending(path: "a").exists && !folder.appending(path: "b").exists && last.player.files.holds("c"), "nor after Remove all")
+        #expect(!folder.appending(path: "a").exists && folder.appending(path: "b").exists && next.player.files.holds("b"))
     }
 
-    @Test func anEntryThatWontDecodeLosesOnlyItselfAndNoFileIsSwept() async throws {
+    @Test func anEntryThatWontDecodeLosesOnlyItselfItsFileKeptTillTheUserNextSaves() async throws {
         let (store, folder) = try store(holding: ["a", "b"])
         var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(["a": entry("a")])) as? [String: Any])
         saved["b"] = ["track": 3]
@@ -220,12 +238,32 @@ struct YourFilesTests {
         try Data().write(to: lyrics)
         let rig = await started(Rig(store: store))
         #expect(rig.player.files.holds("a") && !rig.player.files.has("b"))
-        #expect(lyrics.exists, "kept with the lost entry's file")
-        try await add("c", to: rig)
+        #expect(lyrics.exists && folder.appending(path: "b").exists, "kept with the lost entry's file")
+        let again = await started(Rig(store: store))
+        await again.yieldToTasks()
+        #expect(again.player.files.holds("a") && folder.appending(path: "b").exists && lyrics.exists, "kept through launches without an add or remove")
+        try await add("c", to: again)
         let next = await started(Rig(store: store))
         await next.yieldToTasks()
         #expect(next.player.files.holds("a") && next.player.files.holds("c"))
-        #expect(["a", "b", "c"].allSatisfy { folder.appending(path: $0).exists })
+        #expect(["a", "c"].allSatisfy { folder.appending(path: $0).exists } && !folder.appending(path: "b").exists && !lyrics.exists)
+    }
+
+    @Test func aListThatWontReadWholeIsLeftByteForByteTillTheUserSaves() async throws {
+        let (store, folder) = try store(holding: ["a", "b"])
+        var lost = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(["a": entry("a")])) as? [String: Any])
+        lost["b"] = ["track": 3]
+        for written in [try JSONSerialization.data(withJSONObject: lost), Data(#"["not", "a list"]"#.utf8)] {
+            try written.write(to: list(of: folder))
+            let rig = await started(Rig(store: store))
+            await rig.yieldToTasks()
+            // Nothing read, so nothing to remove
+            if rig.player.files.page == nil { rig.player.files.removeAll() }
+            // Waits for any queued write
+            #expect(store.exists(.files) && !store.isSetAside(.files))
+            #expect(try Data(contentsOf: list(of: folder)) == written, "as a newer version wrote it")
+            #expect(["a", "b"].allSatisfy { folder.appending(path: $0).exists })
+        }
     }
 
     @Test func anEntryWithFieldsSinceDroppedStillReads() throws {
@@ -245,7 +283,7 @@ struct YourFilesTests {
         downloads.changed()
         #expect(downloads.progress["a"] == nil && downloads.state(of: "a") == .downloaded && downloads.state(of: .album("MPRE")) == .downloaded)
         #expect(downloads.page(for: .album("MPRE"))?.headerTracks.map(\.id) == ["a"], "it plays offline")
-        #expect(downloads.songCount == 0, "nor counts as downloaded")
+        #expect(downloads.index.songs.isEmpty, "nor is downloaded")
         rig.player.files.remove("a")
         #expect(downloads.progress["a"] != nil, "fetched once the file goes")
     }
@@ -289,7 +327,7 @@ struct YourFilesTests {
         #expect(downloads.lyrics.saved.isEmpty && downloads.keptArtwork.isEmpty)
     }
 
-    @Test func aListSetAsideStillLetsARemovedDownloadsLyricsGo() async throws {
+    @Test func aListThatWontDecodeStillLetsARemovedDownloadsLyricsGo() async throws {
         let (store, _) = try store(holding: [])
         store.save(["not", "a list"], to: .files)
         let rig = await started(Rig(store: store))

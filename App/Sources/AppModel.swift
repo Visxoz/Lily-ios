@@ -66,6 +66,8 @@ final class AppModel {
     var nowPlayingPicker: Track?
     /// The lyric card being made from Now Playing, shown over it likewise
     var lyricShare: LyricShare?
+    /// Your files' pick being read, which may download from iCloud, here so leaving the screen keeps its Cancel
+    var openingFiles: Task<Void, Never>?
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
     /// From a quick action, Siri or Shortcuts, empty to open the field alone

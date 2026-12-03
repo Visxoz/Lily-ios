@@ -152,10 +152,19 @@ import YTMCore
     /// Nothing downloaded or on its way.
     public var isEmpty: Bool { wanted.isEmpty && index.songs.isEmpty }
 
-    public var songCount: Int { index.songs.count }
+    /// Those held as the user's files too, as the page lists them
+    public var songCount: Int { index.songs.count + heldAsFiles.count }
 
-    public var bytes: Int64 {
-        index.songs.values.reduce(0) { $0 + $1.stream.contentLength }
+    public var bytes: Int64 { bytes(with: heldAsFiles) }
+
+    /// Wanted, not downloaded, and had as the user's files
+    var heldAsFiles: LazyFilterSequence<[Track]> {
+        wanted.lazy.filter { self.index.songs[$0.id] == nil && self.files.holds($0.id) }
+    }
+
+    /// The downloads' and these files'
+    func bytes(with held: some Sequence<Track>) -> Int64 {
+        index.songs.values.reduce(0) { $0 + $1.stream.contentLength } + held.reduce(0) { $0 + (files.files[$1.id]?.bytes ?? 0) }
     }
 
     /// Lets downloads start, once the launch has settled.

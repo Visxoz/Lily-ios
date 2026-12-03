@@ -46,6 +46,10 @@ struct YourFile: Codable, Sendable {
     @ObservationIgnored var artworkDue: Set<String> = []
     /// Shared by every caller until it ends
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// Songs whose new copies are under way, once per add as adds may overlap, which a removal meanwhile leaves
+    @ObservationIgnored private var copying: [String] = []
+    /// Chained, and waited on by each copy, so none deletes a newer one
+    @ObservationIgnored private var removing: Task<Void, Never>?
 
     @ObservationIgnored private let music: any MusicService
     @ObservationIgnored private let store: FileStore
@@ -110,6 +114,9 @@ struct YourFile: Codable, Sendable {
         for file in picked {
             guard let seconds = file.tags.seconds else { continue }
             let id = file.song.id
+            copying.append(id)
+            defer { if let at = copying.firstIndex(of: id) { copying.remove(at: at) } }
+            await removing?.value
             do {
                 try await audio.keep(file.url, as: id)
             } catch .storage {
@@ -141,16 +148,27 @@ struct YourFile: Codable, Sendable {
         guard files.removeValue(forKey: videoId) != nil else { return }
         changed()
         downloads?.letGo([videoId])
-        Task { [audio] in await audio.remove([videoId]) }
+        removeCopies([videoId])
     }
 
     public func removeAll() {
-        guard loaded else { return }
+        // Never a list that won't read written over with nothing
+        guard !files.isEmpty else { return }
         let ids = Array(files.keys)
         files = [:]
         changed()
         downloads?.letGo(ids)
-        Task { [audio] in await audio.remove(ids) }
+        removeCopies(ids)
+    }
+
+    /// A copy under way replaces its song's old one, left a stray till the next sweep should the copy fail
+    private func removeCopies(_ ids: [String]) {
+        let ids = ids.filter { !copying.contains($0) }
+        guard !ids.isEmpty else { return }
+        removing = Task { [audio, removing] in
+            await removing?.value
+            await audio.remove(ids)
+        }
     }
 
     /// Kept for offline as a download's is, YouTube's else the file's own picture, one song at a time and only where
@@ -179,7 +197,8 @@ struct YourFile: Codable, Sendable {
             files[id] = file
             filled = true
         }
-        if filled { store.save(files, to: .files) }
+        // After an add, whose own save this may overtake
+        if filled { store.save(files, to: .files, droppingSetAside: !whole) }
     }
 
     /// A few at a time
@@ -201,8 +220,9 @@ struct YourFile: Codable, Sendable {
         -(gain + 4)
     }
 
+    /// The user's own change, which alone lets the next launch sweep
     private func changed() {
-        store.save(files, to: .files)
+        store.save(files, to: .files, droppingSetAside: !whole)
         downloads?.filesChanged()
     }
 
@@ -248,27 +268,19 @@ struct YourFile: Codable, Sendable {
         await loading?.value
     }
 
-    /// Nil while locked before first unlock, files gone as after a restore dropped, and files without an entry swept
-    /// before it returns, only after the whole list decoded with none set aside, so an entry lost never loses its file
+    /// Nil while locked, a list that won't read whole left as it is, as a newer version may have written it
     @concurrent
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (files: [String: YourFile], whole: Bool)? {
         store.files.keepOutOfBackups()
+        store.excludeFromBackups(.files)
         guard !store.isUnreadable(.files) else { return nil }
         guard let saved = store.load([String: Readable<YourFile>].self, from: .files) else {
-            // None yet is whole, unless a copy was set aside before
-            let none = !store.exists(.files)
-            store.setAside(.files)
-            return ([:], none && !store.isSetAside(.files))
+            // None yet is whole, unless an older build set one aside
+            return ([:], !store.exists(.files) && !store.isSetAside(.files))
         }
         let files = saved.compactMapValues(\.value)
         let whole = files.count == saved.count && !store.isSetAside(.files)
-        if files.count < saved.count {
-            // Set aside as an undecodable list is, the rest written back at once
-            store.setAside(.files)
-            store.save(files, to: .files)
-        } else if whole {
-            await audio.removeAll(except: Set(files.keys))
-        }
+        if whole { await audio.removeAll(except: Set(files.keys)) }
         return (files.filter { audio.file(for: $0.key).exists }, whole)
     }
 }

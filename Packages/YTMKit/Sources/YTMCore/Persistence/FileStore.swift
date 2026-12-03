@@ -21,6 +21,9 @@ public enum StoreFile: String, Sendable {
     case episodes
     /// The user's own files, per phone
     case files
+
+    /// Left out of backups as the copies it lists are, so a restore never brings it back without them
+    var leftOutOfBackups: Bool { self == .files }
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken
@@ -73,13 +76,17 @@ public final class FileStore: Sendable {
     }
 
     /// Writes off the caller's thread; of several saves of one file, the last asked for wins.
-    public func save<T: Encodable & Sendable>(_ value: T, to file: StoreFile) {
+    /// `droppingSetAside` removes a copy set aside once this is written
+    public func save<T: Encodable & Sendable>(_ value: T, to file: StoreFile, droppingSetAside: Bool = false) {
         let ticket = nextTicket(for: file)
         let url = url(file)
         queue.async {
             guard self.isLatest(ticket, for: file) else { return }
             do {
-                try url.save(Self.encoder.encode(value), log: Self.log)
+                guard try url.save(Self.encoder.encode(value), log: Self.log) else { return }
+                // An atomic write is a new file without the flag
+                if file.leftOutOfBackups { url.excludeFromBackups() }
+                if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
             } catch {
                 Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .public)")
             }
@@ -93,6 +100,12 @@ public final class FileStore: Sendable {
         queue.async {
             for url in [url, Self.aside(url)] { try? FileManager.default.removeItem(at: url) }
         }
+    }
+
+    /// For one saved before it was flagged
+    package func excludeFromBackups(_ file: StoreFile) {
+        let url = url(file)
+        queue.async { url.excludeFromBackups() }
     }
 
     /// There but unreadable as before first unlock, waits for queued saves so call it off the main actor
@@ -162,6 +175,13 @@ extension URL {
     func timeLeft(under age: Duration) -> Duration {
         let modified = try? resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         return .left(of: age, since: modified, now: .now)
+    }
+
+    package func excludeFromBackups() {
+        var url = self
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     /// Failures only logged, as a copy is fetched or saved again

@@ -25,6 +25,17 @@ struct YourFilesScreen: View {
             }
         }
         .toolbar {
+            if let opening = app.openingFiles {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        Spinner(size: 20)
+                        Button("Cancel") {
+                            opening.cancel()
+                            app.openingFiles = nil
+                        }
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { picking = true } label: { Image(icon: .add) }
                     .accessibilityLabel("Add files")
@@ -47,27 +58,57 @@ struct YourFilesScreen: View {
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [Self.flac], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls) where !urls.isEmpty: Task { await open(urls) }
+            case .success(let urls) where !urls.isEmpty:
+                app.openingFiles?.cancel()
+                app.openingFiles = Task { [app] in await Self.open(urls, in: app) }
             case .success: break
             case .failure(let error): app.showToast("\(sentence(for: error))")
             }
         }
     }
 
-    private func open(_ urls: [URL]) async {
-        if urls.count > Self.maxFiles { app.showToast("Only the first \(Self.maxFiles) files are added at once") }
-        let (access, read) = await Self.read(Array(urls.prefix(Self.maxFiles)))
+    /// Given the model, as it may outlast the screen
+    private static func open(_ urls: [URL], in app: AppModel) async {
+        if urls.count > maxFiles { app.showToast("Only the first \(maxFiles) files are added at once") }
+        let (access, read) = await Self.read(Array(urls.prefix(maxFiles)))
+        // Never over a sheet opened meanwhile, as Now Playing
+        for await open in Observations({ app.sheet != nil }) where !open { break }
+        // By Cancel or a new pick
+        guard !Task.isCancelled else { return }
+        app.openingFiles = nil
+        guard !read.isEmpty else { return }
         let files = app.player.files
-        let songs = read.map { url, tags in
-            PickedSong(url: url, tags: tags, held: tags.map { files.holds(bytes: $0.bytes, seconds: $0.seconds) } ?? false)
+        let songs = read.map { url, tags, fetched in
+            PickedSong(url: url, tags: tags, fetched: fetched, held: tags.map { files.holds(bytes: $0.bytes, seconds: $0.seconds) } ?? false)
         }
         app.sheet = .addFiles(PickedFiles(songs: songs, access: access))
     }
 
+    /// One coordinated read, so files not yet on the phone download together, a cancel calling back at once even before it starts
     @concurrent
-    private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, FLACTags?)]) {
+    private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, FLACTags?, fetched: Bool)]) {
         let access = FileAccess(urls)
-        return (access, urls.map { ($0, try? FLACTags(reading: $0)) })
+        // Safe as only cancel crosses threads, which is thread safe
+        nonisolated(unsafe) let coordinator = NSFileCoordinator()
+        let intents = urls.map { NSFileAccessIntent.readingIntent(with: $0) }
+        let read: [(URL, FLACTags?, fetched: Bool)] = await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+                coordinator.coordinate(with: intents, queue: OperationQueue()) { error in
+                    let cancelled = (error as? CocoaError)?.code == .userCancelled
+                    done.resume(returning: cancelled ? [] : zip(urls, intents).map { tags(of: $0, at: $1.url, failed: error != nil) })
+                }
+            }
+        } onCancel: {
+            coordinator.cancel()
+        }
+        return (access, read)
+    }
+
+    /// After a failure, one still not downloaded goes unread
+    private nonisolated static func tags(of url: URL, at current: URL, failed: Bool) -> (URL, FLACTags?, fetched: Bool) {
+        let status = try? current.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+        let fetched = !failed || status?.ubiquitousItemDownloadingStatus != .notDownloaded
+        return (url, fetched ? try? FLACTags(reading: current) : nil, fetched)
     }
 }
 
@@ -98,6 +139,8 @@ nonisolated struct PickedSong {
     let url: URL
     /// Nil for a file the engine won't play
     let tags: FLACTags?
+    /// False for one in iCloud that couldn't be downloaded
+    let fetched: Bool
     /// As its tags or name have it
     let track: Track
     /// Nil for one not searched
@@ -105,10 +148,11 @@ nonisolated struct PickedSong {
     /// The same file added before
     let held: Bool
 
-    init(url: URL, tags: FLACTags?, held: Bool) {
+    init(url: URL, tags: FLACTags?, fetched: Bool, held: Bool) {
         let (title, artist) = tags.map { (title: $0.title, artist: $0.artist) } ?? FLACTags.named(url.deletingPathExtension().lastPathComponent)
         self.url = url
         self.tags = tags
+        self.fetched = fetched
         self.held = held
         track = Track(
             id: "", title: title, artists: artist.map { [ArtistRef(id: nil, name: $0)] } ?? [],

@@ -302,4 +302,37 @@ import Testing
         #expect(store.load(Settings.self, from: .settings) == Settings())
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).sorted() == ["settings.json"])
     }
+
+    @Test func aCopySetAsideGoesWithASaveDroppingIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: directory.appending(path: "files.json"))
+        store.setAside(.files)
+        #expect(store.isSetAside(.files) && !store.exists(.files))
+        store.save(["b"], to: .files)
+        #expect(store.isSetAside(.files), "a plain save leaves it, as Replay's do")
+        store.save(["a"], to: .files, droppingSetAside: true)
+        #expect(store.load([String].self, from: .files) == ["a"] && !store.isSetAside(.files), "dropped once the save lands")
+    }
+
+    @Test func theFilesListStaysOutOfBackupsThroughEachWrite() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory)
+        let excluded = { (file: String) in
+            (try? directory.appending(path: file).resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: directory.appending(path: "files.json"))
+        store.excludeFromBackups(.files)
+        #expect(store.exists(.files) && excluded("files.json") == true, "a list saved before")
+        for n in 0..<2 {
+            store.save(["\(n)"], to: .files)
+            store.save(["\(n)"], to: .searches)
+            #expect(store.load([String].self, from: .files) == ["\(n)"])
+            #expect(excluded("files.json") == true && excluded("searches.json") == false)
+        }
+    }
 }

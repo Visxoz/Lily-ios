@@ -17,7 +17,7 @@ struct FileImportSheet: View {
                 MatchRow(
                     index: index, track: song.track, row: song.row, matches: matches,
                     // Without a length it can't be played or matched
-                    unsearched: song.tags?.seconds == nil ? .unplayable : song.held ? .alreadyAdded : .noMatch,
+                    unsearched: !song.fetched ? .notDownloaded : song.tags?.seconds == nil ? .unplayable : song.held ? .alreadyAdded : .noMatch,
                     earlier: picked.songs[..<index]
                 )
             }

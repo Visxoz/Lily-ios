@@ -78,9 +78,8 @@ extension Downloads {
 
     private func buildPage() -> Page? {
         guard !isEmpty else { return nil }
-        // Those held as the user's files are had too
-        let had = wanted.filter { index.songs[$0.id] == nil && files.holds($0.id) }
-        let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + had
+        let held = Array(heldAsFiles)
+        let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + held
         let coming = wanted.filter { index.songs[$0.id] == nil && !failed.contains($0.id) && !files.holds($0.id) }
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
@@ -88,7 +87,7 @@ extension Downloads {
             Section.tracks(status(coming.count), coming, mode: .section),
             Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
         ].compactMap(\.self)
-        let meta = "\(Formatting.songs(songs.count)) • \(bytes.formatted(.byteCount(style: .file)))"
+        let meta = "\(Formatting.songs(songs.count)) • \(bytes(with: held).formatted(.byteCount(style: .file)))"
         return Page(header: PageHeader(title: String(localized: "Downloads"), meta: meta), sections: sections)
     }
 
