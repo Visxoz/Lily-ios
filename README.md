@@ -13,7 +13,9 @@
 
 <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-altstore.svg" width="300" alt="Add to AltStore"></a>&nbsp;&nbsp;<a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-sidestore.svg" width="300" alt="Add to SideStore"></a>
 <br>
-<a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-feather.svg" width="300" alt="Add to Feather"></a>&nbsp;&nbsp;<a href="https://github.com/Visxoz/Lily-ios/releases/latest"><img src="docs/get-github.svg" width="300" alt="Download the IPA from GitHub"></a>
+<a href="https://intradeus.github.io/http-protocol-redirector?r=zeus://source?url=https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-zeus.svg" width="300" alt="Add to Zeus"></a>&nbsp;&nbsp;<a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-feather.svg" width="300" alt="Add to Feather"></a>
+<br>
+<a href="https://github.com/Visxoz/Lily-ios/releases/latest"><img src="docs/get-github.svg" width="300" alt="Download the IPA from GitHub"></a>
 
 New to sideloading? **[Here's how to get set up](#new-to-sideloading)**.
 
@@ -97,11 +99,12 @@ Open it up and every screen is laid out again for its two halves: the player bes
 You'll need one of these stores on your iPhone first:
 
 - **SideStore** ([setup guide](https://docs.sidestore.io/docs/installation/prerequisites)) or **AltStore** ([Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) · [Mac](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos)): you need a free Apple ID, and a computer only for setup. After that they refresh apps from your phone over Wi-Fi with a VPN app on; for AltStore, set up [Remote AltServer](https://faq.altstore.io/altstore-classic/remote-altservers) first. Use AltStore Classic: AltStore PAL only installs apps notarised by Apple.
+- **Zeus** ([getzeus.app](https://getzeus.app/)): also works with a free Apple ID (or your own certificate), and refreshes apps on your phone over Wi-Fi with LocalDevVPN.
 - **Feather** ([GitHub](https://github.com/claration/Feather)): best if you already have a paid developer certificate.
 
 </details>
 
-1. On your iPhone, tap **Add to AltStore**, **Add to SideStore** or **Add to Feather** at the top of this page.
+1. On your iPhone, tap **Add to AltStore**, **Add to SideStore**, **Add to Zeus** or **Add to Feather** at the top of this page.
 2. Your store opens and adds Lily's source. Install Lily from it.
 3. That's it: Lily works signed out straight away, and new versions show up in your store as updates.
 
@@ -114,7 +117,7 @@ https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json
 Or grab `Lily.ipa` from the [latest release](https://github.com/Visxoz/Lily-ios/releases/latest) and open it with any of them.
 
 > [!NOTE]
-> Apps signed with a free Apple ID last seven days. AltStore and SideStore refresh them in the background; if they haven't, open the store and tap **Refresh All**.
+> Apps signed with a free Apple ID last seven days. AltStore, SideStore and Zeus refresh them in the background; if they haven't, open the store and tap **Refresh All**.
 
 > [!WARNING]
 > Lily is an unofficial client. It uses YouTube's undocumented API, which is against YouTube's terms of service. Google could ask you to confirm you're not a bot or sign the session out, and could in principle restrict the account. A separate account is the safest choice.
