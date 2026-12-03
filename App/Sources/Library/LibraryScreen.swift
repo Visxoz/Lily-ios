@@ -35,9 +35,10 @@ struct LibraryScreen: View {
                     Image(icon: .more)
                 }
                 .accessibilityLabel("More options")
+                // On the button, so the choice points at it
+                .modifier(PlaylistImportAction(asked: $importing))
             }
         }
-        .modifier(PlaylistImportAction(asked: $importing))
     }
 }
 

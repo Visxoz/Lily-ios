@@ -25,6 +25,16 @@ actor SpotifyCanvas {
         let token: Token
     }
 
+    /// Where Spotify may be asked, signing in and import on any network as the user asked, Canvas on the setting's
+    /// networks and never in Low Data Mode
+    enum Networks: Equatable, Sendable {
+        case asked
+        case canvas(cellular: Bool)
+
+        var cellular: Bool { if case .canvas(let cellular) = self { cellular } else { true } }
+        var constrained: Bool { self == .asked }
+    }
+
     /// A song as Spotify's search answers it.
     struct Candidate: Sendable {
         let uri: String
@@ -67,7 +77,7 @@ actor SpotifyCanvas {
         // It goes into a header, so nothing that could end or split one.
         guard !cookie.isEmpty, cookie.unicodeScalars.allSatisfy({ (0x21..<0x7f).contains($0.value) && $0 != ";" && $0 != "," })
         else { throw YTMError(.notSignedIn, String(localized: "That isn't an sp_dc cookie.")) }
-        let session = try await mint(cookie: cookie, stale: nil, cellular: true)
+        let session = try await mint(cookie: cookie, stale: nil, networks: .asked)
         self.cookie = cookie
         token = session.token
         minting = nil
@@ -87,11 +97,12 @@ actor SpotifyCanvas {
         guard cookie != nil, !withdrawn else { return nil }
         guard let artist = artists.first else { return [:] }
         do {
-            return try await signedIn(cellular: cellular) { (session: Session) async throws -> [MotionShape: MotionCover] in
-                let found = try await Self.search("\(title) \(artist)", session: session, cellular: cellular)
+            let networks = Networks.canvas(cellular: cellular)
+            return try await signedIn(networks) { (session: Session) async throws -> [MotionShape: MotionCover] in
+                let found = try await Self.search("\(title) \(artist)", session: session, networks: networks)
                 let uris = Self.matches(found, title: title, artist: artist, album: album, duration: duration)
                 if uris.isEmpty { return [:] }
-                return try await Self.canvas(for: uris, bearer: session.token.bearer, cellular: cellular).map { [.tall: $0] } ?? [:]
+                return try await Self.canvas(for: uris, bearer: session.token.bearer, networks: networks).map { [.tall: $0] } ?? [:]
             }
         } catch let error as YTMError where error == Self.notSession {
             Logger.motion.error("Spotify's cookie no longer signs in.")
@@ -109,12 +120,12 @@ actor SpotifyCanvas {
     /// `work` run again once with a fresh token or script when Spotify refuses the one it had, signed out when the
     /// cookie no longer signs in
     func signedIn<T>(
-        cellular: Bool, constrained: Bool = false, stale: Config? = nil, retrying: Bool = true, _ work: (Session) async throws -> T
+        _ networks: Networks, stale: Config? = nil, retrying: Bool = true, _ work: (Session) async throws -> T
     ) async throws -> T {
         let used = cookie
         var asked: Session?
         do {
-            let session = try await session(cellular: cellular, constrained: constrained, stale: stale)
+            let session = try await session(networks, stale: stale)
             asked = session
             return try await work(session)
         } catch let error as YTMError where error == Self.notSession {
@@ -123,7 +134,7 @@ actor SpotifyCanvas {
             throw error
         } catch let error as YTMError where retrying && error == Self.moved {
             do {
-                return try await signedIn(cellular: cellular, constrained: constrained, stale: asked?.config, retrying: false, work)
+                return try await signedIn(networks, stale: asked?.config, retrying: false, work)
             } catch let again as YTMError where again == Self.unread {
                 // No newer script to try means the query itself moved
                 throw Self.moved
@@ -131,20 +142,20 @@ actor SpotifyCanvas {
         } catch let error as YTMError where retrying && error.kind == .http && error.status == 401 {
             // A token can lapse before its time, so a fresh one is tried.
             if let asked, token?.bearer == asked.token.bearer { token = nil }
-            return try await signedIn(cellular: cellular, constrained: constrained, stale: stale, retrying: false, work)
+            return try await signedIn(networks, stale: stale, retrying: false, work)
         }
     }
 
     // MARK: - Token
 
     /// One mint shared by every caller waiting, `stale` a config Spotify's queries no longer take
-    private func session(cellular: Bool, constrained: Bool, stale: Config?) async throws -> Session {
+    private func session(_ networks: Networks, stale: Config?) async throws -> Session {
         if let config, config != stale, let token, token.expires > .now { return Session(config: config, token: token) }
         guard let cookie else { throw YTMError(.notSignedIn, "Spotify isn't signed in.") }
         // A caller with a stale config mints its own, as one under way may keep that config.
         // So does an import, as one under way may refuse the network it is allowed
-        let task = (stale == nil && !constrained ? minting : nil) ?? Task {
-            try await self.mint(cookie: cookie, stale: stale, cellular: cellular, constrained: constrained)
+        let task = (stale == nil && networks != .asked ? minting : nil) ?? Task {
+            try await self.mint(cookie: cookie, stale: stale, networks: networks)
         }
         minting = task
         let result = await task.result
@@ -156,14 +167,14 @@ actor SpotifyCanvas {
         return try result.get()
     }
 
-    private func mint(cookie: String, stale: Config?, cellular: Bool, constrained: Bool = false) async throws -> Session {
-        guard var config = try await self.config(cellular: cellular, constrained: constrained, replacing: stale) else { throw Self.unread }
+    private func mint(cookie: String, stale: Config?, networks: Networks) async throws -> Session {
+        guard var config = try await self.config(networks, replacing: stale) else { throw Self.unread }
         while true {
             do {
-                return Session(config: config, token: try await Self.token(cookie: cookie, config: config, cellular: cellular, constrained: constrained))
+                return Session(config: config, token: try await Self.token(cookie: cookie, config: config, networks: networks))
             } catch let error as YTMError where [400, 401, 403].contains(error.status) {
                 // A code refused may mean Spotify moved to a newer key, so its script is read again, once.
-                guard let fresh = try await self.config(cellular: cellular, constrained: constrained, replacing: config) else {
+                guard let fresh = try await self.config(networks, replacing: config) else {
                     // Refused with a key fresh from the script: an unauthorised one means the cookie no longer
                     // signs in.
                     if error.status == 401 { throw Self.notSession }
@@ -175,7 +186,7 @@ actor SpotifyCanvas {
     }
 
     /// The config in use unless `stale`, else last launch's, else the script's; nil when the script was just read.
-    private func config(cellular: Bool, constrained: Bool, replacing stale: Config?) async throws -> Config? {
+    private func config(_ networks: Networks, replacing stale: Config?) async throws -> Config? {
         if let config, config != stale { return config }
         if config == nil, let saved = await Self.load(configFile), saved != stale {
             config = saved
@@ -184,7 +195,7 @@ actor SpotifyCanvas {
         if let scraped, .now - scraped < Self.backoff { return nil }
         if let failed, .now - failed < Self.backoff { throw Self.unread }
         do {
-            let fresh = try await Self.scrape(savingTo: configFile, cellular: cellular, constrained: constrained)
+            let fresh = try await Self.scrape(savingTo: configFile, networks: networks)
             scraped = .now
             config = fresh
             return fresh
@@ -201,12 +212,12 @@ actor SpotifyCanvas {
     }
 
     @concurrent
-    private static func scrape(savingTo file: URL, cellular: Bool, constrained: Bool) async throws -> Config {
-        let page = try await ThirdParty.shared.data(for: request("https://open.spotify.com/", cellular: cellular, constrained: constrained))
+    private static func scrape(savingTo file: URL, networks: Networks) async throws -> Config {
+        let page = try await ThirdParty.shared.data(for: request("https://open.spotify.com/", networks))
         guard let script = scriptURL(inPage: String(decoding: page, as: UTF8.self)) else {
             throw YTMError(.parse, String(localized: "Spotify's player script wasn't found."))
         }
-        let source = try await MotionLookup.fetch(script, cellular: cellular, constrained: constrained)
+        let source = try await MotionLookup.fetch(script, cellular: networks.cellular, constrained: networks.constrained)
         guard let config = config(inScript: source) else { throw unread }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(config).write(to: file, options: .atomic)
@@ -214,11 +225,11 @@ actor SpotifyCanvas {
     }
 
     @concurrent
-    private static func token(cookie: String, config: Config, cellular: Bool, constrained: Bool) async throws -> Token {
+    private static func token(cookie: String, config: Config, networks: Networks) async throws -> Token {
         let code = totp(key: key(fromSecret: config.secret), at: .now)
         var request = try request(
             "https://open.spotify.com/api/token?reason=init&productType=web-player&totp=\(code)&totpServer=\(code)&totpVer=\(config.version)",
-            cellular: cellular, constrained: constrained
+            networks
         )
         request.setValue("sp_dc=\(cookie)", forHTTPHeaderField: "Cookie")
         let answer = try JSON(data: try await ThirdParty.shared.data(for: request))
@@ -233,12 +244,12 @@ actor SpotifyCanvas {
     // MARK: - Search and Canvas
 
     @concurrent
-    private static func search(_ query: String, session: Session, cellular: Bool) async throws -> [Candidate] {
+    private static func search(_ query: String, session: Session, networks: Networks) async throws -> [Candidate] {
         let variables: [String: Any] = [
             "query": query, "limit": 10, "numberOfTopResults": 10, "offset": 0, "includeAuthors": false,
             "includeEpisodeContentRatingsV2": false,
         ]
-        let answer = try await pathfinder("searchSuggestions", hash: session.config.search, variables, session: session, cellular: cellular)
+        let answer = try await pathfinder("searchSuggestions", hash: session.config.search, variables, session: session, networks: networks)
         guard let found = candidates(in: answer) else { throw YTMError(.parse, "Spotify's search answer couldn't be read.") }
         return found
     }
@@ -246,7 +257,7 @@ actor SpotifyCanvas {
     /// A persisted query, `moved` once Spotify no longer knows its hash or the script had none
     @concurrent
     static func pathfinder(
-        _ operation: String, hash: String?, _ variables: [String: Any], session: Session, cellular: Bool, constrained: Bool = false
+        _ operation: String, hash: String?, _ variables: [String: Any], session: Session, networks: Networks
     ) async throws -> JSON {
         guard let hash else { throw moved }
         let body: [String: Any] = [
@@ -255,7 +266,7 @@ actor SpotifyCanvas {
             "extensions": ["persistedQuery": ["version": 1, "sha256Hash": hash]],
         ]
         var request = try request(
-            "https://api-partner.spotify.com/pathfinder/v2/query", cellular: cellular, constrained: constrained, bearer: session.token.bearer
+            "https://api-partner.spotify.com/pathfinder/v2/query", networks, bearer: session.token.bearer
         )
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -303,8 +314,8 @@ actor SpotifyCanvas {
 
     /// One request for every match; the first of them, in order, with a looping video.
     @concurrent
-    private static func canvas(for uris: [String], bearer: String, cellular: Bool) async throws -> MotionCover? {
-        var request = try request("https://spclient.wg.spotify.com/canvaz-cache/v0/canvases", cellular: cellular, bearer: bearer)
+    private static func canvas(for uris: [String], bearer: String, networks: Networks) async throws -> MotionCover? {
+        var request = try request("https://spclient.wg.spotify.com/canvaz-cache/v0/canvases", networks, bearer: bearer)
         request.httpMethod = "POST"
         request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
         request.setValue("application/protobuf", forHTTPHeaderField: "Accept")
@@ -315,9 +326,9 @@ actor SpotifyCanvas {
         return uris.lazy.compactMap { canvases[$0] }.first
     }
 
-    private static func request(_ address: String, cellular: Bool, constrained: Bool = false, bearer: String? = nil) throws -> URLRequest {
+    static func request(_ address: String, _ networks: Networks, bearer: String? = nil) throws -> URLRequest {
         guard let url = URL(string: address) else { throw YTMError(.parse, String(localized: "Spotify's address couldn't be made.")) }
-        var request = MotionLookup.request(url, cellular: cellular, constrained: constrained)
+        var request = MotionLookup.request(url, cellular: networks.cellular, constrained: networks.constrained)
         request.setValue(Browser.userAgent, forHTTPHeaderField: "User-Agent")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         return request

@@ -67,13 +67,12 @@ extension SpotifyCanvas {
     private static let unreadLibrary = YTMError(.parse, String(localized: "Spotify's library couldn't be read."))
     private static let unreadPlaylist = YTMError(.parse, String(localized: "Spotify's playlist couldn't be read."))
 
-    // Asked for by the user, so metered networks and Low Data Mode are fine
     func playlists() async throws -> [SpotifyPlaylist] {
-        try await signedIn(cellular: true, constrained: true) { session in try await Self.playlists(session: session) }
+        try await signedIn(.asked) { session in try await Self.playlists(session: session) }
     }
 
     func rows(of uri: String) async throws -> (rows: [ImportRow], cut: Bool) {
-        try await signedIn(cellular: true, constrained: true) { session in try await Self.rows(of: uri, session: session) }
+        try await signedIn(.asked) { session in try await Self.rows(of: uri, session: session) }
     }
 
     @concurrent
@@ -85,7 +84,7 @@ extension SpotifyCanvas {
                 "limit": libraryPage, "offset": offset, "flatten": true, "folderUri": NSNull(), "includeFoldersWhenFlattening": true,
             ]
             let answer = try await pathfinder(
-                "libraryV3", hash: session.config.library, variables, session: session, cellular: true, constrained: true
+                "libraryV3", hash: session.config.library, variables, session: session, networks: .asked
             )
             guard let page = library(in: answer) else { throw unreadLibrary }
             return page
@@ -98,7 +97,7 @@ extension SpotifyCanvas {
         let found = try await pages(cap: ImportRow.maxRows, failing: unreadPlaylist) { offset in
             let variables = query.variables.merging(["offset": offset, "limit": trackPage]) { $1 }
             let answer = try await pathfinder(
-                query.operation, hash: query.hash, variables, session: session, cellular: true, constrained: true
+                query.operation, hash: query.hash, variables, session: session, networks: .asked
             )
             guard let page = query.tracks(in: answer) else { throw unreadPlaylist }
             return page

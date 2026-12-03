@@ -18,6 +18,17 @@ import Testing
         #expect(long.hasPrefix("104") && long.hasSuffix("72104"), "the XOR rolls over after 33 characters")
     }
 
+    // MARK: - Networks
+
+    @Test func whatTheUserAsksForTakesAnyNetworkWhileCanvasKeepsToTheSettings() throws {
+        let asked = try SpotifyCanvas.request("https://open.spotify.com/", .asked)
+        #expect(asked.allowsExpensiveNetworkAccess && asked.allowsConstrainedNetworkAccess, "signing in and import, Low Data Mode too")
+        for cellular in [false, true] {
+            let canvas = try SpotifyCanvas.request("https://open.spotify.com/", .canvas(cellular: cellular))
+            #expect(canvas.allowsExpensiveNetworkAccess == cellular && !canvas.allowsConstrainedNetworkAccess)
+        }
+    }
+
     // MARK: - Script
 
     private let hash = String(repeating: "0123456789abcdef", count: 4)
