@@ -18,7 +18,7 @@ struct PlaylistImportSheet: View {
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        ImportSheet(title: "Import playlist", confirm: "Create", ready: !title.isEmpty, matches: matches, rows: file.rows, action: create) {
+        ImportSheet(title: "Import playlist", confirm: "Create", ready: !title.isEmpty, matches: matches, rows: { file.rows }, action: create) {
             TextField("Name", text: $name)
                 .scaledFont(16, weight: .semibold)
                 .foregroundStyle(theme.text)

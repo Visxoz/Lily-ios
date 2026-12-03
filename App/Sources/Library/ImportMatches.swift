@@ -9,7 +9,8 @@ struct ImportSheet<Content: View>: View {
     /// Besides having songs to add
     var ready = true
     let matches: Matches
-    let rows: [ImportRow]
+    /// Nil for one never searched, which only a hand pick matches, read only when searching so a redraw copies none
+    let rows: () -> [ImportRow?]
     let action: () -> Void
     @ViewBuilder let content: Content
 
@@ -41,9 +42,9 @@ struct ImportSheet<Content: View>: View {
                 }
             }
         }
-        // A stray swipe would lose a long search, the close button still works
-        .interactiveDismissDisabled(matches.songs == nil)
-        .task(id: matches.attempt) { await matches.search(rows, api: app.api) }
+        // A stray swipe would lose a long search or hand picks, the close button still works
+        .interactiveDismissDisabled(matches.songs == nil || !matches.chosen.isEmpty)
+        .task(id: matches.attempt) { await matches.search(rows(), api: app.api) }
     }
 }
 
@@ -83,29 +84,39 @@ struct MatchRow: View {
     let matches: Matches
     /// Why one never searched wasn't
     var unsearched = RowState.noMatch
-    /// A picked file's, those before it, whose songs it can't add again, nil for a playlist's row
-    var earlier: ArraySlice<PickedSong>?
+    /// A picked file's, every file's row, as only one file adds each song, nil for a playlist's row
+    var files: [ImportRow?]?
+    /// Opens a search to pick its song by hand, once searching ends
+    var choose: (() -> Void)?
 
     var body: some View {
-        let match = row.flatMap { $0.videoId == nil ? matches.found[$0] : $0.track }
-        let repeated = match.map { song in earlier?.contains { picked in picked.row.flatMap { matches.found[$0] }?.id == song.id } == true } ?? false
+        let match = matches.song(at: index, row)
+        let repeated = match.map { song in files.map { matches.keepers($0)[song.id] != index } ?? false } ?? false
         let song = repeated ? nil : match
-        let found: RowState = repeated ? .alreadyAdded : row.map { state($0, matched: song != nil) } ?? unsearched
+        let found: RowState = repeated ? .alreadyAdded : song != nil ? .matched : row.map(state) ?? unsearched
         let shown = song ?? track
         // The file's own name beside the song it matched, to compare them
-        let file = earlier != nil && found == .matched ? track.title : nil
-        TrackRowLabel(
+        let file = files != nil && found == .matched ? track.title : nil
+        let label = TrackRowLabel(
             track: shown, number: index + 1, numbered: false, dimmed: song == nil,
             note: found == .matched ? file : found == .searching ? nil : String(localized: found.label)
         )
         .padding(.horizontal, Metrics.pagePadding)
-        .accessibilityElement(children: .ignore)
+        let tappable = choose != nil && matches.songs != nil
+        Group {
+            if let choose, tappable {
+                Button(action: choose) { label.contentShape(Rectangle()) }
+                    .buttonStyle(RowPress())
+            } else {
+                label.accessibilityElement(children: .ignore)
+            }
+        }
         .accessibilityLabel([shown.title, shown.artistNames, file ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityValue(Text(plain: found.label))
+        .accessibilityHint(tappable ? Text("Searches for this file's song.") : Text(verbatim: ""))
     }
 
-    private func state(_ row: ImportRow, matched: Bool) -> RowState {
-        if matched { return .matched }
+    private func state(_ row: ImportRow) -> RowState {
         if matches.missed.contains(row) { return .noMatch }
         return matches.failed.contains(row) ? .failed : .searching
     }
@@ -131,17 +142,20 @@ enum RowState {
 @Observable
 final class Matches {
     var found: [ImportRow: Track] = [:]
+    /// Picked by hand, by place in the rows, over what was found
+    var chosen: [Int: Track] = [:]
     var missed: Set<ImportRow> = []
     var failed: Set<ImportRow> = []
     var matched = 0
     /// Bumped by Retry, which searches only failed rows
     var attempt = 0
-    /// Unique songs in file order, set when searching ends
+    /// Each song once in file order, at its keeping row, set when searching ends and on each hand pick
     var songs: [Track]?
 
-    func search(_ rows: [ImportRow], api: YTMusic) async {
-        let asked = attempt == 0 ? rows : rows.filter(failed.contains)
-        if attempt == 0 { matched = rows.count(where: { $0.videoId != nil }) }
+    func search(_ rows: [ImportRow?], api: YTMusic) async {
+        let searched = rows.compactMap(\.self)
+        let asked = attempt == 0 ? searched : searched.filter(failed.contains)
+        if attempt == 0 { matched = searched.count(where: { $0.videoId != nil }) }
         failed = []
         songs = nil
         let copies = Dictionary(asked.lazy.map { ($0, 1) }, uniquingKeysWith: +)
@@ -159,8 +173,33 @@ final class Matches {
             }
         }
         guard !Task.isCancelled else { return }
+        settle(rows)
+    }
+
+    func song(at index: Int, _ row: ImportRow?) -> Track? {
+        chosen[index] ?? row.flatMap { $0.videoId == nil ? found[$0] : $0.track }
+    }
+
+    func choose(_ song: Track, at index: Int, in rows: [ImportRow?]) {
+        chosen[index] = song
+        // Out of Retry and its count once every row sharing it is picked by hand
+        if let row = rows[index], !rows.indices.contains(where: { rows[$0] == row && chosen[$0] == nil }) { failed.remove(row) }
+        settle(rows)
+    }
+
+    /// The row keeping each song, the first picking it by hand, else the first matching it
+    func keepers(_ rows: [ImportRow?]) -> [String: Int] {
+        var keep: [String: Int] = [:]
+        for (index, song) in chosen.sorted(by: { $0.key < $1.key }) where keep[song.id] == nil { keep[song.id] = index }
+        for index in rows.indices {
+            if let song = song(at: index, rows[index]), keep[song.id] == nil { keep[song.id] = index }
+        }
+        return keep
+    }
+
+    private func settle(_ rows: [ImportRow?]) {
         // YouTube refuses a song already in the playlist
-        var added = Set<String>()
-        songs = rows.compactMap { $0.videoId == nil ? found[$0] : $0.track }.filter { added.insert($0.id).inserted }
+        let keep = keepers(rows)
+        songs = rows.indices.compactMap { index in song(at: index, rows[index]).flatMap { keep[$0.id] == index ? $0 : nil } }
     }
 }
