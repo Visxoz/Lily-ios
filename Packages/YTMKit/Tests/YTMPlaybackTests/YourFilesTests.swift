@@ -60,6 +60,23 @@ struct YourFilesTests {
         #expect(!streamed("a", rig), "its loudness was the file's own")
     }
 
+    @Test func aVideoNextPlaysTheFileOfItsSongVersionAndNoOther() async throws {
+        let rig = await started()
+        rig.music.set {
+            $0.songVersions["v"] = song("s")
+            $0.songVersions["w"] = song("t")
+        }
+        try await add("s", to: rig)
+        await rig.play([song("a"), song("v", video: true), song("w", video: true)])
+        rig.player.next()
+        await rig.soundStarts()
+        let item = try #require(rig.playing)
+        #expect(rig.player.current?.id == "s" && rig.player.files.holds(item.url))
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.playing?.url.isFileURL == false, "another song's version streams")
+    }
+
     @Test func withoutReplayGainYouTubesLoudnessIsAskedOnce() async throws {
         let rig = await started()
         try await add("a", to: rig, gain: nil)

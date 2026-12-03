@@ -64,7 +64,8 @@ extension PlayerController {
 
     private func prefetchSongVersion(of videoId: String, _ song: Track) {
         guard !prefetcher.isPending(song.id) else { return }
-        if prefetcher.has(song.id) {
+        // A song held as a file or download needs no resolve, so it plays from the phone in the video's place
+        if prefetcher.has(song.id) || localStream(song.id) != nil {
             putSongVersion(song, for: videoId)
             return
         }
@@ -77,6 +78,8 @@ extension PlayerController {
     private func putSongVersion(_ song: Track, for videoId: String) -> Bool {
         guard current?.id != videoId, !queue.replace(where: { $0.id == videoId }, with: song).isEmpty else { return false }
         prefetcher.remove(videoId)
+        // A held song swaps in before the video resolves, which is then wanted nowhere unless a page may play it
+        if prefetcher.guess != videoId { prefetcher.takePending(videoId)?.cancel() }
         Logger.playback.info("\(videoId, privacy: .public): playing its song version, \(song.id, privacy: .public)")
         // The song's lyrics go first, so `prefetchSung` waits for them.
         if let next = queue.peekNext(repeat: repeatMode) { prefetchLyrics(of: next) }

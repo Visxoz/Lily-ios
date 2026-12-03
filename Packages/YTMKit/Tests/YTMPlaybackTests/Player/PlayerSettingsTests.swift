@@ -129,14 +129,26 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig) == ["sung a", version == nil || fails ? "sung v" : "sung s"])
     }
 
-    @Test func aVideoNextWhoseSongVersionIsDownloadedIsStillAskedWhereItIsSung() async throws {
+    @Test func aVideoNextWhoseSongVersionIsDownloadedPlaysTheDownloadInItsPlace() async throws {
         let rig = await started()
-        rig.music.set { $0.songVersions["v"] = song("s") }
+        rig.music.set {
+            $0.songVersions["v"] = song("s")
+            $0.held = ["v"]
+        }
         rig.player.downloads.index.singles = [song("s")]
         rig.player.downloads.index.songs = ["s": DownloadedSong(track: song("s"), stream: FakeMusic.stream("s"), added: .now)]
-        await playing(rig, [song("a", album: "x", number: 1), song("v", video: true)])
-        #expect(rig.player.localStream("s") != nil)
-        #expect(sungAsked(rig) == ["sung a", "sung v"])
+        await playing(rig, [song("a", album: "x", number: 1), song("v", video: true), song("w", video: true)])
+        #expect(sungAsked(rig) == ["sung a", "sung s"], "swapped at once, as nothing resolves")
+        #expect(!rig.player.prefetcher.isPending("v"), "the video's own resolve is dropped")
+        rig.music.release("v")
+        await rig.settle()
+        #expect(!rig.player.prefetcher.has("v"))
+        rig.player.next()
+        await rig.soundStarts()
+        #expect(rig.player.current?.id == "s" && rig.playing.map { rig.player.downloads.holds($0.url) } == true)
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.player.current?.id == "w" && rig.playing?.url.isFileURL == false, "a video without a song version streams")
     }
 
     @Test func aVideoNextWhoseSongVersionsStreamIsDroppedIsAskedWhereItIsSung() async throws {
