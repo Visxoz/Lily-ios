@@ -40,6 +40,7 @@ private struct ReplayContent: View {
         let calendar = Calendar.autoupdatingCurrent
         let current = ReplayMonth(.now, calendar: calendar)
         let period = chosen ?? .month(current)
+        let story: (year: Int, summary: ReplaySummary)? = if case .year(let year) = period, let summary, summary.plays > 0 { (year, summary) } else { nil }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -50,8 +51,8 @@ private struct ReplayContent: View {
                             .scaledFont(14)
                             .foregroundStyle(theme.text)
                     }
-                    HStack(spacing: 8) {
-                        ChoiceMenu(
+                    PeriodRow(
+                        menu: ChoiceMenu(
                             label: "Period",
                             choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, "\(Self.title($0, current: current, calendar: calendar))") },
                             // Blank until the new period loads, never stale numbers
@@ -59,11 +60,10 @@ private struct ReplayContent: View {
                                 if $0 != period { summary = nil }
                                 chosen = $0
                             }
-                        )
-                        if case .year(let year) = period, let summary, summary.plays > 0 {
-                            StoryButton(year: year, summary: summary, replay: replay)
-                        }
-                    }
+                        ),
+                        story: story,
+                        replay: replay
+                    )
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.top, 8)
@@ -107,19 +107,32 @@ private struct ReplayContent: View {
     }
 }
 
-/// Own view, so the cover doesn't recompute the page
-private struct StoryButton: View {
-    let year: Int
-    let summary: ReplaySummary
+/// Own view, so the cover doesn't recompute the page, and held outside the layouts so changing layout keeps it open
+private struct PeriodRow: View {
+    let menu: ChoiceMenu<ReplayPeriod>
+    /// A year with plays, the only kind with a story
+    let story: (year: Int, summary: ReplaySummary)?
     let replay: ReplayStore
 
     @State private var playing = false
 
     var body: some View {
-        PillButton(title: "Play your story", primary: true, small: true) { playing = true }
-            .fullScreenCover(isPresented: $playing) {
-                ReplayStory(year: year, summary: summary, replay: replay)
-            }
+        // Stacked when a long translation at a large text size won't fit in a row
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { pills }
+            VStack(alignment: .leading, spacing: 8) { pills }
+        }
+        // Closed should the story go
+        .fullScreenCover(isPresented: Binding { playing && story != nil } set: { playing = $0 }) {
+            if let story { ReplayStory(year: story.year, summary: story.summary, replay: replay) }
+        }
+    }
+
+    @ViewBuilder private var pills: some View {
+        menu
+        if story != nil {
+            PillButton(title: "Play your story", primary: true, small: true) { playing = true }
+        }
     }
 }
 

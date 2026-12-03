@@ -41,7 +41,11 @@ struct ReplayStory: View {
     @State private var shown: TimeInterval = 0
     /// When the page last ran on
     @State private var since = Date.now
+    /// Running as the bar and countdown see it, changed only with shown and since so no frame mixes old and new
+    @State private var ticking = false
     @State private var size = CGSize.zero
+    /// The column's frame in the window, its left third going back
+    @State private var area = CGRect.zero
 
     init(year: Int, summary: ReplaySummary, replay: ReplayStore) {
         self.year = year
@@ -61,6 +65,7 @@ struct ReplayStory: View {
                 .transition(.opacity)
         }
         .padding(.horizontal, 24)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area = $0 }
         // Not a Group, so a change of layout restarts no task below
         ZStack {
             if #available(iOS 27.1, *), Fold.isSplit(sizeClass, isWide: size.width > size.height) {
@@ -80,15 +85,16 @@ struct ReplayStory: View {
             if !touching, held { held = false }
         }
         // Each pause folds the time run into `shown`
-        .onChange(of: running) { _, running in
-            if running { since = .now } else { shown += Date.now.timeIntervalSince(since) }
+        .onChange(of: running, initial: true) { _, running in
+            if running { since = .now } else if ticking { shown += Date.now.timeIntervalSince(since) }
+            ticking = running
         }
         .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
         // Siri or a change of account moves the app on behind it
         .onChange(of: app.tab) { dismiss() }
         .overlay(alignment: .top) {
             HStack(spacing: 12) {
-                ReplayStoryBar(count: pages.count, page: page, since: running ? since : nil, shown: page == last ? Self.pageTime : shown)
+                ReplayStoryBar(count: pages.count, page: page, since: ticking ? since : nil, shown: page == last ? Self.pageTime : shown)
                     .accessibilityAdjustableAction { direction in
                         switch direction {
                         case .increment: go(to: page + 1, of: pages.count)
@@ -113,8 +119,8 @@ struct ReplayStory: View {
         .preferredColorScheme(.dark)
         .cappedTypeSize()
         .task { await load() }
-        .task(id: Countdown(since: since, running: running)) {
-            guard running else { return }
+        .task(id: Countdown(since: since, running: ticking)) {
+            guard ticking else { return }
             try? await Task.sleep(for: .seconds(max(0, Self.pageTime - shown)))
             if !Task.isCancelled { go(to: page + 1, of: pages.count) }
         }
@@ -157,9 +163,9 @@ struct ReplayStory: View {
         return shown.filter { $0.has }.map { $0.page } + [.summary]
     }
 
-    /// Left third back, the rest on, a hold pauses and a swipe down closes
+    /// The column's left third back, the rest of it on, a hold pauses and a swipe down closes
     private func steps(count: Int) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .updating($touching) { _, touching, _ in touching = true }
             .onChanged { _ in
                 // Once a press, not on every move
@@ -174,8 +180,8 @@ struct ReplayStory: View {
                 let move = drag.translation
                 if move.height > 80, move.height > abs(move.width) {
                     dismiss()
-                } else if tapped, abs(move.width) < 10, abs(move.height) < 10 {
-                    go(to: drag.location.x < size.width / 3 ? page - 1 : page + 1, of: count)
+                } else if tapped, abs(move.width) < 10, abs(move.height) < 10, area.minX...area.maxX ~= drag.location.x {
+                    go(to: drag.location.x < area.minX + area.width / 3 ? page - 1 : page + 1, of: count)
                 }
             }
     }
