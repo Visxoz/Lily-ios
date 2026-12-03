@@ -25,8 +25,8 @@ extension AppTab {
     }
 }
 
-/// The app's own, as the system's minimises only on scrolling down, shrunk to the tab in view and Search either side
-/// of the mini player while a page scrolls
+/// The app's own, as the system's minimises only on scrolling down, shrunk to the tab in view, or the one Search
+/// came from, and Search either side of the mini player while a page scrolls
 struct TabBar: View {
     static let height: CGFloat = 56
     static let compactSize: CGFloat = 48
@@ -46,9 +46,10 @@ struct TabBar: View {
             GlassEffectContainer(spacing: Self.spacing) {
                 HStack(spacing: Self.spacing) {
                     if compact {
-                        if tab != .search {
-                            // A tap mid-scroll stops it, so this opens the bar a moment sooner
-                            circle(tab, size: Self.compactSize, id: "tabs") { app.navigation(for: tab).compact = false }
+                        let page = tab == .search ? app.searchedFrom : tab
+                        // A tap mid-scroll stops it, so this opens the bar a moment sooner, on Search it goes back
+                        circle(page, size: Self.compactSize, id: "tabs") {
+                            if page == tab { app.navigation(for: tab).compact = false } else { select(page) }
                         }
                         Spacer(minLength: 0)
                     } else {

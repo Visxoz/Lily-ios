@@ -49,7 +49,11 @@ final class AppModel {
     let settings: SettingsStore
     let history: LocalHistory
 
-    var tab: AppTab = .home
+    var tab: AppTab = .home {
+        didSet { if tab == .search, oldValue != .search { searchedFrom = oldValue } }
+    }
+    /// Search's shrunk bar shows it on the left, as other tabs show their own
+    private(set) var searchedFrom: AppTab = .home
     var sheet: AppSheet? {
         // Else Now Playing would reopen with its picker or lyric card
         didSet {
