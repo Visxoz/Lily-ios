@@ -30,6 +30,8 @@ struct PageContent: View {
     /// So a page opened again starts in its colour. Keyed by URL and a banner's width, which its frost is cut to; the
     /// height isn't known until the header is measured, and doesn't change it.
     private static var backdrops: [String: PageBackdrop] = [:]
+    /// YTMCore's title for Library's playlists
+    private static let playlistsTitle = String(localized: "Playlists")
 
     /// The scroll view's width, the bar's height over it, and the column iPhone Duo keeps its tabs in down one side.
     private nonisolated struct Frame: Equatable {
@@ -190,13 +192,22 @@ struct PageContent: View {
     private func scroller(_ header: PageHeader?, source: TintSource?, bannerWidth: Int?) -> some View {
         let isSplit = splitHeader != nil
         let width = frame.width - 2 * Metrics.pagePadding
+        let playlists = route == .library ? page.sections.firstIndex { $0.title == Self.playlistsTitle } : nil
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if route == .home {
                     Greeting()
                 }
-                if route == .library, let model {
-                    PinnedRow(model: model, width: width)
+                if route == .library {
+                    LibraryShortcuts()
+                    if let model {
+                        PinnedRow(model: model, width: width)
+                    }
+                    // None yet, still importable
+                    if playlists == nil {
+                        SectionHeader(title: Self.playlistsTitle, more: nil)
+                            .environment(\.importsPlaylists, true)
+                    }
                 }
                 if !isSplit, let header {
                     headerView(header, source: source, bannerWidth: bannerWidth)
@@ -210,6 +221,7 @@ struct PageContent: View {
                         // Its own songs are the first section's; any after are YouTube's suggestions.
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
                         .environment(\.uploadRows, index == 0 ? uploadRows : nil)
+                        .environment(\.importsPlaylists, index == playlists)
                 }
                 // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
                 if let more = page.more {

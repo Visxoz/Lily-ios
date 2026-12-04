@@ -2,10 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 import YTMCore
 
-/// Library's playlist import from a CSV or from Spotify once signed in there, while signed in to YouTube Music
-struct PlaylistImportAction: ViewModifier {
-    /// Set by Library's menu
-    @Binding var asked: Bool
+/// Imports a CSV or a Spotify playlist
+struct ImportPlaylistButton: View {
     @Environment(AppModel.self) private var app
     @State private var choosing = false
     @State private var picking = false
@@ -13,23 +11,21 @@ struct PlaylistImportAction: ViewModifier {
     /// Far above any real export
     nonisolated private static let maxBytes = 10_000_000
 
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: asked) { _, now in
-                guard now else { return }
-                asked = false
-                guard app.isSignedIn else { return app.showToast("Sign in to import a playlist") }
-                Task {
-                    if await MotionArtwork.shared.isSignedInToSpotify { choosing = true } else { picking = true }
-                }
+    var body: some View {
+        PillButton(title: "Import", small: true) {
+            Task {
+                if await MotionArtwork.shared.isSignedInToSpotify { choosing = true } else { picking = true }
             }
-            .confirmationDialog("Import playlist", isPresented: $choosing, titleVisibility: .visible) {
-                Button("From a file") { picking = true }
-                Button("From Spotify") { app.sheet = .importFromSpotify }
-            }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText]) { result in
-                Task { await open(result) }
-            }
+        }
+        .accessibilityLabel("Import playlist")
+        // So the choice points at it
+        .confirmationDialog("Import playlist", isPresented: $choosing, titleVisibility: .visible) {
+            Button("From a file") { picking = true }
+            Button("From Spotify") { app.sheet = .importFromSpotify }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText]) { result in
+            Task { await open(result) }
+        }
     }
 
     private func open(_ picked: Result<URL, any Error>) async {

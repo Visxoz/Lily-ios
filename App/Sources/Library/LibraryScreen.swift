@@ -3,41 +3,12 @@ import YTMCore
 
 struct LibraryScreen: View {
     @Environment(AppModel.self) private var app
-    @State private var importing = false
 
     var body: some View {
-        Group {
-            if app.isSignedIn {
-                PageScreen(route: .library)
-            } else {
-                BringYourLibrary()
-            }
-        }
-        // In the toolbar, so downloads stay reachable offline when the library page can't load.
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { app.open(.downloads) } label: { Image(icon: .downloaded) }
-                    .accessibilityLabel("Downloads")
-            }
-            // One menu, so the title keeps its room
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Release Radar") { app.open(.releaseRadar) }
-                    Button("Replay") { app.open(.replay) }
-                    Button("Your files") { app.open(.yourFiles) }
-                    if app.isSignedIn {
-                        Button("Uploads") { app.open(.libraryUploads) }
-                        Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }
-                        Button("Uploaded artists") { app.open(.libraryUploadedArtists) }
-                    }
-                    Button("Import playlist") { importing = true }
-                } label: {
-                    Image(icon: .more)
-                }
-                .accessibilityLabel("More options")
-                // On the button, so the choice points at it
-                .modifier(PlaylistImportAction(asked: $importing))
-            }
+        if app.isSignedIn {
+            PageScreen(route: .library)
+        } else {
+            BringYourLibrary()
         }
     }
 }
@@ -48,6 +19,7 @@ private struct BringYourLibrary: View {
 
     var body: some View {
         ScrollView {
+            LibraryShortcuts()
             VStack(alignment: .leading, spacing: 10) {
                 Text("Bring your library")
                     .scaledFont(16, weight: .bold)

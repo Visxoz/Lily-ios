@@ -1,12 +1,18 @@
 import SwiftUI
 import YTMCore
 
+extension EnvironmentValues {
+    /// Library's playlists
+    @Entry var importsPlaylists = false
+}
+
 struct SectionHeader: View {
     let title: String
     let more: Route?
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.importsPlaylists) private var importsPlaylists
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -17,6 +23,9 @@ struct SectionHeader: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
+            if importsPlaylists {
+                ImportPlaylistButton()
+            }
             if let more {
                 PillButton(title: "More", small: true) { app.open(more) }
             }
