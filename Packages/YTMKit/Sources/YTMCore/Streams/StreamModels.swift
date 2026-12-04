@@ -60,7 +60,7 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var contentLength: Int64
     public var bitrate: Int
     public var duration: Double?
-    /// YouTube's loudness measure in dB, for normalising.
+    /// YouTube's loudness measure in dB against -14 LKFS, for normalising.
     public var loudnessDb: Double?
     /// A Premium format (774 or 141). Free formats the web client gives a Premium account are not.
     public var isPremium: Bool
@@ -70,6 +70,15 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var asked: StreamAsk?
     /// Set when `url` is SABR's, which streams the file by request rather than by range; nil once kept
     public var sabr: SABRDetails?
+    /// True, or nil for a copy kept before every loudness was moved to -14 LKFS
+    public var levelled: Bool? = true
+
+    /// An older copy without a client came by the web client, which measures against -7 LKFS
+    public var levelledLoudnessDb: Double? {
+        levelled == nil && client == nil ? loudnessDb.map { $0 + Self.webLoudnessShift } : loudnessDb
+    }
+
+    private static let webLoudnessShift = 7.0
 
     public init(
         url: URL, headers: [String: String], itag: Int, codec: AudioCodec,

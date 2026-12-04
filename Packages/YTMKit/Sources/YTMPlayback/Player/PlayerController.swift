@@ -376,7 +376,7 @@ public struct MotionClip: Sendable {
     ) throws(YTMError) -> AudioItem {
         guard local || HostAllowlist.allows(stream.url) else { throw YTMError.blocked }
         // YouTube's loudness against its reference level, turned down or up while normalising.
-        let loudness = -Float(stream.loudnessDb ?? 0)
+        let loudness = -Float(stream.levelledLoudnessDb ?? 0)
         // The client of the URL last given, cut off should its fresh one be refused too.
         let client = OSAllocatedUnfairLock(initialState: stream.client)
         return AudioItem(

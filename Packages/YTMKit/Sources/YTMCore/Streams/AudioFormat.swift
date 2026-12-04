@@ -128,7 +128,7 @@ func makeStream(_ format: Format, url: URL, userAgent: String, response: PlayerR
         contentLength: format.contentLength ?? 0,
         bitrate: format.bitrate,
         duration: format.durationSeconds,
-        loudnessDb: format.loudnessDb ?? response.loudnessDb,
+        loudnessDb: (format.loudnessDb ?? response.loudnessDb).map { $0 + response.loudnessShift },
         isPremium: isPremium
     )
 }

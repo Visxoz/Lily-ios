@@ -43,8 +43,6 @@ struct TokenStreams: Sendable {
                 durationMs: Int64(seconds * 1000)
             )
         }
-        // So a song plays as loud whichever path it came by
-        stream.loudnessDb = stream.loudnessDb.map { $0 + response.loudnessShift }
         stream.client = Self.client
         return stream
     }

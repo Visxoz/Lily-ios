@@ -59,13 +59,28 @@ import Testing
         #expect(stream.loudnessDb == -2.5, "uses the player-wide loudness")
     }
 
-    @Test func readsTheShiftToTheUsualLoudnessTarget() throws {
+    @Test func movesTheWebClientsLoudnessToTheUsualTarget() throws {
         let web = try JSON(data: Data("""
             {"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[\(opus)]},
              "playerConfig":{"audioConfig":{"loudnessDb":0.5,"loudnessTargetLkfs":-7}}}
             """.utf8))
-        #expect(try PlayerResponse(json: web).loudnessShift == 7, "measured against -7 LKFS, so 7 dB more against -14")
-        #expect(try PlayerResponse(json: response(opus)).loudnessShift == 0)
+        #expect(try stream(web).loudnessDb == 11.5, "measured against -7 LKFS, so 7 dB more against -14")
+        #expect(try stream(web).levelledLoudnessDb == 11.5)
+    }
+
+    @Test func levelsAWebCopyKeptBeforeTheMove() throws {
+        let web = try stream(response(opus))
+        let fresh = try JSONEncoder().encode(web)
+        var kept = try JSONSerialization.jsonObject(with: fresh) as? [String: Any] ?? [:]
+        #expect(kept["levelled"] as? Bool == true)
+        kept["levelled"] = nil
+        let old = try JSONDecoder().decode(ResolvedStream.self, from: JSONSerialization.data(withJSONObject: kept))
+        #expect(old.levelledLoudnessDb == 11.5 && web.levelledLoudnessDb == 4.5)
+        let resaved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any] ?? [:]
+        #expect(resaved["levelled"] == nil, "saved again, it stays unlevelled")
+        var plain = old
+        plain.client = "IOS"
+        #expect(plain.levelledLoudnessDb == 4.5, "a plain client's measures against -14 already")
     }
 
     @Test func capsAACToo() throws {
