@@ -98,9 +98,15 @@ final class PageModel {
         let account = app.accountGeneration
         loadingMore = true
         defer { if generation == self.generation { loadingMore = false } }
-        guard let step = try? await app.fetchMore(of: source, for: route), isCurrent(generation, account, in: app) else { return }
-        // Keeps saves made meanwhile; a search kind cut short stays rather than restarting next visit.
-        show(step.page.keepingLibraryState(of: self.source), for: app, saved: !step.whole && !route.pagesOnScroll)
+        // Nil after a failed search step, so step stays and the bones ask again only once scrolled back to
+        guard let step = try? await app.fetchMore(of: source, for: route) else {
+            // Scrolled off meanwhile, an ask the bones made on their return was turned away, so they ask again
+            if Task.isCancelled, isCurrent(generation, account, in: app) { self.step += 1 }
+            return
+        }
+        guard isCurrent(generation, account, in: app) else { return }
+        // Keeps saves made meanwhile
+        show(step.page.keepingLibraryState(of: self.source), for: app, saved: !step.whole)
     }
 
     /// Shows an edit to the page where the reader is, answering what `change` gave. `cachedAt` is when the cache took

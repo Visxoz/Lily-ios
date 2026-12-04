@@ -38,6 +38,21 @@ extension YTMusic {
         return Page(sections: [section.retitled("")], more: more)
     }
 
+    /// A failed batch, nil, keeps the step for the next ask, and an empty one ends the list so empty ones cannot chain,
+    /// page needs a section, cards keep it too as every kind pages on scroll here
+    static func addingSearchBatch(
+        _ batch: (items: [JSON], token: String?)?, to page: Page, stepsLeft: Int
+    ) -> (page: Page, whole: Bool) {
+        guard let batch else { return (page, false) }
+        var page = page
+        page.more = nil
+        page.sections[0].append(batch.items, context: ItemContext())
+        if let next = batch.token, !batch.items.isEmpty, stepsLeft > 1 {
+            page.more = .search(token: next, stepsLeft: stepsLeft - 1)
+        }
+        return (page, true)
+    }
+
     /// YouTube ends a kind's list itself, at around 30 steps for a popular artist's songs; this only stops one that
     /// never ends.
     private static let searchSteps = 50

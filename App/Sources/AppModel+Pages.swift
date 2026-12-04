@@ -90,10 +90,15 @@ extension AppModel {
 
     /// A page cut short by a failed step is dropped from the cache, so the next visit asks again.
     /// Leaving the screen doesn't cancel it; a step of a page refreshed meanwhile never lands.
-    func fetchMore(of page: Page, for route: Route) async throws -> (page: Page, whole: Bool) {
+    func fetchMore(of page: Page, for route: Route) async throws -> (page: Page, whole: Bool)? {
         let generation = accountGeneration
         let since = pageCache[route]?.at
         let step = try await Task { [api] in try await api.loadStep(page) }.value
+        if !step.whole {
+            Self.log.warning("could not load more of the page")
+            // Failed with more to ask, nothing changed, so the page waits for the next ask
+            if step.page.more != nil { return nil }
+        }
         if generation == accountGeneration, let kept = pageCache[route], kept.at == since {
             if step.whole {
                 let whole = step.page.keepingLibraryState(of: kept.page)

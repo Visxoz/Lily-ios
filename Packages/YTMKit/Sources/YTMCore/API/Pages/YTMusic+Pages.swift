@@ -29,15 +29,15 @@ extension YTMusic {
         }
     }
 
-    /// Leaves `more` set while there is another step. A step that fails ends the page with what arrived; only
-    /// cancellation throws, so a page left mid-load is never taken as whole.
+    /// Leaves more set while there is another step, a failed step ends the page with what arrived except a search kind's,
+    /// which stays to be asked again, and only cancellation throws, so a page left mid-load is never taken as whole
     @concurrent
     public func loadMore(_ page: Page) async throws -> Page {
         try await loadStep(page).page
     }
 
     /// As `loadMore`; not `whole` once a step failed, so the app keeps the page neither as Home nor as the whole
-    /// playlist.
+    /// playlist. A failed step that leaves more set changed nothing
     @concurrent
     public func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool) {
         var page = page
@@ -54,14 +54,12 @@ extension YTMusic {
             }
             page = Renderers.addingBatch(batch, to: page, seen: seen, fetched: fetched)
         case .search(let token, let stepsLeft)?:
-            page.more = nil
-            guard !page.sections.isEmpty else { return (page, whole) }
-            guard let (items, next) = try await nextBatch(token, endpoint: "search", authenticated: false) else {
-                return (page, false)
+            guard !page.sections.isEmpty else {
+                page.more = nil
+                return (page, whole)
             }
-            page.sections[0].append(items, context: ItemContext())
-            // An empty batch is taken as the end, so empty ones can't chain.
-            if let next, !items.isEmpty, stepsLeft > 1 { page.more = .search(token: next, stepsLeft: stepsLeft - 1) }
+            let batch = try await nextBatch(token, endpoint: "search", authenticated: false)
+            return Self.addingSearchBatch(batch, to: page, stepsLeft: stepsLeft)
         case .shelves(let token, let pagesLeft, var held)?:
             page.more = nil
             var next: String?

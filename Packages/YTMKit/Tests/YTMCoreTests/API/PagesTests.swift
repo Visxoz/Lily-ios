@@ -320,4 +320,23 @@ private let artist = #"""
         }
         #expect(grid.cards.map(\.subtitle) == ["Album • Radiohead • 2000"])
     }
+
+    @Test func keepsAFailedSearchStepAndEndsOnAnEmptyOrLastOne() throws {
+        let page = Page(sections: [.cards(CardSection(title: "", cards: [], layout: .grid))], more: .search(token: "t1", stepsLeft: 5))
+        let failed = YTMusic.addingSearchBatch(nil, to: page, stepsLeft: 5)
+        #expect(!failed.whole && failed.page == page, "asked again as the reader next nears the end")
+        let album = try json(#"""
+        [{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Kid A"}]},"subtitle":{"runs":[{"text":"Album"}]},
+          "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_kida","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]
+        """#).array
+        let next = YTMusic.addingSearchBatch((album, "t2"), to: page, stepsLeft: 5)
+        #expect(next.whole && next.page.more == .search(token: "t2", stepsLeft: 4))
+        guard case .cards(let grid)? = next.page.sections.first else {
+            Issue.record("expected a card section")
+            return
+        }
+        #expect(grid.cards.count == 1)
+        #expect(YTMusic.addingSearchBatch(([], "t2"), to: page, stepsLeft: 5).page.more == nil, "an empty batch ends it")
+        #expect(YTMusic.addingSearchBatch((album, "t2"), to: page, stepsLeft: 1).page.more == nil, "the last step ends it")
+    }
 }
