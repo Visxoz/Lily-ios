@@ -5,21 +5,36 @@ import YTMCore
 struct ReplayCurveView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.offPage) private var offPage
 
     var body: some View {
-        let player = app.player
-        let curve = player.replayCurve
+        let curve = app.player.markers?.replays
         ReplayShape(intensities: curve?.intensities ?? [])
             .fill(theme.ink.opacity(0.12))
             .opacity(curve == nil ? 0 : 1)
             .animation(Theme.normal, value: curve)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .onChange(of: offPage || scenePhase == .background ? nil : player.current?.id, initial: true) {
-                if $1 != nil { player.loadReplayCurve() }
-            }
+            .loadsMarkers()
+    }
+}
+
+extension View {
+    /// The playing song's, only while on page and in the foreground
+    func loadsMarkers() -> some View {
+        modifier(MarkersLoad())
+    }
+}
+
+private struct MarkersLoad: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.offPage) private var offPage
+
+    func body(content: Content) -> some View {
+        let player = app.player
+        content.onChange(of: offPage || scenePhase == .background ? nil : player.current?.id, initial: true) {
+            if $1 != nil { player.loadMarkers() }
+        }
     }
 }
 
@@ -31,7 +46,7 @@ struct BestPartButton: View {
 
     var body: some View {
         let player = app.player
-        let peak = player.replayCurve?.peak
+        let peak = player.markers?.replays?.peak
         if inMenu {
             if let peak { Button(PlayerAction.bestPart.name) { player.seek(to: peak) } }
         } else {

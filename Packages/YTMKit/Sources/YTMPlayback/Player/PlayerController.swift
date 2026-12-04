@@ -51,8 +51,10 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let episodeSaving = Debounce()
     /// Playing ticks since an episode's place was last kept
     @ObservationIgnored var episodeTicks = 0
-    /// Most replayed curve, nil for songs without one
-    public internal(set) var replayCurve: ReplayCurve?
+    /// Most replayed curve and chapters, nil until loaded so none can be told from not yet
+    public internal(set) var markers: Markers?
+    /// Why they failed, cleared as they're asked again
+    public internal(set) var markersError: String?
     /// How the account rated the song playing; `.none` signed out.
     public internal(set) var rating = Rating.none {
         didSet { nowPlaying?.setLike(isLiked: rating == .like, enabled: signedIn) }
@@ -120,10 +122,10 @@ public struct MotionClip: Sendable {
     static let lyricsCacheLimit = 32
     /// Songs whose lyrics are being fetched ahead, so each is asked for once.
     @ObservationIgnored var lyricsAhead: Set<String> = []
-    /// The song whose curve is shown or loading
-    @ObservationIgnored var replayCurveFor: String?
-    /// Nil for songs without one, failures are never kept
-    @ObservationIgnored var replayCurves: [String: ReplayCurve?] = [:]
+    /// The song whose markers are shown or loading
+    @ObservationIgnored var markersFor: String?
+    /// Failures are never kept
+    @ObservationIgnored var markersCache: [String: Markers] = [:]
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
     /// Block AI music's failed loads in a row
@@ -155,7 +157,7 @@ public struct MotionClip: Sendable {
     /// The rest of a long playlist being added after its first batch started.
     @ObservationIgnored var continuing: Task<Void, Never>?
     @ObservationIgnored var lyricsLoad: Task<Void, Never>?
-    @ObservationIgnored var replayCurveLoad: Task<Void, Never>?
+    @ObservationIgnored var markersLoad: Task<Void, Never>?
     @ObservationIgnored var ratingLoad: Task<Void, Never>?
     /// Before reopening a dropped song, or between network checks once stopped
     @ObservationIgnored var reopenWait: Task<Void, Never>?
@@ -209,7 +211,7 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, replayCurveLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad] {
             task?.cancel()
         }
         toastSink.finish()

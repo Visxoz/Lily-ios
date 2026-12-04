@@ -6,7 +6,7 @@ extension PlayerAction {
         switch self {
         case .sleepTimer: String(localized: "Sleep timer")
         case .airPlay: "AirPlay"
-        case .lyrics: String(localized: "Lyrics")
+        case .lyrics: String(localized: PanelTab.lyricsTitle(episode: false))
         case .upNext: String(localized: "Up next")
         case .saveToPlaylist: String(localized: "Save to playlist")
         case .pin: String(localized: "Pin to library")
@@ -17,6 +17,11 @@ extension PlayerAction {
         case .share: String(localized: "Share")
         case .block: String(localized: "Block artist")
         }
+    }
+
+    /// Lyrics open an episode's chapters
+    func name(for track: Track) -> String {
+        self == .lyrics ? String(localized: PanelTab.lyricsTitle(episode: track.isEpisode)) : name
     }
 }
 
@@ -73,7 +78,7 @@ struct PlayerOptions: View {
 
     private func plain(_ icon: Icon, _ action: PlayerAction, run: @escaping () -> Void) -> some View {
         IconButton(icon: icon, size: 44, iconSize: 22, action: run)
-            .accessibilityLabel(action.name)
+            .accessibilityLabel(action.name(for: track))
     }
 }
 

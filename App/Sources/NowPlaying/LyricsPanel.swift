@@ -18,6 +18,9 @@ struct LyricsPanel: View {
         let settings = app.settings.value
         Group {
             switch player.lyrics {
+            // An episode never has lyrics
+            case _ where player.current?.isEpisode == true:
+                ChaptersPanel(close: close)
             case .loading:
                 // Lines of `LyricLine`'s height and spacing.
                 VStack(alignment: .leading, spacing: 19) {
@@ -38,7 +41,7 @@ struct LyricsPanel: View {
                 // Options always show here, the only way to another source or Automatic
                 LyricsLines(
                     lyrics: Lyrics(lines: [player.lyrics.message ?? ""]), phone: nil,
-                    showsOptions: player.lyrics == .unavailable && player.current?.isEpisode != true, sources: $sources, close: close
+                    showsOptions: player.lyrics == .unavailable, sources: $sources, close: close
                 )
             }
         }

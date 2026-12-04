@@ -23,7 +23,7 @@ final class FakeMusic: MusicService {
         var firstRadios: [String: [Track]] = [:]
         /// The radio of any song without one of its own.
         var anyRadio: [Track] = []
-        /// Songs whose streams fail, and radios keyed as when held
+        /// Songs whose streams fail, and radios and markers keyed as when held
         var failing: Set<String> = []
         /// Songs YouTube refuses for good, as if taken down
         var refused: Set<String> = []
@@ -42,7 +42,7 @@ final class FakeMusic: MusicService {
         /// Each site's lyrics by video ID, for choosing by hand
         var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
         var sung: [String: [Range<Double>]] = [:]
-        var replayCurves: [String: ReplayCurve] = [:]
+        var markers: [String: Markers] = [:]
         var songVersions: [String: Track] = [:]
         /// Playlists and albums as `page` and `loadStep` serve them, a batch at a time.
         var playlistBatches: [String: [[Track]]] = [:]
@@ -230,9 +230,10 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.sung[videoId] }
     }
 
-    func replayCurve(videoId: String) async throws -> ReplayCurve? {
-        log("replays \(videoId)")
-        return state.withLock { $0.replayCurves[videoId] }
+    func markers(videoId: String) async throws -> Markers {
+        log("markers \(videoId)")
+        if state.withLock({ $0.failing.contains("markers \(videoId)") }) { throw YTMError(.network, "No connection.") }
+        return state.withLock { $0.markers[videoId] } ?? Markers(replays: nil, chapters: [])
     }
 
     func rating(videoId: String) async throws -> Rating {

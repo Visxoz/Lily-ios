@@ -2,6 +2,11 @@ import SwiftUI
 
 enum PanelTab: Int {
     case upNext, lyrics
+
+    /// An episode never has lyrics, so the tab holds its chapters
+    static func lyricsTitle(episode: Bool) -> LocalizedStringResource {
+        episode ? "Chapters" : "Lyrics"
+    }
 }
 
 /// Its fade ends the queue and lyrics softly over the artwork's colour
@@ -19,6 +24,7 @@ struct SidePanel: View {
         endPoint: .bottom
     )
 
+    @Environment(AppModel.self) private var app
     /// Hidden each time the panel opens or changes tab, so the lyrics show alone
     @State private var showsLyricsOptions = false
 
@@ -44,7 +50,7 @@ struct SidePanel: View {
                 lyricsOptionsButton
             }
             PillGroup(
-                titles: ["Up next", "Lyrics"],
+                titles: ["Up next", PanelTab.lyricsTitle(episode: app.player.current?.isEpisode == true)],
                 selection: Binding { tab.rawValue } set: { PanelTab(rawValue: $0).map(select) }
             )
             if let close {

@@ -68,9 +68,10 @@ extension PlayerController {
             lyricsLoad?.cancel()
             lyricsFor = nil
             lyrics = .idle
-            replayCurveLoad?.cancel()
-            replayCurveFor = nil
-            replayCurve = nil
+            markersLoad?.cancel()
+            markersFor = nil
+            markers = nil
+            markersError = nil
         }
         if showsLyrics { loadLyrics() }
     }

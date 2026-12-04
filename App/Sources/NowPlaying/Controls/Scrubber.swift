@@ -12,14 +12,19 @@ struct Scrubber: View {
         let player = app.player
         let length = player.duration
         let total = Formatting.duration(Int(length))
+        let chapters = player.current?.isEpisode == true ? player.markers?.chapters ?? [] : []
+        // Inside the bar only, none while the length is 0 as nan and infinity fail both
+        let marks = chapters.map { $0.start / length }.filter { $0 > 0 && $0 < 1 }
         Playhead(interval: 0.25, held: scrubbing != nil) { time in
             let position = scrubbing.map { $0 * length } ?? time
             let played = Formatting.duration(Int(position))
+            let chapter = chapters.index(at: position).map { chapters[$0].title }
             VStack(spacing: 0) {
                 BarSlider(
                     value: length > 0 ? position / length : 0,
                     buffered: player.bufferedFraction,
-                    valueText: String(localized: "\(played) of \(total)"),
+                    marks: marks,
+                    valueText: chapter.map { String(localized: "\(played) of \(total), \($0)") } ?? String(localized: "\(played) of \(total)"),
                     changed: { scrubbing = $0 }
                 ) { fraction in
                     player.seek(to: fraction * length)
@@ -29,7 +34,9 @@ struct Scrubber: View {
                 .accessibilityLabel("Position")
                 HStack {
                     Text(played).monospacedDigit()
-                    Spacer()
+                    Text(chapter ?? "")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
                     Text(total).monospacedDigit()
                 }
                 .scaledFont(12)

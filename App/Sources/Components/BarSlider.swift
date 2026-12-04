@@ -7,6 +7,8 @@ struct BarSlider: View {
     let value: Double
     /// From 0 to 1, drawn lighter behind `value`.
     var buffered = 0.0
+    /// Ascending, between 0 and 1, each cut as a gap in the bar
+    var marks: [Double] = []
     /// Read by VoiceOver in place of the percentage.
     var valueText: String?
     let changed: (Double) -> Void
@@ -29,18 +31,14 @@ struct BarSlider: View {
 
     var body: some View {
         let shown = min(max(value, 0), 1)
-        ZStack(alignment: .leading) {
-            Capsule()
-                .fill(theme.ink.opacity(0.19))
-            Capsule()
-                .fill(theme.ink.opacity(0.16))
-                .scaleEffect(x: min(max(buffered, 0), 1), anchor: .leading)
-            Capsule()
-                .fill(dragging ? theme.accent : theme.text)
-                // Scaled rather than resized, so a moving bar never lays out.
-                .scaleEffect(x: shown, anchor: .leading)
+        Group {
+            if marks.isEmpty {
+                bar(shown)
+            } else {
+                // Cut rather than painted, as the bar sits on the artwork's colours, and the knob left whole
+                bar(shown).mask { Gaps(marks: marks) }
+            }
         }
-        .frame(height: Self.barHeight)
         // So a slider that does nothing doesn't look as if it would.
         .opacity(isEnabled ? 1 : 0.4)
         .animation(Theme.fast, value: isEnabled)
@@ -87,7 +85,42 @@ struct BarSlider: View {
             }
     }
 
+    private func bar(_ shown: Double) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(theme.ink.opacity(0.19))
+            Capsule()
+                .fill(theme.ink.opacity(0.16))
+                .scaleEffect(x: min(max(buffered, 0), 1), anchor: .leading)
+            Capsule()
+                .fill(dragging ? theme.accent : theme.text)
+                // Scaled rather than resized, so a moving bar never lays out.
+                .scaleEffect(x: shown, anchor: .leading)
+        }
+        .frame(height: Self.barHeight)
+    }
+
     private func fraction(at x: CGFloat) -> Double {
         width > 0 ? min(max(x / width, 0), 1) : 0
+    }
+}
+
+/// The bar's stretches between marks, the gaps left out
+private nonisolated struct Gaps: Shape {
+    let marks: [Double]
+
+    private static let gap: CGFloat = 2
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        var x = rect.minX
+        for mark in marks {
+            let cut = rect.minX + rect.width * mark - Self.gap / 2
+            // Marks closer than a gap share one
+            if cut > x { path.addRect(CGRect(x: x, y: rect.minY, width: cut - x, height: rect.height)) }
+            x = max(x, cut + Self.gap)
+        }
+        if rect.maxX > x { path.addRect(CGRect(x: x, y: rect.minY, width: rect.maxX - x, height: rect.height)) }
+        return path
     }
 }
