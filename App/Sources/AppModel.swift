@@ -72,6 +72,10 @@ final class AppModel {
     var lyricShare: LyricShare?
     /// Your files' pick being read, which may download from iCloud, here so leaving the screen keeps its Cancel
     var openingFiles: Task<Void, Never>?
+    /// Song files on their way to the account's uploads, here so leaving the page keeps its Cancel
+    var uploading: UploadBatch?
+    /// Counts uploads given time to process, so an upload page on screen loads afresh
+    var uploadsSent = 0
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
     /// From a quick action, Siri or Shortcuts, empty to open the field alone
@@ -130,7 +134,7 @@ final class AppModel {
     @ObservationIgnored var historyRemovals: [UUID: () async -> Void] = [:]
     /// Each scrobbling service's wait to connect, which outlives Settings.
     private var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
-    @ObservationIgnored private var downloadTime = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored private var transferTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored var historyTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
 
@@ -303,6 +307,7 @@ final class AppModel {
     func accountChanged(quietly: Bool = false) async {
         // First, so the last account's pins are gone before anything waits.
         account = nil
+        cancelUpload()
         await api.forgetVisitorData()
         isSignedIn = await api.auth.isSignedIn
         // It may be another account's.
@@ -374,16 +379,18 @@ final class AppModel {
         toast = nil
     }
 
-    /// iOS gives downloads only a short while in the background; while music plays they carry on anyway.
-    func keepDownloading(_ active: Bool) {
-        if active, downloadTime == .invalid {
-            downloadTime = UIApplication.shared.beginBackgroundTask(withName: "Downloads") { [weak self] in
+    var isTransferring: Bool { player.downloads.isActive || uploading != nil }
+
+    /// iOS gives downloads and uploads only a short while in the background; while music plays they carry on anyway.
+    func keepTransferring(_ active: Bool) {
+        if active, transferTime == .invalid {
+            transferTime = UIApplication.shared.beginBackgroundTask(withName: "Transfers") { [weak self] in
                 self?.player.persistSession()
-                self?.keepDownloading(false)
+                self?.keepTransferring(false)
             }
-        } else if !active, downloadTime != .invalid {
-            UIApplication.shared.endBackgroundTask(downloadTime)
-            downloadTime = .invalid
+        } else if !active, transferTime != .invalid {
+            UIApplication.shared.endBackgroundTask(transferTime)
+            transferTime = .invalid
         }
     }
 

@@ -36,6 +36,8 @@ struct DownloadBadge: View {
 struct ProgressRing: View {
     let fraction: Double
     let size: CGFloat
+    /// Nil for a download's
+    var label: Text?
 
     @Environment(\.theme) private var theme
 
@@ -53,7 +55,7 @@ struct ProgressRing: View {
         .padding(line / 2)
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel(fraction > 0 ? Text("Downloading, \(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))") : Text("Waiting to download"))
+        .accessibilityLabel(label ?? (fraction > 0 ? Text("Downloading, \(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))") : Text("Waiting to download")))
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import YTMCore
 
 /// What Delete from uploads asks about
@@ -6,6 +7,72 @@ enum UploadDeletion {
     case song(Track)
     /// The uploaded album the page shows
     case album
+}
+
+/// Picked song files, sent one at a time
+@Observable
+final class UploadBatch {
+    let count: Int
+    /// The file being sent, from 0
+    var at = 0
+    /// Its share sent
+    var sent = 0.0
+    @ObservationIgnored var task: Task<Void, Never>?
+
+    init(count: Int) {
+        self.count = count
+    }
+}
+
+extension AppModel {
+    /// YouTube lists an upload only once it has processed it
+    static let uploadsListedAfter: Duration = .seconds(10)
+
+    func upload(_ urls: [URL]) {
+        guard isSignedIn, uploading == nil, !urls.isEmpty else { return }
+        let batch = UploadBatch(count: urls.count)
+        let generation = accountGeneration
+        uploading = batch
+        batch.task = Task { [api] in
+            let access = FileAccess(urls)
+            let fetched = await FileAccess.read(urls) { _, _, fetched in fetched }
+            var sent = false
+            var failure: (name: String, error: any Error)?
+            for (index, (url, fetched)) in zip(urls, fetched).enumerated() where !Task.isCancelled {
+                batch.at = index
+                batch.sent = 0
+                do {
+                    guard fetched else { throw YTMError(.network, String(localized: "The file couldn't be downloaded.")) }
+                    try await api.upload(url) { fraction in
+                        Task { @MainActor in if batch.at == index { batch.sent = max(batch.sent, fraction) } }
+                    }
+                    sent = true
+                } catch {
+                    if failure == nil, !Task.isCancelled { failure = (url.lastPathComponent, error) }
+                }
+            }
+            withExtendedLifetime(access) {}
+            if uploading === batch { uploading = nil }
+            if let failure {
+                showToast("Couldn't upload \u{201C}\(failure.name)\u{201D}: \(sentence(for: failure.error))")
+            } else if !Task.isCancelled {
+                showToast("Uploaded. Songs show up once YouTube has processed them.")
+            }
+            guard sent else { return }
+            // Not this task, so a cancel after a file went still lists it
+            Task {
+                try? await Task.sleep(for: Self.uploadsListedAfter)
+                guard generation == accountGeneration else { return }
+                for route in Route.uploadLists { forget(route) }
+                uploadsSent += 1
+            }
+        }
+    }
+
+    func cancelUpload() {
+        uploading?.task?.cancel()
+        uploading = nil
+    }
 }
 
 /// A song leaves at once and comes back should YouTube refuse, an album's page closes once deleted

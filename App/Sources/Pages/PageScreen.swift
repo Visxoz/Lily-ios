@@ -109,11 +109,17 @@ private struct PageBody: View {
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
         .onChange(of: route.listsAlbums && app.albumsByArtist) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
+        .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
+        .toolbar {
+            if route.listsUploads && app.isSignedIn {
+                ToolbarItem(placement: .topBarTrailing) { UploadButton() }
+            }
+        }
     }
 
     /// Its last row deleted too, as nothing else on an uploads list says how it fills
     private func isEmptyUploads(_ page: Page) -> Bool {
-        guard [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists].contains(route), page.more == nil else { return false }
+        guard route.listsUploads, page.more == nil else { return false }
         return page.sections.allSatisfy { section in
             switch section {
             case .tracks(let s): s.tracks.isEmpty

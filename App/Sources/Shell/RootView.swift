@@ -72,7 +72,7 @@ private struct FollowPlayer: ViewModifier {
         content
             .task(id: app.player.current?.thumbnail) { await app.followArtwork(of: app.player.current?.thumbnail) }
             .onChange(of: app.player.libraryRevision) { app.libraryChanged() }
-            .onChange(of: app.player.downloads.isActive) { _, active in app.keepDownloading(active) }
+            .onChange(of: app.isTransferring) { _, active in app.keepTransferring(active) }
     }
 }
 

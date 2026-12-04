@@ -260,6 +260,8 @@ extension Route {
     var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
     var listsAlbums: Bool { self == .library || self == .libraryAlbums || self == .libraryUploadedAlbums }
     var listsUploadedSongs: Bool { self == .libraryUploads || isUpload }
+    static let uploadLists: [Route] = [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists]
+    var listsUploads: Bool { Self.uploadLists.contains(self) }
     /// Library and its See all pages of cards.
     var showsPinBadges: Bool {
         switch self {

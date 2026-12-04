@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 /// Every URL taken from a response, and every redirect, is checked with `isAllowed`, so a hostile or broken response
 /// can never send the app elsewhere.
@@ -55,7 +56,7 @@ enum HTTP {
         return session(config)
     }()
 
-    /// Moving art's clips and its players' scripts, some of several MB, so only silence ends a request, never a slow link.
+    /// Moving art's clips and its players' scripts, some of several MB, and uploads, so only silence ends a request, never a slow link.
     static let clips: URLSession = {
         let config = uncached()
         config.timeoutIntervalForRequest = 20
@@ -192,6 +193,20 @@ enum HTTP {
         }
     }
 
+    /// Streamed from `file`, checked as `download` is, `progress` told each whole percent sent
+    static func upload(
+        _ request: URLRequest, fromFile file: URL, session: URLSession, progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
+        do {
+            let (_, response) = try await session.upload(for: request, fromFile: file, delegate: UploadDelegate(progress))
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else { throw YTMError(status: status) }
+        } catch let error as URLError {
+            throw surfaced(error)
+        }
+    }
+
     /// Failures worded without their URL
     private static func surfaced(_ error: URLError) -> any Error {
         error.code == .cancelled ? CancellationError() : YTMError(error)
@@ -237,6 +252,39 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         newRequest request: URLRequest
     ) async -> URLRequest? {
         request.url.map { HTTP.isAllowed($0) } == true ? request : nil
+    }
+}
+
+/// An upload's own delegate
+final class UploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let report: @Sendable (Double) -> Void
+    private let told = Mutex(-1)
+
+    init(_ report: @escaping @Sendable (Double) -> Void) {
+        self.report = report
+    }
+
+    /// Within YouTube only, as an upload carries the account's cookies and the file
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        request.url.map { HTTP.isAllowed($0) && HTTP.isYouTube($0.host()) } == true ? request : nil
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let percent = Int(totalBytesSent * 100 / totalBytesExpectedToSend)
+        // Whole percents only, so a large file wakes the caller a hundred times at most
+        let changed = told.withLock { told in
+            guard percent > told else { return false }
+            told = percent
+            return true
+        }
+        if changed { report(Double(percent) / 100) }
     }
 }
 

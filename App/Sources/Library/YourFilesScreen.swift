@@ -84,35 +84,16 @@ struct YourFilesScreen: View {
         app.sheet = .addFiles(PickedFiles(songs: songs, access: access))
     }
 
-    /// One coordinated read, so files not yet on the phone download together, a cancel calling back at once even before it starts
     @concurrent
     private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, FLACTags?, fetched: Bool)]) {
         let access = FileAccess(urls)
-        // Safe as only cancel crosses threads, which is thread safe
-        nonisolated(unsafe) let coordinator = NSFileCoordinator()
-        let intents = urls.map { NSFileAccessIntent.readingIntent(with: $0) }
-        let read: [(URL, FLACTags?, fetched: Bool)] = await withTaskCancellationHandler {
-            await withCheckedContinuation { done in
-                coordinator.coordinate(with: intents, queue: OperationQueue()) { error in
-                    let cancelled = (error as? CocoaError)?.code == .userCancelled
-                    done.resume(returning: cancelled ? [] : zip(urls, intents).map { tags(of: $0, at: $1.url, failed: error != nil) })
-                }
-            }
-        } onCancel: {
-            coordinator.cancel()
-        }
-        return (access, read)
-    }
-
-    /// After a failure, one still not downloaded goes unread
-    private nonisolated static func tags(of url: URL, at current: URL, failed: Bool) -> (URL, FLACTags?, fetched: Bool) {
-        let status = try? current.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-        let fetched = !failed || status?.ubiquitousItemDownloadingStatus != .notDownloaded
-        return (url, fetched ? try? FLACTags(reading: current) : nil, fetched)
+        return (access, await FileAccess.read(urls) { url, current, fetched in
+            (url, fetched ? try? FLACTags(reading: current) : nil, fetched)
+        })
     }
 }
 
-/// Picked files' security scopes, let go once nothing holds them, the sheet or its copying
+/// Picked files' security scopes, let go once nothing holds them, the sheet, its copying or an upload
 nonisolated final class FileAccess: Sendable {
     private let urls: [URL]
 
@@ -122,6 +103,31 @@ nonisolated final class FileAccess: Sendable {
 
     deinit {
         for url in urls { url.stopAccessingSecurityScopedResource() }
+    }
+
+    /// One coordinated read, so files not yet on the phone download together, a cancel giving none at once even before it starts
+    @concurrent
+    static func read<Read: Sendable>(
+        _ urls: [URL], _ read: @escaping @Sendable (_ picked: URL, _ current: URL, _ fetched: Bool) -> Read
+    ) async -> [Read] {
+        // Safe as only cancel crosses threads, which is thread safe
+        nonisolated(unsafe) let coordinator = NSFileCoordinator()
+        let intents = urls.map { NSFileAccessIntent.readingIntent(with: $0) }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+                coordinator.coordinate(with: intents, queue: OperationQueue()) { error in
+                    let cancelled = (error as? CocoaError)?.code == .userCancelled
+                    done.resume(returning: cancelled ? [] : zip(urls, intents).map { read($0, $1.url, isFetched($1.url, failed: error != nil)) })
+                }
+            }
+        } onCancel: {
+            coordinator.cancel()
+        }
+    }
+
+    /// After a failure, one still not downloaded goes unread
+    private static func isFetched(_ url: URL, failed: Bool) -> Bool {
+        !failed || (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus != .notDownloaded
     }
 }
 
