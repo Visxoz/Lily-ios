@@ -68,7 +68,7 @@ public enum AutoEq {
         guard let url = URL(string: "https://\(HTTP.githubFiles)\(path)"), url.standardized.path(percentEncoded: true).hasPrefix(results) else {
             throw YTMError.blocked
         }
-        guard let body = try await HTTP.body(of: url, allowing: HTTP.githubFiles, limit: limit) else { throw unread }
+        guard let body = try await HTTP.body(of: URLRequest(url: url), allowing: HTTP.githubFiles, limit: limit) else { throw unread }
         return body
     }
 

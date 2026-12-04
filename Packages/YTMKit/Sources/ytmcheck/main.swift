@@ -8,6 +8,7 @@ import YTMCore
 let groups: [(name: String, run: @MainActor (Report) async -> Void)] = [
     ("pages", { await PageChecks.run($0); await CatalogueChecks.run($0) }),
     ("streams", StreamChecks.run),
+    ("tokens", TokenChecks.run),
     ("premium", PremiumChecks.run),
     ("audio", AudioChecks.run),
     ("lyrics", LyricsChecks.run),

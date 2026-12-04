@@ -6,7 +6,7 @@ extension PlaybackEngineTests {
     @Test func reportsAStreamThatWillNotDownload() async throws {
         let stale = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=100&lmt=1&file=gone"))
         let item = AudioItem(id: "gone", url: stale, headers: [:], contentLength: 100, cacheKey: "gone-\(UUID())", loudnessDB: 0) { _ in
-            (url: stale, headers: [:])
+            (url: stale, headers: [:], fetch: nil)
         }
         let (stream, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)
         let cache = AudioCache.Location(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), limit: 1 << 20)
@@ -25,7 +25,7 @@ extension PlaybackEngineTests {
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=4096&lmt=1"))
         let key = "kept-\(UUID())"
         let item = AudioItem(id: "kept", url: url, headers: [:], contentLength: 4096, cacheKey: key, loudnessDB: 0) { _ in
-            (url: url, headers: [:])
+            (url: url, headers: [:], fetch: nil)
         }
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

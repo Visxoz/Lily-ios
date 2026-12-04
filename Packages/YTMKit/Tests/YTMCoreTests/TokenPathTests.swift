@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import YTMCore
+
+@Suite struct TokenPathTests {
+    private let openClients = [ClientProfile.visionOS]
+    private let cutClients = [ClientProfile.iOS]
+
+    private func stream(_ name: String) throws -> ResolvedStream {
+        let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?from=\(name)"))
+        return ResolvedStream(url: url, headers: [:], itag: 251, codec: .opus, contentLength: 1, bitrate: 1, duration: nil, loudnessDb: nil)
+    }
+
+    /// The stages asked in order, each answering with its result, and what the whole gave
+    private func stages(
+        open: Result<Void, any Error> = .success(()), token: Result<Void, any Error> = .success(()),
+        cut: Result<Void, any Error> = .success(()), opening: [ClientProfile]? = nil
+    ) async throws -> (asked: [String], result: Result<String, any Error>) {
+        var asked: [String] = []
+        func answer(_ stage: String, _ result: Result<Void, any Error>) throws -> ResolvedStream {
+            asked.append(stage)
+            try result.get()
+            return try stream(stage)
+        }
+        let result: Result<String, any Error>
+        do {
+            let won = try await StreamResolver.inStages(
+                open: opening ?? openClients, cut: cutClients,
+                asking: { clients in
+                    switch clients.map(\.name) {
+                    case openClients.map(\.name): try answer("open", open)
+                    case cutClients.map(\.name): try answer("cut", cut)
+                    case let names: try answer(names.joined(separator: "+"), .success(()))
+                    }
+                },
+                token: { try answer("token", token) }
+            )
+            result = .success(won.url.query() ?? "")
+        } catch {
+            result = .failure(error)
+        }
+        return (asked, result)
+    }
+
+    private let refused = YTMError(.unplayable, "refused")
+    private let offline = YTMError(.network, "offline")
+    private let gone = YTMError(.unavailable, "gone")
+
+    @Test func asksTheOpenClientsFirst() async throws {
+        let (asked, result) = try await stages()
+        #expect(asked == ["open"] && (try? result.get()) == "from=open")
+    }
+
+    @Test func triesTheTokenPathBeforeCutOffClients() async throws {
+        let (asked, result) = try await stages(open: .failure(refused))
+        #expect(asked == ["open", "token"] && (try? result.get()) == "from=token")
+        let (all, last) = try await stages(open: .failure(refused), token: .failure(refused))
+        #expect(all == ["open", "token", "cut"] && (try? last.get()) == "from=cut")
+    }
+
+    @Test func startsWithTheTokenPathWhenEveryClientIsCutOff() async throws {
+        let (asked, result) = try await stages(token: .failure(refused), opening: [])
+        #expect(asked == ["token", "cut"] && (try? result.get()) == "from=cut")
+    }
+
+    @Test func skipsTheTokenPathForALastingRefusal() async throws {
+        let (asked, result) = try await stages(open: .failure(gone))
+        #expect(asked == ["open", "cut"] && (try? result.get()) == "from=cut")
+    }
+
+    @Test func failsAtOnceWithNoConnection() async throws {
+        let (asked, result) = try await stages(open: .failure(offline))
+        #expect(asked == ["open"])
+        #expect(throws: offline) { try result.get() }
+    }
+
+    @Test func goesOnToCutOffClientsWhenTheTokenPathHasNoConnection() async throws {
+        let (asked, result) = try await stages(open: .failure(refused), token: .failure(offline))
+        #expect(asked == ["open", "token", "cut"] && (try? result.get()) == "from=cut")
+    }
+
+    @Test func hidesTheTokenPathsOwnFailures() async throws {
+        let (asked, result) = try await stages(token: .failure(URLError(.badServerResponse)), cut: .failure(offline), opening: [])
+        #expect(asked == ["token", "cut"])
+        #expect(throws: StreamResolver.noAudio, "an answer beats a failed connection") { try result.get() }
+    }
+
+    @Test func passesOnCancellation() async throws {
+        let (fromOpen, opened) = try await stages(open: .failure(CancellationError()))
+        #expect(fromOpen == ["open"])
+        #expect(throws: CancellationError.self) { try opened.get() }
+        let (fromToken, tokened) = try await stages(open: .failure(refused), token: .failure(CancellationError()))
+        #expect(fromToken == ["open", "token"])
+        #expect(throws: CancellationError.self) { try tokened.get() }
+        let (fromCut, cutting) = try await stages(open: .failure(refused), token: .failure(refused), cut: .failure(CancellationError()))
+        #expect(fromCut == ["open", "token", "cut"])
+        #expect(throws: CancellationError.self) { try cutting.get() }
+    }
+
+    @Test func addsTheTokenKeepingTheSignedQueryAsItIs() throws {
+        let signed = "https://rr1.googlevideo.com/videoplayback?sig=AB%2FCD%3D%3D&sparams=a%2Cb&n=x"
+        let url = try TokenStreams.adding("Mn-_=+/", to: try #require(URL(string: signed)))
+        #expect(url.absoluteString == signed + "&pot=Mn-_%3D%2B%2F")
+        let bare = try TokenStreams.adding("t", to: try #require(URL(string: "https://rr1.googlevideo.com/videoplayback")))
+        #expect(bare.absoluteString == "https://rr1.googlevideo.com/videoplayback?pot=t")
+        #expect(throws: StreamResolver.noAudio, "off the allowlist") {
+            try TokenStreams.adding("t", to: try #require(URL(string: "https://evil.example/videoplayback")))
+        }
+    }
+}

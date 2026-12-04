@@ -66,8 +66,8 @@ struct PremiumResolver: Sendable {
         throw StreamResolver.failure(errors.reversed())
     }
 
-    /// Quotes the player's signature timestamp so the URLs match its scrambling.
-    func request(videoId: String, as client: ClientProfile) async throws -> JSON {
+    /// Quotes the player's signature timestamp so the URLs match its scrambling. The token path asks signed out.
+    func request(videoId: String, as client: ClientProfile, authenticated: Bool = true, visitorData: String? = nil) async throws -> JSON {
         // Not retried: the next client is the retry, so a broken one costs a request rather than the song.
         // Nor paused by a run of refusals or watched for a sign-out: a song never waits 40 s.
         try await innerTube.post("player", body: [
@@ -80,7 +80,8 @@ struct PremiumResolver: Sendable {
             "videoId": videoId,
             "contentCheckOk": true,
             "racyCheckOk": true,
-        ], client: client, retries: 0, watchesSession: false)
+        ], client: client, authenticated: authenticated, visitorData: visitorData, retries: 0, watchesSession: false,
+           fieldMask: authenticated ? nil : PlayerResponse.fieldMask)
     }
 
     /// Premium formats come first, so a song with AAC 141 but no Opus 774 doesn't fall to the free Opus beside them;
@@ -105,7 +106,15 @@ struct PremiumResolver: Sendable {
         } else {
             address = nil
         }
-        guard let address, var parts = URLComponents(string: address) else { throw unreadable }
+        guard let address else { throw unreadable }
+        return try await unscramble(address: address, signature: signature, with: player)
+    }
+
+    /// Also SABR's address, whose `n` is scrambled as a format's is
+    static func unscramble(
+        address: String, signature: (value: String, parameter: String)?, with player: PlayerScript
+    ) async throws -> URL {
+        guard var parts = URLComponents(string: address) else { throw unreadable }
         var query = parts.percentEncodedQueryItems ?? []
         let n = query.firstIndex { $0.name == "n" }
         let challenge = n.flatMap { query[$0].value?.removingPercentEncoding }

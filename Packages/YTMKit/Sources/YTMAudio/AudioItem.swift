@@ -16,9 +16,15 @@ public struct AudioItem: Sendable {
     public let loudnessDB: Float
     /// A fresh URL and headers for the same file, asked for when the old URL is refused part way through. Told
     /// whether the last fresh URL was refused too.
-    public let refresh: @Sendable (_ again: Bool) async throws -> (url: URL, headers: [String: String])
+    public let refresh: @Sendable (_ again: Bool) async throws -> Fresh
     /// Asked once the file is cached whole, kept with it to replay without a stream
     public let record: (@Sendable () -> Data?)?
+    public typealias Fetch = @Sendable (Range<Int64>) -> AsyncThrowingStream<Data, any Error>
+    /// A fresh URL and headers for the same file, or its fetch when only SABR serves it now
+    public typealias Fresh = (url: URL, headers: [String: String], fetch: Fetch?)
+
+    /// Fetches the file's bytes in place of `url`, for SABR, which takes no byte ranges
+    public let fetch: Fetch?
 
     public init(
         id: String,
@@ -27,8 +33,9 @@ public struct AudioItem: Sendable {
         contentLength: Int64,
         cacheKey: String,
         loudnessDB: Float,
-        refresh: @escaping @Sendable (_ again: Bool) async throws -> (url: URL, headers: [String: String]),
-        record: (@Sendable () -> Data?)? = nil
+        refresh: @escaping @Sendable (_ again: Bool) async throws -> Fresh,
+        record: (@Sendable () -> Data?)? = nil,
+        fetch: Fetch? = nil
     ) {
         self.id = id
         self.url = url
@@ -38,6 +45,7 @@ public struct AudioItem: Sendable {
         self.loudnessDB = loudnessDB
         self.record = record
         self.refresh = refresh
+        self.fetch = fetch
     }
 
     var loudnessGain: Float { pow(10, loudnessDB / 20) }

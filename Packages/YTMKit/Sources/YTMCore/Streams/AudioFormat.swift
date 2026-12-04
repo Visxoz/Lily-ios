@@ -4,6 +4,11 @@ struct PlayerResponse: Sendable {
     let formats: [Format]
     /// The player-wide loudness, for formats that carry none of their own.
     let loudnessDb: Double?
+    /// What moves a loudness to -14 LKFS, the plain clients' target, as the web client measures against -7
+    let loudnessShift: Double
+    /// SABR's address, `n` still scrambled, and the config its requests repeat, base64url
+    let sabrAddress: String?
+    let sabrConfig: String?
 
     /// Fails with YouTube's own reason when it won't play the video.
     init(json: JSON) throws {
@@ -19,8 +24,17 @@ struct PlayerResponse: Sendable {
             throw YTMError(lasting ? .unavailable : .unplayable, reason ?? String(localized: "YouTube won't play this (\(status))."))
         }
         formats = json["streamingData", "adaptiveFormats"].array.compactMap(Format.init(json:))
-        loudnessDb = json["playerConfig", "audioConfig", "loudnessDb"].double
+        let audio = json["playerConfig", "audioConfig"]
+        loudnessDb = audio["loudnessDb"].double
+        loudnessShift = audio["loudnessTargetLkfs"].double.map { $0 + 14 } ?? 0
+        sabrAddress = json["streamingData", "serverAbrStreamingUrl"].string
+        sabrConfig = json["playerConfig", "mediaCommonConfig", "mediaUstreamerRequestConfig", "videoPlaybackUstreamerConfig"].string
     }
+
+    /// Every field read above, so a signed-out answer comes without the rest
+    static let fieldMask = "playabilityStatus,streamingData.adaptiveFormats,streamingData.serverAbrStreamingUrl,"
+        + "playerConfig.audioConfig.loudnessDb,playerConfig.audioConfig.loudnessTargetLkfs,"
+        + "playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig"
 
     /// English words tell an age gate from the bot check sharing its status,
     /// and try again later or content isn't available mean throttling, or a client YouTube stopped serving
@@ -52,6 +66,9 @@ struct Format: Sendable, Hashable {
     let channels: Int?
     /// False for a dubbed or described track beside the original.
     let isDefaultAudio: Bool
+    /// The encode's time stamp and tags, which name the format to SABR
+    let lastModified: UInt64?
+    let xtags: String?
 
     init?(json: JSON) {
         guard let itag = json["itag"].int, let mime = json["mimeType"].string, mime.hasPrefix("audio/") else {
@@ -69,6 +86,8 @@ struct Format: Sendable, Hashable {
         channels = json["audioChannels"].int
         let track = json["audioTrack"]
         isDefaultAudio = track.exists ? track["audioIsDefault"].bool ?? false : true
+        lastModified = json["lastModified"].string.flatMap { UInt64($0) }
+        xtags = json["xtags"].string
     }
 
     /// The original stereo mix: not a dynamic-range compressed variant, a dubbed track or surround.
@@ -85,12 +104,12 @@ struct Format: Sendable, Hashable {
     }
 }
 
-/// Opus before AAC. With `maxKbps`, the best within it, or the lowest when none fits. Scrambled formats count so the
-/// Premium path can pick 774 and 141; the free path takes only a plain URL.
-func bestAudio(_ formats: [Format], maxKbps: Int?) -> Format? {
+/// Opus before AAC, the best within `maxKbps` or the lowest, scrambled ones counting for the Premium path's 774 and 141
+/// The free path takes only a plain URL, and `overSABR` any format, as SABR needs no address of its own
+func bestAudio(_ formats: [Format], maxKbps: Int?, overSABR: Bool = false) -> Format? {
     func pick(_ codec: AudioCodec) -> Format? {
         let candidates = formats.filter { format in
-            format.codec == codec && (format.url != nil || format.signatureCipher != nil) && format.isPlain
+            format.codec == codec && (overSABR || format.url != nil || format.signatureCipher != nil) && format.isPlain
         }
         let within = maxKbps.map { kbps in candidates.filter { $0.bitrate <= kbps * 1000 } } ?? candidates
         return within.max { ($0.bitrate, $0.itag) < ($1.bitrate, $1.itag) }

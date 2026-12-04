@@ -10,9 +10,9 @@ final class StreamLoader {
     static let maxRetryDelay = Duration.seconds(5)
     /// How long a connection that stops answering is retried, so one that comes back within it plays on.
     static let rideOut = Duration.seconds(60)
-    /// Fresh URLs asked for in a row without a whole range arriving: one per plain-URL client in YTMCore,
-    /// which this module can't see; StreamRecoveryTests keeps the two in step.
-    static let maxRefreshes = 3
+    /// Fresh URLs asked for in a row without a whole range arriving: one per plain-URL client in YTMCore, which this
+    /// module can't see, and one for the token path after them; StreamRecoveryTests keeps the two in step.
+    static let maxRefreshes = 4
     private static let replayLength: Int64 = 256 << 10
     static let warmLength: Int64 = 64 << 10
 
@@ -27,6 +27,8 @@ final class StreamLoader {
     private var url: URL
     /// The headers of the client that gave `url`, as googlevideo checks them.
     private var headers: [String: String]
+    /// The item's, or SABR's once a refresh finds only SABR serves the file
+    private var fetch: AudioItem.Fetch?
     private var writer: FileHandle?
     private var part: URL?
 
@@ -35,6 +37,7 @@ final class StreamLoader {
         self.cache = cache
         url = item.url
         headers = item.headers
+        fetch = item.fetch
         do {
             // A downloaded song plays from its own file, which the cache never holds.
             if let file = item.url.isFileURL ? item.url : cache.completeFile(for: item.cacheKey, length: item.contentLength) {
@@ -106,19 +109,21 @@ final class StreamLoader {
         while total <= 0 || available < total {
             guard !Task.isCancelled else { return nil }
             guard let start = held.nextRange(readingAt: readPosition) else { break }
-            let end = Self.rangeEnd(from: start, total: total)
+            // A fetch isn't throttled, so it asks for the whole gap at once and saves a request a megabyte
+            let end = fetch != nil && total > 0 ? held.gapEnd(from: start) : Self.rangeEnd(from: start, total: total)
             let bytes = if let ahead, ahead.start == start {
                 ahead.bytes
             } else {
-                source.bytes(of: url, headers: headers, range: start..<end)
+                request(start..<end, from: source)
             }
             ahead = nil
-            if end < total {
+            // A fetch's gap ends only at bytes held, so nothing follows it with no round trip
+            if fetch == nil, end < total {
                 // Dropped next time round should the reader have moved by then.
                 var after = held
                 after.put(at: start, count: end - start)
                 ahead = after.nextRange(readingAt: readPosition).map { next in
-                    (next, source.bytes(of: url, headers: headers, range: next..<Self.rangeEnd(from: next, total: total)))
+                    (next, request(next..<Self.rangeEnd(from: next, total: total), from: source))
                 }
             }
             do {
@@ -146,7 +151,9 @@ final class StreamLoader {
                         break
                     }
                     // A seek out of the range is fetched now, not once the range ends; the block keeps what it has.
-                    if total > 0, let next = held.nextRange(readingAt: readPosition), !(start..<end).contains(next) {
+                    // A fetch's gap counts as a megabyte on from where it is
+                    let range = fetch == nil ? start..<end : at..<min(at + Self.rangeLength, end)
+                    if total > 0, let next = held.nextRange(readingAt: readPosition), !range.contains(next) {
                         break
                     }
                 }
@@ -178,13 +185,14 @@ final class StreamLoader {
                     refreshes += 1
                     url = fresh.url
                     headers = fresh.headers
+                    fetch = fresh.fetch
                     continue
                 }
                 if Self.isConnection(error) {
                     let since = failingSince ?? .now
                     failingSince = since
                     // A host that won't answer at all is left at once for the second one YouTube names, as its web player does
-                    if !arrived, let second = Self.secondHost(url) {
+                    if !arrived, fetch == nil, let second = Self.secondHost(url) {
                         Logger.audio.warning("A stream host is unreachable, trying its second one: \(Self.reason(error), privacy: .public)")
                         url = second
                         continue
@@ -198,8 +206,8 @@ final class StreamLoader {
                     try? await Task.sleep(for: delay)
                     continue
                 }
-                // A whole file for a range comes again on every retry
-                guard retries < Self.maxRetries, error as? ByteSourceError != .notPartial else {
+                // A whole file for a range comes again on every retry, and a fetch has retried all it should
+                guard retries < Self.maxRetries, error as? ByteSourceError != .notPartial, fetch == nil else {
                     Logger.audio.warning("A download failed after \(retries) retries: \(Self.reason(error), privacy: .public)")
                     return .download
                 }
@@ -227,7 +235,7 @@ final class StreamLoader {
     func warm(isolation: isolated (any Actor)? = #isolation, source: any ByteSource) async {
         guard available == 0, total > 0 else { return }
         do {
-            for try await data in source.bytes(of: url, headers: headers, range: 0..<min(Self.warmLength, total)) {
+            for try await data in request(0..<min(Self.warmLength, total), from: source) {
                 guard !Task.isCancelled else { return }
                 try write(data, at: available)
                 // A whole file answered in place of the range is too much for a warm-up.
@@ -236,6 +244,10 @@ final class StreamLoader {
         } catch {
             Logger.audio.debug("Could not warm a stream")
         }
+    }
+
+    private func request(_ range: Range<Int64>, from source: any ByteSource) -> AsyncThrowingStream<Data, any Error> {
+        fetch?(range) ?? source.bytes(of: url, headers: headers, range: range)
     }
 
     /// Bytes that fail to be written are not counted, so a later range writes them again.
@@ -277,13 +289,14 @@ final class StreamLoader {
         return nil
     }
 
-    /// Taken only if it serves the same encode, as the bytes already held must line up.
+    /// Taken only if it serves the same encode, as the bytes already held must line up. A SABR address names no
+    /// file, so `refresh` checks a fetch's itself.
     private func refreshed(
         isolation: isolated (any Actor)? = #isolation, again: Bool
-    ) async -> (url: URL, headers: [String: String])? {
+    ) async -> AudioItem.Fresh? {
         do {
             let fresh = try await item.refresh(again)
-            guard Self.sameFile(url, fresh.url) else {
+            guard fresh.fetch != nil || Self.sameFile(url, fresh.url) else {
                 Logger.audio.warning("A refreshed stream URL serves a different file")
                 return nil
             }

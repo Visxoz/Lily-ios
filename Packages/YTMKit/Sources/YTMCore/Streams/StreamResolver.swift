@@ -6,6 +6,8 @@ import Synchronization
 /// once the one before fails or stalls, as YouTube tends to break one at a time.
 struct StreamResolver: Sendable {
     let innerTube: InnerTube
+    /// Holds the player script the token path unscrambles with
+    var store: FileStore = .shared
 
     private static let log = Logger(subsystem: "Lily", category: "Streams")
 
@@ -13,11 +15,18 @@ struct StreamResolver: Sendable {
     /// PO token, the one refused longest ago first. Kept for the session.
     private static let cutOffClients = Mutex<[String]>([])
 
-    static func cutOff(client: String) {
+    /// Whether every plain-URL client is cut off now, once `client` is newly
+    @discardableResult
+    static func cutOff(client: String) -> Bool {
         guard ClientProfile.plainStreamClients.contains(where: { $0.name == client }),
-              cutOffClients.withLock({ mark(&$0, client) }) else { return }
+              let all = cutOffClients.withLock({ mark(&$0, client) ? $0.count : nil }) else { return false }
         log.warning("\(client, privacy: .public) streams are cut off here; asking other clients first from now on")
+        return all == ClientProfile.plainStreamClients.count
     }
+
+    /// When the token path played after every open client failed, it is asked first for `demotedFor`, saving their
+    /// round trips on every song; then they are tried again
+    private static let tokenFirstSince = Mutex<ContinuousClock.Instant?>(nil)
 
     /// Moves `client` to the back of `cut`, returning whether it is new there.
     static func mark(_ cut: inout [String], _ client: String) -> Bool {
@@ -80,14 +89,84 @@ struct StreamResolver: Sendable {
     private func resolveWithClients(
         videoId: String, maxKbps: Int?, itag: Int?, visitorData: String
     ) async throws -> ResolvedStream {
-        let clients = Self.clients(cut: Self.cutOffClients.withLock { $0 }, failed: Self.failedClients.withLock { $0 })
-        let (stream, failing) = try await Self.firstStream(of: clients, maxKbps: maxKbps, itag: itag) { client in
-            try await player(videoId: videoId, as: client, visitorData: visitorData)
+        let cut = Self.cutOffClients.withLock { $0 }
+        let clients = Self.clients(cut: cut, failed: Self.failedClients.withLock { $0 })
+        let tokens = TokenStreams(innerTube: innerTube, store: store)
+        let tokenFirst = Self.tokenFirstSince.withLock { since in since.map { ContinuousClock.now - $0 < Self.demotedFor } ?? false }
+        return try await Self.inStages(
+            open: clients.filter { !cut.contains($0.name) }, cut: clients.filter { cut.contains($0.name) }, tokenFirst: tokenFirst,
+            asking: { clients in
+                let (stream, failing) = try await Self.firstStream(of: clients, maxKbps: maxKbps, itag: itag) { client in
+                    try await player(videoId: videoId, as: client, visitorData: visitorData)
+                }
+                if let failing, let played = stream.client {
+                    Self.failedClients.withLock { Self.record(&$0, failing: failing, played: played, at: .now) }
+                }
+                return stream
+            },
+            token: { try await tokens.resolve(videoId: videoId, maxKbps: maxKbps, itag: itag, visitorData: visitorData) }
+        )
+    }
+
+    /// Open clients, the token path, then cut-off ones, which would win every song and stall a megabyte in
+    /// A lasting refusal skips the token path, `tokenFirst` asks it before the open clients
+    static func inStages(
+        open: [ClientProfile], cut: [ClientProfile], tokenFirst: Bool = false,
+        asking: ([ClientProfile]) async throws -> ResolvedStream,
+        token: () async throws -> ResolvedStream
+    ) async throws -> ResolvedStream {
+        var errors: [any Error] = []
+        func askOpen() async throws -> ResolvedStream? {
+            guard !open.isEmpty else { return nil }
+            do {
+                return try await asking(open)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as YTMError where error.kind == .network {
+                throw error
+            } catch {
+                errors.append(error)
+                return nil
+            }
         }
-        if let failing, let played = stream.client {
-            Self.failedClients.withLock { Self.record(&$0, failing: failing, played: played, at: .now) }
+        if !tokenFirst, let stream = try await askOpen() { return stream }
+        if (errors.first as? YTMError)?.kind != .unavailable {
+            do {
+                let stream = try await token()
+                if !tokenFirst, !open.isEmpty { tokenFirstSince.withLock { $0 = .now } }
+                return stream
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Its own failures say nothing the user can act on
+                errors.append(error as? YTMError ?? noAudio)
+                log.info("Token path failed: \(reason(error), privacy: .public)")
+            }
         }
-        return stream
+        if tokenFirst, let stream = try await askOpen() {
+            tokenFirstSince.withLock { $0 = nil }
+            return stream
+        }
+        if !cut.isEmpty {
+            do {
+                return try await asking(cut)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                errors.append(error)
+            }
+        }
+        throw failure(errors)
+    }
+
+    /// Why without the error itself, as a URLError's description carries its URL
+    private static func reason(_ error: any Error) -> String {
+        switch error {
+        case let error as URLError: "URLError \(error.code.rawValue)"
+        case let error as YTMError: "\(error.kind)"
+        case let error as BotGuardFailure: "\(error)"
+        default: String(describing: type(of: error))
+        }
     }
 
     /// How long the newest client asked may stay silent before the next is asked too
@@ -179,7 +258,8 @@ struct StreamResolver: Sendable {
             client: client,
             authenticated: false,
             visitorData: visitorData,
-            retries: 0
+            retries: 0,
+            fieldMask: PlayerResponse.fieldMask
         )
     }
 

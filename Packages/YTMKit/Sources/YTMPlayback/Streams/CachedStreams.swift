@@ -36,6 +36,7 @@ extension PlayerController {
         var kept = stream
         kept.url = url
         kept.headers = [:]
+        kept.sabr = nil
         return try? JSONEncoder().encode(kept)
     }
 

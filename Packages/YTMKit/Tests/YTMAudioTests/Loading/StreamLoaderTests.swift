@@ -40,7 +40,7 @@ struct StreamLoaderTests {
         let fresh = try #require(URL(string: "https://rr2.googlevideo.com/videoplayback?\(query)&n=fresh"))
         let item = AudioItem(id: "x", url: stale, headers: ["User-Agent": "old"], contentLength: Int64(file.count),
                              cacheKey: "x-\(UUID())", loudnessDB: 0) { _ in
-            (url: fresh, headers: ["User-Agent": "new"])
+            (url: fresh, headers: ["User-Agent": "new"], fetch: nil)
         }
         let source = RecordingByteSource(CutOffPartWay(files: ["song": file], after: 3_000)) { _, headers, _ in headers["User-Agent"] ?? "" }
         let (_, received, failure) = try await load(item, from: source)
@@ -53,11 +53,11 @@ struct StreamLoaderTests {
         let asked = Asked()
         let item = AudioItem(id: "x", url: stale, headers: [:], contentLength: 10_000, cacheKey: "x-\(UUID())", loudnessDB: 0) { again in
             asked.again.withLock { $0.append(again) }
-            return (url: stale, headers: [:])
+            return (url: stale, headers: [:], fetch: nil)
         }
         let (loader, received, failure) = try await load(item, from: MemoryByteSource(files: [:], refuseFrom: 0))
         #expect(failure == .refused && received.isEmpty && !loader.isComplete)
-        #expect(asked.again.withLock { $0 } == [false, true, true], "the same client once more, then each of the others")
+        #expect(asked.again.withLock { $0 } == [false, true, true, true], "the same client once more, then each of the others and the token path")
     }
 
     @Test func aReadOnlyIntoTheCacheEndsAtARefusalAskingNoFreshURL() async throws {
@@ -65,7 +65,7 @@ struct StreamLoaderTests {
         let asked = Asked()
         let item = AudioItem(id: "x", url: stale, headers: [:], contentLength: 10_000, cacheKey: "x-\(UUID())", loudnessDB: 0) { again in
             asked.again.withLock { $0.append(again) }
-            return (url: stale, headers: [:])
+            return (url: stale, headers: [:], fetch: nil)
         }
         let loader = try StreamLoader(item: item, cache: cache)
         let failure = await loader.run(source: MemoryByteSource(files: [:], refuseFrom: 0), delivering: false)
@@ -77,7 +77,7 @@ struct StreamLoaderTests {
         let stale = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=10000&lmt=1"))
         let other = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=10000&lmt=2&n=fresh"))
         let item = AudioItem(id: "x", url: stale, headers: [:], contentLength: 10_000, cacheKey: "x-\(UUID())", loudnessDB: 0) { _ in
-            (url: other, headers: [:])
+            (url: other, headers: [:], fetch: nil)
         }
         let (_, _, failure) = try await load(item, from: MemoryByteSource(files: [:], refuseFrom: 0))
         #expect(failure == .refused)
@@ -195,7 +195,7 @@ struct StreamLoaderTests {
         let query = "itag=251&clen=\(file.count)&lmt=1&file=song&mn=sn-aa1%2Csn-bb2&fvip=4"
         let url = try #require(URL(string: "https://rr1---sn-aa1.googlevideo.com/videoplayback?\(query)"))
         let item = AudioItem(id: "x", url: url, headers: [:], contentLength: Int64(file.count), cacheKey: "x-\(UUID())", loudnessDB: 0) { _ in
-            (url: url, headers: [:])
+            (url: url, headers: [:], fetch: nil)
         }
         let dead = "rr1---sn-aa1.googlevideo.com"
         let cut = CutOffPartWay(files: ["song": file], after: after, error: URLError(.cannotConnectToHost)) { $0.host() == dead }

@@ -304,9 +304,10 @@ import YTMCore
                 )
                 try await audio.download(item, progress: report)
                 await artwork.value
-                // Saved without the signed URL or the client's headers, which the file never needs.
+                // Saved without the signed URL, the client's headers or SABR's, which the file never needs.
                 stream.url = audio.file(for: item.cacheKey)
                 stream.headers = [:]
+                stream.sabr = nil
                 return stream
             }
             self?.finished(track, serial, result)

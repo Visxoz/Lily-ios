@@ -170,8 +170,8 @@ enum HTTP {
     }
 
     /// Nil past `limit`, `extra` admitting one more host
-    static func body(of url: URL, allowing extra: String, limit: Int) async throws -> Data? {
-        let stream = try await bytes(for: URLRequest(url: url), allowing: extra)
+    static func body(of request: URLRequest, allowing extra: String, limit: Int) async throws -> Data? {
+        let stream = try await bytes(for: request, allowing: extra)
         // Ends the download if reading stops early
         defer { stream.task.cancel() }
         return try await body(of: stream, limit: limit)

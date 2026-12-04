@@ -72,7 +72,7 @@ import Testing
     }
 
     private func varint(_ number: UInt8, _ value: UInt8) -> Data { Data([number << 3, value]) }
-    private func text(_ number: UInt8, _ value: String) -> Data { Protobuf.field(number, Data(value.utf8)) }
+    private func text(_ number: UInt64, _ value: String) -> Data { Protobuf.field(number, Data(value.utf8)) }
 
     private func canvas(_ uri: String, type: UInt8, url: String, still: String? = nil) -> Data {
         // A fixed64 and a fixed32 field the reader must step over.

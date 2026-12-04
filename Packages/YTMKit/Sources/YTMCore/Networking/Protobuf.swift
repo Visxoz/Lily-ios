@@ -1,13 +1,15 @@
 import Foundation
 
-/// Just the protobuf Canvas and Home's tokens need; malformed or hostile bytes give nil rather than trapping.
+/// Just the protobuf Canvas, Home's tokens and SABR need; malformed or hostile bytes give nil rather than trapping.
 enum Protobuf {
     enum Value {
         case varint(UInt64)
         case bytes(ArraySlice<UInt8>)
     }
 
-    static func fields(of message: ArraySlice<UInt8>) -> [(number: UInt64, value: Value)]? {
+    typealias Fields = [(number: UInt64, value: Value)]
+
+    static func fields(of message: ArraySlice<UInt8>) -> Fields? {
         guard let entries = entries(of: message) else { return nil }
         return entries.compactMap { entry in
             switch entry.wireType {
@@ -20,6 +22,22 @@ enum Protobuf {
                 return nil
             }
         }
+    }
+
+    /// Field `number`'s first varint
+    static func varint(_ number: UInt64, in fields: Fields) -> UInt64? {
+        for field in fields where field.number == number {
+            if case .varint(let value) = field.value { return value }
+        }
+        return nil
+    }
+
+    /// Field `number`'s first length-delimited value
+    static func bytes(_ number: UInt64, in fields: Fields) -> ArraySlice<UInt8>? {
+        for field in fields where field.number == number {
+            if case .bytes(let value) = field.value { return value }
+        }
+        return nil
     }
 
     /// Where field `number`'s first value lies, in `message`'s indices.
@@ -65,15 +83,27 @@ enum Protobuf {
         return nil
     }
 
-    /// A length-delimited field, as every field Canvas is sent is.
-    static func field(_ number: UInt8, _ value: Data) -> Data {
-        var data = Data([number << 3 | 2])
-        var length = value.count
-        while length >= 0x80 {
-            data.append(UInt8(length & 0x7f) | 0x80)
-            length >>= 7
+    /// A length-delimited field.
+    static func field(_ number: UInt64, _ value: some DataProtocol) -> Data {
+        var data = encoded(number << 3 | 2)
+        data += encoded(UInt64(value.count))
+        data += value
+        return data
+    }
+
+    /// A varint field, negative numbers as their two's complement as protobuf's int64 sends them.
+    static func field(_ number: UInt64, _ value: Int64) -> Data {
+        encoded(number << 3) + encoded(UInt64(bitPattern: value))
+    }
+
+    private static func encoded(_ value: UInt64) -> Data {
+        var data = Data()
+        var value = value
+        while value >= 0x80 {
+            data.append(UInt8(value & 0x7f) | 0x80)
+            value >>= 7
         }
-        data.append(UInt8(length))
-        return data + value
+        data.append(UInt8(value))
+        return data
     }
 }

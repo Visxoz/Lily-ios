@@ -28,7 +28,7 @@ public enum AIArtists {
         await ready()
         // A load replaced or switched off while waiting never fetches
         try Task.checkCancellation()
-        guard let csv = try await HTTP.body(of: url, allowing: HTTP.githubFiles, limit: limit), let listed = parse(csv) else { throw unread }
+        guard let csv = try await HTTP.body(of: URLRequest(url: url), allowing: HTTP.githubFiles, limit: limit), let listed = parse(csv) else { throw unread }
         file.save(csv, log: log)
         return (listed, freshFor)
     }

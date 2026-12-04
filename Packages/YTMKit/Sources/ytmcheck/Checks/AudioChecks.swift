@@ -55,7 +55,7 @@ enum AudioChecks {
         ) { _ in
             let fresh = try await Live.api.stream(videoId: song.id, quality: .high, itag: itag)
             guard fresh.itag == itag, HTTP.isAllowed(fresh.url) else { throw YTMError(.unplayable, "The refreshed stream isn't the same file.") }
-            return (url: fresh.url, headers: fresh.headers)
+            return (url: fresh.url, headers: fresh.headers, fetch: Live.api.sabrFetch(for: fresh))
         }
         return Entry(song: song, stream: stream, item: item)
     }

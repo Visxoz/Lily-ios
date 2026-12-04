@@ -1,6 +1,7 @@
 import Foundation
 import os
 import Synchronization
+import YTMAudio
 import YTMCore
 
 public enum PremiumStatus: Sendable {
@@ -89,6 +90,10 @@ final class StreamChooser: Sendable {
 
     var status: PremiumStatus { counters.withLock(\.status) }
 
+    func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch? {
+        music.sabrFetch(for: stream)
+    }
+
     func seed(known: Bool, none: Bool) {
         counters.withLock { $0 = PremiumCounters(known: known, none: none) }
     }
@@ -151,7 +156,7 @@ final class StreamChooser: Sendable {
             await music.suspectPremiumPlayer()
             return try await uploaded(videoId, signedIn: signedIn, quality: quality)
         }
-        if let cutOff { music.cutOffStreams(of: cutOff) }
+        if let cutOff { await music.cutOffStreams(of: cutOff) }
         guard wasPremium else { return try await free(videoId, signedIn: signedIn, quality: quality, itag: itag) }
         await music.suspectPremiumPlayer()
         guard signedIn, case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: false, maxKbps: nil) else {

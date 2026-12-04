@@ -59,6 +59,15 @@ import Testing
         #expect(stream.loudnessDb == -2.5, "uses the player-wide loudness")
     }
 
+    @Test func readsTheShiftToTheUsualLoudnessTarget() throws {
+        let web = try JSON(data: Data("""
+            {"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[\(opus)]},
+             "playerConfig":{"audioConfig":{"loudnessDb":0.5,"loudnessTargetLkfs":-7}}}
+            """.utf8))
+        #expect(try PlayerResponse(json: web).loudnessShift == 7, "measured against -7 LKFS, so 7 dB more against -14")
+        #expect(try PlayerResponse(json: response(opus)).loudnessShift == 0)
+    }
+
     @Test func capsAACToo() throws {
         let aacHigh = #"{"itag":141,"url":"https://r1.googlevideo.com/141","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":260000}"#
         #expect(try stream(response(aac, aacHigh), maxKbps: 192).itag == 140)

@@ -119,9 +119,11 @@ final class FakeMusic: MusicService {
         return stream
     }
 
-    func cutOffStreams(of client: String) {
+    func cutOffStreams(of client: String) async {
         log("cut off \(client)")
     }
+
+    func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch? { nil }
 
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool { state.withLock(\.lyricsOnHold) }
 

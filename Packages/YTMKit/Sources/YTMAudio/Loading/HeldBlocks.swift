@@ -36,6 +36,13 @@ struct HeldBlocks {
         return block.map { Int64($0) * Self.length + held($0) }
     }
 
+    /// Where the gap at `position` ends: the next block holding anything, else the file's end
+    func gapEnd(from position: Int64) -> Int64 {
+        let after = Int(position / Self.length) + 1
+        let next = (after..<max(after, held.count)).first { held[$0] > 0 }
+        return next.map { min(Int64($0) * Self.length, total) } ?? total
+    }
+
     /// Counts `count` bytes at `offset`, which follows what its block holds.
     mutating func put(at offset: Int64, count: Int64) {
         var at = offset

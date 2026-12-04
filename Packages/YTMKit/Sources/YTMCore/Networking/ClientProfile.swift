@@ -137,4 +137,15 @@ public enum Browser {
         return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
             + "Version/\(os.majorVersion).\(os.minorVersion) Safari/605.1.15"
     }()
+
+    /// This device's own Safari: BotGuard runs in WebKit, and a token minted under another browser's name is refused.
+    static let safari: String = {
+        #if os(iOS)
+            let os = ProcessInfo.processInfo.operatingSystemVersion
+            return "Mozilla/5.0 (iPhone; CPU iPhone OS \(os.majorVersion)_\(os.minorVersion) like Mac OS X) AppleWebKit/605.1.15 "
+                + "(KHTML, like Gecko) Version/\(os.majorVersion).\(os.minorVersion) Mobile/15E148 Safari/604.1"
+        #else
+            return userAgent
+        #endif
+    }()
 }

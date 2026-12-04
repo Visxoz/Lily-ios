@@ -7,7 +7,8 @@ import YTMCore
 protocol MusicService: Sendable {
     var isSignedIn: Bool { get async }
     func stream(videoId: String, quality: AudioQuality, itag: Int?) async throws -> ResolvedStream
-    func cutOffStreams(of client: String)
+    func cutOffStreams(of client: String) async
+    func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch?
     func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome
     func preparePremium() async
     func suspectPremiumPlayer() async

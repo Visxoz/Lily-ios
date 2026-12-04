@@ -108,7 +108,7 @@ struct AudioCacheTests {
         let downloader = AudioDownloader(directory: directory, playCache: playCache, proxies: { [] })
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback"))
         let item = AudioItem(
-            id: key, url: url, headers: [:], contentLength: 10, cacheKey: key, loudnessDB: 0, refresh: { _ in (url: url, headers: [:]) }
+            id: key, url: url, headers: [:], contentLength: 10, cacheKey: key, loudnessDB: 0, refresh: { _ in (url: url, headers: [:], fetch: nil) }
         )
         try await downloader.download(item) { _ in }
         #expect(AudioCache.isWhole(downloader.file(for: key), length: 10), "adopted with no network")

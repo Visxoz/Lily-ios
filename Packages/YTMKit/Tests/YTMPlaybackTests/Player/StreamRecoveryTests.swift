@@ -230,8 +230,8 @@ struct StreamRecoveryTests {
     }
 
     /// YTMAudio can't see YTMCore, so its refresh count is checked against the clients here.
-    @Test func refreshesOncePerPlainURLClient() {
-        #expect(StreamLoader.maxRefreshes == ClientProfile.plainStreamClients.count)
+    @Test func refreshesOncePerPlainURLClientThenTheTokenPath() {
+        #expect(StreamLoader.maxRefreshes == ClientProfile.plainStreamClients.count + 1)
     }
 
     /// The loader can't ask the allowlist, so the second host it builds is checked against it here

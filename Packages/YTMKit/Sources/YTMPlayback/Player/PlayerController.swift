@@ -390,9 +390,15 @@ public struct MotionClip: Sendable {
                 client.withLock { $0 = fresh.client }
                 guard fresh.itag == stream.itag, fresh.contentLength == stream.contentLength else { throw Self.otherFile }
                 guard HostAllowlist.allows(fresh.url) else { throw YTMError.blocked }
-                return (url: fresh.url, headers: fresh.headers)
+                // A SABR address names no encode, so the URL's is checked against SABR's here
+                if let sabr = fresh.sabr {
+                    let lmt = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "lmt" }?.value
+                    guard lmt == String(sabr.lastModified) else { throw Self.otherFile }
+                }
+                return (url: fresh.url, headers: fresh.headers, fetch: chooser.sabrFetch(for: fresh))
             },
-            record: record
+            record: record,
+            fetch: local ? nil : chooser.sabrFetch(for: stream)
         )
     }
 

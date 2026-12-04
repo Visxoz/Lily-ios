@@ -41,6 +41,16 @@ public struct StreamAsk: Codable, Hashable, Sendable {
     }
 }
 
+/// What every SABR request for one format repeats
+public struct SABRDetails: Codable, Hashable, Sendable {
+    let videoId: String
+    public let lastModified: UInt64
+    let xtags: String?
+    /// The player answer's `videoPlaybackUstreamerConfig`, decoded
+    let config: Data
+    let durationMs: Int64
+}
+
 public struct ResolvedStream: Codable, Hashable, Sendable {
     public var url: URL
     /// Headers the download must send, as the client that asked.
@@ -58,6 +68,8 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var client: String?
     /// What it was resolved to play as, nil for an upload or a copy kept before this was recorded
     public var asked: StreamAsk?
+    /// Set when `url` is SABR's, which streams the file by request rather than by range; nil once kept
+    public var sabr: SABRDetails?
 
     public init(
         url: URL, headers: [String: String], itag: Int, codec: AudioCodec,

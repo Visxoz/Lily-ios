@@ -28,7 +28,7 @@ struct AudioCacheRecordsTests {
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=3000&lmt=1&file=song"))
         let item = AudioItem(
             id: "song", url: url, headers: [:], contentLength: 3_000, cacheKey: "song-251", loudnessDB: 0,
-            refresh: { _ in (url: url, headers: [:]) }, record: { Data("stream".utf8) }
+            refresh: { _ in (url: url, headers: [:], fetch: nil) }, record: { Data("stream".utf8) }
         )
         let loader = try StreamLoader(item: item, cache: cache)
         #expect(cache.records(prefix: "song-").isEmpty, "not while the part is under way")
@@ -43,7 +43,7 @@ struct AudioCacheRecordsTests {
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=3000&lmt=1&file=song"))
         let item = AudioItem(
             id: "song", url: url, headers: [:], contentLength: 3_000, cacheKey: "song-251", loudnessDB: 0,
-            refresh: { _ in (url: url, headers: [:]) }, record: { Data("asked".utf8) }
+            refresh: { _ in (url: url, headers: [:], fetch: nil) }, record: { Data("asked".utf8) }
         )
         let loader = try StreamLoader(item: item, cache: cache)
         #expect(loader.playsCopy)
