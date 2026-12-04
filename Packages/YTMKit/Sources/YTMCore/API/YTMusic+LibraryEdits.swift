@@ -6,8 +6,7 @@ extension YTMusic {
 
     @concurrent
     public func rating(videoId: String) async throws -> Rating {
-        guard await auth.isSignedIn else { return .none }
-        return Rating(next: try await innerTube.post("next", body: ["videoId": try Self.videoId(videoId)]))
+        Rating(next: try await edit("next", ["videoId": try Self.videoId(videoId)]))
     }
 
     @concurrent
@@ -159,10 +158,7 @@ extension YTMusic {
     /// Creating passes `retries` 0, as a timed-out create YouTube carried out would make a second playlist, deletes
     /// retry, as with none a timed-out one fails all the same
     private func edit(_ endpoint: String, _ body: [String: Any], retries: Int = InnerTube.retries) async throws -> JSON {
-        guard await auth.isSignedIn else {
-            throw YTMError(.notSignedIn, String(localized: "Sign in to change your library."))
-        }
-        return try await innerTube.post(endpoint, body: body, retries: retries)
+        try await accountRequest("Sign in to change your library.") { try await innerTube.post(endpoint, body: body, retries: retries) }
     }
 }
 

@@ -3,25 +3,23 @@ import Foundation
 extension YTMusic {
     /// The full discography is asked alongside the page, and stands in for the page's own releases when it has more.
     func artistPage(_ id: String) async throws -> Page {
-        async let page = fetchArtist(id)
         async let discography = try? releases(of: id)
-        var artist = try await page
-        let all: [ArtistRelease]?
-        if artist.id == id {
-            all = await discography
-        } else {
-            // An alias redirects to the artist's own ID, which the page and discography are asked again by, together.
-            let realID = artist.id
-            async let real = fetchArtist(realID)
-            async let realDiscography = try? releases(of: realID)
-            artist = try await real
-            all = await realDiscography
+        var artist = try await self.artist(id)
+        let shown = artist.releases.count
+        var all = await discography
+        if Self.asksAgain(found: all?.count, shown: shown, alias: artist.id != id) {
+            all = try? await releases(of: artist.id)
         }
         try Task.checkCancellation()
-        if let all, all.count > artist.releases.count {
+        if let all, all.count > shown {
             artist.releases = all
         }
         return artist.page
+    }
+
+    /// An alias's discography is already the artist's, asked again by its own ID should it fail or add nothing
+    static func asksAgain(found: Int?, shown: Int, alias: Bool) -> Bool {
+        alias && (found ?? 0) <= shown
     }
 
     /// Asked again by the artist's own ID when `id` is an alias.
@@ -113,7 +111,9 @@ extension Renderers {
             description: header["description"].text,
             thumbnail: banner,
             banner: true,
-            radioId: header["startRadioButton", "buttonRenderer", "navigationEndpoint", "watchEndpoint", "playlistId"].string
+            // watchEndpoint in older client versions
+            radioId: header["startRadioButton", "buttonRenderer", "navigationEndpoint"]
+                .first("watchEndpoint", "watchPlaylistEndpoint")["playlistId"].string.flatMap { $0.isEmpty ? nil : $0 }
         ))
         // Signed out, YouTube says false whatever the account does.
         if subscription.exists, signedIn { artist.header.subscribed = subscription["subscribed"].bool ?? false }

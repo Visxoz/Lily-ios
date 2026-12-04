@@ -137,6 +137,7 @@ final class AppModel {
     @ObservationIgnored private var transferTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored var historyTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
+    @ObservationIgnored private var renewal: Task<Void, Never>?
 
     init() {
         let api = YTMusic.shared
@@ -165,18 +166,7 @@ final class AppModel {
         Task { [weak self, lost = api.auth.signInLost] in
             for await _ in lost { await self?.checkSignIn() }
         }
-        Task { [api] in
-            try? await Task.sleep(for: Self.renewSignInAfter)
-            while !Task.isCancelled {
-                // Across launches too, as RotateCookies answers 429 to renewals close together.
-                let due = await api.auth.renewalDue(every: Self.renewSignInEvery)
-                if due > .zero {
-                    try? await Task.sleep(for: due)
-                } else {
-                    await api.renewSignIn()
-                }
-            }
-        }
+        renewSignInWhenDue(after: Self.renewSignInAfter)
         let home = isSignedIn ? Task { try await fetchPage(.home) } : nil
         if isSignedIn { Task { await showLastRun() } }
         Task { await YTMusic.preconnect() }
@@ -192,6 +182,25 @@ final class AppModel {
         await homeSettled.value
         await refreshAccount()
         hasUpdate = await AppRelease.hasUpdate()
+    }
+
+    /// Runs only while signed in, so it rests signed out, and each account change rearms it
+    private func renewSignInWhenDue(after delay: Duration = .zero) {
+        renewal?.cancel()
+        renewal = nil
+        guard isSignedIn else { return }
+        renewal = Task { [api] in
+            try? await Task.sleep(for: delay)
+            while !Task.isCancelled {
+                // Across launches too, as RotateCookies answers 429 to renewals close together.
+                let due = await api.auth.renewalDue(every: Self.renewSignInEvery)
+                if due > .zero {
+                    try? await Task.sleep(for: due)
+                } else {
+                    await api.renewSignIn()
+                }
+            }
+        }
     }
 
     /// The account's name and picture, and Library, as the last run saw them, while fresh ones load.
@@ -312,6 +321,7 @@ final class AppModel {
         cancelUpload()
         await api.forgetVisitorData()
         isSignedIn = await api.auth.isSignedIn
+        renewSignInWhenDue()
         // It may be another account's.
         settings.value.account = nil
         // Together with the bump, so no page the last account asked for lands in the cache once it is cleared.

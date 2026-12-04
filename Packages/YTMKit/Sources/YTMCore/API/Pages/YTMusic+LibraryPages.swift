@@ -63,6 +63,18 @@ extension YTMusic {
         guard await auth.isSignedIn else { throw YTMError(.notSignedIn, String(localized: message)) }
     }
 
+    /// `response`, unless answered signed out, so it neither read nor changed the account
+    static func ofAccount(_ response: JSON, _ message: LocalizedStringResource) throws -> JSON {
+        guard !Renderers.answeredSignedOut(response) else { throw YTMError(.notSignedIn, String(localized: message)) }
+        return response
+    }
+
+    /// `request`'s answer, asked only signed in and refused when answered signed out
+    func accountRequest(_ message: LocalizedStringResource, _ request: () async throws -> JSON) async throws -> JSON {
+        try await requireSignIn(message)
+        return try Self.ofAccount(try await request(), message)
+    }
+
     /// The first batch, `more` fetches the rest
     static func songsPage(_ header: PageHeader, _ items: [JSON], next token: String?) -> Page {
         var seen = Set<String>()
@@ -93,7 +105,7 @@ extension YTMusic {
     }
 
     private func libraryShelf(_ list: LibraryList) async throws -> JSON {
-        LibraryList.shelf(in: try await innerTube.continuation(list.token))
+        LibraryList.shelf(in: try Self.ofAccount(try await innerTube.continuation(list.token), Self.librarySignIn))
     }
 
     func libraryCards(_ shelf: JSON, all: Bool) async throws -> [Card] {

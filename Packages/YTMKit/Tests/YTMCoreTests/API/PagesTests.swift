@@ -264,26 +264,53 @@ private let artist = #"""
                 {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[]}}}}]}},
                  "header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"Ed Sheeran"}]},
                    "subscriptionButton":{"subscribeButtonRenderer":{"channelId":"UC0C-w0YjGpqDXGB8IHb662A","subscribed":\#(subscribed),
-                     "subscriberCountText":{"runs":[{"text":"55.3M"}]}}}}}}
+                     "subscriberCountText":{"runs":[{"text":"55.3M"}]}}},
+                   "startRadioButton":{"buttonRenderer":{"navigationEndpoint":{"watchPlaylistEndpoint":{"playlistId":"RDEM_ed"}}}}}}}
                 """#)
             return try Renderers.artist(response, id: "UC0C-w0YjGpqDXGB8IHb662A", signedIn: signedIn).page.header
         }
         let signedIn = try #require(try artist(subscribed: true, signedIn: true))
         #expect(signedIn.subscribed == true && signedIn.channelId == "UC0C-w0YjGpqDXGB8IHb662A")
         #expect(signedIn.subtitle == "55.3M subscribers")
+        #expect(signedIn.radioId == "RDEM_ed", "the radio in a watchPlaylistEndpoint")
         #expect(try artist(subscribed: false, signedIn: true)?.subscribed == false)
         // Signed out, YouTube says false whatever the account does.
         let signedOut = try artist(subscribed: false, signedIn: false)
         #expect(signedOut?.subscribed == nil && signedOut?.channelId == "UC0C-w0YjGpqDXGB8IHb662A")
     }
 
-    @Test func readsWhetherAnAnswerWasServedSignedOut() throws {
+    @Test func asksAsTheAccountOnlySignedInAndAnsweredSo() async throws {
         func answer(_ loggedIn: String) throws -> JSON {
             try json(#"{"responseContext":{"serviceTrackingParams":[{"service":"GFEEDBACK","params":[{"key":"logged_in","value":"\#(loggedIn)"}]}]}}"#)
         }
         #expect(Renderers.answeredSignedOut(try answer("0")))
         #expect(!Renderers.answeredSignedOut(try answer("1")))
         #expect(!Renderers.answeredSignedOut(try json("{}")))
+
+        let auth = GoogleAuth()
+        let api = YTMusic(auth: auth, store: FileStore(directory: .temporaryDirectory.appending(path: "ytm-account-\(UUID().uuidString)")))
+        await auth.signOut()
+        let unsigned = await #expect(throws: YTMError.self) {
+            try await api.accountRequest("Sign in to change your library.") {
+                Issue.record("asked signed out")
+                return try answer("1")
+            }
+        }
+        #expect(unsigned?.kind == .notSignedIn)
+        let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
+        try await auth.signIn(cookies: [cookie])
+        let refused = await #expect(throws: YTMError.self) { try await api.accountRequest("Sign in to change your library.") { try answer("0") } }
+        let kept = try await api.accountRequest("Sign in to change your library.") { try answer("1") }
+        await auth.signOut()
+        #expect(refused?.kind == .notSignedIn, "neither read nor changed the account")
+        #expect(!Renderers.answeredSignedOut(kept))
+    }
+
+    @Test func asksAnAliasedArtistsOwnIDOnlyWhenItsDiscographyAddsNothing() {
+        #expect(!YTMusic.asksAgain(found: 12, shown: 8, alias: true), "the alias's adds releases")
+        #expect(YTMusic.asksAgain(found: nil, shown: 8, alias: true), "the alias's failed")
+        #expect(YTMusic.asksAgain(found: 8, shown: 8, alias: true), "the alias's adds nothing")
+        #expect(!YTMusic.asksAgain(found: nil, shown: 8, alias: false), "no alias")
     }
 }
 

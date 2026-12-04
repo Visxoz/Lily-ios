@@ -12,8 +12,7 @@ extension YTMusic {
         case .libraryUploadedArtists: (String(localized: "Uploaded artists"), "FEmusic_library_privately_owned_artists", false)
         default: throw YTMError(.notFound, String(localized: "This page doesn't exist."))
         }
-        try await requireSignIn(Self.uploadsSignIn)
-        let shelf = Renderers.uploadsShelf(in: try await innerTube.browse(browseId))
+        let shelf = Renderers.uploadsShelf(in: try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(browseId) })
         let header = PageHeader(label: String(localized: "Library"), title: title)
         if songs { return Self.songsPage(header, LibraryList.items(shelf), next: Renderers.continuation(shelf)) }
         return Self.cardsPage(header, try await libraryCards(shelf, all: true))
@@ -21,8 +20,7 @@ extension YTMusic {
 
     @concurrent
     func uploadedArtistPage(_ id: String) async throws -> Page {
-        try await requireSignIn(Self.uploadsSignIn)
-        return Self.uploadedArtist(try await innerTube.browse(id))
+        Self.uploadedArtist(try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(id) })
     }
 
     /// An uploaded artist's songs, a batch at a time

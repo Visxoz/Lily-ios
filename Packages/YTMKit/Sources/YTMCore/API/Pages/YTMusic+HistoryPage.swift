@@ -4,8 +4,9 @@ extension YTMusic {
     /// The account's history, so plays on other devices show too; only the first page YouTube sends.
     @concurrent
     func historyPage() async throws -> Page {
-        try await requireSignIn("Sign in to see your YouTube Music history.")
-        let tracks = Self.historyTracks(in: try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D"))
+        let tracks = Self.historyTracks(in: try await accountRequest("Sign in to see your YouTube Music history.") {
+            try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D")
+        })
         guard let section = Section.tracks("", tracks, mode: .section) else {
             throw YTMError(.notFound, String(localized: "Songs you play will show up here."))
         }
@@ -17,8 +18,9 @@ extension YTMusic {
     /// `token` is the row's `historyToken`, YouTube has no undo
     @concurrent
     public func removeFromHistory(token: String) async throws {
-        try await requireSignIn("Sign in to change your history.")
-        let reply = try await innerTube.post("feedback", body: ["feedbackTokens": [token]])
+        let reply = try await accountRequest("Sign in to change your history.") {
+            try await innerTube.post("feedback", body: ["feedbackTokens": [token]])
+        }
         guard Self.historyRemoved(reply) else { throw YTMError(.refused, String(localized: "YouTube kept the song in your history.")) }
     }
 

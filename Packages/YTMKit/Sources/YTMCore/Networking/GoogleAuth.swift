@@ -55,6 +55,8 @@ public actor GoogleAuth {
         }
         cookie = header
         Keychain.set(Data(header.utf8), for: Self.keychainKey)
+        // Fresh cookies need no renewal for the first interval
+        noteRenewal()
     }
 
     public func signOut() {

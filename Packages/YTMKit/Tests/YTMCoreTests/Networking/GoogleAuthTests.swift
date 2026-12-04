@@ -47,6 +47,15 @@ import Testing
         #expect(await !auth.isSignedIn)
     }
 
+    @Test func freshCookiesWaitAWholeIntervalToRenew() async throws {
+        let auth = GoogleAuth()
+        let hour = Duration.seconds(3_600)
+        try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
+        #expect(await auth.renewalDue(every: hour) > .seconds(3_590))
+        await auth.signOut()
+        #expect(await auth.renewalDue(every: hour) == hour)
+    }
+
     private func setCookies(_ lines: [String]) throws -> [HTTPCookie] {
         let url = try #require(URL(string: "https://music.youtube.com/"))
         // As URLSession hands over several Set-Cookie headers: joined by commas.
