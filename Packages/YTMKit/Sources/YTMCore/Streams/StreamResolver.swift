@@ -3,7 +3,7 @@ import os
 import Synchronization
 
 /// The free path: asks the clients YouTube hands plain URLs to, so playing needs no player script. Each is tried only
-/// once the one before fails, as YouTube tends to break one at a time.
+/// once the one before fails or stalls, as YouTube tends to break one at a time.
 struct StreamResolver: Sendable {
     let innerTube: InnerTube
 
@@ -45,7 +45,7 @@ struct StreamResolver: Sendable {
         return open.filter { demoted($0) == nil } + sunk + cut.compactMap { name in all.first { $0.name == name } }
     }
 
-    /// After a pass that `played` with one client, the ones asked before it whose request failed are demoted and it is
+    /// After a pass that `played` with one client, the ones whose request failed or was outrun are demoted and it is
     /// not. A pass where all fail says nothing of any one client: the song, the visitor ID or the network failed.
     static func record(_ failed: inout [String: ContinuousClock.Instant], failing: [String], played: String, at now: ContinuousClock.Instant) {
         failed = failed.filter { now - $0.value < demotedFor }
@@ -90,31 +90,64 @@ struct StreamResolver: Sendable {
         return stream
     }
 
-    /// Fails with the first client's answer, the usual one
-    /// Only a failed request counts against a client, nil if the first asked played, a refusal may be the song's alone
+    /// How long the newest client asked may stay silent before the next is asked too
+    static let hedgeAfter: Duration = .seconds(1)
+
+    /// The first playable answer, the rest cancelled, the next client asked once the newest fails, refuses or stalls
+    /// Errors keep client order, a failed or outrun request counts against its client, nil if the first played and none failed
     static func firstStream(
-        of clients: [ClientProfile], maxKbps: Int?, itag: Int?, ask: (ClientProfile) async throws -> JSON
+        of clients: [ClientProfile], maxKbps: Int?, itag: Int?, hedgeAfter: Duration = Self.hedgeAfter,
+        ask: @escaping @Sendable (ClientProfile) async throws -> JSON
     ) async throws -> (ResolvedStream, failing: [String]?) {
-        var errors: [any Error] = []
-        var failing: [String] = []
-        for client in clients {
-            let json: JSON
-            do {
-                json = try await ask(client)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                errors.append(error)
-                failing.append(client.name)
-                continue
-            }
-            do {
-                return (try stream(in: json, from: client, maxKbps: maxKbps, itag: itag), errors.isEmpty ? nil : failing)
-            } catch {
-                errors.append(error)
-            }
+        enum Event: Sendable {
+            case answered(Int, Result<ResolvedStream, any Error>, requestFailed: Bool)
+            case silent(Int)
         }
-        throw failure(errors)
+        // By client, nil until it fails or refuses
+        var misses = [(error: any Error, requestFailed: Bool)?](repeating: nil, count: clients.count)
+        return try await withThrowingTaskGroup(of: Event.self) { group in
+            var asked = 0
+            var answered = 0
+            var askNext = true
+            while true {
+                if askNext, asked < clients.count {
+                    let (index, client) = (asked, clients[asked])
+                    group.addTask {
+                        let json: JSON
+                        do {
+                            json = try await ask(client)
+                        } catch {
+                            return .answered(index, .failure(error), requestFailed: true)
+                        }
+                        return .answered(index, Result { try stream(in: json, from: client, maxKbps: maxKbps, itag: itag) }, requestFailed: false)
+                    }
+                    // The last client has none to hedge to
+                    if index + 1 < clients.count {
+                        group.addTask {
+                            try? await Task.sleep(for: hedgeAfter)
+                            return .silent(index)
+                        }
+                    }
+                    asked += 1
+                }
+                guard answered < asked, let event = try await group.next() else { break }
+                try Task.checkCancellation()
+                switch event {
+                case .silent(let index):
+                    askNext = index == asked - 1
+                case .answered(let winner, .success(let stream), _):
+                    group.cancelAll()
+                    // Unanswered before the winner means outrun
+                    let failing = clients.indices.filter { misses[$0]?.requestFailed ?? ($0 < winner) }
+                    return (stream, winner == 0 && failing.isEmpty ? nil : failing.map { clients[$0].name })
+                case .answered(let index, .failure(let error), let requestFailed):
+                    misses[index] = (error, requestFailed)
+                    answered += 1
+                    askNext = index == asked - 1
+                }
+            }
+            throw failure(misses.compactMap { $0?.error })
+        }
     }
 
     /// An answer beats a failed connection, lasting only if every client refuses as one may play what another won't

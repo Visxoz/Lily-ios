@@ -131,9 +131,15 @@ import Testing
         #expect(throws: YTMError(.unplayable, "Video unavailable"), "said in the detail") { try stream(throttled) }
     }
 
-    /// Clients missing from `answers` get no answer
-    private func firstStream(_ answers: [String: JSON], itag: Int? = nil) async throws -> (ResolvedStream, failing: [String]?) {
-        try await StreamResolver.firstStream(of: ClientProfile.plainStreamClients, maxKbps: nil, itag: itag) { client in
+    /// Clients missing from `answers` get no answer, each answers after its `delays`, a long hedge so refusals must move on at once
+    private func firstStream(
+        _ answers: [String: JSON], delays: [String: Duration] = [:], hedgeAfter: Duration = .seconds(60), itag: Int? = nil
+    ) async throws -> (ResolvedStream, failing: [String]?) {
+        let start = ContinuousClock.now
+        // A missed cancel or hedge would wait out a delay or the hedge
+        defer { #expect(start.duration(to: .now) < .seconds(5)) }
+        return try await StreamResolver.firstStream(of: ClientProfile.plainStreamClients, maxKbps: nil, itag: itag, hedgeAfter: hedgeAfter) { client in
+            if let delay = delays[client.name] { try await Task.sleep(for: delay) }
             guard let json = answers[client.name] else { throw YTMError(.network, "No connection.") }
             return json
         }
@@ -148,6 +154,23 @@ import Testing
         #expect(try await firstStream(["VISIONOS": playable]).failing == nil, "the first asked played")
         await #expect(throws: YTMError(.unavailable, "Video unavailable"), "every client refusing still lasts") {
             try await firstStream(["VISIONOS": refused, "ANDROID_VR": refused, "IOS": refused])
+        }
+    }
+
+    @Test func asksTheNextClientWhenOneStaysSilent() async throws {
+        let playable = try response(opus)
+        let refused = try JSON(data: Data(#"{"playabilityStatus":{"status":"ERROR","reason":"Video unavailable"}}"#.utf8))
+        let silent = ["VISIONOS": playable, "ANDROID_VR": playable]
+        let (stream, failing) = try await firstStream(silent, delays: ["VISIONOS": .seconds(60)], hedgeAfter: .milliseconds(20))
+        #expect(stream.client == "ANDROID_VR" && failing == ["VISIONOS"], "the silent one is cancelled and counts against it")
+
+        let late = ["VISIONOS": playable, "IOS": playable]
+        let (first, outrun) = try await firstStream(late, delays: ["VISIONOS": .milliseconds(50), "IOS": .seconds(60)], hedgeAfter: .milliseconds(10))
+        #expect(first.client == "VISIONOS" && outrun == ["ANDROID_VR"], "a late first answer still wins")
+
+        let privateVideo = try JSON(data: Data(#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"This video is private"}}"#.utf8))
+        await #expect(throws: YTMError(.unavailable, "This video is private"), "errors keep client order") {
+            try await firstStream(["VISIONOS": privateVideo, "ANDROID_VR": refused, "IOS": refused], delays: ["VISIONOS": .milliseconds(50)], hedgeAfter: .milliseconds(10))
         }
     }
 

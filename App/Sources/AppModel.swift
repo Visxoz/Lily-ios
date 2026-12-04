@@ -179,7 +179,7 @@ final class AppModel {
         }
         let home = isSignedIn ? Task { try await fetchPage(.home) } : nil
         if isSignedIn { Task { await showLastRun() } }
-        Task { await ImagePipeline.preconnect() }
+        Task { await YTMusic.preconnect() }
         let homeSettled = Task { await Self.settled(home, within: .seconds(2)) }
         await player.start(
             after: { await homeSettled.value },

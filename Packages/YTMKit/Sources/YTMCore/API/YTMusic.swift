@@ -16,4 +16,23 @@ public final class YTMusic: Sendable {
         self.pages = pages
         innerTube = InnerTube(auth: auth, store: store)
     }
+
+    /// Opens the stream clients' and artwork hosts' connections at launch, each on the session that uses it, so the
+    /// first tap and art skip the handshake
+    @concurrent
+    public static func preconnect() async {
+        let targets = [
+            ("https://www.youtube.com/generate_204", HTTP.api),
+            ("https://lh3.googleusercontent.com/", HTTP.media),
+            ("https://i.ytimg.com/", HTTP.media),
+        ]
+        await withTaskGroup(of: Void.self) { group in
+            for (address, session) in targets {
+                guard let url = URL(string: address) else { continue }
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+                request.httpMethod = "HEAD"
+                group.addTask { _ = try? await HTTP.data(for: request, session: session) }
+            }
+        }
+    }
 }

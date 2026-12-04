@@ -82,19 +82,6 @@ public final class ImagePipeline: Sendable {
         } take: { _ in true }
     }
 
-    /// Opens the artwork hosts' connections while YouTube builds Home, so its first art needn't.
-    @concurrent
-    public static func preconnect() async {
-        await withTaskGroup(of: Void.self) { group in
-            for host in ["lh3.googleusercontent.com", "i.ytimg.com"] {
-                guard let url = URL(string: "https://\(host)/") else { continue }
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-                request.httpMethod = "HEAD"
-                group.addTask { _ = try? await HTTP.data(for: request, session: HTTP.media) }
-            }
-        }
-    }
-
     /// Keeps `url`'s artwork in the `downloads` folder until `keepOnly` lets it go, so it shows offline, else `picture`,
     /// read only when the artwork is gone for good or its host isn't one the app uses
     @concurrent
