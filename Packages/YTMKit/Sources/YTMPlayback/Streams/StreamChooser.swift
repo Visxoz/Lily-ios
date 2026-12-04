@@ -171,6 +171,10 @@ final class StreamChooser: Sendable {
             // The song's fault, not the account's or the player script's
             Logger.playback.info("\(videoId, privacy: .public): Premium path refused it: \(error.message, privacy: .public)")
             webRefused = true
+        } catch let error as YTMError where counting && error.kind == .network {
+            // No answer says nothing of Premium and the free clients would get none either, so a cached copy plays,
+            // a download still asks them as the web client alone may be slow
+            throw error
         } catch {
             Logger.playback.info("\(videoId, privacy: .public): Premium path failed, using the free stream: \(sentence(for: error), privacy: .public)")
             if counting, !reopening {
@@ -214,6 +218,9 @@ final class StreamChooser: Sendable {
             return try await music.stream(videoId: videoId, quality: quality, itag: itag)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as YTMError where error.kind == .network {
+            // The web client would get no answer either
+            throw error
         } catch {
             var refusal = (error as? YTMError).flatMap { $0.kind == .unavailable ? $0 : nil }
             if signedIn, !webRefused {

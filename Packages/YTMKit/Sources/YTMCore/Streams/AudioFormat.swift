@@ -23,10 +23,10 @@ struct PlayerResponse: Sendable {
     }
 
     /// English words tell an age gate from the bot check sharing its status,
-    /// and try again later or content isn't available mean throttling
+    /// and try again later or content isn't available mean throttling, or a client YouTube stopped serving
     static func lasting(_ status: String, _ words: String) -> Bool {
         let reason = words.lowercased()
-        guard !["try again", "content isn"].contains(where: { reason.contains($0) }) else { return false }
+        guard !["try again", "content isn", "content is not", "this app"].contains(where: { reason.contains($0) }) else { return false }
         return switch status {
         case "ERROR", "UNPLAYABLE", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED": true
         case "LOGIN_REQUIRED": ["your age", "age-restricted", "inappropriate", "private"].contains { reason.contains($0) }

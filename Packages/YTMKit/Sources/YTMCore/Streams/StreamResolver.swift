@@ -45,8 +45,8 @@ struct StreamResolver: Sendable {
         return open.filter { demoted($0) == nil } + sunk + cut.compactMap { name in all.first { $0.name == name } }
     }
 
-    /// After a pass that `played` with one client, the ones asked before it that failed are demoted and it is not. A
-    /// pass where all fail says nothing of any one client: the song, the visitor ID or the network failed.
+    /// After a pass that `played` with one client, the ones asked before it whose request failed are demoted and it is
+    /// not. A pass where all fail says nothing of any one client: the song, the visitor ID or the network failed.
     static func record(_ failed: inout [String: ContinuousClock.Instant], failing: [String], played: String, at now: ContinuousClock.Instant) {
         failed = failed.filter { now - $0.value < demotedFor }
         for name in failing { failed[name] = now }
@@ -77,28 +77,44 @@ struct StreamResolver: Sendable {
         return error.kind != .network && error.kind != .unavailable
     }
 
-    /// Fails with the first client's answer, the usual one
     private func resolveWithClients(
         videoId: String, maxKbps: Int?, itag: Int?, visitorData: String
     ) async throws -> ResolvedStream {
+        let clients = Self.clients(cut: Self.cutOffClients.withLock { $0 }, failed: Self.failedClients.withLock { $0 })
+        let (stream, failing) = try await Self.firstStream(of: clients, maxKbps: maxKbps, itag: itag) { client in
+            try await player(videoId: videoId, as: client, visitorData: visitorData)
+        }
+        if let failing, let played = stream.client {
+            Self.failedClients.withLock { Self.record(&$0, failing: failing, played: played, at: .now) }
+        }
+        return stream
+    }
+
+    /// Fails with the first client's answer, the usual one
+    /// Only a failed request counts against a client, nil if the first asked played, a refusal may be the song's alone
+    static func firstStream(
+        of clients: [ClientProfile], maxKbps: Int?, itag: Int?, ask: (ClientProfile) async throws -> JSON
+    ) async throws -> (ResolvedStream, failing: [String]?) {
         var errors: [any Error] = []
         var failing: [String] = []
-        for client in Self.clients(cut: Self.cutOffClients.withLock { $0 }, failed: Self.failedClients.withLock { $0 }) {
+        for client in clients {
+            let json: JSON
             do {
-                let stream = try await resolve(videoId: videoId, as: client, maxKbps: maxKbps, itag: itag, visitorData: visitorData)
-                // A client without one format isn't broken, so a refresh for an itag demotes none.
-                if itag == nil, !failing.isEmpty {
-                    Self.failedClients.withLock { Self.record(&$0, failing: failing, played: client.name, at: .now) }
-                }
-                return stream
+                json = try await ask(client)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 errors.append(error)
                 failing.append(client.name)
+                continue
+            }
+            do {
+                return (try stream(in: json, from: client, maxKbps: maxKbps, itag: itag), errors.isEmpty ? nil : failing)
+            } catch {
+                errors.append(error)
             }
         }
-        throw Self.failure(errors)
+        throw failure(errors)
     }
 
     /// An answer beats a failed connection, lasting only if every client refuses as one may play what another won't
@@ -112,10 +128,11 @@ struct StreamResolver: Sendable {
     func resolve(
         videoId: String, as client: ClientProfile, maxKbps: Int?, itag: Int? = nil, visitorData: String? = nil
     ) async throws -> ResolvedStream {
-        var stream = try Self.stream(
-            in: await player(videoId: videoId, as: client, visitorData: visitorData),
-            userAgent: client.userAgent, maxKbps: maxKbps, itag: itag
-        )
+        try Self.stream(in: await player(videoId: videoId, as: client, visitorData: visitorData), from: client, maxKbps: maxKbps, itag: itag)
+    }
+
+    private static func stream(in json: JSON, from client: ClientProfile, maxKbps: Int?, itag: Int?) throws -> ResolvedStream {
+        var stream = try stream(in: json, userAgent: client.userAgent, maxKbps: maxKbps, itag: itag)
         stream.client = client.name
         return stream
     }

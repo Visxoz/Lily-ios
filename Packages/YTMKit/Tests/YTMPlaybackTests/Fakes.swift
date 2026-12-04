@@ -129,7 +129,8 @@ final class FakeMusic: MusicService {
         log("premium \(videoId)")
         let (fails, unprepared, has) = state.withLock { ($0.premiumFails, $0.playerUnprepared, $0.premium[videoId]) }
         if unprepared { throw YTMError.playerUnprepared }
-        if fails { throw YTMError(.network, "Premium failed.") }
+        if fails { throw YTMError(.http, "Premium failed.") }
+        if state.withLock(\.unreachable) { throw YTMError(.network, "You're offline.") }
         if state.withLock({ $0.webRefused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
         switch has {
         case true?: return .stream(Self.stream(videoId, premium: true))

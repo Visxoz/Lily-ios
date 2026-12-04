@@ -62,4 +62,18 @@ struct CachedStreamsTests {
         await rig.settle()
         #expect(rig.playing?.cacheKey == "b-251", "a refusal is not got round")
     }
+
+    @Test func signedInTheCachedCopyStandsInWhenPremiumGetsNoAnswer() async throws {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.unreachable = true
+        }
+        _ = await started(rig)
+        try cache("a", in: rig)
+        rig.player.play(songs("a"))
+        await rig.settle()
+        #expect(rig.playing?.cacheKey == "a-251")
+        #expect(rig.music.calls.filter { $0.hasPrefix("premium") || $0.hasPrefix("stream") } == ["premium a"], "nor the free clients asked")
+    }
 }

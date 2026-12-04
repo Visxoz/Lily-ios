@@ -121,6 +121,7 @@ import Testing
         #expect(!PlayerResponse.lasting("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"), "a bot check")
         #expect(!PlayerResponse.lasting("ERROR", "This content isn't available, try again later."), "throttling")
         #expect(!PlayerResponse.lasting("UNPLAYABLE", "This content isn’t available."), "throttling without a word of when")
+        #expect(!PlayerResponse.lasting("UNPLAYABLE", "The following content is not available on this app."), "a client cut off")
         #expect(!PlayerResponse.lasting("LIVE_STREAM_OFFLINE", ""))
 
         let throttled = try JSON(data: Data(#"""
@@ -128,6 +129,26 @@ import Testing
              "errorScreen":{"playerErrorMessageRenderer":{"subreason":{"runs":[{"text":"This content isn't available, try again later."}]}}}}}
             """#.utf8))
         #expect(throws: YTMError(.unplayable, "Video unavailable"), "said in the detail") { try stream(throttled) }
+    }
+
+    /// Clients missing from `answers` get no answer
+    private func firstStream(_ answers: [String: JSON], itag: Int? = nil) async throws -> (ResolvedStream, failing: [String]?) {
+        try await StreamResolver.firstStream(of: ClientProfile.plainStreamClients, maxKbps: nil, itag: itag) { client in
+            guard let json = answers[client.name] else { throw YTMError(.network, "No connection.") }
+            return json
+        }
+    }
+
+    @Test func onlyAFailedRequestCountsAgainstAClient() async throws {
+        let refused = try JSON(data: Data(#"{"playabilityStatus":{"status":"ERROR","reason":"Video unavailable"}}"#.utf8))
+        let playable = try response(opus)
+        let (stream, failing) = try await firstStream(["ANDROID_VR": refused, "IOS": playable])
+        #expect(stream.client == "IOS" && failing == ["VISIONOS"], "a refusal is an answer")
+        #expect(try await firstStream(["ANDROID_VR": refused, "IOS": playable], itag: 251).failing == ["VISIONOS"], "pinned to a format too")
+        #expect(try await firstStream(["VISIONOS": playable]).failing == nil, "the first asked played")
+        await #expect(throws: YTMError(.unavailable, "Video unavailable"), "every client refusing still lasts") {
+            try await firstStream(["VISIONOS": refused, "ANDROID_VR": refused, "IOS": refused])
+        }
     }
 
     @Test func aRefusalLastsOnlyIfEveryClientsDoes() {

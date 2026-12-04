@@ -38,6 +38,32 @@ struct StreamChooserTests {
         #expect(music.calls == ["premium a", "stream a"], "a song opened again after a drop says nothing of Premium")
     }
 
+    @Test func noAnswerOnThePremiumPathFailsAtOnceAndCountsNothing() async throws {
+        let music = FakeMusic()
+        music.set { $0.unreachable = true }
+        let chooser = StreamChooser(music: music)
+        for _ in 0..<PremiumCounters.maxErrors {
+            await #expect(throws: YTMError(.network, "You're offline.")) {
+                try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high)
+            }
+        }
+        #expect(music.calls == Array(repeating: "premium a", count: PremiumCounters.maxErrors), "nor the free clients asked")
+        music.set { $0.calls = [] }
+        await #expect(throws: YTMError(.network, "You're offline.")) {
+            try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high, counting: false)
+        }
+        await #expect(throws: YTMError(.network, "You're offline.")) {
+            try await chooser.resolve(videoId: "a", wantPremium: false, signedIn: true, quality: .normal)
+        }
+        #expect(music.calls == ["premium a", "stream a", "stream a"], "a download asks the free clients, nothing the web client")
+        music.set {
+            $0.unreachable = false
+            $0.calls = []
+        }
+        _ = try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high)
+        #expect(music.calls.first == "premium a", "no cool-off")
+    }
+
     @Test func uploadsPlayOnlySignedInThroughTheWebClientAndCountNothing() async throws {
         let music = FakeMusic()
         music.set { $0.premium["u"] = true }
