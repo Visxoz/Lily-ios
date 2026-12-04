@@ -86,8 +86,8 @@ extension PlayerController {
         guard let radio = autoplayed, radio.seed == id else { return }
         autoplayed = nil
         // Still on its way, it would join behind the song skipped to.
-        cancelExtending()
-        removeEntries { radio.entries.contains($0.id) || ($0.isRecommended && $0.id >= radio.entries.lowerBound) }
+        guard let entries = radio.entries else { return cancelExtending() }
+        removeEntries { entries.contains($0.id) || ($0.isRecommended && $0.id >= entries.lowerBound) }
     }
 
     /// All but the current entry; the queue is left untouched when none match, so its observers aren't woken.

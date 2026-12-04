@@ -54,16 +54,14 @@ extension PlayerController {
              .artist where card.route?.isUpload == true:
             guard let route = card.route else { return }
             let music = music
-            await load({
+            await playPlaylist({
                 do {
                     if let page { return try await page() }
                     return try await music.page(route)
                 } catch {
                     if let local { return local } else { throw error }
                 }
-            }) { player, found in
-                if player.play(found.headerTracks) { player.continuePlaylist(found, whole: whole) }
-            }
+            }, whole: whole)
         case .artist:
             let music = music
             await load({ try await music.tracks(of: card) }) { $0.play($1) }
@@ -101,7 +99,7 @@ extension PlayerController {
     public func play(_ page: Page, shuffle: Bool = false) async {
         let tracks = page.headerTracks
         if case .tracks? = page.more, page.header?.playlistId != nil {
-            if play(tracks, shuffle: shuffle) { continuePlaylist(page) }
+            await playPlaylist({ page }, shuffle: shuffle)
             return
         }
         guard shuffle, let playlist = page.header?.shufflePlaylistId else {
@@ -183,23 +181,32 @@ extension PlayerController {
     /// so the radio joins only the queue it is for.
     private func queueRadio(of seed: String, forAutoplay: Bool) {
         playback.extending = true
-        autoplayed = forAutoplay ? (seed, queue.nextId..<queue.nextId) : nil
+        autoplayed = forAutoplay ? (seed, nil) : nil
         let music = music
         extending = Task { [weak self] in
             let result = await Result { try await music.radio(videoId: seed) }
             guard let self, !Task.isCancelled else { return }
             playback.extending = false
+            // Taken now either way, so a skip that waited on it never fires later
+            let skips = playback.skipDue()
             switch result {
             case .success(let tracks):
                 let first = queue.nextId
                 appendUnique(tracks)
-                // Unless another song started meanwhile.
+                // Should it still be the radio of this song
                 if forAutoplay, autoplayed?.seed == seed { autoplayed?.entries = first..<queue.nextId }
+                if skips, queue.nextId > first, let at = queue.currentIndex {
+                    let skipped = queue.entries[at]
+                    skip(past: skipped.item.id)
+                    // The entry of a blocked artist goes, as when skipped at once
+                    if settings.blocked.has(skipped.item) { removeEntries { $0.id == skipped.id } }
+                }
             case .failure(let error) where forAutoplay:
                 Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
             case .failure(let error):
                 Logger.playback.warning("radio failed: \(sentence(for: error), privacy: .public)")
-                extendWithRadioIfEnding()
+                // Never from a song skipped past
+                if !skips { extendWithRadioIfEnding() }
             }
         }
     }
@@ -216,6 +223,38 @@ extension PlayerController {
         queue.extend(tracks)
         dropStaleNext()
         prefetchNext()
+    }
+
+    /// Plays the first page of a playlist and adds the rest as it arrives, a first page by blocked artists alone waiting for
+    /// a batch that plays
+    private func playPlaylist(
+        _ first: @escaping @Sendable () async throws -> Page, shuffle: Bool = false,
+        whole: (@MainActor @Sendable (Page) -> Void)? = nil
+    ) async {
+        let (music, blocked) = (music, settings.blocked)
+        await load({
+            var page = try await first()
+            // Nil until a batch is waited for
+            var complete: Bool?
+            // Only the tracks each batch adds are checked
+            var checked = 0
+            while case .tracks? = page.more, !page.headerTracks.isEmpty, page.headerTracks.dropFirst(checked).allSatisfy(blocked.has) {
+                checked = page.headerTracks.count
+                let step = try await music.loadStep(page)
+                page = step.page
+                complete = step.whole
+            }
+            return (page, complete)
+        }) { player, loaded in
+            let (page, complete) = loaded
+            // A failed batch ends the wait on tracks all blocked
+            if complete == false {
+                player.say(String(localized: "Couldn't load the rest of this playlist"))
+            } else if player.play(page.headerTracks, shuffle: shuffle) {
+                // Every batch came in while waiting
+                if complete == true, page.more == nil { whole?(page) } else { player.continuePlaylist(page, whole: whole) }
+            }
+        }
     }
 
     /// Adds the rest of a long playlist as each batch arrives, then gives `whole` the playlist unless a batch

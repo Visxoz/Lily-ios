@@ -38,9 +38,46 @@ struct BlockedArtistsTests {
         #expect(rig.player.current?.id == "a")
     }
 
-    @Test func aLongPlaylistAllBlockedAddsNoLaterPages() async {
+    @Test func aLongPlaylistWhoseFirstPageIsAllBlockedStartsOnABatchThatPlays() async {
         let rig = await started()
-        rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("c")] }
+        rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("b"), songs("c")] }
+        block("a", in: rig)
+        let given = ObservedChange()
+        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"), whole: { _ in given.mark() })
+        #expect(rig.player.current?.id == "b")
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["b", "c"])
+        #expect(given.happened, "the whole list is kept")
+    }
+
+    @Test func aPlaylistWhoseRestAllCameInWhileWaitingIsKeptWhole() async {
+        let rig = await started()
+        rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("b")] }
+        block("a", in: rig)
+        let given = ObservedChange()
+        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"), whole: { _ in given.mark() })
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["b"])
+        #expect(given.happened)
+    }
+
+    @Test func aLongPlaylistAllBlockedSaysSoOnceItIsAllIn() async {
+        let rig = await started()
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("a")] }
+        block("a", in: rig)
+        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"))
+        #expect(rig.player.current == nil)
+        #expect(await toasts.next() == "Every song here is by a blocked artist")
+    }
+
+    @Test func aLongPlaylistAllBlockedSaysSoOnlyOnceTheRestFailsToLoad() async {
+        let rig = await started()
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        rig.music.set {
+            $0.playlistBatches["PL"] = [songs("a"), songs("c")]
+            $0.failingBatches = ["PL#1"]
+        }
         rig.player.play(songs("x"))
         await rig.settle()
         block("a", in: rig)
@@ -52,6 +89,24 @@ struct BlockedArtistsTests {
         await rig.player.play(page)
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["x"], "the queue playing is left alone")
+        #expect(await toasts.next() == "Couldn't load the rest of this playlist")
+    }
+
+    @Test func blockingTheSongARadioWasStartedFromPlaysOnIntoItWithoutItWhenItLands() async {
+        let rig = await started()
+        rig.music.set {
+            $0.radios["a"] = songs("x", "y")
+            $0.held = ["radio a"]
+        }
+        rig.player.startRadio(from: song("a"))
+        await rig.soundStartsUnsettled()
+        block("a", in: rig)
+        await rig.yieldToTasks()
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a", "stopped while the radio loads")
+        rig.music.release("radio a")
+        await rig.settle()
+        #expect(rig.player.current?.id == "x")
+        #expect(rig.player.queue.items.map(\.id) == ["x", "y"], "its entry goes once skipped past")
     }
 
     @Test func unblockingAnotherLeavesASongChosenPlaying() async {

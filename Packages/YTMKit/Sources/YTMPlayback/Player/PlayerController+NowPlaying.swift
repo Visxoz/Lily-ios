@@ -54,8 +54,10 @@ extension PlayerController {
         updateShowSpeed()
         // Now not next tick, so the new song gets the network
         prefetcher.stopReadingAhead()
-        // Autoplay's radio is dropped with its song only while that song plays.
-        if autoplayed?.seed != track.id { autoplayed = nil }
+        // The autoplay radio goes with its seed until playback reaches it
+        if let start = autoplayed?.entries?.lowerBound, let at = queue.currentIndex, queue.entries[at].id >= start {
+            autoplayed = nil
+        }
         duration = playback.duration
         playback.heldPosition = position
         isPlaying = true

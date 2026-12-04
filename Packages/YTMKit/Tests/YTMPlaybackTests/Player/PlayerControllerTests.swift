@@ -267,10 +267,7 @@ struct PlayerControllerTests {
         }
         await rig.player.start()
         rig.player.play(songs("a"))
-        await rig.yieldToTasks()
-        // Not `soundStarts`, whose settle would wait on the radio held back.
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
+        await rig.soundStartsUnsettled()
         rig.player.addToQueue(songs("z"))
         rig.player.rate(.dislike)
         rig.music.release("radio a")
@@ -331,6 +328,115 @@ struct PlayerControllerTests {
         await rig.settle()
         #expect(rig.player.current?.id == "x", "the radio was chosen")
         #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y"])
+    }
+
+    /// Starts the radio of a, held back, and dislikes a once it sounds
+    private func dislikedWhileItsRadioLoads(_ change: @Sendable (inout FakeMusic.State) -> Void = { _ in }) async -> Rig {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.radios["a"] = songs("x", "y")
+            $0.held = ["radio a"]
+            change(&$0)
+        }
+        await rig.player.start()
+        rig.player.startRadio(from: song("a"))
+        await rig.soundStartsUnsettled()
+        rig.player.rate(.dislike)
+        await rig.yieldToTasks()
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a", "stopped while the radio loads")
+        return rig
+    }
+
+    @Test func dislikingTheSongARadioWasStartedFromPlaysOnIntoItWhenItLands() async {
+        let rig = await dislikedWhileItsRadioLoads()
+        rig.music.release("radio a")
+        await rig.settle()
+        #expect(rig.player.current?.id == "x" && rig.player.isPlaying)
+        #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y"])
+    }
+
+    @Test func aSkipWaitingOnARadioThatBringsNothingNeverFiresLater() async {
+        let rig = await dislikedWhileItsRadioLoads { $0.radios["a"] = songs("a") }
+        rig.music.release("radio a")
+        await rig.settle()
+        rig.player.addToQueue(songs("z"))
+        await rig.settle()
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "z"])
+    }
+
+    @Test func playingTheSongDislikedAgainLetsItsRadioLandWithoutASkip() async {
+        let rig = await dislikedWhileItsRadioLoads()
+        rig.player.setPaused(false)
+        rig.music.release("radio a")
+        await rig.settle()
+        #expect(rig.player.current?.id == "a" && rig.player.isPlaying, "the user moved on")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y"])
+    }
+
+    @Test func aRadioFailingAfterADislikeOfItsSeedAsksForNoOther() async {
+        let rig = await dislikedWhileItsRadioLoads { $0.failing = ["radio a"] }
+        rig.music.release("radio a")
+        await rig.settle()
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a")
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1, "autoplay never asks from the song disliked")
+    }
+
+    @Test func dislikingTheLastSongAfterPreviousThenNextStillDropsItsRadio() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.radios["a"] = songs("x", "y")
+        }
+        await rig.player.start()
+        await rig.play(songs("p", "a"), startAt: 1)
+        #expect(rig.player.queue.items.map(\.id) == ["p", "a", "x", "y"])
+        rig.player.previous()
+        await rig.settle()
+        rig.player.next()
+        await rig.settle()
+        rig.player.rate(.dislike)
+        await rig.settle()
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a", "playback never reached the radio")
+        #expect(rig.player.queue.items.map(\.id) == ["p", "a"])
+    }
+
+    @Test func dislikingTheLastSongAfterPreviousThenNextDropsItsRadioStillOnItsWay() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.radios["a"] = songs("x", "y")
+            $0.held = ["radio a"]
+        }
+        await rig.player.start()
+        rig.player.play(songs("p", "a"), startAt: 1)
+        await rig.soundStartsUnsettled()
+        rig.player.previous()
+        await rig.soundStartsUnsettled()
+        rig.player.next()
+        await rig.soundStartsUnsettled()
+        rig.player.rate(.dislike)
+        await rig.yieldToTasks()
+        rig.music.release("radio a")
+        await rig.settle()
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "a", "the radio never joins")
+        #expect(rig.player.queue.items.map(\.id) == ["p", "a"])
+    }
+
+    @Test func aSkipWaitsForItsRadioOnce() {
+        var playback = PlaybackState()
+        playback.extending = true
+        playback.skipWaits = playback.generation
+        let early = playback.skipDue()
+        playback.extending = false
+        let (landed, again) = (playback.skipDue(), playback.skipDue())
+        playback.skipWaits = playback.generation
+        playback.generation += 1
+        let late = playback.skipDue()
+        #expect(!early, "still on its way")
+        #expect(landed && !again, "once")
+        #expect(!late, "another song started meanwhile")
     }
 
     @Test func aSmartShuffleTopUpPlacingNothingLeavesTheQueueAlone() async {

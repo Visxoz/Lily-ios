@@ -23,6 +23,8 @@ struct PlaybackState {
     var playRecorded: UInt64?
     /// A radio is being fetched to carry on from the queue's end.
     var extending = false
+    /// The generation stopped on a song skipped past while a radio was on its way, so it carries on into that radio
+    var skipWaits: UInt64?
     /// The engine's ID for the song, once it has it.
     var itemID: String?
     /// Where the song is while the engine has none of it: restored, loading or stopped.
@@ -43,6 +45,13 @@ struct PlaybackState {
         let tries = reopening(id) ? (reopen?.tries ?? 0) + 1 : 1
         reopen = (id, tries)
         return tries
+    }
+
+    /// Whether the radio a skip stopped for has landed or failed, true once
+    mutating func skipDue() -> Bool {
+        guard !extending, let waits = skipWaits else { return false }
+        skipWaits = nil
+        return waits == generation
     }
 
     func reopening(_ id: String) -> Bool {

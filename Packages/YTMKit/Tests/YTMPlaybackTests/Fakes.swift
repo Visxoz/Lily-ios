@@ -23,6 +23,7 @@ final class FakeMusic: MusicService {
         var firstRadios: [String: [Track]] = [:]
         /// The radio of any song without one of its own.
         var anyRadio: [Track] = []
+        /// Songs whose streams fail, and radios keyed as when held
         var failing: Set<String> = []
         /// Songs YouTube refuses for good, as if taken down
         var refused: Set<String> = []
@@ -147,6 +148,7 @@ final class FakeMusic: MusicService {
     func radio(videoId: String) async throws -> [Track] {
         log("radio \(videoId)")
         await waitWhileHeld("radio \(videoId)")
+        if state.withLock({ $0.failing.contains("radio \(videoId)") }) { throw YTMError(.network, "No connection.") }
         return state.withLock { $0.firstRadios.removeValue(forKey: videoId) ?? $0.radios[videoId] ?? $0.anyRadio }
     }
 

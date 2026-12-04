@@ -63,6 +63,13 @@ final class ObservedChange: Sendable {
         await settle()
     }
 
+    /// Plays what the engine is given until its first sound, waiting on no task as a radio may be held back
+    func soundStartsUnsettled() async {
+        await yieldToTasks()
+        if let id = playing?.id { player.handle(.started(id: id)) }
+        await yieldToTasks()
+    }
+
     /// Plays until the first sound
     @discardableResult func play(_ tracks: [Track], startAt index: Int? = nil) async -> Rig {
         player.play(tracks, startAt: index)

@@ -32,14 +32,13 @@ extension PlayerController {
         next(user: true, blending: true)
     }
 
-    /// Skips a song disliked or blocked, stopping on it at the queue's end or a repeat of it alone, rather than
-    /// restarting it or autoplaying a radio seeded by it, and dropping the radio autoplay queued from it.
+    /// Skips a song disliked or blocked with the radio autoplay queued from it, at the end of the queue or a repeat of
+    /// it alone stopping on it until a radio on its way lands, rather than restarting it or autoplaying a radio of it
     func skip(past id: String) {
         dropAutoplayRadio(of: id)
         guard let upcoming = queue.peekNext(user: true, repeat: repeatMode), upcoming.id != id else {
-            // A radio still on its way would play on from it.
             autoplay?.cancel()
-            cancelExtending()
+            playback.skipWaits = playback.extending ? playback.generation : nil
             stop()
             return
         }
@@ -50,6 +49,7 @@ extension PlayerController {
     func cancelExtending() {
         extending?.cancel()
         playback.extending = false
+        playback.skipWaits = nil
     }
 
     /// A restart counts as a new play.
