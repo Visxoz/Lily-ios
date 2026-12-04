@@ -1,9 +1,8 @@
 import Foundation
 import JavaScriptCore
 
-/// Each solve gets a throwaway context, so nothing of YouTube's code stays in memory between songs. The limits are
-/// checked only between JavaScript steps, so one native call (a huge `repeat` or `fill`) can overshoot them:
-/// JavaScriptCore has no heap limit, and iOS gives an app no separate process.
+/// A throwaway context per solve so none of YouTube's code stays in memory, limits checked only between JavaScript
+/// steps so one huge native repeat or fill can overshoot, as JavaScriptCore has no heap limit and iOS no separate process
 enum Solver {
     struct Solution: Sendable, Equatable {
         let n: String?

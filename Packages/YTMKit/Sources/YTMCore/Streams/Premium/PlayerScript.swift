@@ -90,9 +90,8 @@ struct PlayerScript: Codable, Sendable {
     }
 }
 
-/// Shared by every song, with a pause after a failure so a broken player isn't fetched for each one. Songs a running
-/// session solves with an old player start failing once YouTube moves on, so the version is checked hourly in the
-/// background, or sooner once a Premium stream fails.
+/// Shared by every song, paused after a failure so a broken player isn't fetched for each
+/// Checked hourly, or once a Premium stream fails, as an old player fails once YouTube moves on
 actor PlayerScripts {
     static let shared = PlayerScripts()
 
@@ -123,9 +122,8 @@ actor PlayerScripts {
             if loading == nil, !backingOff, current?.check.take(at: now) == true { refresh(store: store) }
             return script
         }
-        // At launch the saved script plays the first song while YouTube's version is checked; a stale one costs that
-        // song its Premium stream at worst, as its failure retries it free. Should the check fail, it is due again
-        // after the back-off rather than in an hour.
+        // At launch the saved script plays the first song while YouTube's version is checked, a stale one costs that
+        // song Premium at worst as its failure retries free, a failed check is due again after the back-off not an hour
         if loading == nil, let saved = store.load(PlayerScript.self, from: .player) {
             current = (saved, Check(checked: now - Self.recheck + Self.backoff, fromDisk: true))
             if !backingOff { refresh(store: store) }

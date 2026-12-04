@@ -79,7 +79,7 @@ public actor MotionArtwork {
         guard !track.isUpload else { return nil }
         if shape == .tall, let name = Self.clipName(track.id, "canvas3x4"), await canvas.isSignedIn {
             let source = MotionSource(name: name, shape: shape, track: track, canvas: true)
-            if Self.touch(clip(source)) { return source }
+            if clip(source).touch() { return source }
             if fetching, await covers(of: source, cellular: cellular)?[shape] != nil { return source }
         }
         return track.album.flatMap { Self.clipName($0.id, shape.rawValue) }
@@ -92,21 +92,21 @@ public actor MotionArtwork {
         let file = clip(source)
         // Before any player opens it, as one playing the old file may reopen it by name, and even if the trim took that one
         try? Self.place(Self.fullSize(of: file), at: file)
-        if Self.touch(file) {
+        if file.touch() {
             sharpen(file)
             return file
         }
         // A caller skipped during the shared search starts no download only to stop it.
         guard let cover = await covers(of: source, cellular: cellular)?[source.shape], !Task.isCancelled else { return nil }
         // Another call may have finished it during the search.
-        if Self.touch(file) { return file }
+        if file.touch() { return file }
         return await share(file, from: cover, canvas: source.canvas, cellular: cellular)
     }
 
     /// The clip if it is already on the phone, never the network.
     public func kept(_ source: MotionSource) -> URL? {
         let file = clip(source)
-        return Self.touch(file) ? file : nil
+        return file.touch() ? file : nil
     }
 
     /// The first frame, laid out before the clip lands: the kept JPEG, else one made from the clip, else (`fetching`)
@@ -115,8 +115,8 @@ public actor MotionArtwork {
         let clip = clip(source)
         let file = clip.deletingPathExtension().appendingPathExtension("jpg")
         // One that won't decode, as cut short, is made again.
-        if Self.touch(file), let still = await Self.decode(file) { return still }
-        if Self.touch(clip) { return await Self.still(of: clip, savingTo: file) }
+        if file.touch(), let still = await Self.decode(file) { return still }
+        if clip.touch() { return await Self.still(of: clip, savingTo: file) }
         guard fetching, let still = await covers(of: source, cellular: cellular)?[source.shape]?.still, !Task.isCancelled else {
             return nil
         }
@@ -359,12 +359,6 @@ public actor MotionArtwork {
             Logger.motion.error("A moving cover's still couldn't be had: \(sentence(for: error), privacy: .public)")
             return nil
         }
-    }
-
-    /// Marks a kept clip or still as just used, for the trim's order; false when there is none.
-    private static func touch(_ file: URL) -> Bool {
-        let path = file.path(percentEncoded: false)
-        return (try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: path)) != nil
     }
 
     /// Deletes the clips and stills used longest ago until the rest fit the limit, never the cover just kept.

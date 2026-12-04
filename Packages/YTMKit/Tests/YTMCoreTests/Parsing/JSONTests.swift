@@ -26,4 +26,9 @@ import Testing
         #expect(json["a", "b"][1]["c"].text == "x", "a plain string is its own text")
         #expect(json.first("missing", "two")["y"].int == 2)
     }
+
+    @Test func hexIsLowercaseTwoDigitsAByte() {
+        #expect([UInt8]([0x00, 0x0f, 0xa0, 0xff]).hex == "000fa0ff")
+        #expect([UInt8]().hex.isEmpty)
+    }
 }

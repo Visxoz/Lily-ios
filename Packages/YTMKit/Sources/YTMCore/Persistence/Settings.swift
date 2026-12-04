@@ -265,9 +265,8 @@ public struct Settings: Codable, Equatable, Sendable {
         try !decoder.container(keyedBy: CodingKeys.self).allKeys.isEmpty
     }
 
-    /// Older versions had six bands, which are carried over to the ten by interpolating in log-frequency between
-    /// their centres, to the whole dB the sliders step in, so the old presets land on the new ones. Nil for any
-    /// other count.
+    /// Older versions' six bands interpolated in log frequency onto the ten, to the whole dB the sliders step in so
+    /// old presets land on the new ones, nil for any other count
     static func equaliserGains(_ gains: [Float]) -> [Float]? {
         if gains.count == equaliserFrequencies.count { return gains }
         let old: [Double] = [60, 150, 400, 1_000, 2_400, 15_000]

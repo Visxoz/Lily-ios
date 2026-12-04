@@ -72,9 +72,8 @@ public actor GoogleAuth {
         return headers
     }
 
-    /// Takes in the `Set-Cookie`s of an answer to a request that sent `sent`, as a browser does, so the stored session
-    /// keeps up with Google rotating it. Answers for another login, or from off youtube.com after a redirect, are left
-    /// out.
+    /// Takes in an answer's Set-Cookies as a browser does, so the stored session keeps up with Google rotating it
+    /// Answers for a login other than sent's, or off youtube.com after a redirect, are left out
     func take(_ response: HTTPURLResponse, sent: String) {
         guard let setCookie = response.value(forHTTPHeaderField: "Set-Cookie"), let url = response.url, HTTP.isYouTube(url.host()),
               let stored = cookie, let login = Self.login(sent), Self.login(stored) == login
@@ -159,7 +158,7 @@ public actor GoogleAuth {
         let parts = schemes.compactMap { scheme, id -> String? in
             guard let id else { return nil }
             let digest = Insecure.SHA1.hash(data: Data("\(time) \(id) \(origin)".utf8))
-            return "\(scheme) \(time)_\(digest.map { String(format: "%02x", $0) }.joined())"
+            return "\(scheme) \(time)_\(digest.hex)"
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

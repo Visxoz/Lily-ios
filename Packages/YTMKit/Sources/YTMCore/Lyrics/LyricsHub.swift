@@ -21,8 +21,7 @@ public enum LyricsHub {
         /// Apple Music's lyrics and those like them, best first.
         var apple: [Lyrics] = []
         var others: [Lyrics] = []
-        /// The sites already answered, lyrics or none, so not asked again, otherSites keeps binimum only where searched
-        /// as lrc.red would
+        /// Sites already answered, lyrics or none, so not asked again, asksLrcRedNow drops binimum unless lrc.red searches alike
         var answered: Set<String> = []
         /// Each site's lyrics by the hub's name for it
         var byProvider: [String: Lyrics] = [:]
@@ -66,9 +65,8 @@ public enum LyricsHub {
         return await found(streaming: bytes, awaiting: providers)
     }
 
-    /// The answer's events, `data:` lines of `{"provider": …, "results": {…}}`, each site's as it comes rather than
-    /// all once the slowest has answered: read until nothing still to come could be chosen over what has, and when
-    /// the answer stalls or fails, what came before it.
+    /// Each site's data event as it comes, not once the slowest answers, read until nothing still to come could be
+    /// chosen over what has, on a stall or failure what came before it
     static func found<Bytes: AsyncSequence>(streaming bytes: Bytes, awaiting providers: Set<String>? = nil) async -> Found
     where Bytes.Element == UInt8 {
         let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
@@ -109,9 +107,8 @@ public enum LyricsHub {
             )
         }
 
-        /// Word timing from a site that every site ranked above has answered without, which `Lyrics.chosen` takes
-        /// over anything still to come if it agrees with YouTube's. Not waiting for that check costs the later
-        /// sites when it doesn't, though lrc.red, KuGou and LRCLIB are then still asked directly.
+        /// Word timing from a site every higher one answered without, which Lyrics.chosen takes if it agrees with YouTube's
+        /// Not waiting for that check costs later sites when it doesn't, though lrc.red, KuGou and LRCLIB are still asked
         var isSettled: Bool {
             for provider in Self.ranked {
                 guard answered.contains(provider) else { return false }
@@ -167,9 +164,7 @@ actor HubPass {
         init?(jwt: String) {
             let parts = jwt.split(separator: ".")
             guard parts.count == 3 else { return nil }
-            var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-            base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-            guard let data = Data(base64Encoded: base64), let claims = try? JSON(data: data),
+            guard let data = Data(base64URLEncoded: parts[1]), let claims = try? JSON(data: data),
                   let issued = claims["iat"].double, let expiry = claims["exp"].double
             else { return nil }
             self.jwt = jwt

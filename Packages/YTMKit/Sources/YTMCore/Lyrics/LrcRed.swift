@@ -37,9 +37,8 @@ enum LrcRed {
         return isrc(in: results, for: track)
     }
 
-    /// The ISRC of the first timed result that is the track's own recording, since the search returns whatever
-    /// is nearest, even another version or length. The path is built from a checked ISRC, not taken from the
-    /// answer, so nothing else can enter it.
+    /// The first timed result that is the track's own recording, as the search returns the nearest of any version
+    /// The path is built from a checked ISRC, never the answer, so nothing else can enter it
     static func isrc(in results: Data, for track: Track) -> String? {
         guard let json = try? JSON(data: results) else { return nil }
         for result in json["results"].array {

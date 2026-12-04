@@ -104,3 +104,19 @@ extension Data {
         self.init(base64Encoded: base64)
     }
 }
+
+extension ContiguousBytes {
+    /// Lowercase two digits a byte, kept artwork's file names depend on it
+    var hex: String {
+        withUnsafeBytes { bytes in
+            String(unsafeUninitializedCapacity: bytes.count * 2) { out in
+                for (index, byte) in bytes.enumerated() {
+                    let high = byte >> 4, low = byte & 15
+                    out[2 * index] = high + (high < 10 ? 48 : 87)
+                    out[2 * index + 1] = low + (low < 10 ? 48 : 87)
+                }
+                return bytes.count * 2
+            }
+        }
+    }
+}

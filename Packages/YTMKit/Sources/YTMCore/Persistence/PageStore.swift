@@ -24,9 +24,7 @@ public final class PageStore: Sendable {
         let data = await withCheckedContinuation { (read: CheckedContinuation<Data?, Never>) in
             queue.async {
                 let data = try? Data(contentsOf: url)
-                if data != nil {
-                    try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
-                }
+                if data != nil { url.touch() }
                 read.resume(returning: data)
             }
         }

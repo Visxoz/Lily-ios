@@ -143,8 +143,7 @@ actor AppleMusicCatalogue {
         guard var token = webPlayToken(in: try await MotionLookup.fetch(script, cellular: cellular)) else {
             throw YTMError(.parse, "Apple Music's player script held no token.")
         }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(token.jwt.utf8).write(to: file, options: .atomic)
+        file.save(Data(token.jwt.utf8), log: .motion)
         token.fetched = .now
         return token
     }

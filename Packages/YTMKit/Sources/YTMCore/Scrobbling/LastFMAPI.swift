@@ -34,8 +34,7 @@ enum LastFMAPI {
             md5.update(data: Data(value.utf8))
         }
         md5.update(data: Data(secret.utf8))
-        let hex = md5.finalize().map { String(format: "%02x", $0) }.joined()
-        params.append(("api_sig", hex))
+        params.append(("api_sig", md5.finalize().hex))
     }
 
     /// `application/x-www-form-urlencoded`: unreserved bytes as they are, spaces as `+`, the rest escaped.

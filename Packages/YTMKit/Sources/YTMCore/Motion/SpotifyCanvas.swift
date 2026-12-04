@@ -219,8 +219,7 @@ actor SpotifyCanvas {
         }
         let source = try await MotionLookup.fetch(script, cellular: networks.cellular, constrained: networks.constrained)
         guard let config = config(inScript: source) else { throw unread }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(config).write(to: file, options: .atomic)
+        if let data = try? JSONEncoder().encode(config) { file.save(data, log: .motion) }
         return config
     }
 

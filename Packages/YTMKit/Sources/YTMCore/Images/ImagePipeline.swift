@@ -18,9 +18,8 @@ public final class ImagePipeline: Sendable {
 
     /// In bytes: enough for a Home feed's cards and the player's 1080-pixel copy to outlast a scroll.
     static let memoryLimit = 96 << 20
-    /// The limit while the app is in the background, where nothing draws artwork: the playing song's player and row
-    /// copies, kept for its return, and the next song's, which `StreamPrefetcher` decodes for the lock screen
-    /// (4.5 MB each at 1080 pixels, over Windows's whole 2 MB).
+    /// In the background nothing draws, so room for the playing song's player and row copies and the next song's,
+    /// which StreamPrefetcher decodes for the lock screen, at 4.5 MB each at 1080 pixels over Windows's whole 2 MB
     static let hiddenLimit = 10 << 20
     /// Prefetches at once per page, besides any its last run left finishing: few, so the artwork a view asks for
     /// itself never queues behind a page's worth for the media host's connections.
@@ -50,10 +49,8 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    /// Empties the memory cache but for `playing`'s player and row copies, which Now Playing and the mini player
-    /// show on the app's return, and holds it to `hiddenLimit` while the app is in the background; once back, it
-    /// grows again. Artwork on screen stays, as its views hold it, so only what Back or a scroll would reuse goes,
-    /// to be read from disk again.
+    /// Empties memory but for playing's player and row copies, shown on return, held to hiddenLimit in the background
+    /// Artwork on screen stays as its views hold it, so only what Back or a scroll reuses is read from disk again
     public func setHidden(_ hidden: Bool, keeping playing: String? = nil) {
         memory.setLimit(hidden ? Self.hiddenLimit : Self.memoryLimit, keeping: Self.playingKeys(playing))
     }
@@ -101,8 +98,7 @@ public final class ImagePipeline: Sendable {
         // shortcut: a song sharing the dead URL shows the picture too, key pictures by song should one differ
         // Empty for a picture that won't do, so it isn't read again and `fetch` passes over it
         let kept = data ?? picture().flatMap { Self.decode($0, edge: Self.playerEdge) }.flatMap { Self.jpeg($0) } ?? Data()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? kept.write(to: file, options: .atomic)
+        file.save(kept, log: Self.log)
     }
 
     /// For keeping on disk, or cut to its middle square and scaled while encoding to at most square pixels a side
@@ -135,8 +131,7 @@ public final class ImagePipeline: Sendable {
     }
 
     private static func keptFile(_ url: String, in folder: URL = kept) -> URL {
-        let name = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder.appending(path: name)
+        folder.appending(path: SHA256.hash(data: Data(url.utf8)).hex)
     }
 
     /// By what is requested, so artwork stored at different sizes shares one decode and download; a cut one by width.

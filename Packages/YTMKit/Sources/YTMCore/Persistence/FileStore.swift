@@ -184,6 +184,12 @@ extension URL {
         try? url.setResourceValues(values)
     }
 
+    /// Marks the file as just used, for a trim's order, false when there is none
+    @discardableResult
+    func touch() -> Bool {
+        (try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: path(percentEncoded: false))) != nil
+    }
+
     /// Failures only logged, as a copy is fetched or saved again
     @discardableResult
     package func save(_ data: Data, log: Logger) -> Bool {
