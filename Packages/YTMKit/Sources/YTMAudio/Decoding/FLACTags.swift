@@ -1,7 +1,9 @@
+import AudioToolbox
 import Foundation
 
-/// A `.flac` file's STREAMINFO and Vorbis comments, read from the metadata at its head alone
-public struct FLACTags: Sendable, Equatable {
+/// A `.flac` file's STREAMINFO and Vorbis comments, read from the metadata at its head alone, or an `.m4a` file's
+/// movie, its tags under FLAC's names
+public struct FileTags: Sendable, Equatable {
     /// TITLE, else the file's name
     public let title: String
     /// Every ARTIST joined as playlist files join several
@@ -13,6 +15,11 @@ public struct FLACTags: Sendable, Equatable {
     public let bytes: Int64
     /// REPLAYGAIN_TRACK_GAIN in dB
     public let gain: Double?
+    /// The codec, FLAC or AAC
+    public let format: AudioFormatID
+
+    /// What a file's own reader gives, the comments under FLAC's names
+    typealias Read = (seconds: Double?, fields: [String: [String]], format: AudioFormatID)
 
     /// A larger comment block is taken as no tags
     static let longestComments = 1 << 20
@@ -28,7 +35,7 @@ public struct FLACTags: Sendable, Equatable {
     private static let pictureHead: Int64 = 4_096
     /// Well past any real gain
     private static let gains = -30.0...30.0
-    private static let wanted: Set = ["TITLE", "ARTIST", "ALBUM", "REPLAYGAIN_TRACK_GAIN"]
+    static let wanted: Set = ["TITLE", "ARTIST", "ALBUM", "REPLAYGAIN_TRACK_GAIN"]
 
     /// The artist then the title, split on the first spaced dash, else the whole name the title
     public static func named(_ name: String) -> (title: String, artist: String?) {
@@ -56,11 +63,9 @@ public struct FLACTags: Sendable, Equatable {
             for _ in 0..<min(count, maxComments) {
                 let comment = try reader.take(length(&reader))
                 guard let equals = comment.firstIndex(of: UInt8(ascii: "=")) else { continue }
-                // ASCII alone, as Unicode's upper case makes other names into these
-                let name = String(decoding: comment[..<equals].map { (0x61...0x7A).contains($0) ? $0 - 0x20 : $0 }, as: UTF8.self)
+                let name = upper(comment[..<equals])
                 guard wanted.contains(name) else { continue }
-                let value = String(decoding: comment[(equals + 1)...], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty { fields[name, default: []].append(value) }
+                keep(comment[(equals + 1)...], as: name, in: &fields)
             }
         } catch {
             return [:]
@@ -68,14 +73,42 @@ public struct FLACTags: Sendable, Equatable {
         return fields
     }
 
+    /// ASCII alone, as Unicode's upper case makes other names into these
+    static func upper(_ name: some Sequence<UInt8>) -> String {
+        String(decoding: name.map { (0x61...0x7A).contains($0) ? $0 - 0x20 : $0 }, as: UTF8.self)
+    }
+
+    /// Trimmed, and only when something is left
+    static func keep(_ value: some Collection<UInt8>, as name: String, in fields: inout [String: [String]]) {
+        let value = String(decoding: value, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty { fields[name, default: []].append(value) }
+    }
+
+    /// A JPEG or PNG by its first bytes
+    static func isImage(_ head: some Collection<UInt8>) -> Bool {
+        head.starts(with: [0xFF, 0xD8, 0xFF]) || head.starts(with: [0x89, 0x50, 0x4E, 0x47])
+    }
+
     /// Vorbis comments count little endian
     private static func length(_ reader: inout ByteReader) throws -> Int {
         try Int(reader.take(4).reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
     }
 
-    /// STREAMINFO first, then the other blocks
-    private static func read(_ file: FileHandle, name: String) throws -> FLACTags {
+    private static func read(_ file: FileHandle, name: String) throws -> FileTags {
         let bytes = try Int64(file.seekToEnd())
+        let found = try isMP4(file) ? readMP4(file, bytes: bytes) : readFLAC(file)
+        let title = found.fields["TITLE"]?.first
+        let artists = found.fields["ARTIST"] ?? []
+        let fallback = named(name)
+        return FileTags(
+            title: title ?? fallback.title, artist: artists.isEmpty ? (title == nil ? fallback.artist : nil) : artists.joined(separator: ", "),
+            album: found.fields["ALBUM"]?.first, seconds: found.seconds, bytes: bytes,
+            gain: found.fields["REPLAYGAIN_TRACK_GAIN"]?.first.flatMap(gain), format: found.format
+        )
+    }
+
+    /// STREAMINFO first, then the other blocks
+    private static func readFLAC(_ file: FileHandle) throws -> Read {
         var stream: FLAC.StreamInfo?
         // Nil until the first comment block, the only one read
         var tagged: [String: [String]]?
@@ -94,15 +127,7 @@ public struct FLACTags: Sendable, Equatable {
             }
         }
         guard let stream else { throw AudioFailure.damaged }
-        let comments = tagged ?? [:]
-        let title = comments["TITLE"]?.first
-        let artists = comments["ARTIST"] ?? []
-        let fallback = named(name)
-        return FLACTags(
-            title: title ?? fallback.title, artist: artists.isEmpty ? (title == nil ? fallback.artist : nil) : artists.joined(separator: ", "),
-            album: comments["ALBUM"]?.first, seconds: stream.duration, bytes: bytes,
-            gain: comments["REPLAYGAIN_TRACK_GAIN"]?.first.flatMap(gain)
-        )
+        return (stream.duration, tagged ?? [:], kAudioFormatFLAC)
     }
 
     /// In the demuxer's order, any ID3v2 tag, the marker, then each block's type, where its body starts and its size
@@ -138,10 +163,8 @@ public struct FLACTags: Sendable, Equatable {
             try reader.skip(Int(reader.uint(4)) + 16)
             let length = try Int64(reader.uint(4))
             let start = body + Int64(reader.offset)
-            let magic = try Array(reader.take(4))
-            guard length <= largestPicture, start + length <= body + size,
-                  magic.starts(with: [0xFF, 0xD8, 0xFF]) || magic == [0x89, 0x50, 0x4E, 0x47]
-            else { return nil }
+            let magic = try reader.take(4)
+            guard length <= largestPicture, start + length <= body + size, isImage(magic) else { return nil }
             return (kind, start..<start + length)
         }
     }
@@ -154,16 +177,16 @@ public struct FLACTags: Sendable, Equatable {
         return header
     }
 
-    private static func read(_ file: FileHandle, at offset: Int64, count: Int) throws -> Data {
+    static func read(_ file: FileHandle, at offset: Int64, count: Int) throws -> Data {
         try file.seek(toOffset: UInt64(offset))
         guard let data = try file.read(upToCount: count), data.count == count else { throw AudioFailure.damaged }
         return data
     }
 }
 
-extension FLACTags {
+extension FileTags {
     /// Throws `AudioFailure`, `unsupported` for a file the engine won't play
-    public init(reading url: URL) throws {
+    public init(reading url: URL) throws(AudioFailure) {
         do {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
@@ -177,6 +200,7 @@ extension FLACTags {
     public static func picture(reading url: URL) -> Data? {
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
+        if (try? isMP4(file)) == true { return mp4Picture(file) }
         // Where each lies, so only the one taken is read
         var front: Range<Int64>?
         var first: Range<Int64>?

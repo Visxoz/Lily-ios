@@ -1,10 +1,11 @@
 import AudioToolbox
 import Foundation
 
-/// AAC in fragmented MP4, as YouTube's 139, 140 and 141 come. `AudioFileStream` would parse these too, but
-/// gives a packet split across two pieces of the download no offset in the file, which the index needs.
+/// AAC in fragmented MP4, as YouTube's 139, 140 and 141 come, or in a plain file listed by its sample tables, as the
+/// user's own `.m4a` files come, parsed here rather than by `AudioFileStream`, as it gives a packet split across two
+/// pieces of the download no offset in the file, which the index needs
 final class MP4Demuxer: PacketSource {
-    /// AAC encoders' usual priming, for files whose edit list does not give it.
+    /// AAC encoders' usual priming, for files whose edit list or gapless note does not give it
     static let defaultPriming: Int64 = 2_112
 
     private(set) var format: SourceFormat?
@@ -15,7 +16,7 @@ final class MP4Demuxer: PacketSource {
     private var framesPerPacket = 0
     /// Each packet's size when fragments leave it out, from the movie's track extends.
     private var defaultSize: UInt64 = 0
-    /// The music's length in frames, when the edit list gives it.
+    /// The music's length in frames, when the edit list or gapless note gives it
     private var editedFrames: Int64?
 
     var trailingFrames: Int64 {
@@ -90,13 +91,14 @@ final class MP4Demuxer: PacketSource {
             try reader.skip(try reader.uint(1) == 1 ? 19 : 11)
             movieScale = try reader.uint(4)
         }
+        let extends = try MP4.child([MP4.mvex], in: movie)
         try ElementWalker.forEach(in: movie, header: MP4.header) { header, trak, _ in
             if header.id == MP4.trak, format == nil {
-                try readTrack(trak, movieScale: movieScale)
+                try readTrack(trak, movie: extends == nil ? movie : nil, movieScale: movieScale)
             }
         }
         guard format != nil else { throw AudioFailure.unsupported }
-        guard let extends = try MP4.child([MP4.mvex], in: movie) else { return }
+        guard let extends else { return }
         try ElementWalker.forEach(in: extends, header: MP4.header) { header, trex, _ in
             guard header.id == MP4.trex else { return }
             var reader = ByteReader(trex)
@@ -107,19 +109,21 @@ final class MP4Demuxer: PacketSource {
         }
     }
 
-    /// Takes the track if it is the movie's sound, which must be AAC.
-    private func readTrack(_ trak: UnsafeRawBufferPointer, movieScale: UInt64) throws {
+    /// Takes the track if it is the movie's sound, which must be AAC, listing its packets when given a plain file's `movie`
+    private func readTrack(_ trak: UnsafeRawBufferPointer, movie: UnsafeRawBufferPointer?, movieScale: UInt64) throws {
         guard let handler = try MP4.child([MP4.mdia, MP4.hdlr], in: trak) else { return }
         var reader = ByteReader(handler)
         try reader.skip(8)
         guard try reader.uint(4) == MP4.soun,
-              let entries = try MP4.child([MP4.mdia, MP4.minf, MP4.stbl, MP4.stsd], in: trak),
+              let table = try MP4.child([MP4.mdia, MP4.minf, MP4.stbl], in: trak),
+              let entries = try MP4.child([MP4.stsd], in: table),
               let media = try MP4.child([MP4.mdia, MP4.mdhd], in: trak),
               let trackHeader = try MP4.child([MP4.tkhd], in: trak) else { return }
         reader = ByteReader(entries)
         try reader.skip(8)
-        guard let entry = try MP4.child([MP4.mp4a], in: try reader.take(reader.remaining)) else {
-            throw AudioFailure.unsupported
+        let descriptions = try reader.take(reader.remaining)
+        guard let entry = try MP4.child([MP4.mp4a], in: descriptions) else {
+            throw try MP4.child([MP4.alac], in: descriptions) == nil ? AudioFailure.unsupported : .appleLossless
         }
         let cookie = try Self.cookie(entry)
         let description = try Self.aacDescription(cookie: cookie)
@@ -142,6 +146,11 @@ final class MP4Demuxer: PacketSource {
         if let edit = try Self.edit(in: trak), movieScale > 0 {
             priming = try Self.frames(edit.start, scale: mediaScale, rate: rate)
             editedFrames = edit.length > 0 ? try Self.frames(edit.length, scale: movieScale, rate: rate) : nil
+        } else if let movie, let gapless = Self.gapless(in: movie, rate: rate) {
+            (priming, editedFrames) = gapless
+        }
+        if movie != nil {
+            packets = try Self.samples(in: table, scale: mediaScale, rate: rate)
         }
         let duration = editedFrames.map { Double($0) / rate }
             ?? (mediaDuration > 0 ? Double(mediaDuration) / Double(mediaScale) - Double(priming) / rate : nil)
@@ -167,7 +176,7 @@ final class MP4Demuxer: PacketSource {
     }
 
     /// No edit runs past a day, so a longer one is a damaged file.
-    private static func frames(_ ticks: UInt64, scale: UInt64, rate: Double) throws -> Int64 {
+    static func frames(_ ticks: UInt64, scale: UInt64, rate: Double) throws -> Int64 {
         let frames = (Double(ticks) * rate / Double(scale)).rounded()
         guard frames <= rate * SourceFormat.longestSeconds else { throw AudioFailure.damaged }
         return Int64(frames)
@@ -257,7 +266,12 @@ enum MP4 {
     static let elst = code("elst"), mdia = code("mdia"), mdhd = code("mdhd"), hdlr = code("hdlr")
     static let minf = code("minf"), stbl = code("stbl"), stsd = code("stsd"), mp4a = code("mp4a")
     static let esds = code("esds"), traf = code("traf"), tfhd = code("tfhd"), trun = code("trun")
-    static let soun = code("soun"), sidx = code("sidx")
+    static let soun = code("soun"), sidx = code("sidx"), alac = code("alac"), stts = code("stts")
+    static let stsc = code("stsc"), stsz = code("stsz"), stco = code("stco"), co64 = code("co64")
+    static let udta = code("udta"), meta = code("meta"), ilst = code("ilst"), name = code("name")
+    static let data = code("data"), covr = code("covr"), freeform = code("----")
+    /// iTunes' own items lead with a copyright sign
+    static let title = 0xA900_0000 | code("nam"), artist = 0xA900_0000 | code("ART"), album = 0xA900_0000 | code("alb")
 
     static func code(_ name: String) -> UInt32 {
         name.utf8.reduce(0) { $0 << 8 | UInt32($1) }

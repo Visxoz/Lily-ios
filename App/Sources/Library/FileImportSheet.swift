@@ -1,4 +1,5 @@
 import SwiftUI
+import YTMAudio
 import YTMCore
 import YTMPlayback
 
@@ -23,7 +24,8 @@ struct FileImportSheet: View {
                 let playable = song.fetched && song.tags?.seconds != nil
                 MatchRow(
                     index: index, track: song.track, row: song.row, matches: matches,
-                    unsearched: !song.fetched ? .notDownloaded : !playable ? .unplayable : song.held ? .alreadyAdded : .noMatch,
+                    unsearched: !song.fetched ? .notDownloaded : song.read == .failure(.appleLossless) ? .appleLossless
+                        : !playable ? .unplayable : song.held ? .alreadyAdded : .noMatch,
                     files: rows,
                     choose: playable && !song.held ? { choosing = Choosing(id: index) } : nil
                 )
@@ -44,10 +46,10 @@ struct FileImportSheet: View {
     /// Each song once, from the file keeping it
     private func add() {
         let keep = matches.keepers(rows)
-        let files = picked.songs.indices.compactMap { index -> PickedFLAC? in
+        let files = picked.songs.indices.compactMap { index -> PickedAudio? in
             let song = picked.songs[index]
             guard let tags = song.tags, let match = matches.song(at: index, song.row), keep[match.id] == index else { return nil }
-            return PickedFLAC(url: song.url, tags: tags, song: match)
+            return PickedAudio(url: song.url, tags: tags, song: match)
         }
         Task { [yours = app.player.files, access = picked.access] in
             await yours.add(files)

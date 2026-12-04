@@ -173,20 +173,11 @@ enum Fixtures {
         let encoded = try encode(samples, format: kAudioFormatMPEG4AAC, rate: rate)
         let cookie = try #require(encoded.cookie)
         let scale = UInt32(rate)
-        let entry = MP4Writer.box("mp4a", [UInt8](repeating: 0, count: 6) + MP4Writer.u16(1) + [UInt8](repeating: 0, count: 8)
-            + MP4Writer.u16(2) + MP4Writer.u16(16) + [0, 0, 0, 0] + MP4Writer.u32(scale << 16)
-            + MP4Writer.box("esds", [0, 0, 0, 0] + Array(cookie)))
-        let table = MP4Writer.box("stbl", MP4Writer.box("stsd", [0, 0, 0, 0] + MP4Writer.u32(1) + entry))
-        let media = MP4Writer.box("mdia", MP4Writer.box("mdhd", [0, 0, 0, 0] + MP4Writer.u32(0) + MP4Writer.u32(0) + MP4Writer.u32(scale)
-                + MP4Writer.u32(UInt32(encoded.packets.count * 1_024)) + [0, 0, 0, 0])
-            + MP4Writer.box("hdlr", [0, 0, 0, 0, 0, 0, 0, 0] + Array("soun".utf8) + [UInt8](repeating: 0, count: 13))
-            + MP4Writer.box("minf", table))
-        let edits = MP4Writer.box("edts", MP4Writer.box("elst", [1, 0, 0, 0] + MP4Writer.u32(1) + MP4Writer.u64(UInt64(samples.count))
-            + MP4Writer.u64(editStart ?? UInt64(encoded.leadingFrames)) + MP4Writer.u16(1) + MP4Writer.u16(0)))
-        let track = MP4Writer.box("trak", MP4Writer.box("tkhd", [0, 0, 0, 3] + MP4Writer.u32(0) + MP4Writer.u32(0) + MP4Writer.u32(1)
-            + [UInt8](repeating: 0, count: 64)) + (edited ? edits : []) + media)
-        let movie = MP4Writer.box("moov", MP4Writer.box("mvhd", [0, 0, 0, 0] + MP4Writer.u32(0) + MP4Writer.u32(0) + MP4Writer.u32(scale)
-            + [UInt8](repeating: 0, count: 84)) + MP4Writer.box("mvex", MP4Writer.box("trex", [0, 0, 0, 0] + MP4Writer.u32(1)
+        let edits = MP4Writer.edit(length: UInt64(samples.count), start: editStart ?? UInt64(encoded.leadingFrames))
+        let track = MP4Writer.track(
+            MP4Writer.mp4a(Array(cookie), rate: scale), scale: scale, duration: UInt32(encoded.packets.count * 1_024), edits: edited ? edits : []
+        )
+        let movie = MP4Writer.movie(scale: scale, MP4Writer.box("mvex", MP4Writer.box("trex", [0, 0, 0, 0] + MP4Writer.u32(1)
             + MP4Writer.u32(1) + MP4Writer.u32(1_024) + MP4Writer.u32(0) + MP4Writer.u32(0))) + track)
         var file = MP4Writer.box("ftyp", Array("dash".utf8) + [0, 0, 0, 0] + Array("iso6mp41".utf8)) + movie
         let half = encoded.packets.count / 2

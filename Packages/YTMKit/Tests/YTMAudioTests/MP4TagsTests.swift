@@ -1,0 +1,85 @@
+import AudioToolbox
+import Foundation
+import Testing
+@testable import YTMAudio
+
+struct MP4TagsTests {
+    private let samples = Fixtures.signal(frames: 4_096)
+    private let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]
+    private let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 4, 5]
+
+    private func file(_ items: [[UInt8]], layout: MP4Writer.Layout = .init()) throws -> Data {
+        var layout = layout
+        layout.items = items
+        return try Fixtures.plainAAC(samples, layout: layout).file
+    }
+
+    private func read(_ data: Data, name: String = "Song") throws -> FileTags {
+        try Fixtures.onDisk(data, named: name + ".m4a") { try FileTags(reading: $0) }
+    }
+
+    private func picture(_ data: Data) throws -> Data? {
+        try Fixtures.onDisk(data, named: "Song.m4a") { FileTags.picture(reading: $0) }
+    }
+
+    private func text(_ code: UInt32, _ value: String) -> [UInt8] {
+        MP4Writer.item(code, Array(value.utf8))
+    }
+
+    @Test func readsEachTagAndTheLengthPlaybackGives() throws {
+        let items = [
+            text(MP4.title, "Title"), text(MP4.artist, "Artist"), text(MP4.album, "Album"),
+            MP4Writer.freeform("replaygain_track_gain", "-7.89 dB"), text(0xA900_0000 | MP4.code("gen"), "Pop"),
+        ]
+        for layout in [MP4Writer.Layout(), .init(moovLast: true), .init(versionedMeta: false)] {
+            let data = try file(items, layout: layout)
+            let expected = FileTags(
+                title: "Title", artist: "Artist", album: "Album", seconds: Double(samples.count) / 44_100, bytes: Int64(data.count),
+                gain: -7.89, format: kAudioFormatMPEG4AAC
+            )
+            #expect(try read(data) == expected, "\(layout)")
+        }
+    }
+
+    @Test func withoutATitleTheFileNameStandsIn() throws {
+        let tags = try read(file([]), name: "Some Artist - Some Title")
+        #expect(tags.title == "Some Title" && tags.artist == "Some Artist" && tags.gain == nil)
+    }
+
+    @Test func theCoverIsTheFirstJPEGOrPNG() throws {
+        let gif = MP4Writer.item(MP4.covr, Array("GIF89a".utf8), type: 12)
+        #expect(try picture(file([gif, MP4Writer.item(MP4.covr, png, type: 14)])) == Data(png))
+        #expect(try picture(file([text(MP4.title, "Title"), MP4Writer.item(MP4.covr, jpeg, type: 13)])) == Data(jpeg))
+        #expect(try picture(file([gif])) == nil)
+        let large = jpeg + [UInt8](repeating: 0, count: Int(FileTags.largestPicture) - jpeg.count + 1)
+        #expect(try picture(file([MP4Writer.item(MP4.covr, large, type: 13)])) == nil, "over the bound")
+    }
+
+    @Test func refusesAFileTheEngineWontPlayWhole() throws {
+        let whole = try file([text(MP4.title, "Title")])
+        #expect(throws: AudioFailure.damaged) { try read(whole.dropLast()) }
+        #expect(throws: AudioFailure.unsupported) { try read(Fixtures.aacMP4(samples)) }
+        let entry = MP4Writer.box("alac", [UInt8](repeating: 0, count: 28) + MP4Writer.box("alac", [UInt8](repeating: 0, count: 28)))
+        #expect(throws: AudioFailure.appleLossless) { try read(MP4Writer.plain([[1]], entry: entry)) }
+        // A movie past playback's bound, and media data running to the end before the movie
+        let cover = MP4Writer.item(MP4.covr, jpeg + [UInt8](repeating: 0, count: Int(ElementWalker.maxReadLength)))
+        #expect(throws: AudioFailure.damaged) { try read(file([cover])) }
+        let last = try file([], layout: .init(moovLast: true))
+        let open = try #require(last.firstRange(of: Data("mdat".utf8)))
+        var endless = last
+        endless.replaceSubrange(open.lowerBound - 4..<open.lowerBound, with: [0, 0, 0, 0])
+        #expect(throws: AudioFailure.damaged) { try read(endless) }
+    }
+
+    @Test func aFileCutAnywhereFailsCleanly() throws {
+        let data = try file([text(MP4.title, "Title"), MP4Writer.item(MP4.covr, jpeg, type: 13)])
+        for length in 0..<data.count {
+            do {
+                _ = try read(data.prefix(length))
+            } catch {
+                #expect(error is AudioFailure, "cut at \(length)")
+            }
+            _ = try picture(data.prefix(length))
+        }
+    }
+}

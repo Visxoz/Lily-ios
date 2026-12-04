@@ -20,7 +20,7 @@ struct YourFilesScreen: View {
             if let page {
                 PageContent(page: page, route: .yourFiles)
             } else {
-                PageStatus(phase: .empty("Add FLAC files from the Files app, and each plays in place of its song wherever it comes up."), tint: Theme.routeTint(.yourFiles))
+                PageStatus(phase: .empty("Add FLAC or M4A files from the Files app, and each plays in place of its song wherever it comes up."), tint: Theme.routeTint(.yourFiles))
                     .navigationTitle("Your files")
             }
         }
@@ -56,7 +56,7 @@ struct YourFilesScreen: View {
         } message: {
             Text("Their songs stream again. The files stay in the Files app.")
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [Self.flac], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [Self.flac, .mpeg4Audio], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls) where !urls.isEmpty:
                 app.openingFiles?.cancel()
@@ -78,17 +78,17 @@ struct YourFilesScreen: View {
         app.openingFiles = nil
         guard !read.isEmpty else { return }
         let files = app.player.files
-        let songs = read.map { url, tags, fetched in
-            PickedSong(url: url, tags: tags, fetched: fetched, held: tags.map { files.holds(bytes: $0.bytes, seconds: $0.seconds) } ?? false)
+        let songs = read.map { url, read in
+            PickedSong(url: url, read: read, held: (try? read?.get()).map { files.holds(bytes: $0.bytes, seconds: $0.seconds) } ?? false)
         }
         app.sheet = .addFiles(PickedFiles(songs: songs, access: access))
     }
 
     @concurrent
-    private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, FLACTags?, fetched: Bool)]) {
+    private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, Result<FileTags, AudioFailure>?)]) {
         let access = FileAccess(urls)
         return (access, await FileAccess.read(urls) { url, current, fetched in
-            (url, fetched ? try? FLACTags(reading: current) : nil, fetched)
+            (url, fetched ? Result { () throws(AudioFailure) in try FileTags(reading: current) } : nil)
         })
     }
 }
@@ -143,10 +143,8 @@ nonisolated struct PickedFiles: Hashable {
 
 nonisolated struct PickedSong {
     let url: URL
-    /// Nil for a file the engine won't play
-    let tags: FLACTags?
-    /// False for one in iCloud that couldn't be downloaded
-    let fetched: Bool
+    /// Nil for one in iCloud that couldn't be downloaded
+    let read: Result<FileTags, AudioFailure>?
     /// As its tags or name have it
     let track: Track
     /// Nil for one not searched
@@ -154,11 +152,15 @@ nonisolated struct PickedSong {
     /// The same file added before
     let held: Bool
 
-    init(url: URL, tags: FLACTags?, fetched: Bool, held: Bool) {
-        let (title, artist) = tags.map { (title: $0.title, artist: $0.artist) } ?? FLACTags.named(url.deletingPathExtension().lastPathComponent)
+    /// Nil for a file the engine won't play
+    var tags: FileTags? { try? read?.get() }
+    var fetched: Bool { read != nil }
+
+    init(url: URL, read: Result<FileTags, AudioFailure>?, held: Bool) {
+        let tags = try? read?.get()
+        let (title, artist) = tags.map { (title: $0.title, artist: $0.artist) } ?? FileTags.named(url.deletingPathExtension().lastPathComponent)
         self.url = url
-        self.tags = tags
-        self.fetched = fetched
+        self.read = read
         self.held = held
         track = Track(
             id: "", title: title, artists: artist.map { [ArtistRef(id: nil, name: $0)] } ?? [],

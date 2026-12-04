@@ -1,0 +1,148 @@
+import AudioToolbox
+import Foundation
+import Testing
+@testable import YTMAudio
+
+extension Fixtures {
+    /// `samples` in both channels as AudioToolbox's own encoder writes AAC in an `.m4a`, with Apple's gapless note
+    static func m4a(_ samples: [Float], rate: Double = 44_100) throws -> Data {
+        let stored = AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0,
+            mFramesPerPacket: 1_024, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+        )
+        let levels = samples.flatMap { sample in Array(repeating: Int32((sample * 32_767).rounded()) << 16, count: 2) }
+        return try written(levels, as: stored, in: kAudioFileM4AType)
+    }
+
+    /// `samples` encoded as AAC in a plain file laid out as `layout` has it, Apple's gapless note giving their
+    /// priming and length unless `noted` is false
+    static func plainAAC(_ samples: [Float], noted: Bool = true, layout: MP4Writer.Layout = .init()) throws -> (file: Data, packets: [[UInt8]]) {
+        let encoded = try encode(samples, format: kAudioFormatMPEG4AAC, rate: 44_100)
+        var layout = layout
+        if noted {
+            layout.items.append(MP4Writer.gapless(
+                priming: encoded.leadingFrames, frames: samples.count, padding: encoded.packets.count * 1_024 - encoded.leadingFrames - samples.count
+            ))
+        }
+        let entry = MP4Writer.mp4a(Array(try #require(encoded.cookie)), rate: 44_100)
+        return (MP4Writer.plain(encoded.packets, entry: entry, layout: layout), encoded.packets)
+    }
+
+    /// `data` in a file of `name`, gone once `body` returns
+    static func onDisk<T>(_ data: Data, named name: String, _ body: (URL) throws -> T) throws -> T {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: name)
+        try data.write(to: url)
+        return try body(url)
+    }
+}
+
+extension MP4Writer {
+    /// How a plain file lays its packets out and what its movie holds besides
+    struct Layout {
+        /// Samples in each chunk, the last repeating
+        var chunks = [3, 3, 2]
+        /// Bytes between chunks, as a film's pictures lie between its sound's
+        var gap = 0
+        /// 64 bit chunk offsets
+        var wide = false
+        var moovLast = false
+        /// A text track before the sound's
+        var otherTrack = false
+        /// One size given for every sample
+        var uniform = false
+        var lastDelta: UInt32?
+        /// The media's ticks a second, each packet's 1,024 frames rounded down to whole ticks
+        var scale = 44_100
+        var edits: [UInt8] = []
+        var items: [[UInt8]] = []
+        /// QuickTime's meta has no version and flags
+        var versionedMeta = true
+    }
+
+    /// An AAC sample entry around its cookie
+    static func mp4a(_ cookie: [UInt8], rate: UInt32) -> [UInt8] {
+        box("mp4a", [UInt8](repeating: 0, count: 6) + u16(1) + [UInt8](repeating: 0, count: 8) + u16(2) + u16(16) + [0, 0, 0, 0]
+            + u32(rate << 16) + box("esds", [0, 0, 0, 0] + cookie))
+    }
+
+    /// A track of `entry`, its sample tables after the description
+    static func track(
+        _ entry: [UInt8], tables: [UInt8] = [], scale: UInt32, duration: UInt32, edits: [UInt8] = [], handler: String = "soun"
+    ) -> [UInt8] {
+        let table = box("stbl", box("stsd", [0, 0, 0, 0] + u32(1) + entry) + tables)
+        let media = box("mdia", box("mdhd", [0, 0, 0, 0] + u32(0) + u32(0) + u32(scale) + u32(duration) + [0, 0, 0, 0])
+            + box("hdlr", [0, 0, 0, 0, 0, 0, 0, 0] + Array(handler.utf8) + [UInt8](repeating: 0, count: 13)) + box("minf", table))
+        return box("trak", box("tkhd", [0, 0, 0, 3] + u32(0) + u32(0) + u32(1) + [UInt8](repeating: 0, count: 64)) + edits + media)
+    }
+
+    /// An edit list of one edit, its start in media ticks
+    static func edit(length: UInt64, start: UInt64) -> [UInt8] {
+        box("edts", box("elst", [1, 0, 0, 0] + u32(1) + u64(length) + u64(start) + u16(1) + u16(0)))
+    }
+
+    static func movie(scale: UInt32, _ children: [UInt8]) -> [UInt8] {
+        box("moov", box("mvhd", [0, 0, 0, 0] + u32(0) + u32(0) + u32(scale) + [UInt8](repeating: 0, count: 84)) + children)
+    }
+
+    /// `packets` of 1,024 frames at 44.1 kHz in a plain file
+    static func plain(_ packets: [[UInt8]], entry: [UInt8], layout: Layout = .init()) -> Data {
+        var counts: [Int] = []
+        var listed = 0
+        while listed < packets.count {
+            counts.append(min(layout.chunks[min(counts.count, layout.chunks.count - 1)], packets.count - listed))
+            listed += counts[counts.count - 1]
+        }
+        var media: [UInt8] = []
+        var starts: [Int] = []
+        for (index, count) in counts.enumerated() {
+            media += [UInt8](repeating: 0, count: layout.gap)
+            starts.append(media.count)
+            let first = counts.prefix(index).reduce(0, +)
+            media += packets[first..<first + count].joined()
+        }
+        let runs = counts.indices.filter { $0 == 0 || counts[$0] != counts[$0 - 1] }
+        let chunking = u32(UInt32(runs.count)) + runs.flatMap { u32(UInt32($0 + 1)) + u32(UInt32(counts[$0])) + u32(1) }
+        let delta = UInt32(layout.scale * 1_024 / 44_100)
+        let times = layout.lastDelta.map { u32(2) + u32(UInt32(packets.count - 1)) + u32(delta) + u32(1) + u32($0) }
+            ?? u32(1) + u32(UInt32(packets.count)) + u32(delta)
+        let sizes = layout.uniform ? u32(UInt32(packets[0].count)) + u32(UInt32(packets.count))
+            : u32(0) + u32(UInt32(packets.count)) + packets.flatMap { u32(UInt32($0.count)) }
+        let meta = (layout.versionedMeta ? [0, 0, 0, 0] : []) + box("hdlr", [UInt8](repeating: 0, count: 8) + Array("mdirappl".utf8)
+            + [UInt8](repeating: 0, count: 9)) + box("ilst", Array(layout.items.joined()))
+        let items = layout.items.isEmpty ? [] : box("udta", box("meta", meta))
+        let other = layout.otherTrack ? track(box("text", []), scale: 1_000, duration: 0, handler: "text") : []
+        func movie(at base: Int) -> [UInt8] {
+            let offsets = starts.flatMap { layout.wide ? u64(UInt64(base + $0)) : u32(UInt32(base + $0)) }
+            let tables = box("stts", [0, 0, 0, 0] + times) + box("stsc", [0, 0, 0, 0] + chunking) + box("stsz", [0, 0, 0, 0] + sizes)
+                + box(layout.wide ? "co64" : "stco", [0, 0, 0, 0] + u32(UInt32(starts.count)) + offsets)
+            let sound = track(entry, tables: tables, scale: UInt32(layout.scale), duration: UInt32(packets.count) * delta, edits: layout.edits)
+            return MP4Writer.movie(scale: 44_100, other + sound + items)
+        }
+        let head = box("ftyp", Array("M4A ".utf8) + [0, 0, 0, 0] + Array("M4A mp42isom".utf8))
+        let data = box("mdat", media)
+        if layout.moovLast {
+            return Data(head + data + movie(at: head.count + 8))
+        }
+        return Data(head + movie(at: head.count + movie(at: 0).count + 8) + data)
+    }
+
+    /// An item of `value`, its type 1 UTF-8 text, 13 JPEG and 14 PNG
+    static func item(_ code: UInt32, _ value: [UInt8], type: UInt32 = 1) -> [UInt8] {
+        let data = box("data", u32(type) + u32(0) + value)
+        return u32(UInt32(data.count + 8)) + u32(code) + data
+    }
+
+    /// A freeform item, as taggers write ReplayGain
+    static func freeform(_ name: String, _ value: String) -> [UInt8] {
+        box("----", box("mean", [0, 0, 0, 0] + Array("com.apple.iTunes".utf8)) + box("name", [0, 0, 0, 0] + Array(name.utf8))
+            + box("data", u32(1) + u32(0) + Array(value.utf8)))
+    }
+
+    /// Apple's gapless note
+    static func gapless(priming: Int, frames: Int, padding: Int) -> [UInt8] {
+        freeform("iTunSMPB", " 00000000 " + String(format: "%08X %08X %016llX", priming, padding, frames) + " 00000000 00000000")
+    }
+}

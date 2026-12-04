@@ -1,3 +1,4 @@
+import AudioToolbox
 import Foundation
 import Testing
 @testable import YTMAudio
@@ -8,22 +9,12 @@ struct FLACTagsTests {
         FLACWriter.stream([], blockSizes: 4_096...4_096, total: 441_000, channels: channels, blocks: blocks)
     }
 
-    /// `data` as `name`.flac
-    private func written<T>(_ data: Data, name: String = "Song", _ body: (URL) throws -> T) throws -> T {
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appending(path: name + ".flac")
-        try data.write(to: url)
-        return try body(url)
-    }
-
-    private func read(_ data: Data, name: String = "Song") throws -> FLACTags {
-        try written(data, name: name) { try FLACTags(reading: $0) }
+    private func read(_ data: Data, name: String = "Song") throws -> FileTags {
+        try Fixtures.onDisk(data, named: name + ".flac") { try FileTags(reading: $0) }
     }
 
     private func picture(_ data: Data) throws -> Data? {
-        try written(data) { FLACTags.picture(reading: $0) }
+        try Fixtures.onDisk(data, named: "Song.flac") { FileTags.picture(reading: $0) }
     }
 
     private let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]
@@ -45,7 +36,7 @@ struct FLACTagsTests {
     }
 
     @Test func aPictureOverTheBoundIsPassedOver() throws {
-        let large = jpeg + [UInt8](repeating: 0, count: Int(FLACTags.largestPicture) - jpeg.count + 1)
+        let large = jpeg + [UInt8](repeating: 0, count: Int(FileTags.largestPicture) - jpeg.count + 1)
         #expect(try picture(file([(6, FLACWriter.picture(large)), (6, FLACWriter.picture(png, kind: 4))])) == Data(png))
         let largest = Array(large.dropLast())
         #expect(try picture(file([(6, FLACWriter.picture(largest))])) == Data(largest))
@@ -63,7 +54,9 @@ struct FLACTagsTests {
     @Test func readsEachFieldPastAPicture() throws {
         let comments = FLACWriter.comments(["TITLE=Title", "ARTIST=Artist", "ALBUM=Album", "REPLAYGAIN_TRACK_GAIN=-7.89 dB", "GENRE=Pop"])
         let data = file([(6, [UInt8](repeating: 0xFF, count: 5_000)), (4, comments), (1, [UInt8](repeating: 0, count: 100))])
-        let expected = FLACTags(title: "Title", artist: "Artist", album: "Album", seconds: 10, bytes: Int64(data.count), gain: -7.89)
+        let expected = FileTags(
+            title: "Title", artist: "Artist", album: "Album", seconds: 10, bytes: Int64(data.count), gain: -7.89, format: kAudioFormatFLAC
+        )
         #expect(try read(data) == expected)
     }
 
@@ -84,22 +77,22 @@ struct FLACTagsTests {
             ("A - B - C", "B - C", "A"), ("Title", "Title", nil), (" - Title", " - Title", nil), ("Artist-Title", "Artist-Title", nil),
         ]
         for (name, title, artist) in cases {
-            let named = FLACTags.named(name)
+            let named = FileTags.named(name)
             #expect(named.title == title && named.artist == artist, "\(name)")
         }
     }
 
     @Test func replayGainWithOrWithoutItsUnit() {
-        #expect(FLACTags.gain("-7.89 dB") == -7.89)
-        #expect(FLACTags.gain("+3.20 DB") == 3.2)
-        #expect(FLACTags.gain("1.5") == 1.5)
+        #expect(FileTags.gain("-7.89 dB") == -7.89)
+        #expect(FileTags.gain("+3.20 DB") == 3.2)
+        #expect(FileTags.gain("1.5") == 1.5)
         for junk in ["nan", "inf", "1e300", "loud", ""] {
-            #expect(FLACTags.gain(junk) == nil, "\(junk)")
+            #expect(FileTags.gain(junk) == nil, "\(junk)")
         }
     }
 
     @Test func aCommentBlockOverTheLimitIsNoTags() throws {
-        let long = "TITLE=" + String(repeating: "a", count: FLACTags.longestComments)
+        let long = "TITLE=" + String(repeating: "a", count: FileTags.longestComments)
         let tags = try read(file([(4, FLACWriter.comments([long, "ARTIST=Artist"]))]), name: "Named")
         #expect(tags.title == "Named" && tags.artist == nil)
     }
@@ -114,7 +107,7 @@ struct FLACTagsTests {
     }
 
     @Test func endlessPaddingEndsTheWalk() throws {
-        let padding = Array(repeating: (type: UInt8(1), body: [UInt8]()), count: FLACTags.maxBlocks)
+        let padding = Array(repeating: (type: UInt8(1), body: [UInt8]()), count: FileTags.maxBlocks)
         #expect(try read(file(padding + [(4, FLACWriter.comments(["TITLE=Title"]))]), name: "Named").title == "Named")
     }
 

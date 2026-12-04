@@ -76,7 +76,8 @@ extension PlayerController {
     private func writeSession() {
         keepEpisodePosition()
         guard var snapshot = SessionSnapshot(queue, position: sessionPosition, duration: playback.duration) else { return }
-        if let id = current?.id, let kept = prefetcher.kept(id) {
+        // Never the user's file, itag 0, which its list gives again and whose codec an older version may not know
+        if let id = current?.id, let kept = prefetcher.kept(id), kept.stream.itag != 0 {
             snapshot.stream = .init(
                 stream: kept.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - kept.resolvedAt).seconds), quality: qualityInForce
             )

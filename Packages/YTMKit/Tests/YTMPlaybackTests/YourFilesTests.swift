@@ -1,3 +1,4 @@
+import AudioToolbox
 import Foundation
 import Testing
 @testable import YTMAudio
@@ -7,12 +8,14 @@ import Testing
 @MainActor
 struct YourFilesTests {
     /// A file of four bytes, as nothing here reads it
-    private func add(_ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil) async throws {
+    private func add(
+        _ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil, format: AudioFormatID = kAudioFormatFLAC
+    ) async throws {
         let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac")
         try Data("fLaC".utf8).write(to: source)
         defer { try? FileManager.default.removeItem(at: source) }
-        let tags = FLACTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: gain)
-        await rig.player.files.add([PickedFLAC(url: source, tags: tags, song: track ?? song(id))])
+        let tags = FileTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: gain, format: format)
+        await rig.player.files.add([PickedAudio(url: source, tags: tags, song: track ?? song(id))])
     }
 
     /// Its artwork on a host off the allowlist, so never fetched, and the file has no picture
@@ -58,6 +61,26 @@ struct YourFilesTests {
         #expect(item.cacheKey == "a-0" && item.loudnessDB == -4, "ReplayGain's -8 dB plays 4 dB down")
         #expect(rig.player.stream?.codec == .flac && rig.player.stream?.badge.hasPrefix("FLAC") == true)
         #expect(!streamed("a", rig), "its loudness was the file's own")
+    }
+
+    @Test func anAACFileBadgesAsAACAndIsNeverKeptInTheSession() async throws {
+        let rig = await started()
+        try await add("a", to: rig, format: kAudioFormatMPEG4AAC)
+        rig.player.play(songs("a"))
+        await rig.settle()
+        #expect(rig.player.stream?.codec == .aac && rig.player.stream?.badge.hasPrefix("AAC") == true)
+        rig.player.persistSession()
+        let session = try #require(rig.store.load(SessionSnapshot.self, from: .session))
+        #expect(session.queue.map(\.id) == ["a"] && session.stream == nil, "its list gives it again")
+    }
+
+    @Test func anEntryFromBeforeCodecsPlaysAsFLAC() async throws {
+        let (store, folder) = try store(holding: ["a"])
+        try JSONEncoder().encode(["a": entry("a")]).write(to: list(of: folder))
+        let rig = await started(Rig(store: store))
+        rig.player.play(songs("a"))
+        await rig.settle()
+        #expect(rig.player.stream?.itag == 0 && rig.player.stream?.codec == .flac)
     }
 
     @Test func aVideoNextPlaysTheFileOfItsSongVersionAndNoOther() async throws {
@@ -181,8 +204,8 @@ struct YourFilesTests {
     @Test func aFileThatWontCopyIsPassedOver() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        let tags = FLACTags(title: "Gone", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: -8)
-        let gone = PickedFLAC(url: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac"), tags: tags, song: song("a"))
+        let tags = FileTags(title: "Gone", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: -8, format: kAudioFormatFLAC)
+        let gone = PickedAudio(url: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac"), tags: tags, song: song("a"))
         await rig.player.files.add([gone])
         #expect(await toasts.next() == "Added 0 of 1 songs")
         try await add("b", to: rig)

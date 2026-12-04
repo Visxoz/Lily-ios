@@ -1,15 +1,16 @@
+import CoreAudioTypes
 import Foundation
 import Observation
 import YTMAudio
 import YTMCore
 
 /// A file picked in the Files app, its tags read, and the song the user confirmed it matched
-public struct PickedFLAC: Sendable {
+public struct PickedAudio: Sendable {
     public let url: URL
-    public let tags: FLACTags
+    public let tags: FileTags
     public let song: Track
 
-    public init(url: URL, tags: FLACTags, song: Track) {
+    public init(url: URL, tags: FileTags, song: Track) {
         self.url = url
         self.tags = tags
         self.song = song
@@ -24,9 +25,11 @@ struct YourFile: Codable, Sendable {
     /// In YouTube's sense, nil plays as it is
     var loudness: Double?
     var added: Date
+    /// Nil from versions that took FLAC alone
+    var codec: AudioCodec?
 }
 
-/// The user's own FLAC files, each playing in place of its song's stream wherever the song comes up, per phone
+/// The user's own FLAC and AAC files, each playing in place of its song's stream wherever the song comes up, per phone
 /// whoever signs in, and saved at once as changes are rare
 @MainActor @Observable public final class YourFiles {
     /// By video ID
@@ -102,7 +105,7 @@ struct YourFile: Codable, Sendable {
     }
 
     /// One file at a time, a second for a song replacing the first only once copied whole, each saved as it lands
-    public func add(_ picked: [PickedFLAC]) async {
+    public func add(_ picked: [PickedAudio]) async {
         await load()
         guard loaded else {
             toasts.yield(String(localized: "Couldn't add files. Try again."))
@@ -127,7 +130,10 @@ struct YourFile: Codable, Sendable {
                 continue
             }
             let loudness = file.tags.gain.map(Self.loudness(replayGain:))
-            files[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now)
+            files[id] = YourFile(
+                track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now,
+                codec: file.tags.format == kAudioFormatFLAC ? .flac : .aac
+            )
             failing.remove(id)
             if loudness == nil { unknown.append(id) }
             added.append(id)
@@ -183,7 +189,7 @@ struct YourFile: Codable, Sendable {
     @concurrent
     private static func keepArtwork(_ songs: [(art: String, file: URL)], in downloads: URL) async {
         for song in songs {
-            await ImagePipeline.shared.keep(song.art, in: downloads) { FLACTags.picture(reading: song.file) }
+            await ImagePipeline.shared.keep(song.art, in: downloads) { FileTags.picture(reading: song.file) }
         }
     }
 
@@ -230,7 +236,7 @@ struct YourFile: Codable, Sendable {
     func stream(for videoId: String) -> ResolvedStream? {
         guard !failing.contains(videoId), let file = files[videoId] else { return nil }
         return ResolvedStream(
-            url: audio.file(for: videoId), headers: [:], itag: 0, codec: .flac, contentLength: file.bytes,
+            url: audio.file(for: videoId), headers: [:], itag: 0, codec: file.codec ?? .flac, contentLength: file.bytes,
             bitrate: Int(Double(file.bytes) * 8 / max(file.seconds, 1)), duration: file.seconds, loudnessDb: file.loudness
         )
     }

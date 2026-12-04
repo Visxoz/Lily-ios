@@ -3618,66 +3618,66 @@
         }
       }
     },
-    "Add FLAC files from the Files app, and each plays in place of its song wherever it comes up." : {
+    "Add FLAC or M4A files from the Files app, and each plays in place of its song wherever it comes up." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Füge FLAC-Dateien aus der App „Dateien“ hinzu, und jede wird überall statt ihres Titels wiedergegeben."
+            "value" : "Füge FLAC- oder M4A-Dateien aus der App „Dateien“ hinzu, und jede wird überall statt ihres Titels wiedergegeben."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agrega archivos FLAC desde la app Archivos y cada uno sonará en lugar de su canción dondequiera que aparezca."
+            "value" : "Agrega archivos FLAC o M4A desde la app Archivos y cada uno sonará en lugar de su canción dondequiera que aparezca."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajoutez des fichiers FLAC depuis l’app Fichiers, et chacun sera lu à la place de son morceau partout où il apparaît."
+            "value" : "Ajoutez des fichiers FLAC ou M4A depuis l’app Fichiers, et chacun sera lu à la place de son morceau partout où il apparaît."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiungi file FLAC dall’app File, e ognuno verrà riprodotto al posto del suo brano ovunque compaia."
+            "value" : "Aggiungi file FLAC o M4A dall’app File, e ognuno verrà riprodotto al posto del suo brano ovunque compaia."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「ファイル」AppからFLACファイルを追加すると、その曲がどこで流れても代わりにファイルが再生されます。"
+            "value" : "「ファイル」AppからFLACまたはM4Aファイルを追加すると、その曲がどこで流れても代わりにファイルが再生されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "파일 앱에서 FLAC 파일을 추가하면 해당 노래가 어디에 나오든 그 파일이 대신 재생됩니다."
+            "value" : "파일 앱에서 FLAC 또는 M4A 파일을 추가하면 해당 노래가 어디에 나오든 그 파일이 대신 재생됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adicione arquivos FLAC do app Arquivos, e cada um toca no lugar da música correspondente onde quer que ela apareça."
+            "value" : "Adicione arquivos FLAC ou M4A do app Arquivos, e cada um toca no lugar da música correspondente onde quer que ela apareça."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавьте файлы FLAC из приложения «Файлы», и каждый будет воспроизводиться вместо своей песни, где бы она ни встретилась."
+            "value" : "Добавьте файлы FLAC или M4A из приложения «Файлы», и каждый будет воспроизводиться вместо своей песни, где бы она ни встретилась."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dosyalar uygulamasından FLAC dosyaları ekleyin; her biri, parçası nerede çıkarsa çıksın onun yerine çalınır."
+            "value" : "Dosyalar uygulamasından FLAC veya M4A dosyaları ekleyin; her biri, parçası nerede çıkarsa çıksın onun yerine çalınır."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从“文件” App 添加 FLAC 文件，无论对应的歌曲出现在哪里，都会改为播放该文件。"
+            "value" : "从“文件” App 添加 FLAC 或 M4A 文件，无论对应的歌曲出现在哪里，都会改为播放该文件。"
           }
         }
       }
@@ -5549,6 +5549,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外观"
+          }
+        }
+      }
+    },
+    "Apple Lossless isn't supported yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless wird noch nicht unterstützt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless aún no es compatible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless n’est pas encore pris en charge"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless non è ancora supportato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Losslessにはまだ対応していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless는 아직 지원되지 않음"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless ainda não é compatível"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless пока не поддерживается"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Lossless henüz desteklenmiyor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚不支持 Apple Lossless"
           }
         }
       }

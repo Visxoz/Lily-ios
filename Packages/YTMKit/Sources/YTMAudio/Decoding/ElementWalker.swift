@@ -66,7 +66,8 @@ struct ElementWalker {
                 index += count
                 if carry.count == size {
                     try carry.withUnsafeBytes { try element(header, $0, offset) }
-                    carry.removeAll(keepingCapacity: true)
+                    // A movie holding its cover runs to megabytes, let go rather than held for the track's life
+                    carry.removeAll(keepingCapacity: size <= 64 << 10)
                     reading = nil
                 }
             } else if carry.isEmpty {

@@ -10,53 +10,59 @@ extension Fixtures {
         let scale = Float(1 << (bits - 1))
         let levels = signal(frames: frames).map { Int32(($0 * scale).rounded()) }
         let shift = Int32(32 - bits)
-        var interleaved = levels.flatMap { [$0 << shift, -$0 << shift] }
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".flac")
-        defer { try? FileManager.default.removeItem(at: url) }
         let depth = switch bits {
         case 20: kAppleLosslessFormatFlag_20BitSourceData
         case 24: kAppleLosslessFormatFlag_24BitSourceData
         default: kAppleLosslessFormatFlag_16BitSourceData
         }
-        var stored = AudioStreamBasicDescription(
+        let stored = AudioStreamBasicDescription(
             mSampleRate: rate, mFormatID: kAudioFormatFLAC, mFormatFlags: AudioFormatFlags(depth), mBytesPerPacket: 0,
             mFramesPerPacket: 4_096, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
         )
+        let file = try written(levels.flatMap { [$0 << shift, -$0 << shift] }, as: stored, in: kAudioFileFLACType)
+        return (file, levels.map { Float($0) / scale })
+    }
+
+    /// Stereo 32 bit `interleaved` as AudioToolbox's own encoder writes it, as afconvert does
+    static func written(_ interleaved: [Int32], as stored: AudioStreamBasicDescription, in type: AudioFileTypeID) throws -> Data {
+        var (interleaved, stored) = (interleaved, stored)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
         var created: ExtAudioFileRef?
-        try #require(ExtAudioFileCreateWithURL(url as CFURL, kAudioFileFLACType, &stored, nil, AudioFileFlags.eraseFile.rawValue, &created) == noErr)
+        try #require(ExtAudioFileCreateWithURL(url as CFURL, type, &stored, nil, AudioFileFlags.eraseFile.rawValue, &created) == noErr)
         let file = try #require(created)
         var client = AudioStreamBasicDescription(
-            mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mSampleRate: stored.mSampleRate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
             mBytesPerPacket: 8, mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0
         )
         let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         let chosen = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, size, &client)
-        let written = interleaved.withUnsafeMutableBytes { raw in
+        let wrote = interleaved.withUnsafeMutableBytes { raw in
             var list = AudioBufferList(
                 mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
             )
-            return ExtAudioFileWrite(file, UInt32(frames), &list)
+            return ExtAudioFileWrite(file, UInt32(raw.count / 8), &list)
         }
         let closed = ExtAudioFileDispose(file)
-        try #require(chosen == noErr && written == noErr && closed == noErr)
-        return (try Data(contentsOf: url), levels.map { Float($0) / scale })
+        try #require(chosen == noErr && wrote == noErr && closed == noErr)
+        return try Data(contentsOf: url)
     }
 
-    /// `file` as AudioToolbox's own FLAC reader opens it
-    static func withAudioToolbox<T>(_ file: Data, _ body: (AudioFileID) throws -> T) throws -> T {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".flac")
+    /// `file` as AudioToolbox's own reader of `type` opens it
+    static func withAudioToolbox<T>(_ file: Data, as type: AudioFileTypeID = kAudioFileFLACType, _ body: (AudioFileID) throws -> T) throws -> T {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try file.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         var opened: AudioFileID?
-        try #require(AudioFileOpenURL(url as CFURL, .readPermission, kAudioFileFLACType, &opened) == noErr)
+        try #require(AudioFileOpenURL(url as CFURL, .readPermission, type, &opened) == noErr)
         let audioFile = try #require(opened)
         defer { AudioFileClose(audioFile) }
         return try body(audioFile)
     }
 
-    /// The offset and size of each packet as AudioToolbox's own FLAC reader lists them
-    static func audioToolboxPackets(_ file: Data) throws -> [[Int]] {
-        try withAudioToolbox(file) { audioFile in
+    /// The offset and size of each packet as AudioToolbox's own reader lists them
+    static func audioToolboxPackets(_ file: Data, as type: AudioFileTypeID = kAudioFileFLACType) throws -> [[Int]] {
+        try withAudioToolbox(file, as: type) { audioFile in
             var count: UInt64 = 0
             var size = UInt32(MemoryLayout<UInt64>.size)
             try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyAudioDataPacketCount, &size, &count) == noErr)

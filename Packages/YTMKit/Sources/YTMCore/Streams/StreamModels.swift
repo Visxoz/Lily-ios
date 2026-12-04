@@ -18,7 +18,7 @@ public enum AudioQuality: String, Codable, CaseIterable, Hashable, Sendable {
 public enum AudioCodec: String, Codable, Hashable, Sendable {
     /// In WebM, 48 kHz.
     case opus
-    /// AAC-LC or HE-AAC in fragmented MP4.
+    /// AAC-LC or HE-AAC in fragmented MP4, or in the user's own plain file
     case aac
     /// The user's own file
     case flac
