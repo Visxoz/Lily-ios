@@ -272,9 +272,8 @@ final class Track {
         }
     }
 
-    /// Starts a seek run when the decoder seeks past the packets listed from the start and the file's index has a
-    /// point before it, and reads what has arrived of the run. `receive` ends it once the bytes from the start catch
-    /// up, so length, padding and sound end still wait for every byte.
+    /// Starts a seek run when the decoder seeks past the packets listed from the start and the file's index has a point before it
+    /// and reads what has arrived of the run, `receive` ends it once the bytes from the start catch up, so length, padding and sound end still wait for every byte
     private func aim() {
         guard let source, let decoder else { return }
         if let from = decoder.seekingFrom {

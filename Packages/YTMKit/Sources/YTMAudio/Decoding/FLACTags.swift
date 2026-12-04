@@ -169,9 +169,11 @@ public struct FileTags: Sendable, Equatable {
         }
     }
 
-    private static func header(_ file: FileHandle, at offset: Int64) throws -> ElementWalker.Header {
+    static func header(
+        _ file: FileHandle, at offset: Int64, count: Int = FLAC.maxBlockHeaderLength, _ parse: ElementWalker.HeaderReader = FLAC.header
+    ) throws -> ElementWalker.Header {
         try file.seek(toOffset: UInt64(offset))
-        guard let header = try (file.read(upToCount: FLAC.maxBlockHeaderLength) ?? Data()).withUnsafeBytes(FLAC.header) else {
+        guard let header = try (file.read(upToCount: count) ?? Data()).withUnsafeBytes(parse) else {
             throw AudioFailure.damaged
         }
         return header

@@ -1,9 +1,8 @@
 import AudioToolbox
 import Foundation
 
-/// AAC in fragmented MP4, as YouTube's 139, 140 and 141 come, or AAC or ALAC in a plain file listed by its sample tables,
-/// as the user's own `.m4a` files come, parsed here rather than by `AudioFileStream`, as it gives a packet split across two
-/// pieces of the download no offset in the file, which the index needs
+/// AAC in fragmented MP4 as YouTube's 139, 140 and 141 come, or AAC or ALAC in a plain `.m4a` by its sample tables
+/// Parsed here as `AudioFileStream` gives a packet split across two pieces no file offset, which the index needs
 final class MP4Demuxer: PacketSource {
     /// AAC encoders' usual priming, for files whose edit list or gapless note does not give it
     static let defaultPriming: Int64 = 2_112

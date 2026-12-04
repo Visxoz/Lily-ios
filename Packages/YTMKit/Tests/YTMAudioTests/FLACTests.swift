@@ -203,9 +203,8 @@ struct FLACTests {
         #expect(try DecodableFile(file).decode() == decoded(Array(repeating: tone, count: 3)))
     }
 
-    /// Zeros keep the last frame's CRC at zero, so its end moves through them as far as a verbatim frame, which
-    /// AudioToolbox takes, whether STREAMINFO's longest frame is unknown, understated or overstated, and a tag after
-    /// them leaves it there
+    /// Zeros keep the last frame's CRC at zero, so its end moves through them as far as a verbatim frame AudioToolbox takes
+    /// whether STREAMINFO's longest frame is unknown, understated or overstated, and a tag after them leaves it there
     @Test(arguments: [0, 100, 65_535])
     func decodesALastFrameFollowedByZeros(maxFrameSize: Int) throws {
         let blocks = distinctBlocks(3)

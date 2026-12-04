@@ -46,9 +46,8 @@ extension FLACTests {
         #expect(try DecodableFile(file).decode() == decoded(blocks))
     }
 
-    /// A corrupt sample byte costs its own frame alone, the next found within it, or with that one corrupt too the
-    /// frames starting within a verbatim frame's length, a chance header past it leaving its rate to STREAMINFO passed
-    /// over
+    /// A corrupt sample byte costs its own frame alone, the next found within it, or with that one corrupt too the frames
+    /// starting within a verbatim frame's length, a chance header past it leaving its rate to STREAMINFO passed over
     @Test(arguments: [[3], [3, 4]])
     func resyncsAfterACorruptFrame(corrupt: [Int]) throws {
         var blocks = distinctBlocks(10)
@@ -68,9 +67,8 @@ extension FLACTests {
         #expect(try DecodableFile(file).decode() == decoded(kept.map { blocks[$0] }))
     }
 
-    /// A damaged header costs its own frame alone, as the frame before ends where a sync code follows its CRC zero,
-    /// with STREAMINFO's longest frame unknown, or a header damaged only in its sync code, or in both so no header is
-    /// seen there
+    /// A damaged header costs its own frame alone, the one before ending where a sync code follows its CRC zero with
+    /// STREAMINFO's longest frame unknown, or a header damaged only in its sync code, or in both so no header shows
     @Test(arguments: [[4], [0], [0, 4]])
     func keepsTheFrameBeforeADamagedHeader(bytes: [Int]) throws {
         let blocks = distinctBlocks(10)
@@ -117,10 +115,8 @@ extension FLACTests {
         #expect(try decodable.decode() == decoded(kept.map { blocks[$0] }))
     }
 
-    /// A file cut short plays and reports the frames before the cut, its last frame left out though listed at a chance
-    /// CRC zero, but kept when the cut is at its end or within the next header, after a damaged last header or sync
-    /// code, or in a file cut from a longer one that keeps its STREAMINFO, tags after or not, while the whole file
-    /// keeps STREAMINFO's length
+    /// A cut file plays and reports the frames before the cut, its last left out though listed at a chance CRC zero, kept if cut at
+    /// its end or in the next header, after a damaged last header or sync code, or from a longer file keeping its STREAMINFO, tagged or not, a whole file keeping STREAMINFO's length
     @Test func reportsTheLengthACutFilePlays() throws {
         var blocks = distinctBlocks(10)
         // After the chance zero bytes that read as a header but for its sync code, so the cut falls within it
@@ -198,9 +194,8 @@ extension FLACTests {
         #expect(try DecodableFile(file).decode() == expected)
     }
 
-    /// A frame whose CRC checks but which the decoder fails costs that frame alone, not the rest of its batch, whether
-    /// later in the call after the restart, in a later batch or first in a call, while a failure straight after one
-    /// costs the rest of the batch, and blocks of 1,152 straddle the decoder's 8,192 frames of output
+    /// A frame whose CRC checks but which the decoder fails costs that frame alone, not the rest of its batch, whether later in the call
+    /// after the restart, in a later batch or first in a call, while a failure straight after one costs the rest of the batch, and blocks of 1,152 straddle the decoder's 8,192 frames of output
     @Test(arguments: [
         (64, [3, 100, 150], [3, 100, 150]), (64, [3, 132], [3, 132]), (64, [3, 4], Array(3..<68)),
         (1_152, [7], [7]), (1_152, [8], [8]), (1_152, [2, 15], [2, 15]),

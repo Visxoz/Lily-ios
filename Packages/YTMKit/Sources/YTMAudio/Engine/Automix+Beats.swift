@@ -98,9 +98,8 @@ extension Automix {
         return beats.anchor + Double(beat) * beats.period
     }
 
-    /// The beat in `onsets`, in hops: the comb grid near the likeliest lag, fitted through its onsets, and narrowed
-    /// (else none) should it hold one and a half beats or two. Nil unless the pulse is regular and the stretches
-    /// keep to it.
+    /// The beat in `onsets` in hops, the comb grid near the likeliest lag fitted through its onsets, narrowed or none
+    /// should it hold one and a half or two beats, nil unless the pulse is regular and the stretches keep to it
     static func beats(_ onsets: [Float], _ hits: [Float], hopRate: Double) -> Grid? {
         let n = onsets.count
         let minLag = Int((60 * hopRate / maxBPM).rounded(.down))

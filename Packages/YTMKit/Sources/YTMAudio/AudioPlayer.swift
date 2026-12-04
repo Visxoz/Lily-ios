@@ -61,9 +61,8 @@ import Network
         }
     }
 
-    /// The level each item is normalised to: 1 for YouTube's reference loudness, 0.5 for 6 dB under it, or nil to
-    /// play items as they are. Boosts are capped at 3 dB, and a limiter keeps peaks under full scale. A change
-    /// reaches the item playing once the few seconds already scheduled have played.
+    /// The level items are normalised to, 1 for YouTube's reference loudness, 0.5 for 6 dB under, nil plays them as is
+    /// Boosts cap at 3 dB, a limiter keeps peaks under full scale, and a change reaches the playing item after the seconds already scheduled
     public var normalise: Float? = 1 {
         didSet {
             let normalise = normalise

@@ -9,9 +9,8 @@ struct SeekAheadTests {
     /// and still ends on the exact frame once they have, with the file cached whole.
     @Test(arguments: [false, true]) func playsASeekAheadBeforeTheBytesBeforeIt(mp4: Bool) async throws {
         let samples = Fixtures.signal(frames: 960_000)
-        // Twenty one-second Clusters, or two fragments with an edit list to cut the end on, padded to span four
-        // blocks or more. The Cues put each Cluster a millisecond late and the sidx the second fragment 1,600 frames
-        // early, so the sound starts that far from where it was asked for.
+        // Twenty one-second Clusters, or two fragments with an edit list to cut the end on, padded to span four blocks or more
+        // Cues put each Cluster a millisecond late and the sidx the second fragment 1,600 frames early, so sound starts that far off
         let file = mp4
             ? try Fixtures.aacMP4(samples, rate: Fixtures.rate, edited: true, indexed: true, filler: 2 << 20)
             : try Fixtures.opusWebM(samples, cues: true, filler: 150_000)

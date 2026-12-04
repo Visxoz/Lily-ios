@@ -261,9 +261,8 @@ extension Automix {
                 return (heard, (old + (low - old) * filtered) * fade.fall)
             }
 
-            /// The outgoing item's first beat fades as the incoming comes in, and repeats a beat apart, each echo
-            /// darker and thinner, rung out by the end. Only the first beat fades and is sent, and only the last
-            /// rings out; a blend of a beat does both.
+            /// The outgoing's first beat fades as the incoming comes in and repeats a beat apart, each echo darker and thinner
+            /// rung out by the end, only the first beat fades and is sent, only the last rings out, a blend of one beat does both
             private mutating func echo(_ new: Pair, _ old: Pair, at frame: Int) -> (Pair, Pair) {
                 var (fadeIn, dry, send): (Float, Float, Float) = (1, 0, 0)
                 if frame < beat {

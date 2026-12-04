@@ -46,14 +46,13 @@ extension Fixtures {
 
     /// `file` as AudioToolbox's own reader of `type` opens it
     static func withAudioToolbox<T>(_ file: Data, as type: AudioFileTypeID = kAudioFileFLACType, _ body: (AudioFileID) throws -> T) throws -> T {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try file.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-        var opened: AudioFileID?
-        try #require(AudioFileOpenURL(url as CFURL, .readPermission, type, &opened) == noErr)
-        let audioFile = try #require(opened)
-        defer { AudioFileClose(audioFile) }
-        return try body(audioFile)
+        try onDisk(file, named: "file") { url in
+            var opened: AudioFileID?
+            try #require(AudioFileOpenURL(url as CFURL, .readPermission, type, &opened) == noErr)
+            let audioFile = try #require(opened)
+            defer { AudioFileClose(audioFile) }
+            return try body(audioFile)
+        }
     }
 
     /// The offset and size of each packet as AudioToolbox's own reader lists them

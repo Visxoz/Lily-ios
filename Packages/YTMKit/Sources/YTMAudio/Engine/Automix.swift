@@ -256,9 +256,8 @@ enum Automix {
         /// The bar lengths, and the incoming item's first downbeat, which they reach.
         fileprivate let bars: (lengths: Lengths, first: Double)?
 
-        /// Meets the beat as is while the drift stays under `maxDrift`, else with the outgoing varispeeded to the
-        /// incoming's period, folded to its own, should the speed be within `Varispeed.most` and its taps reach no
-        /// further back than `reach`.
+        /// Meets the beat as is while drift stays under `maxDrift`, else varispeeds the outgoing to the incoming's period
+        /// folded to its own, should the speed be within `Varispeed.most` and its taps reach no further back than `reach`
         fileprivate static func ways(out: Beats, next: Beats, end: Double, reach: Double, longest: Double, rate: Double) -> [Sync] {
             let period = fold(next.period, to: out.period)
             let (drift, speed) = (abs(1 / out.period - 1 / period), out.period / period)

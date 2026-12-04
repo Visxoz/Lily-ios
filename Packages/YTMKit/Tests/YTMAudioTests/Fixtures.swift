@@ -109,10 +109,8 @@ enum Fixtures {
         return Encoded(packets: packets, leadingFrames: Int(encoder.primeInfo.leadingFrames), cookie: encoder.magicCookie)
     }
 
-    /// The signal as Opus in WebM, its length set by DiscardPadding on the
-    /// last block. `chunked` writes a Segment and Clusters of unknown size, as a live encoder does.
-    /// `cues` writes a Cluster a second, each led by `filler` bytes of Void to span blocks, and Cues
-    /// before them a millisecond late, as YouTube's are.
+    /// The signal as Opus in WebM, its length set by DiscardPadding on the last block, `chunked` sizes Segment and Clusters unknown as live encoders do
+    /// `cues` writes a Cluster a second, each led by `filler` bytes of Void to span blocks, and Cues before them a millisecond late as YouTube's are
     static func opusWebM(_ samples: [Float], chunked: Bool = false, cues: Bool = false, filler: Int = 0) throws -> Data {
         let encoded = try encode(samples, format: kAudioFormatOpus)
         let padding = encoded.packets.count * 960 - encoded.leadingFrames - samples.count
@@ -161,10 +159,8 @@ enum Fixtures {
 
     // MARK: AAC in fragmented MP4
 
-    /// YouTube's DASH files have no edit list; `edited` adds one giving the
-    /// length and the priming, or `editStart` in its place. `indexed` adds a sidx before the fragments
-    /// whose first duration is 1,600 frames short, as YouTube's often are. `filler` ends each fragment with that
-    /// many bytes of free space, to span blocks.
+    /// YouTube's DASH files have no edit list, `edited` adds one giving the length and the priming, or `editStart` in its place
+    /// `indexed` adds a sidx before the fragments, its first duration 1,600 frames short as YouTube's often are, `filler` ends each with that many free bytes to span blocks
     static func aacMP4(
         _ samples: [Float], rate: Double = 44_100, edited: Bool = false, editStart: UInt64? = nil, indexed: Bool = false,
         filler: Int = 0

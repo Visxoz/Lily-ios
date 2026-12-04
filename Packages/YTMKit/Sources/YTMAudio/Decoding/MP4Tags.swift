@@ -63,15 +63,14 @@ extension FileTags {
     private static func movieBox(_ file: FileHandle, bytes: Int64) throws -> Data {
         var offset: Int64 = 0
         for _ in 0..<maxBoxes {
-            try file.seek(toOffset: UInt64(offset))
-            guard let header = try (file.read(upToCount: 16) ?? Data()).withUnsafeBytes(MP4.header), let size = header.size,
-                  size <= bytes - offset - Int64(header.length) else { throw AudioFailure.damaged }
-            if header.id == MP4.moov {
+            let box = try header(file, at: offset, count: 16, MP4.header)
+            guard let size = box.size, size <= bytes - offset - Int64(box.length) else { throw AudioFailure.damaged }
+            if box.id == MP4.moov {
                 // shortcut: a movie over 16 MB is damaged as playback finds it, read it in parts should covers grow so large
                 guard size <= ElementWalker.maxReadLength else { throw AudioFailure.damaged }
-                return try read(file, at: offset, count: header.length + Int(size))
+                return try read(file, at: offset, count: box.length + Int(size))
             }
-            offset += Int64(header.length) + size
+            offset += Int64(box.length) + size
         }
         throw AudioFailure.damaged
     }

@@ -164,9 +164,8 @@ final class PacketDecoder {
     /// The codec frame a pending seek needs its first packet from.
     var seekingFrom: Int64? { seeking?.from }
 
-    /// Carries on in `packets`, which list the file from its start, from the packet `old` would have given next. A
-    /// seek point's index time is rounded, so the frames are counted afresh from `packets`, which may move the
-    /// position by a few milliseconds but keeps the end's trim exact.
+    /// Carries on in `packets`, listed from the file's start, from the packet `old` would have given next
+    /// Seek times are rounded so frames are recounted, which may move the position by milliseconds but keeps the end's trim exact
     func follow(_ packets: PacketIndex, from old: PacketIndex) {
         guard seeking == nil else { return }
         guard nextPacket < old.count, let index = packets.index(ofOffset: old[nextPacket].offset) else {
