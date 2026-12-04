@@ -59,4 +59,12 @@ struct PlayerMarkersTests {
         await rig.settle()
         #expect(rig.player.markersError == nil, "dropped with its song")
     }
+
+    @Test func keepingAKeyAlreadyHeldEmptiesNothing() {
+        var cache = ["a": 1, "b": 2]
+        cache.keep(3, for: "a", limit: 2)
+        #expect(cache == ["a": 3, "b": 2])
+        cache.keep(4, for: "c", limit: 2)
+        #expect(cache == ["c": 4], "full, so a new one starts over")
+    }
 }

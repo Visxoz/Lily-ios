@@ -7,6 +7,22 @@ private func episode(_ id: String, show: String? = "PLshow") -> Track {
     Track(id: id, title: "Episode \(id)", artists: [ArtistRef(id: nil, name: "Show")], duration: 3600, episode: "", showId: show)
 }
 
+/// Its episodes file unreadable as a locked one is, until `unlock`
+private func lockedStore() throws -> (FileStore, unlock: () throws -> Void) {
+    let directory = URL.temporaryDirectory.appending(path: "ytm-episodes-\(UUID().uuidString)")
+    let store = FileStore(directory: directory)
+    var memory = EpisodeMemory()
+    memory.leave(episode("e"), at: 600, length: 3600)
+    memory.setSpeed(1.3, forShow: "PLshow")
+    memory.setSpeed(1.2, forShow: "PLother")
+    store.save(memory, to: .episodes)
+    #expect(store.load(EpisodeMemory.self, from: .episodes) == memory)
+    let path = directory.appending(path: "episodes.json").path(percentEncoded: false)
+    let permissions = { (mode: Int) in try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+    try permissions(0)
+    return (store, { try permissions(0o644) })
+}
+
 @MainActor
 struct EpisodeMemoryTests {
     @Test func keepsAPlaceAwayFromEitherEnd() {
@@ -50,6 +66,37 @@ struct EpisodeMemoryTests {
         let second = await started(Rig(store: first.store))
         await second.play([episode("e")])
         #expect(try #require(second.audio.played.last).from == 600)
+    }
+
+    @Test func aFileLockedAtLaunchIsReadOnReturn() async throws {
+        let (store, unlock) = try lockedStore()
+        let rig = await started(Rig(store: store))
+        await rig.player.loadEpisodes()
+        #expect(!rig.player.episodesLoaded, "still locked")
+        try unlock()
+        await rig.player.loadEpisodes()
+        await rig.play([episode("e")])
+        #expect(try #require(rig.audio.played.last).from == 600)
+        #expect(rig.audio.speed == 1.3)
+    }
+
+    @Test func whatPlaysWhileLockedOutlastsTheLateRead() async throws {
+        let (store, unlock) = try lockedStore()
+        let rig = await started(Rig(store: store))
+        await rig.play([episode("s")])
+        rig.player.setShowSpeed(1.5)
+        await rig.tick(at: 300)
+        await rig.play([episode("t")])
+        try unlock()
+        await rig.player.loadEpisodes()
+        #expect(rig.audio.speed == 1.5, "the show's speed this session stands")
+        rig.player.persistSession()
+
+        let saved = try #require(store.load(EpisodeMemory.self, from: .episodes))
+        #expect(saved.position(of: episode("s")) == 300)
+        #expect(saved.position(of: episode("e")) == 600, "the file's own kept")
+        #expect(saved.speed(of: episode("t")) == 1.5)
+        #expect(saved.speed(of: episode("x", show: "PLother")) == 1.2)
     }
 
     @Test func aPauseKeepsItsPlaceOverAnOlderSession() async throws {

@@ -340,9 +340,8 @@ extension PlayerController {
         publishPlayback()
     }
 
-    /// A Premium stream or a downloaded file gets one retry on the free stream without counting a second play;
-    /// otherwise the next song plays, until a few in a row fail.
-    /// fromCopy only for a stream the engine failed to play, whose kept copy goes, and if it played that copy it streams once
+    /// A Premium stream or a downloaded file retries once on the free stream without counting a second play, else the next song plays until a few in a row fail
+    /// fromCopy, set when the engine failed to play a stream, drops its kept copy, and a copy that failed streams once
     func playbackFailed(_ title: String, _ message: String, fromCopy: Bool? = nil) {
         Logger.playback.warning("playback failed: \(message, privacy: .public)")
         if let id = queue.current?.id { prefetcher.remove(id) }

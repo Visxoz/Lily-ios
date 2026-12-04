@@ -41,6 +41,12 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         Self.set(&speeds, id, speed, limit: Self.speedLimit)
     }
 
+    /// Puts `newer`'s entries first, a removal in it not carried over
+    mutating func merge(_ newer: EpisodeMemory) {
+        for kept in newer.positions.reversed() { Self.set(&positions, kept.id, kept.value, limit: Self.positionLimit) }
+        for kept in newer.speeds.reversed() { Self.set(&speeds, kept.id, kept.value, limit: Self.speedLimit) }
+    }
+
     /// Moves it first, the oldest going past `limit`
     private static func set(_ list: inout [Kept], _ id: String, _ value: Double?, limit: Int) {
         list.removeAll { $0.id == id }
@@ -111,6 +117,18 @@ extension PlayerController {
         // A write now makes a waiting one needless
         episodeSaving.cancel()
         store.save(episodes, to: .episodes)
+    }
+
+    /// Read again on return should the file have been locked at launch
+    public func loadEpisodes() async {
+        guard !episodesLoaded, let read = await Self.readEpisodes(store), !episodesLoaded else { return }
+        // Keeps what was set while locked, never yet written
+        var merged = read
+        merged.merge(episodes)
+        episodes = merged
+        episodesLoaded = true
+        applySpeed()
+        if merged != read { saveEpisodesSoon() }
     }
 
     @concurrent

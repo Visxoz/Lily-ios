@@ -37,7 +37,7 @@ extension PlayerController {
 
 extension Dictionary {
     mutating func keep(_ value: Value, for key: Key, limit: Int) {
-        if count >= limit { removeAll() }
+        if count >= limit, index(forKey: key) == nil { removeAll() }
         // Not the subscript, where a nil value removes the entry
         updateValue(value, forKey: key)
     }

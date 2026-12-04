@@ -36,6 +36,7 @@ struct LilyApp: App {
                 // Read again if the phone was locked at launch
                 Task { await app.player.replay.load() }
                 Task { await app.player.files.load() }
+                Task { await app.player.loadEpisodes() }
             default:
                 break
             }
