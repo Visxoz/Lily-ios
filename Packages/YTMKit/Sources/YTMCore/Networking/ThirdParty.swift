@@ -50,6 +50,12 @@ final class ThirdParty: Sendable {
         return try await HTTP.bytes(for: request, answered: { note($0, from: host) })
     }
 
+    /// Not joined as each caller moves its own file
+    func download(for request: URLRequest, session: URLSession = HTTP.clips) async throws -> URL {
+        let host = try admitted(request)
+        return try await HTTP.download(request, session: session, answered: { note($0, from: host) })
+    }
+
     /// Ended holds are kept, so a past `now` asks whether any hold ran since
     func isHeld(_ host: String, at now: ContinuousClock.Instant = .now) -> Bool {
         holds.withLock { holds in holds[host].map { $0 > now } ?? false }

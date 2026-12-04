@@ -7,7 +7,11 @@ import Testing
     private let other = Account(name: "Someone Else", handle: "@someone")
 
     private func roundTrip(_ settings: Settings) throws -> Settings {
-        try SettingsBackup.settings(from: SettingsBackup.data(of: settings))
+        try SettingsBackup.settings(from: SettingsBackup.data(of: settings), over: Settings())
+    }
+
+    private func file(_ settings: String) -> Data {
+        Data(#"{"app": "Lily", "version": 1, "settings": \#(settings)}"#.utf8)
     }
 
     @Test func carriesThePreferences() throws {
@@ -41,7 +45,7 @@ import Testing
         settings.saveHeadphoneProfile(buds)
         let data = try SettingsBackup.data(of: settings)
         #expect(!String(decoding: data, as: UTF8.self).contains(account.name))
-        let backup = try SettingsBackup.settings(from: data)
+        let backup = try SettingsBackup.settings(from: data, over: Settings())
         #expect(backup.account == nil && !backup.premiumAccount && !backup.noPremium && backup.pinsAccount == nil)
         #expect(backup.headphoneProfiles.isEmpty, "keyed by this phone's devices")
 
@@ -88,23 +92,56 @@ import Testing
         signedOut.keepPins(for: other)
         #expect(signedOut.pins(for: other).isEmpty, "unclaimed pins aren't taken")
         #expect(try roundTrip(unclaimed).pinned.isEmpty)
+
+        // A backup's pins without an owner never go to the phone's
+        var signedIn = Settings()
+        signedIn.account = account
+        _ = signedIn.togglePin(mine, for: account)
+        var unowned = Settings()
+        unowned.pinned = [card]
+        let backupOfUnowned = file(String(decoding: try JSONEncoder().encode(unowned), as: UTF8.self))
+        #expect(signedIn.restoring(try SettingsBackup.settings(from: backupOfUnowned, over: signedIn)).pins(for: account) == [mine])
+    }
+
+    @Test func keepsWhatTheBackupLacksOrCannotRead() throws {
+        var phone = Settings()
+        phone.speed = 1.2
+        phone.meteredQuality = .low
+        phone.radioMaxMinutes = 8
+        phone.blockedArtists = [ArtistRef(id: "UC1", name: "Currents")]
+        phone.equaliserPresets = [EqualiserPreset(name: "Mine", gains: Array(repeating: 2, count: 10))]
+        // As Lily for Windows writes it, most keys in its own spelling
+        let windows = file(#"{"look": "dark", "quality": "normal", "speed": 7, "radio_max_minutes": 5, "blocked_artists": [], "block_ai": true}"#)
+        var expected = phone
+        expected.look = .dark
+        expected.quality = .normal
+        #expect(phone.restoring(try SettingsBackup.settings(from: windows, over: phone)) == expected)
     }
 
     @Test func refusesAnyOtherFile() throws {
         let data = try SettingsBackup.data(of: Settings())
-        #expect(throws: YTMError.self) { try SettingsBackup.settings(from: data.prefix(data.count / 2)) }
+        #expect(throws: YTMError.self) { try SettingsBackup.settings(from: data.prefix(data.count / 2), over: Settings()) }
         let others = [
             #"{"look": "dark"}"#,
             #"{"app": "Other", "version": 1, "settings": {}}"#,
             #"{"app": "Lily", "version": 1}"#,
             #"{"app": "Lily", "version": 1, "settings": [1]}"#,
-            #"{"app": "Lily", "version": 2, "settings": {}}"#,
             #"{"app": "Lily", "version": 0, "settings": {}}"#,
             "[]",
         ]
         for json in others {
-            #expect(throws: YTMError.self) { try SettingsBackup.settings(from: Data(json.utf8)) }
+            #expect(throws: YTMError(.parse, String(localized: "This file isn't a Lily settings backup."))) {
+                try SettingsBackup.settings(from: Data(json.utf8), over: Settings())
+            }
         }
-        #expect(try SettingsBackup.settings(from: Data(#"{"app": "Lily", "version": 1, "settings": {}}"#.utf8)) == Settings())
+        #expect(throws: YTMError(.parse, String(localized: "This backup is from a newer version of Lily."))) {
+            try SettingsBackup.settings(from: Data(#"{"app": "Lily", "version": 2, "settings": {}}"#.utf8), over: Settings())
+        }
+        // Nothing this version reads, so nothing would change
+        for settings in ["{}", #"{"radio_max_minutes": 5, "block_ai": true}"#] {
+            #expect(throws: YTMError(.parse, String(localized: "This backup has no settings this version of Lily can use."))) {
+                try SettingsBackup.settings(from: file(settings), over: Settings())
+            }
+        }
     }
 }

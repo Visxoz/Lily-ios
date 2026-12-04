@@ -250,7 +250,7 @@ public actor MotionArtwork {
         }
     }
 
-    /// True once the server answered, whether or not with the clip
+    /// True once the server answered, whether or not with the clip, unless busy
     @concurrent
     private static func sharpen(_ file: URL, from sharper: URL, in directory: URL) async -> Bool {
         do {
@@ -261,7 +261,8 @@ public actor MotionArtwork {
             trim(directory, keeping: beside)
             return true
         } catch {
-            guard let status = (error as? YTMError)?.status else { return false }
+            // A busy host is held, so the next play asks only once the hold ends
+            guard let status = (error as? YTMError)?.status, status != 429 else { return false }
             // Tidal has no full size one, so the kept clip stays as it is
             if !HTTP.isTransient(status: status) { removexattr(file.path(percentEncoded: false), sharperName, 0) }
             return true
@@ -270,7 +271,7 @@ public actor MotionArtwork {
 
     /// Tidal's 1280 clip, off metered networks only
     private static func downloadFullSize(_ sharper: URL) async throws -> URL {
-        try await HTTP.download(MotionLookup.request(sharper, cellular: false))
+        try await ThirdParty.shared.download(for: MotionLookup.request(sharper, cellular: false))
     }
 
     /// Named as a clip so the trim takes it, should it be no use
@@ -315,7 +316,7 @@ public actor MotionArtwork {
             }
             // A cancel the sharper one swallowed asks for no other
             if sharp == nil { try Task.checkCancellation() }
-            let downloaded = if let sharp { sharp } else { try await HTTP.download(MotionLookup.request(media, cellular: cellular)) }
+            let downloaded = if let sharp { sharp } else { try await ThirdParty.shared.download(for: MotionLookup.request(media, cellular: cellular)) }
             // Gone once moved or cut into another file.
             defer { try? FileManager.default.removeItem(at: downloaded) }
             // Only a Canvas is cut, as Apple's and Tidal's come in their shape already

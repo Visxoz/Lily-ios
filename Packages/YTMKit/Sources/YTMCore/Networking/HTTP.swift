@@ -178,11 +178,13 @@ enum HTTP {
     }
 
     /// To a temporary file the caller moves, so a large body never sits in memory; checked as `data` is, without retries.
-    static func download(_ request: URLRequest) async throws -> URL {
+    static func download(_ request: URLRequest, session: URLSession, answered: (HTTPURLResponse) -> Void) async throws -> URL {
         guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
         do {
-            let (file, response) = try await clips.download(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let (file, response) = try await session.download(for: request)
+            let http = response as? HTTPURLResponse
+            if let http { answered(http) }
+            let status = http?.statusCode ?? 0
             guard (200..<300).contains(status) else {
                 try? FileManager.default.removeItem(at: file)
                 throw YTMError(status: status)

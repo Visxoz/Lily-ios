@@ -62,6 +62,16 @@ private final class BusyServer: URLProtocol {
         #expect(BusyServer.requests.withLock(\.self) == 3)
     }
 
+    @Test func aClipDownloadHoldsABusyHostAndLeavesItAlone() async throws {
+        BusyServer.reset([(429, [:])])
+        let thirdParty = ThirdParty()
+        let clip = URLRequest(url: try #require(URL(string: "https://resources.tidal.com/videos/clip.mp4")))
+        await #expect(throws: YTMError(status: 429)) { try await thirdParty.download(for: clip, session: session) }
+        #expect(thirdParty.isHeld("resources.tidal.com"))
+        await #expect(throws: YTMError(status: 429)) { try await thirdParty.download(for: clip, session: session) }
+        #expect(BusyServer.requests.withLock(\.self) == 1, "on hold, so not asked")
+    }
+
     @Test func aHoldOnlyLengthens() throws {
         let thirdParty = ThirdParty()
         let start = ContinuousClock.now

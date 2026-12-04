@@ -5617,6 +5617,70 @@
         }
       }
     },
+    "Applies a backup's settings. Any it doesn't have stay as they are." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übernimmt die Einstellungen einer Sicherung. Was sie nicht enthält, bleibt unverändert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica la configuración de una copia de seguridad. Lo que no incluya se queda como está."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applique les réglages d’une sauvegarde. Ceux qu’elle ne contient pas restent inchangés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applica le impostazioni di un backup. Quelle che non contiene restano invariate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックアップの設定を適用します。含まれていない設定はそのままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업한 설정을 적용합니다. 백업에 없는 설정은 그대로 유지됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica os ajustes de um backup. Os que ele não tiver continuam como estão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применяет настройки из резервной копии. Отсутствующие в ней остаются без изменений."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yedekteki ayarları uygular. Yedekte olmayanlar olduğu gibi kalır."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用备份中的设置。备份中没有的设置保持不变。"
+          }
+        }
+      }
+    },
     "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music or Tidal cover." : {
       "localizations" : {
         "de" : {
@@ -27378,70 +27442,6 @@
         }
       }
     },
-    "Replaces your settings with a backup's." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ersetzt deine Einstellungen durch die einer Sicherung."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reemplaza tu configuración por la de una copia de seguridad."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remplace vos réglages par ceux d’une sauvegarde."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sostituisce le impostazioni con quelle di un backup."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定をバックアップの内容に置き換えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "현재 설정을 백업한 설정으로 대체합니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Substitui seus ajustes pelos de um backup."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Заменяет текущие настройки настройками из резервной копии."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ayarlarınızı yedekteki ayarlarla değiştirir."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用备份中的设置替换当前设置。"
-          }
-        }
-      }
-    },
     "Replay" : {
       "localizations" : {
         "de" : {
@@ -37456,6 +37456,70 @@
         }
       }
     },
+    "This backup has no settings this version of Lily can use." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sicherung enthält keine Einstellungen, die diese Version von Lily verwenden kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta copia de seguridad no contiene ninguna configuración que esta versión de Lily pueda usar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette sauvegarde ne contient aucun réglage utilisable par cette version de Lily."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo backup non contiene impostazioni utilizzabili da questa versione di Lily."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバックアップには、このバージョンのLilyで使える設定がありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 백업에는 이 버전의 Lily에서 사용할 수 있는 설정이 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este backup não tem ajustes que esta versão do Lily possa usar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой резервной копии нет настроек, которые может использовать эта версия Lily."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu yedekte Lily’nin bu sürümünün kullanabileceği ayar yok."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此备份中没有此版本的 Lily 可以使用的设置。"
+          }
+        }
+      }
+    },
     "This backup is from a newer version of Lily." : {
       "localizations" : {
         "de" : {
@@ -43312,70 +43376,6 @@
         }
       }
     },
-    "Your current settings will be replaced with the backup's." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deine aktuellen Einstellungen werden durch die der Sicherung ersetzt."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tu configuración actual se reemplazará por la de la copia de seguridad."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vos réglages actuels seront remplacés par ceux de la sauvegarde."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le impostazioni attuali verranno sostituite con quelle del backup."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "現在の設定がバックアップの内容に置き換えられます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "현재 설정이 백업의 설정으로 대체됩니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Seus ajustes atuais serão substituídos pelos do backup."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Текущие настройки будут заменены настройками из резервной копии."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Geçerli ayarlarınız yedekteki ayarlarla değiştirilecek."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你当前的设置将被备份中的设置替换。"
-          }
-        }
-      }
-    },
     "Your file" : {
       "localizations" : {
         "de" : {
@@ -43756,6 +43756,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的资料库和历史记录来自你的 YouTube 账户。"
+          }
+        }
+      }
+    },
+    "Your settings will change to the backup's. Any it doesn't have stay as they are." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Einstellungen übernehmen die der Sicherung. Was sie nicht enthält, bleibt unverändert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu configuración cambiará a la de la copia de seguridad. Lo que no incluya se quedará como está."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos réglages seront modifiés selon la sauvegarde. Ceux qu’elle ne contient pas resteront inchangés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le impostazioni verranno modificate in base al backup. Quelle che non contiene resteranno invariate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定がバックアップの内容に変更されます。含まれていない設定はそのままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정이 백업의 설정으로 변경됩니다. 백업에 없는 설정은 그대로 유지됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seus ajustes passarão a ser os do backup. Os que ele não tiver continuarão como estão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки будут изменены на настройки из резервной копии. Отсутствующие в ней останутся без изменений."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ayarlarınız yedektekilerle değiştirilecek. Yedekte olmayanlar olduğu gibi kalacak."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的设置将更改为备份中的设置。备份中没有的设置保持不变。"
           }
         }
       }

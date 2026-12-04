@@ -25,7 +25,7 @@ struct BackupRows: View {
             case .failure(let error): app.showToast("\(sentence(for: error))")
             }
         }
-        SettingRow(label: "Restore settings", detail: "Replaces your settings with a backup's.") {
+        SettingRow(label: "Restore settings", detail: "Applies a backup's settings. Any it doesn't have stay as they are.") {
             PillButton(title: "Restore", small: true) { importing = true }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -38,12 +38,12 @@ struct BackupRows: View {
         ) { restored in
             Button("Cancel", role: .cancel) {}
             Button("Restore") {
-                // Merged now, as the session may have changed while the alert was up
+                // What restoring keeps is the session's now, the rest the backup lacks is as when picked
                 app.settings.value = app.settings.value.restoring(restored)
                 app.showToast("Settings restored")
             }
         } message: { _ in
-            Text("Your current settings will be replaced with the backup's.")
+            Text("Your settings will change to the backup's. Any it doesn't have stay as they are.")
         }
     }
 
@@ -60,7 +60,9 @@ struct BackupRows: View {
     private func read(_ picked: Result<URL, any Error>) async {
         do {
             // Backups are a few KB, past 1 MB isn't one
-            restoring = try await offMain { try SettingsBackup.settings(from: PickedFile.data(at: picked.get(), limit: 1_000_000) ?? Data()) }
+            restoring = try await offMain { [settings = app.settings.value] in
+                try SettingsBackup.settings(from: PickedFile.data(at: picked.get(), limit: 1_000_000) ?? Data(), over: settings)
+            }
         } catch {
             app.showToast("\(sentence(for: error))")
         }

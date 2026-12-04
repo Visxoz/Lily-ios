@@ -274,15 +274,20 @@ public struct Settings: Codable, Equatable, Sendable {
         a.handle == nil && b.handle == nil ? a.name == b.name : a.handle == b.handle
     }
 
-    /// Reads each setting on its own, so an unreadable one resets alone rather than taking an opt-out such as
-    /// `youtubeHistory` with it.
     public init(from decoder: any Decoder) throws {
-        self.init()
+        try self.init(from: decoder, over: Settings())
+        // Older versions had the one quality for every network
+        if (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(AudioQuality.self, forKey: .meteredQuality)) == nil {
+            meteredQuality = quality
+        }
+    }
+
+    /// Reads each setting on its own over `base`, so one the file lacks or cannot read keeps its value there
+    init(from decoder: any Decoder, over base: Settings) throws {
+        self = base
         let file = try decoder.container(keyedBy: CodingKeys.self)
         file.read(&muted, .muted)
         file.read(&quality, .quality)
-        // Older versions had the one quality for every network
-        meteredQuality = quality
         file.read(&meteredQuality, .meteredQuality)
         file.read(&normalise, .normalise)
         // Older versions kept it as on or off, which is Normal or Off.
@@ -308,12 +313,14 @@ public struct Settings: Codable, Equatable, Sendable {
         if let gains = try? file.decodeIfPresent([Float].self, forKey: .equaliserGains), let gains = Self.equaliserGains(gains) {
             equaliserGains = gains
         }
-        let presets: [EqualiserPreset] = file.readEach(.equaliserPresets) ?? []
-        equaliserPresets = Array(presets.filter {
-            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.gains.count == Self.equaliserFrequencies.count
-        }.prefix(Self.maxEqualiserPresets))
-        let profiles: [HeadphoneProfile] = file.readEach(.headphoneProfiles) ?? []
-        headphoneProfiles = Array(profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles))
+        if let presets: [EqualiserPreset] = file.readEach(.equaliserPresets) {
+            equaliserPresets = Array(presets.filter {
+                !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.gains.count == Self.equaliserFrequencies.count
+            }.prefix(Self.maxEqualiserPresets))
+        }
+        if let profiles: [HeadphoneProfile] = file.readEach(.headphoneProfiles) {
+            headphoneProfiles = Array(profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles))
+        }
         file.read(&crossfeed, .crossfeed)
         file.read(&widen, .widen)
         file.read(&mono, .mono)
@@ -341,19 +348,24 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&smartDownloadCount, .smartDownloadCount) { $0 > 0 }
         file.read(&foldToScrub, .foldToScrub)
         file.read(&account, .account)
-        pinned = file.readEach(.pinned) ?? []
+        if let pins: [Card] = file.readEach(.pinned) { pinned = pins }
         file.read(&pinsAccount, .pinsAccount)
         // Older versions pinned playlists alone, by ID, for the account then signed in; Library's cards title them.
         if pinned.isEmpty, let ids = try? file.decodeIfPresent([String].self, forKey: .pinned), !ids.isEmpty {
             pinned = ids.map { Card(kind: .playlist, id: $0, title: "") }
             pinsAccount = account
         }
-        blockedArtists = file.readEach(.blockedArtists) ?? []
+        if let artists: [ArtistRef] = file.readEach(.blockedArtists) { blockedArtists = artists }
         file.read(&blockAI, .blockAI)
         file.read(&albumsByArtist, .albumsByArtist)
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)
         file.read(&swipeLeft, .swipeLeft)
+    }
+
+    /// Throws for anything but an object
+    static func namesAny(_ decoder: any Decoder) throws -> Bool {
+        try !decoder.container(keyedBy: CodingKeys.self).allKeys.isEmpty
     }
 
     /// Older versions had six bands, which are carried over to the ten by interpolating in log-frequency between
