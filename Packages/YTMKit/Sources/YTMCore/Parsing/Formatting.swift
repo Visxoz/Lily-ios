@@ -41,7 +41,7 @@ public enum Formatting {
 
     /// `items` then their length, as headers word a list
     static func counted(_ items: String, seconds: Int) -> String {
-        ([items] + [totalTime(seconds: seconds)].compactMap(\.self)).joined(separator: " • ")
+        totalTime(seconds: seconds).map { "\(items) • \($0)" } ?? items
     }
 
     static func songs(_ n: Int, seconds: Int) -> String {

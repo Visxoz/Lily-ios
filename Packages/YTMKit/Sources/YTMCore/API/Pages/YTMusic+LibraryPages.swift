@@ -36,7 +36,7 @@ extension YTMusic {
         switch list {
         case .songs:
             let shelf = try await libraryShelf(list)
-            return Self.songsPage(header, LibraryList.items(shelf), next: Renderers.continuation(shelf))
+            return Self.songsPage(header, shelf)
         case .playlists:
             cards = try await libraryPlaylists(all: true).cards
         case .albums, .artists, .podcasts:
@@ -75,12 +75,12 @@ extension YTMusic {
         return try Self.ofAccount(try await request(), message)
     }
 
-    /// The first batch, `more` fetches the rest
-    static func songsPage(_ header: PageHeader, _ items: [JSON], next token: String?) -> Page {
+    /// The shelf's first batch, `more` fetches the rest
+    static func songsPage(_ header: PageHeader, _ shelf: JSON) -> Page {
         var seen = Set<String>()
-        let (tracks, fetched) = Renderers.playlistRows(items, seen: &seen)
+        let (tracks, fetched) = Renderers.playlistRows(LibraryList.items(shelf), seen: &seen)
         guard let section = Section.tracks("", tracks, mode: .section) else { return Page(header: header, sections: []) }
-        return Page(header: header, sections: [section], more: token.map { .tracks(token: $0, seen: seen, fetched: fetched) })
+        return Page(header: header, sections: [section], more: Renderers.continuation(shelf).map { .tracks(token: $0, seen: seen, fetched: fetched) })
     }
 
     private static func librarySection(_ list: LibraryList, _ shelf: JSON) -> Section? {

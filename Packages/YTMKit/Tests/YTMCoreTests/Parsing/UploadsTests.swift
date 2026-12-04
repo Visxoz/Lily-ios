@@ -70,7 +70,7 @@ import Testing
         let shelf = Renderers.uploadsShelf(in: response)
         let token = Renderers.continuation(shelf)
         #expect(token == "NEXT")
-        let page = YTMusic.songsPage(PageHeader(title: "Uploads"), LibraryList.items(shelf), next: token)
+        let page = YTMusic.songsPage(PageHeader(title: "Uploads"), shelf)
         #expect(page.headerTracks.count == 1, "the Shuffle all row isn't a song")
         let track = try #require(page.headerTracks.first)
         #expect(track.id == "up1" && track.title == "Paper Boats" && track.duration == 346)

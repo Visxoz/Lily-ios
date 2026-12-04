@@ -109,9 +109,8 @@ enum HomeFeed {
         return .cards(shelf)
     }
 
-    /// YouTube orders shelves differently each load, so each in `shelfOrder` is held until all above it arrive and
-    /// Home never moves what's shown. Once `done`, only `shelfOrder`'s shelves are kept, or the whole feed if none
-    /// came, and with no Song mixes the first song list of another title stands in, should YouTube rename it again.
+    /// YouTube reorders shelves each load, so each in `shelfOrder` waits for those above it and Home never moves, once `done`
+    /// only they are kept, or the whole feed if none came, and another song list stands in for a missing Song mixes
     static func release(_ held: inout [Section], after shown: [Section], done: Bool) -> [Section] {
         var out: [Section] = []
         if done, shown.isEmpty, !held.contains(where: { shelfOrder.contains($0.title) }) {

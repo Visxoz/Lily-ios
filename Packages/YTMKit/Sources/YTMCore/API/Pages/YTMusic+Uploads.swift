@@ -14,7 +14,7 @@ extension YTMusic {
         }
         let shelf = Renderers.uploadsShelf(in: try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(browseId) })
         let header = PageHeader(label: String(localized: "Library"), title: title)
-        if songs { return Self.songsPage(header, LibraryList.items(shelf), next: Renderers.continuation(shelf)) }
+        if songs { return Self.songsPage(header, shelf) }
         return Self.cardsPage(header, try await libraryCards(shelf, all: true))
     }
 
@@ -27,6 +27,6 @@ extension YTMusic {
     static func uploadedArtist(_ response: JSON) -> Page {
         let shelf = Renderers.uploadsShelf(in: response)
         let header = PageHeader(label: String(localized: "Artist"), title: response["header", "musicHeaderRenderer", "title"].text ?? "")
-        return songsPage(header, LibraryList.items(shelf), next: Renderers.continuation(shelf))
+        return songsPage(header, shelf)
     }
 }
