@@ -14,12 +14,6 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
         return ArtworkColours(vivid: ArtworkPalette.vivid(accent), mesh: mesh)
     }
 
-    /// Nil when the artwork can't be had.
-    static func of(url: String, pixelEdge: Int) async -> ArtworkColours? {
-        guard let image = await image(url, pixelEdge: pixelEdge) else { return nil }
-        return await of(image)
-    }
-
     /// Made once, as Core Image contexts are costly to set up and safe to share.
     private static let context = CIContext(options: [.cacheIntermediates: false])
 

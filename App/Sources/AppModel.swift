@@ -230,14 +230,9 @@ final class AppModel {
             artwork = nil
             return
         }
-        let colours: ArtworkColours?
-        // At 3x, the scale the shared pixel sizes are set for, so the card a song started from is found.
-        if let image = ArtworkImage.cachedAnySize(url, preferring: ImagePipeline.smallEdge, scale: 3) {
-            colours = await ArtworkColours.of(image)
-        } else {
-            colours = await ArtworkColours.of(url: url, pixelEdge: ImagePipeline.smallEdge)
-        }
-        guard let colours, !Task.isCancelled else { return }
+        guard let image = await LyricCard.artwork(url), !Task.isCancelled else { return }
+        let colours = await ArtworkColours.of(image)
+        guard !Task.isCancelled else { return }
         artwork = colours
     }
 

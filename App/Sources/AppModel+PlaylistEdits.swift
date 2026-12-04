@@ -11,9 +11,8 @@ extension AppModel {
         return id
     }
 
-    /// Applies `change` to the route's cached copy and to `model`'s page, answering what it gave there, else in the
-    /// cache. Counted, so a load asked for before it never puts it back. The copy then counts as fresh, as YouTube may
-    /// not show the edit yet; without `renewing`, one already expired stays so.
+    /// Applies `change` to the cached copy and `model`'s page, answering the page's result, else the cache's,
+    /// Counted so an older load can't undo it, the copy then fresh as YouTube may lag, unless `renewing` is off and it had expired
     @discardableResult
     func editPage<R>(_ route: Route, shown model: PageModel?, renewing: Bool = true, _ change: (inout Page) -> R?) -> R? {
         pageEdits[route, default: 0] += 1
