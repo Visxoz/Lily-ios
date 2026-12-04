@@ -230,16 +230,19 @@ struct FLACTests {
     }
 
     /// A damaged header costs its own frame alone, as the frame before ends where a sync code follows its CRC zero,
-    /// with STREAMINFO's longest frame unknown, or its sync code so no header is seen there
-    @Test(arguments: [4, 0])
-    func keepsTheFrameBeforeADamagedHeader(byte: Int) throws {
+    /// with STREAMINFO's longest frame unknown, or a header damaged only in its sync code, or in both so no header is
+    /// seen there
+    @Test(arguments: [[4], [0], [0, 4]])
+    func keepsTheFrameBeforeADamagedHeader(bytes: [Int]) throws {
         let blocks = distinctBlocks(10)
         let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
         let size = frames[0].count
         var file = FLACWriter.stream(frames, blockSizes: 64...64, total: 640)
         let start = file.count - frames.joined().count
         // Frame 5's number, which its CRC-8 then fails, or its first sync byte
-        file[start + 5 * size + byte] ^= 0x01
+        for byte in bytes {
+            file[start + 5 * size + byte] ^= 0x01
+        }
         let kept = (0..<10).filter { $0 != 5 }
         for piece in [1, 7, file.count] {
             let source = try Fixtures.parse(file, piece: piece)
@@ -276,10 +279,13 @@ struct FLACTests {
     }
 
     /// A file cut short plays and reports the frames before the cut, its last frame left out though listed at a chance
-    /// CRC zero, but kept when the cut is at its end or within the next header, after a damaged last header, or in a
-    /// file cut from a longer one that keeps its STREAMINFO, while the whole file keeps STREAMINFO's length
+    /// CRC zero, but kept when the cut is at its end or within the next header, after a damaged last header or sync
+    /// code, or in a file cut from a longer one that keeps its STREAMINFO, tags after or not, while the whole file
+    /// keeps STREAMINFO's length
     @Test func reportsTheLengthACutFilePlays() throws {
         var blocks = distinctBlocks(10)
+        // After the chance zero bytes that read as a header but for its sync code, so the cut falls within it
+        blocks[4].replaceSubrange(21..<23, with: [0x1234, 0x1908])
         blocks[4] = matching(blocks[4], at: 20, number: 4)
         let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
         let size = frames[0].count
@@ -287,14 +293,18 @@ struct FLACTests {
         let start = file.count - frames.joined().count
         var damaged = file
         damaged[start + 9 * size + 4] ^= 0x01
+        var unsynced = file
+        unsynced[start + 9 * size] ^= 0x01
         let cut = distinctBlocks(3)
         let later = cut.enumerated().map { FLACWriter.frame($1, number: $0 + 5) }
         let fromLonger = FLACWriter.stream(later, blockSizes: 64...64, total: 640)
-        let cases = [
-            (file.prefix(start + 4 * size + 9 + 2 * 21 + 4), Array(blocks[..<4])), (file, blocks),
+        let cases: [(Data, [[Int16]])] = [
+            (file.prefix(start + 4 * size + 9 + 2 * 21 + 4), Array(blocks[..<4])),
+            (file.prefix(start + 4 * size + 9 + 2 * 21 + 2), Array(blocks[..<4])), (file, blocks),
             (file.prefix(start + 5 * size), Array(blocks[..<5])),
             (file.prefix(start + 5 * size + 3), Array(blocks[..<5])),
-            (damaged, Array(blocks[..<9])), (fromLonger, cut),
+            (damaged, Array(blocks[..<9])), (unsynced, Array(blocks[..<9])), (fromLonger, cut),
+            (fromLonger + Self.id3v1, cut), (fromLonger + Self.apeThenID3v1, cut),
         ]
         for (index, (data, played)) in cases.enumerated() {
             let decodable = try DecodableFile(data)
@@ -307,16 +317,17 @@ struct FLACTests {
         }
     }
 
-    /// A frame listed whole before a damaged sync code is still dropped once a chance CRC zero moves its end into the
-    /// rival, as it then overlaps it
+    /// A frame listed whole before a damaged sync code and header is still dropped once a chance CRC zero moves its end
+    /// into the rival, as it then overlaps it
     @Test func dropsAListedFrameRunningIntoTheRival() throws {
         var blocks = distinctBlocks(10)
         let size = FLACWriter.frame(blocks[0], number: 0).count
         let build = { (blocks: [[Int16]]) in
             let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
             var file = FLACWriter.stream(frames, blockSizes: 64...4_096, total: 640)
-            // Frame 4's sync code
+            // Frame 4's sync code and number, so no header shows there
             file[file.count - 6 * size] ^= 0x55
+            file[file.count - 6 * size + 4] ^= 0x55
             return file
         }
         let start = build(blocks).count - 10 * size

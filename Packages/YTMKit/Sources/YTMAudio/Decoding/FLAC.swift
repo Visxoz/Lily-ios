@@ -132,7 +132,7 @@ enum FLAC {
 
     enum Candidate {
         case frame(FrameHeader)
-        /// A frame's sync code with a header that is not valid
+        /// A frame's sync code with a header that is not valid, or a header that would play with a damaged sync code
         case damaged
         /// An ID3v1, ID3v2 or APEv2 tag, as some files carry after the last frame
         case trailer
@@ -160,13 +160,15 @@ enum FLAC {
         var reader = ByteReader(bytes)
         do {
             let head = try reader.uint(4)
-            guard head >> 17 == 0x7FFC else { return .invalid }
+            // A header that would play but for its sync code is a damaged frame's, checked as if the sync were whole
+            let synced = head >> 17 == 0x7FFC
+            let failed: Candidate = synced ? .damaged : .invalid
             let sizeCode = Int(head >> 12 & 0xF)
             let rateCode = Int(head >> 8 & 0xF)
             let channelCount = channels(Int(head >> 4 & 0xF))
             let depth = depths[Int(head >> 1 & 0x7)]
             guard head & 1 == 0, sizeCode != 0, rateCode != 15, channelCount != 0, depth != nil,
-                  let number = try codedNumber(&reader) else { return .damaged }
+                  let number = try codedNumber(&reader) else { return failed }
             let blockSize: Int
             switch sizeCode {
             case 1: blockSize = 192
@@ -183,9 +185,12 @@ enum FLAC {
             default: rate = rates[rateCode]
             }
             let length = reader.offset
-            guard try reader.uint(1) == UInt64(crc8(UnsafeRawBufferPointer(rebasing: bytes[..<length]))) else { return .damaged }
+            let sync = withUnsafeBytes(of: UInt16(0xFFF8 | head >> 16 & 1).bigEndian) { crc8($0) }
+            let crc = crc8(UnsafeRawBufferPointer(rebasing: bytes[2..<length]), from: sync)
+            guard try reader.uint(1) == UInt64(crc) else { return failed }
             let plays = channelCount == stream.channels && depth == stream.bitsPerSample && rate == stream.sampleRate
                 && blockSize <= stream.maxBlockSize
+            guard synced else { return plays ? .damaged : .invalid }
             return .frame(FrameHeader(number: number, blockSize: blockSize, varies: head >> 16 & 1 == 1, plays: plays))
         } catch {
             return .incomplete
@@ -224,8 +229,8 @@ enum FLAC {
     static let crc16Table = table(polynomial: UInt16(0x8005))
     private static let crc8Table = table(polynomial: UInt8(0x07))
 
-    static func crc8(_ bytes: UnsafeRawBufferPointer) -> UInt8 {
-        crc8Table.withUnsafeBufferPointer { table in bytes.reduce(0) { table[Int($0 ^ $1)] } }
+    static func crc8(_ bytes: UnsafeRawBufferPointer, from crc: UInt8 = 0) -> UInt8 {
+        crc8Table.withUnsafeBufferPointer { table in bytes.reduce(crc) { table[Int($0 ^ $1)] } }
     }
 
     /// A byte's step of the frame's CRC, `table` being `crc16Table`, read unchecked as it runs on every byte

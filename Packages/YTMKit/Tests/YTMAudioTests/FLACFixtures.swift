@@ -86,7 +86,7 @@ enum FLACWriter {
     static func frame(_ samples: [Int16], number: Int, varies: Bool = false, deferring: Bool = false, channels: Int = 1) -> [UInt8] {
         var header: [UInt8] = [0xFF, varies ? 0xF9 : 0xF8, deferring ? 0x70 : 0x79, UInt8(channels - 1) << 4 | 0x08]
         header += coded(number) + MP4Writer.u16(UInt16(samples.count - 1))
-        header.append(header.withUnsafeBytes(FLAC.crc8))
+        header.append(header.withUnsafeBytes { FLAC.crc8($0) })
         let subframe: [UInt8] = [0x02] + samples.flatMap { MP4Writer.u16(UInt16(bitPattern: $0)) }
         let body = header + Array(repeatElement(subframe, count: channels).joined())
         return body + MP4Writer.u16(crc16(body))

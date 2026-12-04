@@ -21,8 +21,8 @@ final class FLACDemuxer: PacketSource {
     private var position: Int64 = 0
     /// The frame being read, listed once its CRC first checks and moved on at each later match
     private var reading: (offset: Int64, frames: Int, listed: Bool)?
-    /// A CRC zero before a sync code that is not the next frame's, where the frame being read ends unless it reads on
-    /// to the next frame's header, with the header there unless damaged
+    /// A CRC zero before a sync code that is not the next frame's, a header damaged in its sync code or a tag, where the
+    /// frame being read ends unless it reads on to the next frame's header, with the header there unless damaged
     private var held: (offset: Int64, header: FLAC.FrameHeader?)?
     /// First header numbered ahead within the frame being read, taken in its place once its own CRC checks
     private var rival: (offset: Int64, header: FLAC.FrameHeader, crc: UInt16)?
@@ -43,9 +43,11 @@ final class FLACDemuxer: PacketSource {
 
     var trailingFrames: Int64 {
         guard let total = stream?.totalSamples, total > 0 else { return 0 }
+        // Bytes held back show a header cut short only with a sync code
+        let cutHeader = carry.first == 0xFF && (carry.count == 1 || carry[1] & 0xFE == 0xF8)
         // A last frame short of STREAMINFO's count read on past its listed end ended at a chance CRC zero, so is cut
         if let reading, reading.listed, held == nil, expected - base < total,
-           listedEnd < position - Int64(carry.count) {
+           listedEnd < position - (cutHeader ? Int64(carry.count) : 0) {
             return Int64(reading.frames)
         }
         return max(packets.firstFrame + packets.frames - total, 0)
@@ -176,8 +178,6 @@ final class FLACDemuxer: PacketSource {
                         if try boundary(header, at: offset, zero: crc == 0, stream) {
                             crc = 0
                         }
-                    case .damaged where crc == 0:
-                        try hold(nil, at: offset, stream)
                     // Its frames would restart the numbering
                     case .joined:
                         throw AudioFailure.unsupported
@@ -186,6 +186,10 @@ final class FLACDemuxer: PacketSource {
                         try close(at: offset, sure: false, stream)
                         trailed = true
                         return limit
+                    // A damaged header, or a tag short of the count as after a file cut from a longer one, ends the frame
+                    // unless a header follows
+                    case .damaged where crc == 0, .trailer:
+                        try hold(nil, at: offset, stream)
                     default:
                         if crc == 0 {
                             try close(at: offset, sure: false, stream)
