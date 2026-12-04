@@ -42,6 +42,8 @@ final class StreamLoader {
                 held = HeldBlocks(total: try Int64(reader.seekToEnd()))
                 held.put(at: 0, count: held.total)
                 isComplete = true
+                // So a copy kept before its record said what was asked, or asked as less, may then play with no request
+                if !item.url.isFileURL, let record = item.record?() { AudioCache.restamp(record, on: file) }
             } else {
                 let part = try cache.makePart(for: item.cacheKey)
                 self.part = part

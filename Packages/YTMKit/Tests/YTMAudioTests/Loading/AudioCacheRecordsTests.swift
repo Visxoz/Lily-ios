@@ -37,6 +37,19 @@ struct AudioCacheRecordsTests {
         #expect(cache.records(prefix: "song-") == [Data("stream".utf8)])
     }
 
+    @Test func aWholeFileOpenedAgainTakesTheOpeningStreamsRecord() throws {
+        let cache = AudioCache(.init(directory: directory, limit: 1 << 20))
+        try commit("song-251", record: nil, bytes: 3_000, in: cache)
+        let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=3000&lmt=1&file=song"))
+        let item = AudioItem(
+            id: "song", url: url, headers: [:], contentLength: 3_000, cacheKey: "song-251", loudnessDB: 0,
+            refresh: { _ in (url: url, headers: [:]) }, record: { Data("asked".utf8) }
+        )
+        let loader = try StreamLoader(item: item, cache: cache)
+        #expect(loader.playsCopy)
+        #expect(cache.records(prefix: "song-") == [Data("asked".utf8)])
+    }
+
     @Test func theRecordGoesWithItsFile() throws {
         let cache = AudioCache(.init(directory: directory, limit: 15))
         try commit("old-251", record: Data("old".utf8), in: cache)

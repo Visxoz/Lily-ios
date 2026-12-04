@@ -33,6 +33,16 @@ import Testing
     #expect(badge(251, .opus, 135_400) == "OPUS 135")
 }
 
+@Test func aKeptStreamServesOnlyAsGoodAChoiceAsItWasAsked() throws {
+    let free = StreamAsk(quality: .high, premiumPath: false)
+    #expect(free.serves(.high, premiumPath: false) && free.serves(.normal, premiumPath: false), "a better copy")
+    #expect(!free.serves(.high, premiumPath: true), "the Premium path now wanted")
+    #expect(StreamAsk(quality: .normal, premiumPath: true).serves(.low, premiumPath: true))
+    #expect(!StreamAsk(quality: .normal, premiumPath: true).serves(.high, premiumPath: false), "worse than asked")
+    let old = Data(#"{"url":"https://rr1.googlevideo.com/videoplayback","headers":{},"itag":251,"codec":"opus","contentLength":1,"bitrate":1,"isPremium":false}"#.utf8)
+    #expect(try JSONDecoder().decode(ResolvedStream.self, from: old).asked == nil, "a copy kept before what was asked was recorded")
+}
+
 @Test func linksNameEachKindAndSkipPagesWithoutOne() {
     #expect(Track(id: "dQw4w9WgXcQ", title: "").link == "https://music.youtube.com/watch?v=dQw4w9WgXcQ")
     #expect(Card(kind: .song, id: "v", title: "").link == "https://music.youtube.com/watch?v=v")

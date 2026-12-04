@@ -96,6 +96,25 @@ struct AudioCacheTests {
         #expect(Set(names) == ["song", "taken"], "no part left behind")
     }
 
+    @Test func aDownloadTakesThePlayCachesCopiesOfTheSongAway() async throws {
+        let playCache = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: playCache, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: playCache) }
+        // A dash inside the video ID, and a part of another format still playing
+        let (key, kept) = ("a-b-251", ["other-251", "a-b-249.\(UUID().uuidString).part"])
+        for name in [key, "a-b-249"] + kept {
+            try Data(count: 10).write(to: playCache.appending(path: name))
+        }
+        let downloader = AudioDownloader(directory: directory, playCache: playCache, proxies: { [] })
+        let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback"))
+        let item = AudioItem(
+            id: key, url: url, headers: [:], contentLength: 10, cacheKey: key, loudnessDB: 0, refresh: { _ in (url: url, headers: [:]) }
+        )
+        try await downloader.download(item) { _ in }
+        #expect(AudioCache.isWhole(downloader.file(for: key), length: 10), "adopted with no network")
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: playCache.path(percentEncoded: false))) == Set(kept))
+    }
+
     @Test func namesFilesSafely() throws {
         let cache = AudioCache(.init(directory: directory, limit: 1 << 20))
         let part = try cache.makePart(for: "../escape")

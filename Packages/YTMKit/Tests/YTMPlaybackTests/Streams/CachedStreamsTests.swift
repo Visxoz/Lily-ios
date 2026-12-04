@@ -6,10 +6,17 @@ import YTMAudio
 
 @MainActor
 struct CachedStreamsTests {
-    /// `ids` whole in the play cache, as the engine keeps them
-    private func cache(_ ids: String..., in rig: Rig) throws {
-        for id in ids { rig.audio.cached["\(id)-251"] = try JSONEncoder().encode(FakeMusic.stream(id)) }
+    /// `ids` whole in the play cache, as the engine keeps them, nil asked as kept before that was recorded
+    private func cache(_ ids: String..., asked: StreamAsk? = nil, in rig: Rig) throws {
+        for id in ids {
+            var stream = FakeMusic.stream(id)
+            stream.asked = asked
+            rig.audio.cached["\(id)-251"] = try JSONEncoder().encode(stream)
+        }
     }
+
+    private static let free = StreamAsk(quality: .high, premiumPath: false)
+    private static let premium = StreamAsk(quality: .high, premiumPath: true)
 
     @Test func offlineAWholeCachedSongPlaysWithNoRequest() async throws {
         let earlier = await started()
@@ -46,7 +53,67 @@ struct CachedStreamsTests {
         #expect(kept.headers.isEmpty && kept.itag == 251 && kept.loudnessDb == 3)
     }
 
-    @Test func onlineTheCachedCopyStandsInOnlyWithoutAConnection() async throws {
+    @Test func onlineACopyKeptAsAskedPlaysWithNoRequest() async throws {
+        let earlier = await started()
+        earlier.player.play(songs("a"))
+        await earlier.settle()
+        let rig = await started()
+        rig.audio.cached["a-251"] = try #require(earlier.playing?.record?())
+        try cache("c", "d", asked: StreamAsk(quality: .normal, premiumPath: false), in: rig)
+        rig.music.set { $0.failing = ["a"] }
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        #expect(rig.playing?.cacheKey == "a-251")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("stream a") }, "nor a refusal since asked about")
+
+        rig.player.play(songs("c"))
+        await rig.settle()
+        #expect(rig.music.calls.contains("stream c"), "kept at a lower quality")
+        rig.settings.value.quality = .normal
+        rig.player.play(songs("d"))
+        await rig.settle()
+        #expect(rig.playing?.cacheKey == "d-251")
+        #expect(!rig.music.calls.contains("stream d"), "as good as now asked")
+    }
+
+    @Test func signedInOnlyACopyFromThePremiumPathPlaysWithNoRequestAndThePlayStillReports() async throws {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        _ = await started(rig)
+        try cache("a", "c", asked: Self.free, in: rig)
+        try cache("b", asked: Self.premium, in: rig)
+        await rig.play(songs("a"))
+        #expect(rig.music.calls.contains("premium a"), "the Premium path may have better")
+        rig.music.set { $0.calls = [] }
+        await rig.play(songs("b"))
+        #expect(rig.playing?.cacheKey == "b-251")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") })
+        #expect(rig.music.calls.contains("report b"), "the report asks for its own tracking")
+
+        rig.player.chooser.seed(known: false, none: true)
+        rig.music.set { $0.calls = [] }
+        await rig.play(songs("c"))
+        #expect(rig.playing?.cacheKey == "c-251")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") }, "an account without Premium plays any copy")
+    }
+
+    @Test func aRetryOnTheFreeStreamSkipsTheCopy() async throws {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.premium["a"] = true
+        }
+        _ = await started(rig)
+        await rig.play(songs("a", "b"))
+        #expect(rig.playing?.cacheKey == "a-774")
+        try cache("a", asked: Self.premium, in: rig)
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        await rig.settle()
+        #expect(rig.player.playback.forceFree == "a")
+        #expect(rig.music.calls.contains("stream a"), "streamed, as the copy may be what failed")
+    }
+
+    @Test func onlineACopyNotSayingWhatWasAskedStandsInOnlyWithoutAConnection() async throws {
         let rig = await started()
         try cache("a", "c", in: rig)
         rig.music.set { $0.unreachable = true }

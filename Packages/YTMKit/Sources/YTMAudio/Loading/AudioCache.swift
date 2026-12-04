@@ -144,9 +144,11 @@ final class AudioCache {
         directory.appending(path: "\(Self.safeName(key)).\(UUID().uuidString).\(Self.partExtension)")
     }
 
-    func cachedFiles(prefix: String) -> [URL] {
-        let prefix = Self.safeName(prefix)
-        return contents().filter { $0.pathExtension != Self.partExtension && $0.lastPathComponent.hasPrefix(prefix) }
+    /// Static, as an instance trims parts on the engine's queue
+    static func cachedFiles(in directory: URL, prefix: String) -> [URL] {
+        let prefix = safeName(prefix)
+        let contents = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [])) ?? []
+        return contents.filter { $0.pathExtension != partExtension && $0.lastPathComponent.hasPrefix(prefix) }
     }
 
     private func contents(keys: [URLResourceKey] = []) -> [URL] {

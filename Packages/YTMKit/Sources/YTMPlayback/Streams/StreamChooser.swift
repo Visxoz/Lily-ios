@@ -115,16 +115,26 @@ final class StreamChooser: Sendable {
         let (refusal, epoch) = refused.withLock { ($0.refusal(of: videoId), $0.epoch) }
         if let refusal { throw refusal }
         var webRefused = false
+        // Whether the Premium path answered, so a copy kept of this has nothing better to wait for
+        var premiumPath = false
         if wantPremium {
             if !counters.withLock({ $0.skipped(at: .now) }) {
-                if let stream = try await premium(videoId, counting: counting, reopening: reopening, webRefused: &webRefused) { return stream }
+                switch try await premium(videoId, counting: counting, reopening: reopening, webRefused: &webRefused) {
+                case .stream(var stream):
+                    stream.asked = StreamAsk(quality: quality, premiumPath: true)
+                    return stream
+                case .noPremiumFormats: premiumPath = true
+                case nil: break
+                }
             } else if counting, counters.withLock({ $0.takeRecheck(at: .now) }) {
                 // Checked off the playback path: this song plays the free stream at once, and the next one gets
                 // Premium if it is back.
                 Task { [self] in await recheck(videoId) }
             }
         }
-        return try await free(videoId, signedIn: signedIn, quality: quality, keepingRefusalFrom: epoch, webRefused: webRefused)
+        var stream = try await free(videoId, signedIn: signedIn, quality: quality, keepingRefusalFrom: epoch, webRefused: webRefused)
+        stream.asked = StreamAsk(quality: quality, premiumPath: premiumPath)
+        return stream
     }
 
     /// Asks the path that gave the stream, so it comes back as the same file: a free stream, web-client ones too, is
@@ -150,18 +160,19 @@ final class StreamChooser: Sendable {
         return stream
     }
 
-    /// Nil to play the free stream. A known Premium account takes any format from the same answer, which saves asking
+    /// Nil when the path failed. A known Premium account takes any format from the same answer, which saves asking
     /// the free clients.
-    private func premium(_ videoId: String, counting: Bool, reopening: Bool, webRefused: inout Bool) async throws -> ResolvedStream? {
+    private func premium(_ videoId: String, counting: Bool, reopening: Bool, webRefused: inout Bool) async throws -> PremiumOutcome? {
         let known = status == .premium
         do {
-            switch try await music.premiumStream(videoId: videoId, anyFormat: known, maxKbps: nil) {
+            let outcome = try await music.premiumStream(videoId: videoId, anyFormat: known, maxKbps: nil)
+            switch outcome {
             case .stream(let stream):
                 if counting { counters.withLock { stream.isPremium ? $0.recordPremium() : $0.recordMiss(at: .now) } }
-                return stream
             case .noPremiumFormats:
                 if counting { counters.withLock { $0.recordMiss(at: .now) } }
             }
+            return outcome
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as YTMError where error == .playerUnprepared {

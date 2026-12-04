@@ -8,13 +8,19 @@ public actor AudioDownloader {
     static let progressStep = 0.05
 
     private let directory: URL
+    private let playCache: URL
     /// Made on first use, as it clears unfinished parts from the disk.
     private lazy var cache = AudioCache(.init(directory: directory, limit: .max))
     private let source: any ByteSource
 
     /// `proxies` is asked for at the first download, off the main actor.
     public init(directory: URL, proxies: @escaping @Sendable () -> [ProxyConfiguration]) {
+        self.init(directory: directory, playCache: AudioCache.defaultDirectory, proxies: proxies)
+    }
+
+    init(directory: URL, playCache: URL, proxies: @escaping @Sendable () -> [ProxyConfiguration]) {
         self.directory = directory
+        self.playCache = playCache
         source = HTTPByteSource(proxies: proxies)
     }
 
@@ -29,7 +35,20 @@ public actor AudioDownloader {
 
     /// Throws `CancellationError` when cancelled and `AudioFailure` otherwise.
     public func download(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
-        if cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil || adoptPlayed(item) { return }
+        if cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil { return }
+        // A song played lately may already be whole in the play cache
+        let played = playCache.appending(path: AudioCache.safeName(item.cacheKey))
+        if !(AudioCache.isWhole(played, length: item.contentLength) && cache.adopt(played, as: item.cacheKey)) {
+            try await fetch(item, progress: progress)
+        }
+        // The download plays in place of the song in any format, so those would only take room under the cap
+        guard let dash = item.cacheKey.lastIndex(of: "-") else { return }
+        for copy in AudioCache.cachedFiles(in: playCache, prefix: String(item.cacheKey[...dash])) {
+            try? FileManager.default.removeItem(at: copy)
+        }
+    }
+
+    private func fetch(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
         try checkRoom(for: item.contentLength)
         let loader = try StreamLoader(item: item, cache: cache)
         var reported = 0.0
@@ -61,13 +80,6 @@ public actor AudioDownloader {
     /// Clears files left by downloads the app no longer knows of.
     public func removeAll(except keys: Set<String>) {
         cache.removeAll(except: keys)
-    }
-
-    /// A song played lately may already be whole in the play cache.
-    private func adoptPlayed(_ item: AudioItem) -> Bool {
-        let played = AudioCache.defaultDirectory.appending(path: AudioCache.safeName(item.cacheKey))
-        guard AudioCache.isWhole(played, length: item.contentLength) else { return false }
-        return cache.adopt(played, as: item.cacheKey)
     }
 
     private func checkRoom(for length: Int64) throws(AudioFailure) {

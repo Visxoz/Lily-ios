@@ -27,6 +27,21 @@ struct StreamChooserTests {
         #expect(!free.isPremium && !music.calls.contains("stream b"), "a known account takes the web client's best")
     }
 
+    @Test func saysWhetherThePremiumPathAnswered() async throws {
+        let music = FakeMusic()
+        music.set { $0.premium["p"] = true }
+        let chooser = StreamChooser(music: music)
+        let none = try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high)
+        #expect(none.asked == StreamAsk(quality: .high, premiumPath: true), "no Premium formats is an answer")
+        let premium = try await chooser.resolve(videoId: "p", wantPremium: true, signedIn: true, quality: .high)
+        #expect(premium.asked == StreamAsk(quality: .high, premiumPath: true))
+        music.set { $0.premiumFails = true }
+        let failed = try await chooser.resolve(videoId: "b", wantPremium: true, signedIn: true, quality: .high)
+        #expect(failed.asked == StreamAsk(quality: .high, premiumPath: false), "asked for again once it answers")
+        let free = try await chooser.resolve(videoId: "c", wantPremium: false, signedIn: false, quality: .normal)
+        #expect(free.asked == StreamAsk(quality: .normal, premiumPath: false))
+    }
+
     @Test func fallsBackToTheFreeStreamWhenPremiumFails() async throws {
         let music = FakeMusic()
         music.set { $0.premiumFails = true }

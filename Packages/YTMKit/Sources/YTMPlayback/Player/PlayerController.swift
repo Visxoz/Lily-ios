@@ -339,7 +339,9 @@ public struct MotionClip: Sendable {
         let (videoId, upload) = (track.id, track.isUpload)
         let wantPremium = signedIn && quality == .high && playback.forceFree != videoId
         let reopening = playback.reopening(videoId)
-        return cachedFallback(for: videoId) {
+        // An account taken as without Premium plays any copy, one found to have it after all asks again for those kept meanwhile
+        let premiumCopy = wantPremium && chooser.status != .notPremium
+        return cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy) {
             try await chooser.resolve(
                 videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, upload: upload, counting: counting,
                 reopening: reopening

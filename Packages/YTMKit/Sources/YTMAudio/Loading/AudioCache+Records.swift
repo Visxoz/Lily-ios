@@ -10,8 +10,13 @@ extension AudioCache {
         _ = record.withUnsafeBytes { setxattr(path, Self.recordName, $0.baseAddress, $0.count, 0, 0) }
     }
 
+    /// A whole file opened again takes the record of the stream that opened it, written only should it differ
+    static func restamp(_ record: Data, on file: URL) {
+        if Self.record(of: file) != record { keep(record, on: file) }
+    }
+
     func records(prefix: String) -> [Data] {
-        cachedFiles(prefix: prefix).compactMap(Self.record(of:))
+        Self.cachedFiles(in: directory, prefix: prefix).compactMap(Self.record(of:))
     }
 
     private static func record(of url: URL) -> Data? {

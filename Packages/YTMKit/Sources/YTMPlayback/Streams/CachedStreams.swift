@@ -2,23 +2,26 @@ import Foundation
 import YTMAudio
 import YTMCore
 
-/// Songs whole in the play cache play offline whatever their quality, online only when YouTube is unreachable
+/// Songs whole in the play cache play offline whatever their quality, online with no request when kept as asked now
+/// or better, else only when YouTube is unreachable
 extension PlayerController {
     /// Offline is read as the song resolves, unknown counting as online
     /// A free-stream retry skips the copy, as that may be what failed
     func cachedFallback(
-        for videoId: String, _ resolve: @escaping @Sendable () async throws -> ResolvedStream
+        for videoId: String, quality: AudioQuality, premiumPath: Bool, _ resolve: @escaping @Sendable () async throws -> ResolvedStream
     ) -> @Sendable () async throws -> ResolvedStream {
         let usesCopy = playback.forceFree != videoId
         return { [weak self] in
+            let copies = usesCopy ? await self?.cachedStreams(videoId) ?? [] : []
             if await self?.downloads.online == false {
-                guard usesCopy, let stream = await self?.cachedStream(videoId) else { throw YTMError.offline }
+                guard let stream = copies.first else { throw YTMError.offline }
                 return stream
             }
+            if let stream = copies.first(where: { $0.asked?.serves(quality, premiumPath: premiumPath) == true }) { return stream }
             do {
                 return try await resolve()
-            } catch let error where usesCopy && Downloads.isNetwork(error) {
-                guard let stream = await self?.cachedStream(videoId) else { throw error }
+            } catch let error where Downloads.isNetwork(error) {
+                guard let stream = copies.first else { throw error }
                 return stream
             }
         }
@@ -42,10 +45,10 @@ extension PlayerController {
         audio.removeCachedCopy(DownloadedSong.key(videoId: videoId, itag: stream.itag))
     }
 
-    /// The song's best copy, decoded off the main actor
-    @concurrent private func cachedStream(_ videoId: String) async -> ResolvedStream? {
+    /// The song's copies best first, decoded off the main actor
+    @concurrent private func cachedStreams(_ videoId: String) async -> [ResolvedStream] {
         await audio.cachedRecords(prefix: "\(videoId)-")
             .compactMap { try? JSONDecoder().decode(ResolvedStream.self, from: $0) }
-            .max { $0.bitrate < $1.bitrate }
+            .sorted { $0.bitrate > $1.bitrate }
     }
 }

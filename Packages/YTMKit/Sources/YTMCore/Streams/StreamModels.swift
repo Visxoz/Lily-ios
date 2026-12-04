@@ -24,6 +24,23 @@ public enum AudioCodec: String, Codable, Hashable, Sendable {
     case flac
 }
 
+/// A copy kept of a stream plays online with no request when it was asked as well as the song is now
+public struct StreamAsk: Codable, Hashable, Sendable {
+    public var quality: AudioQuality
+    /// The Premium path answered, so it has nothing better to give
+    public var premiumPath: Bool
+
+    public init(quality: AudioQuality, premiumPath: Bool) {
+        self.quality = quality
+        self.premiumPath = premiumPath
+    }
+
+    /// At `quality` or better, no cap being best, and through the Premium path should that be wanted
+    public func serves(_ quality: AudioQuality, premiumPath wanted: Bool) -> Bool {
+        (self.quality.maxKbps ?? .max) >= (quality.maxKbps ?? .max) && (premiumPath || !wanted)
+    }
+}
+
 public struct ResolvedStream: Codable, Hashable, Sendable {
     public var url: URL
     /// Headers the download must send, as the client that asked.
@@ -39,6 +56,8 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var isPremium: Bool
     /// The plain-URL client it came from, if one, so a refresh it refuses too can ask it last.
     public var client: String?
+    /// What it was resolved to play as, nil for an upload or a copy kept before this was recorded
+    public var asked: StreamAsk?
 
     public init(
         url: URL, headers: [String: String], itag: Int, codec: AudioCodec,
