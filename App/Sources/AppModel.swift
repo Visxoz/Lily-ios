@@ -4,30 +4,6 @@ import YTMAudio
 import YTMCore
 import YTMPlayback
 
-enum AppSheet: Identifiable, Hashable {
-    case nowPlaying
-    case settings
-    case signIn
-    case spotifySignIn
-    case addToPlaylist(Track)
-    case importPlaylist(PlaylistFile)
-    case importFromSpotify
-    case addFiles(PickedFiles)
-
-    var id: Self { self }
-}
-
-enum AppTab: Hashable, CaseIterable {
-    case home, explore, library, history, search
-}
-
-@Observable
-final class TabNavigation {
-    var routes: [Route] = []
-    /// The tab bar and mini player shrunk while a page scrolls, here so a flip redraws those two alone
-    var compact = false
-}
-
 /// Everything here runs on the main actor; the services do their work off it.
 @Observable
 final class AppModel {
@@ -133,7 +109,7 @@ final class AppModel {
     /// YouTube history removals waiting out their Undo, each sending itself
     @ObservationIgnored var historyRemovals: [UUID: () async -> Void] = [:]
     /// Each scrobbling service's wait to connect, which outlives Settings.
-    private var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
+    var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var transferTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored var historyTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
@@ -348,31 +324,6 @@ final class AppModel {
     func signOut(quietly: Bool = false) async {
         await api.auth.signOut()
         await accountChanged(quietly: quietly)
-    }
-
-    func isConnecting(_ service: ScrobbleService) -> Bool { scrobbleWaits[ObjectIdentifier(service)] != nil }
-
-    /// Waits, whatever Settings does, until `signIn` connects, is refused or is cancelled.
-    func connect(_ service: ScrobbleService, signIn: @escaping @Sendable (ScrobbleService) async throws -> Void) {
-        let id = ObjectIdentifier(service)
-        scrobbleWaits[id]?.cancel()
-        scrobbleWaits[id] = Task { [weak self] in
-            let message: String?
-            do {
-                try await signIn(service)
-                message = await service.username.map { String(localized: "Scrobbling to \(service.name) as \($0)") }
-            } catch {
-                // Cancelled, the user stopped waiting, which needs no word.
-                message = Task.isCancelled ? nil : sentence(for: error)
-            }
-            guard let self, !Task.isCancelled else { return }
-            scrobbleWaits[id] = nil
-            if let message { showToast("\(message)") }
-        }
-    }
-
-    func cancelConnect(_ service: ScrobbleService) {
-        scrobbleWaits.removeValue(forKey: ObjectIdentifier(service))?.cancel()
     }
 
     func showToast(_ message: LocalizedStringResource, undo: (() -> Void)? = nil) {

@@ -1,0 +1,67 @@
+import SwiftUI
+import YTMCore
+import YTMPlayback
+
+/// Its menu skips rating, by the title, and queueing, no use for the playing song
+struct NowPlayingTopBar: View {
+    let track: Track
+    var overClip = false
+    let open: (PanelTab) -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let colour = overClip ? .white : theme.text
+        HStack {
+            IconButton(icon: .close, size: 40, iconSize: 22, colour: colour) { dismiss() }
+                .accessibilityLabel("Close")
+            Spacer()
+            Menu {
+                ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
+                TrackDownloadItem(track: track)
+                if track.isEpisode, track.showId != nil {
+                    let player = app.player
+                    Picker("Speed for this podcast", selection: Binding(get: { player.showSpeed }, set: { player.setShowSpeed($0) })) {
+                        Text("As in Settings").tag(Double?.none)
+                        ForEach(Settings.speeds, id: \.self) { Text(verbatim: $0.formatted() + "×").tag(Double?.some($0)) }
+                    }
+                    .pickerStyle(.menu)
+                }
+            } label: {
+                IconView(icon: .more, size: 22, colour: colour)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("More options")
+        }
+        .padding(.horizontal, NowPlayingScreen.padding - 8)
+        .padding(.top, 12)
+    }
+
+    @ViewBuilder
+    private func item(_ action: PlayerAction) -> some View {
+        switch action {
+        case .sleepTimer: SleepTimerMenu(inMenu: true)
+        // A menu can't hold a route picker
+        case .airPlay: EmptyView()
+        case .lyrics: Button(action.name(for: track)) { open(.lyrics) }
+        case .upNext: Button(action.name) { open(.upNext) }
+        case .saveToPlaylist: if app.isSignedIn { Button(action.name) { app.addToPlaylist(track) } }
+        case .pin: PinItem(card: Card(song: track))
+        case .bestPart: BestPartButton(inMenu: true)
+        case .goToArtist:
+            if track.isEpisode {
+                PodcastLink(episode: track)
+            } else {
+                Button(action.name) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
+            }
+        case .goToAlbum:
+            if !track.isEpisode { Button(action.name) { app.openAlbum(of: track) }.disabled(track.album == nil) }
+        case .copyLink: Button(action.name) { app.copyLink(track.link) }
+        case .share: Button(action.name) { app.share(track.link, title: track.title) }
+        case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
+        }
+    }
+}
