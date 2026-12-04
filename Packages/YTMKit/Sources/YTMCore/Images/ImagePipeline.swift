@@ -113,16 +113,23 @@ public final class ImagePipeline: Sendable {
         }
         // shortcut: a song sharing the dead URL shows the picture too, key pictures by song should one differ
         // Empty for a picture that won't do, so it isn't read again and `fetch` passes over it
-        let kept = data ?? picture().flatMap { Self.decode($0, edge: Self.playerEdge) }.flatMap(Self.jpeg) ?? Data()
+        let kept = data ?? picture().flatMap { Self.decode($0, edge: Self.playerEdge) }.flatMap { Self.jpeg($0) } ?? Data()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? kept.write(to: file, options: .atomic)
     }
 
-    /// For keeping on disk
-    static func jpeg(_ image: CGImage) -> Data? {
+    /// For keeping on disk, or cut to its middle square and scaled while encoding to at most square pixels a side
+    public static func jpeg(_ image: CGImage, square: Int? = nil) -> Data? {
+        let side = min(image.width, image.height)
+        let middle = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
         let data = NSMutableData()
-        guard let jpeg = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(jpeg, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard let cut = square == nil ? image : image.cropping(to: middle),
+              let jpeg = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        var options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.85]
+        // ImageIO scales a smaller picture up to the size given
+        options[kCGImageDestinationImageMaxPixelSize] = square.map { min($0, side) }
+        CGImageDestinationAddImage(jpeg, cut, options as CFDictionary)
         return CGImageDestinationFinalize(jpeg) ? data as Data : nil
     }
 

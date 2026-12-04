@@ -47,7 +47,7 @@ jobs:
           tags=$(git tag --points-at HEAD 'v*')
           [[ -z $tags ]] || skip "HEAD already has a release or nightly: $tags"
           previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
-          git diff --quiet "$previous" HEAD -- App Packages Lily.xcodeproj Config scripts/build-ipa.sh \
+          git diff --quiet "$previous" HEAD -- App Widget Packages Lily.xcodeproj Config scripts/build-ipa.sh \
             && skip "Nothing in the app changed since $previous."
 
           version=$(grep -oE 'MARKETING_VERSION = [^;]+' Lily.xcodeproj/project.pbxproj | cut -d' ' -f3 | sort -u)

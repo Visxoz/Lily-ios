@@ -187,6 +187,8 @@ final class AppModel {
             downloadsAfter: { [wait = isSignedIn ? Self.downloadsAfterHome : .zero] in try? await Task.sleep(for: wait) }
         )
         isRestored = true
+        // Only now, as before the restore there is no song and the widget would be cleared on every launch
+        Task { await feedWidget() }
         await homeSettled.value
         await refreshAccount()
         hasUpdate = await AppRelease.hasUpdate()

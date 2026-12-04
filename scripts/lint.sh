@@ -5,7 +5,7 @@
 #   scripts/lint.sh
 set -euo pipefail
 cd ${0:A:h:h}
-swift=(App/Sources Packages/YTMKit/Sources Packages/YTMKit/Tests Packages/YTMKit/Package.swift)
+swift=(App/Sources Widget Packages/YTMKit/Sources Packages/YTMKit/Tests Packages/YTMKit/Package.swift)
 
 rules=$(grep -oE '"[A-Za-z]+": true' .swift-format | cut -d'"' -f2 | paste -sd'|' -)
 report=$(xcrun swift-format lint --recursive --parallel $swift 2>&1) || { print -r -- $report; exit 1 }

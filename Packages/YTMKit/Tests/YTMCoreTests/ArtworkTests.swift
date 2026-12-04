@@ -249,6 +249,14 @@ private actor DownloadLog {
         #expect((bounded.width, bounded.height) == (10, 200), "four times the edge, not the 1000 its shorter side asks")
     }
 
+    @Test func aSquareJPEGIsCutToTheMiddleAndScaledButNeverUp() throws {
+        for (width, height, side) in [(800, 600, 512), (300, 200, 200)] {
+            let data = try #require(ImagePipeline.jpeg(image(width, height) { x, _ in (UInt8(x % 256), 0, 0) }, square: 512))
+            let decoded = try #require(ImagePipeline.decode(data, edge: 1_000))
+            #expect((decoded.width, decoded.height) == (side, side))
+        }
+    }
+
     @Test func cutsAWideDecodeToTheWidthShownAboutItsMiddle() throws {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))

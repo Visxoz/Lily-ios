@@ -72,7 +72,7 @@ Download songs, albums and playlists to play anywhere. Smart downloads, in **Set
 <td width="33%" valign="top">
 
 ### Native
-Swift and SwiftUI from top to bottom, with no web wrapper, in eleven languages. Siri and Shortcuts can play, pause, skip and search. It reopens on the song you left, at the second you left it.
+Swift and SwiftUI from top to bottom, with no web wrapper, in eleven languages. Siri and Shortcuts can play, pause, skip and search, and a Home Screen widget shows the song playing with its controls. It reopens on the song you left, at the second you left it.
 
 </td>
 </tr>

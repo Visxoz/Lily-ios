@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Builds an unsigned Release .ipa for SideStore, AltStore or Feather, which sign
-# it on install. Releases are built by .github/workflows/release.yml.
+# Builds a Release .ipa for SideStore, AltStore or Feather, which sign it on
+# install; it is signed ad hoc only to carry its entitlements. Releases are built by .github/workflows/release.yml.
 #
 #   scripts/build-ipa.sh            → build/Lily.ipa
 set -euo pipefail
@@ -28,6 +28,9 @@ xcodebuild -project "$root/Lily.xcodeproj" -scheme Lily -configuration Release \
 
 mkdir -p "$out/Payload"
 cp -R "$app" "$out/Payload/"
+# SideStore takes the App Group from the signature's entitlements, so an unsigned build would lose it, the widget first
+codesign --force --sign - --entitlements "$root/Config/Lily.entitlements" \
+  "$out/Payload/Lily.app/PlugIns/LilyWidget.appex" "$out/Payload/Lily.app"
 if grep -rqaF -e "$HOME" "$out/Payload"; then
   print -u2 "Lily.app still holds paths under $HOME; not packaging it."
   exit 1

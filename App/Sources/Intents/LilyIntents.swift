@@ -1,43 +1,5 @@
 import AppIntents
 
-// Nonisolated like the protocols' statics, `perform` alone on the main actor
-
-nonisolated struct PlayIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Play"
-
-    @MainActor func perform() async throws -> some IntentResult {
-        try await run(.play)
-        return .result()
-    }
-}
-
-nonisolated struct PauseIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Pause"
-
-    @MainActor func perform() async throws -> some IntentResult {
-        try await run(.pause)
-        return .result()
-    }
-}
-
-nonisolated struct NextSongIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Next song"
-
-    @MainActor func perform() async throws -> some IntentResult {
-        try await run(.next)
-        return .result()
-    }
-}
-
-nonisolated struct PreviousSongIntent: AudioPlaybackIntent {
-    static let title: LocalizedStringResource = "Previous song"
-
-    @MainActor func perform() async throws -> some IntentResult {
-        try await run(.previous)
-        return .result()
-    }
-}
-
 // A mutable stored parameter can't be nonisolated, so only statics and init are
 struct SearchIntent: AppIntent {
     nonisolated static let title: LocalizedStringResource = "Search Lily"
@@ -80,6 +42,6 @@ nonisolated private struct Refusal: Error, CustomLocalizedStringResourceConverti
     let localizedStringResource: LocalizedStringResource
 }
 
-private func run(_ action: AppAction) async throws {
+func run(_ action: AppAction) async throws {
     if let refusal = await AppModel.shared.perform(action) { throw Refusal(localizedStringResource: refusal) }
 }
