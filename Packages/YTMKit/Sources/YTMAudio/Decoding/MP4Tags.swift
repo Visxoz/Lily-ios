@@ -21,7 +21,7 @@ extension FileTags {
         let frames = packets.frames - format.leadingFrames - source.trailingFrames
         guard frames > 0 else { throw AudioFailure.damaged }
         var fields: [String: [String]] = [:]
-        // Tags that don't hold together are no tags, as FLAC's
+        // Items read before any damage are kept
         try? movie.withUnsafeBytes { whole in
             try forEachItem(in: whole) { type, item in
                 let name: String? = switch type {
