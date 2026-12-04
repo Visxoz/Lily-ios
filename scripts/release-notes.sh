@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Release notes from the commit subjects since the last release: feat under Top Features, fix and
 # perf under Changelog, and the rest left out, as they change nothing a user sees. Markdown for the
-# GitHub release, or with --plain, the plain text that AltStore, SideStore and Feather show under
+# GitHub release, or with --plain, the plain text that AltStore, SideStore, Zeus and Feather show under
 # What's New. Run by .github/workflows/release.yml, from the commit being released.
 #
 #   scripts/release-notes.sh [--plain] <version> [<previous-tag>]      from the repo's root
@@ -82,13 +82,13 @@ else
   printf 'Add'
 fi
 cat <<EOF
- Lily's source to AltStore, SideStore or Feather on your iPhone, then install Lily from it:
+ Lily's source to AltStore, SideStore, Zeus or Feather on your iPhone, then install Lily from it:
 
-<p align="center">$(button altstore AltStore "altstore://source?url=$source_url")&nbsp;&nbsp;$(button sidestore SideStore "sidestore://source?url=$source_url")&nbsp;&nbsp;$(button feather Feather "feather://source/$source_url")</p>
+<p align="center">$(button altstore AltStore "altstore://source?url=$source_url")&nbsp;&nbsp;$(button sidestore SideStore "sidestore://source?url=$source_url")<br>$(button zeus Zeus "zeus://source?url=$source_url")&nbsp;&nbsp;$(button feather Feather "feather://source/$source_url")</p>
 
-If a button does nothing, paste \`$source_url\` in the **Sources** tab. Or download \`Lily.ipa\` below and open it with any of the three, though updates only come through the source.
+If a button does nothing, paste \`$source_url\` in the **Sources** tab. Or download \`Lily.ipa\` below and open it with any of the four, though updates only come through the source.
 
-Apps signed with a free Apple ID last seven days. AltStore and SideStore refresh them in the background, and **Refresh All** does it by hand.
+Apps signed with a free Apple ID last seven days. AltStore, SideStore and Zeus refresh them in the background, and **Refresh All** does it by hand.
 
 **Found a bug?** [Open an issue](https://github.com/$repo/issues/new).
 EOF
