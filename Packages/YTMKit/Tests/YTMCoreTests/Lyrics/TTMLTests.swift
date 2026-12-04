@@ -62,6 +62,16 @@ import Testing
         #expect(lyrics(#"<p begin="1.000" end="2.000">Lorem</p>"#)?.background == [], "none without any")
     }
 
+    @Test func aLineNestedInABackgroundEndsIt() {
+        let read = lyrics(#"""
+            <p begin="1.000" end="2.000"><span begin="1.000" end="1.500">Lorem</span> <span ttm:role="x-bg"><p begin="1.500" end="2.000">(Ip)</p></span></p>
+            <p begin="3.000" end="4.000"><span begin="3.000" end="4.000">Amet</span></p>
+            """#)
+        #expect(read?.lines == ["Lorem", "Amet"])
+        #expect(read?.background == ["(Ip)", ""])
+        #expect(read?.words.last == [word("Amet", 3, 4)])
+    }
+
     @Test func setsASecondSingersLinesTrailing() {
         let agents = #"<ttm:agent type="person" xml:id="v2"/><ttm:agent type="group" xml:id="v1000"/>"#
         let read = lyrics(#"""

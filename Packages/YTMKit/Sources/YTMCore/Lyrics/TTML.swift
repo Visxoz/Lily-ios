@@ -240,6 +240,11 @@ enum TTML {
         }
 
         private func endLine() {
+            // A p nested in a background span, malformed, closes that too
+            if backgroundDepth != nil {
+                swapAside()
+                backgroundDepth = nil
+            }
             var line = finish()
             swapAside()
             var behind = finish()
@@ -274,7 +279,6 @@ enum TTML {
             lineWords = []
             pending = ""
             aside = ([], "")
-            backgroundDepth = nil
             spans = []
         }
 

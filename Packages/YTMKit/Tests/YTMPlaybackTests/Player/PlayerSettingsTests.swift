@@ -73,6 +73,50 @@ struct PlayerSettingsTests {
         #expect(rig.audio.nextSung.current == [10..<15])
     }
 
+    @Test(arguments: [nil, .youtube, .kugou] as [LyricsSource?])
+    func youTubesGuessMovesWithTheTimingSetUnlessForAnotherSource(source: LyricsSource?) async throws {
+        let rig = await started()
+        rig.music.set { $0.sung = ["a": [10..<20], "b": [1..<5]] }
+        await playing(rig, [song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
+        // Once found, so a nudge since counts
+        rig.player.lyricsPicks["a"] = LyricsPick(source: source, tenths: 15)
+        rig.player.lyricsPicks["b"] = LyricsPick(source: source, tenths: -5)
+        await rig.tick(at: 170)
+        let moved = Sung(current: [11.5..<21.5], next: [0.5..<4.5])
+        #expect(rig.audio.nextSung == (source == .kugou ? Sung(current: [10..<20], next: [1..<5]) : moved))
+    }
+
+    @Test func theLyricsShownMoveWithTheTimingSetForTheirSource() async throws {
+        let rig = await started()
+        rig.player.showsLyrics = true
+        rig.player.lyricsPicks["a"] = LyricsPick(source: .kugou, tenths: -5)
+        rig.music.set { $0.lyricsSources["a"] = [.kugou: Lyrics(lines: ["la"], starts: [10])] }
+        await automixed(rig)
+        #expect(rig.audio.nextSung.current == [9.5..<14.5])
+    }
+
+    @Test(arguments: [(Lyrics(lines: ["la"], starts: [1]), false), (nil, false), (nil, true)] as [(Lyrics?, Bool)])
+    func aDownloadedSongIsFoundWhereItIsSungByItsSavedLyrics(kept: Lyrics?, lost: Bool) async throws {
+        let rig = await started()
+        let saved = rig.player.downloads.lyrics
+        saved.save(kept, for: "b")
+        if lost {
+            // Once written
+            _ = await saved.read("b")
+            try FileManager.default.removeItem(at: rig.store.downloads.appending(path: "Lyrics/b"))
+        }
+        rig.player.lyricsPicks["b"] = LyricsPick(source: .kugou, tenths: 5)
+        rig.music.set { $0.sung = ["a": [10..<20], "b": [100..<200]] }
+        await playing(rig, [song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
+        // Queued behind the lookup's read
+        _ = await saved.read("b")
+        await rig.tick(at: 170)
+        // A lost file asks YouTube, whose guess isn't moved for another source
+        let next: [Range<Double>]? = lost ? [100..<200] : kept == nil ? nil : [1.5..<6.5]
+        #expect(rig.audio.nextSung == Sung(current: [10..<20], next: next), "saved lyrics moved as picked, none kept as none")
+        #expect(sungAsked(rig) == (lost ? ["sung a", "sung b"] : ["sung a"]), "offline unless the file is lost")
+    }
+
     @Test func noOneIsAskedWhereSongsAreSungUnlessAutomixWillPlayTheNext() async throws {
         for endOfSong in [false, true] {
             let rig = await started()

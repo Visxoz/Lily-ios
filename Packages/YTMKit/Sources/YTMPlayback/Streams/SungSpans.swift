@@ -9,7 +9,7 @@ struct SungSpans {
     private static let limit = 8
 
     /// Nil while asking, untimed or failed.
-    private var known: [String: [Range<Double>]?] = [:]
+    private var known: [String: Found?] = [:]
     /// The lookups in flight, by song.
     private var fetching: [String: Task<Void, Never>] = [:]
 
@@ -18,8 +18,11 @@ struct SungSpans {
         known[id] != nil
     }
 
+    /// Unmoved by the timing set, a guess if YouTube's rather than the lyrics'
+    typealias Found = (spans: [Range<Double>], guess: Bool)
+
     /// Nil where unknown.
-    func spans(of id: String) -> [Range<Double>]? {
+    func spans(of id: String) -> Found? {
         known[id] ?? nil
     }
 
@@ -40,15 +43,15 @@ struct SungSpans {
         fetching[id] = lookup
     }
 
-    mutating func found(_ spans: [Range<Double>]?, for id: String) {
-        known[id] = .some(spans)
+    mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, for id: String) {
+        known[id] = .some(spans.map { ($0, guess) })
         fetching[id] = nil
     }
 }
 
 extension PlayerController {
     /// Looks up where the current and next songs are sung while the next would come in by Automix: by the lyrics
-    /// shown, where they have come, else by YouTube's.
+    /// shown, where they have come, else by a download's saved lyrics, else by YouTube's.
     func prefetchSung() {
         let next = queue.peekNext(repeat: repeatMode)
         let playing = [queue.current, next].compactMap(\.self)
@@ -66,15 +69,20 @@ extension PlayerController {
                 gapless.sung.found(kept?.sung, for: id)
                 continue
             }
-            let music = music
+            let (music, saved) = (music, downloads.lyrics)
             let lookup = Task { [weak self] in
-                let result = await Result { try await music.sung(videoId: id) }
+                // A download's lyrics first, so it mixes offline too
+                let kept = await saved.read(id)
+                let result = await Result {
+                    if let kept { return kept?.sung }
+                    return try await music.sung(videoId: id)
+                }
                 guard let self, !Task.isCancelled else { return }
                 if case .failure(let error) = result {
                     Logger.playback.debug("\(id, privacy: .public): could not find where it is sung: \(sentence(for: error), privacy: .public)")
                 }
                 // A failure is kept as no spans, so queue edits offline don't ask again.
-                gapless.sung.found(try? result.get(), for: id)
+                gapless.sung.found(try? result.get(), guess: kept == nil, for: id)
             }
             gapless.sung.begin(id, lookup)
         }
@@ -84,7 +92,13 @@ extension PlayerController {
     /// since.
     func sung(for transition: Transition, next id: String) -> Sung {
         guard transition == .automix else { return Sung() }
-        let spans = { (id: String) in self.lyricsCache[id].flatMap { $0?.sung } ?? self.gapless.sung.spans(of: id) }
+        let spans = { (id: String) -> [Range<Double>]? in
+            guard let found = self.lyricsCache[id].flatMap({ $0?.sung }).map({ (spans: $0, guess: false) }) ?? self.gapless.sung.spans(of: id) else { return nil }
+            let pick = self.lyricsPicks[id]
+            // Moved as the lyrics are, YouTube's guess not by timing set for another source's
+            let by = found.guess && (pick.source ?? .youtube) != .youtube ? 0 : pick.seconds
+            return by == 0 ? found.spans : found.spans.map { $0.lowerBound + by..<$0.upperBound + by }
+        }
         return Sung(current: queue.current.flatMap { spans($0.id) }, next: spans(id))
     }
 
