@@ -342,9 +342,18 @@ extension PlayerController {
 
     /// A Premium stream or a downloaded file gets one retry on the free stream without counting a second play;
     /// otherwise the next song plays, until a few in a row fail.
-    func playbackFailed(_ title: String, _ message: String) {
+    /// fromCopy only for a stream the engine failed to play, whose kept copy goes, and if it played that copy it streams once
+    func playbackFailed(_ title: String, _ message: String, fromCopy: Bool? = nil) {
         Logger.playback.warning("playback failed: \(message, privacy: .public)")
         if let id = queue.current?.id { prefetcher.remove(id) }
+        if let fromCopy, let id = queue.current?.id, let stream {
+            dropCopy(of: stream, id)
+            if fromCopy {
+                Logger.playback.warning("\(id, privacy: .public): its kept copy failed to play; streaming it instead")
+                restartCurrent()
+                return
+            }
+        }
         if let id = queue.current?.id, playback.currentPremium || stream?.url.isFileURL == true, playback.forceFree != id {
             if playback.currentPremium { Task { [music] in await music.suspectPremiumPlayer() } }
             playback.currentPremium = false
@@ -380,9 +389,11 @@ extension PlayerController {
         guard let id = queue.current?.id else { return }
         let position = position ?? enginePosition
         let carryOn = playback.started && (playback.duration <= 0 || position < playback.duration - 1)
+        // A retry that fails before it sounds still carries the play
+        let recorded = playback.playRecorded == playback.generation
         if carryOn { playback.resume = (id, position) }
         startCurrent()
-        if carryOn { playback.playRecorded = playback.generation }
+        if carryOn || recorded { playback.playRecorded = playback.generation }
     }
 
     /// Stops the sound, keeping the song shown where it got to.

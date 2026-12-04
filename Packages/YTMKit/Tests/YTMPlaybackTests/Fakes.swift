@@ -291,6 +291,7 @@ final class FakeMusic: MusicService {
     private(set) var blended: [String] = []
     /// Records of whole files in the play cache, by cache key
     var cached: [String: Data] = [:]
+    private(set) var removedCopies: [String] = []
 
     init() {
         events = AsyncStream { _ in }
@@ -298,6 +299,11 @@ final class FakeMusic: MusicService {
 
     func cachedRecords(prefix: String) async -> [Data] {
         cached.filter { $0.key.hasPrefix(prefix) }.map(\.value)
+    }
+
+    func removeCachedCopy(_ key: String) {
+        removedCopies.append(key)
+        cached[key] = nil
     }
 
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool) {

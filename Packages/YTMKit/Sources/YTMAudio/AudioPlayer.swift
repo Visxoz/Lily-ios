@@ -199,6 +199,11 @@ import Network
         await engine.cachedRecords(prefix: prefix)
     }
 
+    /// Drops the copy kept under key, as one that failed to play, before anything called after
+    public func removeCachedCopy(_ key: String) {
+        engine.send { $0.cache.remove(key) }
+    }
+
     private func sendStereo() {
         let (crossfeed, widen, mono, balance) = (crossfeed, widen, mono, balance)
         engine.send { $0.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance) }
@@ -212,7 +217,7 @@ import Network
         case .finished:
             currentID = nil
             isPlaying = false
-        case .failed(let id, _) where id == currentID, .dropped(let id) where id == currentID,
+        case .failed(let id, _, _) where id == currentID, .dropped(let id) where id == currentID,
              .outputFailed(let id) where id == currentID:
             currentID = nil
             isPlaying = false

@@ -21,14 +21,15 @@ extension PlayerController {
             }
         case .finished:
             songEnded()
-        case .failed(let id, let message):
+        case .failed(let id, let message, let fromCopy):
             // The queued song failed to open: the current one ends with `finished`, and the next then loads afresh.
-            if id == gapless.queued?.itemID {
+            if let queued = gapless.queued, id == queued.itemID {
                 gapless.queuedFailed = true
                 // Its stream may be kept too; the song then resolves afresh.
-                if let trackID = gapless.queued?.trackID { prefetcher.remove(trackID) }
+                prefetcher.remove(queued.trackID)
+                dropCopy(of: queued.prefetched.stream, queued.trackID)
             } else if id == playback.itemID, !fileStepsAside() {
-                playbackFailed(current?.title ?? "", message)
+                playbackFailed(current?.title ?? "", message, fromCopy: fromCopy)
             }
         case .dropped(let id):
             // The queued song's stream is kept, unlike for `failed`, so it rides out the drop as it plays rather than

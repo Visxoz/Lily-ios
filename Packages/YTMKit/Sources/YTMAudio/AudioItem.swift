@@ -52,7 +52,8 @@ public enum AudioEvent: Sendable, Equatable {
     case finished
     /// The item could not play. For the item queued by `setNext`, it was dropped and the current one ends with
     /// `finished`, so the next loads afresh.
-    case failed(id: String, message: String)
+    /// fromCopy when it played the copy in the play cache rather than streaming
+    case failed(id: String, message: String, fromCopy: Bool = false)
     /// The item's download gave up on a connection that stopped answering; for the item queued by `setNext`, it was
     /// dropped as for `failed`.
     case dropped(id: String)

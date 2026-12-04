@@ -257,6 +257,8 @@ extension PlaybackEngine {
         if let failure = track.failure {
             next?.cancel()
             next = nil
+            // Its download stops, so what failed is never kept after the player drops its copy
+            track.cancel()
             emit(Self.event(track, failure))
             // A next that failed before a sound of it was heard leaves the item heard to end as usual.
             if let heard, heard !== track {
@@ -282,7 +284,7 @@ extension PlaybackEngine {
 
     /// An item's failure, as a dropped connection when its download says so.
     static func event(_ track: Track, _ failure: AudioFailure) -> AudioEvent {
-        failure == .dropped ? .dropped(id: track.item.id) : .failed(id: track.item.id, message: failure.message)
+        failure == .dropped ? .dropped(id: track.item.id) : .failed(id: track.item.id, message: failure.message, fromCopy: track.loader.playsCopy)
     }
 
     /// A silent item's failure may go unanswered by the player, so the output still sleeps after it.
@@ -294,7 +296,7 @@ extension PlaybackEngine {
         if track.hasSounded {
             emit(.finished)
         } else {
-            emit(.failed(id: track.item.id, message: AudioFailure.silent.message))
+            emit(.failed(id: track.item.id, message: AudioFailure.silent.message, fromCopy: track.loader.playsCopy))
             stopOutputWhenIdle()
         }
     }

@@ -75,6 +75,53 @@ struct StreamRecoveryTests {
         #expect(rig.audio.played.last?.from == 0, "as on Windows")
     }
 
+    @Test func aKeptCopyThatFailsIsDroppedAndStreamedOnce() async throws {
+        let rig = await started().play(songs("a", "b"))
+        rig.audio.currentTime = 60
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        await rig.settle()
+        #expect(rig.audio.removedCopies == ["a-251"])
+        #expect(rig.player.current?.id == "a" && rig.player.playback.failures == 0, "not skipped")
+        #expect(rig.audio.played.last?.from == 60)
+        #expect(rig.music.calls.filter { $0.hasPrefix("stream a") }.count == 2, "resolved again to stream")
+        await rig.soundStarts()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "one play")
+
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        await rig.settle()
+        #expect(rig.audio.removedCopies == ["a-251", "a-251"], "the copy kept as it streamed goes too")
+        #expect(rig.player.current?.id == "b", "the stream failing too skips")
+    }
+
+    @Test func aRetryThatFailsBeforeItSoundsKeepsThePlay() async throws {
+        let rig = await started().play(songs("a", "b"))
+        rig.audio.currentTime = 60
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        await rig.settle()
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        await rig.settle()
+        #expect(rig.player.current?.id == "a")
+        await rig.soundStarts()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "one play")
+    }
+
+    @Test func onlyAStreamThatFailedToPlayLosesItsCopy() async throws {
+        let rig = await started()
+        rig.music.set { $0.failing = ["a"] }
+        await rig.play(songs("a", "b"))
+        #expect(rig.player.current?.id == "b", "a never resolved")
+        rig.player.handle(.dropped(id: try #require(rig.playing).id))
+        #expect(rig.audio.removedCopies.isEmpty)
+    }
+
+    @Test func aQueuedSongThatFailsToOpenLosesItsCopy() async throws {
+        let rig = await started().play(songs("a", "b"))
+        await rig.tick(at: 186)
+        rig.player.handle(.failed(id: try #require(rig.audio.next).id, message: "Damaged.", fromCopy: true))
+        #expect(rig.audio.removedCopies == ["b-251"])
+        #expect(rig.player.current?.id == "a", "the song playing plays on")
+    }
+
     @Test func stopsOnASongThatKeepsDropping() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()

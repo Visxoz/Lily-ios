@@ -63,6 +63,9 @@ final class StreamLoader {
         if !item.url.isFileURL { cache.release(item.cacheKey) }
     }
 
+    /// Opened the whole copy in the play cache, with nothing to download
+    var playsCopy: Bool { part == nil && !item.url.isFileURL }
+
     /// The file's length, or 0 until a download of unknown length ends.
     var total: Int64 { held.total }
     /// Bytes on disk from the start of the file.

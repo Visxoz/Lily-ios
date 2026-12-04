@@ -36,6 +36,12 @@ extension PlayerController {
         return try? JSONEncoder().encode(kept)
     }
 
+    /// A stream that failed to play loses its copy, so that neither plays again nor goes to Downloads until the next one kept
+    func dropCopy(of stream: ResolvedStream, _ videoId: String) {
+        guard !stream.url.isFileURL else { return }
+        audio.removeCachedCopy(DownloadedSong.key(videoId: videoId, itag: stream.itag))
+    }
+
     /// The song's best copy, decoded off the main actor
     @concurrent private func cachedStream(_ videoId: String) async -> ResolvedStream? {
         await audio.cachedRecords(prefix: "\(videoId)-")

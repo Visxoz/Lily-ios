@@ -62,6 +62,7 @@ extension YTMusic: MusicService {
     func seek(to seconds: Double)
     func rebuild()
     func cachedRecords(prefix: String) async -> [Data]
+    func removeCachedCopy(_ key: String)
 }
 
 extension AudioPlayer: AudioOutput {}

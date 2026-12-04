@@ -138,6 +138,9 @@ struct YourFilesTests {
         await rig.settle()
         let url = try #require(rig.playing?.url)
         #expect(rig.player.downloads.holds(url) && !streamed("a", rig))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        await rig.settle()
+        #expect(rig.audio.removedCopies.isEmpty, "a download is never a copy in the play cache")
     }
 
     @Test func aFailingFileIsNotHadUntilReplaced() async throws {

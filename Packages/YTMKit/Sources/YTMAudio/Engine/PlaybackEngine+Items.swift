@@ -32,7 +32,9 @@ extension PlaybackEngine {
         do {
             return try StreamLoader(item: item, cache: cache)
         } catch {
-            emit(.failed(id: item.id, message: error.message))
+            // A copy that won't open is refused and streamed as one that won't play
+            let fromCopy = !item.url.isFileURL && cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil
+            emit(.failed(id: item.id, message: error.message, fromCopy: fromCopy))
             return nil
         }
     }
