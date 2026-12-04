@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Covers only the commands Material Symbols use: moves, lines, cubic curves (with the smooth form) and closing,
-/// absolute and relative.
+/// Covers only the commands the icons use: moves, lines, cubic curves (with the smooth form), quadratic curves, arcs
+/// and closing, absolute and relative.
 nonisolated enum SVGPath {
     static func parse(_ data: String) -> Path {
         var scanner = Scanner(bytes: Array(data.utf8))
@@ -51,6 +51,16 @@ nonisolated enum SVGPath {
                 path.addCurve(to: p, control1: reflected(lastControl, about: current), control2: c2)
                 control = c2
                 current = p
+            case UInt8(ascii: "q"):
+                guard let c = point(), let p = point() else { return path }
+                path.addQuadCurve(to: p, control: c)
+                current = p
+            case UInt8(ascii: "a"):
+                guard let rx = scanner.number(), let ry = scanner.number(), let degrees = scanner.number(),
+                      let large = scanner.flag(), let sweep = scanner.flag(), let p = point()
+                else { return path }
+                addArc(to: p, from: current, radii: CGSize(width: abs(rx), height: abs(ry)), degrees: degrees, large: large, sweep: sweep, in: &path)
+                current = p
             case UInt8(ascii: "z"):
                 path.closeSubpath()
                 current = start
@@ -66,6 +76,36 @@ nonisolated enum SVGPath {
     private static func reflected(_ control: CGPoint?, about point: CGPoint) -> CGPoint {
         guard let control else { return point }
         return CGPoint(x: 2 * point.x - control.x, y: 2 * point.y - control.y)
+    }
+
+    /// An elliptical arc by its centre, as the SVG spec finds it from the ends
+    private static func addArc(
+        to end: CGPoint, from start: CGPoint, radii: CGSize, degrees: CGFloat, large: Bool, sweep: Bool, in path: inout Path
+    ) {
+        guard end != start else { return }
+        guard radii.width > 0, radii.height > 0 else { return path.addLine(to: end) }
+        let angle = degrees * .pi / 180
+        let (cosine, sine) = (cos(angle), sin(angle))
+        let half = CGPoint(x: (start.x - end.x) / 2, y: (start.y - end.y) / 2)
+        let x = cosine * half.x + sine * half.y
+        let y = cosine * half.y - sine * half.x
+        // Radii too small to reach grow until they just do
+        let reach = max(1, ((x * x) / (radii.width * radii.width) + (y * y) / (radii.height * radii.height)).squareRoot())
+        let (rx, ry) = (radii.width * reach, radii.height * reach)
+        // Clamped, as a half ellipse rounds a zero just below it
+        let spread = max(0, rx * rx * ry * ry - rx * rx * y * y - ry * ry * x * x) / (rx * rx * y * y + ry * ry * x * x)
+        let scale = spread.squareRoot() * (large == sweep ? -1 : 1)
+        let (cx, cy) = (scale * rx * y / ry, -scale * ry * x / rx)
+        let from = atan2((y - cy) / ry, (x - cx) / rx)
+        var turn = atan2((-y - cy) / ry, (-x - cx) / rx) - from
+        if sweep, turn < 0 { turn += 2 * .pi } else if !sweep, turn > 0 { turn -= 2 * .pi }
+        // A unit circle stretched, turned and moved onto the ellipse
+        let ellipse = CGAffineTransform(
+            translationX: cosine * cx - sine * cy + (start.x + end.x) / 2, y: sine * cx + cosine * cy + (start.y + end.y) / 2
+        )
+        .rotated(by: angle)
+        .scaledBy(x: rx, y: ry)
+        path.addArc(center: .zero, radius: 1, startAngle: .radians(from), endAngle: .radians(from + turn), clockwise: !sweep, transform: ellipse)
     }
 
     /// Reads commands and numbers, which SVG lets run together: "1.1.9" is 1.1 and .9, and "2-.5" is 2 and -.5.
@@ -111,6 +151,14 @@ nonisolated enum SVGPath {
                   let value = Double(text)
             else { return nil }
             return CGFloat(value)
+        }
+
+        /// An arc's flag, one digit that may run into the next number
+        mutating func flag() -> Bool? {
+            skipSeparators()
+            guard index < bytes.count, bytes[index] == UInt8(ascii: "0") || bytes[index] == UInt8(ascii: "1") else { return nil }
+            defer { index += 1 }
+            return bytes[index] == UInt8(ascii: "1")
         }
 
         private mutating func skipSeparators() {

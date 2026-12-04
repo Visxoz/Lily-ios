@@ -118,14 +118,19 @@ extension Page {
     /// links to the rest, keeps YouTube's order.
     public func albumsByArtist() -> Page {
         var page = self
+        let locale = Locale.current
+        // Whatever the case, accents or width, numbers by value, so BEYONCE and Beyoncé tie and fall to the title
+        func compare(_ a: String, _ b: String) -> ComparisonResult {
+            a.compare(b, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric], locale: locale)
+        }
         for (at, section) in sections.enumerated() {
             guard case .cards(var list) = section, list.more == nil, list.cards.contains(where: { $0.kind == .album }) else { continue }
             list.cards = list.cards.map { (artist: $0.albumArtist, card: $0) }
                 .sorted { a, b in
                     if a.artist.isEmpty != b.artist.isEmpty { return b.artist.isEmpty }
-                    let order = a.artist.localizedStandardCompare(b.artist)
+                    let order = compare(a.artist, b.artist)
                     return order == .orderedSame
-                        ? a.card.title.localizedStandardCompare(b.card.title) == .orderedAscending
+                        ? compare(a.card.title, b.card.title) == .orderedAscending
                         : order == .orderedAscending
                 }
                 .map(\.card)

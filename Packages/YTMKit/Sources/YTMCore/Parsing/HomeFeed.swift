@@ -12,17 +12,19 @@ enum HomeFeed {
     static let speedDialTitle = "Speed dial"
     /// For when the title leads nowhere; the feed is always in English (`InnerTube.language`).
     private static let speedDialTitles: Set<String> = ["Listen again", speedDialTitle]
+    private static let songMixesTitle = "Song mixes"
+    /// Song mixes' older name
     private static let quickPicksTitle = "Quick picks"
     private static let mixedForYouTitle = "Mixed for you"
     /// Home's title for a shelf by where its More leads
     private static let titlesByMore = [speedDialId: speedDialTitle, "FEmusic_mixed_for_you": mixedForYouTitle]
     /// The shelves Home shows, in this order: those made from the account's own listening.
     static let shelfOrder = [
-        speedDialTitle, quickPicksTitle, "Forgotten favorites", "Trending songs for you", mixedForYouTitle,
+        speedDialTitle, songMixesTitle, "Forgotten favorites", "Trending songs for you", mixedForYouTitle,
         "Fresh finds, old favorites",
     ]
     /// Of `shelfOrder`, the song lists; the rest are carousels, but Speed dial.
-    static let songShelves: Set = [quickPicksTitle, "Trending songs for you"]
+    static let songShelves: Set = [songMixesTitle, "Trending songs for you"]
     /// The latest plays mixed into YouTube's Speed dial, which seldom has them, one after every `recentEvery` of its
     /// own picks, so they never lead it.
     static let recentPlays = 5
@@ -74,9 +76,9 @@ enum HomeFeed {
             switch Renderers.section(wrapped, context: context) {
             case .tracks(var shelf)?:
                 shelf.tracks = Array(shelf.tracks.prefix(listLimit))
-                // A known list keeps its title, Trending can be a copy of Quick picks
-                if !shelfOrder.contains(shelf.title), isQuickPicks(wrapped) { shelf.title = quickPicksTitle }
-                return .tracks(shelf)
+                // A known list keeps its title, Trending can be a copy of Song mixes
+                if !shelfOrder.contains(shelf.title), isSongMixes(wrapped) { shelf.title = songMixesTitle }
+                return withKnownTitle(.tracks(shelf))
             case let section?:
                 return withKnownTitle(section)
             case nil:
@@ -86,14 +88,18 @@ enum HomeFeed {
     }
 
     /// By its songs starting their own radio, whatever YouTube calls it
-    private static func isQuickPicks(_ wrapped: JSON) -> Bool {
+    private static func isSongMixes(_ wrapped: JSON) -> Bool {
         let row = wrapped.onlyValue?.value["contents"][0]["musicResponsiveListItemRenderer"] ?? .missing
         let title = Renderers.columnText(row["flexColumns"][0]).runs.first ?? .missing
         return title["navigationEndpoint", "watchEndpoint", "playlistId"].string?.hasPrefix("RDAMVM") == true
     }
 
-    /// Card shelves under Home's titles, whatever YouTube calls them
+    /// Shelves under Home's titles, whatever YouTube calls them
     private static func withKnownTitle(_ section: Section) -> Section {
+        if case .tracks(var shelf) = section, shelf.title == quickPicksTitle {
+            shelf.title = songMixesTitle
+            return .tracks(shelf)
+        }
         guard case .cards(var shelf) = section, !shelf.cards.isEmpty else { return section }
         if case .browse(let id, _)? = shelf.more, let title = titlesByMore[id] { shelf.title = title }
         if speedDialTitles.contains(shelf.title) {
@@ -105,7 +111,7 @@ enum HomeFeed {
 
     /// YouTube orders shelves differently each load, so each in `shelfOrder` is held until all above it arrive and
     /// Home never moves what's shown. Once `done`, only `shelfOrder`'s shelves are kept, or the whole feed if none
-    /// came.
+    /// came, and with no Song mixes the first song list of another title stands in, should YouTube rename it again.
     static func release(_ held: inout [Section], after shown: [Section], done: Bool) -> [Section] {
         var out: [Section] = []
         if done, shown.isEmpty, !held.contains(where: { shelfOrder.contains($0.title) }) {
@@ -114,7 +120,8 @@ enum HomeFeed {
         }
         for title in shelfOrder {
             guard !(shown + out).contains(where: { $0.title == title }) else { continue }
-            if let index = held.firstIndex(where: { $0.title == title }) {
+            if let index = held.firstIndex(where: { $0.title == title })
+                ?? (done && title == songMixesTitle ? held.firstIndex(where: isUnknownSongs) : nil) {
                 out.append(held.remove(at: index))
             } else if !done {
                 break
@@ -128,13 +135,17 @@ enum HomeFeed {
         }
     }
 
+    private static func isUnknownSongs(_ section: Section) -> Bool {
+        if case .tracks = section { !shelfOrder.contains(section.title) } else { false }
+    }
+
     /// Whether every shelf Home shows has arrived, after which nothing later in the feed can show.
     static func isComplete(_ sections: [Section]) -> Bool {
         shelfOrder.allSatisfy { title in sections.contains { $0.title == title } }
     }
 
     /// A whole feed, such as the saved one, as `release` shows it; one saved by an earlier version has Listen again
-    /// under that name.
+    /// and Quick picks under those names.
     static func arranged(_ sections: [Section]) -> [Section] {
         var held = sections.map(withKnownTitle)
         return release(&held, after: [], done: true)
@@ -163,7 +174,7 @@ enum HomeFeed {
         return sections
     }
 
-    /// YouTube can send Trending songs for you as a copy of Quick picks, so a track list drops songs an earlier one
+    /// YouTube can send Trending songs for you as a copy of Song mixes, so a track list drops songs an earlier one
     /// has, and goes if none are left.
     static func withoutRepeats(_ sections: [Section]) -> [Section] {
         var seen: Set<String> = []

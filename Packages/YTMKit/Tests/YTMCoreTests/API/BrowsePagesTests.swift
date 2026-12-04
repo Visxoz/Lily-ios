@@ -26,7 +26,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         """#)
         let (sections, next) = try HomeFeed.firstPage(page)
         #expect(next == "TOKEN")
-        #expect(sections.map(\.title) == ["Quick picks", "Mixed for you"], "the taste picker is skipped")
+        #expect(sections.map(\.title) == ["Song mixes", "Mixed for you"], "the taste picker is skipped, Quick picks is Song mixes' older name")
         guard case .tracks(let picks) = sections[0], case .cards(let mixes) = sections[1] else {
             Issue.record("expected a track list then a card row")
             return
@@ -40,13 +40,13 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         let mixes = #"{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Your mixes","navigationEndpoint":{"browseEndpoint":{"browseId":"FEmusic_mixed_for_you"}}}]}}},"contents":[\#(mixTile)]}}"#
         let page = try json(#"""
         {"continuationContents":{"sectionListContinuation":{"contents":[
-          \#(carousel("Covers and remixes", [row(1)])), \#(carousel("Song mixes", [radioRow])), \#(mixes),
+          \#(carousel("Covers and remixes", [row(1)])), \#(carousel("Start radio from a song", [radioRow])), \#(mixes),
           \#(carousel("Trending songs for you", [radioRow]))]}}}
         """#)
         #expect(
             HomeFeed.nextPage(page).sections.map(\.title)
-                == ["Covers and remixes", "Quick picks", "Mixed for you", "Trending songs for you"],
-            "a list whose songs each start a radio is Quick picks, one whose More opens a known page takes its title"
+                == ["Covers and remixes", "Song mixes", "Mixed for you", "Trending songs for you"],
+            "a list whose songs each start a radio is Song mixes, one whose More opens a known page takes its title"
         )
     }
 
@@ -152,6 +152,10 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         shelf(HomeFeed.speedDialTitle, ids, layout: .speedDial)
     }
 
+    private func songs(_ title: String, _ ids: [String]) -> Section {
+        .tracks(TrackSection(title: title, tracks: ids.map { Track(id: $0, title: $0) }, mode: .section))
+    }
+
     private func ids(_ section: Section) -> [String] {
         switch section {
         case .cards(let s): s.cards.map(\.id)
@@ -160,21 +164,20 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     }
 
     @Test func arrangesOwnShelvesInOneOrder() {
-        let quickPicks = Section.tracks(TrackSection(title: "Quick picks", tracks: [Track(id: "q", title: "q")], mode: .section))
         let arranged = HomeFeed.arranged([
-            shelf("Today's biggest hits", ["h"]), quickPicks, shelf("Recaps", ["r"]), dial(["a"]), dial(["b"]),
+            shelf("Today's biggest hits", ["h"]), songs("Song mixes", ["q"]), shelf("Recaps", ["r"]), dial(["a"]), dial(["b"]),
             shelf("Forgotten favorites", ["f"]), shelf("Browse moods & genres", ["g"], layout: .chips),
         ])
-        #expect(arranged.map(\.title) == [HomeFeed.speedDialTitle, "Quick picks", "Forgotten favorites"])
+        #expect(arranged.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes", "Forgotten favorites"])
         #expect(ids(arranged[0]) == ["a"], "the first of two with one title")
-        guard case .tracks(let picks) = arranged[1] else {
-            Issue.record("expected Quick picks as a track list")
+        guard case .tracks(let mixes) = arranged[1] else {
+            Issue.record("expected Song mixes as a track list")
             return
         }
-        #expect(picks.mode == .radio, "a Quick pick plays with a radio after it")
+        #expect(mixes.mode == .radio, "a song mix plays with a radio after it")
 
-        let older = HomeFeed.arranged([shelf("Quick picks", ["q"]), shelf("Listen again", ["l"])])
-        #expect(older.map(\.title) == [HomeFeed.speedDialTitle, "Quick picks"], "a feed saved before Speed dial has it under its old name")
+        let older = HomeFeed.arranged([songs("Quick picks", ["q"]), shelf("Listen again", ["l"])])
+        #expect(older.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes"], "a feed saved before Speed dial and Song mixes has them under old names")
         guard case .cards(let dial) = older[0] else {
             Issue.record("expected Speed dial's tiles")
             return
@@ -188,22 +191,43 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     @Test func releasesShelvesFromTheTopDown() {
         var held = [shelf("Forgotten favorites", ["f"]), shelf("Recaps", ["r"]), dial(["a"])]
         var shown = HomeFeed.release(&held, after: [], done: false)
-        #expect(shown.map(\.title) == [HomeFeed.speedDialTitle], "Forgotten favorites waits for Quick picks")
+        #expect(shown.map(\.title) == [HomeFeed.speedDialTitle], "Forgotten favorites waits for Song mixes")
 
-        held += [shelf("Mixed for you", ["m"]), shelf("Quick picks", ["q"]), dial(["b"])]
+        held += [shelf("Mixed for you", ["m"]), songs("Song mixes", ["q"]), dial(["b"])]
         shown += HomeFeed.release(&held, after: shown, done: false)
         #expect(
-            shown.map(\.title) == [HomeFeed.speedDialTitle, "Quick picks", "Forgotten favorites"],
+            shown.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes", "Forgotten favorites"],
             "Mixed for you waits for Trending songs for you, which may yet come"
         )
 
         shown += HomeFeed.release(&held, after: shown, done: true)
         #expect(
-            shown.map(\.title) == [HomeFeed.speedDialTitle, "Quick picks", "Forgotten favorites", "Mixed for you"],
+            shown.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes", "Forgotten favorites", "Mixed for you"],
             "the rest once the feed ends, without the others"
         )
         #expect(ids(shown[0]) == ["a"], "the first of two with one title")
         #expect(held.isEmpty)
+    }
+
+    @Test func knowsSongMixesByEitherName() {
+        for name in ["Song mixes", "Quick picks"] {
+            let arranged = HomeFeed.arranged([songs("Covers and remixes", ["c"]), songs(name, ["q"]), dial(["a"])])
+            #expect(arranged.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes"], "\(name) shows as Song mixes")
+        }
+    }
+
+    @Test func takesAnUnknownSongListForARenamedSongMixes() {
+        var held = [dial(["a"]), shelf("Forgotten favorites", ["f"]), shelf("Albums for you", ["al"])]
+        var shown = HomeFeed.release(&held, after: [], done: false)
+        #expect(shown.map(\.title) == [HomeFeed.speedDialTitle])
+        held.append(songs("Songs for now", ["s"]))
+        #expect(HomeFeed.release(&held, after: shown, done: false).isEmpty, "Song mixes may yet come")
+        held.append(songs("Covers and remixes", ["c"]))
+        shown += HomeFeed.release(&held, after: shown, done: true)
+        #expect(
+            shown.map(\.title) == [HomeFeed.speedDialTitle, "Songs for now", "Forgotten favorites"],
+            "the first unknown song list, once the feed ends"
+        )
     }
 
     @Test func describesEveryShelfForTheSkeleton() {
@@ -330,16 +354,13 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     }
 
     @Test func dropsAListRepeatingAnEarlierOne() {
-        func list(_ title: String, _ ids: [String]) -> Section {
-            .tracks(TrackSection(title: title, tracks: ids.map { Track(id: $0, title: $0) }, mode: .radio))
-        }
         let copied = HomeFeed.withoutRepeats([
-            dial(["a"]), list("Quick picks", ["a", "q", "r"]), list("Trending songs for you", ["q", "r"]), shelf("Mixed for you", ["q"]),
+            dial(["a"]), songs("Song mixes", ["a", "q", "r"]), songs("Trending songs for you", ["q", "r"]), shelf("Mixed for you", ["q"]),
         ])
-        #expect(copied.map(\.title) == [HomeFeed.speedDialTitle, "Quick picks", "Mixed for you"], "a copy goes; cards are never compared")
+        #expect(copied.map(\.title) == [HomeFeed.speedDialTitle, "Song mixes", "Mixed for you"], "a copy goes; cards are never compared")
         #expect(ids(copied[1]) == ["a", "q", "r"])
 
-        let shared = HomeFeed.withoutRepeats([list("Quick picks", ["q", "r"]), list("Trending songs for you", ["r", "t"])])
+        let shared = HomeFeed.withoutRepeats([songs("Song mixes", ["q", "r"]), songs("Trending songs for you", ["r", "t"])])
         #expect(ids(shared[1]) == ["t"], "only the songs already shown go")
     }
 }
@@ -466,8 +487,8 @@ private actor Counter {
         func album(_ id: String, _ subtitle: String) -> Card { Card(kind: .album, id: id, title: "Album \(id)", subtitle: subtitle) }
         let albums = [
             album("c", "Album • 2015"), album("d", "EP • Tame Impala • 2019"), album("a", "Single • Beck"),
-            album("b", "Album • Tame Impala • 2015"), album("e", "Album • air • 1998"),
-            Card(kind: .playlist, id: "p", title: "Mix", subtitle: "Playlist • Zed"),
+            album("b", "Album • Tame Impala • 2015"), album("e", "Album • air • 1998"), album("h", "Album • BEYONCE • 2016"),
+            Card(kind: .playlist, id: "p", title: "Mix", subtitle: "Playlist • Zed"), album("g", "Single • Beyoncé"),
         ]
         let playlists = ["z", "y"].map { Card(kind: .playlist, id: $0, title: $0) }
         let page = Page(sections: [
@@ -478,7 +499,10 @@ private actor Counter {
             guard case .cards(let list) = section else { return [] }
             return list.cards.map(\.id)
         }
-        #expect(sorted[1] == ["e", "a", "b", "d", "p", "c"], "by artist whatever the case, then title, with no artist last; a stray card too")
+        #expect(
+            sorted[1] == ["e", "a", "g", "h", "b", "d", "p", "c"],
+            "by artist whatever the case or accents, then title, with no artist last; a stray card too"
+        )
         #expect(sorted[0] == ["z", "y"] && sorted[2] == albums.map(\.id), "other lists, and lists cut short, as YouTube sent them")
     }
 

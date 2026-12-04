@@ -94,6 +94,9 @@ struct CardMenu: View {
             PinItem(card: card)
         }
         CardDownloadItem(card: card)
+        if app.isSignedIn, let track = card.track {
+            Button("Save to playlist") { app.addToPlaylist(track) }
+        }
         if let link = card.link { LinkItems(link: link, title: card.title) }
         if let artist = card.artist ?? card.track?.artists.first { BlockItem(artist: artist) }
     }
