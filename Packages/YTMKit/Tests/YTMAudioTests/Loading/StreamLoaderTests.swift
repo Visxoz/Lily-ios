@@ -28,7 +28,7 @@ struct StreamLoaderTests {
 
     @Test func carriesOnFromTheSameByteAtAFreshURL() async throws {
         let item = try AudioItem.fixture("song", length: file.count)
-        let (loader, received, failure) = try await load(item, from: RefusingPartWay(files: ["song": file], after: 3_000))
+        let (loader, received, failure) = try await load(item, from: CutOffPartWay(files: ["song": file], after: 3_000))
         #expect(failure == nil && received == file && loader.isComplete)
         let cached = try #require(cache.completeFile(for: item.cacheKey, length: Int64(file.count)))
         #expect(try Data(contentsOf: cached) == file)
@@ -42,10 +42,10 @@ struct StreamLoaderTests {
                              cacheKey: "x-\(UUID())", loudnessDB: 0) { _ in
             (url: fresh, headers: ["User-Agent": "new"])
         }
-        let source = AgentRecording(RefusingPartWay(files: ["song": file], after: 3_000))
+        let source = RecordingByteSource(CutOffPartWay(files: ["song": file], after: 3_000)) { _, headers, _ in headers["User-Agent"] ?? "" }
         let (_, received, failure) = try await load(item, from: source)
         #expect(failure == nil && received == file)
-        #expect(source.agents == ["old", "new"], "the rest is asked for as the fresh URL's client")
+        #expect(source.noted == ["old", "new"], "the rest is asked for as the fresh URL's client")
     }
 
     @Test func givesUpWhenEveryURLIsRefused() async throws {
@@ -96,7 +96,7 @@ struct StreamLoaderTests {
         let megabyte = StreamLoader.rangeLength
         let file = Data((0..<Int(5 * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         let item = try AudioItem.fixture("song", length: file.count)
-        let source = RecordingByteSource(files: ["song": file])
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
         // Past this suite's cap, which must not evict the file it has just finished.
         let loader = try StreamLoader(item: item, cache: cache)
         loader.readPosition = 3 * megabyte + 10
@@ -106,7 +106,7 @@ struct StreamLoaderTests {
             elsewhere += 1
         }
         let ranges = [3, 4, 5, 0, 1, 2].map { $0 * megabyte..<min(($0 + 1) * megabyte, Int64(file.count)) }
-        #expect(failure == nil && source.ranges == ranges, "the read position's block on to the end, then the gap")
+        #expect(failure == nil && source.noted == ranges, "the read position's block on to the end, then the gap")
         #expect(received == file && elsewhere > 0, "the bytes past the gap wait for it")
         let cached = try #require(cache.completeFile(for: item.cacheKey, length: Int64(file.count)))
         #expect(try Data(contentsOf: cached) == file)
@@ -116,7 +116,7 @@ struct StreamLoaderTests {
         let megabyte = StreamLoader.rangeLength
         let file = Data((0..<Int(3 * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         let item = try AudioItem.fixture("song", length: file.count)
-        let source = RecordingByteSource(files: ["song": file])
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
         let loader = try StreamLoader(item: item, cache: cache)
         var received = Data()
         let failure = await loader.run(source: source) { piece in
@@ -126,7 +126,7 @@ struct StreamLoaderTests {
         let piece = Int64(MemoryByteSource(files: [:]).piece)
         let ranges = [0..<megabyte, megabyte..<2 * megabyte, 2 * megabyte..<3 * megabyte, 3 * megabyte..<3 * megabyte + 100,
                       piece..<megabyte, megabyte..<2 * megabyte]
-        #expect(failure == nil && source.ranges == ranges, "the seek's block after one piece, then the rest of the first")
+        #expect(failure == nil && source.noted == ranges, "the seek's block after one piece, then the rest of the first")
         #expect(received == file)
     }
 
@@ -165,6 +165,45 @@ struct StreamLoaderTests {
         #expect(!StreamLoader.isConnection(ByteSourceError.status(503)), "an answer, not a lost connection")
         #expect(!StreamLoader.isConnection(ByteSourceError.refused))
         #expect(!StreamLoader.isConnection(ByteSourceError.empty))
+    }
+
+    @Test func movesToTheSecondHostYouTubeNamesOnce() throws {
+        let url = "https://rr1---sn-aa1.googlevideo.com/videoplayback?itag=251&mn=sn-aa1%2Csn-bb2&fvip=4"
+        func second(_ url: String) throws -> String? { StreamLoader.secondHost(try #require(URL(string: url)))?.absoluteString }
+        let moved = try #require(try second(url))
+        #expect(moved == "https://rr4---sn-bb2.googlevideo.com/videoplayback?itag=251&mn=sn-aa1%2Csn-bb2&fvip=4")
+        #expect(try second(moved) == nil, "already there, so no bounce")
+        #expect(
+            try second(url.replacingOccurrences(of: "%2C", with: ",")) == moved.replacingOccurrences(of: "%2C", with: ","),
+            "a plain comma"
+        )
+        for (from, to, why) in [
+            ("&mn=sn-aa1%2Csn-bb2", "", "no mn"),
+            ("&fvip=4", "", "no fvip"),
+            ("%2Csn-bb2", "", "one name"),
+            ("fvip=4", "fvip=x", "fvip not a number"),
+            ("sn-bb2", "sn-b.evil.com/", "a name that isn't one"),
+            ("sn-bb2", "bb2", "not a server name"),
+            ("rr1---sn-aa1.googlevideo.com", "example.com", "not googlevideo"),
+        ] {
+            #expect(try second(url.replacingOccurrences(of: from, with: to)) == nil, "\(why)")
+        }
+    }
+
+    @Test(arguments: [Int64(0), 3_000])
+    func leavesAHostThatStopsAnsweringForItsSecond(after: Int64) async throws {
+        let query = "itag=251&clen=\(file.count)&lmt=1&file=song&mn=sn-aa1%2Csn-bb2&fvip=4"
+        let url = try #require(URL(string: "https://rr1---sn-aa1.googlevideo.com/videoplayback?\(query)"))
+        let item = AudioItem(id: "x", url: url, headers: [:], contentLength: Int64(file.count), cacheKey: "x-\(UUID())", loudnessDB: 0) { _ in
+            (url: url, headers: [:])
+        }
+        let dead = "rr1---sn-aa1.googlevideo.com"
+        let cut = CutOffPartWay(files: ["song": file], after: after, error: URLError(.cannotConnectToHost)) { $0.host() == dead }
+        let source = RecordingByteSource(cut) { url, _, _ in url.host() ?? "" }
+        let (_, received, failure) = try await load(item, from: source)
+        #expect(failure == nil && received == file)
+        let asked = after == 0 ? [dead] : [dead, dead]
+        #expect(source.noted == asked + ["rr4---sn-bb2.googlevideo.com"], "a drop after some bytes rides out first")
     }
 
     @Test func givesUpAtOnceOnAWholeFileForARange() async throws {
@@ -232,37 +271,23 @@ private final class DroppingOnce: ByteSource {
     }
 }
 
-private final class AgentRecording: ByteSource {
-    private let served: any ByteSource
-    private let asked = Mutex<[String]>([])
-
-    init(_ served: any ByteSource) {
-        self.served = served
-    }
-
-    var agents: [String] { asked.withLock { $0 } }
-
-    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        asked.withLock { $0.append(headers["User-Agent"] ?? "") }
-        return served.bytes(of: url, headers: headers, range: range)
-    }
-}
-
-/// Refuses a stale URL part way through a range, as googlevideo sometimes
-/// does once the first megabyte or so has come; a fresh URL serves it all.
-private struct RefusingPartWay: ByteSource {
+/// Fails the URLs it cuts with `error` at byte `after`, by default a stale URL refused as googlevideo sometimes does
+/// once the first megabyte or so has come, a fresh URL serving it all
+private struct CutOffPartWay: ByteSource {
     let files: [String: Data]
     let after: Int64
+    var error: any Error & Sendable = ByteSourceError.refused
+    var cuts: @Sendable (URL) -> Bool = { !$0.absoluteString.contains("fresh") }
 
     func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
         let served = MemoryByteSource(files: files, piece: 1_000).bytes(of: url, headers: headers, range: range)
-        guard !url.absoluteString.contains("fresh") else { return served }
+        guard cuts(url) else { return served }
         return AsyncThrowingStream { continuation in
             let task = Task {
                 var offset = range.lowerBound
                 do {
                     for try await data in served {
-                        guard offset + Int64(data.count) <= after else { throw ByteSourceError.refused }
+                        guard offset + Int64(data.count) <= after else { throw error }
                         continuation.yield(data)
                         offset += Int64(data.count)
                     }

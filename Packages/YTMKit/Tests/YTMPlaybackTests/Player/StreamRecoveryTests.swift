@@ -186,4 +186,10 @@ struct StreamRecoveryTests {
     @Test func refreshesOncePerPlainURLClient() {
         #expect(StreamLoader.maxRefreshes == ClientProfile.plainStreamClients.count)
     }
+
+    /// The loader can't ask the allowlist, so the second host it builds is checked against it here
+    @Test func secondStreamHostIsAllowed() throws {
+        let url = try #require(URL(string: "https://rr1---sn-aa1.googlevideo.com/videoplayback?itag=251&mn=sn-aa1%2Csn-bb2&fvip=4"))
+        #expect(HostAllowlist.allows(try #require(StreamLoader.secondHost(url))))
+    }
 }

@@ -5,16 +5,16 @@ import Testing
 struct WarmingTests {
     @Test func aWarmUpReadWholePlaysWithNothingAskedAgain() async throws {
         let file = try Fixtures.opusWebM(Fixtures.signal(frames: 480_000))
-        let source = RecordingByteSource(files: ["one": file])
+        let source = RecordingByteSource(MemoryByteSource(files: ["one": file])) { $2 }
         let playback = OfflinePlayback(source: source)
         let item = try AudioItem.fixture("one", length: file.count)
         playback.engine.send { $0.warm(item) }
         #expect(await playback.engine.warmWhole(item))
-        let asked = source.ranges
+        let asked = source.noted
         #expect(asked == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(file.count)], "on from the warm-up")
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)
-        #expect(source.ranges == asked, "played from the cache")
+        #expect(source.noted == asked, "played from the cache")
     }
 
     @Test func aGuessIsWarmedBesideTheNextItem() async throws {

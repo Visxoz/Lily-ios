@@ -364,7 +364,7 @@ struct PlaybackEngineTests {
 
     @Test func carriesOnFromTheStartAWarmUpFetched() async throws {
         let file = try Fixtures.opusWebM(Fixtures.signal(frames: 480_000))
-        let source = RecordingByteSource(files: ["one": file])
+        let source = RecordingByteSource(MemoryByteSource(files: ["one": file])) { $2 }
         let playback = OfflinePlayback(source: source)
         let item = try AudioItem.fixture("one", length: file.count)
         #expect(file.count > StreamLoader.warmLength)
@@ -375,7 +375,7 @@ struct PlaybackEngineTests {
             _ = await playback.render(seconds: 0.1)
         }
         let length = Int64(file.count)
-        #expect(source.ranges == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<length], "every byte asked for once")
+        #expect(source.noted == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<length], "every byte asked for once")
         let decoded = try DecodableFile(file).decode(limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the item from its first byte")
         playback.engine.send { $0.stop(session: 2) }

@@ -293,19 +293,21 @@ struct MemoryByteSource: ByteSource {
     }
 }
 
-/// Serves as `MemoryByteSource` does, noting each range asked for.
-final class RecordingByteSource: ByteSource {
-    private let served: MemoryByteSource
-    private let asked = Mutex<[Range<Int64>]>([])
+/// Serves as the source it wraps, noting something of each request
+final class RecordingByteSource<Note: Sendable>: ByteSource {
+    private let served: any ByteSource
+    private let noting: @Sendable (URL, [String: String], Range<Int64>) -> Note
+    private let asked = Mutex<[Note]>([])
 
-    init(files: [String: Data]) {
-        served = MemoryByteSource(files: files)
+    init(_ served: any ByteSource, noting: @escaping @Sendable (URL, [String: String], Range<Int64>) -> Note) {
+        self.served = served
+        self.noting = noting
     }
 
-    var ranges: [Range<Int64>] { asked.withLock { $0 } }
+    var noted: [Note] { asked.withLock { $0 } }
 
     func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        asked.withLock { $0.append(range) }
+        asked.withLock { $0.append(noting(url, headers, range)) }
         return served.bytes(of: url, headers: headers, range: range)
     }
 }

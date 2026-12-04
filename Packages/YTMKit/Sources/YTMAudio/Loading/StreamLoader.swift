@@ -161,7 +161,8 @@ final class StreamLoader {
                     return failure
                 }
                 // A range that broke off after some bytes still got somewhere: only a stretch with nothing gives up.
-                if held.runEnd(from: start) > start {
+                let arrived = held.runEnd(from: start) > start
+                if arrived {
                     retries = 0
                     drops = 0
                     failingSince = nil
@@ -177,6 +178,12 @@ final class StreamLoader {
                 if Self.isConnection(error) {
                     let since = failingSince ?? .now
                     failingSince = since
+                    // A host that won't answer at all is left at once for the second one YouTube names, as its web player does
+                    if !arrived, let second = Self.secondHost(url) {
+                        Logger.audio.warning("A stream host is unreachable, trying its second one: \(Self.reason(error), privacy: .public)")
+                        url = second
+                        continue
+                    }
                     guard let delay = Self.rideOutDelay(drops: drops, failingFor: .now - since) else {
                         Logger.audio.warning("A download lost its connection for good: \(Self.reason(error), privacy: .public)")
                         return .dropped
@@ -287,6 +294,25 @@ final class StreamLoader {
         let first = parameters(a)
         let second = parameters(b)
         return first["itag"] != nil && AudioItem.fileParameters.allSatisfy { first[$0] == second[$0] }
+    }
+
+    /// The same googlevideo URL on the second server its `mn` names, numbered by `fvip`, nil without one or once there
+    static func secondHost(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.scheme == "https",
+            let host = parts.host, host.hasSuffix(".googlevideo.com")
+        else { return nil }
+        let query = parameters(url)
+        let names = query["mn", default: ""].split(separator: ",", omittingEmptySubsequences: false)
+        guard names.count > 1, let server = query["fvip"] else { return nil }
+        let name = names[1]
+        // Checked, as they become the host
+        guard name.hasPrefix("sn-"), name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
+            !server.isEmpty, server.allSatisfy({ $0.isASCII && $0.isNumber })
+        else { return nil }
+        let next = "rr\(server)---\(name).googlevideo.com"
+        guard next != host else { return nil }
+        parts.host = next
+        return parts.url
     }
 
     /// The wait before retrying after `drops` lost connections in a row, doubling, or nil once past `rideOut`.
