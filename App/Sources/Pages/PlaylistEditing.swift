@@ -69,9 +69,8 @@ extension View {
     }
 }
 
-/// A song of the account's own playlist, dragged onto another, moves there: system drag and drop, which leaves the
-/// long press to the row's menu until the finger moves. A line marks where it lands, under the song it is dropped on
-/// when dragged down and over it when dragged up.
+/// A song of the account's own playlist dragged onto another moves there, by system drag and drop, so the long press stays the menu's until the finger moves
+/// A line marks where it lands, under the song dropped on when dragged down, over it when dragged up
 struct EntryDrag: ViewModifier {
     let track: Track
     let index: Int

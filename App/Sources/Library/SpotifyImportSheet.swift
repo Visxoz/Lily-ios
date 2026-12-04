@@ -16,15 +16,7 @@ struct SpotifyImportSheet: View {
         NavigationStack {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.menu)
-                .navigationTitle("Import playlist")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .close) { dismiss() }
-                            .tint(theme.text)
-                    }
-                }
+                .sheetChrome("Import playlist", dismiss: dismiss, theme: theme)
         }
         .presentationDetents([.medium, .large])
         .task { await load() }

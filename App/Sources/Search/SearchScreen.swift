@@ -41,9 +41,8 @@ struct SearchScreen: View {
                 )
             }
         }
-        // Our own bar, as the system's field always takes a row of its own under the account button on iPhone, and
-        // focus doesn't reach a field put in the toolbar. The filters share it, as a bar on the results would dim the
-        // top of the choices over them.
+        // Our own bar, as on iPhone the system's field takes a row of its own and focus doesn't reach a toolbar field
+        // The filters share it, as a bar on the results would dim the top of the choices over them
         .safeAreaBar(edge: .top) {
             VStack(spacing: 0) {
                 GlassEffectContainer(spacing: 12) {

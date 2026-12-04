@@ -173,10 +173,8 @@ struct PageHeaderView: View {
         .onGeometryChange(for: ActionsMeasure.self) { proxy in
             ActionsMeasure(width: proxy.size.width, room: proxy.bounds(of: .named(Self.actionsSpace))?.width ?? proxy.size.width)
         } action: { measure in
-            // Only a row with full-size icons says whether they fit, and one that fits changes nothing, so the
-            // header isn't drawn again on every page opened.
-            // shortcut: narrowed, the icons stay so after the row gets shorter (a button gone, Subscribed back to
-            // Subscribe, a smaller text size), until the room changes; measure the full-size row apart should that show.
+            // Only a full size row says whether the icons fit, and one that fits changes nothing, so pages opened don't redraw the header
+            // shortcut: narrowed icons stay so after the row shortens until the room changes, measure the full size row apart if that shows
             if fit.narrow {
                 fit.room = measure.room
             } else if measure.width > measure.room + 0.5 {

@@ -244,9 +244,8 @@ struct PageContent: View {
                 }
             }
         }
-        // The mask stands in for the scroll view's clip so it can run past the sides (`PastEdges`). It overhangs top
-        // and bottom as the safe area eases in on a tab's first page, briefly clipping the tint, bar while Now
-        // Playing shrinks the screen, whose edges still clip.
+        // The mask stands in for the scroll view's clip, past the sides only while Now Playing shrinks the screen
+        // and past top and bottom otherwise, so the safe area easing in on a tab's first page doesn't clip the tint
         .scrollClipDisabled()
         .mask { PastEdgesMask() }
         .scrollPosition($position)

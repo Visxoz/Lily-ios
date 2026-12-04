@@ -25,14 +25,8 @@ struct ImportSheet<Content: View>: View {
                     content
                 }
             }
-            .background(theme.menu)
-            .navigationTitle(Text(title))
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetChrome(title, dismiss: dismiss, theme: theme)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
-                        .tint(theme.text)
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirm) {
                         dismiss()

@@ -24,15 +24,7 @@ struct SongPickerSheet: View {
     var body: some View {
         NavigationStack {
             content
-                .background(theme.menu)
-                .navigationTitle("Choose a song")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .close) { dismiss() }
-                            .tint(theme.text)
-                    }
-                }
+                .sheetChrome("Choose a song", dismiss: dismiss, theme: theme)
                 .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
                 .onSubmit(of: .search) { if !trimmed.isEmpty { searches += 1 } }
         }

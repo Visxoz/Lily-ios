@@ -68,15 +68,7 @@ struct LyricShareSheet: View {
             }
             .padding(.top, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.menu)
-            .navigationTitle("Share lyrics")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
-                        .tint(theme.text)
-                }
-            }
+            .sheetChrome("Share lyrics", dismiss: dismiss, theme: theme)
         }
     }
 

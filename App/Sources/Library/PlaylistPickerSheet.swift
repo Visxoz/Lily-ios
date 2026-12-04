@@ -17,15 +17,7 @@ struct PlaylistPickerSheet: View {
         NavigationStack {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.menu)
-                .navigationTitle("Save to playlist")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .close) { dismiss() }
-                            .tint(theme.text)
-                    }
-                }
+                .sheetChrome("Save to playlist", dismiss: dismiss, theme: theme)
                 .alert("New playlist", isPresented: $naming) {
                     TextField("Title", text: $title)
                     Button("Cancel", role: .cancel) {}
