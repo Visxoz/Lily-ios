@@ -401,11 +401,11 @@ public struct MotionClip: Sendable {
     /// Also drops what was on its way for the old queue.
     func replaceQueue(with tracks: [Track], start: Int, shuffle: Bool) {
         playback.failures = 0
-        // Chosen afresh, a song that dropped starts over.
-        if playback.reopen != nil {
-            playback.reopen = nil
-            playback.resume = nil
-        }
+        // Before its place to start is dropped
+        keepEpisodePosition()
+        // Chosen afresh, a song restored or dropped starts over
+        playback.reopen = nil
+        playback.resume = nil
         queue.set(items: tracks, start: start, shuffle: shuffle)
         forgetCurrentRefusal()
         smart.reset()

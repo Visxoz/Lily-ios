@@ -13576,66 +13576,66 @@
         }
       }
     },
-    "Each song's moving art from Spotify, where it has one, ahead of Apple Music's album covers. Uses your Spotify account." : {
+    "Each song's moving art from Spotify, where it has one, ahead of Apple Music's and Tidal's album covers. Uses your Spotify account." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das bewegte Cover jedes Titels von Spotify, sofern vorhanden, vor den Albumcovern von Apple Music. Nutzt deinen Spotify-Account."
+            "value" : "Das bewegte Cover jedes Titels von Spotify, sofern vorhanden, vor den Albumcovern von Apple Music und Tidal. Nutzt deinen Spotify-Account."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La portada animada de Spotify de cada canción, si la tiene, antes que las portadas de álbum de Apple Music. Usa tu cuenta de Spotify."
+            "value" : "La portada animada de Spotify de cada canción, si la tiene, antes que las portadas de álbum de Apple Music y Tidal. Usa tu cuenta de Spotify."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L’illustration animée Spotify de chaque morceau, s’il en a une, avant les pochettes d’album Apple Music. Utilise votre compte Spotify."
+            "value" : "L’illustration animée Spotify de chaque morceau, s’il en a une, avant les pochettes d’album Apple Music et Tidal. Utilise votre compte Spotify."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La copertina animata di ogni brano da Spotify, se presente, preferita alle copertine degli album di Apple Music. Usa il tuo account Spotify."
+            "value" : "La copertina animata di ogni brano da Spotify, se presente, preferita alle copertine degli album di Apple Music e Tidal. Usa il tuo account Spotify."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "曲にSpotifyの動くアートワークがあれば、Apple Musicのアルバムカバーより優先して表示します。Spotifyアカウントを使用します。"
+            "value" : "曲にSpotifyの動くアートワークがあれば、Apple MusicやTidalのアルバムカバーより優先して表示します。Spotifyアカウントを使用します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "노래에 Spotify의 움직이는 아트워크가 있으면 Apple Music 앨범 커버 대신 표시합니다. Spotify 계정을 사용합니다."
+            "value" : "노래에 Spotify의 움직이는 아트워크가 있으면 Apple Music 및 Tidal 앨범 커버 대신 표시합니다. Spotify 계정을 사용합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A arte em movimento de cada música no Spotify, quando houver, antes das capas de álbum do Apple Music. Usa sua conta do Spotify."
+            "value" : "A arte em movimento de cada música no Spotify, quando houver, antes das capas de álbum do Apple Music e do Tidal. Usa sua conta do Spotify."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Движущиеся обложки песен из Spotify, где они есть, в приоритете перед обложками альбомов из Apple Music. Используется учетная запись Spotify."
+            "value" : "Движущиеся обложки песен из Spotify, где они есть, в приоритете перед обложками альбомов из Apple Music и Tidal. Используется учетная запись Spotify."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Varsa her parçanın Spotify’daki hareketli kapağı, Apple Music albüm kapaklarından önce gelir. Spotify hesabınızı kullanır."
+            "value" : "Varsa her parçanın Spotify’daki hareketli kapağı, Apple Music ve Tidal albüm kapaklarından önce gelir. Spotify hesabınızı kullanır."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "优先使用 Spotify 上歌曲的动态插图（如有），其次才是 Apple Music 的专辑封面。会使用你的 Spotify 账户。"
+            "value" : "优先使用 Spotify 上歌曲的动态插图（如有），其次才是 Apple Music 和 Tidal 的专辑封面。会使用你的 Spotify 账户。"
           }
         }
       }

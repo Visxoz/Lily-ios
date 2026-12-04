@@ -51,4 +51,32 @@ extension PlayerControllerTests {
         await second.settle()
         #expect(try #require(second.audio.played.last).from == 80)
     }
+
+    @Test func previousRestartsASongRestoredAtItsLastPlace() async throws {
+        let second = await restored(at: 42)
+        second.player.previous()
+        #expect(second.player.current?.id == "b")
+        #expect(second.player.currentTime == 0)
+        second.player.togglePlayPause()
+        await second.settle()
+        #expect(try #require(second.audio.played.last).from == 0)
+    }
+
+    @Test func aRestoredSongChosenAfreshStartsOver() async throws {
+        let second = await restored(at: 42)
+        second.player.play(songs("a", "b"), startAt: 1)
+        await second.settle()
+        let played = try #require(second.audio.played.last)
+        #expect(played.item.id.hasPrefix("b#") && played.from == 0)
+    }
+
+    /// Relaunched paused on b at `seconds`
+    private func restored(at seconds: Double) async -> Rig {
+        let first = await started().play(songs("a", "b"), startAt: 1)
+        first.audio.currentTime = seconds
+        first.player.persistSession()
+        let second = await started(Rig(store: first.store))
+        #expect(second.player.currentTime == seconds)
+        return second
+    }
 }

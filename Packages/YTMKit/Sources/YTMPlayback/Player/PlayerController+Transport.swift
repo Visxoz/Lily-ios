@@ -54,7 +54,7 @@ extension PlayerController {
 
     /// A restart counts as a new play.
     public func previous() {
-        if enginePosition > Self.restartAfterSeconds {
+        if sessionPosition > Self.restartAfterSeconds {
             seek(to: 0)
             if playback.started { recordPlay() }
             return

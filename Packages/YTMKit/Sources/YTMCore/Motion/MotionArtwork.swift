@@ -96,6 +96,8 @@ public actor MotionArtwork {
     /// The tall shape's Canvas where it has one, else the album's Apple or Tidal cover, only a kept Canvas unless
     /// `fetching`
     public func source(_ shape: MotionShape, for track: Track, fetching: Bool, cellular: Bool) async -> MotionSource? {
+        // An upload's names stay off other sites
+        guard !track.isUpload else { return nil }
         if shape == .tall, let name = Self.clipName(track.id, "canvas3x4"), await canvas.isSignedIn {
             let source = MotionSource(name: name, shape: shape, track: track, canvas: true)
             if Self.touch(clip(source)) { return source }

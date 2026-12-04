@@ -267,4 +267,12 @@ import Testing
         #expect(await motion.kept(square) == nil)
         #expect(await motion.source(.tall, for: Track(id: "u", title: "u"), fetching: false, cellular: false) == nil)
     }
+
+    @Test func anUploadHasNone() async {
+        let motion = MotionArtwork(directory: URL.temporaryDirectory.appending(path: UUID().uuidString), storefront: "us")
+        let upload = Track(id: "t", title: "t", album: AlbumRef(id: "MPREb_x", name: "x"), isUpload: true)
+        for shape in MotionShape.allCases {
+            #expect(await motion.source(shape, for: upload, fetching: true, cellular: false) == nil)
+        }
+    }
 }

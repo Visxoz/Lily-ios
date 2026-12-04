@@ -59,7 +59,7 @@ private struct SpotifyRow: View {
         // Typed, an optional ternary extracts only its first string
         let detail: LocalizedStringResource = signedIn == true
             ? "Signed in: songs with a Canvas show it."
-            : "Each song's moving art from Spotify, where it has one, ahead of Apple Music's album covers. Uses your Spotify account."
+            : "Each song's moving art from Spotify, where it has one, ahead of Apple Music's and Tidal's album covers. Uses your Spotify account."
         let brand = "Spotify Canvas"
         SettingRow(label: "\(brand)", detail: detail) {
             switch signedIn {

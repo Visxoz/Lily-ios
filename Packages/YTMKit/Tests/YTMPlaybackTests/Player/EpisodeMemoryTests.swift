@@ -66,6 +66,19 @@ struct EpisodeMemoryTests {
         #expect(try #require(second.audio.played.last).from == 600)
     }
 
+    @Test func aPlaceSoughtBeforeItLoadsIsKeptForAnotherQueue() async throws {
+        let first = await started().play([episode("e")])
+        await first.tick(at: 600)
+        first.player.persistSession()
+
+        let second = await started(Rig(store: first.store))
+        second.player.seek(to: 1200)
+        await second.play(songs("a"))
+        #expect(second.player.episodes.position(of: episode("e")) == 1200)
+        await second.play([episode("e")])
+        #expect(try #require(second.audio.played.last).from == 1200)
+    }
+
     @Test func aStopKeepsItsPlace() async throws {
         let rig = await started().play([episode("e")])
         await rig.tick(at: 600)
