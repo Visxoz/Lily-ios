@@ -21,7 +21,7 @@ public enum AudioCodec: String, Codable, Hashable, Sendable {
     /// AAC-LC or HE-AAC in fragmented MP4, or in the user's own plain file
     case aac
     /// The user's own file
-    case flac
+    case flac, alac
 }
 
 /// A copy kept of a stream plays online with no request when it was asked as well as the song is now

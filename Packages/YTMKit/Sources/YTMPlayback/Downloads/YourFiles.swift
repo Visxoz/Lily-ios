@@ -29,7 +29,7 @@ struct YourFile: Codable, Sendable {
     var codec: AudioCodec?
 }
 
-/// The user's own FLAC and AAC files, each playing in place of its song's stream wherever the song comes up, per phone
+/// The user's own FLAC, ALAC and AAC files, each playing in place of its song's stream wherever the song comes up, per phone
 /// whoever signs in, and saved at once as changes are rare
 @MainActor @Observable public final class YourFiles {
     /// By video ID
@@ -130,10 +130,12 @@ struct YourFile: Codable, Sendable {
                 continue
             }
             let loudness = file.tags.gain.map(Self.loudness(replayGain:))
-            files[id] = YourFile(
-                track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now,
-                codec: file.tags.format == kAudioFormatFLAC ? .flac : .aac
-            )
+            let codec: AudioCodec = switch file.tags.format {
+            case kAudioFormatFLAC: .flac
+            case kAudioFormatAppleLossless: .alac
+            default: .aac
+            }
+            files[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now, codec: codec)
             failing.remove(id)
             if loudness == nil { unknown.append(id) }
             added.append(id)

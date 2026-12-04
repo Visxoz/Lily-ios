@@ -105,9 +105,7 @@ final class FLACDemuxer: PacketSource {
         }
         let stream = try FLAC.StreamInfo(body)
         self.stream = stream
-        format = SourceFormat(
-            description: stream.description, cookie: FLAC.cookie(streamInfo: body), leadingFrames: 0, duration: stream.duration
-        )
+        format = SourceFormat(description: stream.description, leadingFrames: 0, duration: stream.duration)
     }
 
     /// The first point is the first frame's, as the engine expects of a container's index

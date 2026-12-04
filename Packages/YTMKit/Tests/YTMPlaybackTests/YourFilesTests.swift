@@ -63,12 +63,13 @@ struct YourFilesTests {
         #expect(!streamed("a", rig), "its loudness was the file's own")
     }
 
-    @Test func anAACFileBadgesAsAACAndIsNeverKeptInTheSession() async throws {
+    @Test(arguments: [(kAudioFormatMPEG4AAC, YTMCore.AudioCodec.aac, "AAC"), (kAudioFormatAppleLossless, .alac, "ALAC")])
+    func anM4AFileBadgesAsItsCodecAndIsNeverKeptInTheSession(format: AudioFormatID, codec: YTMCore.AudioCodec, badge: String) async throws {
         let rig = await started()
-        try await add("a", to: rig, format: kAudioFormatMPEG4AAC)
+        try await add("a", to: rig, format: format)
         rig.player.play(songs("a"))
         await rig.settle()
-        #expect(rig.player.stream?.codec == .aac && rig.player.stream?.badge.hasPrefix("AAC") == true)
+        #expect(rig.player.stream?.codec == codec && rig.player.stream?.badge.hasPrefix(badge) == true)
         rig.player.persistSession()
         let session = try #require(rig.store.load(SessionSnapshot.self, from: .session))
         #expect(session.queue.map(\.id) == ["a"] && session.stream == nil, "its list gives it again")

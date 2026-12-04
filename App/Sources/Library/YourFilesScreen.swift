@@ -78,17 +78,17 @@ struct YourFilesScreen: View {
         app.openingFiles = nil
         guard !read.isEmpty else { return }
         let files = app.player.files
-        let songs = read.map { url, read in
-            PickedSong(url: url, read: read, held: (try? read?.get()).map { files.holds(bytes: $0.bytes, seconds: $0.seconds) } ?? false)
+        let songs = read.map { url, tags, fetched in
+            PickedSong(url: url, tags: tags, fetched: fetched, held: tags.map { files.holds(bytes: $0.bytes, seconds: $0.seconds) } ?? false)
         }
         app.sheet = .addFiles(PickedFiles(songs: songs, access: access))
     }
 
     @concurrent
-    private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, Result<FileTags, AudioFailure>?)]) {
+    private static func read(_ urls: [URL]) async -> (FileAccess, [(URL, FileTags?, fetched: Bool)]) {
         let access = FileAccess(urls)
         return (access, await FileAccess.read(urls) { url, current, fetched in
-            (url, fetched ? Result { () throws(AudioFailure) in try FileTags(reading: current) } : nil)
+            (url, fetched ? try? FileTags(reading: current) : nil, fetched)
         })
     }
 }
@@ -143,8 +143,10 @@ nonisolated struct PickedFiles: Hashable {
 
 nonisolated struct PickedSong {
     let url: URL
-    /// Nil for one in iCloud that couldn't be downloaded
-    let read: Result<FileTags, AudioFailure>?
+    /// Nil for a file the engine won't play
+    let tags: FileTags?
+    /// False for one in iCloud that couldn't be downloaded
+    let fetched: Bool
     /// As its tags or name have it
     let track: Track
     /// Nil for one not searched
@@ -152,15 +154,11 @@ nonisolated struct PickedSong {
     /// The same file added before
     let held: Bool
 
-    /// Nil for a file the engine won't play
-    var tags: FileTags? { try? read?.get() }
-    var fetched: Bool { read != nil }
-
-    init(url: URL, read: Result<FileTags, AudioFailure>?, held: Bool) {
-        let tags = try? read?.get()
+    init(url: URL, tags: FileTags?, fetched: Bool, held: Bool) {
         let (title, artist) = tags.map { (title: $0.title, artist: $0.artist) } ?? FileTags.named(url.deletingPathExtension().lastPathComponent)
         self.url = url
-        self.read = read
+        self.tags = tags
+        self.fetched = fetched
         self.held = held
         track = Track(
             id: "", title: title, artists: artist.map { [ArtistRef(id: nil, name: $0)] } ?? [],

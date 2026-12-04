@@ -5,21 +5,17 @@ import Testing
 
 extension Fixtures {
     /// The signal on the left and inverted on the right, rounded to whole steps of `bits` so the round trip is exact,
-    /// as AudioToolbox's own encoder writes FLAC in fixed blocks, with the left as it should decode
-    static func flac(frames: Int, bits: Int, rate: Double) throws -> (file: Data, left: [Float]) {
+    /// as AudioToolbox's own encoder writes FLAC in fixed blocks or ALAC in an `.m4a`, with the left as it should decode
+    static func lossless(frames: Int, bits: Int, rate: Double, format: AudioFormatID = kAudioFormatFLAC) throws -> (file: Data, left: [Float]) {
         let scale = Float(1 << (bits - 1))
         let levels = signal(frames: frames).map { Int32(($0 * scale).rounded()) }
         let shift = Int32(32 - bits)
-        let depth = switch bits {
-        case 20: kAppleLosslessFormatFlag_20BitSourceData
-        case 24: kAppleLosslessFormatFlag_24BitSourceData
-        default: kAppleLosslessFormatFlag_16BitSourceData
-        }
         let stored = AudioStreamBasicDescription(
-            mSampleRate: rate, mFormatID: kAudioFormatFLAC, mFormatFlags: AudioFormatFlags(depth), mBytesPerPacket: 0,
+            mSampleRate: rate, mFormatID: format, mFormatFlags: try SourceFormat.losslessFlags(bits: bits), mBytesPerPacket: 0,
             mFramesPerPacket: 4_096, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
         )
-        let file = try written(levels.flatMap { [$0 << shift, -$0 << shift] }, as: stored, in: kAudioFileFLACType)
+        let type = format == kAudioFormatFLAC ? kAudioFileFLACType : kAudioFileM4AType
+        let file = try written(levels.flatMap { [$0 << shift, -$0 << shift] }, as: stored, in: type)
         return (file, levels.map { Float($0) / scale })
     }
 

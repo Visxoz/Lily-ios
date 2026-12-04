@@ -6,12 +6,11 @@ import Testing
 struct FLACTests {
     @Test(arguments: [(16, 44_100.0), (24, 192_000.0)])
     func readsFLACInAnyPieces(bits: Int, rate: Double) throws {
-        let (file, _) = try Fixtures.flac(frames: 30_000, bits: bits, rate: rate)
+        let (file, _) = try Fixtures.lossless(frames: 30_000, bits: bits, rate: rate)
         let whole = try Fixtures.parse(file, piece: file.count)
         let format = try #require(whole.format)
         #expect(format.description.mFormatID == kAudioFormatFLAC && format.sampleRate == rate && format.description.mChannelsPerFrame == 2)
         #expect(format.leadingFrames == 0 && whole.trailingFrames == 0 && format.duration == 30_000 / rate)
-        #expect(format.cookie?.subdata(in: 4..<8) == Data("dfLa".utf8))
         // Fixed blocks counted from the first, the last shorter and ending the file
         let block = Int(try #require(whole.packets.entries.first).frames)
         #expect(whole.packets.frames == 30_000 && whole.packets.entries.dropLast().allSatisfy { Int($0.frames) == block })
@@ -30,7 +29,7 @@ struct FLACTests {
 
     @Test(arguments: [(16, 44_100.0), (20, 48_000.0), (24, 192_000.0)])
     func decodesFLACExactly(bits: Int, rate: Double) throws {
-        let (file, left) = try Fixtures.flac(frames: 30_000, bits: bits, rate: rate)
+        let (file, left) = try Fixtures.lossless(frames: 30_000, bits: bits, rate: rate)
         let decodable = try DecodableFile(file)
         #expect(try decodable.decode() == left)
         for target in [1, 4_095, 4_096, 12_345, 29_000] {
@@ -38,10 +37,10 @@ struct FLACTests {
         }
     }
 
-    /// The decoder's cookie and flags, and the packets, as AudioToolbox's own FLAC reader gives them
+    /// The decoder's flags, and the packets, as AudioToolbox's own FLAC reader gives them
     @Test(arguments: [16, 20, 24])
     func describesFLACAsAudioToolboxReadsIt(bits: Int) throws {
-        let (file, _) = try Fixtures.flac(frames: 10_000, bits: bits, rate: 96_000)
+        let (file, _) = try Fixtures.lossless(frames: 10_000, bits: bits, rate: 96_000)
         let source = try Fixtures.parse(file, piece: file.count)
         let format = try #require(source.format)
         try Fixtures.withAudioToolbox(file) { audioFile in
@@ -50,11 +49,6 @@ struct FLACTests {
             try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyDataFormat, &size, &description) == noErr)
             #expect(description.mFormatFlags == format.description.mFormatFlags)
             #expect(description.mFramesPerPacket == format.description.mFramesPerPacket)
-            var cookieSize: UInt32 = 0
-            try #require(AudioFileGetPropertyInfo(audioFile, kAudioFilePropertyMagicCookieData, &cookieSize, nil) == noErr)
-            var cookie = [UInt8](repeating: 0, count: Int(cookieSize))
-            try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyMagicCookieData, &cookieSize, &cookie) == noErr)
-            #expect(format.cookie == Data(cookie.prefix(Int(cookieSize))), "AudioToolbox's is \(cookie)")
         }
         #expect(try Fixtures.audioToolboxPackets(file) == Fixtures.entries(source).map { Array($0.prefix(2)) })
     }
@@ -122,7 +116,7 @@ struct FLACTests {
     /// Behind an ID3v2 tag and a large picture of sync bytes, with three points and a placeholder in its seek table,
     /// decoding exactly from each point's packets alone
     @Test func resumesAtEachPointOfTheSeekTable() throws {
-        let (plain, left) = try Fixtures.flac(frames: 60_000, bits: 16, rate: 44_100)
+        let (plain, left) = try Fixtures.lossless(frames: 60_000, bits: 16, rate: 44_100)
         let original = try Fixtures.parse(plain, piece: plain.count)
         let audioStart = Int(try #require(original.packets.entries.first).offset)
         let points = [0, 4, 10].map { (frame: original.packets.start(of: $0), offset: Int(original.packets[$0].offset) - audioStart) }
@@ -345,7 +339,7 @@ struct FLACTests {
     /// frame's length
     @Test(arguments: [1_000, 0])
     func losesOnlyTheCorruptFrame(byte: Int) throws {
-        let (plain, left) = try Fixtures.flac(frames: 60_000, bits: 16, rate: 44_100)
+        let (plain, left) = try Fixtures.lossless(frames: 60_000, bits: 16, rate: 44_100)
         let whole = try Fixtures.parse(plain, piece: plain.count)
         var file = plain
         file[Int(whole.packets[5].offset) + byte] ^= 0x55
@@ -434,7 +428,7 @@ struct FLACTests {
         let blocks = distinctBlocks(3)
         let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
         var files = [(file: FLACWriter.stream(frames, blockSizes: 64...64, total: 192, maxFrameSize: maxFrameSize), left: decoded(blocks))]
-        files += try [16, 24].map { try Fixtures.flac(frames: 30_000, bits: $0, rate: 96_000) }
+        files += try [16, 24].map { try Fixtures.lossless(frames: 30_000, bits: $0, rate: 96_000) }
         let zeros = Data(count: 70_000)
         for (file, left) in files {
             for padded in [file + zeros, file + zeros + Self.id3v1] {
@@ -458,7 +452,7 @@ struct FLACTests {
 
     /// After AudioToolbox's own last frame, which ends where STREAMINFO's count does
     @Test func readsAFileEndingInTags() throws {
-        let (plain, left) = try Fixtures.flac(frames: 30_000, bits: 16, rate: 44_100)
+        let (plain, left) = try Fixtures.lossless(frames: 30_000, bits: 16, rate: 44_100)
         let expected = try Fixtures.entries(Fixtures.parse(plain, piece: plain.count))
         for tags in [Self.id3v1, Self.apeThenID3v1, Data(Array("ID3".utf8) + [4, 0, 0, 0, 0, 0, 0])] {
             // Its own CRC after it, so the last frame's would check again past the tag were the tag not seen
@@ -484,7 +478,7 @@ struct FLACTests {
 
     /// Files from servers and the user's own may be anything, so every cut and flipped byte must fail cleanly
     @Test func failsCleanlyOnHostileInput() throws {
-        let (file, _) = try Fixtures.flac(frames: 5_000, bits: 16, rate: 44_100)
+        let (file, _) = try Fixtures.lossless(frames: 5_000, bits: 16, rate: 44_100)
         // Each of the first bytes, STREAMINFO among them, then enough of the rest to stay quick
         let head = min(file.count, 96)
         for place in Array(0..<head) + Array(stride(from: head, to: file.count, by: max(file.count / 32, 1))) {
@@ -531,7 +525,7 @@ struct FLACTests {
     }
 
     @Test func playsAHighRateFLACThroughTheMixerToItsEnd() async throws {
-        let (file, _) = try Fixtures.flac(frames: 96_000, bits: 24, rate: 192_000)
+        let (file, _) = try Fixtures.lossless(frames: 96_000, bits: 24, rate: 192_000)
         let playback = OfflinePlayback(files: ["one": file])
         let item = try AudioItem.fixture("one", length: file.count)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }

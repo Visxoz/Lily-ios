@@ -35,6 +35,15 @@ struct PlainMP4Tests {
         #expect(decoded.count == samples.count && bestLag(samples[2_000..<3_000], in: decoded, at: 2_000) == 0)
     }
 
+    /// Its richer layer at the full rate, gapless from Apple's note, which counts the core's frames at half that
+    @Test func decodesHEAAC() throws {
+        let data = try Fixtures.m4a(samples, format: kAudioFormatMPEG4AAC_HE)
+        let format = try #require(Fixtures.parse(data, piece: data.count).format)
+        #expect(format.description.mFormatID == kAudioFormatMPEG4AAC_HE && format.sampleRate == 44_100)
+        let decoded = try DecodableFile(data).decode()
+        #expect(decoded.count == samples.count && bestLag(samples[2_000..<3_000], in: decoded, at: 2_000, search: 3_000) == 0)
+    }
+
     @Test func listsEveryLayoutAlike() throws {
         let layouts: [MP4Writer.Layout] = [
             .init(), .init(moovLast: true), .init(wide: true), .init(gap: 5), .init(otherTrack: true), .init(chunks: [1]),
@@ -140,14 +149,6 @@ struct PlainMP4Tests {
         for (file, failure) in refused {
             #expect(throws: failure) { try Fixtures.parse(file, piece: file.count) }
         }
-    }
-
-    @Test func refusesAppleLosslessForNow() throws {
-        let entry = MP4Writer.box("alac", [UInt8](repeating: 0, count: 6) + MP4Writer.u16(1) + [UInt8](repeating: 0, count: 8)
-            + MP4Writer.u16(2) + MP4Writer.u16(16) + [0, 0, 0, 0] + MP4Writer.u32(44_100 << 16)
-            + MP4Writer.box("alac", [UInt8](repeating: 0, count: 28)))
-        let file = MP4Writer.plain([[1, 2, 3]], entry: entry)
-        #expect(throws: AudioFailure.appleLossless) { try Fixtures.parse(file, piece: file.count) }
     }
 
     @Test func survivesAnyByteOfItsMovieOverwritten() throws {

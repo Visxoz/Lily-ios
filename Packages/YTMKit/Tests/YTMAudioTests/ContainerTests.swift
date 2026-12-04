@@ -12,7 +12,6 @@ struct ContainerTests {
         let format = try #require(whole.format)
         #expect(format.isOpus && format.sampleRate == 48_000 && format.description.mChannelsPerFrame == 2)
         #expect(format.leadingFrames == 312)
-        #expect(format.cookie?.prefix(8) == Data("OpusHead".utf8))
         #expect(abs((format.duration ?? 0) - Double(samples.count) / 48_000) < 0.001)
         // The music's length, from the packets less pre-skip and the last block's padding.
         #expect(whole.packets.frames - format.leadingFrames - whole.trailingFrames == Int64(samples.count))

@@ -190,7 +190,7 @@ final class WebMDemuxer: PacketSource {
     /// Opus always decodes at 48 kHz.
     static let rate = 48_000.0
 
-    /// The codec from the track's OpusHead (RFC 7845), which also opens the decoder.
+    /// The codec from the track's OpusHead (RFC 7845).
     static func opusFormat(_ head: UnsafeRawBufferPointer, duration: Double?) throws -> SourceFormat {
         guard head.count >= 19, head.prefix(8).elementsEqual("OpusHead".utf8) else { throw AudioFailure.damaged }
         let channels = UInt32(head[9])
@@ -201,7 +201,7 @@ final class WebMDemuxer: PacketSource {
             mFramesPerPacket: 960, mBytesPerFrame: 0, mChannelsPerFrame: channels, mBitsPerChannel: 0, mReserved: 0
         )
         let preSkip = Int64(head[10]) | Int64(head[11]) << 8
-        return SourceFormat(description: description, cookie: Data(head), leadingFrames: preSkip, duration: duration)
+        return SourceFormat(description: description, leadingFrames: preSkip, duration: duration)
     }
 
     /// Frames in an Opus packet, from its table of contents (RFC 6716 3.1).

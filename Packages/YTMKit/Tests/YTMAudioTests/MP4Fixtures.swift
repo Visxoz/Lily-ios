@@ -4,11 +4,11 @@ import Testing
 @testable import YTMAudio
 
 extension Fixtures {
-    /// `samples` in both channels as AudioToolbox's own encoder writes AAC in an `.m4a`, with Apple's gapless note
-    static func m4a(_ samples: [Float], rate: Double = 44_100) throws -> Data {
+    /// `samples` in both channels as AudioToolbox's own encoder writes AAC or HE-AAC in an `.m4a`, with Apple's gapless note
+    static func m4a(_ samples: [Float], rate: Double = 44_100, format: AudioFormatID = kAudioFormatMPEG4AAC) throws -> Data {
         let stored = AudioStreamBasicDescription(
-            mSampleRate: rate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0,
-            mFramesPerPacket: 1_024, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+            mSampleRate: rate, mFormatID: format, mFormatFlags: 0, mBytesPerPacket: 0,
+            mFramesPerPacket: format == kAudioFormatMPEG4AAC ? 1_024 : 2_048, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
         )
         let levels = samples.flatMap { sample in Array(repeating: Int32((sample * 32_767).rounded()) << 16, count: 2) }
         return try written(levels, as: stored, in: kAudioFileM4AType)
@@ -24,7 +24,7 @@ extension Fixtures {
                 priming: encoded.leadingFrames, frames: samples.count, padding: encoded.packets.count * 1_024 - encoded.leadingFrames - samples.count
             ))
         }
-        let entry = MP4Writer.mp4a(Array(try #require(encoded.cookie)), rate: 44_100)
+        let entry = MP4Writer.entry(Array(try #require(encoded.cookie)), rate: 44_100)
         return (MP4Writer.plain(encoded.packets, entry: entry, layout: layout), encoded.packets)
     }
 
@@ -62,10 +62,15 @@ extension MP4Writer {
         var versionedMeta = true
     }
 
-    /// An AAC sample entry around its cookie
-    static func mp4a(_ cookie: [UInt8], rate: UInt32) -> [UInt8] {
-        box("mp4a", [UInt8](repeating: 0, count: 6) + u16(1) + [UInt8](repeating: 0, count: 8) + u16(2) + u16(16) + [0, 0, 0, 0]
-            + u32(rate << 16) + box("esds", [0, 0, 0, 0] + cookie))
+    /// A sample entry around its cookie, AAC's in esds or with `type` alac ALAC's in alac
+    static func entry(_ cookie: [UInt8], rate: UInt32, type: String = "mp4a") -> [UInt8] {
+        box(type, [UInt8](repeating: 0, count: 6) + u16(1) + [UInt8](repeating: 0, count: 8) + u16(2) + u16(16) + [0, 0, 0, 0]
+            + u32(rate << 16) + box(type == "mp4a" ? "esds" : type, [0, 0, 0, 0] + cookie))
+    }
+
+    /// ALACSpecificConfig with Apple's encoder's tuning
+    static func alacConfig(frames: UInt32 = 4_096, bits: UInt8 = 16, channels: UInt8 = 2, rate: UInt32 = 44_100, compatible: UInt8 = 0) -> [UInt8] {
+        u32(frames) + [compatible, bits, 40, 10, 14, channels] + u16(255) + u32(0) + u32(0) + u32(rate)
     }
 
     /// A track of `entry`, its sample tables after the description

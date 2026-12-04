@@ -1,8 +1,8 @@
 import AudioToolbox
 import Foundation
 
-/// AAC in fragmented MP4, as YouTube's 139, 140 and 141 come, or in a plain file listed by its sample tables, as the
-/// user's own `.m4a` files come, parsed here rather than by `AudioFileStream`, as it gives a packet split across two
+/// AAC in fragmented MP4, as YouTube's 139, 140 and 141 come, or AAC or ALAC in a plain file listed by its sample tables,
+/// as the user's own `.m4a` files come, parsed here rather than by `AudioFileStream`, as it gives a packet split across two
 /// pieces of the download no offset in the file, which the index needs
 final class MP4Demuxer: PacketSource {
     /// AAC encoders' usual priming, for files whose edit list or gapless note does not give it
@@ -109,7 +109,7 @@ final class MP4Demuxer: PacketSource {
         }
     }
 
-    /// Takes the track if it is the movie's sound, which must be AAC, listing its packets when given a plain file's `movie`
+    /// Takes the track if it is the movie's sound, which must be AAC or ALAC, listing its packets when given a plain file's `movie`
     private func readTrack(_ trak: UnsafeRawBufferPointer, movie: UnsafeRawBufferPointer?, movieScale: UInt64) throws {
         guard let handler = try MP4.child([MP4.mdia, MP4.hdlr], in: trak) else { return }
         var reader = ByteReader(handler)
@@ -122,13 +122,22 @@ final class MP4Demuxer: PacketSource {
         reader = ByteReader(entries)
         try reader.skip(8)
         let descriptions = try reader.take(reader.remaining)
-        guard let entry = try MP4.child([MP4.mp4a], in: descriptions) else {
-            throw try MP4.child([MP4.alac], in: descriptions) == nil ? AudioFailure.unsupported : .appleLossless
+        let cookie: UnsafeRawBufferPointer
+        let description: AudioStreamBasicDescription
+        if let entry = try MP4.child([MP4.mp4a], in: descriptions) {
+            cookie = try Self.cookie(entry, in: MP4.esds)
+            description = try Self.aacDescription(cookie: cookie)
+        } else if let entry = try MP4.child([MP4.alac], in: descriptions) {
+            cookie = try Self.cookie(entry, in: MP4.alac)
+            description = try Self.alacDescription(cookie: cookie)
+        } else {
+            throw AudioFailure.unsupported
         }
-        let cookie = try Self.cookie(entry)
-        let description = try Self.aacDescription(cookie: cookie)
         framesPerPacket = Int(description.mFramesPerPacket)
-        guard framesPerPacket > 0, description.mSampleRate > 0 else { throw AudioFailure.unsupported }
+        // More channels would need their layout mapped, as FLAC's would
+        guard framesPerPacket > 0, description.mSampleRate > 0, (1...2).contains(description.mChannelsPerFrame) else {
+            throw AudioFailure.unsupported
+        }
 
         reader = ByteReader(trackHeader)
         try reader.skip(try reader.uint(1) == 1 ? 19 : 11)
@@ -142,19 +151,24 @@ final class MP4Demuxer: PacketSource {
         guard mediaScale > 0 else { throw AudioFailure.damaged }
 
         let rate = description.mSampleRate
-        var priming = Self.defaultPriming
+        var priming = description.mFormatID == kAudioFormatAppleLossless ? 0 : Self.defaultPriming
         if let edit = try Self.edit(in: trak), movieScale > 0 {
             priming = try Self.frames(edit.start, scale: mediaScale, rate: rate)
             editedFrames = edit.length > 0 ? try Self.frames(edit.length, scale: movieScale, rate: rate) : nil
         } else if let movie, let gapless = Self.gapless(in: movie, rate: rate) {
-            (priming, editedFrames) = gapless
+            // Apple's note counts HE-AAC's core frames, at half the rate
+            let layers: Int64 = [kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2].contains(description.mFormatID) ? 2 : 1
+            (priming, editedFrames) = (gapless.priming * layers, gapless.frames * layers)
         }
         if movie != nil {
             packets = try Self.samples(in: table, scale: mediaScale, rate: rate)
         }
         let duration = editedFrames.map { Double($0) / rate }
             ?? (mediaDuration > 0 ? Double(mediaDuration) / Double(mediaScale) - Double(priming) / rate : nil)
-        format = SourceFormat(description: description, cookie: Data(cookie), leadingFrames: priming, duration: duration)
+        format = SourceFormat(
+            description: description, cookie: description.mFormatID == kAudioFormatAppleLossless ? Data(cookie) : nil,
+            leadingFrames: priming, duration: duration
+        )
     }
 
     /// The first edit that plays media: its start in media ticks, its length in movie ticks.
@@ -182,17 +196,36 @@ final class MP4Demuxer: PacketSource {
         return Int64(frames)
     }
 
-    /// The elementary stream descriptor, which is the decoder's magic cookie.
-    private static func cookie(_ entry: UnsafeRawBufferPointer) throws -> UnsafeRawBufferPointer {
+    /// The body of the entry's `box` past its version and flags, AAC's elementary stream descriptor or ALAC's config,
+    /// its decoder's magic cookie
+    private static func cookie(_ entry: UnsafeRawBufferPointer, in box: UInt32) throws -> UnsafeRawBufferPointer {
         var reader = ByteReader(entry)
         try reader.skip(8)
         let version = try reader.uint(2)
         // QuickTime's sound descriptions add fields to the ISO one.
         try reader.skip(18 + (version == 1 ? 16 : version == 2 ? 36 : 0))
-        guard let descriptor = try MP4.child([MP4.esds], in: try reader.take(reader.remaining)), descriptor.count > 4 else {
+        guard let descriptor = try MP4.child([box], in: try reader.take(reader.remaining)), descriptor.count > 4 else {
             throw AudioFailure.unsupported
         }
         return UnsafeRawBufferPointer(rebasing: descriptor[4...])
+    }
+
+    /// ALACSpecificConfig as Apple's ALAC source lays it out, its rate in full, as the sample entry's can't hold 96 kHz
+    private static func alacDescription(cookie: UnsafeRawBufferPointer) throws -> AudioStreamBasicDescription {
+        var reader = ByteReader(cookie)
+        let frames = try reader.uint(4)
+        let compatible = try reader.uint(1)
+        let flags = try SourceFormat.losslessFlags(bits: Int(try reader.uint(1)))
+        try reader.skip(3)
+        let channels = try reader.uint(1)
+        try reader.skip(10)
+        let rate = Int(try reader.uint(4))
+        // The index holds a packet's frames in 16 bits
+        guard compatible == 0, frames <= UInt16.max, SourceFormat.losslessRates.contains(rate) else { throw AudioFailure.unsupported }
+        return AudioStreamBasicDescription(
+            mSampleRate: Double(rate), mFormatID: kAudioFormatAppleLossless, mFormatFlags: flags, mBytesPerPacket: 0,
+            mFramesPerPacket: UInt32(frames), mBytesPerFrame: 0, mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 0, mReserved: 0
+        )
     }
 
     /// The codec the cookie describes; for HE-AAC, the richest layer AudioToolbox decodes.

@@ -175,7 +175,7 @@ enum Fixtures {
         let scale = UInt32(rate)
         let edits = MP4Writer.edit(length: UInt64(samples.count), start: editStart ?? UInt64(encoded.leadingFrames))
         let track = MP4Writer.track(
-            MP4Writer.mp4a(Array(cookie), rate: scale), scale: scale, duration: UInt32(encoded.packets.count * 1_024), edits: edited ? edits : []
+            MP4Writer.entry(Array(cookie), rate: scale), scale: scale, duration: UInt32(encoded.packets.count * 1_024), edits: edited ? edits : []
         )
         let movie = MP4Writer.movie(scale: scale, MP4Writer.box("mvex", MP4Writer.box("trex", [0, 0, 0, 0] + MP4Writer.u32(1)
             + MP4Writer.u32(1) + MP4Writer.u32(1_024) + MP4Writer.u32(0) + MP4Writer.u32(0))) + track)

@@ -61,18 +61,12 @@ enum FLAC {
                   Double(totalSamples) <= Double(sampleRate) * SourceFormat.longestSeconds else { throw AudioFailure.damaged }
             // More channels would need their layout mapped, rates outside these leave the engine's buffers empty or huge,
             // and AudioToolbox's decoder takes no larger blocks
-            guard channels <= 2, (8_000...384_000).contains(sampleRate), maxBlockSize <= 32_768 else { throw AudioFailure.unsupported }
+            guard channels <= 2, SourceFormat.losslessRates.contains(sampleRate), maxBlockSize <= 32_768 else { throw AudioFailure.unsupported }
             // shortcut: frames over 64 KB refused, widen PacketIndex sizes if hi-res files need it
             guard maxFrameSize <= Int(UInt16.max) else { throw AudioFailure.unsupported }
-            let depth: AudioFormatFlags
-            switch bitsPerSample {
-            case 16: depth = AudioFormatFlags(kAppleLosslessFormatFlag_16BitSourceData)
-            case 20: depth = AudioFormatFlags(kAppleLosslessFormatFlag_20BitSourceData)
-            case 24: depth = AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData)
-            default: throw AudioFailure.unsupported
-            }
             description = AudioStreamBasicDescription(
-                mSampleRate: Double(sampleRate), mFormatID: kAudioFormatFLAC, mFormatFlags: depth, mBytesPerPacket: 0,
+                mSampleRate: Double(sampleRate), mFormatID: kAudioFormatFLAC, mFormatFlags: try SourceFormat.losslessFlags(bits: bitsPerSample),
+                mBytesPerPacket: 0,
                 // AudioToolbox opens 192 to 32,768 and decodes any block up to it, each by its own header
                 mFramesPerPacket: UInt32(max(maxBlockSize, 192)), mBytesPerFrame: 0,
                 mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 0, mReserved: 0
@@ -94,15 +88,6 @@ enum FLAC {
             FLAC.maxFrameHeaderLength + channels * ((bitsPerSample + 14) / 8)
                 + (blockSize * (channels * bitsPerSample + channels - 1) + 7) / 8 + 2
         }
-    }
-
-    /// A whole dfLa box holding STREAMINFO, as AudioToolbox's own reader gives the decoder, which decodes as well
-    /// without one and ignores it for blocks under 192
-    static func cookie(streamInfo body: UnsafeRawBufferPointer) -> Data {
-        var cookie = Data([0, 0, 0, UInt8(16 + body.count)]) + Data("dfLa".utf8)
-        cookie.append(contentsOf: [0, 0, 0, 0, 0x80, 0, 0, UInt8(body.count)])
-        cookie.append(contentsOf: body)
-        return cookie
     }
 
     /// Offsets count from the first frame, and a placeholder's sample, all ones, is past any day

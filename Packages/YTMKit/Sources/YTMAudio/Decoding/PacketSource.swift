@@ -35,7 +35,8 @@ struct SeekPoint {
 
 struct SourceFormat {
     var description: AudioStreamBasicDescription
-    var cookie: Data?
+    /// Only ALAC's decoder needs one
+    var cookie: Data? = nil
     /// Codec frames before the music: Opus's pre-skip or AAC's priming.
     var leadingFrames: Int64
     /// The container's stated length in seconds, until the true one is known.
@@ -43,10 +44,23 @@ struct SourceFormat {
 
     /// No file plays longer than this; one that says so is damaged.
     static let longestSeconds = 24 * 60 * 60.0
+    /// Lossless rates outside these leave the engine's buffers empty or huge
+    static let losslessRates = 8_000...384_000
+
+    /// The source depth AudioToolbox's lossless decoders take as their flags
+    static func losslessFlags(bits: Int) throws -> AudioFormatFlags {
+        switch bits {
+        case 16: AudioFormatFlags(kAppleLosslessFormatFlag_16BitSourceData)
+        case 20: AudioFormatFlags(kAppleLosslessFormatFlag_20BitSourceData)
+        case 24: AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData)
+        default: throw AudioFailure.unsupported
+        }
+    }
 
     var sampleRate: Double { description.mSampleRate }
     var isOpus: Bool { description.mFormatID == kAudioFormatOpus }
-    var isFLAC: Bool { description.mFormatID == kAudioFormatFLAC }
+    /// Lossless frames need no pre-roll
+    var framesDecodeAlone: Bool { [kAudioFormatFLAC, kAudioFormatAppleLossless].contains(description.mFormatID) }
 }
 
 /// Eight bytes a packet, so even an hour's mix indexes in under two megabytes.

@@ -123,7 +123,7 @@ struct MatchRow: View {
 }
 
 enum RowState {
-    case matched, noMatch, failed, searching, unplayable, appleLossless, notDownloaded, alreadyAdded
+    case matched, noMatch, failed, searching, unplayable, notDownloaded, alreadyAdded
 
     var label: LocalizedStringResource {
         switch self {
@@ -132,7 +132,6 @@ enum RowState {
         case .failed: "Couldn't search"
         case .searching: "Searching"
         case .unplayable: "Can't be played"
-        case .appleLossless: "Apple Lossless isn't supported yet"
         case .notDownloaded: "Couldn't download"
         case .alreadyAdded: "Already added"
         }

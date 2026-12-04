@@ -1,7 +1,9 @@
-import AVFoundation
+import AudioToolbox
+import CoreAudio
+import Foundation
 
 /// Cuts the codec's padding at both ends, so gapless joins are exact. One decoder serves every codec AudioToolbox
-/// has, Opus, AAC and FLAC alike
+/// has, Opus, AAC, FLAC and ALAC alike, through its converter, as AVAudioConverter won't decode ALAC
 final class PacketDecoder {
     enum Supply: Equatable {
         /// At least one.
@@ -20,7 +22,8 @@ final class PacketDecoder {
         var trailingFrames: Int64
     }
 
-    let format: AVAudioFormat
+    let sampleRate: Double
+    let channelCount: Int
     /// The item frame of the next frame to take.
     private(set) var position: Int64 = 0
 
@@ -29,18 +32,31 @@ final class PacketDecoder {
     /// AudioToolbox's Opus decoder drops the 2.5 ms of overlap that libopus leaves to the pre-skip, so it
     /// runs this far ahead of the codec's own timeline. `PacketDecoderTests` holds it to that.
     static let opusDecoderDelay: Int64 = 120
-    private static let outputCapacity: AVAudioFrameCount = 8_192
-    private static let inputPackets: AVAudioPacketCount = 64
+    private static let outputCapacity = 8_192
+    private static let inputPackets = 64
+    /// 64 × 1,536 bytes outgrows any packet, whose size the index holds in 16 bits
+    private static let inputCapacity = inputPackets * 1_536
+    /// What the input proc answers while the next packet's bytes are still to come, wait in ASCII
+    private static let noDataNow: OSStatus = 0x7761_6974
+    /// What the input proc answers once a packet taken alone is out, done in ASCII
+    private static let packetOut: OSStatus = 0x646F_6E65
 
     /// A fresh one for every seek: AudioToolbox's Opus decoder drops its first 2.5 ms only when new, not after a reset.
-    private var converter: AVAudioConverter
+    private var converter: AudioConverterRef
     private var converterUsed = false
+    private let formats: Formats
     private let cookie: Data?
-    private let inputFormat: AVAudioFormat
-    /// 64 × 1,536 bytes outgrows any packet, whose size the index holds in 16 bits
-    private let input: AVAudioCompressedBuffer
-    private let output: AVAudioPCMBuffer
-    private let channels: UnsafePointer<UnsafeMutablePointer<Float>>
+    private let input: UnsafeMutableRawPointer
+    private let descriptions: UnsafeMutablePointer<AudioStreamPacketDescription>
+    /// Each channel's frames one after the other
+    private let pcm: UnsafeMutablePointer<Float>
+    private let output: UnsafeMutableAudioBufferListPointer
+    /// The input proc said the packets ended, since the last restart
+    private var inputEnded = false
+    /// ALAC's decoder gives no error for a damaged packet, only no frames, so its packets go in alone to be counted
+    private let packetsAlone: Bool
+    /// Where the packet taken alone ends, until the converter asks for the next
+    private var packetEnd: Int64?
     private let file: FileHandle
     /// Decoded frames before the item's first: the leading frames, less what AudioToolbox drops itself.
     private let itemOffset: Int64
@@ -57,60 +73,78 @@ final class PacketDecoder {
     private var ended = false
     private var failures = 0
 
+    private typealias Formats = (input: AudioStreamBasicDescription, output: AudioStreamBasicDescription)
+    /// What the input proc is handed through its context, for one fill
+    private typealias Feeding = (decoder: PacketDecoder, state: SourceState)
+
+    /// Every source gives one or two channels, so they come out as they go in
     init(source format: SourceFormat, file: FileHandle) throws {
-        var description = format.description
-        guard let inputFormat = AVAudioFormat(streamDescription: &description),
-              let outputFormat = AVAudioFormat(
-                  commonFormat: .pcmFormatFloat32,
-                  sampleRate: format.sampleRate,
-                  channels: min(description.mChannelsPerFrame, 2),
-                  interleaved: false
-              ),
-              let converter = Self.converter(from: inputFormat, to: outputFormat, cookie: format.cookie),
-              let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: Self.outputCapacity),
-              let channels = output.floatChannelData
-        else { throw AudioFailure.unsupported }
-        self.inputFormat = inputFormat
-        self.format = outputFormat
-        self.converter = converter
+        let channels = Int(format.description.mChannelsPerFrame)
+        formats = (format.description, AudioStreamBasicDescription(
+            mSampleRate: format.sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4,
+            mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0
+        ))
         cookie = format.cookie
-        self.output = output
-        self.channels = UnsafePointer(channels)
+        // Made before anything is allocated, as a throw here skips deinit
+        guard let converter = Self.converter(formats, cookie: cookie) else { throw AudioFailure.unsupported }
+        self.converter = converter
+        sampleRate = format.sampleRate
+        channelCount = channels
         self.file = file
-        input = AVAudioCompressedBuffer(format: inputFormat, packetCapacity: Self.inputPackets, maximumPacketSize: 1_536)
+        packetsAlone = format.description.mFormatID == kAudioFormatAppleLossless
+        input = .allocate(byteCount: Self.inputCapacity, alignment: 16)
+        descriptions = .allocate(capacity: Self.inputPackets)
+        pcm = .allocate(capacity: channels * Self.outputCapacity)
+        output = AudioBufferList.allocate(maximumBuffers: channels)
         let delay = format.isOpus ? Self.opusDecoderDelay : 0
         leadingFrames = format.leadingFrames
         itemOffset = max(format.leadingFrames - delay, 0)
         preRoll = if format.isOpus {
             Self.opusPreRoll
-        } else if format.isFLAC {
-            // Its frames decode alone
+        } else if format.framesDecodeAlone {
             0
         } else {
-            2 * Int64(description.mFramesPerPacket)
+            2 * Int64(format.description.mFramesPerPacket)
         }
         seek(to: 0)
     }
 
-    private static func converter(from input: AVAudioFormat, to output: AVAudioFormat, cookie: Data?) -> AVAudioConverter? {
-        let converter = AVAudioConverter(from: input, to: output)
-        converter?.magicCookie = cookie
-        converter?.downmix = input.channelCount > output.channelCount
+    deinit {
+        AudioConverterDispose(converter)
+        input.deallocate()
+        descriptions.deallocate()
+        pcm.deallocate()
+        free(output.unsafeMutablePointer)
+    }
+
+    /// Nil when AudioToolbox has no decoder for the format or refuses its cookie
+    private static func converter(_ formats: Formats, cookie: Data?) -> AudioConverterRef? {
+        var (input, output) = formats
+        var made: AudioConverterRef?
+        guard AudioConverterNew(&input, &output, &made) == noErr, let converter = made else { return nil }
+        let status = cookie?.withUnsafeBytes { bytes in
+            bytes.baseAddress.map { AudioConverterSetProperty(converter, kAudioConverterDecompressionMagicCookie, UInt32(bytes.count), $0) } ?? noErr
+        } ?? noErr
+        guard status == noErr else {
+            AudioConverterDispose(converter)
+            return nil
+        }
         return converter
     }
 
     private func restart(at packet: Int, frame start: Int64) throws {
         if converterUsed {
-            guard let fresh = Self.converter(from: inputFormat, to: format, cookie: cookie) else { throw AudioFailure.unsupported }
+            guard let fresh = Self.converter(formats, cookie: cookie) else { throw AudioFailure.unsupported }
+            AudioConverterDispose(converter)
             converter = fresh
             converterUsed = false
+            inputEnded = false
+            packetEnd = nil
         }
         nextPacket = packet
         outputFrame = start
     }
-
-    var sampleRate: Double { format.sampleRate }
-    var channelCount: Int { Int(format.channelCount) }
 
     /// In frames; nil until every packet is listed.
     func length(of state: SourceState) -> Int64? {
@@ -148,7 +182,7 @@ final class PacketDecoder {
 
     /// Valid until the next call.
     func samples(_ channel: Int) -> UnsafePointer<Float> {
-        UnsafePointer(channels[min(channel, channelCount - 1)] + carry.lowerBound)
+        UnsafePointer(pcm + min(channel, channelCount - 1) * Self.outputCapacity + carry.lowerBound)
     }
 
     func consume(_ count: Int) {
@@ -175,16 +209,31 @@ final class PacketDecoder {
         }
         let end = length(of: state).map { $0 + itemOffset } ?? .max
         while true {
-            var error: NSError?
-            converterUsed = true
-            let status = converter.convert(to: output, error: &error) { [unowned self] _, status in
-                nextBuffer(state, status: status)
+            for channel in 0..<channelCount {
+                output[channel] = AudioBuffer(
+                    mNumberChannels: 1, mDataByteSize: UInt32(Self.outputCapacity * MemoryLayout<Float>.size),
+                    mData: pcm + channel * Self.outputCapacity
+                )
             }
+            var frames = UInt32(Self.outputCapacity)
+            var feeding: Feeding = (self, state)
+            converterUsed = true
+            let status = withUnsafeMutablePointer(to: &feeding) {
+                AudioConverterFillComplexBuffer(converter, Self.feed, $0, &frames, output.unsafeMutablePointer, nil)
+            }
+            let failed = status != noErr && status != Self.noDataNow && status != Self.packetOut
             let first = outputFrame
-            let count = Int64(output.frameLength)
+            let count = Int64(frames)
             // The frames before a failed packet still come out
-            if status == .error {
+            if failed {
                 try recover(state, decoded: first + count)
+            } else if status == Self.packetOut, let end = packetEnd {
+                packetEnd = nil
+                outputFrame += count
+                // A packet short of its frames is damaged, so the next keeps its time
+                failures = outputFrame < end ? failures + 1 : 0
+                guard failures <= 3 else { throw AudioFailure.damaged }
+                outputFrame = max(outputFrame, end)
             } else {
                 failures = 0
                 outputFrame += count
@@ -196,17 +245,23 @@ final class PacketDecoder {
                 position = start - itemOffset
                 return .frames(carry.count)
             }
-            if status == .error {
+            if failed {
                 continue
             }
-            if status == .endOfStream || first + count >= end {
+            if (count == 0 && inputEnded) || first + count >= end {
                 ended = true
                 return .ended
             }
-            if count == 0 {
+            if count == 0, status != Self.packetOut {
                 return .waiting
             }
         }
+    }
+
+    /// Never captures, as AudioToolbox calls it as C
+    private static let feed: AudioConverterComplexInputDataProc = { _, packets, data, descriptions, context in
+        guard let feeding = context?.assumingMemoryBound(to: Feeding.self) else { return kAudio_ParamError }
+        return feeding.pointee.decoder.nextBuffer(feeding.pointee.state, packets: packets, data: data, descriptions: descriptions)
     }
 
     /// One bad packet should not end the song; several in a row mean the file is broken.
@@ -222,43 +277,54 @@ final class PacketDecoder {
         }
     }
 
-    private func nextBuffer(_ source: SourceState, status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+    /// No packets and no error end the stream, the status of our own stops the fill until more bytes come
+    private func nextBuffer(
+        _ source: SourceState, packets count: UnsafeMutablePointer<UInt32>, data: UnsafeMutablePointer<AudioBufferList>,
+        descriptions given: UnsafeMutablePointer<UnsafeMutablePointer<AudioStreamPacketDescription>?>?
+    ) -> OSStatus {
+        count.pointee = 0
+        // The converter asks for more only once it has given every frame it was handed
+        guard packetEnd == nil else { return Self.packetOut }
         let packets = source.packets
         // The last packet listed waits for the next or for the end, as only then is its padding known.
         let usable = source.complete ? packets.count : packets.count - 1
-        guard nextPacket < usable else {
-            status.pointee = source.complete ? .endOfStream : .noDataNow
-            return nil
-        }
+        guard nextPacket < usable else { return stop(source) }
         let first = Int64(packets[nextPacket].offset)
-        var count = 0
+        var taken = 0
         var span = 0
-        while nextPacket + count < usable, count < Int(input.packetCapacity) {
-            let entry = packets[nextPacket + count]
+        while nextPacket + taken < usable, taken < (packetsAlone ? 1 : Self.inputPackets) {
+            let entry = packets[nextPacket + taken]
             let start = Int64(entry.offset) - first
             let end = start + Int64(entry.size)
             // One read takes the batch, so each packet must lie after the last; a damaged file's may not, and start a
             // batch of their own.
-            guard start >= span, first + end <= source.available, end <= Int64(input.byteCapacity) else { break }
-            count += 1
+            guard start >= span, first + end <= source.available, end <= Int64(Self.inputCapacity) else { break }
+            taken += 1
             span = Int(end)
         }
-        guard count > 0, let descriptions = input.packetDescriptions,
-              pread(file.fileDescriptor, input.data, span, off_t(first)) == span else {
-            // A complete file has every byte it will have, so a packet past its end is where the sound stops.
-            status.pointee = source.complete ? .endOfStream : .noDataNow
-            return nil
-        }
-        for index in 0..<count {
+        // A complete file has every byte it will have, so a packet past its end is where the sound stops.
+        guard taken > 0, pread(file.fileDescriptor, input, span, off_t(first)) == span else { return stop(source) }
+        for index in 0..<taken {
             let entry = packets[nextPacket + index]
             descriptions[index] = AudioStreamPacketDescription(
                 mStartOffset: Int64(entry.offset) - first, mVariableFramesInPacket: 0, mDataByteSize: UInt32(entry.size)
             )
         }
-        input.packetCount = AVAudioPacketCount(count)
-        input.byteLength = UInt32(span)
-        nextPacket += count
-        status.pointee = .haveData
-        return input
+        // Handed as a fill starts, so every frame out before it is counted
+        if packetsAlone {
+            packetEnd = outputFrame + Int64(packets[nextPacket].frames)
+        }
+        given?.pointee = descriptions
+        data.pointee.mNumberBuffers = 1
+        data.pointee.mBuffers = AudioBuffer(mNumberChannels: formats.input.mChannelsPerFrame, mDataByteSize: UInt32(span), mData: input)
+        nextPacket += taken
+        count.pointee = UInt32(taken)
+        return noErr
+    }
+
+    private func stop(_ source: SourceState) -> OSStatus {
+        guard source.complete else { return Self.noDataNow }
+        inputEnded = true
+        return noErr
     }
 }

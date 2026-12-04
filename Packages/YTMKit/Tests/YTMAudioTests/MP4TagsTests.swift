@@ -59,8 +59,6 @@ struct MP4TagsTests {
         let whole = try file([text(MP4.title, "Title")])
         #expect(throws: AudioFailure.damaged) { try read(whole.dropLast()) }
         #expect(throws: AudioFailure.unsupported) { try read(Fixtures.aacMP4(samples)) }
-        let entry = MP4Writer.box("alac", [UInt8](repeating: 0, count: 28) + MP4Writer.box("alac", [UInt8](repeating: 0, count: 28)))
-        #expect(throws: AudioFailure.appleLossless) { try read(MP4Writer.plain([[1]], entry: entry)) }
         // A movie past playback's bound, and media data running to the end before the movie
         let cover = MP4Writer.item(MP4.covr, jpeg + [UInt8](repeating: 0, count: Int(ElementWalker.maxReadLength)))
         #expect(throws: AudioFailure.damaged) { try read(file([cover])) }

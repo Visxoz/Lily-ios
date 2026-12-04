@@ -15,7 +15,7 @@ public struct FileTags: Sendable, Equatable {
     public let bytes: Int64
     /// REPLAYGAIN_TRACK_GAIN in dB
     public let gain: Double?
-    /// The codec, FLAC or AAC
+    /// The codec, FLAC, ALAC or AAC
     public let format: AudioFormatID
 
     /// What a file's own reader gives, the comments under FLAC's names

@@ -1,5 +1,4 @@
 import SwiftUI
-import YTMAudio
 import YTMCore
 import YTMPlayback
 
@@ -24,8 +23,7 @@ struct FileImportSheet: View {
                 let playable = song.fetched && song.tags?.seconds != nil
                 MatchRow(
                     index: index, track: song.track, row: song.row, matches: matches,
-                    unsearched: !song.fetched ? .notDownloaded : song.read == .failure(.appleLossless) ? .appleLossless
-                        : !playable ? .unplayable : song.held ? .alreadyAdded : .noMatch,
+                    unsearched: !song.fetched ? .notDownloaded : !playable ? .unplayable : song.held ? .alreadyAdded : .noMatch,
                     files: rows,
                     choose: playable && !song.held ? { choosing = Choosing(id: index) } : nil
                 )
