@@ -72,7 +72,9 @@
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/home-light.jpg"
       ],
       "appPermissions": {
-        "entitlements": [],
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
         "privacy": {}
       }
     }
