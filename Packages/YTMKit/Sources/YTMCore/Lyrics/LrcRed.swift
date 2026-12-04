@@ -9,12 +9,7 @@ enum LrcRed {
         guard let artist = LyricsMatch.artist(track) else { return nil }
         let title = LyricsMatch.title(track.title)
         var isrc = try await search(title, artist, for: track)
-        // Chinese songs are filed in Simplified characters, under which a search in Traditional ones misses. Kana
-        // mark Japanese, whose kanji aren't Chinese to simplify.
-        if isrc == nil, !(title + artist).unicodeScalars.contains(where: { (0x3040..<0x3100).contains($0.value) }) {
-            let simplified = (LyricsMatch.simplified(title), LyricsMatch.simplified(artist))
-            if simplified != (title, artist) { isrc = try await search(simplified.0, simplified.1, for: track) }
-        }
+        if isrc == nil, let simplified = simplified(title, artist) { isrc = try await search(simplified.0, simplified.1, for: track) }
         guard let isrc, let ttml = try await LyricsSite.get(host, "/s/\(isrc).ttml") else { return nil }
         return TTML.lyrics(ttml, source: source)
     }
@@ -23,7 +18,15 @@ enum LrcRed {
     static func searchesAsGiven(_ track: Track) -> Bool {
         let title = LyricsMatch.title(track.title)
         guard let artist = LyricsMatch.artist(track) else { return true }
-        return title == track.title && artist == track.artistNames && LyricsMatch.simplified(title + artist) == title + artist
+        return title == track.title && artist == track.artistNames && simplified(title, artist) == nil
+    }
+
+    /// The names in Simplified, as Chinese songs are filed, nil where that changes nothing or with kana, as Japanese
+    /// kanji aren't Chinese
+    private static func simplified(_ title: String, _ artist: String) -> (String, String)? {
+        guard !(title + artist).unicodeScalars.contains(where: { (0x3040..<0x3100).contains($0.value) }) else { return nil }
+        let simplified = (LyricsMatch.simplified(title), LyricsMatch.simplified(artist))
+        return simplified != (title, artist) ? simplified : nil
     }
 
     private static func search(_ title: String, _ artist: String, for track: Track) async throws -> String? {

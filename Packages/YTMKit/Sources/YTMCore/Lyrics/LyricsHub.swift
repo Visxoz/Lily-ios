@@ -21,7 +21,8 @@ public enum LyricsHub {
         /// Apple Music's lyrics and those like them, best first.
         var apple: [Lyrics] = []
         var others: [Lyrics] = []
-        /// The sites the hub heard back from, with lyrics or without.
+        /// The sites already answered, lyrics or none, so not asked again, otherSites keeps binimum only where searched
+        /// as lrc.red would
         var answered: Set<String> = []
         /// Each site's lyrics by the hub's name for it
         var byProvider: [String: Lyrics] = [:]
@@ -95,6 +96,8 @@ public enum LyricsHub {
         /// Apple Music's kind, best first, then the others.
         private static let apple = ["golyrics", "spicy", "binimum"]
         private static let others = ["qq", "kugou", "lrclib"]
+        /// Every site in the order `Lyrics.chosen` takes word timing
+        private static let ranked = apple + others
 
         private var byProvider: [String: Lyrics] = [:]
         private(set) var answered: Set<String> = []
@@ -110,7 +113,7 @@ public enum LyricsHub {
         /// over anything still to come if it agrees with YouTube's. Not waiting for that check costs the later
         /// sites when it doesn't, though lrc.red, KuGou and LRCLIB are then still asked directly.
         var isSettled: Bool {
-            for provider in Self.apple {
+            for provider in Self.ranked {
                 guard answered.contains(provider) else { return false }
                 if byProvider[provider]?.isWordSynced == true { return true }
             }

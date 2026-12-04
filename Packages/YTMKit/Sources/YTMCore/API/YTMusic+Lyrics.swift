@@ -54,12 +54,12 @@ extension YTMusic {
         return found
     }
 
-    /// Held to seconds as the lyrics wait on it, LRCLIB longer as it may search after a miss
+    /// Held to seconds as the lyrics wait on it, LRCLIB and lrc.red longer as they may search after a miss
     private static func asked(_ source: LyricsSource, for track: Track) async -> Lyrics? {
         switch source {
         case .kugou: await LyricsSite.within(.seconds(4)) { try await KuGou.lyrics(for: track) }
         case .lrclib: await LyricsSite.within(.seconds(7)) { try await LRCLIB.lyrics(for: track) }
-        case .lrcRed: await LyricsSite.within(.seconds(4)) { try await LrcRed.lyrics(for: track) }
+        case .lrcRed: await LyricsSite.within(.seconds(6)) { try await LrcRed.lyrics(for: track) }
         case .youtube, .betterLyrics, .spicyLyrics, .qqMusic: nil
         }
     }
@@ -91,17 +91,18 @@ extension YTMusic {
     /// YouTube's, so both run alongside them.
     private static func otherSites(for track: Track) async -> LyricsHub.Found {
         var found = await LyricsHub.lyrics(for: track) ?? LyricsHub.Found()
-        guard !found.apple.contains(where: \.isWordSynced), !hubMissedLrcRed(found, for: track) else { return found }
-        if let lrcRed = try? await LrcRed.lyrics(for: track) { found.apple.append(lrcRed) }
+        guard asksLrcRedNow(&found, for: track) else { return found }
+        if let lrcRed = await asked(.lrcRed, for: track) { found.apple.append(lrcRed) }
         // Its own answer stands for the hub's, so it isn't asked again once YouTube's lyrics are in.
         found.answered.insert("binimum")
         return found
     }
 
-    /// The hub's binimum is lrc.red, so its having nothing is lrc.red's answer, unless lrc.red would be asked under
-    /// other names than the hub was.
-    static func hubMissedLrcRed(_ found: LyricsHub.Found, for track: Track) -> Bool {
-        found.answered.contains("binimum") && !found.apple.contains { $0.source == LrcRed.source } && LrcRed.searchesAsGiven(track)
+    /// Keeps binimum, lrc.red, as answered only where it searched as lrc.red would, asks lrc.red now only without
+    /// Apple Music word timing
+    static func asksLrcRedNow(_ found: inout LyricsHub.Found, for track: Track) -> Bool {
+        if found.answered.contains("binimum"), !LrcRed.searchesAsGiven(track) { found.answered.remove("binimum") }
+        return !found.answered.contains("binimum") && !found.apple.contains(where: \.isWordSynced)
     }
 
     /// Timed lines as the Android app is given them, else the web client's block of text. Nil when the song has none.

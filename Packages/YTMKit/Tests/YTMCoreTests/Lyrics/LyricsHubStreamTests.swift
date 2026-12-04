@@ -6,9 +6,12 @@ import Testing
     private let lineTimed = #"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1.0" end="2.0">Alpha</p></div></body></tt>"#
     private let wordTimed = #"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1.0" end="2.0"><span begin="1.0" end="1.5">Al</span><span begin="1.5" end="2.0">pha</span></p></div></body></tt>"#
 
+    private func data(_ provider: String, _ results: [String: String]) throws -> String {
+        "data: " + String(decoding: try JSONSerialization.data(withJSONObject: ["provider": provider, "results": results]), as: UTF8.self)
+    }
+
     private func event(_ provider: String, _ results: [String: String]) throws -> [UInt8] {
-        let data = try JSONSerialization.data(withJSONObject: ["provider": provider, "results": results])
-        return Array("event: provider\r\ndata: \(String(decoding: data, as: UTF8.self))\r\n\r\n".utf8)
+        Array("event: provider\r\n\(try data(provider, results))\r\n\r\n".utf8)
     }
 
     @Test func stopsOnceNothingToComeCouldBeChosen() async throws {
@@ -52,16 +55,43 @@ import Testing
         #expect(found.answered == ["kugou"])
     }
 
-    @Test func lrcRedIsAskedOnlyWhenTheHubsMissIsNotItsOwn() throws {
-        let plain = Track(id: "v", title: "Alpha", artists: [ArtistRef(id: nil, name: "Beta")], duration: 200)
-        let missed = LyricsHub.Found(answered: ["binimum"])
-        #expect(YTMusic.hubMissedLrcRed(missed, for: plain))
-        #expect(!YTMusic.hubMissedLrcRed(LyricsHub.Found(answered: ["golyrics"]), for: plain), "binimum never answered")
+    @Test func settlesOnOtherSitesWordTimingOnceAppleMusicsKindHasNone() throws {
+        var events = LyricsHub.Events()
+        try events.read(data("qq", ["lyrics": #"<QrcInfos><Lyric_1 LyricContent="[1000,1000]Alpha(1000,1000)"/></QrcInfos>"#]))
+        for provider in ["golyrics", "spicy"] {
+            try events.read(data(provider, [:]))
+            #expect(!events.isSettled, "a site ranked above QQ may still come")
+        }
+        try events.read(data("binimum", ["lyrics": lineTimed]))
+        #expect(events.isSettled, "KuGou's and LRCLIB's rank below QQ's")
+    }
+
+    @Test func hubsBinimumCountsAsLrcRedOnlyWhereSearchedAlike() throws {
+        let track = { (title: String, artists: [String]) in
+            Track(id: "v", title: title, artists: artists.map { ArtistRef(id: nil, name: $0) }, duration: 200)
+        }
+        let heard = LyricsHub.Found(answered: ["binimum"])
+        let ask = { (found: LyricsHub.Found, track: Track) in
+            var found = found
+            let now = YTMusic.asksLrcRedNow(&found, for: track)
+            return (now, found.answered.contains("binimum"))
+        }
+        let plain = track("Alpha", ["Beta"])
+        #expect(ask(heard, plain) == (false, true))
+        #expect(ask(LyricsHub.Found(), plain) == (true, false), "lrc.red never answered")
         let lines = try #require(TTML.lyrics(Data(lineTimed.utf8), source: LrcRed.source))
-        #expect(!YTMusic.hubMissedLrcRed(LyricsHub.Found(apple: [lines], answered: ["binimum"]), for: plain), "line timing only")
-        let credited = Track(id: "v", title: "Alpha (feat. Gamma)", artists: [ArtistRef(id: nil, name: "Beta")], duration: 200)
-        #expect(!YTMusic.hubMissedLrcRed(missed, for: credited), "lrc.red is searched without the credit")
-        let traditional = Track(id: "v", title: "晴天", artists: [ArtistRef(id: nil, name: "周杰倫")], duration: 269)
-        #expect(!YTMusic.hubMissedLrcRed(missed, for: traditional), "lrc.red is searched again in Simplified")
+        #expect(ask(LyricsHub.Found(apple: [lines], answered: ["binimum"]), plain) == (false, true), "the same search finds the same lyrics")
+        for (title, artists, why) in [
+            ("Alpha (feat. Gamma)", ["Beta"], "searched without the credit"),
+            ("Alpha", ["Beta", "Gamma"], "searched by the first artist"),
+            ("晴天", ["周杰倫"], "searched again in Simplified"),
+            ("Alpha", ["Beta - Topic"], "searched without - Topic"),
+        ] {
+            #expect(ask(heard, track(title, artists)) == (true, false), "\(why)")
+        }
+        #expect(ask(heard, track("ハレ晴レ", ["周杰倫"])) == (false, true), "kana, so not simplified")
+        // Word timing YouTube's may yet reject leaves lrc.red to the late ask
+        let words = try #require(TTML.lyrics(Data(wordTimed.utf8), source: "Source: Better Lyrics"))
+        #expect(ask(LyricsHub.Found(apple: [words], answered: ["binimum"]), track("Alpha", ["Beta", "Gamma"])) == (false, false))
     }
 }
