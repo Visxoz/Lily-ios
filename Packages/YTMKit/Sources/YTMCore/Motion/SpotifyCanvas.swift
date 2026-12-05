@@ -151,7 +151,7 @@ actor SpotifyCanvas {
     /// One mint shared by every caller waiting, `stale` a config Spotify's queries no longer take
     private func session(_ networks: Networks, stale: Config?) async throws -> Session {
         if let config, config != stale, let token, token.expires > .now { return Session(config: config, token: token) }
-        guard let cookie else { throw YTMError(.notSignedIn, "Spotify isn't signed in.") }
+        guard let cookie else { throw YTMError(.notSignedIn, String(localized: "Spotify isn't signed in.")) }
         // A caller with a stale config mints its own, as one under way may keep that config.
         // So does an import, as one under way may refuse the network it is allowed
         let task = (stale == nil && networks != .asked ? minting : nil) ?? Task {

@@ -2,7 +2,8 @@ import Foundation
 
 extension YTMusic {
     /// A "More" page, each list followed to its end. Asked as the account, since Home's shelves are its own.
-    func browsePage(_ id: String, params: String?) async throws -> Page {
+    /// `shownTitle` replaces YouTube's English one
+    func browsePage(_ id: String, params: String?, shownTitle: String? = nil) async throws -> Page {
         let response = try await innerTube.browse(id, params: params)
         let title = response["header"].onlyValue?.value["title"].text ?? ""
         // A discography's tiles say only "Album • 2021"; the page is the artist's.
@@ -18,7 +19,8 @@ extension YTMusic {
             sections.append(section)
         }
         guard !sections.isEmpty else { throw YTMError(.notFound, String(localized: "There's nothing here.")) }
-        return Page(header: title.isEmpty ? nil : PageHeader(title: title), sections: sections)
+        let shown = shownTitle ?? title
+        return Page(header: shown.isEmpty ? nil : PageHeader(title: shown), sections: sections)
     }
 
     /// Hands `take` each batch after the list's first as it arrives, so its JSON is freed before the next is asked

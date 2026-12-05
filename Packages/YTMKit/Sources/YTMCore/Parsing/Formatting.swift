@@ -9,14 +9,16 @@ public enum Formatting {
         return h > 0 ? "\(h):\(twoDigits(m)):\(twoDigits(s))" : "\(m):\(twoDigits(s))"
     }
 
+    /// Language only, so English says 1.2M like YouTube, not British 1.2m
+    private static let appLocale = Locale(identifier: InnerTube.appLanguage)
+
     /// 1234567 → "1.2M", 312000 → "312K".
-    static func compact(_ n: Int) -> String {
-        switch n {
-        case ..<1_000: "\(n)"
-        case ..<1_000_000: trimmed(Double(n) / 1e3, "K")
-        case ..<1_000_000_000: trimmed(Double(n) / 1e6, "M")
-        default: trimmed(Double(n) / 1e9, "B")
-        }
+    static func compact(_ n: Int, locale: Locale = appLocale) -> String {
+        let style = IntegerFormatStyle<Int>(locale: locale).notation(.compactName)
+        let decimal = n.formatted(style.precision(.fractionLength(0...1)))
+        // Three digits at most, as YouTube shows, units differ by locale
+        guard decimal.count(where: \.isASCIIDigit) > 3 else { return decimal }
+        return n.formatted(style.precision(.fractionLength(0)))
     }
 
     public static func songs(_ n: Int) -> String {
@@ -105,13 +107,6 @@ public enum Formatting {
     static func number(_ text: String) -> Int? {
         let digits = text.drop { !$0.isASCIIDigit }.prefix { $0.isASCIIDigit || $0 == "," }.filter(\.isASCIIDigit)
         return Int(digits)
-    }
-
-    private static func trimmed(_ value: Double, _ suffix: String) -> String {
-        if value >= 100 { return String(format: "%.0f", value) + suffix }
-        var text = String(format: "%.1f", value)
-        if text.hasSuffix(".0") { text.removeLast(2) }
-        return text + suffix
     }
 
     private static func twoDigits(_ n: Int) -> String {

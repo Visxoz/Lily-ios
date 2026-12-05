@@ -34,6 +34,6 @@ struct QualityBadge: View {
         }
         // So a compact badge still reads as Premium
         .accessibilityElement()
-        .accessibilityLabel(stream.isPremium ? "Premium, \(stream.badge)" : stream.badge)
+        .accessibilityLabel(stream.isPremium ? String(localized: "Premium, \(stream.badge)") : stream.badge)
     }
 }

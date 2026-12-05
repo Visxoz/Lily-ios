@@ -1,13 +1,20 @@
+import Foundation
 import Testing
 @testable import YTMCore
 
 @Suite struct FormattingTests {
     @Test func formatsNumbersAndDurations() {
-        #expect(Formatting.compact(999) == "999")
-        #expect(Formatting.compact(1_000) == "1K")
-        #expect(Formatting.compact(1_260_000) == "1.3M")
-        #expect(Formatting.compact(312_000) == "312K")
-        #expect(Formatting.compact(2_500_000_000) == "2.5B")
+        let en = { Formatting.compact($0, locale: Locale(identifier: "en")) }
+        #expect(en(999) == "999")
+        #expect(en(1_000) == "1K")
+        #expect(en(1_260_000) == "1.3M")
+        #expect(en(312_000) == "312K")
+        #expect(en(2_500_000_000) == "2.5B")
+        #expect(en(55_300_000) == "55.3M")
+        #expect(en(999_600) == "1M")
+        let ja = { Formatting.compact($0, locale: Locale(identifier: "ja")) }
+        #expect(ja(1_234_567) == "123万")
+        #expect(ja(150_000_000) == "1.5億")
         #expect(Formatting.duration(59) == "0:59")
         #expect(Formatting.duration(225) == "3:45")
         #expect(Formatting.duration(3725) == "1:02:05")

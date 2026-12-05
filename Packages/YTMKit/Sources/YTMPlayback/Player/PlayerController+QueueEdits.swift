@@ -30,7 +30,7 @@ extension PlayerController {
     /// Saves the queue as a private playlist, such as "Queue 14 November 2026", answering its card for Library to
     /// show at once, as YouTube's list of playlists takes a while to hold one just made. Signed in only.
     public func saveQueueAsPlaylist() async -> Card? {
-        await savePlaylist(Date.now.formatted(Self.playlistTitle), songs: Array(queue.items))
+        await savePlaylist(String(localized: "Queue \(Date.now.formatted(date: .long, time: .omitted))"), songs: Array(queue.items))
     }
 
     /// Saves `songs` as a private playlist, toasting the outcome
@@ -55,11 +55,6 @@ extension PlayerController {
         let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(saved))"
         return Card(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: thumbnail)
     }
-
-    private static let playlistTitle = Date.VerbatimFormatStyle(
-        format: "Queue \(day: .defaultDigits) \(month: .wide) \(year: .defaultDigits)",
-        locale: Locale(identifier: "en_GB"), timeZone: .current, calendar: Calendar(identifier: .gregorian)
-    )
 
     func queueEdited() {
         dropStaleNext()

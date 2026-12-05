@@ -42,12 +42,12 @@ extension YTMusic {
 
     @concurrent
     func newReleasesPage() async throws -> Page {
-        try await browsePage("FEmusic_new_releases", params: nil)
+        try await browsePage("FEmusic_new_releases", params: nil, shownTitle: String(localized: "New releases"))
     }
 
     @concurrent
     func chartsPage() async throws -> Page {
-        try await browsePage(Charts.browseId, params: Charts.params)
+        try await browsePage(Charts.browseId, params: Charts.params, shownTitle: String(localized: "Charts"))
     }
 
     // MARK: - Shared with Home
