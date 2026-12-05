@@ -23,7 +23,7 @@ New to sideloading? **[Here's how to get set up](#new-to-sideloading)**.
 
 <br>
 
-<img src="docs/hero.svg" width="100%" alt="Currents downloaded to play offline under the glass tab bar, Now Playing on the moving cover of SZA's SOS, and lyrics from Tame Impala's Currents lit word by word">
+<img src="docs/hero.svg" width="100%" alt="Currents downloaded to play offline under the glass tab bar, Now Playing on the Spotify Canvas of Drake's National Treasures, and NewJeans' Attention lit word by word, translated, with the lyrics options open">
 
 <img src="docs/hero-captions.svg" width="100%" alt="Liquid Glass in the tab bar, mini player and icon; moving covers, from Apple Music covers and Spotify Canvas; and Automix and crossfade">
 
@@ -78,7 +78,7 @@ Swift and SwiftUI from top to bottom, with no web wrapper, in eleven languages. 
 </tr>
 </table>
 
-<img src="docs/gallery.svg" width="100%" alt="Tame Impala's artist page, a search for Tame Impala, and the Currents album page frosted over its cover">
+<img src="docs/gallery.svg" width="100%" alt="Tame Impala's artist page, a search for LONOWN, and the Currents album page frosted over its cover">
 
 ## Make it yours
 
