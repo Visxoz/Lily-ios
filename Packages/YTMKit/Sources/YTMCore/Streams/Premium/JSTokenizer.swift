@@ -267,5 +267,5 @@ struct JSTokenizer {
         isIdentifierStart(c) || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(c)
     }
 
-    static let malformed = YTMError(.parse, "YouTube's player script couldn't be read.")
+    static let malformed = YTMError(.parse, String(localized: "YouTube's player script couldn't be read."))
 }

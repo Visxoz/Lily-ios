@@ -56,7 +56,7 @@ struct EqualiserScreen: View {
             VStack(spacing: 8) {
                 ForEach(EqualiserBands.frequencies.indices, id: \.self) { band in
                     BandRow(
-                        label: Self.label(EqualiserBands.frequencies[band]),
+                        label: Self.labels[band],
                         gain: gains.indices.contains(band) ? gains[band] : 0,
                         enabled: settings.value.equaliserEnabled
                     ) { set(band, to: $0) }
@@ -96,8 +96,10 @@ struct EqualiserScreen: View {
         app.settings.value.equaliserGains[band] = gain
     }
 
-    private static func label(_ hz: Float) -> String {
-        hz >= 1_000 ? "\((hz / 1_000).formatted()) kHz" : "\(hz.formatted()) Hz"
+    /// Built once, as every drag redraws the rows
+    private static let labels = EqualiserBands.frequencies.map { hz in
+        let frequency = Measurement(value: Double(hz), unit: UnitFrequency.hertz)
+        return frequency.converted(to: hz >= 1_000 ? .kilohertz : .hertz).formatted(.measurement(width: .abbreviated, usage: .asProvided))
     }
 }
 
@@ -110,14 +112,17 @@ private struct BandRow: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        let decibels = String(localized: "\(Int(gain.rounded()).formatted(.number.sign(strategy: .always(includingZero: false)))) dB")
         HStack(spacing: 16) {
             Text(label)
                 .foregroundStyle(theme.textSecondary)
                 .frame(width: 64, alignment: .leading)
-            BarSlider(value: Double(gain / EqualiserBands.maxGain + 1) / 2, changed: set, committed: set)
+            BarSlider(value: Double(gain / EqualiserBands.maxGain + 1) / 2, valueText: decibels, changed: set, committed: set)
                 .disabled(!enabled)
                 .accessibilityLabel(label)
-            Text(verbatim: "\(Int(gain.rounded()).formatted(.number.sign(strategy: .always(includingZero: false)))) dB")
+            // The slider reads it out
+            Text(decibels)
+                .accessibilityHidden(true)
                 .monospacedDigit()
                 .foregroundStyle(enabled ? theme.text : theme.textDim)
                 .frame(width: 48, alignment: .trailing)

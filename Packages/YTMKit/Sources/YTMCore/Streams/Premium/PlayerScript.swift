@@ -30,10 +30,10 @@ struct PlayerScript: Codable, Sendable {
     static func load(store: FileStore, known: PlayerScript? = nil) async throws -> PlayerScript {
         let iframe = try await fetch(iframeAPI)
         guard let id = playerId(inIframeAPI: String(decoding: iframe, as: UTF8.self)) else {
-            throw YTMError(.parse, "The version of YouTube's player wasn't found.")
+            throw YTMError(.parse, String(localized: "The version of YouTube's player wasn't found."))
         }
         if let cached = known ?? store.load(PlayerScript.self, from: .player), cached.id == id { return cached }
-        if unreadable.withLock({ $0 == id }) { throw YTMError(.parse, "This version of YouTube's player can't be read.") }
+        if unreadable.withLock({ $0 == id }) { throw YTMError(.parse, String(localized: "This version of YouTube's player can't be read.")) }
 
         let clock = ContinuousClock()
         let started = clock.now
@@ -42,7 +42,7 @@ struct PlayerScript: Codable, Sendable {
         let player: PlayerScript
         do {
             guard let timestamp = signatureTimestamp(in: source) else {
-                throw YTMError(.parse, "The signature timestamp wasn't found in YouTube's player.")
+                throw YTMError(.parse, String(localized: "The signature timestamp wasn't found in YouTube's player."))
             }
             player = PlayerScript(id: id, signatureTimestamp: timestamp, code: try PlayerTrimmer.trim(source))
         } catch {
@@ -54,7 +54,7 @@ struct PlayerScript: Codable, Sendable {
         let check = try await player.solve(n: checkN, signature: checkSignature)
         guard check.n != checkN, check.signature != checkSignature else {
             unreadable.withLock { $0 = id }
-            throw YTMError(.unplayable, "YouTube's player didn't unscramble a test URL.")
+            throw YTMError(.unplayable, String(localized: "YouTube's player didn't unscramble a test URL."))
         }
         Logger.premium.info("""
             player \(id, privacy: .public): fetched in \(fetched - started, privacy: .public), \
@@ -83,7 +83,7 @@ struct PlayerScript: Codable, Sendable {
     }
 
     private static func fetch(_ address: String) async throws -> Data {
-        guard let url = URL(string: address) else { throw YTMError(.parse, "The player's address couldn't be made.") }
+        guard let url = URL(string: address) else { throw YTMError(.parse, String(localized: "The player's address couldn't be made.")) }
         var request = URLRequest(url: url)
         request.setValue(ClientProfile.browserUserAgent, forHTTPHeaderField: "User-Agent")
         return try await HTTP.data(for: request).0

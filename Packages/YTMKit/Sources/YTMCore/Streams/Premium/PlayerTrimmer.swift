@@ -10,10 +10,11 @@ enum PlayerTrimmer {
         case namespace(String)
     }
 
+    private static let layout = YTMError(.parse, String(localized: "YouTube's player script has an unexpected layout."))
+
     /// A script that, run as the body of `function (_result) {…}`, sets `_result.n` and `_result.sig` to functions
     /// that unscramble them.
     static func trim(_ source: [UInt8]) throws -> String {
-        let layout = YTMError(.parse, "YouTube's player script has an unexpected layout.")
         var reader = try StatementReader(source)
 
         // var _yt_player={};(function(g){ … })(_yt_player);
@@ -58,7 +59,7 @@ enum PlayerTrimmer {
         }
         let scramblers = statements.indices.dropFirst().filter { statements[$0].scrambler != nil }
         guard !scramblers.isEmpty else {
-            throw YTMError(.parse, "The URL scrambler wasn't found in YouTube's player script.")
+            throw YTMError(.parse, String(localized: "The URL scrambler wasn't found in YouTube's player script."))
         }
 
         var keep = [Bool](repeating: false, count: statements.count)
