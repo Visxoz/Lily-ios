@@ -16,9 +16,16 @@ extension YTMusic {
 
     /// Keeps reads made before a cancel, stops when offline
     @concurrent
-    public func refreshReleaseRadar(_ radar: ReleaseRadar, library: Page?, heard: [Track], at now: Date) async -> (radar: ReleaseRadar, offline: Bool) {
+    public func refreshReleaseRadar(
+        _ radar: ReleaseRadar, library: Page?, sorts: [LibraryList: LibrarySort], heard: [Track], at now: Date
+    ) async -> (radar: ReleaseRadar, offline: Bool) {
         var radar = radar
         var offline = false
+        var library = library
+        // Library's artists A to Z would have the same few read first each day, so they are asked for newest first
+        if library != nil, radar.readsLeft(at: now) > 0, LibraryList.artists.sortedByYouTube(sorts[.artists, default: .added]) {
+            library = (try? await libraryShelf(.artists, [:])).map { Self.cardsPage(nil, Renderers.cards(LibraryList.items($0))) }
+        }
         let due = radar.due(ReleaseRadar.artists(library: library, heard: heard), at: now)
         // nil keeps the artist due next time
         await due.concurrently(ReleaseRadar.readsAtOnce) { artist -> (artist: String, cards: [Card]?)? in

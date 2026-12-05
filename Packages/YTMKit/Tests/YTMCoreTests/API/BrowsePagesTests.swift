@@ -120,27 +120,96 @@ private actor Counter {
         #expect(page.pinnedSection([Card(kind: .playlist, id: "gone", title: "")]) == nil, "an untitled pin Library doesn't list")
     }
 
-    @Test func ordersWholeListsOfAlbumsByArtist() {
+    private func ids(_ page: Page) -> [[String]] {
+        page.sections.map { section in
+            switch section {
+            case .cards(let list): list.cards.map(\.id)
+            case .tracks(let list): list.tracks.map(\.id)
+            }
+        }
+    }
+
+    @Test func sortsWholeListsOfAlbums() {
         func album(_ id: String, _ subtitle: String) -> Card { Card(kind: .album, id: id, title: "Album \(id)", subtitle: subtitle) }
         let albums = [
             album("c", "Album • 2015"), album("d", "EP • Tame Impala • 2019"), album("a", "Single • Beck"),
             album("b", "Album • Tame Impala • 2015"), album("e", "Album • air • 1998"), album("h", "Album • BEYONCE • 2016"),
             Card(kind: .playlist, id: "p", title: "Mix", subtitle: "Playlist • Zed"), album("g", "Single • Beyoncé"),
         ]
-        let playlists = ["z", "y"].map { Card(kind: .playlist, id: $0, title: $0) }
-        let page = Page(sections: [
-            Section.cards("Playlists", playlists, layout: .grid), Section.cards("Albums", albums, layout: .grid),
-            Section.cards("Cut short", albums, layout: .grid, more: .libraryAlbums),
-        ].compactMap(\.self))
-        let sorted = page.albumsByArtist().sections.map { section -> [String] in
-            guard case .cards(let list) = section else { return [] }
-            return list.cards.map(\.id)
-        }
+        let page = YTMusic.cardsPage(PageHeader(title: "Albums"), albums)
         #expect(
-            sorted[1] == ["e", "a", "g", "h", "b", "d", "p", "c"],
+            ids(page.sorted([.albums: .artist], on: .libraryAlbums)) == [["e", "a", "g", "h", "b", "d", "p", "c"]],
             "by artist whatever the case or accents, then title, with no artist last; a stray card too"
         )
-        #expect(sorted[0] == ["z", "y"] && sorted[2] == albums.map(\.id), "other lists, and lists cut short, as YouTube sent them")
+        #expect(
+            ids(page.sorted([.albums: .year], on: .libraryUploadedAlbums)) == [["d", "h", "b", "c", "e", "a", "g", "p"]],
+            "newest first, then by artist with none named last, then undated by artist"
+        )
+        #expect(ids(page.sorted([.albums: .title], on: .libraryAlbums)) == [["a", "b", "c", "d", "e", "g", "h", "p"]])
+        #expect(ids(page.sorted([.albums: .added, .artists: .title], on: .libraryAlbums)) == [albums.map(\.id)], "as YouTube sent them")
+        #expect(ids(page.sorted([.albums: .title], on: .libraryArtists)) == [albums.map(\.id)], "another list's order")
+    }
+
+    @Test func sortsLibrarysWholeSectionsEachByItsOwnList() {
+        let liked = Card(kind: .playlist, id: BuiltInPlaylist.likedMusic, title: "Liked music")
+        let playlists = [liked] + ["Zed", "alpha", "Beta"].map { Card(kind: .playlist, id: $0, title: $0) }
+        let artists = ["Yes", "ABBA"].map { Card(kind: .artist, id: $0, title: $0) }
+        let songs = [
+            Track(id: "2", title: "Song", artists: [ArtistRef(id: nil, name: "Muse")]),
+            Track(id: "1", title: "Song", artists: [ArtistRef(id: nil, name: "Blur")]),
+            Track(id: "3", title: "Anthem"),
+        ]
+        let page = Page(sections: [
+            Section.cards(LibraryList.playlists.title, playlists, layout: .grid),
+            Section.cards(LibraryList.artists.title, artists, layout: .grid, more: .libraryArtists),
+            Section.tracks(LibraryList.songs.title, songs, mode: .section),
+        ].compactMap(\.self))
+        let sorted = ids(page.sorted([.playlists: .title, .artists: .title, .songs: .artist], on: .library))
+        #expect(sorted[0] == [BuiltInPlaylist.likedMusic, "alpha", "Beta", "Zed"], "Liked music still leads")
+        #expect(sorted[1] == ["Yes", "ABBA"], "a preview cut short keeps the order fetched")
+        #expect(sorted[2] == ["1", "2", "3"], "by artist, none named last")
+        #expect(ids(page.sorted([.songs: .title], on: .library))[2].first == "3")
+        var loading = Page(sections: [Section.tracks("", songs, mode: .section)].compactMap(\.self), more: .tracks(token: "t"))
+        #expect(ids(loading.sorted([.songs: .artist], on: .librarySongs)) == [["2", "1", "3"]], "songs still loading keep the order fetched")
+        loading.more = nil
+        #expect(ids(loading.sorted([.songs: .artist], on: .librarySongs)) == [["1", "2", "3"]], "then sort once whole")
+    }
+
+    @Test func offersOnPreviewsOnlyTheSortsThatOrderThem() {
+        #expect(LibraryList.albums.sorts(whole: true, chosen: .added) == [.added, .title, .artist, .year])
+        #expect(LibraryList.albums.sorts(whole: false, chosen: .added) == [.added, .title], "YouTube's orders")
+        #expect(LibraryList.albums.sorts(whole: false, chosen: .year) == [.added, .title, .year], "the one chosen stays ticked")
+        #expect(LibraryList.playlists.sorts(whole: false, chosen: .added) == [.added], "so no menu")
+    }
+
+    @Test func buildsTodaysRecentlyAddedTokens() {
+        let tokens: [LibraryList: String] = [
+            .playlists: "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D",
+            .albums: "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D",
+            .artists: "4qmFsgIyEh5GRW11c2ljX2xpYnJhcnlfY29ycHVzX2FydGlzdHMaEGdnTUdLZ1FJQUJBQm9BWUI%3D",
+            .songs: "4qmFsgIoEhRGRW11c2ljX2xpa2VkX3ZpZGVvcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D",
+            .podcasts: "4qmFsgI0EiRGRW11c2ljX2xpYnJhcnlfbm9uX211c2ljX2F1ZGlvX2xpc3QaDGdnTUdLZ1FJQUJBQg%3D%3D",
+        ]
+        for (list, token) in tokens {
+            #expect(list.token(.added) == token)
+            #expect(list.token(.artist) == token && list.token(.year) == token, "sorted on the phone")
+        }
+    }
+
+    @Test func asksYouTubeForAToZWhereItKnowsHow() throws {
+        // The params as text, inside field 3 of field 80226972
+        func params(_ token: String) throws -> String {
+            let outer = try #require(Data(base64Encoded: token.replacingOccurrences(of: "%3D", with: "=")))
+            let fields = try #require(Protobuf.fields(of: [UInt8](outer)[...]))
+            let browse = try #require(Protobuf.bytes(80_226_972, in: fields))
+            let inner = try #require(Protobuf.fields(of: browse))
+            return String(decoding: try #require(Protobuf.bytes(3, in: inner)), as: UTF8.self)
+        }
+        for list in [LibraryList.albums, .artists, .songs] {
+            #expect(try params(list.token(.title)) == "ggMGKgQIARAAoAYB", "ytmusicapi's a_to_z with the list's own tail")
+        }
+        #expect(LibraryList.playlists.token(.title) == LibraryList.playlists.token(.added))
+        #expect(LibraryList.podcasts.token(.title) == LibraryList.podcasts.token(.added))
     }
 
     @Test func pagesPinAsCards() throws {

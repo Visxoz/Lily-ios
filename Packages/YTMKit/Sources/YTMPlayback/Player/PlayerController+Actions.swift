@@ -57,7 +57,7 @@ extension PlayerController {
             await playPlaylist({
                 do {
                     if let page { return try await page() }
-                    return try await music.page(route)
+                    return try await music.page(route, sorts: [:])
                 } catch {
                     if let local { return local } else { throw error }
                 }

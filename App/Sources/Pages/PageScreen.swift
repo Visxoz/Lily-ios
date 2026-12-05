@@ -105,16 +105,23 @@ private struct PageBody: View {
             app.player.warmGuess(song)
         }
         .onDisappear { if let id = likelyTap?.id { app.player.dropGuess(id) } }
-        // Read only where used: pins lead Library, folders take its playlists, albums may go by artist, and a saved
+        // Read only where used: pins lead Library, folders take its playlists, its lists are sorted, and a saved
         // queue joins its playlists.
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.filed : []) { model.rearrange(in: app) }
-        .onChange(of: route.listsAlbums && app.albumsByArtist) { model.rearrange(in: app) }
+        .onChange(of: route.sortsLibrary ? app.librarySorts : [:]) { old, new in
+            model.rearrange(in: app)
+            // YouTube's order changed too, so its preview or later batches would be the old one's
+            if AppModel.refetched(from: old, to: new).contains(route) { Task { await model.refresh(in: app) } }
+        }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
         .toolbar {
             if route.listsUploads && app.isSignedIn {
                 ToolbarItem(placement: .topBarTrailing) { UploadButton() }
+            }
+            if let list = LibraryList(route) {
+                ToolbarItem(placement: .topBarTrailing) { SortMenu(list: list, whole: true) { Image(icon: .sort) } }
             }
         }
     }

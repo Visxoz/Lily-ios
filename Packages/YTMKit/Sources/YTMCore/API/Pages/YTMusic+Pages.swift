@@ -1,12 +1,13 @@
 import Foundation
 
 extension YTMusic {
+    /// Library's lists as YouTube sorts them for `sorts`, which the phone sorts further
     @concurrent
-    public func page(_ route: Route) async throws -> Page {
+    public func page(_ route: Route, sorts: [LibraryList: LibrarySort] = [:]) async throws -> Page {
         switch route {
         case .home: try await homePage()
         case .explore: try await explorePage()
-        case .library: try await libraryPage()
+        case .library: try await libraryPage(sorts)
         case .history: try await historyPage()
         case .search(let query, nil): try await searchPage(query)
         case .search(let query, let kind?): try await searchPage(query, kind)
@@ -16,7 +17,7 @@ extension YTMusic {
         case .artist(let id): try await artistPage(id)
         case .podcast(let id): try await podcastPage(id)
         case .genre(let params): try await genrePage(params: params)
-        case .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs, .libraryPodcasts: try await libraryListPage(route)
+        case .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs, .libraryPodcasts: try await libraryListPage(route, sorts)
         case .libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists: try await uploadsPage(route)
         case .browse(let id, let params): try await browsePage(id, params: params)
         case .newReleases: try await newReleasesPage()

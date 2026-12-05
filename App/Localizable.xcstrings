@@ -3390,6 +3390,70 @@
         }
       }
     },
+    "A to Z" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A bis Z"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De la A a la Z"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De A à Z"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dalla A alla Z"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前順"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이름순"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De A a Z"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "От А до Я"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A’dan Z’ye"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按名称"
+          }
+        }
+      }
+    },
     "About 130 kbps, as YouTube Music plays without Premium." : {
       "localizations" : {
         "de" : {
@@ -5133,66 +5197,66 @@
         }
       }
     },
-    "Albums by artist" : {
+    "Albums first on artist pages" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alben nach Künstler"
+            "value" : "Alben zuerst auf Künstlerseiten"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Álbumes por artista"
+            "value" : "Primero los álbumes en las páginas de artistas"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Albums par artiste"
+            "value" : "Albums d’abord sur les pages d’artiste"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Album per artista"
+            "value" : "Prima gli album nelle pagine degli artisti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アルバムをアーティスト順に表示"
+            "value" : "アーティストのページでアルバムを先に表示"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아티스트순 앨범 정렬"
+            "value" : "아티스트 페이지에서 앨범 먼저 표시"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Álbuns por Artista"
+            "value" : "Álbuns Primeiro nas Páginas de Artista"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Альбомы по артистам"
+            "value" : "Сначала альбомы на страницах артистов"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Albümleri Sanatçıya Göre Sırala"
+            "value" : "Sanatçı Sayfalarında Önce Albümler"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "专辑按艺人排序"
+            "value" : "艺人页面先显示专辑"
           }
         }
       }
@@ -6089,6 +6153,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "艺人"
+          }
+        }
+      }
+    },
+    "Artist pages show albums before songs." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Künstlerseiten zeigen Alben vor Titeln."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las páginas de artistas muestran los álbumes antes que las canciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les pages d’artiste affichent les albums avant les morceaux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le pagine degli artisti mostrano gli album prima dei brani."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アーティストのページでは、曲よりも先にアルバムを表示します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아티스트 페이지에서는 노래보다 앨범을 먼저 표시합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As páginas de artista mostram os álbuns antes das músicas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На страницах артистов альбомы показываются перед песнями."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sanatçı sayfalarında albümler parçalardan önce gösterilir."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "艺人页面会将专辑显示在歌曲之前。"
           }
         }
       }
@@ -23147,70 +23275,6 @@
         }
       }
     },
-    "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all. Artist pages show albums before songs." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ordnet deine gesicherten Alben nach Künstler, dann Titel, statt in der Reihenfolge von YouTube Music; auch die Zeile in der Mediathek, sobald sie alle enthält. Künstlerseiten zeigen Alben vor Titeln."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ordena tus álbumes guardados por artista y luego por título, en vez de como los muestra YouTube Music; también la fila de Biblioteca cuando ya los contiene todos. Las páginas de artistas muestran los álbumes antes que las canciones."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trie vos albums enregistrés par artiste, puis par titre, plutôt que dans l’ordre de YouTube Music, ainsi que la rangée de la Bibliothèque une fois qu’elle les contient tous. Les pages d’artiste affichent les albums avant les morceaux."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ordina gli album salvati per artista e poi per titolo, invece che come li elenca YouTube Music; anche la riga in Libreria, quando li contiene tutti. Le pagine degli artisti mostrano gli album prima dei brani."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存したアルバムを、YouTube Musicの表示順ではなくアーティスト順、次にタイトル順に並べます。すべて読み込まれると、ライブラリの一覧にも適用されます。アーティストのページでは、曲よりも先にアルバムを表示します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "저장한 앨범을 YouTube Music의 순서 대신 아티스트순, 그다음 제목순으로 정렬합니다. 보관함의 행도 모든 앨범을 불러오면 같은 순서로 정렬됩니다. 아티스트 페이지에서는 노래보다 앨범을 먼저 표시합니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ordena os álbuns salvos por artista e depois por título, em vez da ordem do YouTube Music; a fileira da Biblioteca também, quando tiver todos. As páginas de artista mostram os álbuns antes das músicas."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сортирует сохраненные альбомы по артисту, затем по названию, а не в порядке YouTube Music; строку в Медиатеке тоже, когда в ней собраны все альбомы. На страницах артистов альбомы показываются перед песнями."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kaydettiğiniz albümleri YouTube Music’in sıralamasından farklı olarak önce sanatçıya, ardından albüm adına göre sıralar. Tüm albümler yüklendiğinde Arşiv satırı da bu sırayı kullanır. Sanatçı sayfalarında albümler parçalardan önce gösterilir."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按艺人、再按标题排列你保存的专辑，而不是按 YouTube Music 的顺序；资料库中的那一行在包含全部专辑后也会照此排列。艺人页面会将专辑显示在歌曲之前。"
-          }
-        }
-      }
-    },
     "Other versions" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26638,6 +26702,70 @@
         }
       }
     },
+    "Recently added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zuletzt hinzugefügt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadido recientemente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouts récents"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiunti di recente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近追加した項目"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 추가된 항목"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionados Recentemente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Недавно добавленные"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son Eklenenler"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近添加"
+          }
+        }
+      }
+    },
     "Recently played" : {
       "localizations" : {
         "de" : {
@@ -26954,6 +27082,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新歌雷达在手机上生成，而非在 YouTube 上。"
+          }
+        }
+      }
+    },
+    "Release year" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erscheinungsjahr"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Año de lanzamiento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Année de sortie"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anno di uscita"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リリース年"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "발매 연도"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ano de Lançamento"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Год выпуска"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çıkış Yılı"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发行年份"
           }
         }
       }
@@ -33911,6 +34103,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你下载的歌曲、专辑和播放列表会显示在这里。"
+          }
+        }
+      }
+    },
+    "Sort by" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sortieren nach"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar por"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trier par"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordina per"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "並べ替え"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정렬 기준"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar por"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сортировка"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sıralama Ölçütü"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排序方式"
           }
         }
       }

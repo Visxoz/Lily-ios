@@ -78,6 +78,20 @@ public enum SwipeAction: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A Library list's order, Recently added being YouTube's own
+public enum LibrarySort: String, Codable, CaseIterable, Sendable {
+    case added, title, artist, year
+
+    public var name: String {
+        switch self {
+        case .added: String(localized: "Recently added")
+        case .title: String(localized: "A to Z")
+        case .artist: String(localized: "Artist")
+        case .year: String(localized: "Release year")
+        }
+    }
+}
+
 /// Smallest space first
 public enum Reverb: String, Codable, CaseIterable, Sendable {
     case off, room, hall, cathedral

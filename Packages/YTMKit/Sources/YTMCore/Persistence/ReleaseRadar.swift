@@ -52,9 +52,12 @@ public struct ReleaseRadar: Codable, Equatable, Sendable {
 
     /// Those unread for a day, within the day's reads left
     func due(_ artists: [String], at now: Date) -> [String] {
-        let left = Self.artistsPerDay - checked.values.count(where: { Self.isRecent($0, at: now) })
         let due = artists.filter { checked[$0].map { !Self.isRecent($0, at: now) } ?? true }
-        return Array(due.prefix(max(left, 0)))
+        return Array(due.prefix(readsLeft(at: now)))
+    }
+
+    func readsLeft(at now: Date) -> Int {
+        max(Self.artistsPerDay - checked.values.count(where: { Self.isRecent($0, at: now) }), 0)
     }
 
     /// Nil for a failed read, a first read keeps this year's, later ones from last year

@@ -77,8 +77,10 @@ final class AppModel {
     private(set) var filed: Set<String> = []
     /// Artists blocked, kept apart from the settings for the same reason.
     private(set) var blocked: [ArtistRef] = []
-    /// Whether Library lists albums by artist and artist pages lead with albums, kept apart likewise.
+    /// Whether artist pages lead with albums, kept apart likewise.
     private(set) var albumsByArtist = false
+    /// Library's orders, kept apart likewise
+    private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
     /// Kept apart likewise, so shuffle or mute don't redraw the player
     private(set) var playerButtons = Settings().playerButtons
     /// Likewise, as every song row reads them
@@ -205,10 +207,18 @@ final class AppModel {
         let changes = Observations { [settings] in
             (
                 settings.value.pins(for: self.account), settings.value.folders(for: self.account), settings.value.blockedArtists,
-                settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight)
+                settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight),
+                (sorts: settings.value.librarySorts, read: settings.isLoaded)
             )
         }
-        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes) in changes {
+        // The saved sorts arriving at launch change no order
+        var sortsRead = false
+        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library) in changes {
+            if library.sorts != librarySorts {
+                if sortsRead { reorder(from: librarySorts, to: library.sorts) }
+                librarySorts = library.sorts
+            }
+            sortsRead = library.read
             if pinned != self.pinned { self.pinned = pinned }
             if folders != self.folders {
                 self.folders = folders

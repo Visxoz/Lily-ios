@@ -25,13 +25,30 @@ import Testing
         #expect(try settings(#"{"equaliserGains": [-0.4, 0, 0, 0, 0, 0]}"#).equaliserGains[0].sign == .plus, "no -0")
     }
 
+    @Test func albumsByArtistBecomesTheAlbumsSortOnce() throws {
+        #expect(try settings(#"{"albumsByArtist": true}"#).librarySorts == [.albums: .artist], "a file from before the sorts")
+        #expect(try settings(#"{"albumsByArtist": true, "librarySorts": {}}"#).librarySorts.isEmpty, "saved since, on for artist pages alone")
+        #expect(try settings(#"{"albumsByArtist": true, "librarySorts": {"albums": "added"}}"#).librarySorts == [.albums: .added])
+        #expect(try settings(#"{"albumsByArtist": false}"#).librarySorts.isEmpty)
+        let later = try settings(#"{"librarySorts": {"albums": "year", "songs": "plays", "artists": "year", "radio": "title"}}"#)
+        #expect(later.librarySorts == [.albums: .year], "one unknown or not offered loses only itself")
+        var base = Settings()
+        base.albumsByArtist = true
+        let restored = try SettingsBackup.settings(from: Data(#"{"app": "Lily", "version": 1, "settings": {"haptics": false}}"#.utf8), over: base)
+        #expect(restored.librarySorts.isEmpty, "a backup naming neither leaves the phone's")
+        var sorted = Settings()
+        sorted.librarySorts = [.songs: .artist, .albums: .year]
+        #expect(String(decoding: try JSONEncoder().encode(sorted), as: UTF8.self).contains(#""librarySorts":{"#), "keyed by list")
+        #expect(try roundTripped(sorted) == sorted)
+    }
+
     @Test func fillsMissingFieldsWithDefaults() throws {
         let read = try settings(#"{"look": "dark", "accent": "artwork", "shuffle": "smart"}"#)
         #expect(read.look == .dark && read.accent == .artwork && read.shuffle == .smart)
         #expect(read.normalise == .normal && !read.crossfade && read.quality == .high)
         #expect(!read.automix, "off until chosen")
         #expect(!read.foldToScrub, "off until asked for")
-        #expect(!read.albumsByArtist, "YouTube's order until chosen")
+        #expect(!read.albumsByArtist && read.librarySorts.isEmpty, "YouTube's order until chosen")
         #expect(try settings(#"{"albumsByArtist": true}"#).albumsByArtist)
         #expect(read.pauseOnUnplug, "on until turned off")
         #expect(read.haptics, "on until turned off")

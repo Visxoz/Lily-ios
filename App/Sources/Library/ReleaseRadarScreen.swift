@@ -57,7 +57,7 @@ struct ReleaseRadarScreen: View {
         reading = generation
         defer { if reading == generation { reading = nil } }
         let library = app.isSignedIn ? app.keptPage(.library)?.page : nil
-        let fresh = await app.api.refreshReleaseRadar(radar, library: library, heard: app.history.history.heard, at: .now)
+        let fresh = await app.api.refreshReleaseRadar(radar, library: library, sorts: app.librarySorts, heard: app.history.history.heard, at: .now)
         guard generation == app.accountGeneration else { return }
         if fresh.radar != radar { app.api.saveReleaseRadar(fresh.radar) }
         self.radar = fresh.radar

@@ -175,7 +175,7 @@ final class FakeMusic: MusicService {
         try await playlistTracks(playlistId)
     }
 
-    func page(_ route: Route) async throws -> Page {
+    func page(_ route: Route, sorts: [LibraryList: LibrarySort]) async throws -> Page {
         let id: String
         switch route {
         case .playlist(let playlist), .album(let playlist), .artist(let playlist): id = playlist

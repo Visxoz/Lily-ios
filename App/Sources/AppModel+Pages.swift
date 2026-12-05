@@ -37,7 +37,7 @@ extension AppModel {
                 if let ahead {
                     page = try await withTaskCancellationHandler { try await ahead.value } onCancel: { ahead.cancel() }
                 } else {
-                    page = try await api.page(route)
+                    page = try await api.page(route, sorts: await self.savedSorts())
                 }
             } catch {
                 if !Task.isCancelled, let local = self.player.downloads.page(for: route) { return local }
@@ -65,7 +65,7 @@ extension AppModel {
             defer { if generation == self.accountGeneration { self.pageRefreshes[route] = nil } }
             var fresh: Page
             do {
-                var page = try await api.page(route)
+                var page = try await api.page(route, sorts: await self.savedSorts())
                 while page.more != nil {
                     let step = try await api.loadStep(page)
                     guard step.whole else { throw YTMError(.network, "Part of the page couldn't be loaded.") }
@@ -109,6 +109,30 @@ extension AppModel {
             }
         }
         return step
+    }
+
+    /// Read once the settings are, so Library's lists never load in the default order first
+    private func savedSorts() async -> [LibraryList: LibrarySort] {
+        await settings.load()
+        return settings.value.librarySorts
+    }
+
+    /// Library and the lists YouTube now sends in another order
+    static func refetched(from old: [LibraryList: LibrarySort], to new: [LibraryList: LibrarySort]) -> [Route] {
+        let lists = LibraryList.allCases.filter { $0.sortedByYouTube(old[$0, default: .added]) != $0.sortedByYouTube(new[$0, default: .added]) }
+        return lists.isEmpty ? [] : [.library] + lists.map(\.route)
+    }
+
+    /// Drops the pages and saved Library in the old order, and loads under way, so none is shared or cached
+    func reorder(from old: [LibraryList: LibrarySort], to new: [LibraryList: LibrarySort]) {
+        let routes = Self.refetched(from: old, to: new)
+        guard !routes.isEmpty else { return }
+        api.forgetSavedLibrary()
+        for route in routes {
+            forget(route)
+            pageEdits[route, default: 0] += 1
+            pageLoads[route] = nil
+        }
     }
 
     /// The saved copy too, as a forgotten page has changed

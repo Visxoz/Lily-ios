@@ -100,8 +100,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var blockedArtists: [ArtistRef] = []
     /// Leaves out artists a community list names as making AI music
     public var blockAI = false
-    /// Library's albums by artist rather than as YouTube Music sorts them, and albums before songs on artist pages.
+    /// Albums before songs on artist pages, named when it ordered Library's albums too
     public var albumsByArtist = false
+    /// Each Library list's order, Recently added until chosen
+    public var librarySorts: [LibraryList: LibrarySort] = [:]
     /// Taptic taps as Lily's own controls are used
     public var haptics = true
     /// Nothing until chosen, as the system's back swipe goes that way too
@@ -314,6 +316,17 @@ public struct Settings: Codable, Equatable, Sendable {
         if let artists: [ArtistRef] = file.readEach(.blockedArtists) { blockedArtists = artists }
         file.read(&blockAI, .blockAI)
         file.read(&albumsByArtist, .albumsByArtist)
+        // One by one, so a sort unknown here or not offered on its list loses only itself
+        if let sorts = try? file.decodeIfPresent([String: String].self, forKey: .librarySorts) {
+            librarySorts = sorts.reduce(into: [:]) { kept, pair in
+                guard let list = LibraryList(rawValue: pair.key), let sort = LibrarySort(rawValue: pair.value) else { return }
+                if list.sorts.contains(sort) { kept[list] = sort }
+            }
+        }
+        // Before the sorts it ordered Library's albums too, read from the file alone, never a restore's base
+        if !file.contains(.librarySorts), (try? file.decodeIfPresent(Bool.self, forKey: .albumsByArtist)) == true {
+            librarySorts[.albums] = .artist
+        }
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)
         file.read(&swipeLeft, .swipeLeft)

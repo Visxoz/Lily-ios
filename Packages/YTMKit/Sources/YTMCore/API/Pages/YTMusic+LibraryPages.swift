@@ -5,12 +5,12 @@ extension YTMusic {
     private static let librarySignIn: LocalizedStringResource = "Sign in to see your playlists, albums and artists."
 
     @concurrent
-    func libraryPage() async throws -> Page {
+    func libraryPage(_ sorts: [LibraryList: LibrarySort]) async throws -> Page {
         try await requireSignIn(Self.librarySignIn)
-        async let albums = try? libraryShelf(.albums)
-        async let artists = try? libraryShelf(.artists)
-        async let songs = try? libraryShelf(.songs)
-        async let podcasts = try? libraryShelf(.podcasts)
+        async let albums = try? libraryShelf(.albums, sorts)
+        async let artists = try? libraryShelf(.artists, sorts)
+        async let songs = try? libraryShelf(.songs, sorts)
+        async let podcasts = try? libraryShelf(.podcasts, sorts)
         let playlists = try await libraryPlaylists(all: false)
         let (albumShelf, artistShelf, songShelf) = await (albums ?? .missing, artists ?? .missing, songs ?? .missing)
         let podcastShelf = await podcasts ?? .missing
@@ -28,24 +28,24 @@ extension YTMusic {
 
     /// The list in full, but for the liked songs, whose rest `more` fetches.
     @concurrent
-    func libraryListPage(_ route: Route) async throws -> Page {
+    func libraryListPage(_ route: Route, _ sorts: [LibraryList: LibrarySort]) async throws -> Page {
         guard let list = LibraryList(route) else { throw YTMError(.notFound, String(localized: "This page doesn't exist.")) }
         try await requireSignIn(Self.librarySignIn)
         let header = PageHeader(label: String(localized: "Library"), title: list.title)
         let cards: [Card]
         switch list {
         case .songs:
-            let shelf = try await libraryShelf(list)
+            let shelf = try await libraryShelf(list, sorts)
             return Self.songsPage(header, shelf)
         case .playlists:
             cards = try await libraryPlaylists(all: true).cards
         case .albums, .artists, .podcasts:
-            cards = try await libraryCards(try await libraryShelf(list), all: true)
+            cards = try await libraryCards(try await libraryShelf(list, sorts), all: true)
         }
         return Self.cardsPage(header, cards)
     }
 
-    public static func cardsPage(_ header: PageHeader, _ cards: [Card]) -> Page {
+    public static func cardsPage(_ header: PageHeader?, _ cards: [Card]) -> Page {
         Page(header: header, sections: [Section.cards("", cards, layout: .grid)].compactMap(\.self))
     }
 
@@ -57,6 +57,11 @@ extension YTMusic {
     @concurrent
     public func savedLibrary() async -> Page? {
         store.load(Page.self, from: .library)
+    }
+
+    /// Saved in an order no longer chosen, it would show one order at the next start then another
+    public func forgetSavedLibrary() {
+        store.remove(.library)
     }
 
     func requireSignIn(_ message: LocalizedStringResource) async throws {
@@ -91,7 +96,7 @@ extension YTMusic {
     /// Liked music, then the saved playlists.
     private func libraryPlaylists(all: Bool) async throws -> (cards: [Card], hasMore: Bool) {
         async let liked = likedMusic()
-        let shelf = try await libraryShelf(.playlists)
+        let shelf = try await libraryShelf(.playlists, [:])
         let saved = try await libraryCards(shelf, all: all)
         let likedCard = await liked
         // Liked music already leads
@@ -104,8 +109,10 @@ extension YTMusic {
         return LibraryList.likedMusicCard(response)
     }
 
-    private func libraryShelf(_ list: LibraryList) async throws -> JSON {
-        LibraryList.shelf(in: try Self.ofAccount(try await innerTube.continuation(list.token), Self.librarySignIn))
+    /// In YouTube's own order for a list the sorts don't name
+    func libraryShelf(_ list: LibraryList, _ sorts: [LibraryList: LibrarySort]) async throws -> JSON {
+        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]))
+        return LibraryList.shelf(in: try Self.ofAccount(response, Self.librarySignIn))
     }
 
     func libraryCards(_ shelf: JSON, all: Bool) async throws -> [Card] {
@@ -160,29 +167,49 @@ extension Page {
         return page
     }
 
-    /// Each whole list of albums by artist, then title, with those by no one named last. Library's preview, which
-    /// links to the rest, keeps YouTube's order.
-    public func albumsByArtist() -> Page {
+    /// Each whole list in the order chosen for it, uploaded albums as albums, Library's previews keeping the order
+    /// fetched as they hold only the first batch
+    public func sorted(_ sorts: [LibraryList: LibrarySort], on route: Route) -> Page {
+        // Songs still loading would reshuffle with every batch
+        guard more == nil else { return self }
         var page = self
+        for (at, section) in sections.enumerated() where section.more == nil {
+            guard let list = LibraryList(section, on: route), let sort = sorts[list], sort != .added else { continue }
+            switch section {
+            case .cards(var shown):
+                // Liked music leads, as it does in YouTube's order
+                let lead = shown.cards.first?.id == BuiltInPlaylist.likedMusic ? 1 : 0
+                shown.cards = Array(shown.cards.prefix(lead))
+                    + sort.sorted(shown.cards.dropFirst(lead), title: \.title, artist: \.albumArtist, year: \.year)
+                page.sections[at] = .cards(shown)
+            case .tracks(var shown):
+                shown.tracks = sort.sorted(shown.tracks[...], title: \.title, artist: \.artistNames, year: { _ in nil })
+                page.sections[at] = .tracks(shown)
+            }
+        }
+        return page
+    }
+}
+
+private extension LibrarySort {
+    /// By title, by artist then title, or newest then by artist, none named or dated last, whatever the case, accents
+    /// or width and numbers by value, so BEYONCE and Beyoncé tie and fall to the title
+    func sorted<Item>(
+        _ items: ArraySlice<Item>, title: (Item) -> String, artist: (Item) -> String, year: (Item) -> Int?
+    ) -> [Item] {
         let locale = Locale.current
-        // Whatever the case, accents or width, numbers by value, so BEYONCE and Beyoncé tie and fall to the title
         func compare(_ a: String, _ b: String) -> ComparisonResult {
             a.compare(b, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric], locale: locale)
         }
-        for (at, section) in sections.enumerated() {
-            guard case .cards(var list) = section, list.more == nil, list.cards.contains(where: { $0.kind == .album }) else { continue }
-            list.cards = list.cards.map { (artist: $0.albumArtist, card: $0) }
-                .sorted { a, b in
-                    if a.artist.isEmpty != b.artist.isEmpty { return b.artist.isEmpty }
-                    let order = compare(a.artist, b.artist)
-                    return order == .orderedSame
-                        ? compare(a.card.title, b.card.title) == .orderedAscending
-                        : order == .orderedAscending
-                }
-                .map(\.card)
-            page.sections[at] = .cards(list)
-        }
-        return page
+        // Each key read once, the artist only where it counts
+        return items.map { (title: title($0), artist: self == .title ? "" : artist($0), year: self == .year ? year($0) : nil, item: $0) }
+            .sorted { a, b in
+                if a.year != b.year { return (a.year ?? .min) > (b.year ?? .min) }
+                if a.artist.isEmpty != b.artist.isEmpty { return b.artist.isEmpty }
+                let order = compare(a.artist, b.artist)
+                return order == .orderedSame ? compare(a.title, b.title) == .orderedAscending : order == .orderedAscending
+            }
+            .map(\.item)
     }
 }
 
@@ -204,15 +231,49 @@ private extension Card {
     }
 }
 
-enum LibraryList: CaseIterable {
+/// Keyed by name in the settings
+public enum LibraryList: String, CaseIterable, Codable, CodingKeyRepresentable, Sendable {
     case playlists, albums, artists, songs, podcasts
 
-    init?(_ route: Route) {
+    public init?(_ route: Route) {
         guard let list = Self.allCases.first(where: { $0.route == route }) else { return nil }
         self = list
     }
 
-    var route: Route {
+    /// The list a section shows, on Library by its title as the podcasts' cards can be playlists
+    public init?(_ section: Section, on route: Route) {
+        switch route {
+        case .library:
+            guard let list = Self.allCases.first(where: { $0.title == section.title }) else { return nil }
+            self = list
+        case .libraryUploadedAlbums:
+            self = .albums
+        default:
+            self.init(route)
+        }
+    }
+
+    /// Artist and Release year only where the cards or rows name them
+    var sorts: [LibrarySort] {
+        switch self {
+        case .albums: [.added, .title, .artist, .year]
+        case .songs: [.added, .title, .artist]
+        case .playlists, .artists, .podcasts: [.added, .title]
+        }
+    }
+
+    /// Those that order a preview cut short too, as the phone sorts whole lists only, and the one chosen
+    public func sorts(whole: Bool, chosen: LibrarySort) -> [LibrarySort] {
+        sorts.filter { whole || $0 == chosen || $0 == .added || sortedByYouTube($0) }
+    }
+
+    /// Whether YouTube sends it in that order, so its preview is too, playlists and podcasts having no known A to Z
+    /// params, the rest sorted on the phone, whole lists only
+    public func sortedByYouTube(_ sort: LibrarySort) -> Bool {
+        sort == .title && self != .playlists && self != .podcasts
+    }
+
+    public var route: Route {
         switch self {
         case .playlists: .libraryPlaylists
         case .albums: .libraryAlbums
@@ -232,15 +293,23 @@ enum LibraryList: CaseIterable {
         }
     }
 
-    /// Opens the list sorted as YouTube Music's library sorts it.
-    var token: String {
+    /// Opens the list as YouTube Music's library does, recently added first or A to Z where YouTube sorts it
+    func token(_ sort: LibrarySort) -> String {
+        let alphabetical: Int64 = sortedByYouTube(sort) ? 1 : 0
+        // Field 5 holds the order then its direction, newest first or A to Z
+        var params = Protobuf.field(48, Protobuf.field(5, Protobuf.field(1, alphabetical) + Protobuf.field(2, 1 - alphabetical)))
+        if self != .podcasts { params += Protobuf.field(100, 1) }
+        let browse = Protobuf.field(2, Data(browseId.utf8)) + Protobuf.field(3, Data(params.base64EncodedString().utf8))
+        return Protobuf.field(80_226_972, browse).base64EncodedString().replacingOccurrences(of: "=", with: "%3D")
+    }
+
+    private var browseId: String {
         switch self {
-        case .playlists: "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
-        case .albums: "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
-        case .artists: "4qmFsgIyEh5GRW11c2ljX2xpYnJhcnlfY29ycHVzX2FydGlzdHMaEGdnTUdLZ1FJQUJBQm9BWUI%3D"
-        case .songs: "4qmFsgIoEhRGRW11c2ljX2xpa2VkX3ZpZGVvcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
-        // `FEmusic_library_non_music_audio_list`, recently added first
-        case .podcasts: "4qmFsgI0EiRGRW11c2ljX2xpYnJhcnlfbm9uX211c2ljX2F1ZGlvX2xpc3QaDGdnTUdLZ1FJQUJBQg%3D%3D"
+        case .playlists: "FEmusic_liked_playlists"
+        case .albums: "FEmusic_liked_albums"
+        case .artists: "FEmusic_library_corpus_artists"
+        case .songs: "FEmusic_liked_videos"
+        case .podcasts: "FEmusic_library_non_music_audio_list"
         }
     }
 

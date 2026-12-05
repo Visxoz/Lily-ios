@@ -25,9 +25,11 @@ final class PageModel {
     @ObservationIgnored private var generation = 0
     /// The account the page shown was loaded for.
     @ObservationIgnored private var shownFor: Int?
-    /// The page as YouTube sent it, before recent plays join Home's Speed dial, pins lead Library and albums go by
-    /// artist, so further steps, the cache, the saved feed and change checks use YouTube's.
+    /// The page as YouTube sent it, before recent plays join Home's Speed dial, pins lead Library and its lists are
+    /// sorted, so further steps, the cache, the saved feed and change checks use YouTube's.
     @ObservationIgnored private var source: Page?
+    /// The last lists sorted, so a return doesn't sort thousands of songs again
+    @ObservationIgnored private var lastSort: (from: Page, sorts: [LibraryList: LibrarySort], page: Page)?
 
     /// Whether the page stands in for Home's feed until the next visit: the saved feed or the charts, or a feed cut
     /// short by a step that failed.
@@ -223,12 +225,13 @@ final class PageModel {
     private func clear() {
         phase = .loading
         source = nil
+        lastSort = nil
         pinned = nil
         shownAt = nil
         showsSaved = false
     }
 
-    /// Mixes recent plays into Speed dial and pins into Library, and orders albums; not a new page, so the place stays.
+    /// Mixes recent plays into Speed dial and pins into Library, and orders its lists; not a new page, so the place stays.
     func rearrange(in app: AppModel) {
         guard let source, let shown = page else { return }
         let latest = onScreen(source, in: app)
@@ -236,7 +239,7 @@ final class PageModel {
     }
 
     /// Signed in, Home's Speed dial takes in this phone's recent plays heard long enough, as YouTube's seldom has them.
-    /// Library's pins go to `pinned`, its filed playlists to their folders, and its albums go by artist when chosen.
+    /// Library's pins go to `pinned`, its filed playlists to their folders, and its lists go in the orders chosen.
     private func onScreen(_ page: Page, in app: AppModel) -> Page {
         if route == .library {
             let pins = page.pinnedSection(app.pinned)
@@ -244,7 +247,11 @@ final class PageModel {
         }
         if route == .home && app.isSignedIn { return page.withRecentPlays(app.history.history.heard) }
         let page = route.listsPlaylists ? page.leavingOut(filed: app.filed) : page
-        return route.listsAlbums && app.albumsByArtist ? page.albumsByArtist() : page
+        guard route.sortsLibrary else { return page }
+        if let lastSort, lastSort.sorts == app.librarySorts, lastSort.from == page { return lastSort.page }
+        let sorted = page.sorted(app.librarySorts, on: route)
+        lastSort = (page, app.librarySorts, sorted)
+        return sorted
     }
 
     private func show(_ page: Page, for app: AppModel, saved: Bool = false) {
@@ -259,7 +266,7 @@ final class PageModel {
 
 extension Route {
     var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
-    var listsAlbums: Bool { self == .library || self == .libraryAlbums || self == .libraryUploadedAlbums }
+    var sortsLibrary: Bool { self == .library || self == .libraryUploadedAlbums || LibraryList(self) != nil }
     var listsUploadedSongs: Bool { self == .libraryUploads || isUpload }
     static let uploadLists: [Route] = [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists]
     var listsUploads: Bool { Self.uploadLists.contains(self) }

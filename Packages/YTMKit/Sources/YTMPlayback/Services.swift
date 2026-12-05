@@ -17,7 +17,7 @@ protocol MusicService: Sendable {
     func tracks(of card: Card) async throws -> [Track]
     func playlistTracks(_ playlistId: String) async throws -> [Track]
     func wholePlaylistTracks(_ playlistId: String) async throws -> [Track]
-    func page(_ route: Route) async throws -> Page
+    func page(_ route: Route, sorts: [LibraryList: LibrarySort]) async throws -> Page
     func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool)
     func songVersion(of video: Track) async throws -> Track?
     func lyrics(for track: Track) async throws -> Lyrics?

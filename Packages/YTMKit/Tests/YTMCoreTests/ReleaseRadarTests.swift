@@ -51,6 +51,8 @@ import Testing
         for n in 0..<29 { radar.note(nil, of: "UC\(n)", at: days(0.5)) }
         #expect(radar.due(["UC0", "UCa", "UCb"], at: days(1)) == ["UCa"], "one read left in the last day")
         #expect(radar.due(["UC0", "UCa"], at: days(1.6)) == ["UC0", "UCa"])
+        radar.note(nil, of: "UCa", at: days(0.5))
+        #expect(radar.readsLeft(at: days(1)) == 0, "so Library's artists aren't fetched again")
     }
 
     @Test func aClockSetBackNeitherStallsReadsNorKeepsReleases() {

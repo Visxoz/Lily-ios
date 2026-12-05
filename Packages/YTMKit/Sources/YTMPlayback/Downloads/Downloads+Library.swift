@@ -228,7 +228,7 @@ extension Downloads {
 
     private func tracks(of route: Route) async throws -> [Track] {
         if case .playlist(let id) = route { return try await music.wholePlaylistTracks(id) }
-        return try await music.page(route).headerTracks
+        return try await music.page(route, sorts: [:]).headerTracks
     }
 
     private func status(_ count: Int) -> String {
