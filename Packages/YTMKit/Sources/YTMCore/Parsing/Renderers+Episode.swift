@@ -33,6 +33,7 @@ extension Renderers {
         segments.filter { segment in !segment.contains { $0["navigationEndpoint"].exists } }
             .map(text)
             .filter { !typeLabels.contains($0) && Formatting.seconds($0) == nil }
+            .map { Formatting.episodeText($0) }
             .joined(separator: " • ")
     }
 
@@ -48,7 +49,7 @@ extension Renderers {
         return Track(
             id: id, title: title, artists: shows(show),
             thumbnail: Thumbnail.pick(Thumbnail.list(in: renderer), edge: Thumbnail.row),
-            episode: [date, length].compactMap(\.self).joined(separator: " • "), showId: showId(show)
+            episode: [date, length].compactMap(\.self).map { Formatting.episodeText($0) }.joined(separator: " • "), showId: showId(show)
         )
     }
 }

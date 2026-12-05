@@ -21,6 +21,72 @@ public enum Formatting {
         return n.formatted(style.precision(.fractionLength(0)))
     }
 
+    /// YouTube's English episode date or length in the app's language, other text as it is
+    static func episodeText(_ text: String, locale: Locale = appLocale) -> String {
+        guard locale.language.languageCode != .english, let first = text.first else { return text }
+        let reworded = if !first.isASCIIDigit { episodeDate(text, locale) } else if text.hasSuffix(" ago") { episodeAge(text, locale) } else { episodeLength(text, locale) }
+        return reworded ?? text
+    }
+
+    /// "24 min", "1 hr 5 min"
+    private static func episodeLength(_ text: String, _ locale: Locale) -> String? {
+        let words = text.split(separator: " ")
+        guard words.count.isMultiple(of: 2) else { return nil }
+        var minutes = 0
+        for i in stride(from: 0, to: words.count, by: 2) {
+            // Four digits at most, so it can't overflow
+            guard words[i].count <= 4, words[i].allSatisfy(\.isASCIIDigit), let n = Int(words[i]) else { return nil }
+            switch words[i + 1] {
+            case "hr": minutes += n * 60
+            case "min": minutes += n
+            default: return nil
+            }
+        }
+        return Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .condensedAbbreviated).locale(locale))
+    }
+
+    /// "2d ago", minutes left alone as "m" could be months
+    private static func episodeAge(_ text: String, _ locale: Locale) -> String? {
+        let amount = text.dropLast(4)
+        let digits = amount.prefix(while: \.isASCIIDigit)
+        guard digits.count <= 4, let n = Int(digits) else { return nil }
+        let unit: (Calendar.Component, Date.RelativeFormatStyle.Field)? = switch amount.dropFirst(digits.count) {
+        case "h": (.hour, .hour)
+        case "d": (.day, .day)
+        case "w": (.weekOfYear, .week)
+        case "mo": (.month, .month)
+        case "y": (.year, .year)
+        default: nil
+        }
+        guard let unit, let date = gregorian.date(byAdding: unit.0, value: -n, to: .now) else { return nil }
+        // Pinned, so 4w ago stays weeks
+        let style = Date.RelativeFormatStyle(allowedFields: [unit.1], presentation: .numeric, unitsStyle: .abbreviated, locale: locale, calendar: gregorian)
+        return date.formatted(style)
+    }
+
+    /// Gregorian in GMT as YouTube's dates are, so no time zone, daylight saving or calendar moves a day
+    private static let gregorian = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    /// Strict, so a date like Nov 31 is left alone, not rolled over
+    private static let dated = Date.ParseStrategy(
+        format: "\(month: .abbreviated) \(day: .defaultDigits), \(year: .defaultDigits)", locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .gmt, calendar: gregorian, isLenient: false
+    )
+
+    /// "Nov 25" or "Nov 14, 2025"
+    private static func episodeDate(_ text: String, _ locale: Locale) -> String? {
+        guard text.last?.isASCIIDigit == true else { return nil }
+        let hasYear = text.contains(",")
+        // A leap year, so a yearless Feb 29 parses
+        guard let date = try? Date(hasYear ? text : text + ", 2000", strategy: dated) else { return nil }
+        let style = Date.FormatStyle(locale: locale, calendar: gregorian, timeZone: .gmt).month(.abbreviated).day()
+        return date.formatted(hasYear ? style.year() : style)
+    }
+
     public static func songs(_ n: Int) -> String {
         String(localized: "\(n) songs")
     }

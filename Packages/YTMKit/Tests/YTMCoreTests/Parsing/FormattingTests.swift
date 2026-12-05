@@ -20,6 +20,27 @@ import Testing
         #expect(Formatting.duration(3725) == "1:02:05")
     }
 
+    @Test func rewordsEpisodeDatesAndLengths() {
+        let de = { Formatting.episodeText($0, locale: Locale(identifier: "de")) }
+        #expect(de("24 min") == "24 Min.")
+        #expect(de("1 hr 5 min") == "1 Std. 5 Min.")
+        #expect(de("2d ago") == "vor 2 Tagen")
+        #expect(de("Nov 25") == "25. Nov.")
+        #expect(de("Nov 14, 2025") == "14. Nov. 2025")
+        #expect(de("1 hr") == "1 Std.")
+        #expect(de("4w ago") == "vor 4 Wochen")
+        #expect(de("3mo ago") == "vor 3\u{A0}Monaten")
+        #expect(de("Feb 29") == "29. Feb.")
+        #expect(de("-5 min") == "-5 min")
+        #expect(de("Nov 31") == "Nov 31")
+        #expect(de("5h ago") == "vor 5 Std.")
+        #expect(de("2y ago") == "vor 2 Jahren")
+        #expect(Formatting.episodeText("Nov 25", locale: Locale(identifier: "es-419")) == "25 nov")
+        #expect(de("5m ago") == "5m ago")
+        #expect(de("Live") == "Live")
+        #expect(Formatting.episodeText("2d ago", locale: Locale(identifier: "en")) == "2d ago")
+    }
+
     @Test func totalsRunningTime() {
         let t = { (d: Int) in Track(id: "x", title: "x", duration: d) }
         #expect(Formatting.totalTime(seconds: Formatting.length(of: [t(1500), t(2401)])) == "1 hr 6 min")
