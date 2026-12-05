@@ -73,7 +73,7 @@ final class AppModel {
     private(set) var pinned: [Card] = []
     /// Artists blocked, kept apart from the settings for the same reason.
     private(set) var blocked: [ArtistRef] = []
-    /// Whether Library lists albums by artist, kept apart likewise.
+    /// Whether Library lists albums by artist and artist pages lead with albums, kept apart likewise.
     private(set) var albumsByArtist = false
     /// Kept apart likewise, so shuffle or mute don't redraw the player
     private(set) var playerButtons = Settings().playerButtons

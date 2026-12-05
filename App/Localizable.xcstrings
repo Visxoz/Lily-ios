@@ -22159,66 +22159,66 @@
         }
       }
     },
-    "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all." : {
+    "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all. Artist pages show albums before songs." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ordnet deine gesicherten Alben nach Künstler, dann Titel, statt in der Reihenfolge von YouTube Music; auch die Zeile in der Mediathek, sobald sie alle enthält."
+            "value" : "Ordnet deine gesicherten Alben nach Künstler, dann Titel, statt in der Reihenfolge von YouTube Music; auch die Zeile in der Mediathek, sobald sie alle enthält. Künstlerseiten zeigen Alben vor Titeln."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ordena tus álbumes guardados por artista y luego por título, en vez de como los muestra YouTube Music; también la fila de Biblioteca cuando ya los contiene todos."
+            "value" : "Ordena tus álbumes guardados por artista y luego por título, en vez de como los muestra YouTube Music; también la fila de Biblioteca cuando ya los contiene todos. Las páginas de artistas muestran los álbumes antes que las canciones."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trie vos albums enregistrés par artiste, puis par titre, plutôt que dans l’ordre de YouTube Music, ainsi que la rangée de la Bibliothèque une fois qu’elle les contient tous."
+            "value" : "Trie vos albums enregistrés par artiste, puis par titre, plutôt que dans l’ordre de YouTube Music, ainsi que la rangée de la Bibliothèque une fois qu’elle les contient tous. Les pages d’artiste affichent les albums avant les morceaux."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ordina gli album salvati per artista e poi per titolo, invece che come li elenca YouTube Music; anche la riga in Libreria, quando li contiene tutti."
+            "value" : "Ordina gli album salvati per artista e poi per titolo, invece che come li elenca YouTube Music; anche la riga in Libreria, quando li contiene tutti. Le pagine degli artisti mostrano gli album prima dei brani."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "保存したアルバムを、YouTube Musicの表示順ではなくアーティスト順、次にタイトル順に並べます。すべて読み込まれると、ライブラリの一覧にも適用されます。"
+            "value" : "保存したアルバムを、YouTube Musicの表示順ではなくアーティスト順、次にタイトル順に並べます。すべて読み込まれると、ライブラリの一覧にも適用されます。アーティストのページでは、曲よりも先にアルバムを表示します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "저장한 앨범을 YouTube Music의 순서 대신 아티스트순, 그다음 제목순으로 정렬합니다. 보관함의 행도 모든 앨범을 불러오면 같은 순서로 정렬됩니다."
+            "value" : "저장한 앨범을 YouTube Music의 순서 대신 아티스트순, 그다음 제목순으로 정렬합니다. 보관함의 행도 모든 앨범을 불러오면 같은 순서로 정렬됩니다. 아티스트 페이지에서는 노래보다 앨범을 먼저 표시합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ordena os álbuns salvos por artista e depois por título, em vez da ordem do YouTube Music; a fileira da Biblioteca também, quando tiver todos."
+            "value" : "Ordena os álbuns salvos por artista e depois por título, em vez da ordem do YouTube Music; a fileira da Biblioteca também, quando tiver todos. As páginas de artista mostram os álbuns antes das músicas."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сортирует сохраненные альбомы по артисту, затем по названию, а не в порядке YouTube Music; строку в Медиатеке тоже, когда в ней собраны все альбомы."
+            "value" : "Сортирует сохраненные альбомы по артисту, затем по названию, а не в порядке YouTube Music; строку в Медиатеке тоже, когда в ней собраны все альбомы. На страницах артистов альбомы показываются перед песнями."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaydettiğiniz albümleri YouTube Music’in sıralamasından farklı olarak önce sanatçıya, ardından albüm adına göre sıralar. Tüm albümler yüklendiğinde Arşiv satırı da bu sırayı kullanır."
+            "value" : "Kaydettiğiniz albümleri YouTube Music’in sıralamasından farklı olarak önce sanatçıya, ardından albüm adına göre sıralar. Tüm albümler yüklendiğinde Arşiv satırı da bu sırayı kullanır. Sanatçı sayfalarında albümler parçalardan önce gösterilir."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按艺人、再按标题排列你保存的专辑，而不是按 YouTube Music 的顺序；资料库中的那一行在包含全部专辑后也会照此排列。"
+            "value" : "按艺人、再按标题排列你保存的专辑，而不是按 YouTube Music 的顺序；资料库中的那一行在包含全部专辑后也会照此排列。艺人页面会将专辑显示在歌曲之前。"
           }
         }
       }

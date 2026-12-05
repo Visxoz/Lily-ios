@@ -98,7 +98,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var blockedArtists: [ArtistRef] = []
     /// Leaves out artists a community list names as making AI music
     public var blockAI = false
-    /// Library's albums by artist rather than as YouTube Music sorts them.
+    /// Library's albums by artist rather than as YouTube Music sorts them, and albums before songs on artist pages.
     public var albumsByArtist = false
     /// Taptic taps as Lily's own controls are used
     public var haptics = true

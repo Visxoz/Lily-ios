@@ -33,7 +33,7 @@ struct AppearanceSettings: View {
         swipeRow("Swipe left on a song", $settings.value.swipeLeft)
         ToggleRow(
             label: "Albums by artist",
-            detail: "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all.",
+            detail: "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all. Artist pages show albums before songs.",
             isOn: $settings.value.albumsByArtist
         )
         ToggleRow(

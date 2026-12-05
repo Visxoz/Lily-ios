@@ -32,6 +32,8 @@ struct PageContent: View {
     private static var backdrops: [String: PageBackdrop] = [:]
     /// YTMCore's title for Library's playlists
     private static let playlistsTitle = String(localized: "Playlists")
+    /// YTMCore's title for an artist's albums
+    private static let albumsTitle = String(localized: "Albums")
 
     /// The scroll view's width, the bar's height over it, and the column iPhone Duo keeps its tabs in down one side.
     private nonisolated struct Frame: Equatable {
@@ -216,7 +218,7 @@ struct PageContent: View {
                 // Loaded whole, as a step landing after a delete would bring the row back
                 let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
                 // The top artist's section is the banner above
-                ForEach(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1), id: \.self) { index in
+                ForEach(shownSections, id: \.self) { index in
                     SectionRows(section: page.sections[index], width: width)
                         // Its own songs are the first section's; any after are YouTube's suggestions.
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
@@ -288,6 +290,14 @@ struct PageContent: View {
     }
 
     /// So a further step that adds cards fetches their art too, and one that only adds songs fetches nothing.
+    /// Albums lead an artist's page when chosen, drawn first so Play still takes the songs leading the page
+    private var shownSections: [Int] {
+        guard case .artist = route, app.albumsByArtist,
+              let albums = page.sections.firstIndex(where: { $0.title == Self.albumsTitle })
+        else { return Array(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1)) }
+        return [albums] + page.sections.indices.filter { $0 != albums }
+    }
+
     private var cardCount: Int {
         page.sections.reduce(0) { count, section in
             if case .cards(let s) = section { count + s.cards.count } else { count }
