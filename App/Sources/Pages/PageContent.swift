@@ -42,6 +42,11 @@ struct PageContent: View {
         var side: CGFloat = 0
     }
 
+    /// The stack's identity for a section, so a jump finds one not yet built, typed so it never lands on a row's index
+    private nonisolated struct SectionID: Hashable {
+        let index: Int
+    }
+
     private nonisolated struct TintSource: Hashable {
         let url: String
         let pixels: Int
@@ -202,6 +207,7 @@ struct PageContent: View {
                     Greeting()
                 }
                 if route == .library {
+                    LibraryChips(sections: page.sections) { position.scrollTo(id: SectionID(index: $0), anchor: .top) }
                     if let model {
                         PinnedRow(model: model, width: width)
                     }
@@ -222,7 +228,8 @@ struct PageContent: View {
                 // Loaded whole, as a step landing after a delete would bring the row back
                 let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
                 // The top artist's section is the banner above
-                ForEach(shownSections, id: \.self) { index in
+                ForEach(shownSections.map(SectionID.init), id: \.self) { id in
+                    let index = id.index
                     SectionRows(section: page.sections[index], width: width)
                         // Its own songs are the first section's; any after are YouTube's suggestions.
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
