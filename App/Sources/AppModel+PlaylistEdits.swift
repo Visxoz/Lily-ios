@@ -74,6 +74,7 @@ extension AppModel {
             applied: { [self] in
                 editPage(model.route, shown: model) { page -> Void? in page.header?.title = name }
                 editLibraryCard(id) { cards, at in cards[at].title = name }
+                retitleFiled(id, to: name)
             }
         )
     }
@@ -101,7 +102,9 @@ extension AppModel {
             id, named: title, { [api] in try await api.deletePlaylist(id) },
             applied: { [self] in
                 leave(model.route)
-                unpin(Card(kind: .playlist, id: id, title: title))
+                let card = Card(kind: .playlist, id: id, title: title)
+                unpin(card)
+                unfile(card)
                 editLibraryCard(id) { cards, at in cards.remove(at: at) }
             }
         )

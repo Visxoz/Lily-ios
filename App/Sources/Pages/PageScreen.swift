@@ -106,8 +106,10 @@ private struct PageBody: View {
             app.player.warmGuess(song)
         }
         .onDisappear { if let id = likelyTap?.id { app.player.dropGuess(id) } }
-        // Read only where used: pins lead Library, albums may go by artist, and a saved queue joins its playlists.
+        // Read only where used: pins lead Library, folders take its playlists, albums may go by artist, and a saved
+        // queue joins its playlists.
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
+        .onChange(of: route.listsPlaylists ? app.filed : []) { model.rearrange(in: app) }
         .onChange(of: route.listsAlbums && app.albumsByArtist) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }

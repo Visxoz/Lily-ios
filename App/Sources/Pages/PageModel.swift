@@ -236,13 +236,14 @@ final class PageModel {
     }
 
     /// Signed in, Home's Speed dial takes in this phone's recent plays heard long enough, as YouTube's seldom has them.
-    /// Library's pins go to `pinned`, and its albums go by artist when chosen.
+    /// Library's pins go to `pinned`, its filed playlists to their folders, and its albums go by artist when chosen.
     private func onScreen(_ page: Page, in app: AppModel) -> Page {
         if route == .library {
             let pins = page.pinnedSection(app.pinned)
             if pins != pinned { pinned = pins }
         }
         if route == .home && app.isSignedIn { return page.withRecentPlays(app.history.history.heard) }
+        let page = route.listsPlaylists ? page.leavingOut(filed: app.filed) : page
         return route.listsAlbums && app.albumsByArtist ? page.albumsByArtist() : page
     }
 
@@ -265,7 +266,7 @@ extension Route {
     /// Library and its See all pages of cards.
     var showsPinBadges: Bool {
         switch self {
-        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryPodcasts, .libraryUploadedAlbums, .libraryUploadedArtists: true
+        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryPodcasts, .libraryUploadedAlbums, .libraryUploadedArtists, .folder: true
         default: false
         }
     }

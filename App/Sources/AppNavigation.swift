@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import YTMCore
 
@@ -7,6 +8,9 @@ enum AppSheet: Identifiable, Hashable {
     case signIn
     case spotifySignIn
     case addToPlaylist(Track)
+    case moveToFolder(Card)
+    /// Files Library's playlists in the folder
+    case fillFolder(UUID)
     case importPlaylist(PlaylistFile)
     case importFromSpotify
     case addFiles(PickedFiles)

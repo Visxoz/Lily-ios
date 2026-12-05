@@ -45,7 +45,7 @@ extension YTMusic {
         return Self.cardsPage(header, cards)
     }
 
-    static func cardsPage(_ header: PageHeader, _ cards: [Card]) -> Page {
+    public static func cardsPage(_ header: PageHeader, _ cards: [Card]) -> Page {
         Page(header: header, sections: [Section.cards("", cards, layout: .grid)].compactMap(\.self))
     }
 
@@ -120,10 +120,44 @@ extension Page {
     /// where Library lists them.
     public func pinnedSection(_ pins: [Card]) -> Section? {
         guard !pins.isEmpty else { return nil }
-        var listed: [Card] = []
-        for case .cards(let section) in sections { listed += section.cards }
-        let shown = pins.compactMap { pin in listed.first(where: pin.matches) ?? (pin.title.isEmpty ? nil : pin) }
-        return Section.cards(String(localized: "Pinned"), shown, layout: .carousel)
+        return Section.cards(String(localized: "Pinned"), listed(pins), layout: .carousel)
+    }
+
+    /// Every section's cards
+    public var cards: [Card] {
+        var cards: [Card] = []
+        for case .cards(let section) in sections { cards += section.cards }
+        return cards
+    }
+
+    /// The page's own card for each of `cards`, else the card kept, an untitled one only where listed
+    public func listed(_ kept: [Card]) -> [Card] {
+        guard !kept.isEmpty else { return [] }
+        // Keyed by the few kept, so the page's cards are scanned once uncopied, the first listed winning
+        var own = Dictionary(kept.map { (CardKey($0), Card?.none) }, uniquingKeysWith: { first, _ in first })
+        var left = own.count
+        scan: for case .cards(let section) in sections {
+            for card in section.cards {
+                let key = CardKey(card)
+                guard let slot = own[key], slot == nil else { continue }
+                own[key] = card
+                left -= 1
+                if left == 0 { break scan }
+            }
+        }
+        return kept.compactMap { card in (own[CardKey(card)] ?? nil) ?? (card.title.isEmpty ? nil : card) }
+    }
+
+    /// Without the playlists `filed` in folders, a section they empty kept only while it links to more
+    public func leavingOut(filed: Set<String>) -> Page {
+        guard !filed.isEmpty else { return self }
+        var page = self
+        page.sections = sections.compactMap { section in
+            guard case .cards(var list) = section else { return section }
+            list.cards.removeAll { $0.kind == .playlist && filed.contains($0.id) }
+            return list.cards.isEmpty && list.more == nil ? nil : .cards(list)
+        }
+        return page
     }
 
     /// Each whole list of albums by artist, then title, with those by no one named last. Library's preview, which
@@ -149,6 +183,16 @@ extension Page {
             page.sections[at] = .cards(list)
         }
         return page
+    }
+}
+
+/// What `Card.matches` compares
+private struct CardKey: Hashable {
+    let kind: CardKind
+    let id: String
+
+    init(_ card: Card) {
+        (kind, id) = (card.kind, card.id)
     }
 }
 

@@ -11,8 +11,6 @@ struct PlaylistPickerSheet: View {
     @State private var naming = false
     @State private var title = ""
 
-    private static let rowHeight: CGFloat = 48
-
     var body: some View {
         NavigationStack {
             content
@@ -41,56 +39,21 @@ struct PlaylistPickerSheet: View {
             }
             .padding(24)
         } else if let playlists {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    row("New playlist", new: true) { naming = true }
-                    ForEach(playlists) { playlist in
-                        row("\(playlist.title)", ticked: playlist.contains) { add(to: playlist) }
-                    }
-                    if playlists.isEmpty {
-                        Text("You have no playlists of your own yet.")
-                            .scaledFont(14)
-                            .foregroundStyle(theme.textSecondary)
-                            .padding(12)
-                    }
+            PickerList {
+                PickerRow(title: "New playlist", new: true) { naming = true }
+                ForEach(playlists) { playlist in
+                    PickerRow(title: "\(playlist.title)", tick: playlist.contains ? "Has this song" : nil) { add(to: playlist) }
                 }
-                .padding(.horizontal, 12)
+                if playlists.isEmpty {
+                    Text("You have no playlists of your own yet.")
+                        .scaledFont(14)
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(12)
+                }
             }
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(0..<6, id: \.self) { index in
-                    Bone(width: Bone.length(index), height: 12)
-                        .padding(.horizontal, 12)
-                        .frame(height: Self.rowHeight)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .skeleton()
+            PickerBones()
         }
-    }
-
-    private func row(_ title: LocalizedStringResource, new: Bool = false, ticked: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                if new {
-                    IconView(icon: .add, size: 20, colour: theme.text)
-                }
-                Text(plain: title)
-                    .scaledFont(14, weight: new ? .semibold : .regular)
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if ticked {
-                    IconView(icon: .check, size: 18, colour: theme.textSecondary)
-                        .accessibilityLabel("Has this song")
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: Self.rowHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowPress())
     }
 
     private func load() async {

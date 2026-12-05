@@ -103,6 +103,32 @@ import Testing
         #expect(signedIn.restoring(try SettingsBackup.settings(from: backupOfUnowned, over: signedIn)).pins(for: account) == [mine])
     }
 
+    @Test func foldersTravelWithThePins() throws {
+        let mix = Card(kind: .playlist, id: "PL1", title: "Mix")
+        var settings = Settings()
+        _ = settings.addFolder(named: "Chill", filing: mix, for: account)
+        #expect(settings.folders.count == 1)
+        let backup = try roundTrip(settings)
+        #expect(Settings().restoring(backup).folders(for: account) == settings.folders, "folders without pins still come")
+
+        var phone = Settings()
+        _ = phone.addFolder(named: "Gym", filing: mix, for: other)
+        var restored = phone.restoring(backup)
+        restored.keepPins(for: other)
+        #expect(restored.folders(for: other).map(\.name) == ["Gym"], "another account's stay")
+        #expect(settings.restoring(try roundTrip(Settings())).folders == settings.folders, "a backup with none keeps the phone's")
+
+        var pinnedPhone = Settings()
+        _ = pinnedPhone.togglePin(mix, for: account)
+        let both = pinnedPhone.restoring(backup)
+        #expect(both.pins(for: account) == [mix] && both.folders(for: account) == settings.folders, "a backup of folders alone keeps the phone's pins")
+
+        var older = Settings()
+        _ = older.togglePin(mix, for: account)
+        let kept = settings.restoring(try roundTrip(older))
+        #expect(kept.folders == settings.folders && kept.pins(for: account) == [mix], "an older backup's pins leave the folders")
+    }
+
     @Test func keepsWhatTheBackupLacksOrCannotRead() throws {
         var phone = Settings()
         phone.speed = 1.2

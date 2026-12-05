@@ -219,6 +219,7 @@ struct PageHeaderView: View {
                 Menu {
                     if let card = topResult ?? model.flatMap({ Card(pinning: $0.route, header) }) {
                         PinItem(card: card)
+                        FolderItem(card: card)
                         if let artist = card.artist { BlockItem(artist: artist) }
                     }
                     LinkItems(link: link, title: header.title)

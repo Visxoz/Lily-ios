@@ -141,6 +141,33 @@ import Testing
         #expect(try roundTripped(empty).pinsAccount == empty.pinsAccount, "no pins isn't an older file")
     }
 
+    @Test func foldersFileEachPlaylistOnceForTheirAccount() throws {
+        let lily = Account(name: "Lily", handle: "@lily")
+        let mix = Card(kind: .playlist, id: "PL1", title: "Mix")
+        var phone = Settings()
+        #expect(phone.addFolder(named: "  ", filing: mix, for: lily) == nil, "an empty name makes none")
+        #expect(phone.addFolder(named: " Chill ", filing: mix, for: lily) == "Chill")
+        _ = phone.addFolder(named: "Gym", filing: mix, for: lily)
+        #expect(phone.folders.map(\.name) == ["Chill", "Gym"] && phone.folders.map(\.playlists.count) == [0, 1], "moved, not copied")
+        phone.retitle(playlist: "PL1", to: "Mix 2")
+        #expect(phone.folders[1].playlists.map(\.title) == ["Mix 2"])
+        phone.unfile(mix)
+        #expect(phone.folders.allSatisfy { $0.playlists.isEmpty })
+        #expect(try roundTripped(phone) == phone)
+        phone.keepPins(for: Account(name: "Lily", handle: "@other"))
+        #expect(phone.folders.isEmpty, "another account clears them")
+        let file = #"{"folders": [{"id": "\#(UUID())", "name": "A", "playlists": [{"kind": "station", "id": "x"}, {"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}]}, {"name": "No ID"}]}"#
+        let read = try settings(file)
+        #expect(read.folders.count == 1 && read.folders[0].playlists == [mix], "a bad playlist or folder loses only itself")
+        let page = Page(sections: [.cards(CardSection(title: "Playlists", cards: [mix], layout: .grid, more: .libraryPlaylists))])
+        #expect(page.leavingOut(filed: ["PL1"]).sections.count == 1, "kept while it links to more")
+        #expect(Page(sections: [.cards(CardSection(title: "", cards: [mix], layout: .grid))]).leavingOut(filed: ["PL1"]).sections.isEmpty)
+        let fresh = Card(kind: .playlist, id: "PL1", title: "Mix 3")
+        let listing = Page(sections: [.cards(CardSection(title: "", cards: [fresh, mix], layout: .grid))])
+        let untitled = Card(kind: .playlist, id: "PL9", title: "")
+        #expect(listing.listed([mix, untitled, Card(kind: .album, id: "PL1", title: "Kept")]).map(\.title) == ["Mix 3", "Kept"], "first listed wins, untitled only where listed")
+    }
+
     @Test func keepsPlaylistsPinnedByAnOlderVersion() throws {
         let old = try settings(#"{"pinned": ["LM", "PL1"], "account": {"name": "Lily", "handle": "@lily"}}"#)
         #expect(old.pinned == ["LM", "PL1"].map { Card(kind: .playlist, id: $0, title: "") })

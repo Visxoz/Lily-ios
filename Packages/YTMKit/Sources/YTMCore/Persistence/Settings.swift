@@ -92,7 +92,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var account: Account?
     /// Songs, albums, playlists and artists pinned to the top of Library, first pinned first.
     public var pinned: [Card] = []
-    /// The account the pins were made on; nil for pins no account has claimed yet.
+    /// Library's playlist folders, first made first
+    public var folders: [PlaylistFolder] = []
+    /// The account the pins and folders were made on; nil for those no account has claimed yet.
     public var pinsAccount: Account?
     /// Artists whose songs play only when chosen, oldest first; unlike pins, every account's on this phone.
     public var blockedArtists: [ArtistRef] = []
@@ -128,8 +130,7 @@ public struct Settings: Codable, Equatable, Sendable {
 
     /// Replaces a same-named preset in any case, false for an empty name or full list
     public mutating func saveEqualiserPreset(named name: String) -> Bool {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return false }
+        guard let name = Self.named(name) else { return false }
         let preset = EqualiserPreset(name: name, gains: equaliserGains)
         if let index = equaliserPresets.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
             equaliserPresets[index] = preset
@@ -148,14 +149,71 @@ public struct Settings: Codable, Equatable, Sendable {
 
     /// The pins, for the account they were made on only.
     public func pins(for account: Account?) -> [Card] {
-        guard let account, let owner = pinsAccount, Self.same(owner, account) else { return [] }
-        return pinned
+        owns(account) ? pinned : []
     }
 
-    /// Claims the pins for `account`, clearing another account's; unclaimed ones go to the first account seen.
+    /// The folders, for the pins' account only
+    public func folders(for account: Account?) -> [PlaylistFolder] {
+        owns(account) ? folders : []
+    }
+
+    private func owns(_ account: Account?) -> Bool {
+        guard let account, let owner = pinsAccount else { return false }
+        return Self.same(owner, account)
+    }
+
+    /// Claims the pins and folders for `account`, clearing another account's; unclaimed ones go to the first account seen.
     public mutating func keepPins(for account: Account) {
-        if let owner = pinsAccount, !Self.same(owner, account) { pinned = [] }
+        if let owner = pinsAccount, !Self.same(owner, account) { (pinned, folders) = ([], []) }
         pinsAccount = account
+    }
+
+    /// Files `card` in folder `id`, out of any other; left where it was should the folder have gone
+    public mutating func file(_ card: Card, in id: UUID, for account: Account) {
+        keepPins(for: account)
+        guard let at = folders.firstIndex(where: { $0.id == id }) else { return }
+        unfile(card)
+        folders[at].playlists.append(card)
+    }
+
+    /// Needs no account, as a playlist may go before the account loads
+    public mutating func unfile(_ card: Card) {
+        for at in folders.indices { folders[at].playlists.removeAll(where: card.matches) }
+    }
+
+    /// So a renamed playlist shows its new title in its folder
+    public mutating func retitle(playlist id: String, to title: String) {
+        for at in folders.indices {
+            for row in folders[at].playlists.indices where folders[at].playlists[row].kind == .playlist && folders[at].playlists[row].id == id {
+                folders[at].playlists[row].title = title
+            }
+        }
+    }
+
+    /// A new folder's name, it holding `card`, nil for an empty name
+    public mutating func addFolder(named name: String, filing card: Card, for account: Account) -> String? {
+        guard let name = Self.named(name) else { return nil }
+        keepPins(for: account)
+        unfile(card)
+        folders.append(PlaylistFolder(name: name, playlists: [card]))
+        return name
+    }
+
+    /// Ignores an empty name
+    public mutating func renameFolder(_ id: UUID, to name: String) {
+        guard let name = Self.named(name), let at = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[at].name = name
+    }
+
+    /// Its playlists go back to Library
+    public mutating func removeFolder(_ id: UUID) {
+        folders.removeAll { $0.id == id }
+    }
+
+    /// Trimmed, nil when nothing is left
+    private static func named(_ name: String) -> String? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 
     /// Pins or unpins `card` for `account`, answering whether it is now pinned.
@@ -246,6 +304,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&foldToScrub, .foldToScrub)
         file.read(&account, .account)
         if let pins: [Card] = file.readEach(.pinned) { pinned = pins }
+        if let read: [PlaylistFolder] = file.readEach(.folders) { folders = read }
         file.read(&pinsAccount, .pinsAccount)
         // Older versions pinned playlists alone, by ID, for the account then signed in; Library's cards title them.
         if pinned.isEmpty, let ids = try? file.decodeIfPresent([String].self, forKey: .pinned), !ids.isEmpty {

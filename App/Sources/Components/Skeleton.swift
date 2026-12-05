@@ -115,7 +115,7 @@ struct PageSkeleton: View {
                 case .artist:
                     BannerBones()
                     SectionBones(layouts: [nil])
-                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryUploadedArtists, .libraryPodcasts, .releaseRadar:
+                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryUploadedArtists, .libraryPodcasts, .releaseRadar, .folder:
                     HeaderBones(art: false)
                     GridBones()
                 case .browse, .newReleases:

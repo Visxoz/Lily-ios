@@ -127,6 +127,10 @@ private struct SheetContent: View {
                 }
             case .addToPlaylist(let track):
                 PlaylistPickerSheet(track: track)
+            case .moveToFolder(let card):
+                FolderPickerSheet(card: card)
+            case .fillFolder(let id):
+                FolderFillSheet(id: id)
             case .importPlaylist(let file):
                 PlaylistImportSheet(file: file)
             case .importFromSpotify:

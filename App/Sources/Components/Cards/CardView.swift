@@ -66,13 +66,21 @@ struct CarouselRow: View {
     let cards: [Card]
 
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: Metrics.cardGap) {
-                ForEach(cards.indices, id: \.self) { index in
-                    CardView(card: cards[index], width: Metrics.cardWidth)
-                }
+        Carousel {
+            ForEach(cards.indices, id: \.self) { index in
+                CardView(card: cards[index], width: Metrics.cardWidth)
             }
-            .scrollTargetLayout()
+        }
+    }
+}
+
+struct Carousel<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: Metrics.cardGap) { content }
+                .scrollTargetLayout()
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)

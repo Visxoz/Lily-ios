@@ -183,6 +183,8 @@ public enum Route: Codable, Hashable, Sendable {
     case releaseRadar
     /// The user's own files, which play in place of YouTube's streams
     case yourFiles
+    /// One of Library's playlist folders, kept on the phone
+    case folder(UUID)
 
     public static let likedSongs = Route.playlist(BuiltInPlaylist.likedMusic)
 

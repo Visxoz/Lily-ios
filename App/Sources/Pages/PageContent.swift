@@ -158,6 +158,7 @@ struct PageContent: View {
         case .downloads: .download
         case .yourFiles: .note
         case .history: .history
+        case .folder: .folder
         default: nil
         }
     }
@@ -205,6 +206,7 @@ struct PageContent: View {
                     if let model {
                         PinnedRow(model: model, width: width)
                     }
+                    FoldersRow()
                     // None yet, still importable
                     if playlists == nil {
                         SectionHeader(title: Self.playlistsTitle, more: nil)
@@ -213,6 +215,9 @@ struct PageContent: View {
                 }
                 if !isSplit, let header {
                     headerView(header, source: source, bannerWidth: bannerWidth)
+                }
+                if route == .libraryPlaylists {
+                    FoldersRow()
                 }
                 let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
                 // Loaded whole, as a step landing after a delete would bring the row back
@@ -285,11 +290,6 @@ struct PageContent: View {
         .tracksScroll()
     }
 
-    private var canPlay: Bool {
-        !page.headerTracks.isEmpty
-    }
-
-    /// So a further step that adds cards fetches their art too, and one that only adds songs fetches nothing.
     /// Albums lead an artist's page when chosen, drawn first so Play still takes the songs leading the page
     private var shownSections: [Int] {
         guard case .artist = route, app.albumsByArtist,
@@ -298,6 +298,11 @@ struct PageContent: View {
         return [albums] + page.sections.indices.filter { $0 != albums }
     }
 
+    private var canPlay: Bool {
+        !page.headerTracks.isEmpty
+    }
+
+    /// So a further step that adds cards fetches their art too, and one that only adds songs fetches nothing.
     private var cardCount: Int {
         page.sections.reduce(0) { count, section in
             if case .cards(let s) = section { count + s.cards.count } else { count }

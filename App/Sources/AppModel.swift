@@ -71,6 +71,10 @@ final class AppModel {
     var appearance = ColorScheme.dark
     /// The account's pins, kept apart from the settings so only the views showing pins redraw as they change.
     private(set) var pinned: [Card] = []
+    /// The account's playlist folders, kept apart likewise
+    private(set) var folders: [PlaylistFolder] = []
+    /// The IDs of the playlists in them, which Library leaves out
+    private(set) var filed: Set<String> = []
     /// Artists blocked, kept apart from the settings for the same reason.
     private(set) var blocked: [ArtistRef] = []
     /// Whether Library lists albums by artist and artist pages lead with albums, kept apart likewise.
@@ -200,12 +204,17 @@ final class AppModel {
     func followMirroredSettings() async {
         let changes = Observations { [settings] in
             (
-                settings.value.pins(for: self.account), settings.value.blockedArtists, settings.value.albumsByArtist,
-                settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight)
+                settings.value.pins(for: self.account), settings.value.folders(for: self.account), settings.value.blockedArtists,
+                settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight)
             )
         }
-        for await (pinned, blocked, albumsByArtist, playerButtons, swipes) in changes {
+        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes) in changes {
             if pinned != self.pinned { self.pinned = pinned }
+            if folders != self.folders {
+                self.folders = folders
+                let filed = Set(folders.lazy.flatMap(\.playlists).map(\.id))
+                if filed != self.filed { self.filed = filed }
+            }
             if blocked != self.blocked { self.blocked = blocked }
             if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
             if playerButtons != self.playerButtons { self.playerButtons = playerButtons }

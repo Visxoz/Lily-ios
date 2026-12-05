@@ -1,0 +1,119 @@
+import SwiftUI
+import YTMCore
+
+/// A folder's playlists, built on the phone
+struct FolderScreen: View {
+    let id: UUID
+
+    @Environment(AppModel.self) private var app
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var name = ""
+    /// Deleted here, so the page leaving shows nothing rather than a missing folder
+    @State private var deleted = false
+
+    var body: some View {
+        if let folder = app.folder(id) {
+            content(folder)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { menu(folder) }
+                }
+                .alert("Rename folder", isPresented: $renaming) {
+                    TextField("Name", text: $name)
+                        .onSubmit(rename)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Save", action: rename)
+                }
+                .alert("Delete folder", isPresented: $deleting) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Delete", role: .destructive) {
+                        deleted = true
+                        app.deleteFolder(folder)
+                    }
+                } message: {
+                    Text("Delete \u{201C}\(folder.name)\u{201D}? Its playlists stay in your library.")
+                }
+        } else if !deleted {
+            // Signed out or into another account meanwhile
+            PageStatus(phase: .empty("This folder isn't on this account."), tint: Theme.routeTint(.folder(id)))
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ folder: PlaylistFolder) -> some View {
+        let route = Route.folder(id)
+        // Library's own cards are fresher than those kept on filing
+        let library = (app.keptPage(.libraryPlaylists) ?? app.keptPage(.library))?.page
+        let cards = library?.listed(folder.playlists) ?? folder.playlists
+        if cards.isEmpty {
+            PageStatus(phase: .empty("Add playlists from the menu above, or with Move to folder on any playlist."), tint: Theme.routeTint(route))
+                .navigationTitle(folder.name)
+        } else {
+            let header = PageHeader(label: String(localized: "Folder"), title: folder.name, subtitle: folder.countLabel)
+            PageContent(page: YTMusic.cardsPage(header, cards), route: route)
+        }
+    }
+
+    private func menu(_ folder: PlaylistFolder) -> some View {
+        Menu {
+            Button("Add playlists") { app.sheet = .fillFolder(id) }
+            Button("Rename") {
+                name = folder.name
+                renaming = true
+            }
+            Button("Delete folder", role: .destructive) { deleting = true }
+        } label: {
+            Image(icon: .more)
+        }
+        .accessibilityLabel("More")
+    }
+
+    private func rename() {
+        app.renameFolder(id, to: name)
+    }
+}
+
+/// Library's folders, its own view so filing redraws this row alone
+struct FoldersRow: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if !app.folders.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionHeader(title: String(localized: "Folders"), more: nil)
+                Carousel {
+                    ForEach(app.folders) { FolderTile(folder: $0) }
+                }
+            }
+        }
+    }
+}
+
+private struct FolderTile: View {
+    let folder: PlaylistFolder
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button { app.open(.folder(folder.id)) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                RoundedRectangle(cornerRadius: Metrics.cardArtRadius)
+                    .fill(theme.hover)
+                    .frame(width: Metrics.cardWidth, height: Metrics.cardWidth)
+                    .overlay { IconView(icon: .folder, size: 48, colour: theme.accent) }
+                    .padding(.bottom, 4)
+                Text(folder.name)
+                    .scaledFont(15, weight: .semibold)
+                    .foregroundStyle(theme.text)
+                Text(folder.countLabel)
+                    .scaledFont(13)
+                    .foregroundStyle(theme.textSecondary)
+            }
+            .lineLimit(1)
+            .frame(width: Metrics.cardWidth, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale(scale: 0.97))
+    }
+}

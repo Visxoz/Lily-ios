@@ -37,6 +37,8 @@ struct TabRoot<Content: View>: View {
                             ReleaseRadarScreen()
                         case .replay:
                             ReplayScreen()
+                        case .folder(let id):
+                            FolderScreen(id: id)
                         default:
                             PageScreen(route: route)
                         }

@@ -92,6 +92,7 @@ struct CardMenu: View {
                 Button("Start radio") { app.startRadio(from: card) }
             }
             PinItem(card: card)
+            FolderItem(card: card)
         }
         CardDownloadItem(card: card)
         if app.isSignedIn, let track = card.track {
@@ -134,6 +135,19 @@ struct PinItem: View {
     var body: some View {
         if app.canPin {
             Button(app.pinTitle(card)) { app.togglePin(card) }
+        }
+    }
+}
+
+/// Folders group playlists alone, as Spotify's do
+struct FolderItem: View {
+    let card: Card
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if card.kind == .playlist, app.canPin {
+            Button("Move to folder") { app.sheet = .moveToFolder(card) }
         }
     }
 }
