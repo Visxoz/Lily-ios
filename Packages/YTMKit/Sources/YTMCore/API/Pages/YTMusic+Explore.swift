@@ -188,15 +188,19 @@ extension Page {
     }
 }
 
-/// The account's Library artists, by channel ID or else by name whatever its case, accents or width
+/// The account's Library artists and those of its songs, by channel ID or else by name whatever its case, accents or
+/// width
 public struct LibraryArtists: Hashable, Sendable {
     private let ids: Set<String>
     private let names: Set<String>
+    /// The songs' artists alone, kept so an edit to Artists needn't read the songs again
+    let credited: Set<ArtistRef>
 
-    init(_ cards: [Card]) {
+    init(_ cards: [Card], _ credited: Set<ArtistRef> = []) {
         let artists = cards.filter { $0.kind == .artist }
-        ids = Set(artists.map(\.id))
-        names = Set(artists.map { Self.folded($0.title) })
+        self.credited = credited
+        ids = Set(artists.map(\.id) + credited.compactMap(\.id))
+        names = Set(artists.map { Self.folded($0.title) } + credited.map { Self.folded($0.name) })
     }
 
     private static func folded(_ name: String) -> String {

@@ -4,7 +4,6 @@ import YTMCore
 /// Library's lists by name, a tap bringing one's header to the top
 struct LibraryChips: View {
     let sections: [YTMCore.Section]
-    /// Scrolls to the section at this index
     let jump: (Int) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

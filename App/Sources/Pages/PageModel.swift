@@ -26,7 +26,7 @@ final class PageModel {
     /// The account the page shown was loaded for.
     @ObservationIgnored private var shownFor: Int?
     /// The page as YouTube sent it, before recent plays join Home's Speed dial, pins lead Library and its lists are
-    /// sorted, so further steps, the cache, the saved feed and change checks use YouTube's.
+    /// sorted, so further steps, the cache, the saved feed and change checks use YouTube's
     @ObservationIgnored private var source: Page?
     /// The last lists sorted or kept to the artists chosen, so a return doesn't sort thousands of songs again
     @ObservationIgnored private var arranged: (from: Page, by: AnyHashable, page: Page)?
@@ -232,7 +232,7 @@ final class PageModel {
     }
 
     /// Mixes recent plays into Speed dial and pins into Library, orders its lists and keeps new releases to the artists
-    /// chosen; not a new page, so the place stays.
+    /// chosen, not a new page, so the place stays
     func rearrange(in app: AppModel) {
         guard let source, let shown = page else { return }
         let latest = onScreen(source, in: app)
@@ -240,8 +240,7 @@ final class PageModel {
     }
 
     /// Signed in, Home's Speed dial takes in this phone's recent plays heard long enough, as YouTube's seldom has them.
-    /// Library's pins go to `pinned`, its filed playlists to their folders, and its lists go in the orders chosen.
-    /// New releases may keep to the account's artists
+    /// Library's pins go to `pinned`, its filed playlists to their folders, and its lists go in the orders chosen
     private func onScreen(_ page: Page, in app: AppModel) -> Page {
         if route == .library {
             let pins = page.pinnedSection(app.pinned)

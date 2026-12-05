@@ -117,15 +117,17 @@ extension AppModel {
         return settings.value.librarySorts
     }
 
-    /// Library and the lists YouTube now sends in another order
-    static func refetched(from old: [LibraryList: LibrarySort], to new: [LibraryList: LibrarySort]) -> [Route] {
+    /// Library and the lists YouTube now sends in another order, but a whole list going A to Z, which the phone sorts alike
+    func refetched(from old: [LibraryList: LibrarySort], to new: [LibraryList: LibrarySort]) -> [Route] {
         let lists = LibraryList.allCases.filter { $0.sortedByYouTube(old[$0, default: .added]) != $0.sortedByYouTube(new[$0, default: .added]) }
-        return lists.isEmpty ? [] : [.library] + lists.map(\.route)
+        guard !lists.isEmpty else { return [] }
+        // Library's previews still need YouTube's order
+        return [.library] + lists.filter { new[$0] != .title || pageCache[$0.route].map { $0.page.more != nil } ?? true }.map(\.route)
     }
 
     /// Drops the pages and saved Library in the old order, and loads under way, so none is shared or cached
     func reorder(from old: [LibraryList: LibrarySort], to new: [LibraryList: LibrarySort]) {
-        let routes = Self.refetched(from: old, to: new)
+        let routes = refetched(from: old, to: new)
         guard !routes.isEmpty else { return }
         api.forgetSavedLibrary()
         for route in routes {
@@ -163,6 +165,8 @@ extension AppModel {
     /// After the player changed the account's library by rating a song.
     func libraryChanged() {
         for route in [Route.likedSongs, .library, .libraryPlaylists] { forget(route) }
+        // Marked only, the next read after a follow or saved album takes the songs again
+        songsAsked += 1
     }
 
     /// Stands in while YouTube keeps refusing the feed, read off the main actor; nil signed out.

@@ -79,6 +79,10 @@ import Testing
         #expect(artists.made(video(ArtistRef(id: "UCfdc", name: "Fontaines DC Official"))), "by channel ID")
         #expect(artists.made(video(ArtistRef(id: "UCvevo", name: "Fontaines D.C."))), "else by name, as an uploader's channel")
         #expect(!artists.made(video(ArtistRef(id: "UCjungle", name: "Jungle"))), "artists alone")
+        let withSongs = LibraryArtists([Card(kind: .artist, id: "UCmortek", title: "MORTEK")], [ArtistRef(id: "UCtv", name: "TV Girl")])
+        #expect(withSongs.made(video(ArtistRef(id: "UCtv", name: "TV Girl Official"))) && withSongs.credits("tv girl"), "a song's artists too")
+        let unfollowed = LibraryArtists([], withSongs.credited)
+        #expect(!unfollowed.credits("MORTEK") && unfollowed.credits("TV Girl"), "an unfollow drops the artist, the songs' stay")
     }
 
     @Test func eachListKeepsToLibrarysArtistsOrStaysWhole() {

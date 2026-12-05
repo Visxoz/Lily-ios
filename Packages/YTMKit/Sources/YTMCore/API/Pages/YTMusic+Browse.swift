@@ -24,7 +24,7 @@ extension YTMusic {
     }
 
     /// Hands `take` each batch after the list's first as it arrives, so its JSON is freed before the next is asked
-    /// for; a failed batch ends it, unless `whole`, when it throws instead.
+    /// for, a failed batch ending it, or throwing when `whole`
     func following(_ list: JSON, authenticated: Bool, whole: Bool = false, _ take: ([JSON]) -> Void) async throws {
         var token = Renderers.continuation(list)
         var batches = 0
@@ -36,7 +36,7 @@ extension YTMusic {
         }
     }
 
-    /// Nil when the batch failed; only cancellation throws, or any failure when `whole`.
+    /// Nil when the batch failed, only cancellation throws, or any failure when `whole`
     func nextBatch(
         _ token: String, endpoint: String = "browse", authenticated: Bool, whole: Bool = false
     ) async throws -> (items: [JSON], token: String?)? {

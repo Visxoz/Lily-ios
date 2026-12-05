@@ -59,11 +59,19 @@ extension YTMusic {
         store.load(Page.self, from: .library)
     }
 
-    /// Every artist in Library, which new releases may keep to, thrown for a failed batch as it is kept for the session
+    /// Every artist in Library and of its songs, as Artists leaves out those of liked songs, which new releases may
+    /// keep to, thrown for a failed batch as it is kept for the session, the songs' taken from `last` when they stand
     @concurrent
-    public func libraryArtists() async throws -> LibraryArtists {
+    public func libraryArtists(keeping last: LibraryArtists?) async throws -> LibraryArtists {
         try await requireSignIn(Self.librarySignIn)
-        return LibraryArtists(try await libraryCards(try await libraryShelf(.artists, [:]), all: true, whole: true))
+        async let artists = libraryCards(libraryShelf(.artists, [:]), all: true, whole: true)
+        if let last { return LibraryArtists(try await artists, last.credited) }
+        let songs = try await libraryShelf(.songs, [:])
+        // Credits alone, so each batch's songs are freed as it is folded in
+        var credited = Set(Renderers.tracks(LibraryList.items(songs)).flatMap(\.artists))
+        // shortcut: past following's batch cap a huge Library's oldest songs are left out, fine for new releases
+        try await following(songs, authenticated: true, whole: true) { credited.formUnion(Renderers.tracks($0).flatMap(\.artists)) }
+        return LibraryArtists(try await artists, credited)
     }
 
     /// Saved in an order no longer chosen, it would show one order at the next start then another

@@ -77,14 +77,16 @@ final class AppModel {
     private(set) var filed: Set<String> = []
     /// Artists blocked, kept apart from the settings for the same reason.
     private(set) var blocked: [ArtistRef] = []
-    /// Whether artist pages lead with albums, kept apart likewise.
+    /// Whether artist pages lead with albums, kept apart likewise
     private(set) var albumsByArtist = false
     /// Library's orders, kept apart likewise
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
     /// Whose new releases Explore shows, kept apart likewise
     private(set) var newReleases = NewReleases.everyone
-    /// The account's Library artists, read once a session while new releases keep to them
+    /// The account's Library artists, read once a session while new releases keep to them, and again after an edit
     private(set) var libraryArtists: LibraryArtists?
+    /// Bumped by an edit that may change them, so a page showing them reads them again
+    private(set) var artistsAsked = 0
     /// Kept apart likewise, so shuffle or mute don't redraw the player
     private(set) var playerButtons = Settings().playerButtons
     /// Likewise, as every song row reads them
@@ -125,6 +127,10 @@ final class AppModel {
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
     @ObservationIgnored private var renewal: Task<Void, Never>?
     @ObservationIgnored private var artistsRead: Task<Void, Never>?
+    @ObservationIgnored private var artistsReadFor = -1
+    /// Bumped when a rating or saved album may change the songs' artists, a follow never does
+    @ObservationIgnored var songsAsked = 0
+    @ObservationIgnored private var songsReadFor = -1
 
     init() {
         let api = YTMusic.shared
@@ -243,17 +249,25 @@ final class AppModel {
         isSignedIn && newReleases == .yourArtists ? libraryArtists : nil
     }
 
-    /// One read shared by the pages asking, a failure kept for none so the next visit asks again
+    /// One read shared by the pages asking, a failure keeping the last set so the next visit asks again
     func readLibraryArtists() async {
-        guard isSignedIn, newReleases == .yourArtists, libraryArtists == nil else { return }
-        let read = artistsRead ?? Task { [api, generation = accountGeneration] in
-            let artists = try? await api.libraryArtists()
-            guard generation == accountGeneration else { return }
-            libraryArtists = artists
+        guard isSignedIn, newReleases == .yourArtists, artistsReadFor != artistsAsked else { return }
+        let last = songsReadFor == songsAsked ? libraryArtists : nil
+        let read = artistsRead ?? Task { [api, generation = accountGeneration, asked = artistsAsked, songs = songsAsked] in
+            let artists = try? await api.libraryArtists(keeping: last)
+            guard generation == accountGeneration, !Task.isCancelled else { return }
+            if let artists { (libraryArtists, artistsReadFor, songsReadFor) = (artists, asked, songs) }
             artistsRead = nil
         }
         artistsRead = read
         await read.value
+    }
+
+    /// Read again where shown, the last set kept meanwhile, as a follow or a saved album may change who they are
+    func libraryArtistsChanged(songs: Bool) {
+        artistsRead.take()?.cancel()
+        artistsAsked += 1
+        if songs { songsAsked += 1 }
     }
 
     /// Replaces `theme` only when it changes, so views reading it redraw only then.
@@ -346,7 +360,7 @@ final class AppModel {
         pageRefreshes.values.forEach { $0.cancel() }
         pageRefreshes.removeAll()
         homeAhead.take()?.cancel()
-        artistsRead.take()?.cancel()
+        libraryArtistsChanged(songs: true)
         libraryArtists = nil
         // With the bump, so the last account's pages are neither saved after it nor read by the next.
         api.forgetSavedPages()

@@ -45,7 +45,9 @@ extension AppModel {
             }
             // The Library pages list what was saved, so they load afresh.
             forget(.library)
-            if let list = Self.libraryList(of: route) { forget(list) }
+            let list = Self.libraryList(of: route)
+            if let list { forget(list) }
+            if subscribe || list == .libraryAlbums { libraryArtistsChanged(songs: !subscribe) }
             showToast(done)
         }
     }
