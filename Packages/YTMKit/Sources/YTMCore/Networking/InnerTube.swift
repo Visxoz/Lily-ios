@@ -9,6 +9,15 @@ final class InnerTube: Sendable {
     /// address; naming one it doesn't serve, such as Andorra, gets every request refused.
     static let language = "en"
 
+    /// The app's language for labels only shown, YouTube refuses unknown codes
+    static let appLanguage = youTubeLanguage(Bundle.main.preferredLocalizations.first)
+
+    static func youTubeLanguage(_ localisation: String?) -> String {
+        // Spanish is the catalogue's Latin American
+        let shipped = ["tr": "tr", "es": "es-419", "pt": "pt", "fr": "fr", "de": "de", "it": "it", "ja": "ja", "ko": "ko", "zh-Hans": "zh-Hans", "ru": "ru"]
+        return localisation.flatMap { shipped[$0] } ?? language
+    }
+
     static let retries = 2
 
     /// The consent cookie a browser that dismissed YouTube's banner sends, so signed-out web requests from Europe get
@@ -76,9 +85,10 @@ final class InnerTube: Sendable {
         return json
     }
 
-    func browse(_ browseId: String, params: String? = nil, authenticated: Bool = true) async throws -> JSON {
+    func browse(_ browseId: String, params: String? = nil, authenticated: Bool = true, language: String? = nil) async throws -> JSON {
         var body: [String: Any] = ["browseId": browseId]
         if let params { body["params"] = params }
+        if let language { body["context"] = ["client": ["hl": language]] }
         return try await post("browse", body: body, authenticated: authenticated)
     }
 

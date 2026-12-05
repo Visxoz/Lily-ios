@@ -22,7 +22,7 @@ extension YTMusic {
 
     @concurrent
     func genrePage(params: String) async throws -> Page {
-        let response = try await innerTube.browse("FEmusic_moods_and_genres_category", params: params, authenticated: false)
+        let response = try await innerTube.browse("FEmusic_moods_and_genres_category", params: params, authenticated: false, language: InnerTube.appLanguage)
         let sections = Renderers.sections(Renderers.sectionList(in: response)).compactMap { section -> Section? in
             guard case .cards(let shelf) = section else { return nil }
             return .cards(shelf.title, shelf.cards.filter { $0.kind == .playlist }, layout: .carousel, more: shelf.more)
@@ -56,7 +56,7 @@ extension YTMusic {
 
     func moodsAndGenres() async throws -> MoodsAndGenres {
         try await Self.moodsAndGenresCache.value { [innerTube] in
-            try MoodsAndGenres(try await innerTube.browse("FEmusic_moods_and_genres", authenticated: false))
+            try MoodsAndGenres(try await innerTube.browse("FEmusic_moods_and_genres", authenticated: false, language: InnerTube.appLanguage))
         }
     }
 

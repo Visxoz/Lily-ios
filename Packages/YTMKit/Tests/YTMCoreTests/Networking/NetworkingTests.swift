@@ -110,6 +110,14 @@ import Testing
         #expect(url?.absoluteString == "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
         #expect(ClientProfile.plainStreamClients.map(\.name) == ["VISIONOS", "ANDROID_VR", "IOS"])
     }
+
+    @Test func asksInTheAppsLanguageOnlyWhenYouTubeKnowsIt() {
+        #expect(InnerTube.youTubeLanguage("tr") == "tr")
+        #expect(InnerTube.youTubeLanguage("zh-Hans") == "zh-Hans")
+        #expect(InnerTube.youTubeLanguage("es") == "es-419")
+        #expect(InnerTube.youTubeLanguage("Base") == "en")
+        #expect(InnerTube.youTubeLanguage(nil) == "en")
+    }
 }
 
 @Suite struct RefusalsTests {
