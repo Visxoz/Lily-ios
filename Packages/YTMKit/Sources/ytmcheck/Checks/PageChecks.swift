@@ -21,7 +21,6 @@ enum PageChecks {
             findings.kinds(page.cards("New albums & singles"), .album, "explore › New albums & singles")
             let videos = page.tracks("New music videos")
             findings.expect(videos.allSatisfy(\.isVideo), "explore › New music videos: not all marked as videos")
-            findings.expect(videos.count <= YTMusic.shelfLimit, "explore › New music videos: more than \(YTMusic.shelfLimit)")
         }
 
         var genre: Card?

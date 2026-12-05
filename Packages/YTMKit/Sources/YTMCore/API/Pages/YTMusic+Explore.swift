@@ -15,7 +15,8 @@ extension YTMusic {
             .cards(String(localized: "Moods & moments"), chips.moods, layout: .chipRows, more: .moodsAndGenres),
             .cards(String(localized: "New albums & singles"), await albums, layout: .carousel, more: .newReleases),
             .cards(String(localized: "Genres"), chips.genres, layout: .chipRows, more: .moodsAndGenres),
-            .tracks(String(localized: "New music videos"), Array(await videos.prefix(Self.shelfLimit)), mode: .radio),
+            // All of them, so keeping to the account's artists leaves more than a shelf's few, cut on screen
+            .tracks(String(localized: "New music videos"), await videos, mode: .radio),
         ]
         return Page(sections: sections.compactMap(\.self))
     }
@@ -60,12 +61,15 @@ extension YTMusic {
         }
     }
 
+    static let newAlbumsId = "FEmusic_new_releases_albums"
+    static let newVideosId = "FEmusic_new_releases_videos"
+
     func newAlbums() async -> [Card] {
-        await browseSections("FEmusic_new_releases_albums").cards(.album)
+        await browseSections(Self.newAlbumsId).cards(.album)
     }
 
     private func newVideos() async -> [Track] {
-        await browseSections("FEmusic_new_releases_videos").cards(.song).compactMap(\.track)
+        await browseSections(Self.newVideosId).cards(.song).compactMap(\.track)
     }
 
     func charts() async throws -> Charts {
@@ -138,6 +142,89 @@ private extension [Section] {
         flatMap { section -> [Card] in
             guard case .cards(let s) = section else { return [] }
             return s.cards.filter { $0.kind == kind }
+        }
+    }
+}
+
+extension Route {
+    /// Explore and the new releases it opens, which may keep to the account's artists
+    public var listsNewReleases: Bool {
+        switch self {
+        case .explore, .newReleases: true
+        case .browse(let id, _): id == YTMusic.newAlbumsId || id == YTMusic.newVideosId
+        default: false
+        }
+    }
+}
+
+extension Page {
+    /// Explore's videos cut to a shelf, and given `artists` each list keeps to theirs, or stays whole should none be
+    public func releases(by artists: LibraryArtists?) -> Page {
+        var page = self
+        for (at, section) in sections.enumerated() {
+            switch section {
+            case .tracks(var shelf):
+                if let artists {
+                    let theirs = shelf.tracks.filter { artists.made($0) }
+                    if !theirs.isEmpty { shelf.tracks = theirs }
+                }
+                shelf.tracks = Array(shelf.tracks.prefix(YTMusic.shelfLimit))
+                page.sections[at] = .tracks(shelf)
+            case .cards(var shelf):
+                guard let artists else { continue }
+                var matched = false
+                // Playlists and the like are no artist's, so stay
+                let kept = shelf.cards.filter { card in
+                    guard let made = artists.made(card) else { return true }
+                    matched = matched || made
+                    return made
+                }
+                guard matched else { continue }
+                shelf.cards = kept
+                page.sections[at] = .cards(shelf)
+            }
+        }
+        return page
+    }
+}
+
+/// The account's Library artists, by channel ID or else by name whatever its case, accents or width
+public struct LibraryArtists: Hashable, Sendable {
+    private let ids: Set<String>
+    private let names: Set<String>
+
+    init(_ cards: [Card]) {
+        let artists = cards.filter { $0.kind == .artist }
+        ids = Set(artists.map(\.id))
+        names = Set(artists.map { Self.folded($0.title) })
+    }
+
+    private static func folded(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    /// Nil for a card no artist makes
+    func made(_ card: Card) -> Bool? {
+        switch card.kind {
+        case .album: credits(card.albumArtist)
+        case .song: card.track.map { made($0) }
+        default: nil
+        }
+    }
+
+    func made(_ track: Track) -> Bool {
+        track.artists.contains { artist in artist.id.map(ids.contains) == true || credits(artist.name) }
+    }
+
+    /// Any name in a credit of several, each run of them tried whole so a name holding a comma or ampersand counts
+    func credits(_ credit: String) -> Bool {
+        let credit = Self.folded(credit)
+        let cuts = (credit.ranges(of: ", ") + credit.ranges(of: " & ")).sorted { $0.lowerBound < $1.lowerBound }
+        let starts = [credit.startIndex] + cuts.map(\.upperBound)
+        let ends = cuts.map(\.lowerBound) + [credit.endIndex]
+        // Oxford commas overlap two cuts, so an end may come before its start
+        return starts.indices.contains { first in
+            ends[first...].contains { starts[first] <= $0 && names.contains(String(credit[starts[first]..<$0])) }
         }
     }
 }

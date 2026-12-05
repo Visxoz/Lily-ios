@@ -109,7 +109,7 @@ private struct ReplayContent: View {
 
 /// Own view, so the cover doesn't recompute the page, and held outside the layouts so changing layout keeps it open
 private struct PeriodRow: View {
-    let menu: ChoiceMenu<ReplayPeriod>
+    let menu: ChoiceMenu<ReplayPeriod, PillLabel>
     /// A year with plays, the only kind with a story
     let story: (year: Int, summary: ReplaySummary)?
     let replay: ReplayStore

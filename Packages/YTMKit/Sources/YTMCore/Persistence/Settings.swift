@@ -104,6 +104,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var albumsByArtist = false
     /// Each Library list's order, Recently added until chosen
     public var librarySorts: [LibraryList: LibrarySort] = [:]
+    public var newReleases = NewReleases.everyone
     /// Taptic taps as Lily's own controls are used
     public var haptics = true
     /// Nothing until chosen, as the system's back swipe goes that way too
@@ -327,6 +328,7 @@ public struct Settings: Codable, Equatable, Sendable {
         if !file.contains(.librarySorts), (try? file.decodeIfPresent(Bool.self, forKey: .albumsByArtist)) == true {
             librarySorts[.albums] = .artist
         }
+        file.read(&newReleases, .newReleases)
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)
         file.read(&swipeLeft, .swipeLeft)

@@ -114,6 +114,11 @@ private struct PageBody: View {
             // YouTube's order changed too, so its preview or later batches would be the old one's
             if AppModel.refetched(from: old, to: new).contains(route) { Task { await model.refresh(in: app) } }
         }
+        // Unfiltered until the artists are read, once a session
+        .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? app.accountGeneration : nil) {
+            await app.readLibraryArtists()
+        }
+        .onChange(of: route.listsNewReleases && app.releaseArtists != nil) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
         .toolbar {
@@ -122,6 +127,10 @@ private struct PageBody: View {
             }
             if let list = LibraryList(route) {
                 ToolbarItem(placement: .topBarTrailing) { SortMenu(list: list, whole: true) { Image(icon: .sort) } }
+            }
+            // Explore's own lists have it in their headers
+            if route.listsNewReleases && route != .explore && app.isSignedIn {
+                ToolbarItem(placement: .topBarTrailing) { ReleasesMenu { Image(icon: .filter) } }
             }
         }
     }

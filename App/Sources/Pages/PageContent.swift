@@ -229,6 +229,7 @@ struct PageContent: View {
                         .environment(\.uploadRows, index == 0 ? uploadRows : nil)
                         .environment(\.importsPlaylists, index == playlists)
                         .environment(\.sortedList, route == .library ? LibraryList(page.sections[index], on: route) : nil)
+                        .environment(\.filtersReleases, route == .explore && app.isSignedIn && page.sections[index].holdsReleases)
                 }
                 // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
                 if let more = page.more {

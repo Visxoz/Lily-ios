@@ -124,11 +124,12 @@ struct ChoicePills<Value: Hashable>: View {
     }
 }
 
-/// A pill naming the choice, opening a menu, `label` is for VoiceOver
-struct ChoiceMenu<Value: Hashable>: View {
+/// A menu of choices, `label` is for VoiceOver and `face` shows it closed given the choice's title
+struct ChoiceMenu<Value: Hashable, Face: View>: View {
     let label: LocalizedStringResource
     let choices: [(value: Value, title: LocalizedStringResource)]
     @Binding var selection: Value
+    @ViewBuilder let face: (String) -> Face
 
     var body: some View {
         let title = choices.first { $0.value == selection }.map { String(localized: $0.title) } ?? ""
@@ -140,9 +141,16 @@ struct ChoiceMenu<Value: Hashable>: View {
                 Text(plain: label)
             }
         } label: {
-            PillLabel(title: "\(title)", small: true)
+            face(title)
         }
         .accessibilityLabel(Text(plain: label))
         .accessibilityValue(title)
+    }
+}
+
+extension ChoiceMenu where Face == PillLabel {
+    /// A pill naming the choice
+    init(label: LocalizedStringResource, choices: [(value: Value, title: LocalizedStringResource)], selection: Binding<Value>) {
+        self.init(label: label, choices: choices, selection: selection) { PillLabel(title: "\($0)", small: true) }
     }
 }

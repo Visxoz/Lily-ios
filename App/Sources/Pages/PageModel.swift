@@ -28,8 +28,8 @@ final class PageModel {
     /// The page as YouTube sent it, before recent plays join Home's Speed dial, pins lead Library and its lists are
     /// sorted, so further steps, the cache, the saved feed and change checks use YouTube's.
     @ObservationIgnored private var source: Page?
-    /// The last lists sorted, so a return doesn't sort thousands of songs again
-    @ObservationIgnored private var lastSort: (from: Page, sorts: [LibraryList: LibrarySort], page: Page)?
+    /// The last lists sorted or kept to the artists chosen, so a return doesn't sort thousands of songs again
+    @ObservationIgnored private var arranged: (from: Page, by: AnyHashable, page: Page)?
 
     /// Whether the page stands in for Home's feed until the next visit: the saved feed or the charts, or a feed cut
     /// short by a step that failed.
@@ -225,13 +225,14 @@ final class PageModel {
     private func clear() {
         phase = .loading
         source = nil
-        lastSort = nil
+        arranged = nil
         pinned = nil
         shownAt = nil
         showsSaved = false
     }
 
-    /// Mixes recent plays into Speed dial and pins into Library, and orders its lists; not a new page, so the place stays.
+    /// Mixes recent plays into Speed dial and pins into Library, orders its lists and keeps new releases to the artists
+    /// chosen; not a new page, so the place stays.
     func rearrange(in app: AppModel) {
         guard let source, let shown = page else { return }
         let latest = onScreen(source, in: app)
@@ -240,18 +241,28 @@ final class PageModel {
 
     /// Signed in, Home's Speed dial takes in this phone's recent plays heard long enough, as YouTube's seldom has them.
     /// Library's pins go to `pinned`, its filed playlists to their folders, and its lists go in the orders chosen.
+    /// New releases may keep to the account's artists
     private func onScreen(_ page: Page, in app: AppModel) -> Page {
         if route == .library {
             let pins = page.pinnedSection(app.pinned)
             if pins != pinned { pinned = pins }
         }
         if route == .home && app.isSignedIn { return page.withRecentPlays(app.history.history.heard) }
+        if route.listsNewReleases {
+            let artists = app.releaseArtists
+            return arranging(page, by: artists) { $0.releases(by: artists) }
+        }
         let page = route.listsPlaylists ? page.leavingOut(filed: app.filed) : page
         guard route.sortsLibrary else { return page }
-        if let lastSort, lastSort.sorts == app.librarySorts, lastSort.from == page { return lastSort.page }
-        let sorted = page.sorted(app.librarySorts, on: route)
-        lastSort = (page, app.librarySorts, sorted)
-        return sorted
+        let sorts = app.librarySorts
+        return arranging(page, by: sorts) { $0.sorted(sorts, on: route) }
+    }
+
+    private func arranging(_ page: Page, by key: some Hashable, _ arrange: (Page) -> Page) -> Page {
+        if let arranged, arranged.by == AnyHashable(key), arranged.from == page { return arranged.page }
+        let shown = arrange(page)
+        arranged = (page, AnyHashable(key), shown)
+        return shown
     }
 
     private func show(_ page: Page, for app: AppModel, saved: Bool = false) {

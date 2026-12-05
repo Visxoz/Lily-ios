@@ -59,6 +59,13 @@ extension YTMusic {
         store.load(Page.self, from: .library)
     }
 
+    /// Every artist in Library, which new releases may keep to, thrown for a failed batch as it is kept for the session
+    @concurrent
+    public func libraryArtists() async throws -> LibraryArtists {
+        try await requireSignIn(Self.librarySignIn)
+        return LibraryArtists(try await libraryCards(try await libraryShelf(.artists, [:]), all: true, whole: true))
+    }
+
     /// Saved in an order no longer chosen, it would show one order at the next start then another
     public func forgetSavedLibrary() {
         store.remove(.library)
@@ -115,9 +122,9 @@ extension YTMusic {
         return LibraryList.shelf(in: try Self.ofAccount(response, Self.librarySignIn))
     }
 
-    func libraryCards(_ shelf: JSON, all: Bool) async throws -> [Card] {
+    func libraryCards(_ shelf: JSON, all: Bool, whole: Bool = false) async throws -> [Card] {
         var cards = Renderers.cards(LibraryList.items(shelf))
-        if all { try await following(shelf, authenticated: true) { cards += Renderers.cards($0) } }
+        if all { try await following(shelf, authenticated: true, whole: whole) { cards += Renderers.cards($0) } }
         return cards
     }
 }
@@ -223,7 +230,7 @@ private struct CardKey: Hashable {
     }
 }
 
-private extension Card {
+extension Card {
     /// From the composed subtitle, "Album • Artist • 2024": what lies between the type, which always leads, and any year.
     // shortcut: a four-digit artist without a year reads as the year; an artist on Card would tell them apart.
     var albumArtist: String {

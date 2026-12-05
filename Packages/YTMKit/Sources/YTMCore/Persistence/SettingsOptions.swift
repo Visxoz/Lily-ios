@@ -92,6 +92,18 @@ public enum LibrarySort: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Whose new releases Explore shows, everyone's as YouTube lists them or the account's Library artists'
+public enum NewReleases: String, Codable, CaseIterable, Sendable {
+    case everyone, yourArtists
+
+    public var name: String {
+        switch self {
+        case .everyone: String(localized: "Everyone")
+        case .yourArtists: String(localized: "Your artists")
+        }
+    }
+}
+
 /// Smallest space first
 public enum Reverb: String, Codable, CaseIterable, Sendable {
     case off, room, hall, cathedral

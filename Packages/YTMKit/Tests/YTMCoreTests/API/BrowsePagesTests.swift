@@ -63,6 +63,43 @@ import Testing
         #expect(try await cache.value(fetch) == 2)
         #expect(await counter.calls == 2)
     }
+
+    @Test func matchesLibrarysArtistsByIDOrWholeName() {
+        let artists = LibraryArtists([
+            Card(kind: .artist, id: "UCmortek", title: "MORTEK"), Card(kind: .artist, id: "UCsg", title: "Simon & Garfunkel"),
+            Card(kind: .artist, id: "UCtyler", title: "Tyler, The Creator"), Card(kind: .artist, id: "UCbey", title: "Beyoncé"),
+            Card(kind: .artist, id: "UCfdc", title: "Fontaines D.C."), Card(kind: .album, id: "MPREb", title: "Jungle"),
+        ])
+        #expect(artists.credits("NZXT, MORTEK, SIGKO") && artists.credits("mortek & NZXT"), "any of several")
+        #expect(artists.credits("Simon & Garfunkel") && artists.credits("Kali Uchis, Tyler, The Creator & SZA"), "a name holding a separator")
+        #expect(artists.credits("BEYONCE") && artists.credits("ＢＥＹＯＮＣＥ"), "whatever the case, accents or width")
+        #expect(artists.credits("NZXT, & MORTEK") && artists.credits("MORTEK, & NZXT") && !artists.credits(", & "), "an Oxford comma")
+        #expect(!artists.credits("Simon") && !artists.credits("Beyoncé Tribute") && !artists.credits(""), "whole names only")
+        let video = { (artist: ArtistRef) in Track(id: "v", title: "Video", artists: [ArtistRef(id: nil, name: "Guest"), artist], isVideo: true) }
+        #expect(artists.made(video(ArtistRef(id: "UCfdc", name: "Fontaines DC Official"))), "by channel ID")
+        #expect(artists.made(video(ArtistRef(id: "UCvevo", name: "Fontaines D.C."))), "else by name, as an uploader's channel")
+        #expect(!artists.made(video(ArtistRef(id: "UCjungle", name: "Jungle"))), "artists alone")
+    }
+
+    @Test func eachListKeepsToLibrarysArtistsOrStaysWhole() {
+        let artists = LibraryArtists([Card(kind: .artist, id: "UCair", title: "Air")])
+        let video = { (id: String, artist: String) in Track(id: id, title: id, artists: [ArtistRef(id: nil, name: artist)], isVideo: true) }
+        let albums = [
+            Card(kind: .album, id: "a", title: "Talkie Walkie", subtitle: "Album • AIR • 2004"),
+            Card(kind: .album, id: "b", title: "Colors", subtitle: "Single • Beck"),
+            Card(kind: .playlist, id: "PL", title: "Released", subtitle: "Playlist"),
+        ]
+        let page = Page(sections: [
+            .cards(CardSection(title: "New albums & singles", cards: albums, layout: .carousel)),
+            .cards(CardSection(title: "Music videos", cards: [Card(song: video("s", "Beck"))], layout: .carousel)),
+            .tracks(TrackSection(title: "New music videos", tracks: (0..<30).map { video("t\($0)", $0 == 25 ? "Air" : "Jungle") }, mode: .radio)),
+        ])
+        #expect(ids(page.releases(by: artists)) == [["a", "PL"], ["s"], ["t25"]], "a list with none of theirs stays whole")
+        let everyone = ids(page.releases(by: nil))
+        #expect(everyone.prefix(2) == [["a", "b", "PL"], ["s"]] && everyone[2] == (0..<YTMusic.shelfLimit).map { "t\($0)" }, "videos cut to a shelf")
+        let routes: [Route] = [.explore, .newReleases, .browse(id: YTMusic.newAlbumsId, params: nil), .browse(id: YTMusic.newVideosId, params: nil)]
+        #expect(routes.allSatisfy(\.listsNewReleases) && !Route.browse(id: Charts.browseId, params: nil).listsNewReleases)
+    }
 }
 
 private actor Counter {
@@ -71,6 +108,15 @@ private actor Counter {
     func next() -> Int {
         calls += 1
         return calls
+    }
+}
+
+private func ids(_ page: Page) -> [[String]] {
+    page.sections.map { section in
+        switch section {
+        case .cards(let list): list.cards.map(\.id)
+        case .tracks(let list): list.tracks.map(\.id)
+        }
     }
 }
 
@@ -118,15 +164,6 @@ private actor Counter {
         #expect(row.title == "Pinned" && row.cards.map(\.title) == ["Song", "Album b", "Listed a"], "Library's own card where it lists one")
         #expect(page.pinnedSection([]) == nil)
         #expect(page.pinnedSection([Card(kind: .playlist, id: "gone", title: "")]) == nil, "an untitled pin Library doesn't list")
-    }
-
-    private func ids(_ page: Page) -> [[String]] {
-        page.sections.map { section in
-            switch section {
-            case .cards(let list): list.cards.map(\.id)
-            case .tracks(let list): list.tracks.map(\.id)
-            }
-        }
     }
 
     @Test func sortsWholeListsOfAlbums() {

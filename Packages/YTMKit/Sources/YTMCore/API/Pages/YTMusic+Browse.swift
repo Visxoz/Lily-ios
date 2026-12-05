@@ -24,25 +24,26 @@ extension YTMusic {
     }
 
     /// Hands `take` each batch after the list's first as it arrives, so its JSON is freed before the next is asked
-    /// for; a failed batch ends it.
-    func following(_ list: JSON, authenticated: Bool, _ take: ([JSON]) -> Void) async throws {
+    /// for; a failed batch ends it, unless `whole`, when it throws instead.
+    func following(_ list: JSON, authenticated: Bool, whole: Bool = false, _ take: ([JSON]) -> Void) async throws {
         var token = Renderers.continuation(list)
         var batches = 0
         while let current = token, batches < Self.maxBatches {
-            guard let (batch, next) = try await nextBatch(current, authenticated: authenticated) else { break }
+            guard let (batch, next) = try await nextBatch(current, authenticated: authenticated, whole: whole) else { break }
             take(batch)
             token = next
             batches += 1
         }
     }
 
-    /// Nil when the batch failed; only cancellation throws.
+    /// Nil when the batch failed; only cancellation throws, or any failure when `whole`.
     func nextBatch(
-        _ token: String, endpoint: String = "browse", authenticated: Bool
+        _ token: String, endpoint: String = "browse", authenticated: Bool, whole: Bool = false
     ) async throws -> (items: [JSON], token: String?)? {
         do {
             return Renderers.continuationItems(in: try await innerTube.continuation(token, endpoint: endpoint, authenticated: authenticated))
         } catch {
+            if whole { throw error }
             try Task.checkCancellation()
             return nil
         }

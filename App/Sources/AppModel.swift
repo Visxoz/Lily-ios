@@ -81,6 +81,10 @@ final class AppModel {
     private(set) var albumsByArtist = false
     /// Library's orders, kept apart likewise
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
+    /// Whose new releases Explore shows, kept apart likewise
+    private(set) var newReleases = NewReleases.everyone
+    /// The account's Library artists, read once a session while new releases keep to them
+    private(set) var libraryArtists: LibraryArtists?
     /// Kept apart likewise, so shuffle or mute don't redraw the player
     private(set) var playerButtons = Settings().playerButtons
     /// Likewise, as every song row reads them
@@ -120,6 +124,7 @@ final class AppModel {
     @ObservationIgnored var historyTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
     @ObservationIgnored private var renewal: Task<Void, Never>?
+    @ObservationIgnored private var artistsRead: Task<Void, Never>?
 
     init() {
         let api = YTMusic.shared
@@ -208,12 +213,12 @@ final class AppModel {
             (
                 settings.value.pins(for: self.account), settings.value.folders(for: self.account), settings.value.blockedArtists,
                 settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight),
-                (sorts: settings.value.librarySorts, read: settings.isLoaded)
+                (sorts: settings.value.librarySorts, read: settings.isLoaded), settings.value.newReleases
             )
         }
         // The saved sorts arriving at launch change no order
         var sortsRead = false
-        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library) in changes {
+        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases) in changes {
             if library.sorts != librarySorts {
                 if sortsRead { reorder(from: librarySorts, to: library.sorts) }
                 librarySorts = library.sorts
@@ -229,7 +234,26 @@ final class AppModel {
             if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
             if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
             if swipes != self.swipes { self.swipes = swipes }
+            if newReleases != self.newReleases { self.newReleases = newReleases }
         }
+    }
+
+    /// What new releases keep to, nil for everyone's or until the artists are read
+    var releaseArtists: LibraryArtists? {
+        isSignedIn && newReleases == .yourArtists ? libraryArtists : nil
+    }
+
+    /// One read shared by the pages asking, a failure kept for none so the next visit asks again
+    func readLibraryArtists() async {
+        guard isSignedIn, newReleases == .yourArtists, libraryArtists == nil else { return }
+        let read = artistsRead ?? Task { [api, generation = accountGeneration] in
+            let artists = try? await api.libraryArtists()
+            guard generation == accountGeneration else { return }
+            libraryArtists = artists
+            artistsRead = nil
+        }
+        artistsRead = read
+        await read.value
     }
 
     /// Replaces `theme` only when it changes, so views reading it redraw only then.
@@ -322,6 +346,8 @@ final class AppModel {
         pageRefreshes.values.forEach { $0.cancel() }
         pageRefreshes.removeAll()
         homeAhead.take()?.cancel()
+        artistsRead.take()?.cancel()
+        libraryArtists = nil
         // With the bump, so the last account's pages are neither saved after it nor read by the next.
         api.forgetSavedPages()
         accountGeneration += 1
