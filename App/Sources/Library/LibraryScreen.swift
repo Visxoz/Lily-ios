@@ -5,11 +5,15 @@ struct LibraryScreen: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if app.isSignedIn {
-            PageScreen(route: .library)
-        } else {
-            BringYourLibrary()
+        Group {
+            if app.isSignedIn {
+                PageScreen(route: .library)
+            } else {
+                BringYourLibrary()
+            }
         }
+        // On the root only, so pushed pages keep their back button
+        .toolbar { LibraryShortcuts() }
     }
 }
 
@@ -19,7 +23,6 @@ private struct BringYourLibrary: View {
 
     var body: some View {
         ScrollView {
-            LibraryShortcuts()
             VStack(alignment: .leading, spacing: 10) {
                 Text("Bring your library")
                     .scaledFont(16, weight: .bold)

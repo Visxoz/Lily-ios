@@ -56,13 +56,13 @@ private struct PageBody: View {
         ZStack {
             switch model.phase {
             case .loading:
-                status(.loading(route))
+                PageStatus(phase: .loading(route), tint: Theme.routeTint(route))
                     // Gone before the page is clear enough for the two to show through each other.
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.18))))
             case .failed(let message):
-                status(.failed(message: message) {
+                PageStatus(phase: .failed(message: message) {
                     Task { await model.retry(in: app) }
-                })
+                }, tint: Theme.routeTint(route))
             case .loaded(let page) where isEmptyUploads(page):
                 // An empty scroll over it, so a pull still refreshes and the tint stays put under the bar
                 ScrollView { Color.clear.containerRelativeFrame(.vertical) }
@@ -74,9 +74,8 @@ private struct PageBody: View {
             case .loaded(let page):
                 PageContent(page: page, route: route, model: model)
                     // Rising, it reads as arriving rather than switched on.
-                    // Library's stays still for its shortcuts
                     .transition(.asymmetric(
-                        insertion: (reduceMotion || route == .library ? AnyTransition.opacity : .opacity.combined(with: .offset(y: 16)))
+                        insertion: (reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .offset(y: 16)))
                             .animation(.easeOut(duration: PageContent.arrival)),
                         removal: .opacity.animation(.easeOut(duration: 0.16))
                     ))
@@ -118,14 +117,6 @@ private struct PageBody: View {
                 ToolbarItem(placement: .topBarTrailing) { UploadButton() }
             }
         }
-    }
-
-    /// Shortcuts stay, downloads need no network
-    private func status(_ phase: PageStatus.Phase) -> some View {
-        PageStatus(phase: phase, tint: Theme.routeTint(route))
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if route == .library { LibraryShortcuts() }
-            }
     }
 
     /// Its last row deleted too, as nothing else on an uploads list says how it fills

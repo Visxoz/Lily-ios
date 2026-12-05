@@ -1,67 +1,34 @@
 import SwiftUI
+import YTMCore
 
 /// Library's own pages, reachable offline
-struct LibraryShortcuts: View {
+struct LibraryShortcuts: ToolbarContent {
     @Environment(AppModel.self) private var app
 
-    var body: some View {
-        // Scrolls where labels run long
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 6) {
-                Shortcut(icon: .downloaded, title: "Downloads") { app.open(.downloads) }
-                Shortcut(icon: .folder, title: "Your files") { app.open(.yourFiles) }
-                if app.isSignedIn {
-                    Menu {
-                        Button("Uploads") { app.open(.libraryUploads) }
-                        Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }
-                        Button("Uploaded artists") { app.open(.libraryUploadedArtists) }
-                    } label: {
-                        ShortcutLabel(icon: .upload, title: "Uploads")
-                    }
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            shortcut(.downloaded, "Downloads", .downloads)
+            shortcut(.folder, "Your files", .yourFiles)
+            if app.isSignedIn {
+                Menu {
+                    Button("Uploads") { app.open(.libraryUploads) }
+                    Button("Uploaded albums") { app.open(.libraryUploadedAlbums) }
+                    Button("Uploaded artists") { app.open(.libraryUploadedArtists) }
+                } label: {
+                    label(.upload, "Uploads")
                 }
-                Shortcut(icon: .chart, title: "Replay") { app.open(.replay) }
-                Shortcut(icon: .radar, title: "Release Radar") { app.open(.releaseRadar) }
             }
-            .padding(.horizontal, Metrics.pagePadding)
+            shortcut(.chart, "Replay", .replay)
+            shortcut(.radar, "Release Radar", .releaseRadar)
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .padding(.vertical, 8)
     }
-}
 
-private struct Shortcut: View {
-    let icon: Icon
-    let title: LocalizedStringResource
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ShortcutLabel(icon: icon, title: title)
-        }
-        .buttonStyle(PressScale(scale: 0.94))
+    private func shortcut(_ icon: Icon, _ title: LocalizedStringResource, _ route: Route) -> some View {
+        Button { app.open(route) } label: { label(icon, title) }
     }
-}
 
-private struct ShortcutLabel: View {
-    let icon: Icon
-    let title: LocalizedStringResource
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(spacing: 7) {
-            Circle()
-                .fill(theme.hover)
-                .frame(width: 54, height: 54)
-                .overlay { IconView(icon: icon, size: 26, colour: theme.accent) }
-            Text(plain: title)
-                .scaledFont(12, weight: .medium)
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .frame(minWidth: 62)
-        .contentShape(Rectangle())
+    /// Toolbars show the icon alone, the title still reads out and fills the large content viewer
+    private func label(_ icon: Icon, _ title: LocalizedStringResource) -> some View {
+        Label { Text(plain: title) } icon: { Image(icon: icon) }
     }
 }

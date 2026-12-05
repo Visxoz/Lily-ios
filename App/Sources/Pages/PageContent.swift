@@ -202,7 +202,6 @@ struct PageContent: View {
                     Greeting()
                 }
                 if route == .library {
-                    LibraryShortcuts()
                     if let model {
                         PinnedRow(model: model, width: width)
                     }
