@@ -123,6 +123,8 @@ struct SheetContent: View {
                 }
             case .addToPlaylist(let tracks):
                 PlaylistPickerSheet(tracks: tracks)
+            case .credits(let track):
+                CreditsSheet(track: track)
             case .moveToFolder(let card):
                 FolderPickerSheet(card: card)
             case .fillFolder(let id):

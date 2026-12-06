@@ -91,6 +91,10 @@ extension AppModel {
         present(.addToPlaylist(tracks))
     }
 
+    func showCredits(of track: Track) {
+        present(.credits(track))
+    }
+
     /// From Now Playing it stacks on it
     private func present(_ wanted: AppSheet) {
         if sheet == .nowPlaying { nowPlayingSheet = wanted } else { sheet = wanted }

@@ -8,6 +8,7 @@ enum AppSheet: Identifiable, Hashable {
     case signIn
     case spotifySignIn
     case addToPlaylist([Track])
+    case credits(Track)
     case moveToFolder(Card)
     /// Files Library's playlists in the folder
     case fillFolder(UUID)

@@ -22,6 +22,7 @@ struct NowPlayingTopBar: View {
                 ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
                 TrackDownloadItem(track: track)
                 ListenedItem(episode: track)
+                SongInfoItems(track: track)
                 // Outside the actions, so a Block button on the player row leaves it here
                 BlockSongItem(track: track)
                 if track.isEpisode, track.showId != nil {

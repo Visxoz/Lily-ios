@@ -50,6 +50,7 @@ struct TrackLinks: View {
             Button("Go to album") { app.openAlbum(of: track) }
                 .disabled(track.album == nil)
         }
+        SongInfoItems(track: track)
         LinkItems(link: track.link, title: track.title)
         if let artist = track.artists.first { BlockItem(artist: artist) }
         BlockSongItem(track: track)
@@ -100,6 +101,7 @@ struct CardMenu: View {
         if app.isSignedIn, let track = card.track {
             ListenedItem(episode: track)
             Button("Save to playlist") { app.addToPlaylist(track) }
+            SongInfoItems(track: track)
         }
         if let link = card.link { LinkItems(link: link, title: card.title) }
         if let artist = card.artist ?? card.track?.artists.first { BlockItem(artist: artist) }
@@ -128,6 +130,22 @@ struct BlockItem: View {
 
     var body: some View {
         Button(app.blockTitle(artist)) { app.toggleBlock(artist) }
+    }
+}
+
+/// Uploads are the account's own and episodes have no takes, videos never have credits either
+struct SongInfoItems: View {
+    let track: Track
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if !track.isEpisode, !track.isUpload {
+            if !track.isVideo {
+                Button("View song credits") { app.showCredits(of: track) }
+            }
+            Button("Other versions") { app.showVersions(of: track) }
+        }
     }
 }
 
