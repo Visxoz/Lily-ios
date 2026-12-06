@@ -397,6 +397,16 @@ final class AppModel {
         }
     }
 
+    /// A sheet's load, a failure toasted and the sheet closed, quiet when closed while loading
+    func loadOrDismiss(_ dismiss: DismissAction, failure: (String) -> LocalizedStringResource, _ work: @MainActor () async throws -> Void) async {
+        do {
+            try await work()
+        } catch let error where !Task.isCancelled {
+            showToast(failure(sentence(for: error)))
+            dismiss()
+        } catch {}
+    }
+
     func closeToast(undoing: Bool) {
         guard let undo = toast?.undo else { return }
         if undoing { undo() }

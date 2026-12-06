@@ -74,13 +74,8 @@ struct SpotifyImportSheet: View {
     }
 
     private func load() async {
-        do {
+        await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
             playlists = try await MotionArtwork.shared.spotifyPlaylists()
-        } catch let error where !Task.isCancelled {
-            app.showToast("Couldn't load your playlists: \(sentence(for: error))")
-            dismiss()
-        } catch {
-            // Closed while loading
         }
     }
 

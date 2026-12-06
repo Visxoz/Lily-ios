@@ -92,14 +92,9 @@ struct FolderFillSheet: View {
 
     /// Library's whole list, as its own page holds it
     private func load() async {
-        do {
+        await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
             let page = if let kept = app.keptPage(.libraryPlaylists) { kept.page } else { try await app.fetchPage(.libraryPlaylists) }
             playlists = page.cards.filter { $0.kind == .playlist }
-        } catch let error where !Task.isCancelled {
-            app.showToast("Couldn't load your playlists: \(sentence(for: error))")
-            dismiss()
-        } catch {
-            // Closed while loading
         }
     }
 }
