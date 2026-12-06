@@ -10,6 +10,8 @@ extension ContinuousClock.Instant {
 extension PlayerController {
     /// Pressing previous later than this into a song restarts it instead.
     static let restartAfterSeconds = 3.0
+    /// Seconds an episode skips back and on, as Podcasts does
+    public static let episodeSkips = (back: 15.0, forward: 30.0)
     /// Opening a song again after its connection dropped, each try waiting `reopenAfter` longer than the last.
     static let maxReopens = 3
     static let reopenAfter = Duration.seconds(5)
@@ -84,6 +86,11 @@ extension PlayerController {
         if playback.itemID != nil { audio.seek(to: target) }
         lastSeek = Seek(count: lastSeek.count + 1, to: target)
         publishPlayback(at: target)
+    }
+
+    /// Back when negative, from where it plays or will start
+    public func skip(by seconds: Double) {
+        seek(to: currentTime + seconds)
     }
 
     /// The device playing went away: pauses rather than carrying on through another, keeping the queue and

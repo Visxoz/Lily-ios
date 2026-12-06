@@ -67,6 +67,16 @@ extension PlayerControllerTests {
         #expect(rig.player.currentTime == 51)
     }
 
+    @Test func skipsMoveFromThePlaceWithinTheSong() async {
+        let second = await restored(at: 42)
+        second.player.skip(by: 30)
+        #expect(second.player.currentTime == 72)
+        second.player.skip(by: 500)
+        #expect(second.player.currentTime == 199.5, "short of the end")
+        second.player.skip(by: -500)
+        #expect(second.player.currentTime == 0)
+    }
+
     @Test func aStopKeepsARestoredPlace() async {
         let second = await restored(at: 42)
         second.player.stop()

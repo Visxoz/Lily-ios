@@ -62,12 +62,13 @@ struct IconButton: View {
     var iconSize: CGFloat = 18
     var active = false
     var colour: Color?
+    var number: Int?
     var feedback: SensoryFeedback?
     let action: () -> Void
 
     var body: some View {
         FeedbackButton(feedback: feedback, action: action) {
-            IconLabel(icon: icon, size: size, iconSize: iconSize, active: active, colour: colour)
+            IconLabel(icon: icon, size: size, iconSize: iconSize, active: active, colour: colour, number: number)
         }
         .buttonStyle(.icon)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -82,6 +83,8 @@ struct IconLabel: View {
     var active = false
     /// The theme's secondary text when nil.
     var colour: Color?
+    /// Drawn in the ring of replay and forward
+    var number: Int?
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -89,6 +92,13 @@ struct IconLabel: View {
     var body: some View {
         ZStack {
             IconView(icon: icon, size: iconSize, colour: iconColour)
+            if let number {
+                // The ring's centre sits a 24th below the icon's
+                Text(number, format: .number)
+                    .font(.system(size: iconSize * 0.28, weight: .bold))
+                    .foregroundStyle(iconColour)
+                    .offset(y: iconSize / 24)
+            }
             if active {
                 Circle()
                     .fill(theme.accent)

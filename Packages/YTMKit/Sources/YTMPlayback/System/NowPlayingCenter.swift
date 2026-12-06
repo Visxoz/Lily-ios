@@ -44,6 +44,16 @@ import AppKit
         commands.changePlaybackPositionCommand.addTarget(on: player, reading: { ($0 as? MPChangePlaybackPositionCommandEvent)?.positionTime }) {
             $0.seek(to: $1)
         }
+        let skips = PlayerController.episodeSkips
+        commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: skips.back)]
+        commands.skipForwardCommand.preferredIntervals = [NSNumber(value: skips.forward)]
+        commands.skipBackwardCommand.addTarget(on: player, reading: { ($0 as? MPSkipIntervalCommandEvent)?.interval }) {
+            $0.skip(by: -$1)
+        }
+        commands.skipForwardCommand.addTarget(on: player, reading: { ($0 as? MPSkipIntervalCommandEvent)?.interval }) {
+            $0.skip(by: $1)
+        }
+        showSkips(false)
         commands.likeCommand.localizedTitle = String(localized: "Like")
         commands.likeCommand.addTarget(on: player) { $0.rate(.like) }
         setLike(isLiked: false, enabled: false)
@@ -58,6 +68,7 @@ import AppKit
         metadata[MPMediaItemPropertyArtist] = track.artistNames
         metadata[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         metadata[MPMediaItemPropertyAlbumTitle] = track.album?.name
+        showSkips(track.isEpisode)
         setDuration(duration)
         showMotion(of: track, animatedArt, fetching: fetching)
         guard let url = track.thumbnail else { return }
@@ -113,6 +124,14 @@ import AppKit
 
     private func reckoned(_ published: (elapsed: Double, rate: Double, at: ContinuousClock.Instant)) -> Double {
         published.elapsed + (ContinuousClock.now - published.at).seconds * published.rate
+    }
+
+    /// Previous and next off for an episode, so the lock screen shows its skips instead
+    private func showSkips(_ episode: Bool) {
+        commands.skipBackwardCommand.isEnabled = episode
+        commands.skipForwardCommand.isEnabled = episode
+        commands.previousTrackCommand.isEnabled = !episode
+        commands.nextTrackCommand.isEnabled = !episode
     }
 
     func setLike(isLiked: Bool, enabled: Bool) {

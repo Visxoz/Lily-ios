@@ -6,8 +6,6 @@ struct CompactTransport<Title: View>: View {
     var skipping = true
     @ViewBuilder let title: Title
 
-    @Environment(AppModel.self) private var app
-    @Environment(\.theme) private var theme
     /// Counted here, as a skip to a longer title takes previous away before its own haptic plays.
     @State private var skips = 0
 
@@ -18,7 +16,7 @@ struct CompactTransport<Title: View>: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
                         title
-                        skip(.previous, "Previous") { app.player.previous() }
+                        skip(forward: false)
                     }
                     title
                 }
@@ -27,17 +25,13 @@ struct CompactTransport<Title: View>: View {
             }
             PlayPauseButton(size: playSize)
             if skipping {
-                skip(.next, "Next") { app.player.next() }
+                skip(forward: true)
             }
         }
         .haptic(.skip, trigger: skips)
     }
 
-    private func skip(_ icon: Icon, _ label: LocalizedStringResource, action: @escaping () -> Void) -> some View {
-        IconButton(icon: icon, size: 44, iconSize: 26, colour: theme.text) {
-            skips += 1
-            action()
-        }
-        .accessibilityLabel(Text(plain: label))
+    private func skip(forward: Bool) -> some View {
+        SkipButton(forward: forward, size: 44, iconSize: 26) { skips += 1 }
     }
 }
