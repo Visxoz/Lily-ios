@@ -50,27 +50,40 @@ enum Automix {
 
     /// A steady beat, in frames: between beats, to the first, and to the first downbeat of a bar of four should one
     /// stand out.
-    struct Beats {
+    struct Beats: Codable, Equatable {
         let period: Double
         let first: Double
         let downbeat: Double?
     }
 
     /// What a blend is planned on, from one item's frames.
-    struct Analysis {
+    struct Analysis: Codable, Equatable {
         let frames: Int
-        fileprivate let hop: Int
-        /// Smoothed loudness at each hop, in dB.
-        fileprivate let level: [Float]
-        /// The level's 90th percentile: the item at its loud, not a peak.
-        fileprivate let loud: Float
         let beats: Beats?
         /// Bass is a good share of it, for trading.
         let bass: Bool
-
         /// Frames the item fades out over: from an end `fadedDB` under its loud level back to where its level last
         /// held, or last swelled; 0 for an ending that stops or holds a softer level to the end.
-        fileprivate var outro: Double {
+        fileprivate let outro: Double
+        /// Frames before the item first sounds near its loudest.
+        fileprivate let build: Double
+        /// Its last second comes near its loud level
+        fileprivate let endsLoud: Bool
+
+        /// From the smoothed loudness at each hop in dB, summed up small enough to keep
+        fileprivate init(frames: Int, hop: Int, level: [Float], beats: Beats?, bass: Bool) {
+            // The level's 90th percentile: the item at its loud, not a peak.
+            let loud = level.isEmpty ? 0 : level.sorted()[level.count * 9 / 10]
+            let quiet = level.reduce(-Float.greatestFiniteMagnitude, max) - quietDB
+            self.frames = frames
+            self.beats = beats
+            self.bass = bass
+            outro = Self.fadeOut(level, loud: loud, hop: hop)
+            build = level.firstIndex { $0 >= quiet }.map { Double($0 * hop) } ?? Double(frames)
+            endsLoud = level[max(level.count - hopsPerSecond, 0)...].contains { $0 >= loud - hardDB }
+        }
+
+        private static func fadeOut(_ level: [Float], loud: Float, hop: Int) -> Double {
             guard let end = level.last, end <= loud - fadedDB else { return 0 }
             let second = hopsPerSecond
             // Each second's peak, the last first.
@@ -102,17 +115,10 @@ enum Automix {
             return Double(seconds * second * hop)
         }
 
-        /// Frames before the item first sounds near its loudest.
-        fileprivate var build: Double {
-            let quiet = level.reduce(-Float.greatestFiniteMagnitude, max) - quietDB
-            return level.firstIndex { $0 >= quiet }.map { Double($0 * hop) } ?? Double(frames)
-        }
-
         /// An echo out over the last whole beats, up to `echoBeats`, and the beat, in frames; only for an item that
         /// ends hard, with no fade-out and its last second near loud.
-        fileprivate func echo(longest: Double, outro: Double) -> (length: Double, beat: Double)? {
-            let last = max(level.count - hopsPerSecond, 0)
-            guard outro == 0, level[last...].contains(where: { $0 >= loud - hardDB }), let beats else { return nil }
+        fileprivate func echo(longest: Double) -> (length: Double, beat: Double)? {
+            guard outro == 0, endsLoud, let beats else { return nil }
             let end = Double(frames)
             let k = max(((end - echoBeats * beats.period - beats.first) / beats.period).rounded(.up), 0)
             let length = end - beats.first - k * beats.period
@@ -190,7 +196,7 @@ enum Automix {
                 )
             }
             return Analysis(
-                frames: frames, hop: hop, level: level, loud: level.isEmpty ? 0 : level.sorted()[level.count * 9 / 10],
+                frames: frames, hop: hop, level: level,
                 // Strictly, so silence carries none.
                 beats: beats, bass: low[hops] > bassShare * all[hops]
             )
@@ -332,7 +338,7 @@ enum Automix {
         let (length, style, warp, how): (Double, Style, Warp?, String)
         if let (way, (found, onBar)) = synced {
             (length, style, warp, how) = (found, blend(found), way.warp(end: end, length: found), onBar ? "on the bar" : "on the beat")
-        } else if let (found, beat) = tail.echo(longest: longest, outro: outro), found <= sung(1) {
+        } else if let (found, beat) = tail.echo(longest: longest), found <= sung(1) {
             (length, style, warp, how) = (found, .echo(beat: Int(beat.rounded())), nil, "echoed out")
         } else if shortest <= sung(1) {
             let found = min(want, sung(1))

@@ -23,9 +23,12 @@ public enum StoreFile: String, Sendable {
     case files
     /// SponsorBlock's parts of videos played or downloaded
     case segments
+    /// Automix's analyses per file played
+    case automix
 
-    /// Left out of backups as the copies it lists are, so a restore never brings it back without them
-    var leftOutOfBackups: Bool { self == .files }
+    /// Left out of backups as the copies it lists are, so a restore never brings it back without them, and caches
+    /// made again on play
+    var leftOutOfBackups: Bool { self == .files || self == .automix }
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken

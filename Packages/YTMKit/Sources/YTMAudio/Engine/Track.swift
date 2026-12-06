@@ -25,8 +25,7 @@ final class Track {
     /// Automix's varispeed, read in place of the decoder's frames while it plays.
     private(set) var warp: Varispeed.Reader?
     /// Automix's analyses, kept as each decodes seconds of the file.
-    private var analysedTail: (end: Int64, analysis: Automix.Analysis)?
-    private var analysedIntro: Automix.Analysis?
+    private var analyses: AutomixAnalyses
     /// Crossfade's sound end, found once
     private var foundEnd: Int64?
     private var startAt: Double
@@ -46,6 +45,7 @@ final class Track {
         self.loader = loader
         self.startAt = startAt
         self.announcesStart = announcesStart
+        analyses = item.analyses?.fresh ?? AutomixAnalyses()
         // Opened past its start, so it has no lead to trim
         leadTrimmed = startAt != 0
         // A warmed or kept loader may have followed another track's seek.
@@ -216,7 +216,7 @@ final class Track {
     func soundEnd(limit: Int64, measuring measured: Int64 = 0, _ measure: (Crossfade.Channels, Int) -> Void = { _, _ in }) -> Int64? {
         guard let length else { return nil }
         // Each seek or resume plans the fade again, and a complete file's end never moves
-        if measured == 0, let foundEnd { return foundEnd }
+        if measured == 0, let end = foundEnd ?? analyses.tail?.end { return end }
         let cut = max(length - limit, 0)
         var end = cut
         let scanned = scan(from: max(cut - measured, 0)) { channels, count, start in
@@ -235,17 +235,20 @@ final class Track {
     /// As `soundEnd`, with Automix's analysis from `frames` before the cut to the sound end. An unreadable end
     /// analyses as nothing, so it switches without a blend.
     func tail(limit: Int64, frames: Int64) -> (end: Int64, analysis: Automix.Analysis)? {
-        if let analysedTail { return analysedTail }
+        if let tail = analyses.tail { return (tail.end, tail.analysis) }
         guard let length, let rate = sampleRate else { return nil }
         var meter = Automix.Meter(rate: rate, frames: Int(limit + frames))
         guard let end = soundEnd(limit: limit, measuring: frames, { meter.add($0, count: $1) }) else { return nil }
-        analysedTail = (end, meter.analysis(frames: Int(end - max(length - limit - frames, 0))))
-        return analysedTail
+        let analysis = meter.analysis(frames: Int(end - max(length - limit - frames, 0)))
+        analyses.tail = .init(end: end, analysis: analysis)
+        // One that wouldn't decode isn't kept, so the next play tries again
+        if meter.frames > 0 { item.analysed?(analyses) }
+        return (end, analysis)
     }
 
     /// Automix's analysis of its next `frames` from the lead trimmed; nil until their bytes have arrived.
     func intro(frames: Int64) -> Automix.Analysis? {
-        if let analysedIntro { return analysedIntro }
+        if let intro = analyses.intro { return intro }
         guard leadTrimmed, let rate = sampleRate, let source, let format = source.format else { return nil }
         // Each try decodes all that has arrived, so it waits until the decoder can reach the last packet: its bytes
         // on disk, and another listed after it, as the last listed waits for its padding.
@@ -260,8 +263,10 @@ final class Track {
             meter.add(channels, count: min(count, wanted - meter.frames))
             return meter.frames < wanted
         }) else { return nil }
-        analysedIntro = meter.analysis(frames: meter.frames)
-        return analysedIntro
+        let analysis = meter.analysis(frames: meter.frames)
+        analyses.intro = analysis
+        item.analysed?(analyses)
+        return analysis
     }
 
     /// Decodes from `frame` on a decoder of its own, so playback's stays put, handing `body` each run of frames and

@@ -63,6 +63,7 @@ extension PlayerController {
         writeSession()
         episodeSaving.flush { saveEpisodes() }
         segmentSaving.flush { saveSegments() }
+        automixSaving.flush { saveAutomix() }
         history.saveNow()
         recorder.addToReplay(plays: 0)
         settings.saveNow()

@@ -25,6 +25,10 @@ public struct AudioItem: Sendable {
 
     /// Fetches the file's bytes in place of `url`, for SABR, which takes no byte ranges
     public let fetch: Fetch?
+    /// The file's Automix analyses kept from an earlier play
+    public let analyses: AutomixAnalyses?
+    /// Handed the file's analyses each time one is made, to keep
+    public let analysed: (@Sendable (AutomixAnalyses) -> Void)?
 
     public init(
         id: String,
@@ -35,7 +39,9 @@ public struct AudioItem: Sendable {
         loudnessDB: Float,
         refresh: @escaping @Sendable (_ again: Bool) async throws -> Fresh,
         record: (@Sendable () -> Data?)? = nil,
-        fetch: Fetch? = nil
+        fetch: Fetch? = nil,
+        analyses: AutomixAnalyses? = nil,
+        analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil
     ) {
         self.id = id
         self.url = url
@@ -46,6 +52,8 @@ public struct AudioItem: Sendable {
         self.record = record
         self.refresh = refresh
         self.fetch = fetch
+        self.analyses = analyses
+        self.analysed = analysed
     }
 
     var loudnessGain: Float { pow(10, loudnessDB / 20) }

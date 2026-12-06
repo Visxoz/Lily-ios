@@ -48,6 +48,12 @@ public struct MotionClip: Sendable {
     }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
+    /// Nil until `start` reads them, and while their file is locked
+    @ObservationIgnored var automix: AutomixMemory?
+    /// So launch and a return to the app never decode it twice
+    @ObservationIgnored var automixReading = false
+    /// A cache, so a minute batches skipped songs into one write, and leaving the app flushes it
+    @ObservationIgnored let automixSaving = Debounce(after: .seconds(60))
     /// Observed for rows' listened marks, so set only on a change
     var episodes = EpisodeMemory()
     /// Unset until `start` reads them, so nothing saves over the file before
@@ -248,6 +254,7 @@ public struct MotionClip: Sendable {
         let (history, store, replay) = (history, store, replay)
         async let session = SessionSnapshot.load(from: store)
         async let picks = Self.readLyricsPicks(store)
+        async let automixRead: Void = loadAutomix()
         async let episodesRead = Self.readEpisodes(store)
         async let segmentsRead: Void = loadSegments()
         async let historyRead: Void = history.load()
@@ -265,6 +272,7 @@ public struct MotionClip: Sendable {
         // From the kept copy however old, so the first plays leave them out
         loadAIArtists(asked: false, after: launchLoad)
         lyricsPicks = await picks
+        await automixRead
         if let read = await episodesRead {
             episodes = read
             episodesLoaded = true
@@ -383,17 +391,22 @@ public struct MotionClip: Sendable {
     /// headers, as googlevideo checks them. The engine can't import YTMCore, so every URL passes the allowlist here.
     func audioItem(for track: Track, stream: ResolvedStream) throws(YTMError) -> AudioItem {
         itemSerial += 1
+        let (key, bytes) = (DownloadedSong.key(videoId: track.id, itag: stream.itag), stream.contentLength)
         return try Self.audioItem(
             id: "\(track.id)#\(itemSerial)", videoId: track.id, upload: track.isUpload, stream: stream,
             chooser: chooser, quality: streamQuality, signedIn: signedIn, local: downloads.holds(stream.url) || files.holds(stream.url),
-            record: { Self.record(of: stream) }
+            record: { Self.record(of: stream) }, analyses: automix?.analyses(for: key, bytes: bytes),
+            analysed: { [weak self] analyses in
+                Task { @MainActor in self?.keepAnalyses(analyses, for: key, bytes: bytes) }
+            }
         )
     }
 
     /// `local` for a downloaded song's own file or the user's, the URLs the allowlist doesn't cover.
     nonisolated static func audioItem(
         id: String, videoId: String, upload: Bool, stream: ResolvedStream, chooser: StreamChooser, quality: AudioQuality,
-        signedIn: Bool, local: Bool, record: (@Sendable () -> Data?)? = nil
+        signedIn: Bool, local: Bool, record: (@Sendable () -> Data?)? = nil, analyses: AutomixAnalyses? = nil,
+        analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil
     ) throws(YTMError) -> AudioItem {
         guard local || HostAllowlist.allows(stream.url) else { throw YTMError.blocked }
         // YouTube's loudness against its reference level, turned down or up while normalising.
@@ -419,7 +432,9 @@ public struct MotionClip: Sendable {
                 return (url: fresh.url, headers: fresh.headers, fetch: chooser.sabrFetch(for: fresh))
             },
             record: record,
-            fetch: local ? nil : chooser.sabrFetch(for: stream)
+            fetch: local ? nil : chooser.sabrFetch(for: stream),
+            analyses: analyses,
+            analysed: analysed
         )
     }
 
