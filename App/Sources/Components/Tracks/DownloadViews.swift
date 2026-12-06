@@ -100,7 +100,7 @@ struct DownloadButton: View {
         } label: {
             DownloadStateIcon(state: state, size: 24, frame: 44)
         }
-        .buttonStyle(PressScale(scale: 0.88, animation: .easeOut(duration: 0.09)))
+        .buttonStyle(.icon)
         .accessibilityLabel(state == .none ? "Download" : "Remove download")
         .confirmationDialog("Remove this download?", isPresented: $confirming, titleVisibility: .visible) {
             Button(state == .downloaded ? "Remove download" : "Stop downloading", role: .destructive) { downloads.remove(route) }
@@ -129,7 +129,7 @@ struct TrackDownloadButton: View {
         } label: {
             DownloadStateIcon(state: state, size: 22, frame: 40)
         }
-        .buttonStyle(PressScale(scale: 0.88, animation: .easeOut(duration: 0.09)))
+        .buttonStyle(.icon)
         .accessibilityLabel(Text(plain: yours ? "Your file" : label(state)))
     }
 

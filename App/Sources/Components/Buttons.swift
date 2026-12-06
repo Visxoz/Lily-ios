@@ -69,7 +69,7 @@ struct IconButton: View {
         FeedbackButton(feedback: feedback, action: action) {
             IconLabel(icon: icon, size: size, iconSize: iconSize, active: active, colour: colour)
         }
-        .buttonStyle(PressScale(scale: 0.88, animation: .easeOut(duration: 0.09)))
+        .buttonStyle(.icon)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
@@ -292,6 +292,11 @@ struct PressScale: ButtonStyle {
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(animation, value: configuration.isPressed)
     }
+}
+
+extension ButtonStyle where Self == PressScale {
+    /// A bare icon's quick press
+    static var icon: PressScale { PressScale(scale: 0.88, animation: .easeOut(duration: 0.09)) }
 }
 
 struct RowPress: ButtonStyle {
