@@ -20,6 +20,7 @@ struct AudioCacheRecordsTests {
         try AudioCache.keep(Data("part".utf8), on: cache.makePart(for: "song-250"))
         #expect(Set(cache.records(prefix: "song-")) == [Data("251".utf8), Data("140".utf8)], "nor another song's, one without, or a part")
         #expect(cache.size() == 40, "the records are not files of their own")
+        #expect(Set(AudioCache.recordedKeys(in: directory)) == ["song-251", "song-140", "songs-251"], "only whole files with a record")
     }
 
     @Test func aFinishedDownloadKeepsItsItemsRecord() async throws {

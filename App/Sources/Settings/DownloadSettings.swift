@@ -63,6 +63,7 @@ private struct AudioCacheRow: View {
                     Task {
                         await app.audio.clearCache()
                         size = await app.audio.cacheSizeBytes
+                        await app.player.downloads.refreshSaved()
                     }
                 }
                 .disabled(size == 0)

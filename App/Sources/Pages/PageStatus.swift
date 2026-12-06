@@ -26,7 +26,7 @@ struct PageStatus: View {
                     Message(text: message)
                     PillButton(title: "Try again", primary: true, action: retry)
                     // Offline, as in YouTube Music, it points to the downloads.
-                    if app.player.downloads.online == false, !app.player.downloads.isEmpty {
+                    if app.player.downloads.online == false, app.player.downloads.page != nil {
                         PillButton(title: "Go to downloads") { app.open(.downloads) }
                     }
                 }

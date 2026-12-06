@@ -54,6 +54,8 @@ import YTMCore
     @ObservationIgnored private(set) var wantedIDs: Set<String> = []
     /// Songs in any downloaded album or playlist.
     @ObservationIgnored private var collected: Set<String> = []
+    /// Songs played whole and kept in the play cache, newest play first, as they play offline
+    @ObservationIgnored private(set) var saved: [Track] = []
     /// The serial stops a cancelled or replaced download from reporting.
     @ObservationIgnored private var active: [String: (serial: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var serial = 0
@@ -171,6 +173,21 @@ import YTMCore
     func release() {
         held = false
         resume()
+        Task { [weak self] in await self?.refreshSaved() }
+    }
+
+    /// Lists the play cache afresh, off the main actor
+    public func refreshSaved() async {
+        keepSaved(await audio.playCacheKeys())
+    }
+
+    /// The cache keeps no titles, so history names its songs, keys being the video ID then the itag
+    func keepSaved(_ keys: [String]) {
+        let ids = Set(keys.compactMap { key in key.lastIndex(of: "-").map { String(key[..<$0]) } })
+        let tracks = history.history.tracks.filter { ids.contains($0.id) }
+        guard tracks != saved else { return }
+        saved = tracks
+        revision += 1
     }
 
     /// Retries failed songs and a full phone, and refreshes collections and smart picks when due.
@@ -251,6 +268,9 @@ import YTMCore
         }
         let unwanted = index.songs.values.filter { !wantedIDs.contains($0.track.id) }
         if !unwanted.isEmpty {
+            // The download took their play cache copies, so they no longer play offline
+            let gone = Set(unwanted.map(\.track.id))
+            saved.removeAll { gone.contains($0.id) }
             index.songs = index.songs.filter { wantedIDs.contains($0.key) }
             outOfRoom = false
             let (audio, keys) = (audio, unwanted.map(\.key))
@@ -396,7 +416,11 @@ import YTMCore
 
     func follow(online: Bool, metered: Bool, constrained: Bool = false) {
         let could = canDownload
-        if self.online != online { self.online = online }
+        if self.online != online {
+            self.online = online
+            // Offline is when the list matters
+            if !online { Task { [weak self] in await self?.refreshSaved() } }
+        }
         if online, self.metered != metered { self.metered = metered }
         if online, self.constrained != constrained { self.constrained = constrained }
         if canDownload != could { networkChanged() }

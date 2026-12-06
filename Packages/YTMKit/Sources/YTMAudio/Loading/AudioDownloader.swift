@@ -33,6 +33,11 @@ public actor AudioDownloader {
         url.isFileURL && url == file(for: url.lastPathComponent)
     }
 
+    /// Keys of the songs whole in the play cache that replay offline
+    public func playCacheKeys() -> [String] {
+        AudioCache.recordedKeys(in: playCache)
+    }
+
     /// Throws `CancellationError` when cancelled and `AudioFailure` otherwise.
     public func download(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
         if cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil { return }

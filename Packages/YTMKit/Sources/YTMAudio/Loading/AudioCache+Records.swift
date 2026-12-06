@@ -19,9 +19,19 @@ extension AudioCache {
         Self.cachedFiles(in: directory, prefix: prefix).compactMap(Self.record(of:))
     }
 
+    /// Names of the whole files with a record, the ones that replay offline
+    static func recordedKeys(in directory: URL) -> [String] {
+        cachedFiles(in: directory, prefix: "").filter { recordSize($0.path(percentEncoded: false)) > 0 }.map(\.lastPathComponent)
+    }
+
+    /// Asks the size alone, without reading the record
+    private static func recordSize(_ path: String) -> Int {
+        getxattr(path, recordName, nil, 0, 0, 0)
+    }
+
     private static func record(of url: URL) -> Data? {
         let path = url.path(percentEncoded: false)
-        let size = getxattr(path, recordName, nil, 0, 0, 0)
+        let size = recordSize(path)
         guard size > 0 else { return nil }
         var data = Data(count: size)
         let read = data.withUnsafeMutableBytes { getxattr(path, Self.recordName, $0.baseAddress, size, 0, 0) }

@@ -117,6 +117,24 @@ struct DownloadsTests {
         #expect(downloads.page?.sections.count == 1, "a failed song isn't shown as on its way")
     }
 
+    @Test func songsSavedWhilePlayingShowUnlessDownloaded() {
+        let rig = Rig()
+        let downloads = rig.player.downloads
+        for id in ["a", "b-c", "d"] { rig.history.record(song(id)) }
+        downloads.keepSaved(["b-c-251", "d-140", "x-251"])
+        #expect(downloads.page?.headerTracks.map(\.id) == ["d", "b-c"], "played ones only, newest first, a page of their own")
+        #expect(downloads.page?.header?.meta == "")
+        downloads.index.singles = [song("d")]
+        guard case .tracks(let saved)? = downloads.page?.sections.last else {
+            Issue.record("no saved section")
+            return
+        }
+        #expect(saved.tracks.map(\.id) == ["b-c"], "a song on its way isn't listed twice")
+        downloads.index.songs = ["d": downloaded(song("d"))]
+        downloads.remove(song("d"))
+        #expect(downloads.page?.headerTracks.map(\.id) == ["b-c"], "its cache copy went with the download")
+    }
+
     @Test func aSongThatFailedWithARemovedPlaylistCanBeDownloadedOnItsOwn() {
         let downloads = Rig().player.downloads
         downloads.failed = ["a"]

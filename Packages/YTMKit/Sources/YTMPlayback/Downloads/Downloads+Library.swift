@@ -77,7 +77,8 @@ extension Downloads {
     }
 
     private func buildPage() -> Page? {
-        guard !isEmpty else { return nil }
+        let played = saved.filter { !wantedIDs.contains($0.id) && !files.holds($0.id) }
+        guard !isEmpty || !played.isEmpty else { return nil }
         let held = Array(heldAsFiles)
         let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + held
         let coming = wanted.filter { index.songs[$0.id] == nil && !failed.contains($0.id) && !files.holds($0.id) }
@@ -86,8 +87,9 @@ extension Downloads {
             Section.tracks(String(localized: "Songs"), songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
             Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
+            Section.tracks(String(localized: "Saved while playing"), played, mode: .section),
         ].compactMap(\.self)
-        let meta = "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes(with: held)))"
+        let meta = isEmpty ? "" : "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes(with: held)))"
         return Page(header: PageHeader(title: String(localized: "Downloads"), meta: meta), sections: sections)
     }
 
