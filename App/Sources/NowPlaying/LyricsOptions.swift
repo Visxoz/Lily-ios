@@ -64,6 +64,11 @@ struct LyricsOptions: View {
         // Not over the message shown where a source has none
         if case .loaded = app.player.lyrics {
             Pill(title: "Share", active: false, compact: true) { Task { await app.shareLyrics(lyrics, from: current) } }
+            // Your file's lyrics are yours to fix
+            if LyricsSource(of: lyrics) != nil {
+                Pill(title: "Wrong lyrics", active: false, compact: true) { app.player.reportWrongLyrics() }
+                    .accessibilityLabel("Report wrong lyrics")
+            }
         }
     }
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// KuGou's lyrics, timed word by word, which fill in many Chinese and Japanese songs Apple Music lacks.
 enum KuGou {
-    static let source = "Source: KuGou"
+    static let source = LyricsSource.kugou.credit
     private static let searchHost = "mobileservice.kugou.com"
     private static let lyricsHost = "krcs.kugou.com"
     static let hosts = [searchHost, lyricsHost]

@@ -128,9 +128,9 @@ extension Downloads {
                     lyrics.halted = true
                 case .success(let found):
                     // A pick changed meanwhile is asked again
-                    guard lyrics.player?.lyricsPicks[id].source == picked else { break }
+                    guard lyrics.player?.lyricsPicks[id].untimed == picked else { break }
                     lyrics.asked.insert(id)
-                    if found.lyrics != nil || picked == nil { keepLyrics(found.lyrics, for: id) }
+                    if found.lyrics != nil || picked.source == nil { keepLyrics(found.lyrics, for: id) }
                 case .failure:
                     lyrics.failed.insert(id)
                     lyrics.halted = true

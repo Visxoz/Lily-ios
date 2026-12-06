@@ -9,12 +9,14 @@ extension YTMusic {
     /// YouTube's lyrics, or another site's better ones that agree with them. Nil when there are none.
     /// Only YouTube's failure throws, so the song is asked again rather than shown unchecked.
     @concurrent
-    public func lyrics(for song: Track) async throws -> Lyrics? {
+    public func lyrics(for song: Track, excluding wrong: Set<LyricsSource> = []) async throws -> Lyrics? {
         // A music video's timing is its own, which other sites' songs needn't share.
-        guard !song.isVideo else { return try await youtubeLyrics(videoId: song.id) }
+        guard !song.isVideo else { return try await wrong.contains(.youtube) ? nil : youtubeLyrics(videoId: song.id) }
         let (track, next) = try await withLength(song)
-        async let sites = Self.otherSites(for: track)
-        let own = try await youtubeLyrics(videoId: track.id, next: next)
+        async let sites = Self.otherSites(for: track, excluding: wrong)
+        // Asked even when reported wrong as only its failure shows the network is down, then neither shown nor checked against
+        let youtube = try await youtubeLyrics(videoId: track.id, next: next)
+        let own = wrong.contains(.youtube) ? nil : youtube
         let found = await sites
         var apple = found.apple.compactMap { Lyrics.checked($0, against: own) }
         var others = found.others.compactMap { Lyrics.checked($0, against: own) }
@@ -27,9 +29,9 @@ extension YTMusic {
         // The hub stops at word timing before checking it, so when that disagreed before lrc.red answered, it's
         // asked here.
         let wantsLrcRed = wantsWords && !found.answered.contains("binimum")
-        async let kugou = wantsWords ? Self.asked(.kugou, for: track) : nil
-        async let lrclib = wantsLines ? Self.asked(.lrclib, for: track) : nil
-        async let lrcRed = wantsLrcRed ? Self.asked(.lrcRed, for: track) : nil
+        async let kugou = wantsWords && !wrong.contains(.kugou) ? Self.asked(.kugou, for: track) : nil
+        async let lrclib = wantsLines && !wrong.contains(.lrclib) ? Self.asked(.lrclib, for: track) : nil
+        async let lrcRed = wantsLrcRed && !wrong.contains(.lrcRed) ? Self.asked(.lrcRed, for: track) : nil
         others += await [kugou, lrclib].compactMap { Lyrics.checked($0, against: own) }
         if let late = Lyrics.checked(await lrcRed, against: own) { apple.append(late) }
         // The other sites fold a cancellation into nil, which mustn't pass for their having none.
@@ -89,13 +91,51 @@ extension YTMusic {
 
     /// The hub's lyrics, and lrc.red's when the hub has no word timing of Apple Music's kind. Neither waits on
     /// YouTube's, so both run alongside them.
-    private static func otherSites(for track: Track) async -> LyricsHub.Found {
-        var found = await LyricsHub.lyrics(for: track) ?? LyricsHub.Found()
-        guard asksLrcRedNow(&found, for: track) else { return found }
-        if let lrcRed = await asked(.lrcRed, for: track) { found.apple.append(lrcRed) }
-        // Its own answer stands for the hub's, so it isn't asked again once YouTube's lyrics are in.
-        found.answered.insert("binimum")
-        return found
+    static func otherSites(
+        for track: Track, excluding wrong: Set<LyricsSource> = [], hedgingAfter delay: Duration = .seconds(1.5),
+        hub: @escaping @Sendable (Track, Set<String>) async -> LyricsHub.Found? = { await LyricsHub.lyrics(for: $0, ignoring: $1) },
+        lrcRed: @escaping @Sendable (Track) async -> Lyrics? = { await YTMusic.asked(.lrcRed, for: $0) }
+    ) async -> LyricsHub.Found {
+        await withTaskGroup(of: OtherSite?.self) { group in
+            defer { group.cancelAll() }
+            let ignored = Set(wrong.map(\.rawValue))
+            group.addTask { .hub(await hub(track, ignored) ?? LyricsHub.Found()) }
+            // lrc.red starts early when the hub is slow
+            group.addTask {
+                try? await Task.sleep(for: delay)
+                return Task.isCancelled ? nil : .hubSlow
+            }
+            var found: LyricsHub.Found?
+            // lrc.red reported wrong stands as answered with none
+            var lrcRedAnswer: Lyrics?? = wrong.contains(.lrcRed) ? .some(nil) : nil
+            var askedLrcRed = lrcRedAnswer != nil
+            for await case let site? in group {
+                switch site {
+                case .hub(var answer):
+                    // lrc.red's answer already in is kept past word timing, so it isn't asked again
+                    guard asksLrcRedNow(&answer, for: track) || (lrcRedAnswer != nil && !answer.answered.contains("binimum")) else { return answer }
+                    found = answer
+                case .hubSlow: break
+                case .lrcRed(let answer): lrcRedAnswer = answer
+                }
+                if !askedLrcRed {
+                    askedLrcRed = true
+                    group.addTask { .lrcRed(await lrcRed(track)) }
+                }
+                guard var found, let lrcRedAnswer else { continue }
+                if let lrcRedAnswer { found.apple.append(lrcRedAnswer) }
+                // Its own answer stands for the hub's, so it isn't asked again once YouTube's lyrics are in.
+                found.answered.insert("binimum")
+                return found
+            }
+            return found ?? LyricsHub.Found()
+        }
+    }
+
+    private enum OtherSite: Sendable {
+        case hub(LyricsHub.Found)
+        case hubSlow
+        case lrcRed(Lyrics?)
     }
 
     /// Keeps binimum, lrc.red, as answered only where it searched as lrc.red would, asks lrc.red now only without

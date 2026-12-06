@@ -148,8 +148,8 @@ extension PlayerController {
     }
 
     /// A picked source's none isn't kept, as its fetch never throws so it may be a failure
-    func remember(_ found: Lyrics?, for id: String, picked: LyricsSource?, provisional: Bool = false) {
-        guard lyricsPicks[id].source == picked, found != nil || picked == nil, !provisional else { return }
+    func remember(_ found: Lyrics?, for id: String, picked: LyricsPick, provisional: Bool = false) {
+        guard lyricsPicks[id].untimed == picked, found != nil || picked.source == nil, !provisional else { return }
         lyricsCache.keep(found, for: id, limit: Self.lyricsCacheLimit)
         downloads.keepLyrics(found, for: id)
     }

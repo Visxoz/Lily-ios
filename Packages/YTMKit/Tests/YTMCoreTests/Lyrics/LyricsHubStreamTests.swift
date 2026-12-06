@@ -94,4 +94,71 @@ import Testing
         let words = try #require(TTML.lyrics(Data(wordTimed.utf8), source: "Source: Better Lyrics"))
         #expect(ask(LyricsHub.Found(apple: [words], answered: ["binimum"]), track("Alpha", ["Beta", "Gamma"])) == (false, false))
     }
+
+    @Test func aSlowHubStartsLrcRedAlongside() async throws {
+        let track = Track(id: "v", title: "Alpha", artists: [ArtistRef(id: nil, name: "Beta")], duration: 200)
+        let lines = try #require(TTML.lyrics(Data(lineTimed.utf8), source: LrcRed.source))
+        let words = try #require(TTML.lyrics(Data(wordTimed.utf8), source: "Source: Better Lyrics"))
+        let hedged = { (hubs: LyricsHub.Found, lrcRedFirst: Bool) async -> LyricsHub.Found? in
+            let (started, starting) = AsyncStream.makeStream(of: Void.self)
+            // The hub answers only once lrc.red has started, so this hangs unless it was started early
+            return await LyricsSite.within(.seconds(5)) {
+                await YTMusic.otherSites(
+                    for: track, hedgingAfter: .milliseconds(10),
+                    hub: { _, _ in
+                        for await _ in started { break }
+                        if lrcRedFirst { try? await Task.sleep(for: .milliseconds(100)) }
+                        return hubs
+                    },
+                    lrcRed: { _ in
+                        starting.yield()
+                        // Else it answers only once cancelled, after the hub
+                        if !lrcRedFirst { try? await Task.sleep(for: .seconds(60)) }
+                        return lines
+                    }
+                )
+            }
+        }
+        let slow = await hedged(LyricsHub.Found(), true)
+        #expect(slow?.apple.map(\.source) == [LrcRed.source])
+        #expect(slow?.answered == ["binimum"])
+        let unwanted = await hedged(LyricsHub.Found(apple: [words]), false)
+        #expect(unwanted?.apple.map(\.source) == ["Source: Better Lyrics"], "word timing leaves lrc.red to the late ask")
+        #expect(unwanted?.answered.isEmpty == true)
+        let early = await hedged(LyricsHub.Found(apple: [words]), true)
+        #expect(early?.apple.map(\.source) == ["Source: Better Lyrics", LrcRed.source], "an answer in already is kept, the hub's first")
+        #expect(early?.answered == ["binimum"], "so it isn't asked again")
+        // A hub with nothing asks lrc.red at once rather than waiting out the delay
+        let quick = await LyricsSite.within(.seconds(5)) {
+            await YTMusic.otherSites(for: track, hedgingAfter: .seconds(60), hub: { _, _ in nil }, lrcRed: { _ in lines })
+        }
+        #expect(quick?.apple.map(\.source) == [LrcRed.source])
+        // Reported wrong, lrc.red is never asked, even by a slow hub, and the hub is told to drop its copy
+        let skipped = await LyricsSite.within(.seconds(5)) {
+            await YTMusic.otherSites(
+                for: track, excluding: [.lrcRed], hedgingAfter: .milliseconds(10),
+                hub: { _, ignored in
+                    #expect(ignored == ["binimum"])
+                    try? await Task.sleep(for: .milliseconds(100))
+                    return LyricsHub.Found()
+                },
+                lrcRed: { _ in
+                    Issue.record("lrc.red was asked")
+                    return lines
+                }
+            )
+        }
+        #expect(skipped?.apple.isEmpty == true)
+        #expect(skipped?.answered == ["binimum"])
+    }
+
+    @Test func aSiteReportedWrongDoesNotSettleTheStream() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
+        for byte in try event("golyrics", ["lyrics": wordTimed]) + event("spicy", ["lyrics": wordTimed]) { continuation.yield(byte) }
+        // Left open, so it returns only if Spicy's settles it
+        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streaming: stream, ignoring: ["golyrics"]) }
+        continuation.finish()
+        #expect(found?.apple.map(\.source) == ["Source: Spicy Lyrics"])
+        #expect(found?.answered == ["golyrics", "spicy"])
+    }
 }

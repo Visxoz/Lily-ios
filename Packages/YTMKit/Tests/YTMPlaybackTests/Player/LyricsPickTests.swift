@@ -97,8 +97,26 @@ struct LyricsPickTests {
     @Test func aFetchFromAPickSinceChangedIsNotKept() async {
         let rig = await showing()
         rig.player.lyricsPicks["b"] = LyricsPick(source: .kugou)
-        rig.player.remember(own, for: "b", picked: nil)
+        rig.player.remember(own, for: "b", picked: LyricsPick())
         #expect(rig.player.lyricsCache["b"] == nil)
+        rig.player.lyricsPicks["b"] = LyricsPick(wrong: [.youtube])
+        rig.player.remember(own, for: "b", picked: LyricsPick())
+        #expect(rig.player.lyricsCache["b"] == nil, "a report since made counts as a change")
+    }
+
+    @Test func aReportSkipsTheSiteFromThenOnUntilPickedByHand() async {
+        let rig = await showing()
+        rig.music.set { [kugou] in $0.lyrics["a"] = kugou }
+        rig.player.reportWrongLyrics()
+        await rig.player.lyricsLoad?.value
+        #expect(asked(rig) == ["lyrics a", "lyrics a without youtube"])
+        #expect(rig.player.lyrics == .loaded(kugou))
+        #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == LyricsPick(wrong: [.youtube]), "kept on the phone")
+        rig.player.reportWrongLyrics()
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyricsPick.wrong == [.youtube, .kugou])
+        rig.player.pickLyrics(.youtube, found: own, for: "a")
+        #expect(rig.player.lyricsPick == LyricsPick(source: .youtube, wrong: [.kugou]), "picked by hand, so no longer wrong")
     }
 
     @Test func lyricsFoundWhileASiteIsOnHoldAreKeptOnlyFromAPickedSource() async {

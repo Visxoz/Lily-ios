@@ -18,4 +18,16 @@ import Testing
         let saved = try JSONDecoder().decode(LyricsPicks.self, from: JSONEncoder().encode(picks))
         #expect(saved["1"] == picks["1"] && saved["extra"] == picks["extra"])
     }
+
+    @Test func picksSavedBeforeReportsStillLoad() throws {
+        let old = Data(#"{"songs":[{"id":"a","pick":{"source":"kugou","tenths":3}}]}"#.utf8)
+        let picks = try JSONDecoder().decode(LyricsPicks.self, from: old)
+        #expect(picks["a"] == LyricsPick(source: .kugou, tenths: 3))
+    }
+
+    @Test func lyricsAreTracedToTheirSiteByCredit() {
+        #expect(LyricsSource(of: Lyrics(lines: [], source: KuGou.source)) == .kugou)
+        #expect(LyricsSource(of: Lyrics(lines: [], source: "Source: Musixmatch")) == .youtube, "YouTube's licensors vary")
+        #expect(LyricsSource(of: Lyrics(lines: [], source: Lyrics.fromFile)) == nil)
+    }
 }

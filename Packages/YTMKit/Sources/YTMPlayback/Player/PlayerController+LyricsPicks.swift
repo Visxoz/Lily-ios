@@ -15,14 +15,28 @@ extension PlayerController {
     /// Shows and keeps `found` from `source`, nil for automatic, timing reset as sites' timings differ
     public func pickLyrics(_ source: LyricsSource?, found: Lyrics?, for id: String) {
         guard current?.id == id, lyricsPicks[id].source != source else { return }
-        lyricsPicks[id] = LyricsPick(source: source)
+        var wrong = lyricsPicks[id].wrong
+        // Picking a reported site by hand takes the report back
+        if let source { wrong.remove(source) }
+        repick(LyricsPick(source: source, wrong: wrong), showing: found, for: id)
+    }
+
+    /// Marks the showing lyrics' site wrong for the song, so Automatic moves on to the next
+    public func reportWrongLyrics() {
+        guard let id = current?.id, case .loaded(let shown) = lyrics, let site = LyricsSource(of: shown) else { return }
+        repick(LyricsPick(wrong: lyricsPicks[id].wrong.union([site])), showing: nil, for: id)
+    }
+
+    /// Shows `found` from the pick's source, else fetches afresh
+    private func repick(_ pick: LyricsPick, showing found: Lyrics?, for id: String) {
+        lyricsPicks[id] = pick
         store.save(lyricsPicks, to: .lyrics)
         // A downloaded song's old copy goes, `remember` saves the new pick's
         downloads.lyrics.remove([id])
         lyricsLoad?.cancel()
-        if source != nil, let found {
+        if pick.source != nil, let found {
             lyricsFor = id
-            remember(found, for: id, picked: source)
+            remember(found, for: id, picked: pick)
             lyrics = .loaded(found)
         } else {
             lyricsCache.removeValue(forKey: id)

@@ -50,5 +50,5 @@ enum LRCLIB {
         return Lyrics(lines: Lyrics.lines(plain), source: source)
     }
 
-    private static let source = "Source: LRCLIB"
+    private static let source = LyricsSource.lrclib.credit
 }

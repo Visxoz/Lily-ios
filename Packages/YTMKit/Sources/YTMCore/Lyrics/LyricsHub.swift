@@ -28,7 +28,7 @@ public enum LyricsHub {
     }
 
     /// Nil without a pass, fetched for later songs, or on failure, `providers` read until they answer
-    static func lyrics(for track: Track, awaiting providers: Set<String>? = nil) async -> Found? {
+    static func lyrics(for track: Track, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = []) async -> Found? {
         guard let jwt = await HubPass.shared.current(), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -37,19 +37,20 @@ public enum LyricsHub {
             "videoId": track.id, "song": track.title, "artist": track.artistNames, "duration": track.duration.map(String.init), "token": jwt,
         ]).map { Data($0.utf8) }
         // A song loading while fetched ahead shares one answer
-        return try? await reads.value(for: Read(body: request.httpBody, providers: providers)) { [request] in
-            await read(request, jwt: jwt, awaiting: providers)
+        return try? await reads.value(for: Read(body: request.httpBody, providers: providers, ignored: ignored)) { [request] in
+            await read(request, jwt: jwt, awaiting: providers, ignoring: ignored)
         }
     }
 
     private struct Read: Hashable, Sendable {
         let body: Data?
         let providers: Set<String>?
+        let ignored: Set<String>
     }
 
     private static let reads = Joined<Read, Found?>()
 
-    private static func read(_ request: URLRequest, jwt: String, awaiting providers: Set<String>?) async -> Found? {
+    private static func read(_ request: URLRequest, jwt: String, awaiting providers: Set<String>?, ignoring ignored: Set<String>) async -> Found? {
         let bytes: URLSession.AsyncBytes
         do {
             guard let answer = try await LyricsSite.stream(request) else { return nil }
@@ -62,15 +63,16 @@ public enum LyricsHub {
         }
         // Ends the request when reading stops early.
         defer { bytes.task.cancel() }
-        return await found(streaming: bytes, awaiting: providers)
+        return await found(streaming: bytes, awaiting: providers, ignoring: ignored)
     }
 
     /// Each site's data event as it comes, not once the slowest answers, read until nothing still to come could be
     /// chosen over what has, on a stall or failure what came before it
-    static func found<Bytes: AsyncSequence>(streaming bytes: Bytes, awaiting providers: Set<String>? = nil) async -> Found
+    static func found<Bytes: AsyncSequence>(streaming bytes: Bytes, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = []) async -> Found
     where Bytes.Element == UInt8 {
         let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
         var events = Events()
+        events.ignored = ignored
         var event: [UInt8] = []
         do {
             for try await byte in bytes where byte != carriageReturn {
@@ -99,6 +101,8 @@ public enum LyricsHub {
 
         private var byProvider: [String: Lyrics] = [:]
         private(set) var answered: Set<String> = []
+        /// Sites reported wrong, read as answering with none so later ones are still waited for
+        var ignored: Set<String> = []
 
         var found: Found {
             Found(
@@ -121,10 +125,11 @@ public enum LyricsHub {
             let data = event.split(separator: "\n").filter { $0.hasPrefix("data:") }.map { $0.dropFirst(5).drop(while: \.isWhitespace) }.joined()
             guard let json = try? JSON(data: Data(data.utf8)), let provider = json["provider"].string else { return }
             answered.insert(provider)
+            guard !ignored.contains(provider) else { return }
             let results = json["results"]
             let lyrics: Lyrics? = switch provider {
-            case "golyrics": results["lyrics"].string.flatMap { LyricsHub.ttml(LyricsHub.unwrapped($0, "ttml"), "Source: Better Lyrics") }
-            case "spicy": results["lyrics"].string.flatMap { LyricsHub.ttml($0, "Source: Spicy Lyrics") }
+            case "golyrics": results["lyrics"].string.flatMap { LyricsHub.ttml(LyricsHub.unwrapped($0, "ttml"), LyricsSource.betterLyrics.credit) }
+            case "spicy": results["lyrics"].string.flatMap { LyricsHub.ttml($0, LyricsSource.spicyLyrics.credit) }
             case "binimum": results["lyrics"].string.flatMap { LyricsHub.ttml($0, LrcRed.source) }
             case "qq": results["lyrics"].string.flatMap { LyricsHub.qrc(LyricsHub.unwrapped($0, "lyrics")) }
             case "kugou": results["lyrics"].string.flatMap { LRC.lyrics(LyricsHub.unwrapped($0, "lyrics"), source: KuGou.source) }
@@ -137,7 +142,7 @@ public enum LyricsHub {
 
     /// QRC, bare or in QQ Music's XML.
     private static func qrc(_ text: String) -> Lyrics? {
-        Tencent.qrc(Tencent.qrcContent(text) ?? text, source: "Source: QQ Music")
+        Tencent.qrc(Tencent.qrcContent(text) ?? text, source: LyricsSource.qqMusic.credit)
     }
 
     private static func ttml(_ text: String, _ source: String) -> Lyrics? {

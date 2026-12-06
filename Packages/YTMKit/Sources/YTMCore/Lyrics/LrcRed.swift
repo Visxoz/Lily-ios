@@ -2,7 +2,7 @@ import Foundation
 
 /// Apple Music's lyrics, often word by word, as lrc.red keeps them by ISRC.
 enum LrcRed {
-    static let source = "Source: lrc.red"
+    static let source = LyricsSource.lrcRed.credit
     static let host = "lrc.red"
 
     static func lyrics(for track: Track) async throws -> Lyrics? {

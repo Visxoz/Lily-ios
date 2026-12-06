@@ -214,8 +214,8 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.songVersions[video.id] }
     }
 
-    func lyrics(for track: Track) async throws -> Lyrics? {
-        log("lyrics \(track.id)")
+    func lyrics(for track: Track, excluding wrong: Set<LyricsSource>) async throws -> Lyrics? {
+        log("lyrics \(track.id)" + (wrong.isEmpty ? "" : " without \(wrong.map(\.rawValue).sorted().joined(separator: ","))"))
         if state.withLock(\.lyricsFail) { throw YTMError(.network, "No connection.") }
         return state.withLock { $0.lyrics[track.id] }
     }

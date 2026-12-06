@@ -23,6 +23,14 @@ public enum LyricsSource: String, CaseIterable, Codable, Sendable {
 
     /// The sites only the hub asks
     static let hubOnly: Set<LyricsSource> = [.betterLyrics, .spicyLyrics, .qqMusic]
+
+    /// What each site's lyrics carry as their source, YouTube's vary with who licensed them
+    var credit: String { "Source: \(name)" }
+
+    /// Whose `lyrics` are by their credit, nil for your file's
+    public init?(of lyrics: Lyrics) {
+        self = Self.allCases.first { $0.credit == lyrics.source } ?? .youtube
+    }
 }
 
 /// A song's lyrics source and timing, as set by hand
@@ -34,13 +42,27 @@ public struct LyricsPick: Codable, Equatable, Sendable {
     public var source: LyricsSource?
     /// Lines moved later, earlier below zero, in tenths so steps add up exactly
     public var tenths: Int
+    /// Sites reported wrong for the song, which Automatic skips
+    public var wrong: Set<LyricsSource>
 
-    public init(source: LyricsSource? = nil, tenths: Int = 0) {
+    public init(source: LyricsSource? = nil, tenths: Int = 0, wrong: Set<LyricsSource> = []) {
         self.source = source
         self.tenths = tenths
+        self.wrong = wrong
+    }
+
+    /// Older saves have no reports
+    public init(from decoder: any Decoder) throws {
+        let file = try decoder.container(keyedBy: CodingKeys.self)
+        source = try file.decodeIfPresent(LyricsSource.self, forKey: .source)
+        tenths = try file.decode(Int.self, forKey: .tenths)
+        wrong = try file.decodeIfPresent(Set<LyricsSource>.self, forKey: .wrong) ?? []
     }
 
     public var seconds: Double { Double(tenths) / 10 }
+
+    /// What it fetches, the timing aside
+    public var untimed: LyricsPick { LyricsPick(source: source, wrong: wrong) }
 }
 
 /// Each song's pick by video ID, the most recently set first
