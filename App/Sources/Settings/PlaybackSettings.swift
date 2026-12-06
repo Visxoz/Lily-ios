@@ -83,8 +83,8 @@ struct PlaybackSettings: View {
         }
         SettingSection(title: "Blocking") {
             SettingRow(
-                label: "Blocked artists",
-                detail: "Their songs are left out of what plays unless you pick one yourself. Block an artist from a song's or artist's menu."
+                label: "Blocked artists and songs",
+                detail: "They are left out of what plays unless you pick one yourself. Block an artist or a song from its menu."
             ) {
                 PillLink(title: "Manage", page: .blockedArtists)
             }
@@ -101,6 +101,16 @@ struct PlaybackSettings: View {
                 Button("Turn on") { settings.value.blockAI = true }
             } message: {
                 Text("This is experimental. Songs by artists on a community list of AI-generated music are left out of queues, radios and shuffles, matched by name. The list comes from a third party, not from Lily, and Lily can't check it: it may name real artists, and anyone sharing a listed artist's name is left out too. A song you pick to play still plays.")
+            }
+            SettingRow(
+                label: "Explicit songs",
+                detail: "Skip leaves songs YouTube marks explicit out of what plays unless you pick one yourself. Hide takes them off pages too.",
+                stacked: true
+            ) {
+                ChoicePills(
+                    choices: [(ExplicitFilter.off, "Off"), (.skip, "Skip"), (.hide, "Hide")],
+                    selection: $settings.value.explicitFilter
+                )
             }
         }
     }

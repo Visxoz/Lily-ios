@@ -82,6 +82,14 @@ extension AppModel {
         showToast(settings.value.toggleBlock(artist) ? "Blocked \(artist.name)" : "Unblocked \(artist.name)")
     }
 
+    func isBlocked(song track: Track) -> Bool {
+        blockedSongIDs.contains(track.id)
+    }
+
+    func toggleBlock(song track: Track) {
+        showToast(settings.value.toggleBlock(song: track) ? "Blocked \(track.title)" : "Unblocked \(track.title)")
+    }
+
     /// Episodes left part way and not marked listened, last played first, for Library's Podcasts page
     var startedEpisodes: [Track] {
         history.history.tracks.filter { player.hasPlace($0) && !player.isListened($0) }

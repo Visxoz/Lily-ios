@@ -246,7 +246,9 @@ final class PageModel {
 
     /// Signed in, Home's Speed dial takes in this phone's recent plays heard long enough, as YouTube's seldom has them.
     /// Library's pins go to `pinned`, its filed playlists to their folders, and its lists go in the orders chosen
-    private func onScreen(_ page: Page, in app: AppModel) -> Page {
+    private func onScreen(_ fetched: Page, in app: AppModel) -> Page {
+        // The account's own playlists keep theirs, as the user added them and edits need every row
+        var page = app.hidesExplicit && fetched.header?.editable != true ? fetched.leavingOutExplicit() : fetched
         if route == .library {
             let pins = page.pinnedSection(app.pinned)
             if pins != pinned { pinned = pins }
@@ -256,13 +258,13 @@ final class PageModel {
             let artists = app.releaseArtists
             return arranging(page, by: artists) { $0.releases(by: artists) }
         }
-        let page = route.listsPlaylists ? page.leavingOut(filed: app.filed) : page
         if case .podcast(let show) = route {
             let oldest = app.oldestFirstShows.contains(show)
             // Sorted before listened go, so the cap counts every row loaded
             let sorted = arranging(page, by: oldest) { $0.episodes(oldestFirst: oldest) }
             return app.hidesListened ? sorted.leavingOut(listened: Set(app.player.listenedEpisodes)) : sorted
         }
+        if route.listsPlaylists { page = page.leavingOut(filed: app.filed) }
         guard route.sortsLibrary else { return page }
         let sorts = app.librarySorts
         return arranging(page, by: sorts) { $0.sorted(sorts, on: route) }

@@ -52,6 +52,7 @@ struct TrackLinks: View {
         }
         LinkItems(link: track.link, title: track.title)
         if let artist = track.artists.first { BlockItem(artist: artist) }
+        BlockSongItem(track: track)
     }
 }
 
@@ -102,6 +103,7 @@ struct CardMenu: View {
         }
         if let link = card.link { LinkItems(link: link, title: card.title) }
         if let artist = card.artist ?? card.track?.artists.first { BlockItem(artist: artist) }
+        if let track = card.track { BlockSongItem(track: track) }
     }
 }
 
@@ -126,6 +128,19 @@ struct BlockItem: View {
 
     var body: some View {
         Button(app.blockTitle(artist)) { app.toggleBlock(artist) }
+    }
+}
+
+/// Not interested, kept on the phone too, episodes left out
+struct BlockSongItem: View {
+    let track: Track
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if !track.isEpisode {
+            Button(app.isBlocked(song: track) ? "Unblock song" : "Block song") { app.toggleBlock(song: track) }
+        }
     }
 }
 

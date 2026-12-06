@@ -33,7 +33,7 @@ struct RadioPicksTests {
         rig.player.apply(rig.settings.value)
         rig.music.set { $0.radios["RD"] = songs("a") }
         await rig.player.startRadio(playlistId: "RD")
-        #expect(await toasts.next() == "Every song here is by a blocked artist")
+        #expect(await toasts.next() == "Every song here is blocked or filtered out")
     }
 
     @Test func forgetsTheFirstHeardPastTheLimit() {

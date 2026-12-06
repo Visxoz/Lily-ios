@@ -44,7 +44,7 @@ private struct PageBody: View {
         case .album, .playlist, .podcast, .search:
             let blocked = app.blocked
             for case .tracks(let section) in model.page?.sections ?? [] {
-                if let song = section.tracks.first(where: { !$0.isBy(anyOf: blocked) }) { return song }
+                if let song = section.tracks.first(where: { !$0.isBy(anyOf: blocked) && !app.isBlocked(song: $0) }) { return song }
             }
             return nil
         default:
@@ -55,6 +55,7 @@ private struct PageBody: View {
     var body: some View {
         // Split up, as one chain is too long for the type checker
         loaded
+            .onChange(of: app.hidesExplicit) { model.rearrange(in: app) }
             .onChange(of: oldestFirst) { model.rearrange(in: app) }
             // Marks read only while hiding, as they change each minute an episode plays
             .onChange(of: hiddenListened) { model.rearrange(in: app) }

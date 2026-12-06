@@ -97,6 +97,11 @@ public enum LibrarySort: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Skip leaves explicit songs out of what plays as blocked artists are, Hide takes them off pages too
+public enum ExplicitFilter: String, Codable, Sendable {
+    case off, skip, hide
+}
+
 /// Whose new releases Explore shows, everyone's as YouTube lists them or the account's Library artists'
 public enum NewReleases: String, Codable, CaseIterable, Sendable {
     case everyone, yourArtists

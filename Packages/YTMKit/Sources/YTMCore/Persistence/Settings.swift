@@ -102,8 +102,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var pinsAccount: Account?
     /// Artists whose songs play only when chosen, oldest first; unlike pins, every account's on this phone.
     public var blockedArtists: [ArtistRef] = []
+    /// Songs that play only when chosen, oldest first, as untracked cards so the file stays small
+    public var blockedSongs: [Card] = []
     /// Leaves out artists a community list names as making AI music
     public var blockAI = false
+    public var explicitFilter = ExplicitFilter.off
     /// Albums before songs on artist pages, named when it ordered Library's albums too
     public var albumsByArtist = false
     /// Each Library list's order, Recently added until chosen
@@ -141,6 +144,19 @@ public struct Settings: Codable, Equatable, Sendable {
         if blocking { blockedArtists.append(artist) } else { blockedArtists.removeAll(where: artist.matches) }
         return blocking
     }
+
+    /// By video ID alone, answering whether it is now blocked
+    public mutating func toggleBlock(song track: Track) -> Bool {
+        let blocking = !blockedSongs.contains { $0.id == track.id }
+        if blocking {
+            blockedSongs.append(Card(kind: .song, id: track.id, title: track.title, subtitle: track.artistNames))
+        } else {
+            blockedSongs.removeAll { $0.id == track.id }
+        }
+        return blocking
+    }
+
+    public var blockedSongIDs: Set<String> { Set(blockedSongs.lazy.map(\.id)) }
 
     /// A full player takes no more
     public mutating func togglePlayerButton(_ action: PlayerAction) {
@@ -338,7 +354,9 @@ public struct Settings: Codable, Equatable, Sendable {
             pinsAccount = account
         }
         if let artists: [ArtistRef] = file.readEach(.blockedArtists) { blockedArtists = artists }
+        if let songs: [Card] = file.readEach(.blockedSongs) { blockedSongs = songs }
         file.read(&blockAI, .blockAI)
+        file.read(&explicitFilter, .explicitFilter)
         file.read(&albumsByArtist, .albumsByArtist)
         // One by one, so a sort unknown here or not offered on its list loses only itself
         if let sorts = try? file.decodeIfPresent([String: String].self, forKey: .librarySorts) {

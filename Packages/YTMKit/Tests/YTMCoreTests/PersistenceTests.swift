@@ -250,6 +250,22 @@ import Testing
         #expect(unblocked && chosen.blockedArtists.isEmpty)
     }
 
+    @Test func blocksASongByIDAlone() throws {
+        #expect(try settings("{}").blockedSongs.isEmpty, "none in a file from before them")
+        var chosen = Settings()
+        let song = Track(id: "a", title: "Let It Happen", artists: [ArtistRef(id: "UC1", name: "Tame Impala")], thumbnail: "https://lh3.googleusercontent.com/x")
+        let blocked = chosen.toggleBlock(song: song)
+        #expect(blocked && chosen.blockedSongs == [Card(kind: .song, id: "a", title: "Let It Happen", subtitle: "Tame Impala")], "no art or track kept")
+        #expect(try roundTripped(chosen) == chosen)
+        let blocking = Blocked(songs: chosen.blockedSongIDs)
+        let video = Track(id: "b", title: "Let It Happen", artists: song.artists)
+        #expect(blocking.has(song) && !blocking.has(video) && !blocking.isEmpty)
+        let file = #"{"blockedSongs": [{"kind": "song", "id": "a", "title": "Let It Happen", "subtitle": "Tame Impala"}, {"id": 3}]}"#
+        #expect(try settings(file).blockedSongs == chosen.blockedSongs, "one that won't read loses only itself")
+        let unblocked = !chosen.toggleBlock(song: Track(id: "a", title: "Renamed"))
+        #expect(unblocked && chosen.blockedSongs.isEmpty)
+    }
+
     @Test func blockAIIsOffUntilChosenAndKeptAcrossSaves() throws {
         #expect(try !settings("{}").blockAI, "off in a file from before it")
         var chosen = Settings()

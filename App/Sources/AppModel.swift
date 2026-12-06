@@ -77,6 +77,12 @@ final class AppModel {
     private(set) var filed: Set<String> = []
     /// Artists blocked, kept apart from the settings for the same reason.
     private(set) var blocked: [ArtistRef] = []
+    /// Songs blocked, kept apart likewise
+    private(set) var blockedSongs: [Card] = []
+    /// Their IDs, so a row's check is a lookup
+    private(set) var blockedSongIDs: Set<String> = []
+    /// Explicit songs leave pages, kept apart likewise
+    private(set) var hidesExplicit = false
     /// Whether artist pages lead with albums, kept apart likewise
     private(set) var albumsByArtist = false
     /// Library's orders, kept apart likewise

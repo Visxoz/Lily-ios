@@ -242,7 +242,9 @@ import YTMCore
             changed()
             refreshIfDue()
         }
-        if old.blockedArtists != new.blockedArtists { leaveOut(Blocked(artists: new.blockedArtists)) }
+        if old.blockedArtists != new.blockedArtists || old.blockedSongs != new.blockedSongs {
+            leaveOut(Blocked(artists: new.blockedArtists, songs: new.blockedSongIDs))
+        }
     }
 
     /// Picks now blocked go now, not at the next daily refresh

@@ -75,6 +75,7 @@ extension Renderers {
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
             isVideo: isVideo,
             isUpload: type == uploadType,
+            isExplicit: isExplicit(renderer["badges"].array),
             episode: type == episodeType ? "" : nil,
             showId: type == episodeType ? showId(byline) : nil
         )

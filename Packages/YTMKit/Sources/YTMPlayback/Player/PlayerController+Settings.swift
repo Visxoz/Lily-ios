@@ -118,12 +118,16 @@ extension PlayerController {
         if old.shuffle != new.shuffle || old.repeatMode != new.repeatMode {
             queueEdited()
         }
-        if old.blockedArtists != new.blockedArtists {
+        if old.blockedArtists != new.blockedArtists || old.blockedSongs != new.blockedSongs {
             // Only those just blocked, so a song chosen by one blocked before stays.
-            let added = new.blockedArtists.filter { !old.blockedArtists.contains(where: $0.matches) }
-            if !added.isEmpty { leaveOutBlocked(Blocked(artists: added)) }
+            let added = Blocked(
+                artists: new.blockedArtists.filter { !old.blockedArtists.contains(where: $0.matches) },
+                songs: new.blockedSongIDs.subtracting(old.blockedSongIDs)
+            )
+            if !added.isEmpty { leaveOutBlocked(added) }
         }
         if old.blockAI != new.blockAI { blockAIChanged(to: new.blockAI) }
+        if old.explicitFilter == .off, new.explicitFilter != .off { leaveOut(Blocked(explicit: true)) }
         if !followQuality(), old.transition != new.transition {
             // A song queued, or being queued, with the old setting is queued again.
             dropQueuedNext()

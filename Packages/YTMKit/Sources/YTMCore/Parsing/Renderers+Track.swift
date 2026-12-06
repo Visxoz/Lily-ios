@@ -42,6 +42,7 @@ extension Renderers {
             trackNumber: renderer["index"].text.flatMap { Int($0) },
             isVideo: isVideo,
             isUpload: type == uploadType,
+            isExplicit: isExplicit(badges),
             episode: episode,
             showId: episode == nil ? nil : showId(details)
         )
@@ -49,6 +50,11 @@ extension Renderers {
         if track.isUpload { track.uploadEntity = uploadEntity(in: renderer) }
         track.published = dated?.day
         return track
+    }
+
+    /// Rows and queue items carry it in badges, song tiles in subtitleBadges
+    static func isExplicit(_ badges: [JSON]) -> Bool {
+        badges.contains { $0["musicInlineBadgeRenderer", "icon", "iconType"].string == "MUSIC_EXPLICIT_BADGE" }
     }
 
     static func columnText(_ column: JSON) -> JSON {

@@ -21,7 +21,9 @@ import YTMCore
     @ObservationIgnored var listed: ListedArtists?
 
     /// What every queue, radio, shuffle and smart download leaves out
-    var blocked: Blocked { Blocked(artists: value.blockedArtists, listed: listed) }
+    var blocked: Blocked {
+        Blocked(artists: value.blockedArtists, listed: listed, explicit: value.explicitFilter != .off, songs: value.blockedSongIDs)
+    }
 
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let saving = Debounce()

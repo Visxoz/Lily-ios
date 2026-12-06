@@ -47,17 +47,19 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     var episode: String?
     /// An episode's show by its playlist ID, saved only when known so older files decode
     public var showId: String?
+    /// The E badge, saved only when true like upload
+    private var explicit: Bool?
     /// An episode's day, which a show's sort goes by, saved only when known
     var published: Date?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode, showId
+        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode, showId, explicit, published
     }
 
     public init(
         id: String, title: String, artists: [ArtistRef] = [], album: AlbumRef? = nil,
         duration: Int? = nil, thumbnail: String? = nil, trackNumber: Int? = nil,
-        isVideo: Bool = false, isUpload: Bool = false, episode: String? = nil, showId: String? = nil
+        isVideo: Bool = false, isUpload: Bool = false, isExplicit: Bool = false, episode: String? = nil, showId: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -68,12 +70,15 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
         self.trackNumber = trackNumber
         self.isVideo = isVideo
         upload = isUpload ? true : nil
+        explicit = isExplicit ? true : nil
         self.episode = episode
         self.showId = showId
     }
 
     /// The account's own upload, private and without radio
     public var isUpload: Bool { upload == true }
+
+    public var isExplicit: Bool { explicit == true }
 
     /// Never scrobbled, counted in Replay or seeding a radio
     public var isEpisode: Bool { episode != nil }

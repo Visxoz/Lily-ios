@@ -26,7 +26,7 @@ struct BlockedArtistsTests {
         block("a", in: rig)
         rig.player.play(songs("a"))
         #expect(rig.player.current == nil)
-        #expect(await toasts.next() == "Every song here is by a blocked artist")
+        #expect(await toasts.next() == "Every song here is blocked or filtered out")
     }
 
     @Test func playLeavesOutListedArtistsButTheSongChosen() async {
@@ -68,7 +68,7 @@ struct BlockedArtistsTests {
         block("a", in: rig)
         await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"))
         #expect(rig.player.current == nil)
-        #expect(await toasts.next() == "Every song here is by a blocked artist")
+        #expect(await toasts.next() == "Every song here is blocked or filtered out")
     }
 
     @Test func aLongPlaylistAllBlockedSaysSoOnlyOnceTheRestFailsToLoad() async {
@@ -132,6 +132,19 @@ struct BlockedArtistsTests {
         await rig.settle()
         #expect(rig.player.current?.id == "b")
         #expect(rig.player.queue.items.map(\.id) == ["b"], "the song skipped too, so a repeat never comes back to it")
+    }
+
+    @Test func blockingASongTakesItOutOfTheQueueAndSkipsItButStillPlaysItChosen() async {
+        let rig = await started().play(songs("a", "b", "c", "d"))
+        for id in ["a", "c"] { _ = rig.settings.value.toggleBlock(song: song(id)) }
+        rig.player.apply(rig.settings.value)
+        await rig.settle()
+        #expect(rig.player.current?.id == "b")
+        #expect(rig.player.queue.items.map(\.id) == ["b", "d"])
+        rig.player.play(songs("a", "b", "c"), startAt: 0)
+        await rig.settle()
+        #expect(rig.player.current?.id == "a", "chosen")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
     }
 
     @Test func blockingLeavesASongPausedWhereItIs() async {

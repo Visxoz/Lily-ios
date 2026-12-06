@@ -132,6 +132,18 @@ private let homePage = #"""
         #expect(Renderers.track(try json(#"{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"No ID"}]}}}]}"#)) == nil)
     }
 
+    @Test func readsTheExplicitBadgeAndSavesItOnlyWhenSet() throws {
+        let item = try json(#"""
+        {"playlistItemData":{"videoId":"v1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}],
+         "badges":[{"musicInlineBadgeRenderer":{"icon":{"iconType":"MUSIC_EXPLICIT_BADGE"}}}]}
+        """#)
+        let track = try #require(Renderers.track(item))
+        #expect(track.isExplicit)
+        #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(track)).isExplicit)
+        let clean = try JSONEncoder().encode(Track(id: "v2", title: "Clean"))
+        #expect(!String(decoding: clean, as: UTF8.self).contains("explicit"), "older builds decode it")
+    }
+
     @Test func composesCardSubtitlesAsYTMNative() throws {
         let album = try json(#"""
         {"flexColumns":[

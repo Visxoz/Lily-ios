@@ -15,7 +15,7 @@ extension PlayerController {
         // A song chosen plays though its artist is blocked.
         let (tracks, index) = tracks.removingSongs(by: settings.blocked, sparing: index)
         guard !tracks.isEmpty else {
-            say(String(localized: "Every song here is by a blocked artist"))
+            say(String(localized: "Every song here is blocked or filtered out"))
             return false
         }
         if shuffle, settings.value.shuffle == .off {

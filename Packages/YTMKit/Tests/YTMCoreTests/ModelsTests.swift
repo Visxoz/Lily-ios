@@ -20,6 +20,22 @@ import Testing
     #expect(Blocked().isEmpty && !Blocked().has(listed))
 }
 
+@Test func explicitSongsAreSkippedOrHidden() {
+    let explicit = Track(id: "e", title: "", isExplicit: true)
+    let clean = Track(id: "c", title: "")
+    #expect(Blocked(explicit: true).has(explicit) && !Blocked(explicit: true).has(clean) && !Blocked().has(explicit))
+    let page = Page(header: PageHeader(title: "Album"), sections: [
+        .tracks(TrackSection(title: "", tracks: [explicit], mode: .section)),
+        .tracks(TrackSection(title: "More", tracks: [explicit, clean], mode: .section)),
+        .cards(CardSection(title: "Tiles", cards: [Card(song: explicit)], layout: .carousel)),
+    ])
+    let hidden = page.leavingOutExplicit().sections
+    #expect(hidden.count == 2 && hidden[0] == .tracks(TrackSection(title: "", tracks: [], mode: .section)), "the header list stays")
+    #expect(hidden[1] == .tracks(TrackSection(title: "More", tracks: [clean], mode: .section)), "an emptied shelf goes")
+    let none = Page(sections: [.tracks(TrackSection(title: "", tracks: [clean], mode: .section))])
+    #expect(none.leavingOutExplicit() == none)
+}
+
 @Test func badgesPremiumFormatsAtTheirNominalBitrate() throws {
     let url = try #require(URL(string: "https://r1.googlevideo.com/x"))
     func badge(_ itag: Int, _ codec: AudioCodec, _ bitrate: Int) -> String {

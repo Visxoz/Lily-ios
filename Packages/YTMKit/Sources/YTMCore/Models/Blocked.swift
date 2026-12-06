@@ -38,18 +38,54 @@ public struct ListedArtists: Sendable {
 public struct Blocked: Sendable {
     public let artists: [ArtistRef]
     public let listed: ListedArtists?
+    let explicit: Bool
+    /// Video IDs
+    let songs: Set<String>
 
-    public init(artists: [ArtistRef] = [], listed: ListedArtists? = nil) {
+    public init(artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = []) {
         self.artists = artists
         self.listed = listed
+        self.explicit = explicit
+        self.songs = songs
     }
 
-    public var isEmpty: Bool { artists.isEmpty && listed == nil }
+    public var isEmpty: Bool { artists.isEmpty && listed == nil && !explicit && songs.isEmpty }
 
     /// Cheap when nothing is blocked
     public func has(_ track: Track) -> Bool {
+        if explicit && track.isExplicit { return true }
+        if songs.contains(track.id) { return true }
         if track.isBy(anyOf: artists) { return true }
         guard let listed else { return false }
         return track.artists.contains { listed.has($0.name) }
+    }
+}
+
+extension Page {
+    /// Hide takes explicit songs off pages, the same page uncopied with none, the header list kept so Play stays its own
+    public func leavingOutExplicit() -> Page {
+        guard sections.contains(where: \.hasExplicit) else { return self }
+        var page = self
+        page.sections = sections.enumerated().compactMap { at, section in
+            guard section.hasExplicit else { return section }
+            switch section {
+            case .tracks(var list):
+                list.tracks.removeAll(where: \.isExplicit)
+                return list.tracks.isEmpty && list.more == nil && (at > 0 || header == nil) ? nil : .tracks(list)
+            case .cards(var list):
+                list.cards.removeAll { $0.track?.isExplicit == true }
+                return list.cards.isEmpty && list.more == nil ? nil : .cards(list)
+            }
+        }
+        return page
+    }
+}
+
+extension Section {
+    fileprivate var hasExplicit: Bool {
+        switch self {
+        case .tracks(let list): list.tracks.contains(where: \.isExplicit)
+        case .cards(let list): list.cards.contains { $0.track?.isExplicit == true }
+        }
     }
 }
