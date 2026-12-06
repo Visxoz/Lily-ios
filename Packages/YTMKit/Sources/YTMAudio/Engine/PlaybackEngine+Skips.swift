@@ -8,9 +8,10 @@ extension PlaybackEngine {
     /// Any longer feels slower than a cut
     private static let skipWait = DispatchTimeInterval.milliseconds(300)
 
-    /// False off 1x, where held sound doubles a join, or during Automix's varispeed, which it undoes
-    func blend(into item: AudioItem, from seconds: Double) -> Bool {
-        guard !paused, graph.speed == 1, playerRunning, skippedFrom == nil, let from = heard, producing === from,
+    /// False off 1x or a shifted pitch, where held sound doubles a join, or during Automix's varispeed, which it undoes
+    /// Within jumps in the item heard, keeping the next and announcing nothing
+    func blend(into item: AudioItem, from seconds: Double, within: Bool = false) -> Bool {
+        guard !paused, graph.held == 0, playerRunning, skippedFrom == nil, let from = heard, producing === from,
               from.warp == nil, fade == nil, !scheduled.isEmpty else { return false }
         dropNext()
         guard let track = open(item, at: seconds, announcingStart: true) else {
@@ -48,7 +49,7 @@ extension PlaybackEngine {
             fade = Fade(from: from, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: .crossfade, rate: resume.rate))
             // Made before the stop, so the restart is back to back
             if let (buffer, entry) = nextBuffer() {
-                // At 1x nothing is held, and the reverb's tail rings on
+                // At 1x and no shift nothing is held, and the reverb's tail rings on
                 resetPlayer(joining: true)
                 schedule(buffer, entry)
                 return true

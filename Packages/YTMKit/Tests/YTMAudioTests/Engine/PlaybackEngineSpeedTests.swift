@@ -22,4 +22,18 @@ struct PlaybackEngineSpeedTests {
         let tail = peak(ramp[(end - 100)..<end])
         #expect(tail < 1e-3, "silent by the time the output stops")
     }
+
+    @Test func shiftsThePitchKeepingTheSpeed() async throws {
+        let tone = (0..<144_000).map { Float(0.4 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
+        let (playback, _, item) = try OfflinePlayback.single(tone)
+        playback.engine.send { $0.setPitch(12) }
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        let output = await playback.render(seconds: 0.5)
+        let steady = output[12_000..<24_000]
+        let crossings = zip(steady, steady.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count
+        #expect(abs(crossings - 440) < 44, "an octave up at 880 Hz")
+        // Held sound as at a speed, which heldSeconds should cover
+        let position = await playback.pinnedPosition()
+        #expect(abs(position * Fixtures.rate - Double(output.count)) < 1_024, "a second of the song heard each second")
+    }
 }

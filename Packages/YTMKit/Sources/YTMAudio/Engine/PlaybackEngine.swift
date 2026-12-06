@@ -223,6 +223,11 @@ actor PlaybackEngine {
         if graph.setSpeed(speed) { carryOnRewired() }
     }
 
+    /// As a speed does
+    func setPitch(_ semitones: Int) {
+        if graph.setPitch(semitones) { carryOnRewired() }
+    }
+
     /// Live between presets, on or off rewires as a speed to or from 1x does
     func setReverb(_ preset: AVAudioUnitReverbPreset?) {
         if graph.setReverb(preset) { carryOnRewired() }

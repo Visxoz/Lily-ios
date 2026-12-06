@@ -123,6 +123,12 @@ struct SkipBlendTests {
         #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "the incoming's own time, from its start")
     }
 
+    @Test func cutsAwayFromAShiftedPitch() async throws {
+        let files = try self.files(two: Fixtures.opusWebM(Fixtures.signal(frames: 240_000, silence: 24_000)))
+        let (playback, _) = try await skipping(to: "two", files, setUp: { $0.setPitch(3) })
+        #expect(!(await outgoingLeft(playback)), "held sound would double the join as at a speed")
+    }
+
     @Test func cutsDuringAVarispeed() async throws {
         let files = try self.files()
         // As Automix ramps before its blend

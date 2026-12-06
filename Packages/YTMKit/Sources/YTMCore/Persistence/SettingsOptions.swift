@@ -109,6 +109,14 @@ public enum NewReleases: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A speed Settings offers with the whole semitones nearest the pitch a record takes at it
+public enum SpeedPreset: CaseIterable, Sendable {
+    case slowed, spedUp
+
+    public var speed: Double { self == .slowed ? 0.8 : 1.2 }
+    public var pitch: Int { self == .slowed ? -4 : 3 }
+}
+
 /// Smallest space first
 public enum Reverb: String, Codable, CaseIterable, Sendable {
     case off, room, hall, cathedral

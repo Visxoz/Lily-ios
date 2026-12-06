@@ -103,6 +103,27 @@ import Testing
         #expect(try settings(#"{"speed": 1.7}"#).speed == 1, "not offered")
     }
 
+    @Test func keepsOnlyAPitchSettingsOffers() throws {
+        #expect(Settings().pitch == 0)
+        #expect(try settings(#"{"pitch": -4}"#).pitch == -4)
+        #expect(try settings(#"{"pitch": 13}"#).pitch == 0, "not offered")
+    }
+
+    @Test func setsAndReadsSpeedPresets() {
+        var settings = Settings()
+        #expect(settings.speedPreset == nil)
+        for preset in SpeedPreset.allCases {
+            #expect(Settings.speeds.contains(preset.speed) && Settings.pitches.contains(preset.pitch), "kept on reading")
+            settings.speedPreset = preset
+            #expect(settings.speedPreset == preset)
+        }
+        settings.speedPreset = nil
+        #expect(settings.speed == 1 && settings.pitch == 0)
+        settings.pitch = 2
+        settings.speedPreset = nil
+        #expect(settings.pitch == 2, "no preset to leave")
+    }
+
     @Test func keepsOnlyACacheSizeSettingsOffers() throws {
         #expect(Settings.audioCacheSizes.contains(Settings().audioCacheBytes))
         #expect(try settings(#"{"audioCacheBytes": 40000000}"#).audioCacheBytes == 40_000_000, "the old default, kept")

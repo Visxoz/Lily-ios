@@ -12,6 +12,15 @@ struct PlaybackSettings: View {
         SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true) {
             ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted() + "×")") }, selection: $settings.value.speed)
         }
+        SettingRow(label: "Pitch", detail: "Higher or lower in semitones, keeping the speed.") {
+            ChoiceMenu(
+                label: "Pitch", choices: Settings.pitches.map { ($0, "\($0.formatted(.number.sign(strategy: .always(includingZero: false))))") },
+                selection: $settings.value.pitch
+            )
+        }
+        SettingRow(label: "Slowed and sped up", detail: "Slower and lower, or faster and higher, as a record played at another speed.", stacked: true) {
+            ChoicePills(choices: [(SpeedPreset?.none, "Off"), (.slowed, "Slowed"), (.spedUp, "Sped up")], selection: $settings.value.speedPreset)
+        }
         SettingSection(title: "Transitions") {
             ToggleRow(
                 label: "Automix",
@@ -38,7 +47,7 @@ struct PlaybackSettings: View {
             }
             ToggleRow(
                 label: "Fade on skip",
-                detail: "Blends briefly into the song you skip to, rather than cutting. At 1× speed only.",
+                detail: "Blends briefly into the song you skip to, rather than cutting. At 1× speed and the song's own pitch only.",
                 isOn: $settings.value.fadeOnSkip
             )
         }

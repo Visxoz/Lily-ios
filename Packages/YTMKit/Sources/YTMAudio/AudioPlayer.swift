@@ -53,6 +53,14 @@ import Network
         }
     }
 
+    /// Semitones up or down, keeping the speed
+    public var pitch = 0 {
+        didSet {
+            let pitch = pitch
+            engine.send { $0.setPitch(pitch) }
+        }
+    }
+
     /// Nil for none, seeks and skips cut its tail
     public var reverb: AVAudioUnitReverbPreset? {
         didSet {

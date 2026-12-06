@@ -97,7 +97,7 @@ extension PlayerController {
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
         if audio.cacheLimitBytes != new.audioCacheBytes { audio.cacheLimitBytes = new.audioCacheBytes }
         // Only a change, an item loading takes its own as it plays
-        if old?.speed != new.speed { applySpeed() }
+        if old?.speed != new.speed || old?.pitch != new.pitch { applySpeed() }
         if old?.equaliserEnabled != new.equaliserEnabled || old?.equaliserGains != new.equaliserGains
             || old?.headphoneProfiles != new.headphoneProfiles {
             audio.equaliser = new.equaliser(on: output?.uid)
