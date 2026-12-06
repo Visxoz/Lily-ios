@@ -131,6 +131,13 @@ final class AppModel {
     /// Bumped when a rating or saved album may change the songs' artists, a follow never does
     @ObservationIgnored var songsAsked = 0
     @ObservationIgnored private var songsReadFor = -1
+    /// The widget's last song, its writes so far, and the seeks and song showings it has taken in
+    @ObservationIgnored var widgetShown: NowPlayingSnapshot?
+    @ObservationIgnored var widgetWrites = 0
+    @ObservationIgnored var widgetSeeks = 0
+    @ObservationIgnored var widgetSong = 0
+    /// A seek the engine's clock may not show yet, and when it was seen
+    @ObservationIgnored var widgetSeek: (to: Double, at: ContinuousClock.Instant)?
 
     init() {
         let api = YTMusic.shared

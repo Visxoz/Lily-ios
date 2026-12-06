@@ -10,6 +10,30 @@ nonisolated struct NowPlayingSnapshot: Codable, Equatable, Sendable {
     var isPlaying: Bool
     /// The artwork file's name in the same folder, set only once it is there
     var artwork: String?
+    var timing: Timing?
+
+    /// The song's place as a span of time, so the widget runs its bar without waking
+    nonisolated struct Timing: Codable, Equatable, Sendable {
+        var start: Date
+        var end: Date
+        /// Where it stands, nil while it plays on
+        var paused: Date?
+        /// The song's length, nil off normal speed where the widget's clock isn't the song's
+        var total: String?
+
+        /// Nil while the length is unknown, or a day or more, which only a garbled one is
+        init?(elapsed: Double, length: Double, total: @autoclosure () -> String, speed: Double, running: Bool) {
+            guard length > 0, length < 86_400, speed > 0 else { return nil }
+            let offset = min(max(elapsed, 0), length) / speed
+            // To the quarter second, and held from a fixed start, so the same place twice compares equal
+            start = running
+                ? Date(timeIntervalSinceReferenceDate: ((Date.now.timeIntervalSinceReferenceDate - offset) * 4).rounded() / 4)
+                : Date(timeIntervalSinceReferenceDate: 0)
+            end = start + length / speed
+            paused = running ? nil : min(start + (offset * 4).rounded() / 4, end)
+            self.total = speed == 1 ? total() : nil
+        }
+    }
 
     /// Nil without the group, as when the store dropped the widget or signed without it
     static let folder: URL? = {

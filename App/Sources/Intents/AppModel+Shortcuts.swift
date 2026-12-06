@@ -44,6 +44,8 @@ extension AppModel {
         case .next: player.next()
         case .previous: player.previous()
         }
+        // Written before the intent ends, as the system then redraws a widget whose button ran it
+        await showInWidget()?.value
         // Each does nothing with nothing queued, which only needs saying
         guard player.current == nil else { return nil }
         return "Nothing is queued in Lily."

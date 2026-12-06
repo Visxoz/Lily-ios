@@ -12,8 +12,6 @@ struct NowPlayingWidget: Widget {
         .configurationDisplayName("Now Playing")
         .description("The song playing in Lily, with its controls.")
         .supportedFamilies([.systemSmall, .systemMedium])
-        // The small one's artwork fills it, in every look
-        .contentMarginsDisabled()
     }
 }
 
@@ -48,7 +46,6 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
 struct NowPlayingView: View {
     let entry: NowPlayingEntry
     @Environment(\.widgetFamily) private var family
-    @Environment(\.widgetContentMargins) private var margins
 
     var body: some View {
         content.containerBackground(.fill.tertiary, for: .widget)
@@ -57,32 +54,31 @@ struct NowPlayingView: View {
     @ViewBuilder private var content: some View {
         if let song = entry.song {
             if family == .systemSmall {
-                artwork
-                    .overlay(alignment: .bottomTrailing) { playPause(song).padding(10) }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(song.title + ", " + song.artist)
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        artwork
+                            .frame(width: 44, height: 44)
+                            .clipShape(.rect(cornerRadius: 8))
+                        titles(song, font: .subheadline)
+                    }
+                    Spacer(minLength: 0)
+                    controls(song)
+                    Spacer(minLength: 0)
+                    bar(song)
+                }
             } else {
                 HStack(spacing: 14) {
                     artwork
                         .aspectRatio(1, contentMode: .fit)
                         .clipShape(.rect(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(song.title).font(.headline)
-                        Text(song.artist).font(.subheadline).foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        titles(song, font: .headline)
                         Spacer(minLength: 0)
-                        HStack {
-                            Button(intent: PreviousSongIntent()) { Label("Previous song", systemImage: "backward.fill") }
-                            Spacer(minLength: 0)
-                            playPause(song)
-                            Spacer(minLength: 0)
-                            Button(intent: NextSongIntent()) { Label("Next song", systemImage: "forward.fill") }
-                        }
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
+                        controls(song)
+                        Spacer(minLength: 0)
+                        bar(song)
                     }
-                    .lineLimit(1)
                 }
-                .padding(margins)
             }
         } else {
             VStack(spacing: 6) {
@@ -103,24 +99,81 @@ struct NowPlayingView: View {
                     .widgetAccentedRenderingMode(.accentedDesaturated)
                     .scaledToFill()
             } else {
-                Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.secondary)
+                Image(systemName: "music.note").font(family == .systemSmall ? .title3 : .largeTitle).foregroundStyle(.secondary)
             }
         }
         .clipped()
         .accessibilityHidden(true)
     }
 
+    private func titles(_ song: NowPlayingSnapshot, font: Font) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(song.title).font(font)
+            Text(song.artist).font(.caption).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func controls(_ song: NowPlayingSnapshot) -> some View {
+        HStack(spacing: 0) {
+            skip(PreviousSongIntent(), "Previous song", symbol: "backward.fill", at: .leading)
+            playPause(song)
+            skip(NextSongIntent(), "Next song", symbol: "forward.fill", at: .trailing)
+        }
+        .labelStyle(.iconOnly)
+        .font(.title2)
+        .buttonStyle(.plain)
+    }
+
+    /// Tappable across the row's side, however narrow the widget
+    private func skip(_ intent: some AppIntent, _ title: LocalizedStringKey, symbol: String, at edge: Alignment) -> some View {
+        Button(intent: intent) {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: edge)
+                .contentShape(.rect)
+        }
+    }
+
+    /// The disc's glyph is a hole, so it stays legible when a tinted home screen recolours it
+    /// No invalidatableContent, with it a tap opened the app instead of running the intent
     private func playPause(_ song: NowPlayingSnapshot) -> some View {
         Group {
             if song.isPlaying {
-                Button(intent: PauseIntent()) { Label("Pause", systemImage: "pause.fill").invalidatableContent() }
+                Button(intent: PauseIntent()) { Label("Pause", systemImage: "pause.circle.fill") }
             } else {
-                Button(intent: PlayIntent()) { Label("Play", systemImage: "play.fill").invalidatableContent() }
+                Button(intent: PlayIntent()) { Label("Play", systemImage: "play.circle.fill") }
             }
         }
-        .labelStyle(.iconOnly)
-        .font(.title3)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .font(.system(size: 46))
+    }
+
+    /// Runs on by itself while playing, from the span the app wrote
+    @ViewBuilder private func bar(_ song: NowPlayingSnapshot) -> some View {
+        if let timing = song.timing {
+            let span = timing.start...timing.end
+            VStack(spacing: 4) {
+                Group {
+                    if let paused = timing.paused {
+                        ProgressView(value: paused.timeIntervalSince(timing.start), total: timing.end.timeIntervalSince(timing.start))
+                    } else {
+                        ProgressView(timerInterval: span, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                    }
+                }
+                .progressViewStyle(.linear)
+                .tint(.primary)
+                .accessibilityLabel("Position")
+                if family == .systemMedium, let total = timing.total {
+                    HStack {
+                        Text(timerInterval: span, pauseTime: timing.paused, countsDown: false)
+                        Text(verbatim: total).layoutPriority(1)
+                    }
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
