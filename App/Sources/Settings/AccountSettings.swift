@@ -49,6 +49,12 @@ struct AccountSettings: View {
             if let version = AppRelease.version {
                 VersionRow(version: version)
             }
+            SettingRow(
+                label: "Is playback working?",
+                detail: "Tests YouTube's streams, the Premium player and the lyrics hub from this phone, to share with a bug report."
+            ) {
+                PillLink(title: "Test", page: .selfTest)
+            }
             if !crashReports.isEmpty {
                 CrashReportsRow(files: $crashReports)
             }

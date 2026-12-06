@@ -184,7 +184,7 @@ actor HubPass {
 
     private var check: (@Sendable () async -> LyricsHub.Check)?
     private lazy var saved: Saved? = Keychain.data(for: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
-    private var renewing = false
+    private var renewal: Task<Void, Never>?
     private var retryAfter = ContinuousClock.now
 
     func use(_ check: @escaping @Sendable () async -> LyricsHub.Check) {
@@ -193,9 +193,20 @@ actor HubPass {
 
     /// A pass good for another minute, else nil while a new one is fetched.
     func current() -> String? {
-        if let saved, saved.expiry.timeIntervalSinceNow > 60 { return saved.jwt }
+        if let valid { return valid }
         renew()
         return nil
+    }
+
+    /// Waits for a check under way, for the self-test
+    func awaited() async -> String? {
+        if let jwt = current() { return jwt }
+        await renewal?.value
+        return valid
+    }
+
+    private var valid: String? {
+        saved.flatMap { $0.expiry.timeIntervalSinceNow > 60 ? $0.jwt : nil }
     }
 
     /// The hub refused `jwt`, as it does once the phone's address changes.
@@ -208,12 +219,11 @@ actor HubPass {
 
     private func renew() {
         // Not while the hub is on hold, no pass could be had
-        guard !renewing, ContinuousClock.now >= retryAfter, let check, !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
-        renewing = true
-        Task {
+        guard renewal == nil, ContinuousClock.now >= retryAfter, let check, !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
+        renewal = Task {
             let outcome = await check()
             let fresh: Saved? = if case .passed(let token) = outcome { await Self.pass(token) } else { nil }
-            renewing = false
+            renewal = nil
             if let fresh { store(fresh) } else if outcome != .skipped { retryAfter = .now + Self.backOff }
         }
     }

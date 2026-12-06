@@ -29,6 +29,7 @@ struct SettingsScreen: View {
                 case .headphones: HeadphoneScreen()
                 case .blockedArtists: BlockedArtistsScreen()
                 case .playerButtons: PlayerButtonsScreen()
+                case .selfTest: SelfTestScreen()
                 }
             }
             .toolbar {
@@ -134,4 +135,5 @@ enum SettingsPage: Hashable {
     case headphones
     case blockedArtists
     case playerButtons
+    case selfTest
 }

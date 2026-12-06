@@ -24,6 +24,13 @@ struct PlayerScript: Codable, Sendable {
     /// Premium formats always need the signature.
     static let checkN = "abcdefghijklmnop"
     static let checkSignature = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz"
+    static let wrongAnswer = YTMError(.unplayable, String(localized: "YouTube's player didn't unscramble a test URL."))
+
+    /// Whether it changes both check inputs
+    func unscrambles() async throws -> Bool {
+        let check = try await solve(n: Self.checkN, signature: Self.checkSignature)
+        return check.n != Self.checkN && check.signature != Self.checkSignature
+    }
 
     /// `known` or the saved script if still current, else fetched and checked
     @concurrent
@@ -51,10 +58,9 @@ struct PlayerScript: Codable, Sendable {
         }
         let trimmed = clock.now
         // A throw may be time or memory, so only a wrong answer marks the version
-        let check = try await player.solve(n: checkN, signature: checkSignature)
-        guard check.n != checkN, check.signature != checkSignature else {
+        guard try await player.unscrambles() else {
             unreadable.withLock { $0 = id }
-            throw YTMError(.unplayable, String(localized: "YouTube's player didn't unscramble a test URL."))
+            throw wrongAnswer
         }
         Logger.premium.info("""
             player \(id, privacy: .public): fetched in \(fetched - started, privacy: .public), \
