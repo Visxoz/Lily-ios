@@ -142,9 +142,14 @@ struct PageSkeleton: View {
                     HeaderBones(art: false, label: false)
                     SectionBones(layouts: [.carousel, .carousel])
                 case .home:
-                    Bone(width: 220, height: 28)
+                    // Sized by the real one, so the page lands without a jump at any text size
+                    Greeting().hidden().overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Bone(width: 130, height: 10)
+                            Bone(width: 220, height: 28)
+                        }
                         .padding(.horizontal, Metrics.pagePadding)
-                        .frame(height: Metrics.greetingHeight, alignment: .bottom)
+                    }
                     if app.isSignedIn {
                         SectionBones(layouts: YTMusic.homeShelves.map(\.layout))
                     } else {

@@ -1,14 +1,26 @@
 import SwiftUI
 
 struct AccountButton: View {
-    /// Its tap area outside a toolbar; a toolbar sizes its own.
-    var edge: CGFloat?
+    /// Its tap area outside a toolbar, which sizes its own
+    static let inlineEdge: CGFloat = 44
+
+    /// Outside a toolbar, with its own glass
+    var inline = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Button { app.sheet = .settings } label: {
+        if inline {
+            button.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            button
+        }
+    }
+
+    private var button: some View {
+        let edge = inline ? Self.inlineEdge : nil
+        return Button { app.sheet = .settings } label: {
             AccountPhoto(size: 36)
                 .overlay(alignment: .topTrailing) {
                     if app.hasUpdate {

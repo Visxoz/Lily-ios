@@ -8,6 +8,8 @@ struct TabRoot<Content: View>: View {
     let content: Content
 
     @Environment(AppModel.self) private var app
+    /// Home's room where a display has no status bar above, kept clamped so other tabs never redraw
+    @State private var topRoom: CGFloat = 0
 
     init(tab: AppTab, transition: Namespace.ID, @ViewBuilder content: () -> Content) {
         self.tab = tab
@@ -17,15 +19,29 @@ struct TabRoot<Content: View>: View {
 
     var body: some View {
         @Bindable var navigation = app.navigation(for: tab)
+        let home = tab == .home
+        // Search has its own bar, and Home's greeting starts at the top
+        let ownBar = home || tab == .search
         NavigationStack(path: $navigation.routes) {
             content
                 .modifier(BarRoom(tab: tab))
                 .toolbar {
-                    // Search's sits beside its field, in a bar of its own.
-                    if tab != .search {
+                    // Search's sits beside its field, Home's beside its greeting
+                    if !ownBar {
                         ToolbarItem(placement: .topBarTrailing) { AccountButton() }
                     }
                 }
+                .toolbarVisibility(ownBar ? .hidden : .automatic, for: .navigationBar)
+                .overlay(alignment: .topTrailing) {
+                    if home {
+                        AccountButton(inline: true)
+                            .padding(.trailing, Metrics.pagePadding)
+                            // Read first, as the toolbar's was
+                            .accessibilitySortPriority(1)
+                    }
+                }
+                // Outside the overlay, so the button moves down too
+                .safeAreaPadding(.top, topRoom)
                 .navigationDestination(for: Route.self) { route in
                     Group {
                         switch route {
@@ -46,6 +62,9 @@ struct TabRoot<Content: View>: View {
                     .modifier(BarRoom(tab: tab))
                 }
         }
+        .onGeometryChange(for: CGFloat.self) { [home] in
+            home ? max(0, Metrics.pagePadding - $0.safeAreaInsets.top) : 0
+        } action: { topRoom = $0 }
         .environment(\.tabNavigation, navigation)
         .overlay(alignment: .bottom) { ToastView() }
         // Keeps the toast clear of the bar, the pages keep their own room

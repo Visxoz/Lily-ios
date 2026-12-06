@@ -16,7 +16,7 @@ nonisolated enum Metrics {
     static let rowDuration: CGFloat = 44
 
     static let titleHeight: CGFloat = 68
-    static let greetingHeight: CGFloat = 48
+    static let greetingHeight: CGFloat = 60
     static let columnsHeight: CGFloat = 44
 
     // On a phone there is no hover background, so the artwork takes the card's whole width and the gap spaces them.

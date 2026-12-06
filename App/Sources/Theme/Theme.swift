@@ -20,6 +20,15 @@ nonisolated struct Theme: Equatable, Sendable {
     /// The accent into `accentShade`, as Lily's icon runs orchid to violet
     var accentGradient: LinearGradient { Self.iconGradient(accent, accentShade) }
 
+    /// Text into a soft touch of the accent, for Home's greeting
+    var greetingGradient: LinearGradient {
+        LinearGradient(
+            stops: [.init(color: text, location: 0.4), .init(color: accent.mix(with: text, by: 0.45), location: 1)],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
     func accentBlend(_ weight: Double) -> RGB {
         accentRGB.mixed(with: accentShadeRGB, weight: weight)
     }

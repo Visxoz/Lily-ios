@@ -48,8 +48,7 @@ struct SearchScreen: View {
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
                         SearchField(query: $query, isSearching: $app.isSearching, focusRequests: focusRequests) { search(query) }
-                        AccountButton(edge: 44)
-                            .glassEffect(.regular.interactive(), in: Circle())
+                        AccountButton(inline: true)
                     }
                 }
                 .padding(.bottom, 4)
@@ -60,7 +59,6 @@ struct SearchScreen: View {
             }
             .padding(.horizontal, Metrics.pagePadding)
         }
-        .toolbar(.hidden, for: .navigationBar)
         .onChange(of: app.isSearching) { _, active in
             // Each focus starts with the recent searches, even over the last query.
             typed = false
