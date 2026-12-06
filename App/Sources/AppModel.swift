@@ -83,6 +83,10 @@ final class AppModel {
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
     /// Layout of Library, kept apart likewise
     private(set) var libraryLayout = LibraryLayout.grid
+    /// Shows listed oldest first, kept apart likewise
+    private(set) var oldestFirstShows: Set<String> = []
+    /// Shows' pages leave out episodes listened to, kept apart likewise
+    private(set) var hidesListened = false
     /// Whose new releases Explore shows, kept apart likewise
     private(set) var newReleases = NewReleases.everyone
     /// The account's Library artists, read once a session while new releases keep to them, and again after an edit

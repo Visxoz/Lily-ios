@@ -48,7 +48,8 @@ public struct MotionClip: Sendable {
     }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
-    @ObservationIgnored var episodes = EpisodeMemory()
+    /// Observed for rows' listened marks, so set only on a change
+    var episodes = EpisodeMemory()
     /// Unset until `start` reads them, so nothing saves over the file before
     @ObservationIgnored var episodesLoaded = false
     /// Waits while on screen, where iOS lets the app run on

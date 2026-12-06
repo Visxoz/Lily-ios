@@ -71,6 +71,7 @@ struct TrackRowLabel: View {
                     .foregroundStyle(playing ? theme.accent : dimmed ? theme.textDim : theme.text)
                 HStack(spacing: 4) {
                     DownloadBadge(videoId: track.id)
+                    if track.isEpisode { EpisodeMark(episode: track) }
                     Text(track.byline)
                         .scaledFont(13)
                         .foregroundStyle(dimmed ? theme.textDim : theme.textSecondary)

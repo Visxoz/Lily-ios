@@ -12,6 +12,19 @@ extension SwipeAction {
     }
 }
 
+/// A side's swipe, a song's from Settings or an episode marking itself listened
+private enum Swipe {
+    case song(SwipeAction)
+    case listened
+
+    var icon: Icon? {
+        switch self {
+        case .song(let action): action.icon
+        case .listened: .check
+        }
+    }
+}
+
 /// The swipes chosen in Settings, VoiceOver uses the menu items instead
 struct TrackSwipe: ViewModifier {
     /// How far the finger must carry the row to act
@@ -28,15 +41,16 @@ struct TrackSwipe: ViewModifier {
     @State private var swipes = 0
 
     func body(content: Content) -> some View {
-        let left = offered(app.swipes.left)
-        let right = offered(app.swipes.right)
-        if left == SwipeAction.none, right == SwipeAction.none {
+        let chosen = sides
+        let left = chosen.left
+        let right = chosen.right
+        if left == nil, right == nil {
             content
         } else {
             content
                 .offset(x: SidewaysPan.resisted(drag, within: Self.reach * 1.5))
                 .background {
-                    if drag != 0, let icon = (drag < 0 ? left : right).icon {
+                    if drag != 0, let icon = (drag < 0 ? left : right)?.icon {
                         // Aligned on the icon so it keeps its side while fading out
                         IconView(icon: icon, size: 22, colour: abs(drag) < Self.reach ? theme.textSecondary : theme.accent)
                             .opacity(min(abs(drag) / Self.reach, 1))
@@ -50,9 +64,9 @@ struct TrackSwipe: ViewModifier {
                         // Clearly sideways only, so a diagonal flick while scrolling queues nothing
                         begins: { velocity, from in
                             abs(velocity.x) > 2 * abs(velocity.y)
-                                && (velocity.x < 0 ? left != SwipeAction.none : right != SwipeAction.none && from >= Self.backSwipeEdge)
+                                && (velocity.x < 0 ? left != nil : right != nil && from >= Self.backSwipeEdge)
                         },
-                        moved: { x in drag = (x < 0 ? left : right) == SwipeAction.none ? 0 : x },
+                        moved: { x in drag = (x < 0 ? left : right) == nil ? 0 : x },
                         ended: { x, _ in ended(x < 0 ? left : right, past: abs(x) >= Self.reach) }
                     )
                 )
@@ -60,22 +74,33 @@ struct TrackSwipe: ViewModifier {
         }
     }
 
-    /// Like only signed in, as the menu offers it
-    private func offered(_ action: SwipeAction) -> SwipeAction {
-        action == .like && !app.isSignedIn ? SwipeAction.none : action
+    /// An episode marks itself listened on the first side songs leave free, right then left
+    private var sides: (left: Swipe?, right: Swipe?) {
+        let (left, right) = (offered(app.swipes.left), offered(app.swipes.right))
+        guard track.isEpisode else { return (left, right) }
+        return right == nil ? (left, Swipe.listened) : (left ?? Swipe.listened, right)
     }
 
-    private func ended(_ action: SwipeAction, past: Bool) {
+    /// Like only signed in, as the menu offers it
+    private func offered(_ action: SwipeAction) -> Swipe? {
+        action == SwipeAction.none || action == .like && !app.isSignedIn ? nil : .song(action)
+    }
+
+    private func ended(_ swipe: Swipe?, past: Bool) {
         withAnimation(Theme.normal) { drag = 0 }
-        guard past else { return }
-        switch action {
-        case .none: return
-        case .playNext: app.player.playNext([track])
-        case .addToQueue: app.player.addToQueue([track])
-        case .like:
+        guard past, let swipe else { return }
+        switch swipe {
+        case .song(SwipeAction.none): return
+        case .song(.playNext): app.player.playNext([track])
+        case .song(.addToQueue): app.player.addToQueue([track])
+        case .song(.like):
             // The same rating again takes it back, which a swipe showing Like mustn't
             guard app.rating(of: track) != .like else { return }
             app.rate(track, .like)
+        case .listened:
+            // Marks only, as the swipe shows a tick
+            guard !app.player.isListened(track) else { return }
+            app.player.setListened(track, true)
         }
         swipes += 1
     }

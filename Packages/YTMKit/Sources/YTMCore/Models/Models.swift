@@ -47,6 +47,8 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     var episode: String?
     /// An episode's show by its playlist ID, saved only when known so older files decode
     public var showId: String?
+    /// An episode's day, which a show's sort goes by, saved only when known
+    var published: Date?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode, showId

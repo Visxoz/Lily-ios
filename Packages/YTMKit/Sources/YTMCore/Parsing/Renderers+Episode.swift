@@ -28,13 +28,12 @@ extension Renderers {
         }.first
     }
 
-    /// The date alone, the rest shown elsewhere
-    static func episodeDetails(_ segments: [[JSON]]) -> String {
-        segments.filter { segment in !segment.contains { $0["navigationEndpoint"].exists } }
+    /// The date alone, the rest shown elsewhere, and the day it names
+    static func episodeDetails(_ segments: [[JSON]]) -> (text: String, day: Date?) {
+        let texts = segments.filter { segment in !segment.contains { $0["navigationEndpoint"].exists } }
             .map(text)
             .filter { !typeLabels.contains($0) && Formatting.seconds($0) == nil }
-            .map { Formatting.episodeText($0) }
-            .joined(separator: " • ")
+        return (texts.map { Formatting.episodeText($0) }.joined(separator: " • "), texts.lazy.compactMap { Formatting.episodeDay($0) }.first)
     }
 
     /// As Home and episode lists show them
@@ -46,10 +45,13 @@ extension Renderers {
         let length = renderer["playbackProgress", "musicPlaybackProgressRenderer", "durationText"].runs.last?["text"].string
         let date = segments(renderer["subtitle"].runs).map(text).first { !$0.hasSuffix("view") && !$0.hasSuffix("views") }
         let show = renderer["secondTitle"].runs
-        return Track(
+        var track = Track(
             id: id, title: title, artists: shows(show),
             thumbnail: Thumbnail.pick(Thumbnail.list(in: renderer), edge: Thumbnail.row),
             episode: [date, length].compactMap(\.self).map { Formatting.episodeText($0) }.joined(separator: " • "), showId: showId(show)
         )
+        // New episodes sort by it
+        track.published = date.flatMap { Formatting.episodeDay($0) }
+        return track
     }
 }

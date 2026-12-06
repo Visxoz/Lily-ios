@@ -82,6 +82,11 @@ extension AppModel {
         showToast(settings.value.toggleBlock(artist) ? "Blocked \(artist.name)" : "Unblocked \(artist.name)")
     }
 
+    /// Episodes left part way and not marked listened, last played first, for Library's Podcasts page
+    var startedEpisodes: [Track] {
+        history.history.tracks.filter { player.hasPlace($0) && !player.isListened($0) }
+    }
+
     /// Pins are the account's, so they wait for it to load
     var canPin: Bool { account != nil }
 

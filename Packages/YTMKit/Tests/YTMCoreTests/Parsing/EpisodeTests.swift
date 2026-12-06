@@ -80,7 +80,48 @@ import Testing
         let episode = try track(row([column(title), column(show), column(#"{"text":"Nov 26, 2026"}"#)], fixed: fixed))
         #expect(episode.duration == 4410)
         #expect(episode.episode == "Nov 26, 2026" && episode.artistNames == "Quiet Hours")
+        #expect(episode.published == Date(timeIntervalSince1970: 1_795_651_200), "Nov 26, 2026 at midnight GMT")
         #expect(Formatting.playlistMeta(count: 120, tracks: [episode]) == "120 episodes • 1 hr 14 min")
+    }
+
+    @Test func datesEpisodesToTheDay() throws {
+        var gmt = Calendar(identifier: .gregorian)
+        gmt.timeZone = .gmt
+        let now = try #require(gmt.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 15)))
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date? { gmt.date(from: DateComponents(year: year, month: month, day: day)) }
+        #expect(Formatting.episodeDay("Nov 26, 2025", now: now) == day(2025, 11, 26))
+        #expect(Formatting.episodeDay("Mar 2", now: now) == day(2026, 3, 2), "yearless is this year's")
+        #expect(Formatting.episodeDay("Dec 30", now: now) == day(2025, 12, 30), "else last year's when still to come")
+        #expect(Formatting.episodeDay("2d ago", now: now) == day(2026, 3, 8) && Formatting.episodeDay("5h ago", now: now) == day(2026, 3, 10), "an age counts back to its day")
+        for other in ["58:20", "24 min", "5m ago", "Episode", "267K views", ""] {
+            #expect(Formatting.episodeDay(other, now: now) == nil, "\(other)")
+        }
+    }
+
+    @Test func sortsAShowByDayOnceWhole() {
+        func episode(_ id: String, _ day: Double?) -> Track {
+            var track = Track(id: id, title: id, episode: "")
+            track.published = day.map { Date(timeIntervalSince1970: $0 * 86_400) }
+            return track
+        }
+        let tracks = [episode("b", 2), episode("undated", nil), episode("c", 3), episode("a", 1), episode("c2", 3)]
+        let page = Page(header: PageHeader(title: "Quiet Hours"), sections: [Section.tracks("", tracks, mode: .section)].compactMap(\.self))
+        #expect(page.episodes(oldestFirst: false).headerTracks.map(\.id) == ["c", "undated", "c2", "b", "a"], "undated keeps its place, ties YouTube's order")
+        #expect(page.episodes(oldestFirst: true).headerTracks.map(\.id) == ["a", "undated", "b", "c", "c2"])
+        var loading = page
+        loading.more = .tracks(token: "next", seen: [], fetched: tracks.count)
+        #expect(loading.episodes(oldestFirst: true) == loading, "a part-loaded list would reshuffle with every batch")
+        let capped = (0..<YTMusic.playlistLimit).map { episode("e\($0)", Double($0)) }
+        let full = Page(header: PageHeader(title: "Quiet Hours"), sections: [Section.tracks("", capped, mode: .section)].compactMap(\.self))
+        #expect(!full.sortsOldestFirst && full.episodes(oldestFirst: true).headerTracks.first?.id == "e\(YTMusic.playlistLimit - 1)", "past the cap the oldest never loaded")
+    }
+
+    @Test func leavesListenedEpisodesOff() {
+        let tracks = ["a", "b", "c"].map { Track(id: $0, title: $0, episode: "") }
+        let page = Page(header: PageHeader(title: "Quiet Hours"), sections: [Section.tracks("", tracks, mode: .section)].compactMap(\.self))
+        #expect(page.leavingOut(listened: ["b"]).headerTracks.map(\.id) == ["a", "c"])
+        #expect(page.leavingOut(listened: ["x"]) == page)
+        #expect(page.leavingOut(listened: ["a", "b", "c"]).sections.count == 1, "kept though emptied")
     }
 
     @Test func readsMultiRowEpisodesLeavingTheirLengthToTheStream() throws {
@@ -97,6 +138,7 @@ import Testing
         #expect(episode.id == "ep2" && episode.title == "Tides and Lanterns")
         #expect(episode.episode == "1d ago • 4 hr 28 min", "the rounded length goes with the date")
         #expect(episode.duration == nil && episode.artistNames == "Quiet Hours" && episode.showId == "PLquiet")
+        #expect(episode.published == Formatting.episodeDay("1d ago") && episode.published != nil, "New episodes sort by it")
         #expect(Renderers.episode(try json(#"{"title":{"runs":[{"text":"No ID"}]}}"#)) == nil)
         // As Episodes for later lists them
         var seen = Set<String>()

@@ -47,6 +47,15 @@ public enum Formatting {
 
     /// "2d ago", minutes left alone as "m" could be months
     private static func episodeAge(_ text: String, _ locale: Locale) -> String? {
+        guard let then = age(text, now: .now) else { return nil }
+        // Pinned, so 4w ago stays weeks
+        let style = Date.RelativeFormatStyle(allowedFields: [then.field], presentation: .numeric, unitsStyle: .abbreviated, locale: locale, calendar: gregorian)
+        return then.date.formatted(style)
+    }
+
+    /// When an age like 2d ago was, with the unit it counts in
+    private static func age(_ text: String, now: Date) -> (date: Date, field: Date.RelativeFormatStyle.Field)? {
+        guard text.hasSuffix(" ago") else { return nil }
         let amount = text.dropLast(4)
         let digits = amount.prefix(while: \.isASCIIDigit)
         guard digits.count <= 4, let n = Int(digits) else { return nil }
@@ -58,10 +67,20 @@ public enum Formatting {
         case "y": (.year, .year)
         default: nil
         }
-        guard let unit, let date = gregorian.date(byAdding: unit.0, value: -n, to: .now) else { return nil }
-        // Pinned, so 4w ago stays weeks
-        let style = Date.RelativeFormatStyle(allowedFields: [unit.1], presentation: .numeric, unitsStyle: .abbreviated, locale: locale, calendar: gregorian)
-        return date.formatted(style)
+        guard let unit, let date = gregorian.date(byAdding: unit.0, value: -n, to: now) else { return nil }
+        return (date, unit.1)
+    }
+
+    /// The day of YouTube's English episode date or age, nil for other text
+    static func episodeDay(_ text: String, now: Date = .now) -> Date? {
+        // To the day, so a refresh the same day reads the same
+        if let then = age(text, now: now) { return gregorian.startOfDay(for: then.date) }
+        guard text.first?.isASCIIDigit == false, text.last?.isASCIIDigit == true else { return nil }
+        if text.contains(",") { return try? Date(text, strategy: dated) }
+        // Yearless means this year, else last year for a date still to come, a day's slack for time zones
+        let year = gregorian.component(.year, from: now)
+        guard let date = try? Date("\(text), \(year)", strategy: dated) else { return nil }
+        return date.timeIntervalSince(now) > 86_400 ? gregorian.date(byAdding: .year, value: -1, to: date) : date
     }
 
     /// Gregorian in GMT as YouTube's dates are, so no time zone, daylight saving or calendar moves a day

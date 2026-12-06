@@ -59,6 +59,8 @@ import Testing
         #expect(read.libraryLayout == .grid, "today's cards until chosen")
         #expect(try settings(#"{"libraryLayout": "list"}"#).libraryLayout == .list)
         #expect(try settings(#"{"libraryLayout": "tiles"}"#).libraryLayout == .grid)
+        #expect(read.oldestFirstShows.isEmpty, "every show newest first until chosen")
+        #expect(try settings(#"{"oldestFirstShows": ["PLquiet"]}"#).oldestFirstShows == ["PLquiet"])
         #expect(read.swipeRight == SwipeAction.none && read.swipeLeft == SwipeAction.addToQueue)
         let swipes = try settings(#"{"swipeRight": "like", "swipeLeft": "sideways"}"#)
         #expect(swipes.swipeRight == SwipeAction.like && swipes.swipeLeft == SwipeAction.addToQueue, "only an offered one is kept")

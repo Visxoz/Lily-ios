@@ -14,6 +14,7 @@ struct TrackMenu: View {
             Button("Start radio") { app.player.startRadio(from: track) }
         }
         TrackDownloadItem(track: track)
+        ListenedItem(episode: track)
 
         TrackLibraryMenu(track: track)
         HistoryItem(track: track)
@@ -96,6 +97,7 @@ struct CardMenu: View {
         }
         CardDownloadItem(card: card)
         if app.isSignedIn, let track = card.track {
+            ListenedItem(episode: track)
             Button("Save to playlist") { app.addToPlaylist(track) }
         }
         if let link = card.link { LinkItems(link: link, title: card.title) }

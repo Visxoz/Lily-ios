@@ -53,6 +53,15 @@ private struct PageBody: View {
     }
 
     var body: some View {
+        // Split up, as one chain is too long for the type checker
+        loaded
+            .onChange(of: oldestFirst) { model.rearrange(in: app) }
+            // Marks read only while hiding, as they change each minute an episode plays
+            .onChange(of: hiddenListened) { model.rearrange(in: app) }
+            .toolbar { toolbarItems }
+    }
+
+    private var loaded: some View {
         ZStack {
             switch model.phase {
             case .loading:
@@ -123,18 +132,43 @@ private struct PageBody: View {
         .onChange(of: route.listsNewReleases ? app.releaseArtists : nil) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
-        .toolbar {
-            if route.listsUploads && app.isSignedIn {
-                ToolbarItem(placement: .topBarTrailing) { UploadButton() }
-            }
-            if let list = LibraryList(route) {
-                ToolbarItem(placement: .topBarTrailing) { SortMenu(list: list, whole: true) { Image(icon: .sort) } }
-            }
-            // Explore's own lists have it in their headers
-            if route.listsNewReleases && route != .explore && app.isSignedIn {
-                ToolbarItem(placement: .topBarTrailing) { ReleasesMenu { Image(icon: .filter) } }
-            }
+    }
+
+    @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
+        if route.listsUploads && app.isSignedIn {
+            ToolbarItem(placement: .topBarTrailing) { UploadButton() }
         }
+        if let list = LibraryList(route) {
+            ToolbarItem(placement: .topBarTrailing) { SortMenu(list: list, whole: true) { Image(icon: .sort) } }
+        }
+        // Explore's own lists have it in their headers
+        if route.listsNewReleases && route != .explore && app.isSignedIn {
+            ToolbarItem(placement: .topBarTrailing) { ReleasesMenu { Image(icon: .filter) } }
+        }
+        if let show, model.sortsOldestFirst {
+            ToolbarItem(placement: .topBarTrailing) { EpisodeSortMenu(show: show) }
+        }
+        if show != nil {
+            ToolbarItem(placement: .topBarTrailing) { HideListenedMenu() }
+        }
+    }
+
+    /// A show's playlist ID, nil on other pages so they never read the shows' orders
+    private var show: String? {
+        if case .podcast(let id) = route { id } else { nil }
+    }
+
+    private var oldestFirst: Bool? {
+        show.map { app.oldestFirstShows.contains($0) }
+    }
+
+    private var hiddenListened: [String]? {
+        show != nil && app.hidesListened || route == .libraryPodcasts ? app.player.listenedEpisodes : nil
+    }
+
+    /// Library's Podcasts page leads with them
+    private var startedEpisodes: [String]? {
+        route == .libraryPodcasts ? app.startedEpisodes.map(\.id) : nil
     }
 
     /// Its last row deleted too, as nothing else on an uploads list says how it fills
@@ -146,5 +180,37 @@ private struct PageBody: View {
             case .cards(let s): s.cards.isEmpty
             }
         }
+    }
+}
+
+/// A show's order, kept in Settings by its playlist ID
+private struct EpisodeSortMenu: View {
+    let show: String
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        ChoiceMenu(
+            label: "Sort by", choices: [(false, "Newest first"), (true, "Oldest first")],
+            selection: Binding { app.oldestFirstShows.contains(show) } set: { oldest in
+                var shows = app.settings.value.oldestFirstShows
+                if oldest { shows.insert(show) } else { shows.remove(show) }
+                app.settings.value.oldestFirstShows = shows
+            }
+        ) { _ in Image(icon: .sort) }
+    }
+}
+
+/// One choice for every show, kept in Settings
+private struct HideListenedMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Menu {
+            Toggle("Hide listened", isOn: Binding { app.hidesListened } set: { app.settings.value.hidesListened = $0 })
+        } label: {
+            Image(icon: .filter)
+        }
+        .accessibilityLabel("Filter")
     }
 }

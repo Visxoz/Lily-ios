@@ -109,6 +109,10 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Each Library list's order, Recently added until chosen
     public var librarySorts: [LibraryList: LibrarySort] = [:]
     public var libraryLayout = LibraryLayout.grid
+    /// Shows listed oldest first by playlist ID, the rest newest first
+    public var oldestFirstShows: Set<String> = []
+    /// Shows' pages leave out episodes listened to
+    public var hidesListened = false
     public var newReleases = NewReleases.everyone
     /// Taptic taps as Lily's own controls are used
     public var haptics = true
@@ -348,6 +352,8 @@ public struct Settings: Codable, Equatable, Sendable {
             librarySorts[.albums] = .artist
         }
         file.read(&libraryLayout, .libraryLayout)
+        file.read(&oldestFirstShows, .oldestFirstShows)
+        file.read(&hidesListened, .hidesListened)
         file.read(&newReleases, .newReleases)
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)

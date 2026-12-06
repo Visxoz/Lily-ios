@@ -53,6 +53,11 @@ final class PageModel {
         if case .loaded(let page) = phase { page } else { nil }
     }
 
+    /// Asked of YouTube's copy as Hide listened shortens what shows, reading the page too so it updates with it
+    var sortsOldestFirst: Bool {
+        page != nil && source?.sortsOldestFirst == true
+    }
+
     /// The layouts of Home's shelves yet to come: neither sent (YouTube's may be dropped) nor shown.
     var shelvesToCome: [CardLayout?] {
         let arrived = Set(((source?.sections ?? []) + (page?.sections ?? [])).map(\.title))
@@ -252,6 +257,12 @@ final class PageModel {
             return arranging(page, by: artists) { $0.releases(by: artists) }
         }
         let page = route.listsPlaylists ? page.leavingOut(filed: app.filed) : page
+        if case .podcast(let show) = route {
+            let oldest = app.oldestFirstShows.contains(show)
+            // Sorted before listened go, so the cap counts every row loaded
+            let sorted = arranging(page, by: oldest) { $0.episodes(oldestFirst: oldest) }
+            return app.hidesListened ? sorted.leavingOut(listened: Set(app.player.listenedEpisodes)) : sorted
+        }
         guard route.sortsLibrary else { return page }
         let sorts = app.librarySorts
         return arranging(page, by: sorts) { $0.sorted(sorts, on: route) }

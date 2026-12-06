@@ -55,6 +55,32 @@ struct EpisodeMemoryTests {
         for n in 0...EpisodeMemory.speedLimit { memory.setSpeed(1.2, forShow: "PL\(n)") }
         #expect(memory.speed(of: episode("x", show: "PL0")) == nil)
         #expect(memory.speed(of: episode("x", show: "PL1")) == 1.2)
+        for n in 0...EpisodeMemory.listenedLimit { memory.setListened("e\(n)", true) }
+        #expect(!memory.isListened(episode("e0")) && memory.isListened(episode("e1")))
+    }
+
+    @Test func marksListenedAtTheEndOrByHand() {
+        var memory = EpisodeMemory()
+        let kept = episode("e")
+        memory.leave(kept, at: 900, length: 1800)
+        #expect(memory.part(of: kept) == 0.5, "the length played over the row's")
+        memory.leave(kept, at: 1790, length: 1800)
+        #expect(memory.isListened(kept) && memory.position(of: kept) == nil)
+        memory.leave(kept, at: 600, length: 1800)
+        #expect(memory.isListened(kept) && memory.position(of: kept) == 600, "heard again it keeps the mark")
+        memory.setListened(kept.id, false)
+        #expect(!memory.isListened(kept) && memory.position(of: kept) == nil, "and starts over")
+        memory.setListened(kept.id, true)
+        #expect(memory.isListened(kept))
+        memory.leave(song("a"), at: 199, length: 200)
+        #expect(!memory.isListened(song("a")))
+    }
+
+    @Test func readsAFileFromBeforeListenedMarks() throws {
+        let older = #"{"positions":[{"id":"e","value":600}],"speeds":[{"id":"PLshow","value":1.3}]}"#
+        let memory = try JSONDecoder().decode(EpisodeMemory.self, from: Data(older.utf8))
+        #expect(memory.position(of: episode("e")) == 600 && memory.speed(of: episode("x")) == 1.3)
+        #expect(!memory.isListened(episode("e")) && memory.part(of: episode("e")) == 600.0 / 3600, "the row's length stands in")
     }
 
     @Test func anEpisodePicksUpWhereItWasLeftAcrossLaunches() async throws {
@@ -157,6 +183,7 @@ struct EpisodeMemoryTests {
         rig.player.handle(.finished)
         await rig.settle()
         #expect(rig.store.load(EpisodeMemory.self, from: .episodes)?.position(of: episode("e")) == nil)
+        #expect(rig.store.load(EpisodeMemory.self, from: .episodes)?.isListened(episode("e")) == true)
         await rig.play([episode("e")])
         #expect(try #require(rig.audio.played.last).from == 0)
     }

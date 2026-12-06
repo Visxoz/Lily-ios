@@ -19,7 +19,8 @@ extension Renderers {
         let segments = columns.dropFirst().flatMap { Renderers.segments($0.runs) }
         let type = musicVideoType(watch)
         // An episode's show else its linked author is its artist, and its date takes the album's place
-        let episode = type == episodeType ? episodeDetails(segments) : nil
+        let dated = type == episodeType ? episodeDetails(segments) : nil
+        let episode = dated?.text
         var artists = episode == nil ? Self.artists(details, type: type, else: segments) : shows(details)
         if artists.isEmpty { artists = episode == nil ? context.artists : linkedArtists(details) }
         let fixed = renderer["fixedColumns"][0]
@@ -46,6 +47,7 @@ extension Renderers {
         )
         if context.entries { track.setVideoId = renderer["playlistItemData", "playlistSetVideoId"].string }
         if track.isUpload { track.uploadEntity = uploadEntity(in: renderer) }
+        track.published = dated?.day
         return track
     }
 
