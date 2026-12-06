@@ -80,6 +80,7 @@ extension PlayerController {
         let wanted = showSpeed ?? settings.value.speed
         guard audio.speed != wanted else { return }
         audio.speed = wanted
+        playbackSpeed = wanted
         nowPlaying?.speed = wanted
         publishPlayback()
     }

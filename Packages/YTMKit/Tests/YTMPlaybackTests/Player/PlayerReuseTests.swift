@@ -262,6 +262,17 @@ struct PlayerReuseTests {
         #expect(rig.audio.warmed.isEmpty, "the file playing is not fetched again")
     }
 
+    @Test func repeatOneShowsTheSongAgain() async throws {
+        let rig = await started()
+        rig.settings.value.repeatMode = .one
+        rig.player.apply(rig.settings.value)
+        await rig.play(songs("a"))
+        let shown = rig.player.presentations
+        await rig.tick(at: 190)
+        rig.player.handle(.advanced(id: try #require(rig.audio.next).id))
+        #expect(rig.player.current?.id == "a" && rig.player.presentations == shown + 1, "nothing else changes as it loops")
+    }
+
     @Test func aWholeSongReplaysFromTheCacheHoweverOldItsStream() async throws {
         let rig = await started().play(songs("a"))
         let resolves = { rig.music.calls.filter { $0 == "stream a" }.count }

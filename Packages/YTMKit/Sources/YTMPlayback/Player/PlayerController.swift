@@ -36,6 +36,10 @@ public struct MotionClip: Sendable {
     public internal(set) var duration = 0.0
     /// The playing episode's show's own speed, nil while it follows Settings
     public internal(set) var showSpeed: Double?
+    /// The speed in force
+    public internal(set) var playbackSpeed = 1.0
+    /// Bumped each time a song is shown, retries too, so the same one again, as on repeat, is seen
+    public internal(set) var presentations = 0
     /// The playing song's lyrics. They load while `showsLyrics` is set.
     public internal(set) var lyrics = LyricsState.idle
     /// Set while lyrics are on screen, so they load for each song.
@@ -78,7 +82,8 @@ public struct MotionClip: Sendable {
 
     /// Where the song has got to, in seconds. Cheap; not observed.
     public var currentTime: Double {
-        playback.itemID != nil ? audio.currentTime : playback.heldPosition
+        // Until it sounds the engine's clock may still be the last song's
+        playback.started ? audio.currentTime : playback.heldPosition
     }
 
     /// How far the song has downloaded from where it plays, from 0 to 1. Not observed, so pull it as `currentTime` is.
@@ -300,9 +305,6 @@ public struct MotionClip: Sendable {
 
     /// Nothing is loaded for the song shown.
     var isStopped: Bool { !playback.started && !playback.loading }
-
-    /// 0 while the engine has no song.
-    var enginePosition: Double { playback.itemID != nil ? audio.currentTime : 0 }
 
     var isAdvancing: Bool { isPlaying && playback.started && !playback.stalled }
 

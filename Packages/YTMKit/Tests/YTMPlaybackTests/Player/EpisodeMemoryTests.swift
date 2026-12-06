@@ -183,10 +183,10 @@ struct EpisodeMemoryTests {
         rig.music.set { $0.held = ["f"] }
         rig.player.play([episode("f")])
         await rig.yieldToTasks()
-        #expect(rig.audio.speed == 1, "the output runs on unchanged while the stream resolves")
+        #expect(rig.audio.speed == 1 && rig.player.playbackSpeed == 1, "the output runs on unchanged while the stream resolves")
         rig.music.release("f")
         await rig.settle()
-        #expect(rig.audio.speed == 1.3)
+        #expect(rig.audio.speed == 1.3 && rig.player.playbackSpeed == 1.3)
     }
 
     @Test func aRestoredEpisodeTakesItsShowsSpeed() async {

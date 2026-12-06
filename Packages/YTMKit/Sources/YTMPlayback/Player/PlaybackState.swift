@@ -27,7 +27,7 @@ struct PlaybackState {
     var skipWaits: UInt64?
     /// The engine's ID for the song, once it has it.
     var itemID: String?
-    /// Where the song is while the engine has none of it: restored, loading or stopped.
+    /// Where the song is until it sounds, restored, loading or stopped
     var heldPosition = 0.0
     /// A song whose connection dropped or output was refused, and its reopen tries
     var reopen: (id: String, tries: Int)? {

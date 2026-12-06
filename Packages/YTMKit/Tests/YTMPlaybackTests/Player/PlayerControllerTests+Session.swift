@@ -52,6 +52,27 @@ extension PlayerControllerTests {
         #expect(try #require(second.audio.played.last).from == 80)
     }
 
+    @Test func theShownPlaceWaitsForTheSongToSound() async {
+        let rig = await started().play(songs("a", "b"))
+        rig.player.next()
+        await rig.settle()
+        // The engine yet to reach the new song still counts the last one's
+        rig.audio.currentTime = 120
+        #expect(rig.player.currentTime == 0, "not the last song's place")
+        rig.player.seek(to: 50)
+        rig.audio.currentTime = 120
+        #expect(rig.player.currentTime == 50 && rig.audio.seeks == [50])
+        await rig.soundStarts()
+        rig.audio.currentTime = 51
+        #expect(rig.player.currentTime == 51)
+    }
+
+    @Test func aStopKeepsARestoredPlace() async {
+        let second = await restored(at: 42)
+        second.player.stop()
+        #expect(second.player.currentTime == 42)
+    }
+
     @Test func previousRestartsASongRestoredAtItsLastPlace() async throws {
         let second = await restored(at: 42)
         second.player.previous()

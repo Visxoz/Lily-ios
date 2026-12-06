@@ -80,11 +80,8 @@ extension PlayerController {
         let target = length > 0 ? max(min(seconds, length - 0.5), 0) : max(seconds, 0)
         if playback.itemID == nil || playback.reopening(current.id) { playback.resume = (current.id, target) }
         recorder.seeked()
-        if playback.itemID == nil {
-            playback.heldPosition = target
-        } else {
-            audio.seek(to: target)
-        }
+        if !playback.started { playback.heldPosition = target }
+        if playback.itemID != nil { audio.seek(to: target) }
         lastSeek = Seek(count: lastSeek.count + 1, to: target)
         publishPlayback(at: target)
     }
@@ -299,16 +296,16 @@ extension PlayerController {
     ) -> Bool {
         let tries = playback.reopenTry(id, position: currentTime)
         playback.started = false
+        playback.heldPosition = resumePosition()
         guard isPlaying, tries <= maxTries else {
             let playing = isPlaying
             if tries > maxTries { say(String(localized: gaveUp)) }
-            stopHolding()
+            stop()
             return playing
         }
         if tries == 1, let trying { say(String(localized: trying)) }
         playback.loading = true
         playback.itemID = nil
-        playback.heldPosition = resumePosition()
         updateBuffering()
         publishPlayback()
         let generation = playback.generation
@@ -324,20 +321,12 @@ extension PlayerController {
                 playback.loading = false
                 updateBuffering()
             } else if due.overslept {
-                stopHolding()
+                stop()
             } else {
                 startCurrent()
             }
         }
         return false
-    }
-
-    /// Stops on the song where it got to, so Play carries on
-    private func stopHolding() {
-        let held = resumePosition()
-        stop()
-        playback.heldPosition = held
-        publishPlayback()
     }
 
     /// A Premium stream or a downloaded file retries once on the free stream without counting a second play, else the next song plays until a few in a row fail
@@ -377,7 +366,7 @@ extension PlayerController {
     /// The system's media services restarted, taking the audio graph with them. The position is read first, as the
     /// rebuild stops the sound.
     func mediaServicesReset() {
-        let position = enginePosition
+        let position = currentTime
         audio.rebuild()
         if !isStopped { restartCurrent(from: position) }
     }
@@ -386,7 +375,7 @@ extension PlayerController {
     /// end it starts over.
     func restartCurrent(from position: Double? = nil) {
         guard let id = queue.current?.id else { return }
-        let position = position ?? enginePosition
+        let position = position ?? currentTime
         let carryOn = playback.started && (playback.duration <= 0 || position < playback.duration - 1)
         // A retry that fails before it sounds still carries the play
         let recorded = playback.playRecorded == playback.generation
@@ -398,7 +387,7 @@ extension PlayerController {
     /// Stops the sound, keeping the song shown where it got to.
     func stop() {
         keepEpisodePosition()
-        playback.heldPosition = enginePosition
+        playback.heldPosition = currentTime
         playback.started = false
         playback.loading = false
         playback.itemID = nil

@@ -50,6 +50,7 @@ extension PlayerController {
     func present(_ track: Track, at position: Double) {
         let newSong = current?.id != track.id
         current = track
+        presentations += 1
         // Shown now, the engine takes it as the item loads
         updateShowSpeed()
         // Now not next tick, so the new song gets the network
