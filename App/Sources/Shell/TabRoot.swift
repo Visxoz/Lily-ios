@@ -74,6 +74,16 @@ struct TabRoot<Content: View>: View {
                 TabBar(tab: tab)
             }
         }
+        .modifier(UnderNowPlaying())
+    }
+}
+
+/// iOS may keep drawing the tab under Now Playing, so its clocks rest, a view of its own so only this redraws
+private struct UnderNowPlaying: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.environment(\.offPage, app.nowPlayingShown)
     }
 }
 
