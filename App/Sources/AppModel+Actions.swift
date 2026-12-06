@@ -84,8 +84,16 @@ extension AppModel {
     }
 
     func addToPlaylist(_ track: Track) {
-        // From Now Playing the picker stacks on it.
-        if sheet == .nowPlaying { nowPlayingPicker = track } else { sheet = .addToPlaylist(track) }
+        addToPlaylist([track])
+    }
+
+    func addToPlaylist(_ tracks: [Track]) {
+        present(.addToPlaylist(tracks))
+    }
+
+    /// From Now Playing it stacks on it
+    private func present(_ wanted: AppSheet) {
+        if sheet == .nowPlaying { nowPlayingSheet = wanted } else { sheet = wanted }
     }
 
     func openArtist(of track: Track) {

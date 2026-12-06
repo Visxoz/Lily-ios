@@ -22,6 +22,12 @@ import Testing
         #expect(!YTMusic.succeeded(try json("{}")))
     }
 
+    @Test func addsOnlyTheSongsAPlaylistLacks() {
+        let held = ["aaaaaaaaaaa", "ccccccccccc"].map { Track(id: $0, title: $0) }
+        #expect(YTMusic.missing(["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"], from: held) == ["bbbbbbbbbbb", "ddddddddddd"])
+        #expect(YTMusic.missing(["aaaaaaaaaaa"], from: held).isEmpty)
+    }
+
     @Test func readsWhetherAChangeWasMade() throws {
         #expect(throws: Never.self) { try YTMusic.performed(try json(#"{"responseContext":{},"actions":[{"addToToastAction":{}}]}"#)) }
         #expect(throws: Never.self) { try YTMusic.performed(try json(#"{"responseContext":{}}"#)) }

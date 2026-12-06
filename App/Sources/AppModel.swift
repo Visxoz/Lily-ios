@@ -34,7 +34,7 @@ final class AppModel {
         // Else Now Playing would reopen with its picker or lyric card
         didSet {
             guard sheet != .nowPlaying else { return }
-            if nowPlayingPicker != nil { nowPlayingPicker = nil }
+            if nowPlayingSheet != nil { nowPlayingSheet = nil }
             if lyricShare != nil { lyricShare = nil }
         }
     }
@@ -42,8 +42,8 @@ final class AppModel {
     var nowPlayingShown = false
     /// iPhone Duo, which Settings offers fold to scrub on.
     var hasHinge = false
-    /// The playlist picker opened from Now Playing, shown over it so its open panel stays.
-    var nowPlayingPicker: Track?
+    /// A sheet opened from Now Playing, shown over it so its open panel stays
+    var nowPlayingSheet: AppSheet?
     /// The lyric card being made from Now Playing, shown over it likewise
     var lyricShare: LyricShare?
     /// Your files' pick being read, which may download from iCloud, here so leaving the screen keeps its Cancel

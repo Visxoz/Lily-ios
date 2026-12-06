@@ -19,9 +19,10 @@ extension YTMusic {
         _ = try await edit(endpoint, ["target": ["videoId": try Self.videoId(videoId)]])
     }
 
+    /// Each marked as holding the songs only when it holds them all
     @concurrent
-    public func playlists(adding videoId: String) async throws -> [PlaylistOption] {
-        let reply = try await edit("playlist/get_add_to_playlist", ["videoIds": [try Self.videoId(videoId)]])
+    public func playlists(adding videoIds: [String]) async throws -> [PlaylistOption] {
+        let reply = try await edit("playlist/get_add_to_playlist", ["videoIds": try videoIds.map(Self.videoId)])
         guard let options = PlaylistOption.list(in: reply) else {
             throw YTMError(.parse, String(localized: "YouTube didn't list your playlists."))
         }
@@ -29,9 +30,28 @@ extension YTMusic {
     }
 
     @concurrent
-    public func addToPlaylist(_ playlistId: String, videoIds: [String]) async throws {
+    func addToPlaylist(_ playlistId: String, videoIds: [String]) async throws {
         let actions = try videoIds.map { ["action": "ACTION_ADD_VIDEO", "addedVideoId": try Self.videoId($0)] }
         try await editPlaylist(playlistId, actions: actions)
+    }
+
+    /// YouTube refuses an add naming a song the playlist holds, so then only the ones it lacks go
+    /// Songs past `playlistLimit` read as missing so still refuse, page further should big playlists need it
+    @concurrent
+    public func addMissing(to playlistId: String, videoIds: [String]) async throws {
+        do {
+            try await addToPlaylist(playlistId, videoIds: videoIds)
+        } catch let error as YTMError where error.kind == .refused && videoIds.count > 1 {
+            let missing = Self.missing(videoIds, from: try await wholePlaylistTracks(playlistId))
+            guard missing.count < videoIds.count else { throw error }
+            guard !missing.isEmpty else { return }
+            try await addToPlaylist(playlistId, videoIds: missing)
+        }
+    }
+
+    static func missing(_ videoIds: [String], from held: [Track]) -> [String] {
+        let held = Set(held.map(\.id))
+        return videoIds.filter { !held.contains($0) }
     }
 
     /// The create call takes only so many songs, so the rest are added after.

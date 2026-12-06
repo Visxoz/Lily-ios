@@ -32,12 +32,10 @@ struct RootView: View {
                 TabRoot(tab: .search, transition: transition) { SearchScreen() }
             }
         }
-        .sheet(item: presented { $0 != .nowPlaying }) { sheet in
-            SheetContent(sheet: sheet, transition: transition)
-        }
+        .sheet(item: presented { $0 != .nowPlaying }) { SheetContent(sheet: $0) }
         // Full screen rather than a sheet, so a swipe down is the zoom's own close, not a slide away then a zoom.
-        .fullScreenCover(item: presented { $0 == .nowPlaying }) { sheet in
-            SheetContent(sheet: sheet, transition: transition)
+        .fullScreenCover(item: presented { $0 == .nowPlaying }) {
+            SheetContent(sheet: $0).navigationTransition(.zoom(sourceID: app.tab, in: transition))
         }
         .environment(\.theme, app.theme)
         .preferredColorScheme(app.theme.preferredScheme)
@@ -101,9 +99,8 @@ private struct TabLabel: View {
 }
 
 /// Each with the toast over it, since a sheet covers the tabs' own.
-private struct SheetContent: View {
+struct SheetContent: View {
     let sheet: AppSheet
-    let transition: Namespace.ID
 
     @Environment(AppModel.self) private var app
 
@@ -112,7 +109,6 @@ private struct SheetContent: View {
             switch sheet {
             case .nowPlaying:
                 NowPlayingScreen()
-                    .navigationTransition(.zoom(sourceID: app.tab, in: transition))
             case .settings:
                 SettingsScreen()
             case .signIn:
@@ -125,8 +121,8 @@ private struct SheetContent: View {
                     try await MotionArtwork.shared.signInToSpotify(cookie: cookie)
                     app.player.refreshMotion()
                 }
-            case .addToPlaylist(let track):
-                PlaylistPickerSheet(track: track)
+            case .addToPlaylist(let tracks):
+                PlaylistPickerSheet(tracks: tracks)
             case .moveToFolder(let card):
                 FolderPickerSheet(card: card)
             case .fillFolder(let id):

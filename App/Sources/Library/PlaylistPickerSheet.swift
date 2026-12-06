@@ -2,12 +2,15 @@ import SwiftUI
 import YTMCore
 
 struct PlaylistPickerSheet: View {
-    let track: Track
+    /// One song from its menu, or the songs picked on a page
+    let tracks: [Track]
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var playlists: [PlaylistOption]?
+    /// Ticked to save to them all at once
+    @State private var picked = Set<PlaylistOption.ID>()
     @State private var naming = false
     @State private var title = ""
 
@@ -16,6 +19,15 @@ struct PlaylistPickerSheet: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .sheetChrome("Save to playlist", dismiss: dismiss, theme: theme)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") {
+                            saveToPicked()
+                            dismiss()
+                        }
+                        .disabled(picked.isEmpty)
+                    }
+                }
                 .alert("New playlist", isPresented: $naming) {
                     TextField("Title", text: $title)
                     Button("Cancel", role: .cancel) {}
@@ -39,10 +51,17 @@ struct PlaylistPickerSheet: View {
             }
             .padding(24)
         } else if let playlists {
+            // One ternary each, as string extraction skips literals in nested ones
+            let has: LocalizedStringResource = tracks.count == 1 ? "Has this song" : "Has these songs"
             PickerList {
                 PickerRow(title: "New playlist", new: true) { naming = true }
                 ForEach(playlists) { playlist in
-                    PickerRow(title: "\(playlist.title)", tick: playlist.contains ? "Has this song" : nil) { add(to: playlist) }
+                    let pick: LocalizedStringResource? = picked.contains(playlist.id) ? "Picked" : nil
+                    let tick: LocalizedStringResource? = playlist.contains ? has : pick
+                    PickerRow(title: "\(playlist.title)", tick: tick) {
+                        if picked.remove(playlist.id) == nil { picked.insert(playlist.id) }
+                    }
+                    .disabled(playlist.contains)
                 }
                 if playlists.isEmpty {
                     Text("You have no playlists of your own yet.")
@@ -56,51 +75,64 @@ struct PlaylistPickerSheet: View {
         }
     }
 
+    /// Each song once, as copies of one in a playlist share an ID and YouTube refuses an add naming one twice
+    private var ids: [String] {
+        var seen = Set<String>()
+        return tracks.map(\.id).filter { seen.insert($0).inserted }
+    }
+
     private func load() async {
-        guard app.isSignedIn else { return }
-        do {
-            playlists = try await app.api.playlists(adding: track.id)
-        } catch let error where !Task.isCancelled {
-            app.showToast("Couldn't load your playlists: \(sentence(for: error))")
-            dismiss()
-        } catch {
-            // Closed while loading.
+        guard app.isSignedIn else {
+            return
+        }
+        await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
+            playlists = try await app.api.playlists(adding: ids)
         }
     }
 
-    private func add(to playlist: PlaylistOption) {
-        dismiss()
-        guard !playlist.contains else {
-            app.showToast("Already in \u{201C}\(playlist.title)\u{201D}")
-            return
+    /// One after another, as YouTube takes edits in turn, then one toast for the lot naming any that failed
+    /// A new playlist goes last, in the same toast
+    private func saveToPicked(named new: String? = nil) {
+        let (app, ids, tracks) = (app, ids, tracks)
+        var steps: [(title: String, run: () async throws -> Void)] = (playlists ?? []).filter { picked.contains($0.id) }.map { playlist in
+            (title: playlist.title, run: {
+                try await app.api.addMissing(to: playlist.id, videoIds: ids)
+                // Shown afresh, with the song, when next opened.
+                app.forget(.playlist(playlist.id))
+            })
         }
-        save(to: playlist.title) { [app, id = track.id] in
-            try await app.api.addToPlaylist(playlist.id, videoIds: [id])
-            // Shown afresh, with the song, when next opened.
-            app.forget(.playlist(playlist.id))
+        if let new {
+            steps.append((title: new, run: {
+                _ = try await app.api.createPlaylist(title: new, videoIds: ids)
+                app.forget(.library)
+                app.forget(.libraryPlaylists)
+            }))
+        }
+        guard !steps.isEmpty else { return }
+        Task { [steps] in
+            var failed: [String] = []
+            var reason = ""
+            for step in steps {
+                do {
+                    try await step.run()
+                } catch {
+                    if failed.isEmpty { reason = sentence(for: error) }
+                    failed.append("\u{201C}\(step.title)\u{201D}")
+                }
+            }
+            if !failed.isEmpty {
+                app.showToast("Couldn't save to \(ListFormatter.localizedString(byJoining: failed)): \(reason)")
+            } else if let only = steps.first, steps.count == 1 {
+                app.showToast("Saved to \u{201C}\(only.title)\u{201D}")
+            } else {
+                app.showToast("Saved to \(steps.count) playlists")
+            }
         }
     }
 
     private func create() {
-        let title = title.trimmingCharacters(in: .whitespaces)
+        // The ones ticked too, so making one never drops them
+        saveToPicked(named: title.trimmingCharacters(in: .whitespaces))
         dismiss()
-        save(to: title) { [app, id = track.id] in
-            _ = try await app.api.createPlaylist(title: title, videoIds: [id])
-            app.forget(.library)
-            app.forget(.libraryPlaylists)
-        }
-    }
-
-    /// Runs a save past the sheet's closing, then says how it went.
-    private func save(to title: String, _ work: @escaping () async throws -> Void) {
-        let app = app
-        Task {
-            do {
-                try await work()
-                app.showToast("Saved to \u{201C}\(title)\u{201D}")
-            } catch {
-                app.showToast("Couldn't save to \u{201C}\(title)\u{201D}: \(sentence(for: error))")
-            }
-        }
     }
 }
