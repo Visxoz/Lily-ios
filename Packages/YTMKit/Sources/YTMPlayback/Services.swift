@@ -25,6 +25,7 @@ protocol MusicService: Sendable {
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool
     func sung(videoId: String) async throws -> [Range<Double>]?
     func markers(videoId: String) async throws -> Markers
+    func skipSegments(videoId: String, categories: Set<SegmentCategory>) async throws -> [SkipSegment]
     func rating(videoId: String) async throws -> Rating
     func rate(videoId: String, _ rating: Rating) async throws
     func createPlaylist(title: String, videoIds: [String]) async throws -> String
@@ -62,7 +63,7 @@ extension YTMusic: MusicService {
     func pause()
     func resume()
     func stop(keepingOutput: Bool)
-    func seek(to seconds: Double)
+    func seek(to seconds: Double, blending: Bool)
     func rebuild()
     func cachedRecords(prefix: String) async -> [Data]
     func removeCachedCopy(_ key: String)

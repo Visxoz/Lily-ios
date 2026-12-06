@@ -351,6 +351,8 @@ import YTMCore
         case .success(let stream):
             index.songs[track.id] = DownloadedSong(track: track, stream: stream, added: .now)
             if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveNow() } }
+            // Kept with the download, so it skips offline too
+            lyrics.player?.fetchSegments(for: track)
         case .failure(AudioFailure.storage):
             if !outOfRoom { toasts.yield(String(localized: "There's no room to download more songs. Free some space and try again.")) }
             outOfRoom = true

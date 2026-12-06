@@ -67,6 +67,9 @@ extension PlayerController {
         syncPremiumStatus()
         extendWithRadioIfEnding()
         prefetchNext()
+        // Only for a video never warmed, and once it sounds, so the start never waits on it
+        if let current { fetchSegments(for: current) }
+        armSegmentSkip(at: currentTime)
     }
 
     /// The one place a play is recorded.

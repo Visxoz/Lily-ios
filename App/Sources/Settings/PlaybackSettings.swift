@@ -68,6 +68,7 @@ struct PlaybackSettings: View {
                 isOn: $settings.value.pauseAtZeroVolume
             )
         }
+        SkipSegmentRows()
         SettingSection(title: "Radio and autoplay") {
             ToggleRow(
                 label: "Autoplay",

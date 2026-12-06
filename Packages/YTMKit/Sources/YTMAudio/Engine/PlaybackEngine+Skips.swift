@@ -13,8 +13,9 @@ extension PlaybackEngine {
     func blend(into item: AudioItem, from seconds: Double, within: Bool = false) -> Bool {
         guard !paused, graph.held == 0, playerRunning, skippedFrom == nil, let from = heard, producing === from,
               from.warp == nil, fade == nil, !scheduled.isEmpty else { return false }
-        dropNext()
-        guard let track = open(item, at: seconds, announcingStart: true) else {
+        // A planned fade was from the old copy
+        if within { plan = nil } else { dropNext() }
+        guard let track = open(item, at: seconds, announcingStart: !within) else {
             clear()
             return true
         }
@@ -29,6 +30,14 @@ extension PlaybackEngine {
             }
         }
         return true
+    }
+
+    /// Blends to the new place as a skip does when the whole file is on the phone, so nothing downloads twice
+    func seek(to seconds: Double, blending: Bool, session: UInt64) {
+        guard session == self.session, let item = heard?.item else { return }
+        if blending, item.url.isFileURL || cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil,
+           blend(into: item, from: max(seconds, 0), within: true) { return }
+        seek(to: seconds, session: session)
     }
 
     func cutSkip() {

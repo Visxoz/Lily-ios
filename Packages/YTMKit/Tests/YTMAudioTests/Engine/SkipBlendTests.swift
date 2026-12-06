@@ -62,6 +62,34 @@ struct SkipBlendTests {
         #expect(!playback.events.contains(.advanced(id: "two")) && !playback.events.contains(.finished), "a play, not a crossing")
     }
 
+    @Test func aBlendedSeekBlendsWithinTheItemKeepingTheNext() async throws {
+        let files = try self.files()
+        let playback = OfflinePlayback(source: MemoryByteSource(files: files))
+        let (one, two) = (try AudioItem.fixture("one", in: files), try AudioItem.fixture("two", in: files))
+        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
+        let before = await playback.render(seconds: 1)
+        // Whole in the play cache, as only then does a seek blend
+        await downloaded(playback)
+        playback.engine.send { engine in
+            engine.setNext(two, .gapless, session: 1)
+            engine.seek(to: 3, blending: true, session: 1)
+        }
+        await downloaded(playback)
+        let output = await playback.render(seconds: 1)
+        let outgoing = try DecodableFile("one", in: files).decode(from: Int64(before.count))
+        let incoming = try DecodableFile("one", in: files).decode(from: 144_000)
+        let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
+        let mixed = (0..<length).map { frame in
+            let angle = Double(frame) / Double(length) * .pi / 2
+            return outgoing[frame] * Float(cos(angle)) + incoming[frame] * Float(sin(angle))
+        }
+        #expect(largestError(output[480..<length], mixed[480...]) < 1e-5, "equal-power curves from where it played into the new place")
+        #expect(largestError(output[length..<length + 10_000], incoming[length...]) < 1e-6, "the new place alone after")
+        // Scheduled ahead past the end by now, so it may already follow on
+        #expect(await playback.state { [$0.next, $0.producing].contains { $0?.item.id == "two" } }, "the next kept")
+        #expect(playback.events.filter { $0 == .started(id: "one") }.count == 1 && !playback.events.contains(.advanced(id: "one")), "announced as nothing new")
+    }
+
     @Test func cutsToAnItemOfAnotherRate() async throws {
         let files = try self.files(two: Fixtures.aacMP4(Fixtures.signal(frames: 88_200)))
         let (playback, _) = try await skipping(to: "two", files)

@@ -24,6 +24,8 @@ enum HTTP {
         "open.spotify.com", "open.spotifycdn.com", "api-partner.spotify.com", "spclient.wg.spotify.com", "canvaz.scdn.co",
         "api.deezer.com", "api.tidal.com", "resources.tidal.com",
         "lrc.red", "lrclib.net", "mobileservice.kugou.com", "krcs.kugou.com", "lyrics.api.dacubeking.com",
+        // SponsorBlock's parts to skip
+        "sponsor.ajay.app",
     ]
     /// Fetched only by callers naming it, never from a response
     static let githubFiles = "raw.githubusercontent.com"

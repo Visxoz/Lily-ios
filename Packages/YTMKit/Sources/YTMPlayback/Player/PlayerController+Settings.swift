@@ -134,6 +134,10 @@ extension PlayerController {
             dropQueuedNext()
         }
         if old.transition != new.transition { prefetchSung() }
+        if old.skipSegments != new.skipSegments {
+            showSegments()
+            if let current { fetchSegments(for: current) }
+        }
     }
 
     /// Reaches the engine only with a correction saved

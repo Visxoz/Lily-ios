@@ -140,6 +140,8 @@ extension PlayerController {
 
     /// `keep` decides once it lands, a `guess` never counts for Premium
     func resolveAhead(_ track: Track, guess: Bool = false, keep: @escaping @MainActor (PlayerController) -> Bool = { _ in true }) {
+        // Before the guards, as a download needs no resolve but may still have parts to skip
+        if !guess { fetchSegments(for: track) }
         // The engine holds the queued song's stream; one that failed to open resolves afresh.
         guard localStream(track.id) == nil, heldStream(track.id) == nil,
               gapless.queued?.trackID != track.id || gapless.queuedFailed else { return }

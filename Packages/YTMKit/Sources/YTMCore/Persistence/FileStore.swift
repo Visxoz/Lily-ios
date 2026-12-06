@@ -21,6 +21,8 @@ public enum StoreFile: String, Sendable {
     case episodes
     /// The user's own files, per phone
     case files
+    /// SponsorBlock's parts of videos played or downloaded
+    case segments
 
     /// Left out of backups as the copies it lists are, so a restore never brings it back without them
     var leftOutOfBackups: Bool { self == .files }

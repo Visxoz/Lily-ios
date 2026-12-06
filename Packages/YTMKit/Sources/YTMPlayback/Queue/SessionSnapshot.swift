@@ -59,6 +59,7 @@ extension PlayerController {
         sessionSaving.cancel()
         writeSession()
         episodeSaving.flush { saveEpisodes() }
+        segmentSaving.flush { saveSegments() }
         history.saveNow()
         recorder.addToReplay(plays: 0)
         settings.saveNow()

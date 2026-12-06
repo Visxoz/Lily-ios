@@ -60,6 +60,8 @@ public struct MotionClip: Sendable {
     public internal(set) var markers: Markers?
     /// Why they failed, cleared as they're asked again
     public internal(set) var markersError: String?
+    /// The playing video's parts SponsorBlock says to skip, empty for none
+    public internal(set) var segments: [SkipSegment] = []
     /// How the account rated the song playing; `.none` signed out.
     public internal(set) var rating = Rating.none {
         didSet { nowPlaying?.setLike(isLiked: rating == .like, enabled: signedIn) }
@@ -84,6 +86,8 @@ public struct MotionClip: Sendable {
     /// Messages for the user. One consumer, which must live as long as the player: cancelling the loop that reads
     /// it ends the stream for good.
     public nonisolated let toasts: AsyncStream<String>
+    /// Each part skipped, one consumer as for toasts
+    public nonisolated let segmentSkips: AsyncStream<SkippedSegment>
 
     /// Where the song has got to, in seconds. Cheap; not observed.
     public var currentTime: Double {
@@ -110,6 +114,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var nowPlaying: NowPlayingCenter?
     @ObservationIgnored private var audioSession: AudioSessionController?
     @ObservationIgnored private let toastSink: AsyncStream<String>.Continuation
+    @ObservationIgnored let segmentSkipSink: AsyncStream<SkippedSegment>.Continuation
 
     // MARK: State, never observed
 
@@ -136,6 +141,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var markersFor: String?
     /// Failures are never kept
     @ObservationIgnored var markersCache: [String: Markers] = [:]
+    @ObservationIgnored var skipping = SegmentSkipping()
+    @ObservationIgnored let segmentSaving = Debounce()
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
     /// Block AI music's failed loads in a row
@@ -199,6 +206,7 @@ public struct MotionClip: Sendable {
         replay = ReplayStore(store: store)
         recorder = PlayRecorder(history: history, replay: replay, settings: settings, music: music, scrobbling: scrobbling)
         (toasts, toastSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
+        (segmentSkips, segmentSkipSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         downloads = Downloads(music: music, chooser: chooser, settings: settings, history: history, store: store, toasts: toastSink)
         downloads.lyrics.player = self
         if system {
@@ -222,10 +230,11 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, skipping.timer] {
             task?.cancel()
         }
         toastSink.finish()
+        segmentSkipSink.finish()
     }
 
     /// Shows the last launch's song, paused. Its network work waits until `launchLoad` returns, so it doesn't compete
@@ -240,6 +249,7 @@ public struct MotionClip: Sendable {
         async let session = SessionSnapshot.load(from: store)
         async let picks = Self.readLyricsPicks(store)
         async let episodesRead = Self.readEpisodes(store)
+        async let segmentsRead: Void = loadSegments()
         async let historyRead: Void = history.load()
         // Megabytes nothing at launch waits on
         Task { await replay.load() }
@@ -259,6 +269,7 @@ public struct MotionClip: Sendable {
             episodes = read
             episodesLoaded = true
         }
+        await segmentsRead
         let restored = restoreSession(await session)
         let rating = ratingGeneration
         Task { [weak self] in
@@ -294,6 +305,8 @@ public struct MotionClip: Sendable {
         updateGapless(at: position)
         readAhead()
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)
+        // Last, as a skip moves the position the rest went by
+        armSegmentSkip(at: position)
     }
 
     /// The position heard to, nil before the song sounds

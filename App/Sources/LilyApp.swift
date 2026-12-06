@@ -37,6 +37,7 @@ struct LilyApp: App {
                 Task { await app.player.replay.load() }
                 Task { await app.player.files.load() }
                 Task { await app.player.loadEpisodes() }
+                Task { await app.player.loadSegments() }
             default:
                 break
             }

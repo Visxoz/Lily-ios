@@ -77,15 +77,23 @@ extension PlayerController {
 
     /// Kept short of the song's very end. With nothing loaded yet, or while it is opened again, it starts there.
     public func seek(to seconds: Double) {
+        // Parts from where it lands play again so get skipped again
+        if !skipping.passed.isEmpty { skipping.passed = skipping.passed.filter { $0 < seconds } }
+        move(to: seconds)
+    }
+
+    /// A seek that leaves the parts already skipped be, for a skip and its Undo
+    func move(to seconds: Double, blending: Bool = false) {
         guard let current else { return }
         let length = playback.duration
         let target = length > 0 ? max(min(seconds, length - 0.5), 0) : max(seconds, 0)
         if playback.itemID == nil || playback.reopening(current.id) { playback.resume = (current.id, target) }
         recorder.seeked()
         if !playback.started { playback.heldPosition = target }
-        if playback.itemID != nil { audio.seek(to: target) }
+        if playback.itemID != nil { audio.seek(to: target, blending: blending && settings.value.fadeOnSkip) }
         lastSeek = Seek(count: lastSeek.count + 1, to: target)
         publishPlayback(at: target)
+        armSegmentSkip(at: target)
     }
 
     /// Back when negative, from where it plays or will start

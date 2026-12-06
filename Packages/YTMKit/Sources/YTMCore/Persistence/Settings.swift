@@ -36,6 +36,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var fadeOnSkip = false
     /// Cuts silence before each song's first sound and after its last
     public var skipSilence = false
+    /// SponsorBlock's parts skipped in music videos and episodes
+    public var skipSegments: Set<SegmentCategory> = [.musicOfftopic]
     /// Pauses as the device playing is unplugged, rather than carrying on through the next.
     public var pauseOnUnplug = true
     /// Pauses at zero system volume, staying paused until Play
@@ -297,6 +299,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&automix, .automix)
         file.read(&fadeOnSkip, .fadeOnSkip)
         file.read(&skipSilence, .skipSilence)
+        // One by one, so a kind unknown here loses only itself
+        if let categories: [SegmentCategory] = file.readEach(.skipSegments) { skipSegments = Set(categories) }
         file.read(&pauseOnUnplug, .pauseOnUnplug)
         file.read(&pauseAtZeroVolume, .pauseAtZeroVolume)
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }

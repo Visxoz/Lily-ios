@@ -142,6 +142,8 @@ extension PlayerController {
         present(track, at: 0)
         recordPlay()
         show(queued.prefetched.stream)
+        // As at a first sound, for one not asked about ahead
+        fetchSegments(for: track)
         // Kept for previous, a jump back or repeat one, as `play` keeps its song.
         prefetcher.storePlaying(track.id, queued.prefetched)
         updateBuffering()

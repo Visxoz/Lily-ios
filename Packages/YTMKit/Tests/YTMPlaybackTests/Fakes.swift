@@ -43,6 +43,7 @@ final class FakeMusic: MusicService {
         var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
         var sung: [String: [Range<Double>]] = [:]
         var markers: [String: Markers] = [:]
+        var segments: [String: [SkipSegment]] = [:]
         var songVersions: [String: Track] = [:]
         /// Playlists and albums as `page` and `loadStep` serve them, a batch at a time.
         var playlistBatches: [String: [[Track]]] = [:]
@@ -238,6 +239,10 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.markers[videoId] } ?? Markers(replays: nil, chapters: [])
     }
 
+    func skipSegments(videoId: String, categories: Set<SegmentCategory>) async throws -> [SkipSegment] {
+        state.withLock { $0.segments[videoId] } ?? []
+    }
+
     func rating(videoId: String) async throws -> Rating {
         state.withLock { $0.ratings[videoId] } ?? .none
     }
@@ -344,7 +349,7 @@ final class FakeMusic: MusicService {
         log.append("stop")
     }
 
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double, blending: Bool) {
         seeks.append(seconds)
         currentTime = seconds
     }

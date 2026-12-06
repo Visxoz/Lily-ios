@@ -51,6 +51,7 @@ extension PlayerController {
         let newSong = current?.id != track.id
         current = track
         presentations += 1
+        forgetSegments()
         // Shown now, the engine takes it as the item loads
         updateShowSpeed()
         // Now not next tick, so the new song gets the network
@@ -86,6 +87,7 @@ extension PlayerController {
             duration = length
             nowPlaying?.setDuration(length)
         }
+        showSegments()
     }
 
     /// Loads the playing song's lyrics, unless they are shown or loading.

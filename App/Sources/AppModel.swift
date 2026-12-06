@@ -168,6 +168,12 @@ final class AppModel {
         Task { [weak self, toasts = player.toasts] in
             for await message in toasts { self?.showToast("\(message)") }
         }
+        Task { [weak self, skips = player.segmentSkips] in
+            for await skipped in skips {
+                guard let self else { return }
+                showToast(skipped.category.skippedMessage, undo: skipped.undoable ? { [player] in player.undoSkip(skipped) } : nil)
+            }
+        }
     }
 
     /// Signed in, Home's feed is asked for at once and the launch's other requests wait for it (two seconds at most).

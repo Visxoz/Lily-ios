@@ -13,12 +13,16 @@ struct Scrubber: View {
         let length = player.duration
         let total = Formatting.duration(Int(length))
         let chapters = player.current?.isEpisode == true ? player.markers?.chapters ?? [] : []
+        let segments = player.segments
         // Inside the bar only, none while the length is 0 as nan and infinity fail both
-        let marks = chapters.map { $0.start / length }.filter { $0 > 0 && $0 < 1 }
+        // Sorted, as the gaps are cut in order
+        let edges: [Double] = chapters.map(\.start) + segments.flatMap { [$0.start, $0.end] }
+        let marks: [Double] = edges.map { $0 / length }.filter { $0 > 0 && $0 < 1 }.sorted()
         Playhead(interval: 0.25, held: scrubbing != nil) { time in
             let position = scrubbing.map { $0 * length } ?? time
             let played = Formatting.duration(Int(position))
-            let chapter = chapters.index(at: position).map { chapters[$0].title }
+            let skipped = segments.first { $0.start <= position && position < $0.end }.map { String(localized: $0.category.name) }
+            let chapter = skipped ?? chapters.index(at: position).map { chapters[$0].title }
             VStack(spacing: 0) {
                 BarSlider(
                     value: length > 0 ? position / length : 0,

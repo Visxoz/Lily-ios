@@ -187,9 +187,10 @@ import Network
         engine.send { $0.rebuildGraph() }
     }
 
-    public func seek(to seconds: Double) {
+    /// Blending blends from where it plays as a skip does, where it can
+    public func seek(to seconds: Double, blending: Bool = false) {
         let session = session
-        engine.send { $0.seek(to: seconds, session: session) }
+        engine.send { $0.seek(to: seconds, blending: blending, session: session) }
     }
 
     /// Of the sound heard; cheap enough to read every frame.
