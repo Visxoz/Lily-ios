@@ -11,6 +11,7 @@ struct ReplayScreen: View {
         Group {
             if replay.stats.isEmpty {
                 PageStatus(phase: .empty("Play some music and your Replay builds here."), tint: Theme.routeTint(.replay))
+                    .overlay(alignment: .bottom) { ImportHistoryRow().padding(.bottom, Metrics.pageBottom) }
             } else {
                 ReplayContent(replay: replay)
             }
@@ -77,6 +78,8 @@ private struct ReplayContent: View {
                     ForEach(Self.sections(summary), id: \.title) { SectionRows(section: $0, width: 0) }
                 }
                 ReplayExtrasView(extras: extras, milestones: milestones)
+                ImportHistoryRow()
+                    .padding(.top, 40)
                 ClearRow()
             }
             .padding(.bottom, Metrics.pageBottom)

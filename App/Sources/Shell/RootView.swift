@@ -135,6 +135,8 @@ struct SheetContent: View {
                 PlaylistImportSheet(file: file)
             case .importFromSpotify:
                 SpotifyImportSheet()
+            case .importHistory(let request):
+                HistoryImportSheet(request: request)
             case .addFiles(let picked):
                 FileImportSheet(picked: picked)
             }

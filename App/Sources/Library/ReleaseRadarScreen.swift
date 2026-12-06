@@ -3,6 +3,8 @@ import YTMCore
 
 /// Shows the saved radar, reading due artists while open
 struct ReleaseRadarScreen: View {
+    private static let replaySongs = 300
+
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var radar: ReleaseRadar?
@@ -57,7 +59,13 @@ struct ReleaseRadarScreen: View {
         reading = generation
         defer { if reading == generation { reading = nil } }
         let library = app.isSignedIn ? app.keptPage(.library)?.page : nil
-        let fresh = await app.api.refreshReleaseRadar(radar, library: library, sorts: app.librarySorts, heard: app.history.history.heard, at: .now)
+        // Replay's most played after, so listening imported from elsewhere counts too
+        let recent = app.history.history.heard
+        await app.player.replay.load()
+        let played = await offMain { [stats = app.player.replay.stats, top = Self.replaySongs] in stats.mostPlayed(top: top) }
+        let ids = Set(recent.map(\.id))
+        let heard = recent + played.filter { !ids.contains($0.id) }
+        let fresh = await app.api.refreshReleaseRadar(radar, library: library, sorts: app.librarySorts, heard: heard, at: .now)
         guard generation == app.accountGeneration else { return }
         if fresh.radar != radar { app.api.saveReleaseRadar(fresh.radar) }
         self.radar = fresh.radar

@@ -134,6 +134,22 @@ public actor ScrobbleService {
         }
     }
 
+    /// The Last.fm account's scrobbles in `window`, `progress` given pages read and pages in all
+    public func scrobbles(in window: DateInterval, progress: @Sendable (Int, Int) async -> Void) async throws -> ListeningHistory {
+        let signedOut = YTMError(.notSignedIn, String(localized: "Connect Last.fm in Settings first."))
+        guard case .lastFM(let keys) = client, let user = session?.name else { throw signedOut }
+        do {
+            return try await LastFMAPI.scrobbles(of: user, in: window, keys: keys, progress: progress)
+        } catch let failure as Failure {
+            let error = switch failure {
+            case .signedOut: signedOut
+            case .invalidKeys: YTMError(.refused, String(localized: "\(name) didn't accept this build's API key."))
+            case .notYetAllowed, .rejected, .failed: YTMError(.network, String(localized: "Last.fm couldn't send your scrobbles. Try again later."))
+            }
+            throw error
+        }
+    }
+
     public func scrobble(_ track: Track, startedAt: Date) async {
         guard session != nil, let play = Play(track, at: startedAt) else { return }
         pending.push(play)

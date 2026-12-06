@@ -117,6 +117,10 @@ public struct ReplayStats: Codable, Sendable {
     /// Newest first
     private(set) var months: [Month] = []
     private(set) var tracks: [String: Song] = [:]
+    /// When Lily's own plays began, nil before the first
+    private(set) var since: Date?
+    /// Spans already imported, so a file read again adds nothing
+    var imports: [Imported] = []
 
     public init() {}
 
@@ -130,11 +134,13 @@ public struct ReplayStats: Codable, Sendable {
             track.id, Song(track), Tally(plays: plays, seconds: Int(seconds.rounded())),
             in: ReplayMonth(parts), day: parts.day, hour: parts.hour
         )
+        if changed { since = min(since ?? date, date) }
         return changed
     }
 
     /// Plays recorded before the saved file was read
     public mutating func merge(_ newer: ReplayStats) {
+        if let theirs = newer.since { since = min(since ?? theirs, theirs) }
         for month in newer.months {
             for (id, tally) in month.songs {
                 if let song = newer.tracks[id] { add(id, song, tally, in: month.key) }
@@ -210,6 +216,12 @@ public struct ReplayStats: Codable, Sendable {
         return seconds.map(Self.minutes)
     }
 
+    /// Most played over all time, by ID on a tie so each call keeps the same songs
+    public func mostPlayed(top count: Int) -> [Track] {
+        let ranked = playsByID().sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        return Array(ranked.lazy.compactMap { id, _ in tracks[id]?.track(id: id) }.prefix(count))
+    }
+
     /// Each song's plays over every month kept
     func playsByID() -> [String: Int] {
         var plays: [String: Int] = [:]
@@ -278,6 +290,18 @@ public struct ReplayStats: Codable, Sendable {
     /// Ties to the longer heard, then by name for a stable order
     private static func top<Item>(_ ranked: some Sequence<Ranked<Item>>, _ count: Int, name: (Item) -> String) -> [Ranked<Item>] {
         Array(ranked.sorted { $0.tally != $1.tally ? $0.tally > $1.tally : name($0.item) < name($1.item) }.prefix(count))
+    }
+}
+
+extension ReplayStats {
+    /// Files from before imports hold Lily's own plays alone, so those began with the oldest month
+    public init(from decoder: any Decoder) throws {
+        let file = try decoder.container(keyedBy: CodingKeys.self)
+        months = try file.decode([Month].self, forKey: .months)
+        tracks = try file.decode([String: Song].self, forKey: .tracks)
+        imports = try file.decodeIfPresent([Imported].self, forKey: .imports) ?? []
+        let oldest = file.contains(.imports) ? nil : months.last.flatMap { Calendar.autoupdatingCurrent.date(from: DateComponents(year: $0.key.year, month: $0.key.month)) }
+        since = try file.decodeIfPresent(Date.self, forKey: .since) ?? oldest
     }
 }
 

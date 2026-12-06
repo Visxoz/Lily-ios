@@ -15,6 +15,7 @@ enum AppSheet: Identifiable, Hashable {
     case fillFolder(UUID)
     case importPlaylist(PlaylistFile)
     case importFromSpotify
+    case importHistory(HistoryImport)
     case addFiles(PickedFiles)
 
     var id: Self { self }

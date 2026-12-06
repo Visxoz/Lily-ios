@@ -52,6 +52,30 @@ import YTMCore
         saving.schedule { [weak self] in self?.write() }
     }
 
+    /// Another app's plays with the songs found for them, false when nothing was new, nil while the file is locked
+    public func add(_ history: ListeningHistory, songs: [ImportRow: Track]) async -> Bool? {
+        await load()
+        guard loaded else { return nil }
+        while true {
+            let (start, stats) = (revision, stats)
+            let added = await Self.adding(history, songs: songs, to: stats)
+            // A play or clear meanwhile means adding again to what's there now
+            guard revision == start else { continue }
+            guard let added else { return false }
+            self.stats = added
+            revision += 1
+            saving.cancel()
+            write()
+            return true
+        }
+    }
+
+    @concurrent
+    private static func adding(_ history: ListeningHistory, songs: [ImportRow: Track], to stats: ReplayStats) async -> ReplayStats? {
+        var stats = stats
+        return stats.add(history, songs: songs, calendar: .autoupdatingCurrent) ? stats : nil
+    }
+
     /// Writes waiting changes, as on leaving the foreground
     func saveNow() {
         saving.flush { write() }
