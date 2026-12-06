@@ -276,6 +276,7 @@ final class PageModel {
             return app.hidesListened ? sorted.leavingOut(listened: Set(app.player.listenedEpisodes)) : sorted
         }
         if route.listsPlaylists { page = page.leavingOut(filed: app.filed) }
+        if route == .libraryPodcasts { page = page.withEpisodes(started: app.startedEpisodes, listened: Set(app.player.listenedEpisodes)) }
         guard route.sortsLibrary else { return page }
         let sorts = app.librarySorts
         return arranging(page, by: sorts) { $0.sorted(sorts, on: route) }

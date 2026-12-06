@@ -39,7 +39,9 @@ extension YTMusic {
             return Self.songsPage(header, shelf)
         case .playlists:
             cards = try await libraryPlaylists(all: true).cards
-        case .albums, .artists, .podcasts:
+        case .podcasts:
+            return try await podcastsPage(header, sorts)
+        case .albums, .artists:
             cards = try await libraryCards(try await libraryShelf(list, sorts), all: true)
         }
         return Self.cardsPage(header, cards)
@@ -263,6 +265,10 @@ public enum LibraryList: String, CaseIterable, Codable, CodingKeyRepresentable, 
             self = list
         case .libraryUploadedAlbums:
             self = .albums
+        case .libraryPodcasts:
+            // Episodes keep their own order, only the shows sort
+            guard case .cards = section else { return nil }
+            self = .podcasts
         default:
             self.init(route)
         }

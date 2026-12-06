@@ -115,9 +115,12 @@ struct PageSkeleton: View {
                 case .artist:
                     BannerBones()
                     SectionBones(layouts: [nil])
-                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryUploadedArtists, .libraryPodcasts, .releaseRadar, .folder:
+                case .libraryPlaylists, .libraryAlbums, .libraryArtists, .libraryUploadedAlbums, .libraryUploadedArtists, .releaseRadar, .folder:
                     HeaderBones(art: false)
                     GridBones()
+                case .libraryPodcasts:
+                    HeaderBones(art: false)
+                    SectionBones(layouts: [nil, .grid])
                 case .browse, .newReleases:
                     // Grids: a discography, most often, or new releases.
                     HeaderBones(art: false, label: false)

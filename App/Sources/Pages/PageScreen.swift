@@ -60,6 +60,7 @@ private struct PageBody: View {
             .onChange(of: oldestFirst) { model.rearrange(in: app) }
             // Marks read only while hiding, as they change each minute an episode plays
             .onChange(of: hiddenListened) { model.rearrange(in: app) }
+            .onChange(of: startedEpisodes) { model.rearrange(in: app) }
             .toolbar { toolbarItems }
     }
 

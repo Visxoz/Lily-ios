@@ -124,6 +124,28 @@ import Testing
         #expect(page.leavingOut(listened: ["a", "b", "c"]).sections.count == 1, "kept though emptied")
     }
 
+    @Test func podcastsPageLeadsWithEpisodesLeftPartWay() throws {
+        func episode(_ id: String, _ day: Double) -> Track {
+            var track = Track(id: id, title: id, episode: "")
+            track.published = Date(timeIntervalSince1970: day * 86_400)
+            return track
+        }
+        let (old, heard, started, newest) = (episode("old", 1), episode("heard", 3), episode("started", 4), episode("newest", 5))
+        let shows = try #require(Section.cards("Your shows", [Card(kind: .podcast, id: "PLquiet", title: "Quiet Hours")], layout: .grid))
+        let new = try #require(Section.tracks("New episodes", [old, heard, started, newest], mode: .section))
+        let page = Page(header: PageHeader(title: "Podcasts"), sections: [new, shows])
+        let arranged = page.withEpisodes(started: [started], listened: ["heard"])
+        #expect(arranged.sections == [
+            .tracks(TrackSection(title: "Continue listening", tracks: [started], mode: .section)),
+            .tracks(TrackSection(title: "New episodes", tracks: [newest, old], mode: .section)),
+            shows,
+        ], "newest first, listened and leading ones left out")
+        let many = Page(sections: [.tracks(TrackSection(title: "New episodes", tracks: (0..<12).map { episode("e\($0)", Double($0)) }, mode: .section))])
+        #expect(many.withEpisodes(started: [], listened: []).sections.first?.more == .playlist(BuiltInPlaylist.newEpisodes), "cut, the rest a tap away")
+        #expect(page.withEpisodes(started: [], listened: ["old", "heard", "started", "newest"]).sections == [shows], "an emptied list goes")
+        #expect(LibraryList(shows, on: .libraryPodcasts) == .podcasts && LibraryList(new, on: .libraryPodcasts) == nil, "only the shows sort")
+    }
+
     @Test func hidingPodcastsLeavesShowsAndEpisodesOff() {
         let song = Track(id: "s", title: "")
         let episode = Track(id: "e", title: "", episode: "")

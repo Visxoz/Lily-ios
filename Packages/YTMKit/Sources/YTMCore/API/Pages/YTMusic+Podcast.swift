@@ -14,9 +14,46 @@ extension YTMusic {
         }
         return page
     }
+
+    /// New episodes from the account's shows above the shows, fetched together, the episodes left out should theirs fail
+    func podcastsPage(_ header: PageHeader, _ sorts: [LibraryList: LibrarySort]) async throws -> Page {
+        async let new = try? playlistPage(BuiltInPlaylist.newEpisodes)
+        // It has its own section
+        let shows = try await libraryCards(libraryShelf(.podcasts, sorts), all: true).filter { $0.id != BuiltInPlaylist.newEpisodes }
+        let episodes = await new
+        let sections: [Section?] = [
+            .tracks(
+                String(localized: "New episodes"), episodes?.headerTracks ?? [], mode: .section,
+                more: episodes?.more == nil ? nil : .playlist(BuiltInPlaylist.newEpisodes)
+            ),
+            .cards(String(localized: "Your shows"), shows, layout: .grid),
+        ]
+        return Page(header: header, sections: sections.compactMap(\.self))
+    }
 }
 
 extension Page {
+    private static let podcastRows = 10
+
+    /// Library's Podcasts page, episodes left part way leading and new ones newest first without those listened or
+    /// leading, each cut to a few
+    public func withEpisodes(started: [Track], listened: Set<String>) -> Page {
+        var page = episodes(oldestFirst: false)
+        if case .tracks(var new)? = page.sections.first {
+            let leading = Set(started.lazy.prefix(Self.podcastRows).map(\.id))
+            new.tracks.removeAll { listened.contains($0.id) || leading.contains($0.id) }
+            if new.tracks.count > Self.podcastRows {
+                new.tracks.removeLast(new.tracks.count - Self.podcastRows)
+                new.more = .playlist(BuiltInPlaylist.newEpisodes)
+            }
+            if new.tracks.isEmpty { page.sections.removeFirst() } else { page.sections[0] = .tracks(new) }
+        }
+        if let resume = Section.tracks(String(localized: "Continue listening"), Array(started.prefix(Self.podcastRows)), mode: .section) {
+            page.sections.insert(resume, at: 0)
+        }
+        return page
+    }
+
     /// Past the playlist cap the oldest episodes never load, so oldest first would mislead, YouTube's count
     /// telling from the first batch
     public var sortsOldestFirst: Bool {
