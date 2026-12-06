@@ -125,6 +125,7 @@ extension Downloads {
                 switch result {
                 case .success(let found) where found.provisional:
                     // Held sites weren't asked, so it's asked again once downloads resume
+                    lyrics.failed.insert(id)
                     lyrics.halted = true
                 case .success(let found):
                     // A pick changed meanwhile is asked again

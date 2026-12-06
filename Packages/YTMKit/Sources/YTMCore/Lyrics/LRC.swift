@@ -63,3 +63,19 @@ enum LRC {
         return (text + rest).trimmingCharacters(in: .whitespaces)
     }
 }
+
+extension Lyrics {
+    /// Saved in English, the panel translates it
+    public static let fromFile = "From your file"
+
+    /// The lyrics tags of a file, the first timed one, else the first as it is, nil without any
+    public init?(embedded texts: [String]) {
+        if let timed = texts.lazy.compactMap({ LRC.lyrics($0, source: Self.fromFile) }).first {
+            self = timed
+        } else if let plain = texts.first {
+            self.init(lines: Self.lines(plain), source: Self.fromFile)
+        } else {
+            return nil
+        }
+    }
+}

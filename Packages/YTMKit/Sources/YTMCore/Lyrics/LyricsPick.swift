@@ -29,6 +29,7 @@ public enum LyricsSource: String, CaseIterable, Codable, Sendable {
 
     /// Whose `lyrics` are by their credit, nil for your file's
     public init?(of lyrics: Lyrics) {
+        guard lyrics.source != Lyrics.fromFile else { return nil }
         self = Self.allCases.first { $0.credit == lyrics.source } ?? .youtube
     }
 }

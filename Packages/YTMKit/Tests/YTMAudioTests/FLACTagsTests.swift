@@ -65,6 +65,13 @@ struct FLACTagsTests {
         #expect(tags.title == "Title" && tags.artist == "One, Two" && tags.gain == 2.5)
     }
 
+    @Test func readsEachLyricsTagInAnyCase() throws {
+        let comments = FLACWriter.comments(["unsyncedlyrics=Plain", "TITLE=Title", "Lyrics=[00:01.00]Timed\n", "UNSYNCED LYRICS=Spaced"])
+        let lyrics = try Fixtures.onDisk(file([(4, comments)]), named: "Song.flac") { FileTags.lyrics(reading: $0) }
+        #expect(lyrics == ["[00:01.00]Timed", "Plain", "Spaced"])
+        #expect(try Fixtures.onDisk(file([]), named: "Song.flac") { FileTags.lyrics(reading: $0) }.isEmpty)
+    }
+
     @Test func withoutATitleTheFileNameStandsIn() throws {
         let untagged = try read(file([(1, [0, 0])]), name: "Some Artist - Some Title")
         #expect(untagged.title == "Some Title" && untagged.artist == "Some Artist" && untagged.album == nil)

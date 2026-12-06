@@ -34,6 +34,12 @@ import Testing
         #expect(LRC.lyrics("", source: "") == nil)
         #expect(LRC.lyrics("[ar:Someone]\nplain words\n[0:xx]not a stamp", source: "") == nil)
     }
+
+    @Test func aFilesTimedLyricsTagWinsElseTheFirstAsItIs() {
+        #expect(Lyrics(embedded: ["Plain", "[00:01.00]Timed"]) == Lyrics(lines: ["Timed"], starts: [1], source: Lyrics.fromFile))
+        #expect(Lyrics(embedded: ["One\rTwo\r\n\nThree", "Other"]) == Lyrics(lines: ["One", "Two", "", "Three"], source: Lyrics.fromFile))
+        #expect(Lyrics(embedded: []) == nil)
+    }
 }
 
 @Suite struct LRCLIBTests {

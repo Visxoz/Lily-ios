@@ -303,7 +303,7 @@ enum MP4 {
     static let udta = code("udta"), meta = code("meta"), ilst = code("ilst"), name = code("name")
     static let data = code("data"), covr = code("covr"), freeform = code("----")
     /// iTunes' own items lead with a copyright sign
-    static let title = 0xA900_0000 | code("nam"), artist = 0xA900_0000 | code("ART"), album = 0xA900_0000 | code("alb")
+    static let title = 0xA900_0000 | code("nam"), artist = 0xA900_0000 | code("ART"), album = 0xA900_0000 | code("alb"), lyrics = 0xA900_0000 | code("lyr")
 
     static func code(_ name: String) -> UInt32 {
         name.utf8.reduce(0) { $0 << 8 | UInt32($1) }

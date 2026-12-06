@@ -41,6 +41,11 @@ struct MP4TagsTests {
         }
     }
 
+    @Test func readsTheLyricsItemThenAFreeformOne() throws {
+        let data = try file([MP4Writer.freeform("UNSYNCEDLYRICS", "Plain"), text(MP4.lyrics, "One\rTwo")])
+        #expect(try Fixtures.onDisk(data, named: "Song.m4a") { FileTags.lyrics(reading: $0) } == ["One\rTwo", "Plain"])
+    }
+
     @Test func withoutATitleTheFileNameStandsIn() throws {
         let tags = try read(file([]), name: "Some Artist - Some Title")
         #expect(tags.title == "Some Title" && tags.artist == "Some Artist" && tags.gain == nil)

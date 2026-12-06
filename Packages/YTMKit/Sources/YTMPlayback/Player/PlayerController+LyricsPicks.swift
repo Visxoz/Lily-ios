@@ -53,16 +53,33 @@ extension PlayerController {
     }
 
     /// `song`'s pick fetched, a download's copy first, `provisional` if a held site may change it
-    func lyricsFetch(for song: Track) -> (picked: LyricsSource?, fetch: @Sendable () async throws -> (lyrics: Lyrics?, provisional: Bool)) {
-        let (music, source, saved) = (music, lyricsPicks[song.id].source, downloads.lyrics)
-        return (source, {
+    func lyricsFetch(
+        for song: Track, offline: Bool = false
+    ) -> (picked: LyricsPick, fetch: @Sendable () async throws -> (lyrics: Lyrics?, provisional: Bool)) {
+        let (music, picked, saved) = (music, lyricsPicks[song.id].untimed, downloads.lyrics)
+        let source = picked.source
+        // Automatic reads lyrics tagged in your file too
+        let file = source == nil ? downloads.files.stream(for: song.id)?.url : nil
+        return (picked, {
             if song.isEpisode { return (nil, false) }
-            if let kept = await saved.read(song.id) { return (kept, false) }
+            let own: Lyrics? = if let file { await YourFiles.lyrics(in: file) } else { nil }
+            if own?.isSynced == true { return (own, false) }
+            // Timed lyrics beat plain ones from your file
+            func best(_ other: Lyrics?) -> Lyrics? { other?.isSynced == true || own == nil ? other : own }
+            if let kept = await saved.read(song.id) { return (best(kept), false) }
+            // Only what is on the phone, provisional so the network is asked later
+            if offline { return (own, true) }
             if let source { return (await music.lyrics(for: song, from: [source])[source], false) }
             let start = ContinuousClock.now
-            let found = try await music.lyrics(for: song)
+            let found: Lyrics?
+            do {
+                found = try await music.lyrics(for: song, excluding: picked.wrong)
+            } catch where own != nil {
+                // Tagged lyrics stand in, provisional so asked again
+                return (own, true)
+            }
             // A video's lyrics are YouTube's alone
-            return (found, !song.isVideo && music.lyricsHeld(since: start))
+            return (best(found), !song.isVideo && music.lyricsHeld(since: start))
         })
     }
 

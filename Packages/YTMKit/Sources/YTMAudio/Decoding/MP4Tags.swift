@@ -20,6 +20,11 @@ extension FileTags {
         guard packets.entries.allSatisfy({ Int64($0.offset) + Int64($0.size) <= bytes }) else { throw AudioFailure.damaged }
         let frames = packets.frames - format.leadingFrames - source.trailingFrames
         guard frames > 0 else { throw AudioFailure.damaged }
+        return (Double(frames) / format.sampleRate, mp4Fields(movie, wanted), format.description.mFormatID)
+    }
+
+    /// The tags of `movie` in `names`, under FLAC's names, with no demux
+    static func mp4Fields(_ movie: Data, _ names: Set<String>) -> [String: [String]] {
         var fields: [String: [String]] = [:]
         // Items read before any damage are kept
         try? movie.withUnsafeBytes { whole in
@@ -28,14 +33,15 @@ extension FileTags {
                 case MP4.title: "TITLE"
                 case MP4.artist: "ARTIST"
                 case MP4.album: "ALBUM"
+                case MP4.lyrics: "LYRICS"
                 case MP4.freeform: try MP4.freeformName(of: item).map { upper($0) }
                 default: nil
                 }
-                guard let name, wanted.contains(name), let text = try MP4.text(of: item) else { return }
+                guard let name, names.contains(name), let text = try MP4.text(of: item) else { return }
                 keep(text.utf8, as: name, in: &fields)
             }
         }
-        return (Double(frames) / format.sampleRate, fields, format.description.mFormatID)
+        return fields
     }
 
     /// The first JPEG or PNG in the cover item
@@ -60,7 +66,7 @@ extension FileTags {
     }
 
     /// The movie with its header, found by walking the boxes at the top of the file
-    private static func movieBox(_ file: FileHandle, bytes: Int64) throws -> Data {
+    static func movieBox(_ file: FileHandle, bytes: Int64) throws -> Data {
         var offset: Int64 = 0
         for _ in 0..<maxBoxes {
             let box = try header(file, at: offset, count: 16, MP4.header)

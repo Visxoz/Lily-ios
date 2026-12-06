@@ -7,15 +7,26 @@ import Testing
 
 @MainActor
 struct YourFilesTests {
-    /// A file of four bytes, as nothing here reads it
+    /// A file of four bytes unless given contents, read here only for its lyrics
     private func add(
-        _ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil, format: AudioFormatID = kAudioFormatFLAC
+        _ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil, format: AudioFormatID = kAudioFormatFLAC,
+        contents: Data = Data("fLaC".utf8)
     ) async throws {
         let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac")
-        try Data("fLaC".utf8).write(to: source)
+        try contents.write(to: source)
         defer { try? FileManager.default.removeItem(at: source) }
         let tags = FileTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: gain, format: format)
         await rig.player.files.add([PickedAudio(url: source, tags: tags, song: track ?? song(id))])
+    }
+
+    /// STREAMINFO of 44.1 kHz mono 16 bit, then a comment of `lyrics`
+    private func flac(lyrics: String) -> Data {
+        let le = { (value: Int) in (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+        let comment = Array("LYRICS=\(lyrics)".utf8)
+        let comments = le(0) + le(1) + le(comment.count) + comment
+        let info: [UInt8] = [0, 0, 0, 34, 0x10, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x0A, 0xC4, 0x40, 0xF0, 0, 0, 0, 0] + [UInt8](repeating: 0, count: 16)
+        let last: [UInt8] = [0x84, 0, 0, UInt8(comments.count)]
+        return Data(Array("fLaC".utf8) + info + last + comments)
     }
 
     /// Its artwork on a host off the allowlist, so never fetched, and the file has no picture
@@ -369,6 +380,37 @@ struct YourFilesTests {
         #expect(downloads.lyrics.saved == ["a"] && downloads.keptArtwork == ["https://example.com/a.jpg"], "a's download still needs them")
         downloads.remove(a)
         #expect(downloads.lyrics.saved.isEmpty && downloads.keptArtwork.isEmpty)
+    }
+
+    @Test func aFilesTaggedLyricsStandUnlessASiteHasTimedOnes() async throws {
+        let rig = await started()
+        let timed = Lyrics(lines: ["One", "Two"], starts: [1, 2])
+        rig.music.set { [timed] in $0.lyrics["a"] = timed }
+        try await add("a", to: rig, contents: flac(lyrics: "One\nTwo"))
+        try await add("b", to: rig, contents: flac(lyrics: "One\nTwo"))
+        let fetch = { (id: String) in try await rig.player.lyricsFetch(for: song(id)).fetch() }
+        let plain = Lyrics(lines: ["One", "Two"], source: Lyrics.fromFile)
+        let (site, file) = try await (fetch("a"), fetch("b"))
+        #expect(site.lyrics == timed && file.lyrics == plain && !site.provisional && !file.provisional)
+
+        // YouTube failing leaves the file's, asked again later and never first again
+        rig.music.set { $0.lyricsFail = true }
+        let failing = try await fetch("a")
+        #expect(failing.lyrics == plain && failing.provisional)
+        let downloads = rig.player.downloads
+        downloads.setOnScreen(true)
+        for tried in 1...2 {
+            downloads.resume()
+            while let pass = downloads.lyrics.loading { await pass.value }
+            #expect(downloads.lyrics.failed.count == tried && downloads.lyrics.halted)
+        }
+        #expect(downloads.lyrics.saved.isEmpty)
+
+        // Timed tags need no site
+        try await add("c", to: rig, contents: flac(lyrics: "[00:01.00]One"))
+        let synced = try await fetch("c")
+        #expect(synced.lyrics == Lyrics(lines: ["One"], starts: [1], source: Lyrics.fromFile) && !synced.provisional)
+        #expect(!rig.music.calls.contains("lyrics c"))
     }
 
     @Test func aListThatWontDecodeStillLetsARemovedDownloadsLyricsGo() async throws {

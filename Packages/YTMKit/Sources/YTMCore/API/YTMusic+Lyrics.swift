@@ -231,7 +231,7 @@ extension Lyrics {
     /// Keeps the blank lines between verses; `\r\n` is one break, and a final break ends the last line rather than
     /// starting an empty one.
     static func lines(_ body: String) -> [String] {
-        var lines = body.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }.map(String.init)
+        var lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         if lines.last?.isEmpty == true { lines.removeLast() }
         return lines
     }

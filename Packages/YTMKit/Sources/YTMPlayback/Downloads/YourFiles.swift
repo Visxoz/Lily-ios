@@ -195,6 +195,12 @@ struct YourFile: Codable, Sendable {
         }
     }
 
+    /// The lyrics tagged in the file, read off the main actor
+    @concurrent
+    static func lyrics(in file: URL) async -> Lyrics? {
+        Lyrics(embedded: FileTags.lyrics(reading: file))
+    }
+
     /// YouTube's for the songs, kept only for files still without any
     private func fillLoudness(of ids: [String]) async {
         guard !ids.isEmpty, downloads?.online != false else { return }

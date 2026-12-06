@@ -35,6 +35,9 @@ public struct FileTags: Sendable, Equatable {
     private static let pictureHead: Int64 = 4_096
     /// Well past any real gain
     private static let gains = -30.0...30.0
+    /// Names taggers give lyrics, likeliest timed first
+    static let lyricsNames = ["LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS"]
+    static let lyricsWanted = Set(lyricsNames)
     static let wanted: Set = ["TITLE", "ARTIST", "ALBUM", "REPLAYGAIN_TRACK_GAIN"]
 
     /// The artist then the title, split on the first spaced dash, else the whole name the title
@@ -53,8 +56,8 @@ public struct FileTags: Sendable, Equatable {
         return gain
     }
 
-    /// The wanted comments by upper case name, none from a block that doesn't hold together
-    static func fields(_ body: UnsafeRawBufferPointer) -> [String: [String]] {
+    /// The comments in `names` by upper case name, none from a block that doesn't hold together
+    static func fields(_ body: UnsafeRawBufferPointer, _ names: Set<String>) -> [String: [String]] {
         var reader = ByteReader(body)
         var fields: [String: [String]] = [:]
         do {
@@ -64,7 +67,7 @@ public struct FileTags: Sendable, Equatable {
                 let comment = try reader.take(length(&reader))
                 guard let equals = comment.firstIndex(of: UInt8(ascii: "=")) else { continue }
                 let name = upper(comment[..<equals])
-                guard wanted.contains(name) else { continue }
+                guard names.contains(name) else { continue }
                 keep(comment[(equals + 1)...], as: name, in: &fields)
             }
         } catch {
@@ -96,7 +99,7 @@ public struct FileTags: Sendable, Equatable {
 
     private static func read(_ file: FileHandle, name: String) throws -> FileTags {
         let bytes = try Int64(file.seekToEnd())
-        let found = try isMP4(file) ? readMP4(file, bytes: bytes) : readFLAC(file)
+        let found = try isMP4(file) ? readMP4(file, bytes: bytes) : readFLAC(file, wanted)
         let title = found.fields["TITLE"]?.first
         let artists = found.fields["ARTIST"] ?? []
         let fallback = named(name)
@@ -108,7 +111,7 @@ public struct FileTags: Sendable, Equatable {
     }
 
     /// STREAMINFO first, then the other blocks
-    private static func readFLAC(_ file: FileHandle) throws -> Read {
+    private static func readFLAC(_ file: FileHandle, _ names: Set<String>) throws -> Read {
         var stream: FLAC.StreamInfo?
         // Nil until the first comment block, the only one read
         var tagged: [String: [String]]?
@@ -120,7 +123,7 @@ public struct FileTags: Sendable, Equatable {
             case let type where stream == nil || type == 0x7F:
                 throw AudioFailure.damaged
             case vorbisComment where tagged == nil:
-                tagged = size <= longestComments ? try read(file, at: body, count: Int(size)).withUnsafeBytes(fields) : [:]
+                tagged = size <= longestComments ? try read(file, at: body, count: Int(size)).withUnsafeBytes { fields($0, names) } : [:]
             // A picture and the rest are passed over unread
             default:
                 break
@@ -196,6 +199,14 @@ extension FileTags {
         } catch {
             throw error as? AudioFailure ?? .damaged
         }
+    }
+
+    /// The text of each lyrics tag in lyricsNames order, none when the file can not be read
+    public static func lyrics(reading url: URL) -> [String] {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? file.close() }
+        guard let fields = try? (isMP4(file) ? mp4Fields(movieBox(file, bytes: Int64(file.seekToEnd())), lyricsWanted) : readFLAC(file, lyricsWanted).fields) else { return [] }
+        return lyricsNames.flatMap { fields[$0] ?? [] }
     }
 
     /// The front cover, else the first picture, nil without a JPEG or PNG one or for a file that won't read

@@ -140,7 +140,9 @@ private struct LyricsLines: View {
                 if !lyrics.source.isEmpty || translatedHere {
                     VStack(alignment: .leading, spacing: 0) {
                         // Stored in English, compared and saved
-                        if lyrics.source.hasPrefix("Source: ") {
+                        if lyrics.source == Lyrics.fromFile {
+                            Text("From your file")
+                        } else if lyrics.source.hasPrefix("Source: ") {
                             Text("Source: \(String(lyrics.source.dropFirst("Source: ".count)))")
                         } else if !lyrics.source.isEmpty {
                             Text(lyrics.source)
