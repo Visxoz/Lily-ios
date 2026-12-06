@@ -143,29 +143,16 @@ struct StoryMonths: View {
         // The first of any tie
         let best = minutes.enumerated().max { $0.element < $1.element }
         let most = best?.offset ?? 0
-        let peak = CGFloat(max(best?.element ?? 0, 1))
         VStack(alignment: .leading, spacing: 12) {
             StoryHeading(text: Text("Your biggest month"))
             StoryHeadline(text: Text(name(most, .wide)))
             Text("\(best?.element ?? 0) minutes listened")
                 .scaledFont(17, weight: .semibold)
                 .foregroundStyle(theme.textSecondary)
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(minutes.indices, id: \.self) { month in
-                    VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(month == most ? theme.accent : theme.ink.opacity(0.3))
-                            .frame(height: max(4, Self.chart * CGFloat(minutes[month]) / peak))
-                        Text(name(month, .narrow))
-                            .scaledFont(11, weight: .semibold)
-                            .foregroundStyle(theme.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.top, 12)
-            // The month and its minutes are read above
-            .accessibilityHidden(true)
+            ReplayBars(minutes: minutes, best: most, height: Self.chart, spacing: 6) { name($0, .narrow) }
+                .padding(.top, 12)
+                // The month and its minutes are read above
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

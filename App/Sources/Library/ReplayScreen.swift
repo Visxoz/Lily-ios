@@ -30,6 +30,8 @@ private struct ReplayContent: View {
     @State private var chosen: ReplayPeriod?
     /// Off the main actor, all time runs to thousands of songs
     @State private var summary: ReplaySummary?
+    @State private var extras: ReplayExtras?
+    @State private var milestones: ReplayMilestones?
 
     private struct Shown: Hashable {
         let period: ReplayPeriod
@@ -57,7 +59,10 @@ private struct ReplayContent: View {
                             choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, "\(Self.title($0, current: current, calendar: calendar))") },
                             // Blank until the new period loads, never stale numbers
                             selection: Binding { period } set: {
-                                if $0 != period { summary = nil }
+                                if $0 != period {
+                                    summary = nil
+                                    extras = nil
+                                }
                                 chosen = $0
                             }
                         ),
@@ -71,6 +76,7 @@ private struct ReplayContent: View {
                     // Width unused, keyed by title so a missing section moves none
                     ForEach(Self.sections(summary), id: \.title) { SectionRows(section: $0, width: 0) }
                 }
+                ReplayExtrasView(extras: extras, milestones: milestones)
                 ClearRow()
             }
             .padding(.bottom, Metrics.pageBottom)
@@ -82,8 +88,17 @@ private struct ReplayContent: View {
         }
         .background(theme.panel)
         .task(id: Shown(period: period, revision: replay.revision)) {
-            let found = await offMain { [stats = replay.stats, top = Self.top] in stats.summary(of: period, top: top) }
-            if !Task.isCancelled { summary = found }
+            let (found, more) = await offMain { [stats = replay.stats, top = Self.top] in
+                (stats.summary(of: period, top: top), ReplayExtras(stats, period: period))
+            }
+            if !Task.isCancelled {
+                summary = found
+                extras = more
+            }
+        }
+        .task(id: replay.revision) {
+            let found = await offMain { [stats = replay.stats] in stats.milestones(now: .now, calendar: calendar, top: 3) }
+            if !Task.isCancelled { milestones = found }
         }
     }
 

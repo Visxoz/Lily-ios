@@ -154,6 +154,60 @@ struct ReplayStatsTests {
         #expect(!String(decoding: data, as: UTF8.self).contains("false"), "flags saved only when true")
     }
 
+    private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
+    }
+
+    @Test func keepsTimeByDayAndHour() throws {
+        var stats = ReplayStats()
+        play(song("a"), &stats, seconds: 600, in: moment(2026, 11, 3, 21))
+        stats.add(song("a"), plays: 0, seconds: 60, at: moment(2026, 11, 3, 21), calendar: calendar)
+        play(song("b"), &stats, seconds: 120, in: moment(2026, 11, 1, 0))
+        play(song("c"), &stats, seconds: 6000, in: moment(2026, 10, 3, 21))
+        #expect(stats.minutesByDay(of: ReplayMonth(year: 2026, month: 11)) == [2, 0, 11])
+        var hours = Array(repeating: 0, count: 24)
+        hours[0] = 2
+        hours[21] = 11
+        #expect(stats.minutesByHour(of: .month(ReplayMonth(year: 2026, month: 11))) == hours)
+        hours[21] = 111
+        #expect(stats.minutesByHour(of: .allTime) == hours)
+        let saved = try JSONDecoder().decode(ReplayStats.self, from: JSONEncoder().encode(stats))
+        #expect(saved.minutesByDay(of: ReplayMonth(year: 2026, month: 11)) == [2, 0, 11], "saved and read back")
+    }
+
+    @Test func aFileFromBeforeDaysWereKeptHasNone() throws {
+        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 1, "seconds": 600}}}], "tracks": {"a": {"title": "Song a"}}}"#
+        let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
+        #expect(stats.minutesByDay(of: ReplayMonth(year: 2026, month: 11)).isEmpty)
+        #expect(stats.minutesByHour(of: .allTime) == Array(repeating: 0, count: 24))
+        #expect(stats.milestones(now: moment(2026, 11, 3), calendar: calendar, top: 5).streak == 0)
+    }
+
+    @Test func streaksRunAcrossMonthsAndYears() {
+        var stats = ReplayStats()
+        for day in [moment(2025, 12, 30), moment(2025, 12, 31), moment(2026, 1, 1), moment(2026, 1, 5), moment(2026, 1, 6)] {
+            play(song("a"), &stats, seconds: 60, in: day)
+        }
+        let yesterday = stats.milestones(now: moment(2026, 1, 7, 8), calendar: calendar, top: 5)
+        #expect(yesterday.streak == 2, "unbroken until today's first play")
+        #expect(yesterday.longestStreak == 3, "over the new year")
+        #expect(stats.milestones(now: moment(2026, 1, 8), calendar: calendar, top: 5).streak == 0)
+    }
+
+    @Test func milestonesTakeTheStepsReached() {
+        var stats = ReplayStats()
+        let x = ArtistRef(id: "UCx", name: "X")
+        play(song("a", by: [x]), &stats, times: 30, seconds: 1200, in: day(2026, 11))
+        play(song("a", by: [x]), &stats, times: 30, seconds: 1200, in: day(2026, 10))
+        play(song("b", by: [ArtistRef(id: "UCy", name: "Y")]), &stats, times: 9, in: day(2025, 3))
+        let milestones = stats.milestones(now: day(2026, 11), calendar: calendar, top: 5)
+        #expect(milestones.songs.map(\.track.id) == ["a"], "nine plays reach no step")
+        #expect(milestones.songs.first?.plays == 50, "60 plays over two months")
+        #expect(milestones.hours == 10, "twenty hours")
+        #expect(milestones.topArtists.map(\.year) == [2026, 2025])
+        #expect(milestones.topArtists.first?.artist.id == "UCx")
+    }
+
     @Test func playsBeforeTheFileWasReadJoinIt() {
         var saved = ReplayStats()
         play(song("a"), &saved, times: 2, in: day(2026, 11))
@@ -164,5 +218,18 @@ struct ReplayStatsTests {
         let summary = saved.summary(of: .allTime, top: 5)
         #expect(summary.songs.map(\.id) == ["a", "b"])
         #expect(summary.plays == 4)
+    }
+
+    @Test func playsBeforeTheFileWasReadKeepTheirDayAndHour() {
+        let november = ReplayMonth(year: 2026, month: 11)
+        var saved = ReplayStats()
+        play(song("a"), &saved, seconds: 120, in: moment(2026, 11, 2, 9))
+        var early = ReplayStats()
+        play(song("b"), &early, seconds: 60, in: moment(2026, 11, 2, 9))
+        play(song("c"), &early, seconds: 180, in: moment(2026, 12, 1, 23))
+        saved.merge(early)
+        #expect(saved.minutesByDay(of: november) == [0, 3])
+        #expect(saved.minutesByHour(of: .month(november))[9] == 3)
+        #expect(saved.minutesByDay(of: ReplayMonth(year: 2026, month: 12)) == [3], "a month the file lacked")
     }
 }

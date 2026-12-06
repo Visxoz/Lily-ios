@@ -13,7 +13,10 @@ public struct ReplayMonth: Codable, Hashable, Comparable, Sendable {
 // Apart, so the memberwise init stays
 extension ReplayMonth {
     public init(_ date: Date, calendar: Calendar) {
-        let parts = calendar.dateComponents([.year, .month], from: date)
+        self.init(calendar.dateComponents([.year, .month], from: date))
+    }
+
+    init(_ parts: DateComponents) {
         self.init(year: parts.year ?? 0, month: parts.month ?? 1)
     }
 }
@@ -68,6 +71,10 @@ public struct ReplayStats: Codable, Sendable {
         var songs: [String: Tally]
         /// Songs since dropped included
         var total = Tally()
+        /// Seconds by day of the month, empty in files from before days were kept
+        var days: [Int] = []
+        /// Seconds by hour of the day, as for days
+        var hours: [Int] = []
     }
 
     /// Only what rows and the artist and album lists need
@@ -118,7 +125,12 @@ public struct ReplayStats: Codable, Sendable {
     /// Zero `plays` adds time to one counted, false when nothing changed
     @discardableResult
     public mutating func add(_ track: Track, plays: Int, seconds: Double, at date: Date, calendar: Calendar) -> Bool {
-        add(track.id, Song(track), Tally(plays: plays, seconds: Int(seconds.rounded())), in: ReplayMonth(date, calendar: calendar))
+        let parts = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+        let changed = add(
+            track.id, Song(track), Tally(plays: plays, seconds: Int(seconds.rounded())),
+            in: ReplayMonth(parts), day: parts.day, hour: parts.hour
+        )
+        return changed
     }
 
     /// Plays recorded before the saved file was read
@@ -127,7 +139,15 @@ public struct ReplayStats: Codable, Sendable {
             for (id, tally) in month.songs {
                 if let song = newer.tracks[id] { add(id, song, tally, in: month.key) }
             }
+            if let index = monthIndex(month.key, making: false) { addTime(days: month.days, hours: month.hours, at: index) }
         }
+    }
+
+    /// Time into the month at `index`, `total` only for plays no song holds
+    mutating func addTime(_ total: Tally = Tally(), days: [Int], hours: [Int], at index: Int) {
+        months[index].total += total
+        for (day, seconds) in days.enumerated() { Self.add(seconds, day: day + 1, to: &months[index].days) }
+        for (hour, seconds) in hours.enumerated() { Self.add(seconds, hour: hour, to: &months[index].hours) }
     }
 
     /// Then earlier months and years with plays, newest first
@@ -190,23 +210,54 @@ public struct ReplayStats: Codable, Sendable {
         return seconds.map(Self.minutes)
     }
 
+    /// Each song's plays over every month kept
+    func playsByID() -> [String: Int] {
+        var plays: [String: Int] = [:]
+        for month in months {
+            for (id, tally) in month.songs { plays[id, default: 0] += tally.plays }
+        }
+        return plays
+    }
+
     /// Rounded, and never zero once anything was heard
-    private static func minutes(_ seconds: Int) -> Int {
+    static func minutes(_ seconds: Int) -> Int {
         seconds > 0 ? max(1, (seconds + 30) / 60) : 0
     }
 
+    /// Into the slot for a day of the month counted from one
+    static func add(_ seconds: Int, day: Int, to days: inout [Int]) {
+        add(seconds, at: day - 1, to: &days, count: 31)
+    }
+
+    static func add(_ seconds: Int, hour: Int, to hours: inout [Int]) {
+        add(seconds, at: hour, to: &hours, count: 24)
+    }
+
+    /// Grows `slots` to reach `index`, one past `count` is a calendar or file gone wrong
+    private static func add(_ seconds: Int, at index: Int, to slots: inout [Int], count: Int) {
+        guard seconds > 0, (0..<count).contains(index) else { return }
+        if slots.count <= index { slots += repeatElement(0, count: index + 1 - slots.count) }
+        slots[index] += seconds
+    }
+
+    /// Makes the month if asked, nil when it would be past the limit
+    mutating func monthIndex(_ key: ReplayMonth, making: Bool) -> Int? {
+        if let found = months.firstIndex(where: { $0.key == key }) { return found }
+        guard making else { return nil }
+        // A clock set back can bring an earlier month
+        let at = months.firstIndex { $0.key < key } ?? months.count
+        months.insert(Month(key: key, songs: [:]), at: at)
+        guard months.count > Self.monthLimit else { return at }
+        for dropped in months.removeLast().songs.keys { forgetIfUnheld(dropped) }
+        return at < months.count ? at : nil
+    }
+
     @discardableResult
-    private mutating func add(_ id: String, _ song: Song, _ tally: Tally, in key: ReplayMonth) -> Bool {
-        guard tally.plays > 0 || tally.seconds > 0 else { return false }
-        var found = months.firstIndex { $0.key == key }
-        if found == nil, tally.plays > 0 {
-            // A clock set back can bring an earlier month
-            let at = months.firstIndex { $0.key < key } ?? months.count
-            months.insert(Month(key: key, songs: [:]), at: at)
-            found = at
-        }
-        guard let index = found else { return false }
+    mutating func add(_ id: String, _ song: Song, _ tally: Tally, in key: ReplayMonth, day: Int? = nil, hour: Int? = nil) -> Bool {
+        guard tally.plays > 0 || tally.seconds > 0, let index = monthIndex(key, making: tally.plays > 0) else { return false }
         months[index].total += tally
+        if let day { Self.add(tally.seconds, day: day, to: &months[index].days) }
+        if let hour { Self.add(tally.seconds, hour: hour, to: &months[index].hours) }
         // A dropped song's time counts in the total alone
         guard tally.plays > 0 || months[index].songs[id] != nil else { return true }
         months[index].songs[id, default: Tally()] += tally
@@ -216,9 +267,6 @@ public struct ReplayStats: Codable, Sendable {
            let least = months[index].songs.lazy.filter({ $0.key != id }).min(by: { $0.value < $1.value }) {
             months[index].songs[least.key] = nil
             forgetIfUnheld(least.key)
-        }
-        if months.count > Self.monthLimit {
-            for dropped in months.removeLast().songs.keys { forgetIfUnheld(dropped) }
         }
         return true
     }
@@ -240,6 +288,9 @@ extension ReplayStats.Month {
         let file = try decoder.container(keyedBy: CodingKeys.self)
         let songs = try file.decode([String: ReplayStats.Tally].self, forKey: .songs)
         let total = try file.decodeIfPresent(ReplayStats.Tally.self, forKey: .total)
-        self.init(key: try file.decode(ReplayMonth.self, forKey: .key), songs: songs, total: total ?? songs.values.reduce(into: ReplayStats.Tally()) { $0 += $1 })
+        self.init(
+            key: try file.decode(ReplayMonth.self, forKey: .key), songs: songs, total: total ?? songs.values.reduce(into: ReplayStats.Tally()) { $0 += $1 },
+            days: try file.decodeIfPresent([Int].self, forKey: .days) ?? [], hours: try file.decodeIfPresent([Int].self, forKey: .hours) ?? []
+        )
     }
 }
