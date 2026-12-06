@@ -26,21 +26,39 @@ struct AppearanceSettings: View {
             ChoicePills(choices: [(AnimatedArt.on, "On"), (.wifi, "Wi-Fi only"), (.off, "Off")], selection: $settings.value.animatedArt)
         }
         SpotifyRow()
-        SettingRow(label: "Player buttons", detail: "Which actions sit on the player as buttons.") {
-            PillLink(title: "Choose", page: .playerButtons)
+        SettingSection(title: "Player") {
+            SettingRow(label: "Player buttons", detail: "Which actions sit on the player as buttons.") {
+                PillLink(title: "Choose", page: .playerButtons)
+            }
+            if app.isSignedIn {
+                ToggleRow(
+                    label: "Like and dislike buttons",
+                    detail: "Shows them beside the song playing. Liking adds a song to your Liked music; disliking steers your recommendations away from it.",
+                    isOn: $settings.value.ratingButtons
+                )
+            }
+            ToggleRow(
+                label: "Haptics",
+                detail: "A tap as you play, skip and use the player's controls.",
+                isOn: $settings.value.haptics
+            )
+            if app.hasHinge {
+                ToggleRow(
+                    label: "Fold to scrub",
+                    detail: "With Now Playing open and the phone half open like a book, rest it a moment, then fold it to skip back or open it to skip ahead, 10 seconds a step.",
+                    isOn: $settings.value.foldToScrub
+                )
+            }
         }
-        swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
-        swipeRow("Swipe left on a song", $settings.value.swipeLeft)
-        ToggleRow(
-            label: "Albums first on artist pages",
-            detail: "Artist pages show albums before songs.",
-            isOn: $settings.value.albumsByArtist
-        )
-        ToggleRow(
-            label: "Haptics",
-            detail: "A tap as you play, skip and use the player's controls.",
-            isOn: $settings.value.haptics
-        )
+        SettingSection(title: "Browsing") {
+            swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
+            swipeRow("Swipe left on a song", $settings.value.swipeLeft)
+            ToggleRow(
+                label: "Albums first on artist pages",
+                detail: "Artist pages show albums before songs.",
+                isOn: $settings.value.albumsByArtist
+            )
+        }
     }
 
     private func swipeRow(_ label: LocalizedStringResource, detail: LocalizedStringResource? = nil, _ selection: Binding<SwipeAction>) -> some View {

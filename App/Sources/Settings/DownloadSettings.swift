@@ -1,4 +1,5 @@
 import SwiftUI
+import YTMAudio
 import YTMCore
 
 struct DownloadSettings: View {
@@ -33,12 +34,52 @@ struct DownloadSettings: View {
                 ChoicePills(choices: [25, 50, 100, 200].map { ($0, "\($0) songs") }, selection: $settings.value.smartDownloadCount)
             }
         }
-        SettingRow(label: "Downloads", detail: "\(downloads.songCount) songs, \(downloads.bytes.formatted(.byteCount(style: .file)))") {
-            PillButton(title: "Remove all", small: true) { confirming = true }
-                .disabled(downloads.isEmpty)
+        SettingSection(title: "Storage") {
+            SettingRow(label: "Downloads", detail: "\(downloads.songCount) songs, \(Formatting.fileSize(downloads.bytes))") {
+                PillButton(title: "Remove all", small: true) { confirming = true }
+                    .disabled(downloads.isEmpty)
+            }
+            .confirmationDialog("Remove all downloads?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Remove all", role: .destructive) { downloads.removeAll() }
+            }
+            AudioCacheRow()
         }
-        .confirmationDialog("Remove all downloads?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Remove all", role: .destructive) { downloads.removeAll() }
+    }
+}
+
+private struct AudioCacheRow: View {
+    @Environment(AppModel.self) private var app
+    @State private var size: Int64?
+
+    var body: some View {
+        let limit = app.settings.value.audioCacheBytes
+        SettingRow(label: "Audio cache", detail: detail) {
+            HStack(spacing: 12) {
+                ChoiceMenu(
+                    label: "Cache size", choices: Settings.audioCacheSizes.map { ($0, "\(Formatting.fileSize($0))") },
+                    selection: Binding(get: { limit }, set: setLimit)
+                )
+                PillButton(title: "Clear", small: true) {
+                    Task {
+                        await app.audio.clearCache()
+                        size = await app.audio.cacheSizeBytes
+                    }
+                }
+                .disabled(size == 0)
+            }
         }
+        .task { size = await app.audio.cacheSizeBytes }
+    }
+
+    private var detail: LocalizedStringResource {
+        guard let size else { return "Songs played lately, kept so they play again without the network." }
+        return "\(Formatting.fileSize(size)) of songs played lately, kept so they play again without the network."
+    }
+
+    private func setLimit(_ bytes: Int64) {
+        app.settings.value.audioCacheBytes = bytes
+        // Set here as well as by the player, so the trim is queued ahead of the size read
+        app.audio.cacheLimitBytes = bytes
+        Task { size = await app.audio.cacheSizeBytes }
     }
 }

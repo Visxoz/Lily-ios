@@ -11,41 +11,47 @@ struct AccountSettings: View {
             // On a row always shown, so the empty reports row takes no room
             .task { crashReports = await CrashReports.files() }
         let paused = settings.value.historyPaused
-        if app.isSignedIn {
+        SettingSection(title: "History") {
+            // First, as it turns off the rows below
             ToggleRow(
-                label: "Like and dislike buttons",
-                detail: "Shows them beside the song playing. Liking adds a song to your Liked music; disliking steers your recommendations away from it.",
-                isOn: $settings.value.ratingButtons
+                label: "Pause history",
+                detail: "Songs you play aren't added to your history, here or on YouTube. Last.fm and ListenBrainz still get them.",
+                isOn: $settings.value.historyPaused
             )
-            ToggleRow(
-                label: "YouTube history",
-                detail: "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them.",
-                isOn: $settings.value.youtubeHistory
-            )
-            .disabled(paused)
-            SettingRow(
-                label: "Plays count after",
-                detail: "How long a song must play before it joins Home's Speed dial. Half of a shorter song is enough.",
-                stacked: true
-            ) {
-                ChoicePills(choices: Settings.playCountDelays.map { ($0, "\($0) s") }, selection: $settings.value.playCountsAfter)
+            if app.isSignedIn {
+                ToggleRow(
+                    label: "YouTube history",
+                    detail: "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them.",
+                    isOn: $settings.value.youtubeHistory
+                )
+                .disabled(paused)
+                SettingRow(
+                    label: "Plays count after",
+                    detail: "How long a song must play before it joins Home's Speed dial. Half of a shorter song is enough.",
+                    stacked: true
+                ) {
+                    ChoicePills(choices: Settings.playCountDelays.map { ($0, "\($0) s") }, selection: $settings.value.playCountsAfter)
+                }
+                .disabled(paused)
             }
-            .disabled(paused)
         }
-        ToggleRow(
-            label: "Pause history",
-            detail: "Songs you play aren't added to your history, here or on YouTube. Last.fm and ListenBrainz still get them.",
-            isOn: $settings.value.historyPaused
-        )
-        LastFMRow()
-        ListenBrainzRow()
-        ProxyRow()
-        BackupRows()
-        if let version = AppRelease.version {
-            VersionRow(version: version)
+        SettingSection(title: "Scrobbling") {
+            LastFMRow()
+            ListenBrainzRow()
         }
-        if !crashReports.isEmpty {
-            CrashReportsRow(files: $crashReports)
+        SettingSection(title: "Network") {
+            ProxyRow()
+        }
+        SettingSection(title: "Backup") {
+            BackupRows()
+        }
+        SettingSection(title: "About") {
+            if let version = AppRelease.version {
+                VersionRow(version: version)
+            }
+            if !crashReports.isEmpty {
+                CrashReportsRow(files: $crashReports)
+            }
         }
     }
 }

@@ -57,6 +57,23 @@ struct SettingScreen<Content: View>: View {
     }
 }
 
+/// Rows under a heading, laid out by the stack around it
+struct SettingSection<Content: View>: View {
+    let title: LocalizedStringResource
+    @ViewBuilder let content: Content
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(plain: title)
+            .scaledFont(20, weight: .bold)
+            .foregroundStyle(theme.text)
+            .padding(.top, 14)
+            .accessibilityAddTraits(.isHeader)
+        content
+    }
+}
+
 extension View {
     /// A text field's look in Settings.
     func settingField() -> some View {

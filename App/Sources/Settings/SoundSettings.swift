@@ -18,24 +18,26 @@ struct SoundSettings: View {
         SettingRow(label: "Headphone correction", detail: HeadphoneScreen.summary(settings.value, on: app.player.output)) {
             PillLink(title: "Choose", page: .headphones)
         }
-        ToggleRow(
-            label: "Crossfeed",
-            detail: "For headphones: blends a little of each side into the other, as speakers do.",
-            isOn: $settings.value.crossfeed
-        )
-        ToggleRow(
-            label: "Wide stereo", detail: "Spreads the sound further out to each side, keeping the bass centred.",
-            isOn: $settings.value.widen
-        )
-        ToggleRow(label: "Mono", detail: "Both sides in each ear, for listening with one earbud.", isOn: $settings.value.mono)
-        let balance = Self.balanceDetail(settings.value.balance)
-        SettingRow(label: "Balance", detail: "\(balance)") {
-            BarSlider(value: Double(settings.value.balance + 1) / 2, valueText: balance, changed: setBalance, committed: setBalance)
-                .frame(width: 160)
-                .accessibilityLabel("Balance")
-        }
         SettingRow(label: "Reverb", detail: "Plays the music as if in a room, a hall or a cathedral.") {
             ChoiceMenu(label: "Reverb", choices: Reverb.allCases.map { ($0, "\($0.name)") }, selection: $settings.value.reverb)
+        }
+        SettingSection(title: "Stereo") {
+            let balance = Self.balanceDetail(settings.value.balance)
+            SettingRow(label: "Balance", detail: "\(balance)") {
+                BarSlider(value: Double(settings.value.balance + 1) / 2, valueText: balance, changed: setBalance, committed: setBalance)
+                    .frame(width: 160)
+                    .accessibilityLabel("Balance")
+            }
+            ToggleRow(
+                label: "Wide stereo", detail: "Spreads the sound further out to each side, keeping the bass centred.",
+                isOn: $settings.value.widen
+            )
+            ToggleRow(
+                label: "Crossfeed",
+                detail: "For headphones: blends a little of each side into the other, as speakers do.",
+                isOn: $settings.value.crossfeed
+            )
+            ToggleRow(label: "Mono", detail: "Both sides in each ear, for listening with one earbud.", isOn: $settings.value.mono)
         }
     }
 
