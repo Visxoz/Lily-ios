@@ -41,7 +41,46 @@ extension AppModel {
             failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
             undo: { [self] in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
             // The Library pages show each playlist's song count.
-            applied: { [self] in [Route.library, .libraryPlaylists].forEach(forget) }
+            applied: { [self] in Self.playlistPages.forEach(forget) }
+        )
+    }
+
+    /// How many later copies of songs the playlist holds, nil with a toast when none
+    func duplicateCount(in model: PageModel) -> Int? {
+        let count = model.duplicates.count
+        guard count == 0 else { return count }
+        showToast("No duplicates in the playlist")
+        return nil
+    }
+
+    /// Keeps the first of each song, found again so edits since the count are taken in
+    func removeDuplicates(in model: PageModel) {
+        let extras = model.duplicates
+        guard !extras.isEmpty else { return }
+        removeEntries(of: extras, in: model, failure: { "Couldn't remove the duplicates: \($0)" }) { "Removed \($0) duplicates" }
+    }
+
+    /// Takes the entries out in one edit, all put back should YouTube refuse
+    private func removeEntries(
+        of tracks: [Track], in model: PageModel, failure: @escaping (String) -> LocalizedStringResource,
+        success: ((Int) -> LocalizedStringResource)? = nil
+    ) {
+        guard let id = ownPlaylist(model) else { return }
+        let route = model.route
+        guard let taken = editPage(route, shown: model, { $0.takeEntries(Set(tracks.compactMap(\.setVideoId))) }) else { return }
+        let removed = taken.map { $0.track }
+        sendEdit(
+            { [api] in try await api.removeFromPlaylist(id, tracks: removed) },
+            failure: failure,
+            success: success?(removed.count),
+            undo: { [self] in
+                editPage(route, shown: model) { $0.putEntries(taken) }
+                guard taken.count > YTMusic.perRequest else { return }
+                // Earlier batches may have gone through, so YouTube's list replaces the rows put back
+                forget(route)
+                Task { await model.refresh(in: self) }
+            },
+            applied: { [self] in Self.playlistPages.forEach(forget) }
         )
     }
 

@@ -2,8 +2,10 @@ import SwiftUI
 import YTMCore
 
 /// The header's rename and delete, which ask first.
-enum PlaylistDialog {
+enum PlaylistDialog: Equatable {
     case rename, delete
+    /// With how many extras were found
+    case duplicates(Int)
 }
 
 extension EnvironmentValues {
@@ -43,6 +45,18 @@ struct PlaylistDialogs: ViewModifier {
             .deleteAlert("Delete playlist", presenting: title, naming: { $0 }, isPresented: shown(.delete)) { _ in
                 if let model { app.deletePlaylist(in: model) }
             }
+            .alert("Remove duplicates", isPresented: shown(.duplicates(duplicates ?? 0)), presenting: duplicates) { _ in
+                Button("Cancel", role: .cancel) {}
+                Button("Remove", role: .destructive) {
+                    if let model { app.removeDuplicates(in: model) }
+                }
+            } message: { count in
+                Text("Remove \(count) later copies of songs already in the playlist? The first of each stays.")
+            }
+    }
+
+    private var duplicates: Int? {
+        if case .duplicates(let count) = dialog { count } else { nil }
     }
 
     private func shown(_ which: PlaylistDialog) -> Binding<Bool> {

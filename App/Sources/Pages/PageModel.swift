@@ -53,6 +53,11 @@ final class PageModel {
         if case .loaded(let page) = phase { page } else { nil }
     }
 
+    /// From YouTube's copy
+    var duplicates: [Track] {
+        source?.duplicates ?? []
+    }
+
     /// Asked of YouTube's copy as Hide listened shortens what shows, reading the page too so it updates with it
     var sortsOldestFirst: Bool {
         page != nil && source?.sortsOldestFirst == true

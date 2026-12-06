@@ -41,6 +41,48 @@ extension Page {
         return put
     }
 
+    /// Takes the entries out in one go, answering where each was in order, nil with none there
+    public mutating func takeEntries(_ entries: Set<String>) -> [(at: Int, track: Track)]? {
+        let isTaken = { (track: Track) in track.setVideoId.map { entries.contains($0) } == true }
+        guard let taken = editSongs({ tracks -> [(at: Int, track: Track)]? in
+            let taken = tracks.enumerated().filter { isTaken($0.element) }.map { (at: $0.offset, track: $0.element) }
+            guard !taken.isEmpty else { return nil }
+            tracks.removeAll(where: isTaken)
+            return taken
+        }) else { return nil }
+        recount(-taken.count)
+        return taken
+    }
+
+    /// Puts what `takeEntries` took back where it was, answering how many, nil when a fresh copy holds them all
+    @discardableResult
+    public mutating func putEntries(_ taken: [(at: Int, track: Track)]) -> Int? {
+        let put = taken.count(where: { putRow($0.track, by: \.setVideoId, at: $0.at) != nil })
+        guard put > 0 else { return nil }
+        recount(put)
+        return put
+    }
+
+    /// Later copies of a song, the same video or the same title and artist within 2 s as a video and its song,
+    /// live and remix versions are titled apart so stay, only entries are answered as only they can be removed
+    public var duplicates: [Track] {
+        var videos = Set<String>()
+        var titled: [String: [Track]] = [:]
+        return headerTracks.filter { track in
+            let title = track.title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            if !videos.insert(track.id).inserted || titled[title]?.contains(where: { Self.sameSong($0, track) }) == true {
+                return track.setVideoId != nil
+            }
+            titled[title, default: []].append(track)
+            return false
+        }
+    }
+
+    private static func sameSong(_ kept: Track, _ track: Track) -> Bool {
+        guard let first = kept.duration, let second = track.duration, abs(first - second) <= 2 else { return false }
+        return kept.isBy(anyOf: track.artists)
+    }
+
     /// Uncounted as History shows no count
     public mutating func takeHistoryRow(_ token: String) -> (at: Int, track: Track)? {
         takeRow(\.historyToken, token)

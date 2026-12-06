@@ -71,6 +71,43 @@ import Testing
         #expect(order(q) == ["a", "b"])
     }
 
+    @Test func findsDuplicatesAndTakesThemOutAndBackInOneGo() throws {
+        func entry(_ entry: String?, _ id: String, _ title: String, _ duration: Int?, by artist: String = "Tame Impala") -> Track {
+            var track = Track(id: id, title: title, artists: [ArtistRef(id: nil, name: artist)], duration: duration)
+            track.setVideoId = entry
+            return track
+        }
+        let tracks = [
+            entry("a", "song0000001", "Let It Happen", 467),
+            entry("b", "song0000001", "Let It Happen", 467),
+            entry("c", "video000001", "let it happen", 469),
+            entry("d", "video000002", "Let It Happen", 470),
+            entry("e", "song0000002", "Let It Happen (Live)", 467),
+            entry("f", "song0000003", "Let It Happen", nil),
+            entry("g", "song0000004", "Let It Happen", 467, by: "Someone Else"),
+            entry(nil, "song0000001", "Let It Happen", 467),
+        ]
+        var header = PageHeader(title: "Mine", meta: Formatting.playlistMeta(count: tracks.count, tracks: tracks))
+        header.count = tracks.count
+        var p = Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
+        let extras = p.duplicates
+        #expect(extras.compactMap(\.setVideoId) == ["b", "c"], "3 s apart, live, unknown length, another artist and no entry all stay")
+
+        let removed = p.takeEntries(Set(extras.compactMap(\.setVideoId)))
+        let taken = try #require(removed)
+        #expect(taken.map { $0.at } == [1, 2])
+        #expect(order(p) == ["a", "d", "e", "f", "g"] && p.header?.count == 6)
+        #expect(p.duplicates.isEmpty)
+        let again = p.takeEntries(["b"])
+        #expect(again == nil, "already gone")
+
+        let back = p.putEntries(taken)
+        #expect(back == 2)
+        #expect(order(p) == ["a", "b", "c", "d", "e", "f", "g"] && p.header?.count == 8)
+        let twice = p.putEntries(taken)
+        #expect(twice == nil, "a fresh copy that holds them isn't given them twice")
+    }
+
     /// iOS keeps a stack of pages per tab, with no Forward, so this is Windows's test for Back alone.
     @Test func forgetsADeletedPageAndTheRepeatsItLeaves() {
         let routes = { (ids: [String]) in ids.map(Route.playlist) }

@@ -2,7 +2,7 @@ import Foundation
 
 extension YTMusic {
     /// Songs or actions YouTube takes in one playlist call.
-    private static let perRequest = 100
+    public static let perRequest = 100
 
     @concurrent
     public func rating(videoId: String) async throws -> Rating {

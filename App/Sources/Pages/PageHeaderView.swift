@@ -234,6 +234,9 @@ struct PageHeaderView: View {
                     LinkItems(link: link, title: header.title)
                     if let edit {
                         Button("Rename") { edit(.rename) }
+                        Button("Remove duplicates") {
+                            if let model, let count = app.duplicateCount(in: model) { edit(.duplicates(count)) }
+                        }
                         Divider()
                         Picker("Who can see it", selection: privacy) {
                             ForEach(PlaylistPrivacy.allCases, id: \.self) { Text(plain: $0.title).tag($0) }
