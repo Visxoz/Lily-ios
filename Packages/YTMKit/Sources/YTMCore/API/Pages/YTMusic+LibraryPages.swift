@@ -206,9 +206,31 @@ extension Page {
         }
         return page
     }
+
+    /// The letter reached a fraction of the way down the lone whole list of a page, only in A to Z or artist order
+    public func letter(at fraction: Double, sorts: [LibraryList: LibrarySort], on route: Route) -> String? {
+        guard fraction.isFinite, more == nil, sections.count == 1, let section = sections.first, section.more == nil,
+              let list = LibraryList(section, on: route), let sort = sorts[list], sort == .title || sort == .artist
+        else { return nil }
+        func reached<Item>(_ items: [Item], title: (Item) -> String, artist: (Item) -> String) -> String? {
+            guard !items.isEmpty else { return nil }
+            let item = items[min(items.count - 1, max(0, Int(fraction * Double(items.count))))]
+            return LibrarySort.initial(of: sort == .artist ? artist(item) : title(item))
+        }
+        switch section {
+        case .cards(let shown): return reached(shown.cards, title: \.title, artist: \.albumArtist)
+        case .tracks(let shown): return reached(shown.tracks, title: \.title, artist: \.artistNames)
+        }
+    }
 }
 
 private extension LibrarySort {
+    /// The first letter of a key folded as the sort compares it, else a hash for a number, a symbol or none
+    static func initial(of key: String) -> String {
+        guard let first = key.first, first.isLetter else { return "#" }
+        return String(first).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current).uppercased()
+    }
+
     /// By title, by artist then title, or newest then by artist, none named or dated last, whatever the case, accents
     /// or width and numbers by value, so BEYONCE and Beyoncé tie and fall to the title
     func sorted<Item>(

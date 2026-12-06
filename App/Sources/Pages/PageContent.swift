@@ -280,6 +280,7 @@ struct PageContent: View {
         .scrollClipDisabled()
         .mask { PastEdgesMask() }
         .scrollPosition($position)
+        .modifier(FastScroller(position: $position, enabled: page.wantsFastScroller(on: route)) { page.letter(at: $0, sorts: app.librarySorts, on: route) })
         .onChange(of: model?.replacements) { position.scrollTo(edge: .top) }
         .modifier(StickyEdge(state: sticky, isSplit: isSplit))
         // Beside the header, the tracks' half alone.

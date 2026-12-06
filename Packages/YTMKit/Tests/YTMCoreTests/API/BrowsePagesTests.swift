@@ -216,6 +216,24 @@ private func ids(_ page: Page) -> [[String]] {
         #expect(ids(loading.sorted([.songs: .artist], on: .librarySongs)) == [["1", "2", "3"]], "then sort once whole")
     }
 
+    @Test func namesTheLetterReachedOnlyInAlphabeticalLists() {
+        let songs = [
+            Track(id: "1", title: "Ärger", artists: [ArtistRef(id: nil, name: "Muse")]),
+            Track(id: "2", title: "99 Problems"),
+            Track(id: "3", title: "zebra", artists: [ArtistRef(id: nil, name: "Blur")]),
+        ]
+        var page = Page(sections: [Section.tracks("", songs, mode: .section)].compactMap(\.self))
+        #expect(page.letter(at: 0, sorts: [.songs: .title], on: .librarySongs) == "A", "accents and case folded")
+        #expect(page.letter(at: 0.5, sorts: [.songs: .title], on: .librarySongs) == "#", "a number")
+        #expect(page.letter(at: 1, sorts: [.songs: .title], on: .librarySongs) == "Z", "the end is the last row")
+        #expect(page.letter(at: 0, sorts: [.songs: .artist], on: .librarySongs) == "M")
+        #expect(page.letter(at: .nan, sorts: [.songs: .title], on: .librarySongs) == nil)
+        #expect(page.letter(at: 0, sorts: [.songs: .added], on: .librarySongs) == nil, "YouTube's order has no letters")
+        #expect(page.letter(at: 0, sorts: [.songs: .title], on: .playlist("PL")) == nil, "a playlist's own order")
+        page.more = .tracks(token: "t")
+        #expect(page.letter(at: 0, sorts: [.songs: .title], on: .librarySongs) == nil, "still loading")
+    }
+
     @Test func offersOnPreviewsOnlyTheSortsThatOrderThem() {
         #expect(LibraryList.albums.sorts(whole: true, chosen: .added) == [.added, .title, .artist, .year])
         #expect(LibraryList.albums.sorts(whole: false, chosen: .added) == [.added, .title], "YouTube's orders")
