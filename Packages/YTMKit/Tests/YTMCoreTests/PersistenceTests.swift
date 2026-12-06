@@ -114,6 +114,12 @@ import Testing
         #expect(try settings(#"{"pitch": 13}"#).pitch == 0, "not offered")
     }
 
+    @Test func readsSkipSilence() throws {
+        #expect(!Settings().skipSilence)
+        #expect(try !settings(#"{"speed": 1.2}"#).skipSilence, "off in a file from before it")
+        #expect(try settings(#"{"skipSilence": true}"#).skipSilence)
+    }
+
     @Test func setsAndReadsSpeedPresets() {
         var settings = Settings()
         #expect(settings.speedPreset == nil)

@@ -20,6 +20,7 @@ extension PlaybackEngine {
 
     func nextBuffer() -> (AVAudioPCMBuffer, Scheduled)? {
         while let track = producing, track.decoder != nil {
+            guard trimSilence(track) else { return nil }
             if let fade {
                 return mixedBuffer(track, under: fade)
             }
@@ -141,7 +142,7 @@ extension PlaybackEngine {
     private func planFade() {
         guard plan == nil, let next, next.leadTrimmed, let track = producing,
               let rate = track.sampleRate, next.sampleRate == rate, track.length != nil else { return }
-        let limit = Int64(AudioPlayer.silenceTrimSeconds * rate)
+        let limit = Self.trimFrames(rate)
         let (end, length, style, warp): (Int64, Int64, Automix.Style, (start: Int64, curve: Varispeed)?)
         switch nextTransition {
         case .gapless:
@@ -177,8 +178,7 @@ extension PlaybackEngine {
     }
 
     private func followOn() -> Bool {
-        guard let next, let track = producing, track.failure == nil, next.sampleRate == track.sampleRate,
-              nextTransition == .gapless || next.leadTrimmed else { return false }
+        guard let next, let track = producing, track.failure == nil, next.sampleRate == track.sampleRate, isReady(next) else { return false }
         producing = next
         self.next = nil
         plan = nil

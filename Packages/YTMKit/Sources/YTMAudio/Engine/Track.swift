@@ -19,7 +19,9 @@ final class Track {
     private(set) var finished = false
     /// A buffer of it is scheduled and, unless paused, the output has started
     var hasSounded = false
-    private(set) var leadTrimmed = false
+    private(set) var leadTrimmed: Bool
+    /// Where its trailing silence is cut, nil plays to its last frame
+    var stopAt: Int64?
     /// Automix's varispeed, read in place of the decoder's frames while it plays.
     private(set) var warp: Varispeed.Reader?
     /// Automix's analyses, kept as each decodes seconds of the file.
@@ -44,6 +46,8 @@ final class Track {
         self.loader = loader
         self.startAt = startAt
         self.announcesStart = announcesStart
+        // Opened past its start, so it has no lead to trim
+        leadTrimmed = startAt != 0
         // A warmed or kept loader may have followed another track's seek.
         loader.readPosition = 0
     }
@@ -114,6 +118,7 @@ final class Track {
     func seek(to seconds: Double) {
         finished = false
         warp = nil
+        if seconds != 0 { leadTrimmed = true }
         guard let decoder else {
             startAt = seconds
             return
@@ -161,7 +166,10 @@ final class Track {
         guard let decoder, !finished else { return .ended }
         aim()
         do {
-            let supply = try decoder.supply(decodingState)
+            var supply = try decoder.supply(decodingState)
+            if let stopAt, case .frames(let count) = supply {
+                supply = decoder.position < stopAt ? .frames(min(count, Int(stopAt - decoder.position))) : .ended
+            }
             if supply == .ended || (supply == .waiting && failure != nil) {
                 finished = true
                 return .ended
@@ -187,6 +195,8 @@ final class Track {
             case .waiting:
                 return false
             case .ended:
+                // All silence, so it plays whole rather than not at all, a failure ends at once
+                if failure == nil { seek(to: 0) }
                 break scan
             case .frames(let count):
                 let window = min(count, Int(limit - decoder.position))

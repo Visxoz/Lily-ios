@@ -38,7 +38,7 @@ extension PlaybackEngine {
     /// False while the item skipped to opens, then blends or cuts
     func settleSkip() -> Bool {
         guard let from = skippedFrom, let track = producing else { return true }
-        let supply: PacketDecoder.Supply = track.sampleRate == nil ? .waiting : track.supply()
+        let supply: PacketDecoder.Supply = track.sampleRate == nil || !trimSilence(track) ? .waiting : track.supply()
         if track.failure == nil, supply == .waiting { return false }
         // Another rate can't share the player
         let resume = !paused && track.sampleRate == from.sampleRate && supply != .ended ? unrendered(from) : nil

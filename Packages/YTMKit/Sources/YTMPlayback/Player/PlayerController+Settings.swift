@@ -93,6 +93,7 @@ extension PlayerController {
         let reverb = Self.reverb(new.reverb)
         if audio.reverb != reverb { audio.reverb = reverb }
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
+        if audio.skipSilence != new.skipSilence { audio.skipSilence = new.skipSilence }
         if audio.cacheLimitBytes != new.audioCacheBytes { audio.cacheLimitBytes = new.audioCacheBytes }
         // Only a change, an item loading takes its own as it plays
         if old?.speed != new.speed || old?.pitch != new.pitch { applySpeed() }

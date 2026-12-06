@@ -76,7 +76,32 @@ extension PlaybackEngine {
 
     func isReady(_ track: Track) -> Bool {
         guard let rate = track.sampleRate else { return false }
-        return nextTransition == .gapless || track.trimLeadingSilence(limit: Int64(AudioPlayer.silenceTrimSeconds * rate))
+        return !trimsNextLead || track.trimLeadingSilence(limit: Self.trimFrames(rate))
+    }
+
+    /// The most silence cut at either edge
+    static func trimFrames(_ rate: Double) -> Int64 {
+        Int64(AudioPlayer.silenceTrimSeconds * rate)
+    }
+
+    /// A blend brings in music rather than silence, and skipping silence trims a gapless next too
+    var trimsNextLead: Bool { nextTransition != .gapless || skipSilence }
+
+    /// With skipping silence on, cuts it before the first sound and after the last, false while the start waits on the file
+    func trimSilence(_ track: Track) -> Bool {
+        guard skipSilence, let rate = track.sampleRate else {
+            track.stopAt = nil
+            return true
+        }
+        let limit = Self.trimFrames(rate)
+        // Lead before it sounds, so turning this on mid song never cuts inside it, tail after, so nothing ends unheard
+        guard track.hasSounded else {
+            guard track.trimLeadingSilence(limit: limit) else { return false }
+            if track === heard { clock.pin(Double(track.position) / rate, since: nil) }
+            return true
+        }
+        track.stopAt = track.soundEnd(limit: limit)
+        return true
     }
 
     /// Keeps what it downloaded. Reports nothing: the controller asked for it.

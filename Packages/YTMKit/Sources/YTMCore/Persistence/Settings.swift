@@ -34,6 +34,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var automix = false
     /// Skips blend briefly rather than cut
     public var fadeOnSkip = false
+    /// Cuts silence before each song's first sound and after its last
+    public var skipSilence = false
     /// Pauses as the device playing is unplugged, rather than carrying on through the next.
     public var pauseOnUnplug = true
     /// Pauses at zero system volume, staying paused until Play
@@ -294,6 +296,7 @@ public struct Settings: Codable, Equatable, Sendable {
         crossfadeSeconds = min(max(crossfadeSeconds, Self.crossfadeLengths[0]), Self.crossfadeLengths[Self.crossfadeLengths.count - 1])
         file.read(&automix, .automix)
         file.read(&fadeOnSkip, .fadeOnSkip)
+        file.read(&skipSilence, .skipSilence)
         file.read(&pauseOnUnplug, .pauseOnUnplug)
         file.read(&pauseAtZeroVolume, .pauseAtZeroVolume)
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }

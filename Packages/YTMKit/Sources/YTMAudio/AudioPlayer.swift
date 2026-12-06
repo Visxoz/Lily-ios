@@ -86,6 +86,14 @@ import Network
         }
     }
 
+    /// Cuts silence at each item's edges, positions stay in song time so lyrics keep in step
+    public var skipSilence = false {
+        didSet {
+            let on = skipSilence
+            engine.send { $0.skipSilence = on }
+        }
+    }
+
     /// The cache's cap; a lower one trims at once, sparing files being read.
     public var cacheLimitBytes: Int64 {
         didSet {

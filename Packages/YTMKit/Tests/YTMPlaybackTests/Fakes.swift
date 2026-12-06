@@ -275,6 +275,7 @@ final class FakeMusic: MusicService {
     var mono = false
     var balance: Float = 0
     var pauseOnUnplug = true
+    var skipSilence = false
     var cacheLimitBytes = Int64.max
     var isMuted = false
     var speed = 1.0

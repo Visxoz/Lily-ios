@@ -50,6 +50,11 @@ struct PlaybackSettings: View {
                 detail: "Blends briefly into the song you skip to, rather than cutting. At 1× speed and the song's own pitch only.",
                 isOn: $settings.value.fadeOnSkip
             )
+            ToggleRow(
+                label: "Skip silence",
+                detail: "Cuts the silence before a song starts and after it ends, never within it.",
+                isOn: $settings.value.skipSilence
+            )
         }
         SettingSection(title: "Pausing") {
             ToggleRow(

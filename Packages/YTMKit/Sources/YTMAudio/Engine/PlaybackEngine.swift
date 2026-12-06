@@ -45,6 +45,8 @@ actor PlaybackEngine {
     /// The level items are normalised to, a gain on YouTube's reference loudness (0.5 is 6 dB under); nil for none.
     var normalise: Float? = 1
     var pauseOnUnplug = true
+    /// Cuts silence before each item's first sound and after its last, never inside it
+    var skipSilence = false
     /// How `next` follows the item heard.
     var nextTransition = Transition.gapless
     /// Where the item heard and `next` are sung, for Automix.
