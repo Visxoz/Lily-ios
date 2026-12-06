@@ -55,7 +55,6 @@ struct PageHeaderView: View {
                     banner
                 }
             } else {
-                let hasArt = header.thumbnail != nil || canPlay
                 VStack(spacing: 20) {
                     if hasArt, header.thumbnail == nil, let icon {
                         iconTile(icon)
@@ -71,6 +70,12 @@ struct PageHeaderView: View {
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.top, 16)
                 .padding(.bottom, hasArt ? 4 : 24)
+            }
+
+            if let about = header.description?.trimmingCharacters(in: .whitespacesAndNewlines), !about.isEmpty {
+                PageAbout(text: about, centred: !header.banner && hasArt)
+                    .padding(.horizontal, Metrics.pagePadding)
+                    .padding(.vertical, 8)
             }
 
             if canPlay || canRadio || link != nil || canSave || canSubscribe {
@@ -140,6 +145,10 @@ struct PageHeaderView: View {
     /// On a wide screen, the banner's frost and wash only behind the text: right across, they read as a wall of blur.
     private var besideText: LinearGradient {
         isWide ? PageTint.fade(from: 0.3, to: 0.6, edge: .leading) : LinearGradient(colors: [.black], startPoint: .top, endPoint: .bottom)
+    }
+
+    private var hasArt: Bool {
+        header.thumbnail != nil || canPlay
     }
 
     private var canSave: Bool {
