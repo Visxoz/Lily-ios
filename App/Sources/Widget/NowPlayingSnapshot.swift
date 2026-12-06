@@ -3,6 +3,7 @@ import Foundation
 /// The song the Now Playing widget shows, written by the app to the App Group's folder
 nonisolated struct NowPlayingSnapshot: Codable, Equatable, Sendable {
     static let kind = "NowPlaying"
+    static let playPauseKind = "PlayPause"
     static let file = "NowPlaying.json"
 
     var title: String

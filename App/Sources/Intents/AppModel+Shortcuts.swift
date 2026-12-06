@@ -5,7 +5,7 @@ import Observation
 enum AppAction {
     /// An empty phrase opens the field ready to type
     case search(String)
-    case downloads, play, pause, next, previous
+    case downloads, play, pause, playPause, next, previous
 
     /// A quick action's type, as `Info.plist` names it
     init?(shortcut type: String) {
@@ -41,6 +41,7 @@ extension AppModel {
             return nil
         case .play: player.setPaused(false)
         case .pause: player.setPaused(true)
+        case .playPause: player.togglePlayPause()
         case .next: player.next()
         case .previous: player.previous()
         }

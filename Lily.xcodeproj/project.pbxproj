@@ -55,6 +55,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Localizable.xcstrings,
+				Sources/Intents/ControlIntents.swift,
 				Sources/Intents/PlaybackIntents.swift,
 				Sources/Widget/NowPlayingSnapshot.swift,
 			);

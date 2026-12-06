@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-@main
 struct NowPlayingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: NowPlayingSnapshot.kind, provider: NowPlayingProvider()) { entry in
@@ -34,12 +33,17 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
     }
 
     private func entry() -> NowPlayingEntry {
-        guard let folder = NowPlayingSnapshot.folder,
-              let data = try? Data(contentsOf: folder.appending(path: NowPlayingSnapshot.file)),
-              let song = try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data)
-        else { return NowPlayingEntry() }
+        guard let folder = NowPlayingSnapshot.folder, let song = NowPlayingSnapshot.saved else { return NowPlayingEntry() }
         let artwork = song.artwork.flatMap { UIImage(contentsOfFile: folder.appending(path: $0).path(percentEncoded: false)) }
         return NowPlayingEntry(song: song, artwork: artwork)
+    }
+}
+
+extension NowPlayingSnapshot {
+    /// What the app last wrote, nil while nothing is queued
+    nonisolated static var saved: NowPlayingSnapshot? {
+        guard let folder, let data = try? Data(contentsOf: folder.appending(path: file)) else { return nil }
+        return try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data)
     }
 }
 

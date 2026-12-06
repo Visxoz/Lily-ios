@@ -66,6 +66,8 @@ private actor WidgetFeed {
     private var shown: NowPlayingSnapshot?
     /// One fetch, for the artwork the newest song wants
     private var fetch: (name: String, task: Task<Void, Never>)?
+    /// What the play control last showed, nil so a run's first write sets it, as a run cut short leaves it playing
+    private var controlPlaying: Bool?
 
     nonisolated static func artworkName(_ url: String) -> String {
         "Artwork-\(SHA256.hash(data: Data(url.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()).jpg"
@@ -133,5 +135,9 @@ private actor WidgetFeed {
 
     private func reload() {
         WidgetCenter.shared.reloadTimelines(ofKind: NowPlayingSnapshot.kind)
+        let playing = shown?.isPlaying ?? false
+        guard playing != controlPlaying else { return }
+        controlPlaying = playing
+        ControlCenter.shared.reloadControls(ofKind: NowPlayingSnapshot.playPauseKind)
     }
 }
