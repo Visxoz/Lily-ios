@@ -95,6 +95,10 @@ public enum Formatting {
         String(localized: "\(n) plays")
     }
 
+    public static func fileSize(_ bytes: Int64) -> String {
+        bytes.formatted(.byteCount(style: .file))
+    }
+
     /// A total length in hours and minutes, rounded up to the minute, nil when nothing has a length
     static func totalTime(seconds total: Int) -> String? {
         guard total > 0 else { return nil }

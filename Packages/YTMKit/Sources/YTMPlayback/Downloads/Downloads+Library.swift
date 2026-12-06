@@ -87,7 +87,7 @@ extension Downloads {
             Section.tracks(status(coming.count), coming, mode: .section),
             Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
         ].compactMap(\.self)
-        let meta = "\(Formatting.songs(songs.count)) • \(bytes(with: held).formatted(.byteCount(style: .file)))"
+        let meta = "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes(with: held)))"
         return Page(header: PageHeader(title: String(localized: "Downloads"), meta: meta), sections: sections)
     }
 
