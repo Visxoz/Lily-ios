@@ -84,11 +84,7 @@ import YTMCore
     /// Nil while the file is locked, empty for none or one set aside
     @concurrent
     private static func read(_ store: FileStore) async -> ReplayStats? {
-        // First, as once unlocked a file stays readable
-        guard !store.isUnreadable(.replay) else { return nil }
-        if let stats = store.load(ReplayStats.self, from: .replay) { return stats }
-        // Kept from the next save, it may hold years of plays
-        store.setAside(.replay)
-        return ReplayStats()
+        // Set aside rather than saved over, it may hold years of plays
+        store.loadSettingAside(ReplayStats.self, from: .replay, or: ReplayStats())
     }
 }

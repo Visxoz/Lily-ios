@@ -135,6 +135,6 @@ extension PlayerController {
     @concurrent
     static func readEpisodes(_ store: FileStore) async -> EpisodeMemory? {
         // Locked before first unlock it reads as none, and a save would lose it
-        store.isUnreadable(.episodes) ? nil : store.load(EpisodeMemory.self, from: .episodes) ?? EpisodeMemory()
+        store.loadUnlessLocked(EpisodeMemory.self, from: .episodes, or: EpisodeMemory())
     }
 }
