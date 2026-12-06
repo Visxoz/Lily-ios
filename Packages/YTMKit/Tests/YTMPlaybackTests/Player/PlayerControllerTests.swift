@@ -542,6 +542,22 @@ struct PlayerControllerTests {
         #expect(rig.player.lyrics == .unavailable)
     }
 
+    @Test func loadsLyricsForTheLockScreenOutsideLowDataMode() async {
+        let rig = await started()
+        rig.music.set { $0.lyrics["a"] = Lyrics(lines: ["la"]) }
+        rig.player.downloads.follow(online: true, metered: false, constrained: true)
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        rig.player.feedsLyrics = true
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .idle, "not fetched in Low Data Mode")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("lyrics") })
+        rig.player.downloads.follow(online: true, metered: false, constrained: false)
+        await rig.settle()
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])), "asked once Low Data Mode ends")
+    }
+
     @Test func fetchesAheadTheLyricsOfWhatWillPlay() async {
         let rig = await started()
         rig.player.songVersions.found(song("s"), for: "v")

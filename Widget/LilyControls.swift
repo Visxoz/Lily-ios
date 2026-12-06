@@ -6,6 +6,7 @@ import WidgetKit
 struct LilyWidgets: WidgetBundle {
     var body: some Widget {
         NowPlayingWidget()
+        LyricActivityWidget()
         PlayPauseControl()
         SearchControl()
     }

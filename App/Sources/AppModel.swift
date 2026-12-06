@@ -152,6 +152,7 @@ final class AppModel {
     @ObservationIgnored var widgetSong = 0
     /// A seek the engine's clock may not show yet, and when it was seen
     @ObservationIgnored var widgetSeek: (to: Double, at: ContinuousClock.Instant)?
+    @ObservationIgnored var lyricFeed = LyricFeed()
 
     init() {
         let api = YTMusic.shared

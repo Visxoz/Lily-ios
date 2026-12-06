@@ -46,6 +46,11 @@ public struct MotionClip: Sendable {
     public var showsLyrics = false {
         didSet { if showsLyrics, !oldValue { loadLyrics() } }
     }
+    /// Set while the lock screen shows the sung line, so they load off screen too, in Low Data Mode only from the phone
+    public var feedsLyrics = false {
+        didSet { if feedsLyrics, !oldValue { loadLyrics() } }
+    }
+    var wantsLyrics: Bool { showsLyrics || feedsLyrics && !downloads.constrained }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
     /// Nil until `start` reads them, and while their file is locked

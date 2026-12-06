@@ -75,7 +75,7 @@ extension PlayerController {
             markers = nil
             markersError = nil
         }
-        if showsLyrics { loadLyrics() }
+        if showsLyrics || feedsLyrics { loadLyrics() }
     }
 
     /// Shows the stream's quality, and fills in a length the song lacked.
@@ -109,7 +109,8 @@ extension PlayerController {
             return
         }
         lyrics = .loading
-        let (picked, fetch) = lyricsFetch(for: current)
+        let offline = !showsLyrics && downloads.constrained
+        let (picked, fetch) = lyricsFetch(for: current, offline: offline)
         lyricsLoad = Task { [weak self] in
             let fetched = await Result { try await fetch() }
             let result = fetched.map { $0.lyrics }
@@ -121,9 +122,11 @@ extension PlayerController {
             guard !Task.isCancelled, lyricsFor == id else { return }
             switch result {
             case .success(let found):
-                lyrics = found.map(LyricsState.loaded) ?? .unavailable
+                lyrics = found.map(LyricsState.loaded) ?? (offline ? .idle : .unavailable)
                 // A picked source's none may be a failure, so asked again when shown
-                if found == nil, picked != nil { lyricsFor = nil }
+                if offline || found == nil && picked.source != nil { lyricsFor = nil }
+                // Shown or out of Low Data Mode while reading the phone, so asked of the network now
+                if offline, wantsLyrics { loadLyrics() }
             case .failure(let error):
                 // Asked again when next shown.
                 lyricsFor = nil
@@ -135,7 +138,7 @@ extension PlayerController {
     /// Fetches the next song's lyrics ahead, only while lyrics are on screen: for a streamed video, its known
     /// song version's, which plays in its place.
     func prefetchLyrics(of track: Track) {
-        guard showsLyrics else { return }
+        guard wantsLyrics else { return }
         let song = localStream(track.id) == nil ? songVersion(for: track.id) ?? track : track
         let id = song.id
         guard id != current?.id, lyricsCache[id] == nil, lyricsAhead.insert(id).inserted else { return }

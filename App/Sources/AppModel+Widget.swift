@@ -7,15 +7,19 @@ import YTMCore
 extension AppModel {
     /// Keeps the widget on the playing song, its play state and place, for the app's life
     func feedWidget() async {
+        takeOverLyricActivity()
         let changes = Observations {
             let player = self.player
             // Presentations so a song shown again, as on repeat, starts its bar again
             return (
                 player.current, player.presentations, player.isPlaying, player.isBuffering, player.duration, player.lastSeek,
-                player.playbackSpeed
+                player.playbackSpeed, player.lyrics, player.lyricsPick, self.settings.value.lyricsOnLockScreen
             )
         }
-        for await _ in changes { showInWidget() }
+        for await _ in changes {
+            showInWidget()
+            showLyricActivity()
+        }
     }
 
     /// Writes the player's state for the widget, returning the write unless nothing changed

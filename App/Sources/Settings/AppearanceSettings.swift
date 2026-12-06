@@ -42,6 +42,11 @@ struct AppearanceSettings: View {
                 detail: "A tap as you play, skip and use the player's controls.",
                 isOn: $settings.value.haptics
             )
+            ToggleRow(
+                label: "Lyrics on the Lock Screen",
+                detail: "The line being sung, on the Lock Screen and in the Dynamic Island. Starts as you play a song in Lily, and loads lyrics outside Low Data Mode.",
+                isOn: $settings.value.lyricsOnLockScreen
+            )
             if app.hasHinge {
                 ToggleRow(
                     label: "Fold to scrub",

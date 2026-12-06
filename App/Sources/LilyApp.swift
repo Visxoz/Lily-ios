@@ -33,6 +33,8 @@ struct LilyApp: App {
             case .active:
                 app.player.downloads.resume()
                 app.player.refreshAIArtistsIfDue()
+                // Only here can a play begun from a widget or Siri start the lock screen's line
+                app.showLyricActivity()
                 // Read again if the phone was locked at launch
                 Task { await app.player.replay.load() }
                 Task { await app.player.files.load() }
