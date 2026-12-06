@@ -39,8 +39,14 @@ struct LyricsOptions: View {
             }
         }
         if translates {
-            Pill(title: "Translation", active: settings.value.lyricsTranslation, compact: true) {
-                settings.value.lyricsTranslation.toggle()
+            let translation = settings.value.lyricsTranslation
+            // Steps off, under each line, then in place of it
+            Pill(title: translation == .only ? "Translation only" : "Translation", active: translation != .off, compact: true) {
+                settings.value.lyricsTranslation = switch translation {
+                case .off: .under
+                case .under: .only
+                case .only: .off
+                }
             }
         }
         Pill(title: pick.source.map { "\($0.name)" } ?? "Source", active: pick.source != nil, compact: true) { choosingSource = true }

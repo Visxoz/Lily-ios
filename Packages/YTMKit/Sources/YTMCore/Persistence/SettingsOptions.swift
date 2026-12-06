@@ -25,6 +25,11 @@ public enum AnimatedArt: String, Codable, CaseIterable, Sendable {
     case on, wifi, off
 }
 
+/// Where each lyric line shows its translation, in the order the pill steps through them
+public enum LyricsTranslation: String, Codable, Sendable {
+    case off, under, only
+}
+
 /// The colour of active controls, in the order Settings offers them.
 public enum Accent: String, Codable, CaseIterable, Sendable {
     case lily, red, orange, green, teal, blue, purple, pink, artwork

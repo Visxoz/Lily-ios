@@ -72,8 +72,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var accent: Accent = .lily
     /// Off metered networks, as downloads, since each clip is several MB.
     public var animatedArt: AnimatedArt = .wifi
-    /// Shows each lyric line's translation beneath it.
-    public var lyricsTranslation = false
+    /// Each lyric line's translation, beneath it or in its place
+    public var lyricsTranslation: LyricsTranslation = .off
     /// Likewise its romanisation.
     public var lyricsRomanisation = false
     /// The account has been served Premium formats, so songs without them (music videos) never mark it as not Premium.
@@ -297,6 +297,10 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&accent, .accent)
         file.read(&animatedArt, .animatedArt)
         file.read(&lyricsTranslation, .lyricsTranslation)
+        // Older versions kept it as on or off, on being under each line
+        if let on = try? file.decodeIfPresent(Bool.self, forKey: .lyricsTranslation) {
+            lyricsTranslation = on ? .under : .off
+        }
         file.read(&lyricsRomanisation, .lyricsRomanisation)
         file.read(&premiumAccount, .premiumAccount)
         file.read(&noPremium, .noPremium)

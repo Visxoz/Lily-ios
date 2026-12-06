@@ -76,6 +76,14 @@ import Testing
         #expect(try JSONDecoder().decode(Settings.self, from: saved).normalise == .quiet, "and its own")
     }
 
+    @Test func readsLyricsTranslationFromOlderVersions() throws {
+        #expect(Settings().lyricsTranslation == .off)
+        #expect(try settings(#"{"lyricsTranslation": false}"#).lyricsTranslation == .off)
+        #expect(try settings(#"{"lyricsTranslation": true}"#).lyricsTranslation == .under)
+        #expect(try settings(#"{"lyricsTranslation": "only"}"#).lyricsTranslation == .only)
+        #expect(try settings(#"{"lyricsTranslation": "sideways"}"#).lyricsTranslation == .off, "not offered")
+    }
+
     @Test func keepsTheBalanceWithinTheSides() throws {
         #expect(try settings(#"{"balance": -0.25, "crossfeed": true, "mono": true}"#).balance == -0.25)
         #expect(try settings(#"{"widen": true}"#).widen)

@@ -35,7 +35,7 @@ struct LyricsPanel: View {
                 LyricsLines(lyrics: lyrics, phone: made, showsOptions: showsOptions, sources: $sources, close: close)
                     .phoneLyrics(
                         phone, made: made, for: lyrics, id: player.current?.id, showsOptions: showsOptions,
-                        translating: settings.lyricsTranslation, romanising: settings.lyricsRomanisation
+                        translating: settings.lyricsTranslation != .off, romanising: settings.lyricsRomanisation
                     )
             case .idle, .unavailable, .failed:
                 // Options always show here, the only way to another source or Automatic
@@ -80,7 +80,7 @@ private struct LyricsLines: View {
     var body: some View {
         let settings = app.settings.value
         let romanised = settings.lyricsRomanisation ? lyrics.romanised(or: phone) : []
-        let translations = settings.lyricsTranslation ? lyrics.translations(or: phone) : []
+        let translations = settings.lyricsTranslation != .off ? lyrics.translations(or: phone) : []
         VStack(spacing: 0) {
             if showsOptions {
                 LyricsOptions(
@@ -88,7 +88,10 @@ private struct LyricsLines: View {
                     translates: lyrics.hasTranslations || phone?.pair != nil, sources: $sources, current: $current
                 )
             }
-            lines(romanised: romanised, translations: translations, offset: app.player.lyricsPick.seconds)
+            lines(
+                romanised: romanised, translations: translations, translatedOnly: settings.lyricsTranslation == .only,
+                offset: app.player.lyricsPick.seconds
+            )
                 // Only the lines fade, not the options or header
                 .mask {
                     VStack(spacing: 0) {
@@ -103,11 +106,11 @@ private struct LyricsLines: View {
         }
         // Rows change height as extras show or hide.
         .onChange(of: romanised.isEmpty) { glide() }
-        .onChange(of: translations.isEmpty) { glide() }
+        .onChange(of: translations.isEmpty ? .off : settings.lyricsTranslation) { glide() }
     }
 
     /// `offset` moves the lines later, earlier below zero
-    private func lines(romanised: [String], translations: [String], offset: Double) -> some View {
+    private func lines(romanised: [String], translations: [String], translatedOnly: Bool, offset: Double) -> some View {
         let synced = lyrics.isSynced
         let wordSynced = lyrics.isWordSynced
         let background = lyrics.hasBackground
@@ -115,11 +118,14 @@ private struct LyricsLines: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(lyrics.lines.indices, id: \.self) { index in
+                    let translation = translations.isEmpty ? "" : translations[index]
+                    // A line without one keeps the original, a swapped one lights whole as the timed words are the original
+                    let swapped = translatedOnly && !translation.isEmpty
                     LyricLine(
-                        text: lyrics.lines[index],
-                        words: wordSynced && index == current ? lyrics.words[index] : [],
-                        romanised: romanised.isEmpty ? "" : romanised[index],
-                        translation: translations.isEmpty ? "" : translations[index],
+                        text: swapped ? translation : lyrics.lines[index],
+                        words: !swapped && wordSynced && index == current ? lyrics.words[index] : [],
+                        romanised: swapped || romanised.isEmpty ? "" : romanised[index],
+                        translation: swapped ? "" : translation,
                         background: background ? lyrics.background[index] : "",
                         backgroundWords: backgroundWordSynced && index == current ? lyrics.backgroundWords[index] : [],
                         trailing: lyrics.trailing.contains(index),
