@@ -58,6 +58,9 @@ struct AppearanceSettings: View {
                 detail: "Artist pages show albums before songs.",
                 isOn: $settings.value.albumsByArtist
             )
+            SettingRow(label: "Library layout", detail: "Compact and List show the first rows of each list, with More for the rest.", stacked: true) {
+                ChoicePills(choices: [(LibraryLayout.grid, "Grid"), (.compact, "Compact"), (.list, "List")], selection: $settings.value.libraryLayout)
+            }
         }
     }
 

@@ -81,6 +81,8 @@ final class AppModel {
     private(set) var albumsByArtist = false
     /// Library's orders, kept apart likewise
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
+    /// Layout of Library, kept apart likewise
+    private(set) var libraryLayout = LibraryLayout.grid
     /// Whose new releases Explore shows, kept apart likewise
     private(set) var newReleases = NewReleases.everyone
     /// The account's Library artists, read once a session while new releases keep to them, and again after an edit

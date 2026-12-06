@@ -24,6 +24,8 @@ nonisolated enum Metrics {
     static let cardWidth: CGFloat = 156
     static let cardGap: CGFloat = 12
     static let cardArtRadius: CGFloat = 6
+    /// Three a row on most phones, four on the widest
+    static let compactCardWidth: CGFloat = 88
 
     static let chipMinWidth: CGFloat = 150
     static let chipHeight: CGFloat = 96
@@ -39,8 +41,8 @@ nonisolated enum Metrics {
     /// How far the header scrolls away before its title shows in the bar.
     static let stickyTitleAfter: CGFloat = 300
 
-    static func cardColumns(width: CGFloat) -> (count: Int, cell: CGFloat) {
-        columns(width: width, minimum: cardWidth, gap: cardGap)
+    static func cardColumns(width: CGFloat, compact: Bool = false) -> (count: Int, cell: CGFloat) {
+        columns(width: width, minimum: compact ? compactCardWidth : cardWidth, gap: cardGap)
     }
 
     static func chipColumns(width: CGFloat) -> (count: Int, cell: CGFloat) {

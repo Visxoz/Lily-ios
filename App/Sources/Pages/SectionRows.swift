@@ -7,9 +7,15 @@ struct SectionRows: View {
     /// The page's width inside its padding.
     let width: CGFloat
 
+    @Environment(\.libraryLayout) private var libraryLayout
+    /// Set on the Library page alone, whose previews the layout may cut short
+    @Environment(\.sortedList) private var preview
+
     var body: some View {
+        let cut = libraryLayout?.preview(section, list: preview, width: width)
         if !section.title.isEmpty {
-            SectionHeader(title: section.title, more: section.more)
+            // Podcasts always link on, as their page holds episodes too
+            SectionHeader(title: section.title, more: section.more, seeAll: cut != nil || preview == .podcasts ? preview?.route : nil)
         }
         switch section {
         case .tracks(let tracks):
@@ -26,7 +32,15 @@ struct SectionRows: View {
                 CarouselRow(cards: cards.cards)
                     .padding(.bottom, 8)
             case .grid where width > 0:
-                CardGrid(cards: cards.cards, width: width)
+                let shown = cut ?? cards.cards
+                if libraryLayout == .list {
+                    ForEach(shown.indices, id: \.self) { index in
+                        CardRow(card: shown[index])
+                            .padding(.horizontal, Metrics.pagePadding)
+                    }
+                } else {
+                    CardGrid(cards: shown, width: width, compact: libraryLayout == .compact)
+                }
             case .chipRows:
                 GenreRows(cards: cards.cards)
                     .padding(.bottom, 8)
@@ -42,6 +56,24 @@ struct SectionRows: View {
                 // Until the page's width is measured, so no card is sized to nothing.
                 EmptyView()
             }
+        }
+    }
+}
+
+extension LibraryLayout {
+    /// First two compact grid rows of a Library list's grid, the list showing as many, nil when it shows whole
+    func preview(_ section: YTMCore.Section, list: LibraryList?, width: CGFloat) -> [Card]? {
+        guard list != nil, self != .grid, width > 0, case .cards(let shown) = section, shown.layout == .grid else { return nil }
+        let count = 2 * Metrics.cardColumns(width: width, compact: true).count
+        return shown.cards.count > count ? Array(shown.cards.prefix(count)) : nil
+    }
+
+    /// The decode its grid sections draw, so a prefetch asks for the same
+    func artPixels(width: CGFloat, scale: CGFloat) -> Int {
+        switch self {
+        case .grid: CardView.artPixels(scale: scale)
+        case .compact: ArtworkImage.pixels(edge: Metrics.cardColumns(width: width, compact: true).cell, scale: scale)
+        case .list: ArtworkImage.pixels(edge: Metrics.rowArt, scale: scale)
         }
     }
 }

@@ -109,6 +109,11 @@ public enum NewReleases: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How Library draws its lists, compact and list cutting each preview short too
+public enum LibraryLayout: String, Codable, CaseIterable, Sendable {
+    case grid, compact, list
+}
+
 /// A speed Settings offers with the whole semitones nearest the pitch a record takes at it
 public enum SpeedPreset: CaseIterable, Sendable {
     case slowed, spedUp

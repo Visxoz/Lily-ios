@@ -6,6 +6,8 @@ extension EnvironmentValues {
     @Entry var importsPlaylists = false
     /// The Library list a section of Library shows
     @Entry var sortedList: LibraryList?
+    /// How cards of a Library list are drawn, nil off Library
+    @Entry var libraryLayout: LibraryLayout?
     /// Explore's new albums or videos
     @Entry var filtersReleases = false
 }
@@ -13,6 +15,8 @@ extension EnvironmentValues {
 struct SectionHeader: View {
     let title: String
     let more: Route?
+    /// The whole list of a preview cut short on the phone, its section still whole for sorting
+    var seeAll: Route?
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
@@ -42,7 +46,7 @@ struct SectionHeader: View {
             }
             // Level with the pills, whose words sit on the title's baseline about 5 pt under their middle
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-            if let more {
+            if let more = more ?? seeAll {
                 PillButton(title: "More", small: true) { app.open(more) }
             }
         }

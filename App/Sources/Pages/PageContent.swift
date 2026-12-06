@@ -235,7 +235,8 @@ struct PageContent: View {
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
                         .environment(\.uploadRows, index == 0 ? uploadRows : nil)
                         .environment(\.importsPlaylists, index == playlists)
-                        .environment(\.sortedList, route == .library ? LibraryList(page.sections[index], on: route) : nil)
+                        .environment(\.sortedList, sortedList(page.sections[index]))
+                        .environment(\.libraryLayout, libraryLayout)
                         .environment(\.filtersReleases, route == .explore && app.isSignedIn && page.sections[index].holdsReleases)
                 }
                 // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
@@ -325,11 +326,34 @@ struct PageContent: View {
         // The first screen's own loads go first, so none is asked for twice.
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
+        let layout = libraryLayout
+        let width = frame.width - 2 * Metrics.pagePadding
+        // At the size each section draws, as the art URL names it
+        let cardEdge = CardView.artPixels(scale: displayScale)
+        let gridEdge = layout?.artPixels(width: width, scale: displayScale) ?? cardEdge
         var cards: [String] = []
-        for case .cards(let s) in page.sections where [.carousel, .grid, .speedDial].contains(s.layout) {
-            cards += s.cards.compactMap(\.thumbnail)
+        var grids: [String] = []
+        for section in page.sections {
+            guard case .cards(let s) = section, [.carousel, .grid, .speedDial].contains(s.layout) else { continue }
+            let grid = s.layout == .grid
+            // Only what a cut preview shows, cut as SectionRows does
+            let cut = layout?.preview(section, list: sortedList(section), width: width)
+            let urls = (cut ?? s.cards).compactMap(\.thumbnail)
+            if grid && gridEdge != cardEdge { grids += urls } else { cards += urls }
         }
-        await ImagePipeline.shared.prefetch(cards, pixelEdge: CardView.artPixels(scale: displayScale))
+        // Page order when one size, else Library's pinned carousel on top first
+        await ImagePipeline.shared.prefetch(cards, pixelEdge: cardEdge)
+        await ImagePipeline.shared.prefetch(grids, pixelEdge: gridEdge)
+    }
+
+    /// Layout of the Library lists this page shows, nil for any other page
+    private var libraryLayout: LibraryLayout? {
+        route.sortsLibrary ? app.libraryLayout : nil
+    }
+
+    /// The list a Library page section previews, nil on any other page
+    private func sortedList(_ section: YTMCore.Section) -> LibraryList? {
+        route == .library ? LibraryList(section, on: route) : nil
     }
 
     private func tintSource(_ header: PageHeader?, bannerWidth: Int?) -> TintSource? {
