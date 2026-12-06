@@ -83,7 +83,7 @@ struct QueueTests {
         q = queue(5)
         q.jump(to: 2)
         q.setShuffle(true)
-        q.playNext(99)
+        q.enqueue([99], next: true)
         q.advance(user: false, repeat: .off)
         #expect(q.current == 99)
         q.setShuffle(false)
@@ -201,7 +201,7 @@ struct QueueTests {
         var q = queue(8)
         q.jump(to: 1)
         q.setShuffle(true)
-        q.move(fromOffsets: [7], toOffset: 2)
+        q.move(fromOffsets: [7], toOffset: 3)
         q.move(fromOffsets: [3], toOffset: 7)
         q.advance(user: false, repeat: .off)
         let playing = try #require(q.current)
@@ -251,20 +251,52 @@ struct QueueTests {
         #expect(moved)
         #expect(q.peekNext(repeat: .off) == shuffled[8])
         q.setShuffle(false)
-        #expect(items(q) == Array(0..<10))
+        let picked = [shuffled[8], shuffled[9]]
+        #expect(items(q) == [0, 1, 2, 3, 4] + picked + (5..<10).filter { !picked.contains($0) }, "picked, they stay next")
         #expect(q.current == 4)
+    }
+
+    @Test func playingNextOnesAlreadyNextQueuesThem() {
+        var q = queue(5)
+        let marked = q.playNextMany([1])
+        #expect(marked, "nothing moves but the pick still counts")
+        q.set(items: [7], start: 0, shuffle: false)
+        #expect(items(q) == [7, 1])
+    }
+
+    @Test func draggingIntoOrOutOfTheQueuedRunQueuesOrFrees() {
+        var q = queue(6)
+        q.enqueue([10], next: false)
+        #expect(move(&q, 4, to: 2), "a list song behind the queued one")
+        #expect(items(q) == [0, 10, 3, 1, 2, 4, 5])
+        #expect(q.queuedIndices == [1, 2])
+        #expect(move(&q, 1, to: 6), "the queued one down into the list")
+        #expect(q.queuedIndices == [1])
+    }
+
+    @Test func shufflingFreesQueuedOnesCutOffByGoingBack() {
+        var q = queue(5)
+        q.enqueue([10, 11], next: false)
+        q.advance(user: false, repeat: .off)
+        q.back(repeat: .off)
+        #expect(q.queuedIndices == [2], "the one heard left the run")
+        q.setShuffle(true)
+        #expect(q.queuedIndices.isEmpty)
+        q.set(items: [7], start: 0, shuffle: false)
+        #expect(items(q) == [7])
     }
 
     @Test func marksRestoredRecommendations() {
         var q = queue(4)
-        q.markRecommended([1, 3, 9])
+        q.mark(recommended: [1, 3, 9], queued: [2, 9])
+        #expect(q.queuedIndices == [2])
         #expect(q.recommendedIndices == [1, 3])
         #expect(q.entries.filter(\.isRecommended).map(\.item) == [1, 3])
     }
 
     @Test func playNextAndRemove() throws {
         var q = queue(3)
-        q.playNext(7)
+        q.enqueue([7], next: true)
         #expect(items(q) == [0, 7, 1, 2])
         q.jump(to: 2)
         #expect(q.removeMany([0]) == [0])
@@ -341,7 +373,7 @@ struct QueueTests {
     @Test func tracksAddedWhileShuffledGoBehindOnePlayedNext() {
         var q = queue(10)
         q.setShuffle(true)
-        q.playNext(99)
+        q.enqueue([99], next: true)
         q.extend(10..<400)
         #expect(q.peekNext(repeat: .off) == 99)
     }
@@ -354,6 +386,42 @@ struct QueueTests {
         #expect(items(q).sorted() == Array(0..<50))
         q.setShuffle(false)
         #expect(items(q) == Array(0..<50))
+    }
+
+    @Test func queuedSongsStayNextAndOutliveANewList() {
+        var q = queue(5)
+        q.jump(to: 1)
+        q.enqueue([10], next: false)
+        q.enqueue([11], next: false)
+        q.enqueue([12], next: true)
+        #expect(items(q) == [0, 1, 12, 10, 11, 2, 3, 4])
+        q.setShuffle(true)
+        #expect(Array(items(q)[2..<5]) == [12, 10, 11], "shuffling leaves them be")
+        q.extend(20..<40)
+        #expect(Array(items(q)[2..<5]) == [12, 10, 11], "so does a batch")
+        q.advance(user: false, repeat: .off)
+        q.set(items: 50..<53, start: 1, shuffle: true)
+        #expect(q.current == 51)
+        #expect(Array(items(q)[1..<3]) == [10, 11], "the one heard is let go")
+        q.setShuffle(false)
+        #expect(items(q) == [50, 51, 10, 11, 52])
+    }
+
+    @Test func playingASelectionNextQueuesIt() {
+        var q = queue(5)
+        let moved = q.playNextMany([3])
+        #expect(moved)
+        q.set(items: [7], start: 0, shuffle: false)
+        #expect(items(q) == [7, 3])
+    }
+
+    @Test func aQueuedSongHeardIsNotCarriedAgain() {
+        var q = queue(3)
+        q.enqueue([9], next: true)
+        q.advance(user: false, repeat: .off)
+        q.back(repeat: .off)
+        q.set(items: [7], start: 0, shuffle: false)
+        #expect(items(q) == [7])
     }
 
     @Test func tracksAddedUnshuffledGoLast() {
@@ -375,7 +443,7 @@ struct QueueTests {
 
         #expect(move(&q, 4, to: 0))
         #expect(kept())
-        q.playNext(10)
+        q.enqueue([10], next: true)
         #expect(kept())
         let movedNext = q.playNextMany([5])
         #expect(movedNext && kept())

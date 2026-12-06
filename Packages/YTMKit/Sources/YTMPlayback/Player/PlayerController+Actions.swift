@@ -149,16 +149,12 @@ extension PlayerController {
 
     private func insert(_ tracks: [Track], next: Bool) {
         guard let first = tracks.first else { return }
-        if queue.isEmpty {
-            queue.append(contentsOf: tracks)
+        let starting = queue.isEmpty
+        queue.enqueue(tracks, next: next)
+        if starting {
             forgetCurrentRefusal()
             startCurrent()
             return
-        }
-        if next {
-            for track in tracks.reversed() { queue.playNext(track) }
-        } else {
-            queue.append(contentsOf: tracks)
         }
         queueEdited()
         let message = switch (next, tracks.count) {

@@ -251,7 +251,7 @@ struct PlayerControllerTests {
         await rig.player.start()
         await rig.play(songs("a"))
         rig.player.addToQueue(songs("z"))
-        #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y", "z"])
+        #expect(rig.player.queue.items.map(\.id) == ["a", "z", "x", "y"], "ahead of autoplay")
         rig.player.rate(.dislike)
         await rig.settle()
         #expect(rig.player.current?.id == "z", "a song the user queued still plays")

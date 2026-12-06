@@ -184,7 +184,6 @@ extension PlayerControllerTests {
         _ = await playingWholly(songs("a", "b", "c", "d", "e"), rig: rig)
         let reading = rig.player.prefetcher.readingAhead?.task
         rig.player.removeFromQueue(atOffsets: [4])
-        rig.player.addToQueue([song("f")])
         rig.audio.currentTime = 16
         rig.player.onTick()
         #expect(reading != nil && rig.player.prefetcher.readingAhead?.task == reading)

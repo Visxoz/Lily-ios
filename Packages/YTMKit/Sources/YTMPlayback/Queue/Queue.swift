@@ -16,6 +16,8 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         public let id: Int
         public fileprivate(set) var item: Element
         public fileprivate(set) var isRecommended = false
+        /// Put in with Play next or Add to queue, so it outlives a new list
+        public fileprivate(set) var isQueued = false
         /// The entry's place in the order shuffling replaced; nil for entries added while shuffled, which
         /// unshuffling keeps behind the entry they followed.
         fileprivate var rank: Int?
@@ -46,6 +48,13 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     public var items: LazyMapCollection<[Entry], Element> { entries.lazy.map(\.item) }
 
     public var recommendedIndices: [Int] { entries.indices.filter { entries[$0].isRecommended } }
+    var queuedIndices: [Int] { entries.indices.filter { entries[$0].isQueued } }
+
+    /// Just past the current entry and the run of queued songs behind it, which shuffling and batches leave be
+    var queuedEnd: Int {
+        guard let current = currentIndex else { return entries.count }
+        return current + 1 + entries[(current + 1)...].prefix(while: \.isQueued).count
+    }
 
     public func isRecommended(at index: Int) -> Bool {
         entries.indices.contains(index) && entries[index].isRecommended
@@ -58,7 +67,10 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
 
     // MARK: Replacing and shuffling
 
+    /// Songs the user queued and hasn't heard yet stay next, behind the new start
     public mutating func set(items: some Sequence<Element>, start: Int, shuffle: Bool) {
+        let queued = currentIndex.map { entries[($0 + 1)...].filter(\.isQueued) } ?? []
+        defer { keep(queued) }
         entries = []
         entries.reserveCapacity(items.underestimatedCount)
         for item in items { entries.append(entry(item)) }
@@ -73,6 +85,16 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
             currentIndex = 0
         }
         shuffleAfterCurrent()
+    }
+
+    /// Unranked, so unshuffling keeps them behind the start
+    private mutating func keep(_ queued: [Entry]) {
+        guard let current = currentIndex, !queued.isEmpty else { return }
+        entries.insert(contentsOf: queued.lazy.map {
+            var kept = $0
+            kept.rank = nil
+            return kept
+        }, at: current + 1)
     }
 
     public mutating func setShuffle(_ on: Bool) {
@@ -96,13 +118,18 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     }
 
     private mutating func shuffleAfterCurrent() {
-        let start = currentIndex.map { $0 + 1 } ?? 0
+        let start = queuedEnd
         let upcoming = Array(entries[start...])
         let order = spread(upcoming.map(\.item), by: [\.shuffleArtist, \.shuffleAlbum])
-        entries.replaceSubrange(start..., with: order.map { upcoming[$0] })
+        // Queued ones cut off from the run, as by going back, are spread like the list so lose the flag
+        entries.replaceSubrange(start..., with: order.map {
+            var entry = upcoming[$0]
+            entry.isQueued = false
+            return entry
+        })
         // The spread doesn't see the current entry, so its artist may follow it.
-        if let current = currentIndex,
-           let other = entries[start...].firstIndex(where: { $0.item.shuffleArtist != entries[current].item.shuffleArtist }) {
+        if start > 0,
+           let other = entries[start...].firstIndex(where: { $0.item.shuffleArtist != entries[start - 1].item.shuffleArtist }) {
             entries.insert(entries.remove(at: other), at: start)
         }
     }
@@ -165,9 +192,9 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         unshuffledCount = nil
     }
 
-    private mutating func entry(_ item: Element, recommended: Bool = false) -> Entry {
+    private mutating func entry(_ item: Element, recommended: Bool = false, queued: Bool = false) -> Entry {
         defer { nextId &+= 1 }
-        return Entry(id: nextId, item: item, isRecommended: recommended)
+        return Entry(id: nextId, item: item, isRecommended: recommended, isQueued: queued)
     }
 
     // MARK: Moving through the queue
@@ -181,8 +208,14 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     @discardableResult
     public mutating func advance(user: Bool, repeat mode: RepeatMode) -> Element? {
         guard let next = nextIndex(user: user, repeat: mode) else { return nil }
-        currentIndex = next
-        return entries[next].item
+        return play(at: next)
+    }
+
+    /// Heard now, so no longer one the user queued, nor carried into a new list
+    private mutating func play(at index: Int) -> Element {
+        currentIndex = index
+        entries[index].isQueued = false
+        return entries[index].item
     }
 
     private func nextIndex(user: Bool, repeat mode: RepeatMode) -> Int? {
@@ -197,23 +230,26 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     public mutating func back(repeat mode: RepeatMode) -> Element? {
         guard let current = currentIndex else { return nil }
         let previous = current > 0 ? current - 1 : mode == .all ? entries.count - 1 : 0
-        currentIndex = previous
-        return entries[previous].item
+        return play(at: previous)
     }
 
     @discardableResult
     public mutating func jump(to index: Int) -> Element? {
         guard entries.indices.contains(index) else { return nil }
-        currentIndex = index
-        return entries[index].item
+        return play(at: index)
     }
 
     // MARK: Adding
 
-    /// Inserts right after the current entry, or at the end of an empty queue, where it becomes current.
-    public mutating func playNext(_ item: Element) {
-        let at = currentIndex.map { $0 + 1 } ?? entries.count
-        entries.insert(entry(item), at: at)
+    /// The user's songs go right after the current entry, next ahead of those already queued and otherwise behind
+    /// them, into an empty queue the first becomes current
+    public mutating func enqueue(_ items: some Collection<Element>, next: Bool) {
+        guard !items.isEmpty else { return }
+        let at = next ? currentIndex.map { $0 + 1 } ?? entries.count : queuedEnd
+        var added: [Entry] = []
+        added.reserveCapacity(items.count)
+        for item in items { added.append(entry(item, queued: currentIndex != nil || !added.isEmpty)) }
+        entries.insert(contentsOf: added, at: at)
         revision += 1
         if currentIndex == nil { currentIndex = at }
     }
@@ -245,7 +281,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         // Behind the entries played next or recommended right after the current, which the order doesn't know, so
         // they still play next.
         let after = currentIndex.map { $0 + 1 } ?? 0
-        var start = after + entries[after...].prefix { $0.rank == nil }.count
+        var start = after + entries[after...].prefix { $0.rank == nil || $0.isQueued }.count
         if currentIndex == nil {
             // Only an empty queue has no current; the first becomes it, so the rest go after it.
             entries.insert(added.removeFirst(), at: start)
@@ -296,10 +332,13 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
 
     // MARK: Smart Shuffle's recommendations
 
-    /// Marks the entries at `indices` as Smart Shuffle's, as restored from a saved queue.
-    public mutating func markRecommended(_ indices: some Sequence<Int>) {
-        for index in indices where entries.indices.contains(index) {
+    /// Marks Smart Shuffle's entries and the user's queued ones, as restored from a saved queue
+    mutating func mark(recommended: some Sequence<Int>, queued: some Sequence<Int>) {
+        for index in recommended where entries.indices.contains(index) {
             entries[index].isRecommended = true
+        }
+        for index in queued where entries.indices.contains(index) {
+            entries[index].isQueued = true
         }
     }
 
@@ -369,6 +408,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         entries = reordered
         currentIndex = movedCurrent
         revision += 1
+        settle(landing..<landing + offsets.count)
         return true
     }
 
@@ -378,7 +418,27 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         guard let current = currentIndex else { return false }
         let valid = entries.indices
         let picked = IndexSet(indices.lazy.filter { $0 != current && valid.contains($0) })
-        return move(fromOffsets: picked, toOffset: current + 1)
+        guard !picked.isEmpty else { return false }
+        // Already next, they still count as picked
+        return move(fromOffsets: picked, toOffset: current + 1) || settle((current + 1)..<(current + 1 + picked.count))
+    }
+
+    /// Entries landing in the queued run right after the current one join it, Smart Shuffle's too, others leave it,
+    /// returns whether any flag changed
+    @discardableResult
+    private mutating func settle(_ landed: Range<Int>) -> Bool {
+        guard let current = currentIndex else { return false }
+        var changed = false
+        for index in landed where index != current {
+            let queued = index > current && (index == current + 1 || entries[index - 1].isQueued)
+            changed = changed || entries[index].isQueued != queued || (queued && entries[index].isRecommended)
+            entries[index].isQueued = queued
+            guard queued else { continue }
+            entries[index].isRecommended = false
+            // Unranked so unshuffling keeps them behind the current, as keep does
+            entries[index].rank = nil
+        }
+        return changed
     }
 
     /// Keeps the entries' places, so the revision stays. Returns the indices replaced.

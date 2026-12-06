@@ -93,7 +93,7 @@ struct ShuffleSpreadTests {
         var q = Queue<Song>(seed: 11)
         q.set(items: songs.prefix(100), start: 0, shuffle: true)
         q.advance(user: false, repeat: .off)
-        q.playNext(Song(n: -1, artist: 0, album: 0))
+        q.enqueue([Song(n: -1, artist: 0, album: 0)], next: true)
         let played = Array(q.items.prefix(3))
         q.extend(songs[100...])
         let order = Array(q.items)

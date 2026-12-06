@@ -39,7 +39,8 @@ struct SmartShuffle {
         }
         var run = queue.isRecommended(at: current) ? 0 : 1
         var ahead = 0
-        var index = current + 1
+        // Never among the songs the user queued
+        var index = queue.queuedEnd
         var dry = false
         // Only before one of the user's own songs, never after the last: a cleared queue stays clear, and autoplay
         // takes over at the end.

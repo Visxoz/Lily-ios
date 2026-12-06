@@ -13,6 +13,8 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     var duration: Double
     /// Queue entries Smart Shuffle put in.
     var recommended: [Int]
+    /// Entries the user queued, nil from older versions
+    var queued: [Int]? = nil
     /// The current song's stream, so a play soon after launch needn't ask YouTube again.
     var stream: KeptStream? = nil
 
@@ -39,6 +41,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         self.position = position
         self.duration = duration
         recommended = queue.recommendedIndices.filter(window.contains).map { $0 - window.lowerBound }
+        queued = queue.queuedIndices.filter(window.contains).map { $0 - window.lowerBound }
     }
 
     /// Nil when session.json is missing, can't be read or names no entry.
@@ -91,7 +94,7 @@ extension PlayerController {
         guard let session, current == nil else { return nil }
         let track = session.queue[session.index]
         replaceQueue(with: session.queue, start: session.index, shuffle: false)
-        queue.markRecommended(session.recommended)
+        queue.mark(recommended: session.recommended, queued: session.queued ?? [])
         // A pause keeps an episode's place without writing the session
         let position = track.isEpisode ? episodes.position(of: track) ?? 0 : session.position
         playback.resume = (track.id, position)

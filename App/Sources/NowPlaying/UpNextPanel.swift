@@ -83,10 +83,14 @@ struct UpNextPanel: View, Equatable {
 
     private func list(_ queue: Queue<Track>) -> some View {
         let currentId = queue.currentIndex.map { queue.entries[$0].id }
+        // Songs the user queued right under the one playing get a heading
+        let queuedId = queue.currentIndex.map { $0 + 1 }.flatMap {
+            queue.entries.indices.contains($0) && queue.entries[$0].isQueued ? queue.entries[$0].id : nil
+        }
         return ScrollViewReader { proxy in
             List(selection: $selection) {
                 ForEach(queue.entries) { entry in
-                    row(entry, current: entry.id == currentId)
+                    row(entry, current: entry.id == currentId, heading: entry.id == queuedId)
                 }
                 .onMove { app.player.moveQueue(fromOffsets: $0, toOffset: $1) }
             }
@@ -107,15 +111,25 @@ struct UpNextPanel: View, Equatable {
         }
     }
 
-    private func row(_ entry: Queue<Track>.Entry, current: Bool) -> some View {
-        Button {
-            if let index = offsets([entry.id]).first { app.player.jump(to: index) }
-        } label: {
-            QueueRow(track: entry.item, current: current, recommended: entry.isRecommended)
+    private func row(_ entry: Queue<Track>.Entry, current: Bool, heading: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if heading {
+                Text("Next in queue")
+                    .scaledFont(13, weight: .bold)
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Button {
+                if let index = offsets([entry.id]).first { app.player.jump(to: index) }
+            } label: {
+                QueueRow(track: entry.item, current: current, recommended: entry.isRecommended)
+            }
+            .buttonStyle(RowPress())
+            // While selecting, a tap picks the row, which the list does.
+            .allowsHitTesting(!editing)
         }
-        .buttonStyle(RowPress())
-        // While selecting, a tap picks the row, which the list does.
-        .allowsHitTesting(!editing)
         // Inset so the artwork lines up with the header, inside its own 8 points.
         .listRowInsets(EdgeInsets(top: 0, leading: NowPlayingScreen.padding - 8, bottom: 0, trailing: NowPlayingScreen.padding - 8))
         .listRowBackground(selection.contains(entry.id) ? theme.hover : Color.clear)
