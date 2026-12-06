@@ -37,6 +37,7 @@ private struct BringYourLibrary: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Theme.panelRadius).fill(theme.elevated))
             .padding(Metrics.pagePadding)
+            LocalLibraryRows()
         }
         .tracksScroll()
         .background(alignment: .top) {

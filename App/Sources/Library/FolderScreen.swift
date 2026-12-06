@@ -82,31 +82,36 @@ struct FoldersRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 SectionHeader(title: String(localized: "Folders"), more: nil)
                 Carousel {
-                    ForEach(app.folders) { FolderTile(folder: $0) }
+                    ForEach(app.folders) { folder in
+                        IconTile(icon: .folder, title: folder.name, subtitle: folder.countLabel) { app.open(.folder(folder.id)) }
+                    }
                 }
             }
         }
     }
 }
 
-private struct FolderTile: View {
-    let folder: PlaylistFolder
+/// A card for something kept on the phone, an icon in place of art
+struct IconTile: View {
+    let icon: Icon
+    let title: String
+    let subtitle: String
+    let action: () -> Void
 
-    @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Button { app.open(.folder(folder.id)) } label: {
+        Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 RoundedRectangle(cornerRadius: Metrics.cardArtRadius)
                     .fill(theme.hover)
                     .frame(width: Metrics.cardWidth, height: Metrics.cardWidth)
-                    .overlay { IconView(icon: .folder, size: 48, colour: theme.accent) }
+                    .overlay { IconView(icon: icon, size: 48, colour: theme.accent) }
                     .padding(.bottom, 4)
-                Text(folder.name)
+                Text(title)
                     .scaledFont(15, weight: .semibold)
                     .foregroundStyle(theme.text)
-                Text(folder.countLabel)
+                Text(subtitle)
                     .scaledFont(13)
                     .foregroundStyle(theme.textSecondary)
             }

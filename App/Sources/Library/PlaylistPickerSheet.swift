@@ -41,16 +41,7 @@ struct PlaylistPickerSheet: View {
 
     @ViewBuilder
     private var content: some View {
-        if !app.isSignedIn {
-            VStack(spacing: 20) {
-                Text("Sign in to save songs to your playlists.")
-                    .scaledFont(15)
-                    .foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                PillButton(title: "Sign in", primary: true) { app.sheet = .signIn }
-            }
-            .padding(24)
-        } else if let playlists {
+        if let playlists {
             // One ternary each, as string extraction skips literals in nested ones
             let has: LocalizedStringResource = tracks.count == 1 ? "Has this song" : "Has these songs"
             PickerList {
@@ -63,8 +54,10 @@ struct PlaylistPickerSheet: View {
                     }
                     .disabled(playlist.contains)
                 }
-                if playlists.isEmpty {
-                    Text("You have no playlists of your own yet.")
+                let empty: LocalizedStringResource? = playlists.isEmpty ? "You have no playlists of your own yet." : nil
+                let note: LocalizedStringResource? = app.isSignedIn ? empty : "Kept on this phone. Sign in to save to your playlists on YouTube."
+                if let note {
+                    Text(note)
                         .scaledFont(14)
                         .foregroundStyle(theme.textSecondary)
                         .padding(12)
@@ -83,6 +76,8 @@ struct PlaylistPickerSheet: View {
 
     private func load() async {
         guard app.isSignedIn else {
+            await app.locals.load()
+            playlists = app.locals.library.options(adding: ids)
             return
         }
         await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
@@ -96,13 +91,17 @@ struct PlaylistPickerSheet: View {
         let (app, ids, tracks) = (app, ids, tracks)
         var steps: [(title: String, run: () async throws -> Void)] = (playlists ?? []).filter { picked.contains($0.id) }.map { playlist in
             (title: playlist.title, run: {
+                // YouTube's IDs are never UUIDs
+                if let local = UUID(uuidString: playlist.id) { return try app.addLocally(tracks, to: local) }
                 try await app.api.addMissing(to: playlist.id, videoIds: ids)
                 // Shown afresh, with the song, when next opened.
                 app.forget(.playlist(playlist.id))
             })
         }
         if let new {
+            let local = !app.isSignedIn
             steps.append((title: new, run: {
+                guard !local else { return try app.createLocally(new, with: tracks) }
                 _ = try await app.api.createPlaylist(title: new, videoIds: ids)
                 app.forget(.library)
                 app.forget(.libraryPlaylists)

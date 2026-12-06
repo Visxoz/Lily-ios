@@ -185,6 +185,8 @@ public enum Route: Codable, Hashable, Sendable {
     case yourFiles
     /// One of Library's playlist folders, kept on the phone
     case folder(UUID)
+    /// A playlist made signed out, kept on the phone
+    case localPlaylist(UUID)
 
     public static let likedSongs = Route.playlist(BuiltInPlaylist.likedMusic)
 

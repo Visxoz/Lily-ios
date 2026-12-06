@@ -135,7 +135,7 @@ nonisolated struct Theme: Equatable, Sendable {
     static func routeTint(_ route: Route) -> RGB? {
         switch route {
         case .home, .explore, .history, .downloads: nil
-        case .library, .folder: RGB(hex: 0x3d1f5c)
+        case .library, .folder, .localPlaylist: RGB(hex: 0x3d1f5c)
         case .search: RGB(hex: 0x2a2a2a)
         default: RGB(hex: 0x333333)
         }

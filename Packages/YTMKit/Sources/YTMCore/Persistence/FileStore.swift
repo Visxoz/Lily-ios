@@ -27,6 +27,8 @@ public enum StoreFile: String, Sendable {
     case versions
     /// Automix's analyses per file played
     case automix
+    /// Playlists and saved albums kept on the phone for when signed out
+    case locals
 
     /// Left out of backups as the copies it lists are, so a restore never brings it back without them, and caches
     /// made again on play

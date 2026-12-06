@@ -54,8 +54,7 @@ struct PlayerOptions: View {
         case .airPlay: AirPlayButton()
         case .lyrics: plain(.lyrics, action) { open(.lyrics) }
         case .upNext: plain(.queue, action) { open(.upNext) }
-        // Dimmed, not hidden, so signing in doesn't shift the row
-        case .saveToPlaylist: plain(.saveToPlaylist, action) { app.addToPlaylist(track) }.disabled(!app.isSignedIn)
+        case .saveToPlaylist: plain(.saveToPlaylist, action) { app.addToPlaylist(track) }
         case .pin:
             let card = Card(song: track)
             IconButton(icon: .pin, size: 44, iconSize: 22, active: app.isPinned(card)) { app.togglePin(card) }

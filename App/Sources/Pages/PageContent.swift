@@ -167,6 +167,7 @@ struct PageContent: View {
         case .yourFiles: .note
         case .history: .history
         case .folder: .folder
+        case .localPlaylist: .queue
         default: nil
         }
     }
@@ -215,6 +216,8 @@ struct PageContent: View {
                         PinnedRow(model: model, width: width)
                     }
                     FoldersRow()
+                    // Made signed out, kept through sign ins
+                    LocalLibraryRows()
                     // None yet, still importable
                     if playlists == nil {
                         SectionHeader(title: Self.playlistsTitle, more: nil)

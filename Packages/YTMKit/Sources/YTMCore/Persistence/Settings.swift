@@ -256,7 +256,7 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     /// Trimmed, nil when nothing is left
-    private static func named(_ name: String) -> String? {
+    static func named(_ name: String) -> String? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
     }

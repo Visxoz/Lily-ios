@@ -108,7 +108,7 @@ struct PageSkeleton: View {
             VStack(alignment: .leading, spacing: 0) {
                 switch route {
                 // An uploaded artist's page is a list of songs
-                case .album, .playlist, .podcast, .history, .librarySongs, .libraryUploads,
+                case .album, .playlist, .podcast, .history, .librarySongs, .libraryUploads, .localPlaylist,
                      .artist where route.isUpload:
                     HeaderBones(art: true)
                     tracks

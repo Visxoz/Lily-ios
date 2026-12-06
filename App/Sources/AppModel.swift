@@ -24,6 +24,8 @@ final class AppModel {
     let audio: AudioPlayer
     let settings: SettingsStore
     let history: LocalHistory
+    /// Playlists and saved albums for when signed out, kept through sign-ins
+    let locals: LocalLibraryStore
 
     var tab: AppTab = .home {
         didSet { if tab == .search, oldValue != .search { searchedFrom = oldValue } }
@@ -162,6 +164,7 @@ final class AppModel {
         self.api = api
         settings = .shared
         history = .shared
+        locals = .shared
         audio = AudioPlayer { Proxy.configurations }
         player = PlayerController(api: api, settings: settings, history: history, audio: audio)
         theme = Theme(settings: settings.value, artworkAccent: nil, system: .dark)
@@ -181,6 +184,7 @@ final class AppModel {
     func start() async {
         await LyricsHub.useCheck { await LyricsPassCheck.run() }
         isSignedIn = await api.auth.isSignedIn
+        Task { [locals] in await locals.load() }
         // Before the load, which belongs to the generation it starts in.
         accountGeneration += 1
         // Read from here, once the sign-in is known; an answer that came before waits in the stream.

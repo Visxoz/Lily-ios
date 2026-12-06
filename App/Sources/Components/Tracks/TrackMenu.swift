@@ -63,10 +63,11 @@ struct TrackLibraryMenu: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.ownPlaylist) private var ownPlaylist
+    @Environment(\.localPlaylist) private var localPlaylist
 
     var body: some View {
+        Divider()
         if app.isSignedIn {
-            Divider()
             let rating = app.rating(of: track)
             Button(rating == .like ? "Remove from liked songs" : "Like") { app.rate(track, .like) }
             Button(rating == .dislike ? "Remove dislike" : "Dislike") { app.rate(track, .dislike) }
@@ -74,12 +75,18 @@ struct TrackLibraryMenu: View {
             if !app.isPlaying(track) {
                 Button("Remove rating") { app.rate(track, .none) }
             }
-            Button("Save to playlist") { app.addToPlaylist(track) }
+        }
+        // Signed out, to the phone's own playlists
+        Button("Save to playlist") { app.addToPlaylist(track) }
+        if app.isSignedIn {
             PinItem(card: Card(song: track))
             if let ownPlaylist {
                 Button("Remove from playlist") { app.removeFromPlaylist(track, in: ownPlaylist) }
             }
             DeleteUploadItem(track: track)
+        }
+        if let localPlaylist {
+            Button("Remove from playlist") { app.removeLocally([track], from: localPlaylist) }
         }
     }
 }
@@ -97,9 +104,12 @@ struct CardMenu: View {
             }
             PinItem(card: card)
             FolderItem(card: card)
+            if !app.isSignedIn, card.savesLocally {
+                Button(app.locals.library.isSaved(card) ? "Remove from library" : "Save to library") { app.toggleSavedLocally(card) }
+            }
         }
         CardDownloadItem(card: card)
-        if app.isSignedIn, let track = card.track {
+        if let track = card.track {
             ListenedItem(episode: track)
             Button("Save to playlist") { app.addToPlaylist(track) }
             SongInfoItems(track: track)

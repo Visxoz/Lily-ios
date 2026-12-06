@@ -55,6 +55,8 @@ struct TabRoot<Content: View>: View {
                             ReplayScreen()
                         case .folder(let id):
                             FolderScreen(id: id)
+                        case .localPlaylist(let id):
+                            LocalPlaylistScreen(id: id)
                         default:
                             PageScreen(route: route)
                         }

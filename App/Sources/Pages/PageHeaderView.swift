@@ -78,7 +78,7 @@ struct PageHeaderView: View {
                     .padding(.vertical, 8)
             }
 
-            if canPlay || canRadio || link != nil || canSave || canSubscribe {
+            if canPlay || canRadio || link != nil || saveToggle != nil || canSubscribe {
                 // The room the row has, which the row inside measures itself against.
                 Color.clear
                     .overlay(alignment: .leading) { actions }
@@ -155,6 +155,14 @@ struct PageHeaderView: View {
         model != nil && header.saved != nil && header.playlistId != nil && header.editable != true
     }
 
+    /// To the account, or signed out to the phone
+    private var saveToggle: (saved: Bool, toggle: () -> Void)? {
+        guard let model else { return nil }
+        if canSave { return (header.saved == true, { app.toggleInLibrary(subscribe: false, in: model) }) }
+        guard !app.isSignedIn, let card = Card(pinning: model.route, header), card.savesLocally else { return nil }
+        return (app.locals.library.isSaved(card), { app.toggleSavedLocally(card) })
+    }
+
     private var canSubscribe: Bool {
         model != nil && header.subscribed != nil && header.channelId != nil
     }
@@ -214,12 +222,9 @@ struct PageHeaderView: View {
                     .accessibilityLabel("Start radio")
             }
             download
-            if canSave, let model {
-                let saved = header.saved == true
-                IconButton(icon: saved ? .inLibrary : .saveToPlaylist, size: target, iconSize: 24, active: saved) {
-                    app.toggleInLibrary(subscribe: false, in: model)
-                }
-                .accessibilityLabel(saved ? "Remove from library" : "Save to library")
+            if let save = saveToggle {
+                IconButton(icon: save.saved ? .inLibrary : .saveToPlaylist, size: target, iconSize: 24, active: save.saved, action: save.toggle)
+                    .accessibilityLabel(save.saved ? "Remove from library" : "Save to library")
             }
             if !header.banner {
                 subscribe(small: false).padding(.horizontal, 4)
