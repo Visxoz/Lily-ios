@@ -294,14 +294,10 @@ private struct HeaderText<Trailing: View>: View {
         VStack(alignment: centred ? .center : .leading, spacing: 4) {
             if !header.label.isEmpty {
                 Text(header.label)
-                    .scaledFont(12, weight: .bold)
-                    .tracking(1.2)
-                    .textCase(.uppercase)
-                    .foregroundStyle(secondary)
+                    .headerLabel(secondary)
             }
             Text(header.title)
-                .scaledFont(titleSize, weight: .heavy)
-                .tracking(titleSize * -0.02)
+                .pageTitle(titleSize)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)

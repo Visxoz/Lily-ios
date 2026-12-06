@@ -6,6 +6,16 @@ extension View {
         modifier(ScaledFont(size: size, weight: weight))
     }
 
+    /// The small capitals over a page's title
+    func headerLabel(_ colour: Color) -> some View {
+        scaledFont(12, weight: .bold).tracking(1.2).textCase(.uppercase).foregroundStyle(colour)
+    }
+
+    /// A page's heavy title, drawn a touch tighter
+    func pageTitle(_ size: CGFloat) -> some View {
+        scaledFont(size, weight: .heavy).tracking(size * -0.02)
+    }
+
     /// Stops short of the accessibility sizes, which would overflow the fixed-height pills, badges and rows. Needed on
     /// each modal too, as each takes the system's size afresh.
     func cappedTypeSize() -> some View {
