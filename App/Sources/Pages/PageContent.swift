@@ -15,6 +15,7 @@ struct PageContent: View {
     @State private var frame = Frame()
     @State private var position = ScrollPosition(edge: .top)
     @State private var sticky = StickyTitleState()
+    @State private var selection = TrackSelection()
     @State private var backdrop: PageBackdrop?
     @State private var isWide = false
     @State private var dialog: PlaylistDialog?
@@ -78,6 +79,7 @@ struct PageContent: View {
                 scroller(header, source: source, bannerWidth: bannerWidth)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { SelectionBar(page: page, route: route, model: model, selection: selection) }
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide = $0 }
         // The scroll view is a new one, at the top, either side of the change.
         .onChange(of: splitHeader == nil) { sticky.shown = false }
@@ -119,6 +121,7 @@ struct PageContent: View {
             arrived = true
         }
         .environment(\.showsPinBadges, route.showsPinBadges)
+        .environment(\.trackSelection, selection)
         .environment(\.historyRows, route == .history ? model.map(HistoryRows.youtube) ?? HistoryRows.local : nil)
         .modifier(PlaylistDialogs(dialog: $dialog, name: $newName, title: page.header?.title ?? "", model: model))
         .modifier(UploadDialog(model: model))

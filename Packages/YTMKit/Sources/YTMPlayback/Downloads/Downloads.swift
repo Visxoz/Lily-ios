@@ -122,24 +122,43 @@ import YTMCore
         wantedIDs.contains(videoId) && !collected.contains(videoId)
     }
 
+    /// Not downloaded, on its way or played from the user's file, so failed songs are offered again
+    public func offersDownload(_ videoId: String) -> Bool {
+        // The map first, so a download's steps never redraw the caller
+        progress[videoId] == nil && state(of: videoId) == .none && !files.holds(videoId)
+    }
+
     public func download(_ track: Track) {
+        download([track])
+    }
+
+    /// Saved and announced once however many are picked
+    public func download(_ tracks: [Track]) {
+        var ids = Set<String>()
+        let unique = tracks.filter { ids.insert($0.id).inserted }
         // Chosen or retried, so a refusal within the hour is asked afresh
-        chooser.forgetRefusal(of: track.id)
-        if !wantedIDs.contains(track.id) {
-            failed.remove(track.id)
-            index.singles.insert(track, at: 0)
-            changed()
-        } else if failed.remove(track.id) != nil {
+        for track in unique { chooser.forgetRefusal(of: track.id) }
+        let fresh = unique.filter { !wantedIDs.contains($0.id) }
+        let retried = unique.filter { wantedIDs.contains($0.id) && failed.contains($0.id) }
+        guard !fresh.isEmpty || !retried.isEmpty else { return }
+        failed.subtract(ids)
+        if fresh.isEmpty {
             reconcile()
         } else {
-            return
+            index.singles.insert(contentsOf: fresh, at: 0)
+            changed()
         }
-        announce(track.title)
+        announce(fresh + retried)
     }
 
     public func remove(_ track: Track) {
-        index.singles.removeAll { $0.id == track.id }
-        index.smart.removeAll { $0.id == track.id }
+        remove([track])
+    }
+
+    public func remove(_ tracks: [Track]) {
+        let ids = Set(tracks.map(\.id))
+        index.singles.removeAll { ids.contains($0.id) }
+        index.smart.removeAll { ids.contains($0.id) }
         changed()
     }
 
@@ -452,6 +471,20 @@ import YTMCore
             String(localized: "“\(title)” will download over Wi-Fi")
         } else {
             String(localized: "“\(title)” will download once you're online")
+        }
+        toasts.yield(message)
+    }
+
+    /// One song by name, several by count
+    private func announce(_ tracks: [Track]) {
+        if tracks.count == 1, let track = tracks.first { return announce(track.title) }
+        let count = tracks.count
+        let message = if canDownload {
+            String(localized: "Downloading \(count) songs")
+        } else if online == true {
+            String(localized: "\(count) songs will download over Wi-Fi")
+        } else {
+            String(localized: "\(count) songs will download once you're online")
         }
         toasts.yield(message)
     }

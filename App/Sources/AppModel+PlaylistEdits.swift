@@ -60,6 +60,11 @@ extension AppModel {
         removeEntries(of: extras, in: model, failure: { "Couldn't remove the duplicates: \($0)" }) { "Removed \($0) duplicates" }
     }
 
+    /// Songs picked together, no toast as their rows go
+    func removeFromPlaylist(_ tracks: [Track], in model: PageModel) {
+        removeEntries(of: tracks, in: model, failure: { "Couldn't remove the songs: \($0)" })
+    }
+
     /// Takes the entries out in one edit, all put back should YouTube refuse
     private func removeEntries(
         of tracks: [Track], in model: PageModel, failure: @escaping (String) -> LocalizedStringResource,

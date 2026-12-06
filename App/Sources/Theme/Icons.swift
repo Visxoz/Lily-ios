@@ -8,7 +8,7 @@ nonisolated enum Icon: CaseIterable, Sendable {
     case close, queue, lyrics, radio, account, note, more, clock, history
     case thumbUp, thumbUpFilled, thumbDown, thumbDownFilled, check, add, chevron
     case download, downloaded, pin, saveToPlaylist, inLibrary, airplay, bedtime, trendingUp, tune
-    case album, link, share, block, folder, upload, chart, radar, sort, filter
+    case album, link, share, block, folder, upload, chart, radar, sort, filter, delete
 
     var path: Path { Self.paths[self] ?? Path() }
 
@@ -72,6 +72,7 @@ nonisolated enum Icon: CaseIterable, Sendable {
         // Swap vert, as Music's sort shows arrows up and down
         case .sort: "M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3L5 6.99h3V14h2V6.99h3L9 3z"
         case .filter: "M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"
+        case .delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"
         }
     }
 }

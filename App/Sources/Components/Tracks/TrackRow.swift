@@ -9,26 +9,43 @@ struct TrackRow: View {
     let play: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.trackSelection) private var selection
 
     var body: some View {
-        Button(action: play) {
-            TrackRowLabel(track: track, number: number, numbered: numbered)
+        if let selection, selection.isActive {
+            // A tap picks the song, with no menu, swipes or drag to act on it alone
+            let picked = selection.contains(track)
+            button(picked: picked) { selection.toggle(track) }
+                .background { if picked { RoundedRectangle(cornerRadius: 6).fill(theme.hover) } }
+                .accessibilityAddTraits(picked ? .isSelected : [])
+        } else {
+            row
+        }
+    }
+
+    private func button(picked: Bool? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            TrackRowLabel(track: track, number: number, numbered: numbered, picked: picked)
                 .contentShape(Rectangle())
         }
         .buttonStyle(RowPress())
-        .overlay(alignment: .trailing) {
-            Menu {
-                TrackMenu(track: track)
-            } label: {
-                IconView(icon: .more, size: 20, colour: theme.textSecondary)
-                    .frame(width: Metrics.rowMore, height: Metrics.rowHeight)
-                    .contentShape(Rectangle())
+    }
+
+    private var row: some View {
+        button(action: play)
+            .overlay(alignment: .trailing) {
+                Menu {
+                    TrackMenu(track: track)
+                } label: {
+                    IconView(icon: .more, size: 20, colour: theme.textSecondary)
+                        .frame(width: Metrics.rowMore, height: Metrics.rowHeight)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More options")
+                .padding(.trailing, Metrics.rowPadding + (track.duration == nil ? 0 : Metrics.rowDuration))
             }
-            .accessibilityLabel("More options")
-            .padding(.trailing, Metrics.rowPadding + (track.duration == nil ? 0 : Metrics.rowDuration))
-        }
-        .modifier(TrackSwipe(track: track))
-        .contextMenu { TrackMenu(track: track) }
+            .modifier(TrackSwipe(track: track))
+            .contextMenu { TrackMenu(track: track) }
     }
 }
 
@@ -41,6 +58,8 @@ struct TrackRowLabel: View {
     var dimmed = false
     /// In place of the length
     var note: String?
+    /// Picked or not, nil when not picking
+    var picked: Bool?
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
@@ -49,7 +68,9 @@ struct TrackRowLabel: View {
         let playing = app.isPlaying(track)
         HStack(spacing: Metrics.rowSpacing) {
             Group {
-                if playing {
+                if let picked {
+                    PickMark(picked: picked)
+                } else if playing {
                     PlayingEqualizer()
                 } else {
                     Text(number, format: .number.grouping(.never))

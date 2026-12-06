@@ -10,6 +10,7 @@ struct TrackMenu: View {
         // The player says what it queued.
         Button("Play next") { app.player.playNext([track]) }
         Button("Add to queue") { app.player.addToQueue([track]) }
+        SelectItem(track: track)
         if track.seedsRadio {
             Button("Start radio") { app.player.startRadio(from: track) }
         }

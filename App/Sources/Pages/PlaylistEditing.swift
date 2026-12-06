@@ -92,10 +92,12 @@ struct EntryDrag: ViewModifier {
     @Environment(AppModel.self) private var app
     @Environment(\.ownPlaylist) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.trackSelection) private var selection
     @State private var targeted = false
 
     func body(content: Content) -> some View {
-        if let model, let entry = track.setVideoId {
+        // Still while picking, so a long press never drags
+        if let model, let entry = track.setVideoId, selection?.isActive != true {
             content
                 .onDrag {
                     model.dragged = entry

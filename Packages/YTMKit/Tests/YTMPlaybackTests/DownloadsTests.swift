@@ -143,6 +143,20 @@ struct DownloadsTests {
         #expect(downloads.failed.isEmpty)
     }
 
+    @Test func manyPickedSongsDownloadInOneGo() async {
+        let rig = Rig()
+        let downloads = rig.player.downloads
+        downloads.index.singles = [song("b"), song("d")]
+        downloads.failed = ["b"]
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        downloads.download(songs("a", "b", "a", "c", "d"))
+        #expect(downloads.index.singles.map(\.id) == ["a", "c", "b", "d"], "new ones lead in the order picked, each once")
+        #expect(downloads.failed.isEmpty, "the failed one is tried again")
+        #expect(await toasts.next() == "3 songs will download once you're online", "one toast, not counting the one already on its way")
+        downloads.remove(songs("a", "d"))
+        #expect(downloads.index.singles.map(\.id) == ["c", "b"])
+    }
+
     @Test func downloadsLeaveThePremiumCountersAlone() async throws {
         let music = FakeMusic()
         music.set { $0.signedIn = true }

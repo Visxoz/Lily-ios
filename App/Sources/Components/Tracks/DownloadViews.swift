@@ -154,7 +154,7 @@ struct TrackDownloadItem: View {
             Button("Remove file", role: .destructive) { files.remove(track.id) }
         }
         // A file playing stands in for a download, one wanted all the same can still be removed
-        if downloads.state(of: track.id) == .none, !files.holds(track.id) {
+        if downloads.offersDownload(track.id) {
             Button("Download") { downloads.download(track) }
         } else if downloads.canRemove(track.id) {
             Button("Remove download", role: .destructive) { downloads.remove(track) }
