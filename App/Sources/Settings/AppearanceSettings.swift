@@ -61,6 +61,11 @@ struct AppearanceSettings: View {
             SettingRow(label: "Library layout", detail: "Compact and List show the first rows of each list, with More for the rest.", stacked: true) {
                 ChoicePills(choices: [(LibraryLayout.grid, "Grid"), (.compact, "Compact"), (.list, "List")], selection: $settings.value.libraryLayout)
             }
+            ToggleRow(
+                label: "Hide podcasts",
+                detail: "Takes shows and episodes off Home, Library and search. History and Replay keep what you've played.",
+                isOn: $settings.value.hidesPodcasts
+            )
         }
     }
 

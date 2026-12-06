@@ -93,6 +93,8 @@ final class AppModel {
     private(set) var oldestFirstShows: Set<String> = []
     /// Shows' pages leave out episodes listened to, kept apart likewise
     private(set) var hidesListened = false
+    /// Shows and episodes leave Home, Library and search, kept apart likewise
+    private(set) var hidesPodcasts = false
     /// Whose new releases Explore shows, kept apart likewise
     private(set) var newReleases = NewReleases.everyone
     /// The account's Library artists, read once a session while new releases keep to them, and again after an edit
@@ -236,9 +238,14 @@ final class AppModel {
     func followMirroredSettings() async {
         let changes = Observations { [settings] in
             (
-                settings.value.pins(for: self.account), settings.value.folders(for: self.account), settings.value.blockedArtists,
+                settings.value.pins(for: self.account), settings.value.folders(for: self.account),
+                (artists: settings.value.blockedArtists, songs: settings.value.blockedSongs, hidesExplicit: settings.value.explicitFilter == .hide),
                 settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight),
-                (sorts: settings.value.librarySorts, read: settings.isLoaded), settings.value.newReleases
+                (
+                    sorts: settings.value.librarySorts, read: settings.isLoaded, oldestFirst: settings.value.oldestFirstShows,
+                    layout: settings.value.libraryLayout, hidesListened: settings.value.hidesListened,
+                    hidesPodcasts: settings.value.hidesPodcasts
+                ), settings.value.newReleases
             )
         }
         // The saved sorts arriving at launch change no order
@@ -249,13 +256,22 @@ final class AppModel {
                 librarySorts = library.sorts
             }
             sortsRead = library.read
+            if library.oldestFirst != oldestFirstShows { oldestFirstShows = library.oldestFirst }
+            if library.layout != libraryLayout { libraryLayout = library.layout }
+            if library.hidesListened != hidesListened { hidesListened = library.hidesListened }
+            if library.hidesPodcasts != hidesPodcasts { hidesPodcasts = library.hidesPodcasts }
             if pinned != self.pinned { self.pinned = pinned }
             if folders != self.folders {
                 self.folders = folders
                 let filed = Set(folders.lazy.flatMap(\.playlists).map(\.id))
                 if filed != self.filed { self.filed = filed }
             }
-            if blocked != self.blocked { self.blocked = blocked }
+            if blocked.artists != self.blocked { self.blocked = blocked.artists }
+            if blocked.songs != blockedSongs {
+                blockedSongs = blocked.songs
+                blockedSongIDs = Set(blocked.songs.lazy.map(\.id))
+            }
+            if blocked.hidesExplicit != hidesExplicit { hidesExplicit = blocked.hidesExplicit }
             if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
             if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
             if swipes != self.swipes { self.swipes = swipes }

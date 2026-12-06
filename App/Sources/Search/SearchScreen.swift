@@ -5,7 +5,6 @@ struct SearchScreen: View {
     private static let suggestDelay: Duration = .milliseconds(150)
     private static let suggestFrom = 2
     private static let suggestionLimit = 8
-    private static let filters: [LocalizedStringResource] = ["All"] + SearchKind.allCases.map { "\($0.title)" }
 
     @Environment(AppModel.self) private var app
     @State private var query = ""
@@ -24,7 +23,9 @@ struct SearchScreen: View {
         // The results stay in the tree under the choices, so cancelling a search shows them again where they were.
         ZStack {
             if let shown {
-                let route = Route.search(shown, filter == 0 ? nil : SearchKind.allCases[filter - 1])
+                let kinds = self.kinds
+                // Checked, as a switch flipped in Settings shortens the kinds a frame before the filter resets
+                let route = Route.search(shown, kinds.indices.contains(filter - 1) ? kinds[filter - 1] : nil)
                 PageScreen(route: route)
                     .id(route)
                     // Covered by the choices while searching, so VoiceOver skips it.
@@ -53,7 +54,7 @@ struct SearchScreen: View {
                 }
                 .padding(.bottom, 4)
                 if shown != nil, !app.isSearching {
-                    PillGroup(titles: Self.filters, selection: $filter)
+                    PillGroup(titles: filters, selection: $filter)
                         .padding(.vertical, 8)
                 }
             }
@@ -70,12 +71,22 @@ struct SearchScreen: View {
         .onChange(of: query) {
             if app.isSearching { typed = true }
         }
+        .onChange(of: app.hidesPodcasts) { filter = 0 }
         .onChange(of: app.requestedSearch, initial: true) { _, asked in
             guard let asked else { return }
             app.requestedSearch = nil
             if asked.isEmpty { focusRequests += 1 } else { search(asked) }
         }
         .task(id: suggestKey) { await suggest(suggestKey) }
+    }
+
+    /// Shows and episodes leave with podcasts hidden
+    private var kinds: [SearchKind] {
+        app.hidesPodcasts ? SearchKind.allCases.filter { $0 != .podcasts && $0 != .episodes } : SearchKind.allCases
+    }
+
+    private var filters: [LocalizedStringResource] {
+        ["All"] + kinds.map { "\($0.title)" }
     }
 
     private var showsRecent: Bool {

@@ -51,6 +51,33 @@ extension Page {
         return page
     }
 
+    /// Hide podcasts takes shows and episodes off, Library's Podcasts list whole as its cards can be playlists, and
+    /// any list it empties as what is left behind its link is more of the same
+    public func leavingOutPodcasts(on route: Route) -> Page {
+        var page = self
+        page.sections = sections.compactMap { section in
+            if route == .library, LibraryList(section, on: route) == .podcasts { return nil }
+            switch section {
+            case .tracks(var list) where list.tracks.contains(where: \.isEpisode):
+                list.tracks.removeAll(where: \.isEpisode)
+                return list.tracks.isEmpty ? nil : .tracks(list)
+            case .cards(var list) where list.cards.contains(where: \.isPodcast):
+                list.cards.removeAll(where: \.isPodcast)
+                return list.cards.isEmpty ? nil : .cards(list)
+            default:
+                return section
+            }
+        }
+        return page
+    }
+}
+
+extension Card {
+    /// A show, an episode's tile, Episodes for later or New episodes
+    public var isPodcast: Bool {
+        kind == .podcast || track?.isEpisode == true
+            || kind == .playlist && (id == BuiltInPlaylist.episodesForLater || id == BuiltInPlaylist.newEpisodes)
+    }
 }
 
 extension Renderers {

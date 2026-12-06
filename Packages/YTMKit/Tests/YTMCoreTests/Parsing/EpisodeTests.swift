@@ -124,6 +124,25 @@ import Testing
         #expect(page.leavingOut(listened: ["a", "b", "c"]).sections.count == 1, "kept though emptied")
     }
 
+    @Test func hidingPodcastsLeavesShowsAndEpisodesOff() {
+        let song = Track(id: "s", title: "")
+        let episode = Track(id: "e", title: "", episode: "")
+        let page = Page(sections: [
+            .cards(CardSection(title: "Speed dial", cards: [
+                Card(song: song), Card(song: episode), Card(kind: .podcast, id: "p", title: "Show"),
+                Card(kind: .playlist, id: BuiltInPlaylist.episodesForLater, title: "Episodes for later"),
+                Card(kind: .playlist, id: BuiltInPlaylist.newEpisodes, title: "New episodes"),
+            ], layout: .speedDial)),
+            .tracks(TrackSection(title: "Episodes", tracks: [episode], mode: .section)),
+            .cards(CardSection(title: LibraryList.podcasts.title, cards: [Card(kind: .playlist, id: "x", title: "Later")], layout: .grid)),
+        ])
+        let home = page.leavingOutPodcasts(on: .home).sections
+        #expect(home.count == 2 && home[0] == .cards(CardSection(title: "Speed dial", cards: [Card(song: song)], layout: .speedDial)), "an emptied list goes")
+        #expect(page.leavingOutPodcasts(on: .library).sections.count == 1, "Library's Podcasts go whole, playlists too")
+        let none = Page(sections: [.tracks(TrackSection(title: "", tracks: [song], mode: .section))])
+        #expect(none.leavingOutPodcasts(on: .home) == none)
+    }
+
     @Test func readsMultiRowEpisodesLeavingTheirLengthToTheStream() throws {
         let item = #"""
         {"musicMultiRowListItemRenderer":{

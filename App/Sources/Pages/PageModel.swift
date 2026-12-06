@@ -249,11 +249,17 @@ final class PageModel {
     private func onScreen(_ fetched: Page, in app: AppModel) -> Page {
         // The account's own playlists keep theirs, as the user added them and edits need every row
         var page = app.hidesExplicit && fetched.header?.editable != true ? fetched.leavingOutExplicit() : fetched
+        let hidesPodcasts = route.losesPodcasts && app.hidesPodcasts
+        if hidesPodcasts { page = page.leavingOutPodcasts(on: route) }
         if route == .library {
-            let pins = page.pinnedSection(app.pinned)
+            let pins = page.pinnedSection(hidesPodcasts ? app.pinned.filter { !$0.isPodcast } : app.pinned)
             if pins != pinned { pinned = pins }
         }
-        if route == .home && app.isSignedIn { return page.withRecentPlays(app.history.history.heard) }
+        if route == .home && app.isSignedIn {
+            let hidesExplicit = app.hidesExplicit
+            let heard = app.history.history.heard.filter { !(hidesPodcasts && $0.isEpisode) && !(hidesExplicit && $0.isExplicit) }
+            return page.withRecentPlays(heard)
+        }
         if route.listsNewReleases {
             let artists = app.releaseArtists
             return arranging(page, by: artists) { $0.releases(by: artists) }
@@ -307,4 +313,6 @@ extension Route {
     var isSearch: Bool {
         if case .search = self { true } else { false }
     }
+    /// What Hide podcasts clears, History keeping plays made
+    var losesPodcasts: Bool { listsPlaylists || self == .home || isSearch }
 }

@@ -220,5 +220,7 @@ enum BuiltInPlaylist {
     /// The "Shuffle all" row.
     static let shuffleAll = "MLCT"
     static let episodesForLater = "SE"
+    /// New episodes from the account's shows, an auto playlist
+    static let newEpisodes = "RDPN"
     static let skippedInLists: Set = [likedMusic, shuffleAll]
 }

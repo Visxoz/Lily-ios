@@ -56,6 +56,7 @@ private struct PageBody: View {
         // Split up, as one chain is too long for the type checker
         loaded
             .onChange(of: app.hidesExplicit) { model.rearrange(in: app) }
+            .onChange(of: route.losesPodcasts && app.hidesPodcasts) { model.rearrange(in: app) }
             .onChange(of: oldestFirst) { model.rearrange(in: app) }
             // Marks read only while hiding, as they change each minute an episode plays
             .onChange(of: hiddenListened) { model.rearrange(in: app) }
