@@ -216,15 +216,10 @@ private struct LyricClock: View {
         let player = app.player
         TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying)) { _ in
             Color.clear
-                .onChange(of: line(at: player.currentTime), initial: true) { _, line in changed(line) }
+                .onChange(of: lyrics.lineIndex(at: player.currentTime, offset: offset), initial: true) { _, line in changed(line) }
         }
         // A seek lights its line whatever the pause.
-        .onChange(of: player.lastSeek) { _, seek in changed(line(at: seek.to)) }
-    }
-
-    /// A millisecond over, as offset arithmetic can round a line's start just short
-    private func line(at time: Double) -> Int? {
-        lyrics.lineIndex(at: time - offset + 0.001)
+        .onChange(of: player.lastSeek) { _, seek in changed(lyrics.lineIndex(at: seek.to, offset: offset)) }
     }
 }
 

@@ -305,6 +305,11 @@ public struct Lyrics: Codable, Hashable, Sendable {
         return lo == 0 ? nil : lo - 1
     }
 
+    /// A millisecond over, as offset arithmetic can round a line's start just short
+    public func lineIndex(at time: Double, offset: Double) -> Int? {
+        lineIndex(at: time - offset + 0.001)
+    }
+
     /// A blank or ♪ line, a break in the singing
     public static func isBreak(_ line: String) -> Bool {
         !line.unicodeScalars.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil }
