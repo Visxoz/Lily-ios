@@ -54,6 +54,25 @@ enum LyricsMatch {
         parts(album).name == parts(other).name
     }
 
+    /// The same song whatever the version, so a live take counts
+    static func sameWork(_ title: String, _ other: String) -> Bool {
+        sameAlbum(title, other)
+    }
+
+    /// A music video's title without the artist it leads with
+    static func songTitle(_ track: Track) -> String {
+        guard track.isVideo, let dash = track.title.range(of: " - ") else { return track.title }
+        let lead = Set(credits(String(track.title[..<dash.lowerBound])))
+        guard !lead.isEmpty, track.artists.contains(where: { credits($0.name).contains(where: lead.contains) }) else { return track.title }
+        return String(track.title[dash.upperBound...])
+    }
+
+    /// The title without its version, credits or labels, to search other takes by
+    static func bareTitle(_ title: String) -> String {
+        let bare = split(Self.title(title)).outside.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return bare.isEmpty ? title : bare
+    }
+
     /// Editions a playlist keeps apart though their lyrics match
     static func sameEdition(_ title: String, _ other: String) -> Bool {
         parts(title, versions: editionWords).versions == parts(other, versions: editionWords).versions
@@ -145,8 +164,18 @@ enum LyricsMatch {
 
     /// The name outside brackets and before any " - " suffix, and the version words in the rest.
     private static func parts(_ title: String, versions kinds: Set<Substring> = versionWords) -> (name: String, versions: Set<Substring>) {
-        var outside = "", rest = ""
         let kept = Self.title(title)
+        let (outside, rest) = split(kept)
+        var name = key(outside)
+        // A title of symbols keeps them, lest "✨" and "🪐" both have no name and pass as one.
+        if name.isEmpty { name = folded(outside).filter { !$0.isWhitespace } }
+        if name.isEmpty { name = key(kept) }
+        return (name, Set(words(rest).filter(kinds.contains)))
+    }
+
+    /// The part outside brackets and before any spaced dash, and the rest
+    private static func split(_ kept: String) -> (outside: String, rest: String) {
+        var outside = "", rest = ""
         scan(kept[...]) { part, bracketed in
             if bracketed { outside += " "; rest += part } else { outside += part }
         }
@@ -154,11 +183,7 @@ enum LyricsMatch {
             rest += outside[dash.upperBound...]
             outside.removeSubrange(dash.lowerBound...)
         }
-        var name = key(outside)
-        // A title of symbols keeps them, lest "✨" and "🪐" both have no name and pass as one.
-        if name.isEmpty { name = folded(outside).filter { !$0.isWhitespace } }
-        if name.isEmpty { name = key(kept) }
-        return (name, Set(words(rest).filter(kinds.contains)))
+        return (outside, rest)
     }
 
     // MARK: - Artists

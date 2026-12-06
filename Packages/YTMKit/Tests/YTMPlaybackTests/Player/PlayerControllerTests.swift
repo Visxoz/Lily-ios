@@ -555,6 +555,18 @@ struct PlayerControllerTests {
         #expect(asked.contains("lyrics s"), "a streamed video's song version, which plays in its place")
         #expect(asked.contains("lyrics w") && !asked.contains("lyrics t"), "a downloaded video, which stays")
     }
+
+    @Test func aBlockedSongVersionLeavesTheVideoToPlay() async {
+        let rig = await started()
+        rig.player.songVersions.found(song("s"), for: "v")
+        rig.settings.value.blockedSongs = [Card(kind: .song, id: "s", title: "", subtitle: "")]
+        #expect(rig.player.songVersion(for: "v") == nil)
+        rig.player.showsLyrics = true
+        rig.player.prefetchLyrics(of: song("v", video: true))
+        await rig.yieldToTasks()
+        let asked = rig.music.calls.filter { $0.hasPrefix("lyrics") }
+        #expect(asked.contains("lyrics v") && !asked.contains("lyrics s"))
+    }
 }
 
 /// YTMCore can't see YTMAudio, so its bands are checked against the engine's here.

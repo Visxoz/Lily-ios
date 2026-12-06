@@ -42,10 +42,11 @@ struct SongVersionSwapper {
 extension PlayerController {
     /// Returns at once; the queue changes later.
     func swapInSongVersion(_ next: Track) {
-        if let song = songVersions.knownSong(for: next.id) {
+        if let song = songVersion(for: next.id) {
             prefetchSongVersion(of: next.id, song)
             return
         }
+        // A known song refused here starts no lookup either
         guard songVersions.beginLookup(next.id) else { return }
         let music = music
         Task { [weak self] in
@@ -56,7 +57,7 @@ extension PlayerController {
             }
             let song = try? result.get()
             songVersions.found(song, for: next.id)
-            if let song { prefetchSongVersion(of: next.id, song) }
+            if let song = songVersion(for: next.id) { prefetchSongVersion(of: next.id, song) }
             // The video is asked where it is sung unless its swap is still on its way.
             prefetchSung()
         }
@@ -73,10 +74,22 @@ extension PlayerController {
         resolveAhead(song) { $0.putSongVersion(song, for: videoId) }
     }
 
+    /// The video's known song version unless the video was picked by hand or the song is blocked, so the video plays
+    func songVersion(for videoId: String) -> Track? {
+        guard let song = songVersions.knownSong(for: videoId) else { return nil }
+        return swaps(song, for: videoId) ? song : nil
+    }
+
+    /// Asked again as a swap lands, as a pick or block may have come meanwhile
+    private func swaps(_ song: Track, for videoId: String) -> Bool {
+        !isPickedVersion(videoId) && !settings.blocked.has(song)
+    }
+
     /// Never swaps the video while it is playing; drops its prefetched stream.
     @discardableResult
     private func putSongVersion(_ song: Track, for videoId: String) -> Bool {
-        guard current?.id != videoId, !queue.replace(where: { $0.id == videoId }, with: song).isEmpty else { return false }
+        guard current?.id != videoId, swaps(song, for: videoId),
+              !queue.replace(where: { $0.id == videoId }, with: song).isEmpty else { return false }
         prefetcher.remove(videoId)
         // A held song swaps in before the video resolves, which is then wanted nowhere unless a page may play it
         if prefetcher.guess != videoId { prefetcher.takePending(videoId)?.cancel() }

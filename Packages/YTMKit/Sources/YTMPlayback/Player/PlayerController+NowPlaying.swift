@@ -136,7 +136,7 @@ extension PlayerController {
     /// song version's, which plays in its place.
     func prefetchLyrics(of track: Track) {
         guard showsLyrics else { return }
-        let song = localStream(track.id) == nil ? songVersions.knownSong(for: track.id) ?? track : track
+        let song = localStream(track.id) == nil ? songVersion(for: track.id) ?? track : track
         let id = song.id
         guard id != current?.id, lyricsCache[id] == nil, lyricsAhead.insert(id).inserted else { return }
         let (picked, fetch) = lyricsFetch(for: song)

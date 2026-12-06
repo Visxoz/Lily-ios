@@ -129,6 +129,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var prefetcher = StreamPrefetcher()
     @ObservationIgnored var smart = SmartShuffle()
     @ObservationIgnored var songVersions = SongVersionSwapper()
+    /// Nil until `start` reads them, and while their file is locked
+    @ObservationIgnored var versionPicks: VersionPicks?
     @ObservationIgnored var heard = HeardSongs()
     @ObservationIgnored var signedIn = false
     /// The settings last put into effect, to tell what a change changed.
@@ -257,6 +259,7 @@ public struct MotionClip: Sendable {
         async let automixRead: Void = loadAutomix()
         async let episodesRead = Self.readEpisodes(store)
         async let segmentsRead: Void = loadSegments()
+        async let versionsRead: Void = loadVersionPicks()
         async let historyRead: Void = history.load()
         // Megabytes nothing at launch waits on
         Task { await replay.load() }
@@ -278,6 +281,7 @@ public struct MotionClip: Sendable {
             episodesLoaded = true
         }
         await segmentsRead
+        await versionsRead
         let restored = restoreSession(await session)
         let rating = ratingGeneration
         Task { [weak self] in

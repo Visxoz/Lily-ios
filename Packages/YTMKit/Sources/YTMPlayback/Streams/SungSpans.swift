@@ -105,7 +105,7 @@ extension PlayerController {
     /// A video next while its song version, asked for in its place, is still being looked for or resolved.
     private func awaitsSongVersion(_ track: Track) -> Bool {
         guard track.isVideo, track.id != queue.current?.id, localStream(track.id) == nil else { return false }
-        return songVersions.isLooking(for: track.id) || songVersions.knownSong(for: track.id).map { prefetcher.isPending($0.id) } == true
+        return songVersions.isLooking(for: track.id) || songVersion(for: track.id).map { prefetcher.isPending($0.id) } == true
     }
 
     private func loadingLyrics(of id: String) -> Bool {

@@ -193,7 +193,7 @@ extension PlayerController {
 
     /// `blending` for a song the user chose
     func startCurrent(blending: Bool = false) {
-        guard let track = queue.current else {
+        guard let track = queue.current.map({ withPickedVersion($0) }) else {
             stop()
             return
         }

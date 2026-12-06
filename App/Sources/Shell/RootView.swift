@@ -125,6 +125,8 @@ struct SheetContent: View {
                 PlaylistPickerSheet(tracks: tracks)
             case .credits(let track):
                 CreditsSheet(track: track)
+            case .versions(let track):
+                VersionsSheet(track: track)
             case .moveToFolder(let card):
                 FolderPickerSheet(card: card)
             case .fillFolder(let id):

@@ -23,6 +23,8 @@ public enum StoreFile: String, Sendable {
     case files
     /// SponsorBlock's parts of videos played or downloaded
     case segments
+    /// Versions picked by hand to play in songs' places
+    case versions
     /// Automix's analyses per file played
     case automix
 

@@ -122,9 +122,13 @@ extension PlayerController {
         topUpSmartShuffle()
         // Last, so it waits for the lyrics fetched ahead rather than asking too.
         defer { prefetchSung() }
-        guard playback.started, let next = queue.peekNext(repeat: repeatMode) else { return }
+        guard playback.started, let peeked = queue.peekNext(repeat: repeatMode) else { return }
+        // Never swaps the song playing, as on repeat
+        let next = peeked.id == current?.id ? peeked : withPickedVersion(peeked)
+        // A video picked by hand stays too
+        let picked = next.isVideo && isPickedVersion(next.id)
         // A downloaded video stays, as its song version may need the network.
-        if next.isVideo, localStream(next.id) == nil { swapInSongVersion(next) }
+        if next.isVideo, !picked, localStream(next.id) == nil { swapInSongVersion(next) }
         prefetchLyrics(of: next)
         // Both sizes the playing song shows, so its artwork and colours are there on the first frame.
         if let art = next.thumbnail {
@@ -133,7 +137,7 @@ extension PlayerController {
         }
         // A known song version resolves in the video's place, unless the video is playing, as on repeat. One still
         // being looked up resolves too.
-        let replaced = songVersions.knownSong(for: next.id) != nil && current?.id != next.id
+        let replaced = songVersion(for: next.id) != nil && current?.id != next.id
         guard !replaced else { return }
         resolveAhead(next)
     }

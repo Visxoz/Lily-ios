@@ -32,6 +32,23 @@ extension YTMusic {
         return found.tracks.first { !$0.isVideo && Self.isSongVersion(of: video, $0) }
     }
 
+    /// Other takes of the song, songs then videos as live takes often are
+    @concurrent
+    public func otherVersions(of track: Track) async throws -> [Track] {
+        let title = LyricsMatch.songTitle(track)
+        let query = "\(LyricsMatch.bareTitle(title)) \(track.artistNames)"
+        async let videos = try? search(query, .videos, retries: 0)
+        let songs = try await search(query, .songs)
+        var seen: Set<String> = [track.id]
+        return [songs, await videos].flatMap { section -> [Track] in
+            guard case .tracks(let found)? = section else { return [] }
+            return found.tracks
+        }
+        .filter { version in
+            LyricsMatch.sameWork(LyricsMatch.songTitle(version), title) && version.isBy(anyOf: track.artists) && seen.insert(version.id).inserted
+        }
+    }
+
     @concurrent
     public func suggestions(for query: String) async -> [String] {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty,

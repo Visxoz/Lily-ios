@@ -39,6 +39,7 @@ struct LilyApp: App {
                 Task { await app.player.loadEpisodes() }
                 Task { await app.player.loadAutomix() }
                 Task { await app.player.loadSegments() }
+                Task { await app.player.loadVersionPicks() }
             default:
                 break
             }

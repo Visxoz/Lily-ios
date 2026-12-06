@@ -32,6 +32,24 @@ import Testing
         #expect(LyricsMatch.title("(Official Video)") == "(Official Video)", "nothing would be left")
     }
 
+    @Test func otherTakesShareTheBareTitle() {
+        #expect(LyricsMatch.bareTitle("Song (Live at Wembley) [feat. Someone]") == "Song")
+        #expect(LyricsMatch.bareTitle("Song - 2011 Remaster") == "Song")
+        #expect(LyricsMatch.bareTitle("(Official Video)") == "(Official Video)", "nothing would be left")
+        #expect(LyricsMatch.sameWork("Song (Live)", "Song (Official Music Video)"))
+        #expect(LyricsMatch.sameWork("Song - Acoustic", "SONG"))
+        #expect(!LyricsMatch.sameWork("Song Two", "Song"))
+    }
+
+    @Test func musicVideosLoseTheirLeadingArtist() {
+        let video = Track(id: "v", title: "Artist & Friend - Song (Official Video)", artists: [ArtistRef(id: nil, name: "Artist")], isVideo: true)
+        #expect(LyricsMatch.songTitle(video) == "Song (Official Video)")
+        #expect(LyricsMatch.bareTitle(LyricsMatch.songTitle(video)) == "Song")
+        #expect(LyricsMatch.songTitle(track("Artist - 2015 Remaster", "Artist")) == "Artist - 2015 Remaster", "a song's own title")
+        let namesake = Track(id: "v", title: "Song - Live", artists: [ArtistRef(id: nil, name: "Artist")], isVideo: true)
+        #expect(LyricsMatch.songTitle(namesake) == "Song - Live")
+    }
+
     @Test func artistIsTheFirstWithoutTopic() {
         #expect(LyricsMatch.artist(track("Song", "Daft Punk - Topic", "Someone")) == "Daft Punk")
         #expect(LyricsMatch.artist(track("Song")) == nil)
