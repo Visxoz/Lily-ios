@@ -30,7 +30,7 @@ struct MotionArtworkView: View {
     var body: some View {
         let request = Request(
             album: track.album?.id,
-            setting: reduceMotion ? .off : app.settings.value.animatedArt,
+            setting: reduceMotion ? .off : app.player.animatedArt,
             hidden: scenePhase == .background,
             retries: retries
         )

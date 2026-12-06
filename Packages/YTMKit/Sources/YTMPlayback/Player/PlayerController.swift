@@ -75,6 +75,10 @@ public struct MotionClip: Sendable {
     public internal(set) var sleepTimer: SleepTimer?
     /// The device playing, nil in tests
     public internal(set) var output: OutputDevice?
+    /// Low Power Mode or a hot phone, only ever set with the system hooked up
+    var savingPower = false {
+        didSet { powerChanged() }
+    }
 
     /// Messages for the user. One consumer, which must live as long as the player: cancelling the loop that reads
     /// it ends the stream for good.
@@ -213,6 +217,7 @@ public struct MotionClip: Sendable {
                 }
             }
         }
+        if system { followPower() }
     }
 
     isolated deinit {

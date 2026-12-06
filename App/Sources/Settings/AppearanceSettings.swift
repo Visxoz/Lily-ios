@@ -22,7 +22,7 @@ struct AppearanceSettings: View {
                 }
             }
         }
-        SettingRow(label: "Animated art", detail: "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music or Tidal cover.", stacked: true) {
+        SettingRow(label: "Animated art", detail: "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music or Tidal cover. Stays still in Low Power Mode or while the phone is hot.", stacked: true) {
             ChoicePills(choices: [(AnimatedArt.on, "On"), (.wifi, "Wi-Fi only"), (.off, "Off")], selection: $settings.value.animatedArt)
         }
         SpotifyRow()

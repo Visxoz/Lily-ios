@@ -132,6 +132,37 @@ extension PlayerControllerTests {
         #expect(read(rig) == ["b#"])
     }
 
+    @Test func savingPowerStopsReadingAheadAndWarmsNothingTillItEnds() async {
+        let rig = await started()
+        rig.music.set { $0.held = ["c"] }
+        _ = await playingWholly(songs("a", "b", "c"), rig: rig)
+        rig.player.downloads.setOnScreen(true)
+        rig.player.savingPower = true
+        #expect(rig.player.prefetcher.readingAhead == nil)
+        #expect(rig.player.animatedArt == .off)
+        let warmed = rig.audio.warmed.count
+        rig.music.release("c")
+        rig.player.warmGuess(song("x"))
+        rig.player.prefetchNext()
+        rig.audio.currentTime = 16
+        rig.player.onTick()
+        await rig.settle()
+        #expect(read(rig) == ["b#"])
+        #expect(rig.audio.guessed.isEmpty)
+        #expect(rig.audio.warmed.count == warmed)
+        rig.player.savingPower = false
+        #expect(rig.player.animatedArt == rig.settings.value.animatedArt)
+        rig.player.warmGuess(song("x"))
+        rig.player.prefetchNext()
+        rig.audio.currentTime = 17
+        rig.player.onTick()
+        await rig.settle()
+        await rig.player.prefetcher.readingAhead?.task.value
+        #expect(read(rig).last == "c#")
+        #expect(rig.audio.guessed.map { $0.id.prefix(2) } == ["x#"])
+        #expect(rig.audio.warmed.count > warmed)
+    }
+
     @Test func aQueueEditRestartsTheReadOnTheNextTickWithWhatIsNextNow() async {
         let rig = await started()
         rig.music.set { $0.held = ["c"] }

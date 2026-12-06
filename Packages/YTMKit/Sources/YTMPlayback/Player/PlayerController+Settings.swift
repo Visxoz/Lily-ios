@@ -61,9 +61,7 @@ extension PlayerController {
             for await _ in Observations({ (downloads.metered, downloads.online, downloads.constrained) }) {
                 guard let self else { return }
                 followQuality()
-                guard !mayFetchAhead else { continue }
-                prefetcher.stopReadingAhead()
-                if let guess = prefetcher.guess { dropGuess(guess) }
+                stopFetchingAheadIfBarred()
             }
         })
     }
@@ -109,7 +107,7 @@ extension PlayerController {
         }
         downloads.settingsChanged(from: old, to: new)
         // A song not yet played only shows what is on the phone, as at restore.
-        if old.animatedArt != new.animatedArt, let current { nowPlaying?.showMotion(of: current, new.animatedArt, fetching: !isStopped) }
+        if old.animatedArt != new.animatedArt, !savingPower, let current { nowPlaying?.showMotion(of: current, new.animatedArt, fetching: !isStopped) }
         if old.shuffle != new.shuffle {
             if new.shuffle != .smart {
                 queue.removeRecommended()

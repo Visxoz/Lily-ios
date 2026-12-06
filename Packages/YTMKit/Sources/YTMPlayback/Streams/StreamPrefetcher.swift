@@ -197,7 +197,7 @@ extension PlayerController {
         let wanted = guess
             ? prefetcher.guess == track.id && mayGuess
             : queue.peekNext(repeat: repeatMode)?.id == track.id || (isStopped && current?.id == track.id)
-        guard wanted, let item = try? audioItem(for: track, stream: stream) else { return }
+        guard wanted, !savingPower, let item = try? audioItem(for: track, stream: stream) else { return }
         audio.warm(item, guess: guess)
     }
 }

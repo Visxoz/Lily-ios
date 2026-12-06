@@ -9,11 +9,18 @@ extension PlayerController {
     private static let readAheadMaxBytes: Int64 = 30_000_000
 
     var mayFetchAhead: Bool {
-        downloads.online == true && !downloads.metered && !downloads.constrained
+        downloads.online == true && !downloads.metered && !downloads.constrained && !savingPower
     }
 
     var mayGuess: Bool {
         mayFetchAhead && downloads.lyrics.onScreen
+    }
+
+    /// Stops what's under way once work ahead is barred
+    func stopFetchingAheadIfBarred() {
+        guard !mayFetchAhead else { return }
+        prefetcher.stopReadingAhead()
+        if let guess = prefetcher.guess { dropGuess(guess) }
     }
 
     /// Warms the likeliest tap on a page or search

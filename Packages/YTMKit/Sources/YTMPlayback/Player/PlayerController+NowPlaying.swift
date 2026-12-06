@@ -43,7 +43,7 @@ extension PlayerController {
     /// After signing in to Spotify or out, which changes what moving art a song has.
     public func refreshMotion() {
         guard let current else { return }
-        nowPlaying?.showMotion(of: current, settings.value.animatedArt, fetching: !isStopped, again: true)
+        nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped, again: true)
     }
 
     /// Only a new song, not one shown again as on repeat or a retry, reloads its rating and lyrics.
@@ -62,7 +62,7 @@ extension PlayerController {
         duration = playback.duration
         playback.heldPosition = position
         isPlaying = true
-        nowPlaying?.show(track, duration: duration, animatedArt: settings.value.animatedArt)
+        nowPlaying?.show(track, duration: duration, animatedArt: animatedArt)
         persistSoon()
         if newSong {
             loadRating(of: track.id)
