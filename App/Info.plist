@@ -17,7 +17,7 @@
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Lily saves a lyric card to Photos when you choose Save Image.</string>
+	<string>Lily adds the lyric cards and videos you save to Photos.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

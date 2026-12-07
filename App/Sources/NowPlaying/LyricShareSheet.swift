@@ -1,117 +1,140 @@
 import SwiftUI
 import YTMCore
 
-/// Taken as the card opens, so a song change underneath leaves it be
-struct LyricShare: Identifiable {
-    let track: Track
-    /// The sung lines without breaks, never empty
-    let lines: [String]
-    /// The line playing as it opened, else the first
-    let start: Int
-    /// Already in memory, as `ImageRenderer` draws only what it has
-    let artwork: CGImage?
-    let mesh: [RGB]?
-
-    var id: String { track.id }
-}
-
-extension AppModel {
-    /// Opens once the small artwork is in hand, starting at the lit line
-    func shareLyrics(_ lyrics: Lyrics, from current: Int?) async {
-        // Breaks left out, so none is picked alone or counts towards the five
-        let lines = lyrics.lines.filter { !Lyrics.isBreak($0) }
-        guard let track = player.current, !lines.isEmpty else { return }
-        // In a break, the line sung next
-        let start = min(lyrics.lines.prefix(current ?? 0).count(where: { !Lyrics.isBreak($0) }), lines.count - 1)
-        let mesh = artwork?.mesh
-        let image = await LyricCard.artwork(track.thumbnail)
-        guard sheet == .nowPlaying, player.current?.id == track.id else { return }
-        lyricShare = LyricShare(track: track, lines: lines, start: start, artwork: image, mesh: mesh)
-    }
-}
-
-/// Lines are picked as one run, so the card reads as sung
+/// The picked lines on a card, as a video lit as sung or a still image
 struct LyricShareSheet: View {
     let shared: LyricShare
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @State private var run: ClosedRange<Int>
+    @State private var choice: Choice
+    /// The choice last saved, so Saved shows until another is picked
+    @State private var saved: Choice?
+    @State private var work: Work?
+    @State private var task: Task<Void, Never>?
+    /// iOS's share sheet is up over a video, so the preview sleeps behind it
+    @State private var sharing = false
+    @State private var opened = Date.now
 
-    private static let maxLines = 5
-    private static let previewScale: CGFloat = 0.6
+    private struct Choice: Equatable {
+        var format: LyricFormat
+        var style = LyricStyle.glow
+        var shape = LyricShape.card
+        var showsName = true
+    }
+
+    private enum Work {
+        case saving, sharing
+    }
 
     init(shared: LyricShare) {
         self.shared = shared
-        _run = State(initialValue: shared.start...shared.start)
+        _choice = State(initialValue: Choice(format: shared.clip == nil ? .image : .video))
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                LyricCard(shared: shared, run: run)
-                    .scaleEffect(Self.previewScale, anchor: .topLeading)
-                    .frame(
-                        width: LyricCard.size.width * Self.previewScale, height: LyricCard.size.height * Self.previewScale,
-                        alignment: .topLeading
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius))
-                HStack {
-                    Text("Pick up to five lines")
-                        .settingNote()
-                    Spacer()
-                    PillButton(title: "Share", primary: true, small: true, action: share)
+            ScrollView {
+                VStack(spacing: 16) {
+                    preview
+                        .containerRelativeFrame(.vertical) { height, _ in height * 0.55 }
+                    // Unsynced lyrics have no timing to light, and no artwork leaves nothing to style
+                    if shared.clip != nil {
+                        ChoicePills(choices: LyricFormat.allCases.map { ($0, $0.title) }, selection: $choice.format)
+                    }
+                    if let look = shared.look {
+                        // Frost only where the blur was made, else it's Glow again
+                        let styles = LyricStyle.allCases.filter { $0 != .frost || look.frosted != nil }
+                        ChoicePills(choices: styles.map { ($0, $0.title) }, selection: $choice.style)
+                    }
+                    ChoicePills(choices: LyricShape.allCases.map { ($0, $0.title) }, selection: $choice.shape)
+                    ToggleRow(label: "Show Lily name", isOn: $choice.showsName)
                 }
-                .padding(.horizontal, 24)
-                lines
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
-            .padding(.top, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            // Over the content, as Now Playing's own toast sits under this sheet
+            .overlay(alignment: .bottom) { ToastView() }
+            // Pinned, so Save and Share never scroll off a small screen
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    actions(compact: false)
+                    actions(compact: true)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(theme.menu)
+                .disabled(task != nil)
+            }
             .sheetChrome("Share lyrics", dismiss: dismiss, theme: theme)
         }
+        .onDisappear { task?.cancel() }
     }
 
-    private var lines: some View {
-        ScrollViewReader { scroller in
-            ScrollView {
-                // Not lazy, so the first line picked is there to scroll to
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(shared.lines.indices, id: \.self) { index in
-                        let picked = run.contains(index)
-                        Button {
-                            run = Self.picking(index, in: run)
-                        } label: {
-                            Text(shared.lines[index])
-                                .scaledFont(16, weight: .semibold)
-                                .foregroundStyle(picked ? theme.text : theme.textSecondary)
-                                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: Theme.panelRadius).fill(picked ? theme.accent.opacity(0.18) : .clear))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(RowPress())
-                        .accessibilityAddTraits(picked ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-            .onAppear { scroller.scrollTo(shared.start, anchor: .center) }
+    /// Half the row each, so Save's changing title never moves Share
+    private func actions(compact: Bool) -> some View {
+        HStack(spacing: 12) {
+            ActionPill(icon: saved == choice ? .check : .download, title: saveTitle, compact: compact, busy: work == .saving) { run(.saving) }
+                .frame(maxWidth: .infinity)
+            ActionPill(icon: .share, title: "Share", primary: true, compact: compact, busy: work == .sharing) { run(.sharing) }
+                .frame(maxWidth: .infinity)
         }
     }
 
-    /// An end drops off, a neighbour joins up to `maxLines`, any other starts afresh
-    private static func picking(_ index: Int, in run: ClosedRange<Int>) -> ClosedRange<Int> {
-        if run.count > 1, index == run.lowerBound { return index + 1...run.upperBound }
-        if run.count > 1, index == run.upperBound { return run.lowerBound...index - 1 }
-        if index == run.lowerBound - 1 { return index...min(run.upperBound, index + maxLines - 1) }
-        if index == run.upperBound + 1 { return max(run.lowerBound, index - maxLines + 1)...index }
-        return index...index
+    /// Drawn as the video is, the still parts once and only the lines each frame, held still while exporting
+    private var preview: some View {
+        Group {
+            if choice.format == .video, let clip = shared.clip {
+                ZStack {
+                    card(layer: .still)
+                    TimelineView(.animation(minimumInterval: 1 / Double(LyricVideo.fps), paused: task != nil || sharing)) { context in
+                        let played = context.date.timeIntervalSince(opened).truncatingRemainder(dividingBy: clip.upperBound - clip.lowerBound)
+                        card(time: clip.lowerBound + played, layer: .lines)
+                    }
+                }
+                // From the lead in each time it shows, as the file starts
+                .onAppear { opened = .now }
+            } else {
+                card()
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .fitted(choice.shape.size)
     }
 
-    /// Handed to iOS's share sheet, Lily itself sends nothing
-    private func share() {
-        app.share(card: LyricCard(shared: shared, run: run), title: [shared.track.title, shared.track.artistNames].filter { !$0.isEmpty }.joined(separator: "  •  "))
+    private var saveTitle: LocalizedStringResource {
+        if work == .saving { return "Saving…" }
+        return saved == choice ? "Saved" : "Save"
+    }
+
+    private func card(time: Double? = nil, layer: LyricCard.Layer = .whole) -> LyricCard {
+        LyricCard(shared: shared, style: choice.style, shape: choice.shape, showsName: choice.showsName, time: time, layer: layer)
+    }
+
+    /// One at a time, cancelled if the sheet closes
+    private func run(_ work: Work) {
+        guard task == nil else { return }
+        let choice = choice, card = card()
+        self.work = work
+        task = Task {
+            do {
+                if work == .saving {
+                    try await app.saveToPhotos(card, as: choice.format)
+                    saved = choice
+                    // VoiceOver doesn't reread a focused button's new title
+                    AccessibilityNotification.Announcement(String(localized: "Saved")).post()
+                } else {
+                    // Handed to iOS's share sheet, Lily itself sends nothing
+                    try await app.share(card, as: choice.format) { sharing = false }
+                    sharing = choice.format == .video
+                }
+            } catch {
+                if !(error is CancellationError) { app.showToast("\(sentence(for: error))") }
+            }
+            self.work = nil
+            task = nil
+        }
     }
 }

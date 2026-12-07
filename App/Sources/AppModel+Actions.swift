@@ -129,18 +129,34 @@ extension AppModel {
         share(SharedItem(item: image, title: title))
     }
 
-    /// A card drawn as it is sent, the lyric card's or Replay's
+    /// Replay's card drawn as it is sent
     func share(card: some View, title: String) {
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = LyricCard.exportScale
-        renderer.isOpaque = true
-        guard let image = renderer.uiImage else { return }
+        guard let image = Self.render(card) else { return }
         share(image, title: title)
     }
 
+    /// A card as sent, opaque at the export scale
+    static func render(_ card: some View) -> UIImage? {
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = LyricCard.exportScale
+        renderer.isOpaque = true
+        return renderer.uiImage
+    }
+
+    /// A clip from `LyricVideo.write`, discarded with its folder once the sheet closes, then `closed`, a picture of it as the thumbnail
+    func share(file url: URL, preview: UIImage, title: String, closed: @escaping @MainActor () -> Void) {
+        let remove: @Sendable () -> Void = {
+            LyricVideo.discard(url)
+            // A hop, so the caller hears of it only after this returns
+            Task { @MainActor in closed() }
+        }
+        guard let sheet = share(SharedItem(item: url, title: title, image: preview)) else { return remove() }
+        sheet.completionWithItemsHandler = { @Sendable _, _, _, _ in remove() }
+    }
+
     /// Over whatever is in front, Now Playing's sheets too
-    private func share(_ item: SharedItem) {
-        guard var top = UIApplication.shared.activeWindow?.rootViewController else { return }
+    @discardableResult private func share(_ item: SharedItem) -> UIActivityViewController? {
+        guard var top = UIApplication.shared.activeWindow?.rootViewController else { return nil }
         while let next = top.presentedViewController { top = next }
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
         // The open Duo's popover needs an anchor, iOS keeps it off the fold
@@ -150,18 +166,22 @@ extension AppModel {
             popover.permittedArrowDirections = []
         }
         top.present(sheet, animated: true)
+        return sheet
     }
 }
 
 /// Gives the sheet its title, nonisolated as UIKit calls it on any thread
 nonisolated private final class SharedItem: NSObject, UIActivityItemSource {
-    /// A `URL` or a `UIImage`
+    /// A link, a file or a `UIImage`
     let item: Any
     let title: String
+    /// A file's thumbnail, an image is its own
+    let image: UIImage?
 
-    init(item: Any, title: String) {
+    init(item: Any, title: String, image: UIImage? = nil) {
         self.item = item
         self.title = title
+        self.image = image ?? item as? UIImage
     }
 
     func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any { item }
@@ -173,10 +193,11 @@ nonisolated private final class SharedItem: NSObject, UIActivityItemSource {
     func activityViewControllerLinkMetadata(_ activityViewController: UIActivityViewController) -> LPLinkMetadata? {
         let metadata = LPLinkMetadata()
         metadata.title = title
-        if let url = item as? URL {
+        // A file's path means nothing to people, the thumbnail and title say what it is
+        if let url = item as? URL, !url.isFileURL {
             metadata.originalURL = url
             metadata.url = url
-        } else if let image = item as? UIImage {
+        } else if let image {
             let provider = NSItemProvider(object: image)
             metadata.imageProvider = provider
             metadata.iconProvider = provider

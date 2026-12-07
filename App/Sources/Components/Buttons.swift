@@ -148,6 +148,8 @@ struct ActionPill: View {
     var primary = false
     /// The icon alone, in a circle, where the row is too narrow for the words.
     var compact = false
+    /// A spinner in the icon's place while the work runs
+    var busy = false
     let action: () -> Void
 
     @Environment(\.theme) private var theme
@@ -157,7 +159,11 @@ struct ActionPill: View {
         let foreground = primary ? theme.accent : theme.text
         FeedbackButton(feedback: .play, action: action) {
             HStack(spacing: 8) {
-                IconView(icon: icon, size: 22, colour: foreground)
+                if busy {
+                    ProgressView().tint(foreground).frame(width: 22, height: 22)
+                } else {
+                    IconView(icon: icon, size: 22, colour: foreground)
+                }
                 if !compact {
                     Text(plain: title)
                         .scaledFont(15, weight: .bold)

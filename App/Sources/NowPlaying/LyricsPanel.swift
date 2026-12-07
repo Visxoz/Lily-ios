@@ -70,9 +70,15 @@ private struct LyricsLines: View {
     @State private var released = 0
     /// Flips only on crossing the top edge, so the mask redraws rarely
     @State private var underTop = false
+    /// The run picked to share in original indices, nil when not picking
+    @State private var picked: ClosedRange<Int>?
+    /// The share sheet is on its way, its artwork maybe still loading
+    @State private var opening = false
 
     private static let resumeAfter = Duration.seconds(3)
     private static let margin: CGFloat = 16
+    /// Room under the last line for the share bar
+    private static let barRoom: CGFloat = 64
     /// Taller than a line, so lines fade before the edge
     private static let topFadeHeight: CGFloat = 48
     private static let topFade = LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
@@ -85,7 +91,8 @@ private struct LyricsLines: View {
             if showsOptions {
                 LyricsOptions(
                     lyrics: lyrics, romanises: lyrics.isRomanised || phone?.romaniser != nil,
-                    translates: lyrics.hasTranslations || phone?.pair != nil, sources: $sources, current: $current
+                    translates: lyrics.hasTranslations || phone?.pair != nil, sources: $sources, sharing: picked != nil || opening,
+                    share: togglePicking
                 )
             }
             lines(
@@ -103,10 +110,33 @@ private struct LyricsLines: View {
                         SidePanel.fade
                     }
                 }
+                // After the mask, so the bar never fades
+                .overlay(alignment: .bottom) {
+                    if let picked {
+                        HStack(spacing: 8) {
+                            PillButton(title: "Cancel", action: endPicking)
+                            // Not by index, as other lyrics can arrive a frame before the pick clears
+                            Text("\(lyrics.pickable.count(where: picked.contains)) of \(Lyrics.maxShared)")
+                                .scaledFont(14, weight: .bold)
+                                .monospacedDigit()
+                                .foregroundStyle(theme.textSecondary)
+                            PillButton(title: "Share", primary: true) { share(picked) }
+                        }
+                        .padding(6)
+                        .glassEffect(.regular, in: Capsule())
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        // Read before the lines, not after the whole song
+                        .accessibilitySortPriority(1)
+                    }
+                }
+                .accessibilityElement(children: .contain)
         }
         // Rows change height as extras show or hide.
         .onChange(of: romanised.isEmpty) { glide() }
         .onChange(of: translations.isEmpty ? .off : settings.lyricsTranslation) { glide() }
+        // Another source's lyrics under the same song, so the run no longer fits
+        .onChange(of: lyrics) { picked = nil }
     }
 
     /// `offset` moves the lines later, earlier below zero
@@ -121,20 +151,39 @@ private struct LyricsLines: View {
                     let translation = translations.isEmpty ? "" : translations[index]
                     // A line without one keeps the original, a swapped one lights whole as the timed words are the original
                     let swapped = translatedOnly && !translation.isEmpty
+                    // Picking stills the clock's fill and lights the picked lines alone
+                    let sung = picked == nil && index == current
+                    let isPicked = picked?.contains(index) == true && !Lyrics.isBreak(lyrics.lines[index])
                     LyricLine(
                         text: swapped ? translation : lyrics.lines[index],
-                        words: !swapped && wordSynced && index == current ? lyrics.words[index] : [],
+                        words: !swapped && wordSynced && sung ? lyrics.words[index] : [],
                         romanised: swapped || romanised.isEmpty ? "" : romanised[index],
                         translation: swapped ? "" : translation,
                         background: background ? lyrics.background[index] : "",
-                        backgroundWords: backgroundWordSynced && index == current ? lyrics.backgroundWords[index] : [],
+                        backgroundWords: backgroundWordSynced && sung ? lyrics.backgroundWords[index] : [],
                         trailing: lyrics.trailing.contains(index),
-                        lit: !synced || index == current,
+                        lit: picked == nil ? !synced || index == current : isPicked,
                         // Only the lit line fills by the clock, so a nudge redraws it alone
-                        offset: index == current ? offset : 0
+                        offset: sung ? offset : 0
                     )
-                        .onTapGesture { if synced { seek(to: index, offset: offset) } }
-                        .accessibilityAddTraits(synced ? .isButton : [])
+                        // Outset, so rows keep their height and boxes keep a gap
+                        .background {
+                            if isPicked {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(theme.ink.opacity(0.12))
+                                    .padding(.horizontal, -12)
+                                    .padding(.vertical, -4)
+                            }
+                        }
+                        .onTapGesture {
+                            if let run = picked {
+                                withAnimation(Theme.fast) { picked = lyrics.picking(index, in: run) }
+                            } else if synced {
+                                seek(to: index, offset: offset)
+                            }
+                        }
+                        .accessibilityAddTraits(synced || picked != nil ? .isButton : [])
+                        .accessibilityAddTraits(isPicked ? .isSelected : [])
                 }
                 let translatedHere = !lyrics.hasTranslations && translations.contains { !$0.isEmpty }
                 if !lyrics.source.isEmpty || translatedHere {
@@ -158,6 +207,7 @@ private struct LyricsLines: View {
             .padding(.vertical, Self.margin)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .contentMargins(.bottom, picked == nil ? 0 : Self.barRoom, for: .scrollContent)
         .scrollPosition($position, anchor: .center)
         .onScrollPhaseChange { old, new, context in
             scrolled(new)
@@ -204,9 +254,34 @@ private struct LyricsLines: View {
         glide()
     }
 
-    /// Glides the lit line to the middle, unless the user has the list.
+    /// From the line sung, or the middle one once scrolled away, a second tap ends it
+    private func togglePicking() {
+        guard !opening else { return }
+        guard picked == nil else { return endPicking() }
+        let start = lyrics.pickStart(at: (following ? current : nil) ?? position.viewID(type: Int.self) ?? current)
+        withAnimation(Theme.fast) { picked = start.map { $0...$0 } }
+        if picked != nil { AccessibilityNotification.Announcement(String(localized: "Pick up to five lines")).post() }
+    }
+
+    private func endPicking() {
+        withAnimation(Theme.fast) { picked = nil }
+        following = true
+        glide()
+    }
+
+    /// Share stays lit and shut until the sheet opens, so it can't open twice
+    private func share(_ run: ClosedRange<Int>) {
+        endPicking()
+        opening = true
+        Task {
+            await app.shareLyrics(lyrics, run: run)
+            opening = false
+        }
+    }
+
+    /// Glides the lit line to the middle, unless the user has the list or is picking
     private func glide() {
-        guard following, let current else { return }
+        guard following, picked == nil, let current else { return }
         withAnimation(.easeOut(duration: 0.5)) { position.scrollTo(id: current, anchor: .center) }
     }
 }
@@ -290,69 +365,5 @@ private struct LyricLine: View {
         Text(verbatim: text)
             .scaledFont(16, weight: .semibold)
             .foregroundStyle(theme.textSecondary)
-    }
-}
-
-/// Words tagged to fill as sung, built once not every tick
-private struct SungText {
-    let text: Text
-    let end: Double
-
-    init(_ plain: String, words: [Lyrics.Word]) {
-        if words.isEmpty {
-            text = Text(plain)
-        } else {
-            let tagged = words.map { Text(verbatim: $0.text).customAttribute(SungWord(start: $0.start, end: $0.end)) }
-            text = Text(joining: tagged).accessibilityLabel(plain)
-        }
-        end = words.reduce(0.0) { max($0, $1.start, $1.end) }
-    }
-
-    /// Capped at `end`, so a sung line holds through a gap
-    func at(_ time: Double) -> some View {
-        text.textRenderer(SungFill(time: min(time, end)))
-    }
-}
-
-private nonisolated struct SungWord: TextAttribute {
-    let start: Double
-    let end: Double
-
-    /// How much of the word has been sung by `time`; one without length lights once it starts.
-    func fraction(at time: Double) -> Double {
-        end > start ? min(max((time - start) / (end - start), 0), 1) : time >= start ? 1 : 0
-    }
-}
-
-/// Draws each word dim, then lit from its start as far as it has been sung.
-private nonisolated struct SungFill: TextRenderer {
-    static let dim = 0.5
-
-    let time: Double
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        for line in layout {
-            for run in line {
-                let fraction = run[SungWord.self]?.fraction(at: time) ?? 1
-                guard fraction < 1 else {
-                    context.draw(run)
-                    continue
-                }
-                var unsung = context
-                unsung.opacity = Self.dim
-                unsung.draw(run)
-                if fraction > 0 {
-                    let bounds = run.typographicBounds.rect
-                    let width = bounds.width * fraction
-                    // From the right in right-to-left scripts; thrice the run's height, so accents are not cut.
-                    let lit = CGRect(
-                        x: run.layoutDirection == .rightToLeft ? bounds.maxX - width : bounds.minX, y: bounds.minY - bounds.height,
-                        width: width, height: bounds.height * 3)
-                    var sung = context
-                    sung.clip(to: Path(lit))
-                    sung.draw(run)
-                }
-            }
-        }
     }
 }

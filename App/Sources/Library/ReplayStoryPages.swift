@@ -173,14 +173,7 @@ struct StorySummary: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            // Shrunk to fit rather than laid out again, so it shows as sent
-            GeometryReader { proxy in
-                let size = LyricCard.size
-                card
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius))
-                    .scaleEffect(min(proxy.size.width / size.width, proxy.size.height / size.height, 1))
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-            }
+            card.fitted(LyricCard.size)
             PillButton(title: "Share", primary: true) {
                 app.share(card: card, title: String(localized: "Replay \(String(year))"))
             }

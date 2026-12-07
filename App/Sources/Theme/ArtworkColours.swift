@@ -25,7 +25,7 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
     }
 
     /// Blurred once here, not by the view on every frame, and shrunk first as nothing sharp survives the blur.
-    private static func frost(_ image: CGImage) -> Frosted? {
+    static func frost(_ image: CGImage) -> Frosted? {
         let frostedEdge = 64.0
         let scale = frostedEdge / Double(min(image.width, image.height))
         let small = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: scale, y: scale))

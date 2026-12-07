@@ -11,8 +11,9 @@ struct LyricsOptions: View {
     let romanises: Bool, translates: Bool
     /// Asked for only once the sources are opened
     @Binding var sources: Sources?
-    /// The line lit, which Share starts at
-    @Binding var current: Int?
+    /// Picking lines to share, which Share starts and ends
+    let sharing: Bool
+    let share: () -> Void
 
     @Environment(AppModel.self) private var app
     @State private var choosingSource = false
@@ -63,7 +64,10 @@ struct LyricsOptions: View {
         }
         // Not over the message shown where a source has none
         if case .loaded = app.player.lyrics {
-            Pill(title: "Share", active: false, compact: true) { Task { await app.shareLyrics(lyrics, from: current) } }
+            // Lyrics of only breaks have nothing to pick
+            if lyrics.lines.contains(where: { !Lyrics.isBreak($0) }) {
+                Pill(title: "Share", active: sharing, compact: true, action: share)
+            }
             // Your file's lyrics are yours to fix
             if LyricsSource(of: lyrics) != nil {
                 Pill(title: "Wrong lyrics", active: false, compact: true) { app.player.reportWrongLyrics() }
