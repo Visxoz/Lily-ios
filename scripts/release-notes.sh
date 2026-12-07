@@ -90,5 +90,5 @@ If a button does nothing, paste \`$source_url\` in the **Sources** tab. Or downl
 
 Apps signed with a free Apple ID last seven days. AltStore, SideStore and Zeus refresh them in the background, and **Refresh All** does it by hand.
 
-**Found a bug?** [Open an issue](https://github.com/$repo/issues/new).
+**Found a bug?** [Open an issue](https://github.com/$repo/issues/new?template=bug_report.yml).
 EOF

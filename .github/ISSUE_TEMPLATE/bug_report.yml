@@ -1,0 +1,27 @@
+name: Bug report
+description: Something in Lily doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what Lily did instead. Steps to make it happen again help most.
+    validations:
+      required: true
+  - type: textarea
+    id: self-test
+    attributes:
+      label: Is playback working? results
+      description: |
+        In Lily, tap your profile picture at the top right, then **Account**. Under **About**, tap **Test** beside **Is playback working?**. Once every row has finished, tap **Share** → **Copy** and paste it here. It holds no account details.
+
+        If you don't see **Is playback working?**, update Lily first, as the bug may already be fixed. If you can't run the test, say why and give your Lily and iOS versions.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: crash-reports
+    attributes:
+      label: Crash or freeze reports
+      description: "If Lily crashed or froze, open it again, then go to your profile picture → **Account** → **Crash and freeze reports** → **Share** → **Save to Files**, and attach the files here. If that row isn't there, skip this."
