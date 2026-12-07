@@ -104,8 +104,8 @@ final class ToneMeter {
 
     init?(rate: Double) {
         guard rate > 0 else { return nil }
-        // Bins about 3 Hz apart as the key estimate was tuned at, 6 Hz lost confidence
-        let log2n: vDSP_Length = rate <= 48_000 ? 14 : 15
+        // Bins at most 3 Hz apart as the key estimate was tuned at, 6 Hz lost confidence, capped against a bogus rate
+        let log2n = vDSP_Length(min(max(14, log2(rate / 3).rounded(.up)), 17))
         let length = 1 << Int(log2n)
         let (low, high) = (max(Int(50 * Double(length) / rate), 2), min(Int(3_000 * Double(length) / rate), length / 2 - 2))
         guard low < high, let fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return nil }
@@ -178,9 +178,7 @@ final class ToneMeter {
         for k in low...high {
             let m = real[k]
             guard m > quiet, m > real[k - 1], m >= real[k + 1] else { continue }
-            let (a, b, c) = (log(real[k - 1] + 1e-12), log(m), log(real[k + 1] + 1e-12))
-            let curve = a - 2 * b + c
-            let q = curve < 0 ? min(max(0.5 * (a - c) / curve, -0.5), 0.5) : 0
+            let q = Automix.vertex(log(real[k - 1] + 1e-12), log(m), log(real[k + 1] + 1e-12))
             frameBins[(Int((1_200 * log2(Float(k) + q) + offset).rounded()) % Self.bins + Self.bins) % Self.bins] += m
         }
         var sum: Float = 0

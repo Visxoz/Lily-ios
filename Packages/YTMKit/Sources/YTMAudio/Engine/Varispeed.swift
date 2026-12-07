@@ -1,21 +1,21 @@
 import Foundation
 
-/// Automix's varispeed: a speed ramping linearly from 1 to `speed` over `ramp` frames played, then held, so pitch
-/// follows tempo as on a record.
+/// Automix's varispeed, a speed ramping linearly from 1 to `speed` over `ramp` frames played, then held, so pitch
+/// follows tempo as on a record
 struct Varispeed {
     let ramp: Double
     let speed: Double
 
-    /// The most the outgoing item's tempo is changed to meet the incoming's.
+    /// The most the outgoing item's tempo is changed to meet the incoming's
     static let most = 0.06
-    /// The interpolator's taps, 8 either side of the point read.
+    /// The interpolator's taps, 8 either side of the point read
     private static let taps = 16
-    /// How many frames before the point read its taps reach.
+    /// How many frames before the point read its taps reach
     static let reach = taps / 2 - 1
-    /// Kernels tabulated between two frames and interpolated between, so no tap needs a sine.
+    /// Kernels tabulated between two frames and interpolated between, so no tap needs a sine
     private static let phases = 64
-    /// `phases + 1` Lanczos-windowed sincs, flattened, cut at Nyquist / (1 + most) so the fastest speed can't alias;
-    /// each sums to 1, so no phase changes the level.
+    /// `phases + 1` Lanczos-windowed sincs, flattened, cut at Nyquist over `1 + most` so the fastest speed can't alias,
+    /// each sums to 1, so no phase changes the level
     private static let kernels: [Float] = {
         let cutoff = 1 / (1 + most)
         let half = Double(taps / 2)
@@ -31,23 +31,23 @@ struct Varispeed {
         }
     }()
 
-    /// The song frames heard over the first `t` frames played.
+    /// The song frames heard over the first `t` frames played
     func songFrames(_ t: Double) -> Double {
         let r = min(t, ramp)
-        // A ramp of 0 is at speed from the start, never 0 / 0.
+        // A ramp of 0 is at speed from the start, never 0 over 0
         return r + (speed - 1) * r * r / (2 * max(ramp, 1)) + speed * (t - r)
     }
 
-    /// Plays a decoder's frames from `origin` at the curve's speeds: the first `reach` as they are, so the taps
-    /// after them reach frames decoded, then through the interpolator.
+    /// Plays a decoder's frames from `origin` at the curve's speeds, the first `reach` as they are, so the taps
+    /// after them reach frames decoded, then through the interpolator
     final class Reader {
         private let curve: Varispeed
-        /// Frames handed on so far, at the speeds played.
-        private(set) var played = 0
-        /// The decoder has ended; past its end reads silence.
+        /// Frames handed on so far, at the speeds played
+        private var played = 0
+        /// The decoder has ended, past its end reads silence
         private(set) var inputEnded = false
         private let origin: Int64
-        /// Decoded frames from `kept` on, held while taps still reach them.
+        /// Decoded frames from `kept` on, held while taps still reach them
         private var history: (left: [Float], right: [Float]) = ([], [])
         private var kept: Int64
         private let output: (left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>)
@@ -67,15 +67,15 @@ struct Varispeed {
             output.right.deallocate()
         }
 
-        /// The song frame output frame `frame` reads.
+        /// The song frame output frame `frame` reads
         private func point(_ frame: Int) -> Double {
             frame < reach ? Double(origin) + Double(frame) : Double(origin + Int64(reach)) + curve.songFrames(Double(frame - reach))
         }
 
-        /// Frames still to hand on before the ramp reaches speed, the first `reach` included.
+        /// Frames still to hand on before the ramp reaches speed, the first `reach` included
         var beforeSpeed: Int64 { Int64(reach) + Int64(curve.ramp) - Int64(played) }
 
-        /// The song frame next to be handed on, which a varispeed left early carries on from.
+        /// The song frame next to be handed on, which a varispeed left early carries on from
         var position: Int64 { Int64(point(played).rounded()) }
 
         var channels: Crossfade.Channels {
@@ -98,19 +98,21 @@ struct Varispeed {
             inputEnded = true
         }
 
-        /// The frames ready, rendering more once they are all consumed; 0 when it needs more input.
+        /// The frames ready, rendering more once they are all consumed, 0 when it needs more input
         func render() -> Int {
             guard available == 0 else { return available }
-            // Frees what no tap reaches any more.
-            let needed = Int64(point(played).rounded(.down)) - Int64(reach)
-            let drop = min(max(Int(needed - kept), 0), history.left.count)
+            // Frees what no tap reaches any more
+            let needed = Int64(point(self.played).rounded(.down)) - Int64(reach)
+            let drop = min(max(Int(needed - self.kept), 0), history.left.count)
             if drop > 0 {
                 history.left.removeFirst(drop)
                 history.right.removeFirst(drop)
-                kept += Int64(drop)
+                self.kept += Int64(drop)
             }
             let taps = Varispeed.taps
             let phases = Varispeed.phases
+            // Local copies, so the loop needs no exclusivity checks on them
+            let (played, kept, inputEnded) = (self.played, self.kept, self.inputEnded)
             var count = 0
             Varispeed.kernels.withUnsafeBufferPointer { table in
                 history.left.withUnsafeBufferPointer { left in

@@ -12,13 +12,10 @@ struct AutomixAnalysesTests {
         return kept
     }
 
-    @Test func plansTheSameBlendFromAnalysesKept() throws {
+    @Test func readsBackTheAnalysesKept() throws {
         let kept = bothWindows()
         let read = try JSONDecoder().decode(AutomixAnalyses.self, from: JSONEncoder().encode(kept))
         #expect(read == kept && read.fresh(modelling: false) != nil)
-        let tail = try #require(kept.tail).analysis
-        let again = plan(try #require(read.tail).analysis, try #require(read.intro))
-        #expect(again.frames == plan(tail, try #require(kept.intro)).frames)
     }
 
     @Test func leavesThoseAnOlderBuildMade() throws {

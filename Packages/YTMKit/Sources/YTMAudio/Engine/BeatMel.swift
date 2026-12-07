@@ -3,10 +3,10 @@ import Accelerate
 /// The beat model's input as torchaudio makes it, built as frames are decoded, mono at 22,050 Hz, a periodic Hann window
 /// of 1,024 every 441 frames centred on its frame, magnitudes over √1,024, 128 unnormalised Slaney mel bands from 30 Hz to 11 kHz, then log of 1 + 1,000x
 final class BeatMel {
-    /// The model's window, 1,500 frames
+    /// The model's window
     static let seconds = 30.0
-    static let framesPerSecond = 50.0
-    static let windowFrames = 1_500
+    static let framesPerSecond = rate / Double(hop)
+    static let windowFrames = Int(seconds * framesPerSecond)
     static let bands = 128
     private static let rate = 22_050.0
     private static let log2n: vDSP_Length = 10
@@ -26,11 +26,12 @@ final class BeatMel {
     private var count = 0
     private var next = 0
     private var mono: [Float] = []
-    /// One frame windowed, its spectrum's halves, and its magnitudes
+    /// One frame windowed, its spectrum's halves, its magnitudes and its bands
     private let frame: UnsafeMutablePointer<Float>
     private let real: UnsafeMutablePointer<Float>
     private let imaginary: UnsafeMutablePointer<Float>
     private let magnitudes: UnsafeMutablePointer<Float>
+    private let banded: UnsafeMutablePointer<Float>
 
     /// For about `seconds` of frames at `rate`
     init?(rate: Double, seconds: Double) {
@@ -46,6 +47,7 @@ final class BeatMel {
         real = .allocate(capacity: Self.half)
         imaginary = .allocate(capacity: Self.half)
         magnitudes = .allocate(capacity: Self.half + 1)
+        banded = .allocate(capacity: Self.bands)
         mel.reserveCapacity((Int(seconds * Self.framesPerSecond) + 2) * Self.bands)
         samples.reserveCapacity(Self.spent + Self.length + Self.spent)
     }
@@ -56,6 +58,7 @@ final class BeatMel {
         real.deallocate()
         imaginary.deallocate()
         magnitudes.deallocate()
+        banded.deallocate()
     }
 
     var frames: Int { mel.count / Self.bands }
@@ -133,10 +136,12 @@ final class BeatMel {
         filters.weights.withUnsafeBufferPointer { weights in
             guard let weights = weights.baseAddress else { return }
             for band in 0..<Self.bands {
-                var sum: Float = 0
-                vDSP_dotpr(magnitudes + filters.bins[band], 1, weights + filters.offsets[band], 1, &sum, vDSP_Length(filters.counts[band]))
-                mel.append(log1p(1_000 * sum))
+                vDSP_dotpr(magnitudes + filters.bins[band], 1, weights + filters.offsets[band], 1, banded + band, vDSP_Length(filters.counts[band]))
             }
+            var (scale, n) = (Float(1_000), Int32(Self.bands))
+            vDSP_vsmul(banded, 1, &scale, banded, 1, vDSP_Length(Self.bands))
+            vvlog1pf(banded, banded, &n)
+            mel.append(contentsOf: UnsafeBufferPointer(start: banded, count: Self.bands))
         }
     }
 

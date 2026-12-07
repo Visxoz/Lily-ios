@@ -84,15 +84,9 @@ extension Automix {
             times.append(time)
             numbers.append((numbers.last ?? 0) + step)
         }
-        let (k, t) = (numbers.reduce(0, +) / Double(numbers.count), times.reduce(0, +) / Double(times.count))
-        var (cov, variance) = (0.0, 0.0)
-        for (number, time) in zip(numbers, times) {
-            cov += (number - k) * (time - t)
-            variance += (number - k) * (number - k)
-        }
-        var period = cov / variance
-        guard times.count >= minBeats, period > 0 else { return nil }
-        let beat = t - period * k
+        guard times.count >= minBeats, let fitted = fit(times.count, { (numbers[$0], times[$0], 1) }) else { return nil }
+        var period = fitted.period
+        let beat = fitted.anchor
         // Off beats heard about as often as not, or a tempo past the onsets' fastest, keep every other beat, those the
         // downbeats fall on else those heard most
         if Double(spans.count { $0 == 1 }) < singleGaps * Double(steady) || period < 60 / maxBPM {
@@ -151,9 +145,13 @@ extension Automix {
             let i = Int(peak.mean)
             // A merged run already sits between its frames
             guard peak.count == 1, i > 0, i < n - 1 else { return peak.mean }
-            let (before, at, after) = (Double(logits[i - 1]), Double(logits[i]), Double(logits[i + 1]))
-            let curve = before - 2 * at + after
-            return curve < 0 && curve.isFinite ? Double(i) + min(max((before - after) / (2 * curve), -0.5), 0.5) : Double(i)
+            return Double(i) + vertex(Double(logits[i - 1]), Double(logits[i]), Double(logits[i + 1]))
         }
+    }
+
+    /// Where a parabola through three even points peaks, from the middle one and within half a step
+    static func vertex<T: BinaryFloatingPoint>(_ before: T, _ at: T, _ after: T) -> T {
+        let curve = before - 2 * at + after
+        return curve < 0 && curve.isFinite ? min(max((before - after) / (2 * curve), -0.5), 0.5) : 0
     }
 }

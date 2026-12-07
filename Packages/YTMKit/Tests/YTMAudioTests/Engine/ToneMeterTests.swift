@@ -10,8 +10,8 @@ func keyTone(_ tonic: Int, minor: Bool = false, cents: Float = 0) -> Automix.Ton
 
 struct ToneMeterTests {
     /// Mono through a meter in uneven pieces as decoders hand them
-    private func measured(_ samples: [Float]) throws -> Automix.Tone? {
-        let meter = try #require(ToneMeter(rate: Fixtures.rate))
+    private func measured(_ samples: [Float], rate: Double = Fixtures.rate) throws -> Automix.Tone? {
+        let meter = try #require(ToneMeter(rate: rate))
         Fixtures.feed(samples) { meter.add($0, count: $1) }
         return meter.tone()
     }
@@ -21,20 +21,22 @@ struct ToneMeterTests {
     }
 
     /// C, F, G and C major triads around middle C for two and a half seconds each, sharp by cents and sped up by speed
-    private func cadence(cents: Double, speed: Double = 1) -> [Float] {
+    private func cadence(cents: Double, speed: Double = 1, rate: Double = Fixtures.rate) -> [Float] {
         let chords: [[Double]] = [[60, 64, 67], [60, 65, 69], [59, 62, 67], [60, 64, 67]]
-        let length = Int(2.5 * Fixtures.rate)
+        let length = Int(2.5 * rate)
         return chords.flatMap { notes in
             let hz = notes.map { 440 * pow(2, ($0 - 69 + cents / 100) / 12) * speed }
-            return (0..<length).map { n in Float(hz.reduce(0) { $0 + 0.2 * sin(2 * .pi * $1 * Double(n) / Fixtures.rate) }) }
+            return (0..<length).map { n in Float(hz.reduce(0) { $0 + 0.2 * sin(2 * .pi * $1 * Double(n) / rate) }) }
         }
     }
 
-    @Test func readsADetunedCadencesKeyAndTuning() throws {
-        let tone = try #require(try measured(cadence(cents: 30)))
+    // YouTube's AAC decodes at 44100 Hz and the FFT size follows the rate
+    @Test(arguments: [44_100, Fixtures.rate, 96_000])
+    func readsADetunedCadencesKeyAndTuning(rate: Double) throws {
+        let tone = try #require(try measured(cadence(cents: 30, rate: rate), rate: rate))
         let key = try #require(tone.key)
-        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
-        #expect(abs(tone.cents - 30) < 3, "\(tone.cents) cents")
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(rate) Hz \(key)")
+        #expect(abs(tone.cents - 30) < 3, "\(rate) Hz \(tone.cents) cents")
     }
 
     @Test func readsASemitoneUpWhenSpedUpByOne() throws {

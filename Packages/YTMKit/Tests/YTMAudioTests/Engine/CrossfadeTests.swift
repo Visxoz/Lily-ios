@@ -5,7 +5,7 @@ import Testing
 struct CrossfadeTests {
     private func crossfaded(_ incoming: [Float]?, _ outgoing: [Float]?, gains: (Float, Float) = (1, 1)) -> [Float] {
         let length = incoming?.count ?? outgoing?.count ?? 0
-        let mixer = Automix.Mixer(frames: length, style: .crossfade, rate: 48_000)
+        let mixer = Automix.Mixer(frames: length, style: .crossfade, rate: Fixtures.rate)
         let out = mixer.mixed(incoming.map(StereoBuffer.init), outgoing.map(StereoBuffer.init), gains: gains)
         #expect(out.left == out.right, "channels fade together")
         return out.left
@@ -15,7 +15,7 @@ struct CrossfadeTests {
         let samples = crossfaded(Array(repeating: 1, count: 1_000), Array(repeating: 1, count: 1_000))
         #expect(samples[0] == 1, "starts on the outgoing item alone")
         let angle = 0.5 * Double.pi / 2
-        // Uncorrelated tracks sum by power, so the curves' squares sum to 1.
+        // Uncorrelated tracks sum by power, so the curves' squares sum to 1
         #expect(abs(samples[500] - Float(sin(angle) + cos(angle))) < 1e-6)
         #expect(samples[999] > 0.99 && samples[999] < 1.01, "ends near the incoming item alone")
     }

@@ -34,9 +34,14 @@ actor BeatTracker: BeatTracking {
         let (frames, bands) = (BeatMel.windowFrames, BeatMel.bands)
         let input = try MLMultiArray(shape: [1, frames, bands].map { NSNumber(value: $0) }, dataType: .float32)
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, strides in
-            for frame in 0..<frames {
-                for band in 0..<bands {
-                    buffer[frame * strides[1] + band * strides[2]] = mel[frame * bands + band]
+            // In one go when its rows are unpadded
+            if strides[1] == bands, strides[2] == 1, buffer.count >= mel.count {
+                _ = buffer.update(fromContentsOf: mel)
+            } else {
+                for frame in 0..<frames {
+                    for band in 0..<bands {
+                        buffer[frame * strides[1] + band * strides[2]] = mel[frame * bands + band]
+                    }
                 }
             }
         }

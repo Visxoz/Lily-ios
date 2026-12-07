@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
-/// `samples` in mono through a mel at `rate`, 1,001 frames at a time as decoders hand them unevenly.
+/// `samples` in mono through a mel at `rate`, 1,001 frames at a time as decoders hand them unevenly
 private func mel(_ samples: [Float], rate: Double) throws -> BeatMel {
     let mel = try #require(BeatMel(rate: rate, seconds: Double(samples.count) / rate))
     Fixtures.feed(samples) { mel.add($0, count: $1) }
@@ -17,7 +17,7 @@ struct BeatMelTests {
         }
         for k in 0..<4 { x[k * 11_025] += 0.8 }
         let found = try mel(x.map { Float($0) }, rate: 22_050)
-        #expect(found.frames == 101)
+        try #require(found.frames == 101)
         // torchaudio's values, from build/models/scripts/melref.py
         let want: [(frame: Int, values: [Float])] = [
             (0, [5.84059, 6.45973, 1.69928, 4.75994, 4.37785, 5.58529]),
@@ -25,7 +25,7 @@ struct BeatMelTests {
             (50, [3.39872, 3.42979, 3.48117, 4.13493, 5.08399, 5.79484]),
             (100, [5.75, 6.40844, 3.54581, 4.11611, 4.46946, 4.19559]),
         ]
-        for (frame, values) in want where frame < found.frames {
+        for (frame, values) in want {
             for (band, value) in zip([0, 10, 40, 64, 100, 127], values) {
                 let at = found.mel[frame * BeatMel.bands + band]
                 #expect(abs(at - value) < 1e-3, "frame \(frame), band \(band): \(at)")
@@ -33,6 +33,15 @@ struct BeatMelTests {
         }
         let sum = found.mel.reduce(0.0) { $0 + Double($1) }
         #expect(abs(sum - 13_635.39453125) < 13.6, "sum \(sum)")
+    }
+
+    @Test func padsAWindowFromBeforeItsFirstFrame() throws {
+        let found = try mel((0..<22_050).map { Float(sin(2 * Double.pi * 440 * Double($0) / 22_050)) }, rate: 22_050)
+        try #require(found.frames > 0)
+        let input = found.window(from: -3)
+        let (lead, end) = (3 * BeatMel.bands, 3 * BeatMel.bands + found.mel.count)
+        try #require(input.count == BeatMel.windowFrames * BeatMel.bands)
+        #expect(input[..<lead].allSatisfy { $0 == 0 } && input[lead..<end].elementsEqual(found.mel) && input[end...].allSatisfy { $0 == 0 })
     }
 
     @Test func resamplesWithNoDelay() throws {

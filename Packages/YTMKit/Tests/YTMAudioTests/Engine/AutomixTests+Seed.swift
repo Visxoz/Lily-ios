@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
-/// Logits of -5 with a peak of 4 at each frame given, 1 either side, as the model's are around a beat.
-private func logits(_ peaks: [Int], count: Int = BeatMel.windowFrames) -> [Float] {
-    var logits = [Float](repeating: -5, count: count)
+/// Logits of -5 with a peak of 4 at each frame given, 1 either side, as the model's are around a beat
+private func logits(_ peaks: [Int]) -> [Float] {
+    var logits = [Float](repeating: -5, count: BeatMel.windowFrames)
     for peak in peaks {
         logits[peak] = 4
         for side in [peak - 1, peak + 1] where logits.indices.contains(side) {
@@ -14,7 +14,7 @@ private func logits(_ peaks: [Int], count: Int = BeatMel.windowFrames) -> [Float
     return logits
 }
 
-/// Frames of beats `every` frames from `from`, numbered from 0, leaving out `missing`.
+/// Frames of beats `every` frames from `from`, numbered from 0, leaving out `missing`
 private func beats(every: Int, from: Int, numbers: some Sequence<Int>, missing: Set<Int> = []) -> [Int] {
     numbers.filter { !missing.contains($0) }.map { from + $0 * every }
 }
