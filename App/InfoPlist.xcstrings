@@ -76,67 +76,67 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lily sichert eine Liedtextkarte in „Fotos“, wenn du „Bild sichern“ wählst."
+            "value" : "Lily fügt Liedtextkarten und -videos, die du sicherst, zu „Fotos“ hinzu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lily saves a lyric card to Photos when you choose Save Image."
+            "value" : "Lily adds the lyric cards and videos you save to Photos."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lily guarda una tarjeta con la letra en Fotos cuando eliges Guardar imagen."
+            "value" : "Lily agrega a Fotos las tarjetas y los videos de la letra que guardas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lily enregistre une carte de paroles dans Photos lorsque vous choisissez « Enregistrer l’image »."
+            "value" : "Lily ajoute à Photos les cartes et vidéos de paroles que vous enregistrez."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lily salva una card del testo in Foto quando scegli Salva immagine."
+            "value" : "Lily aggiunge a Foto le card e i video del testo che salvi."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「画像を保存」を選ぶと、Lilyが歌詞カードを写真に保存します。"
+            "value" : "保存した歌詞カードとビデオを、Lilyが写真に追加します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "‘이미지 저장’을 선택하면 Lily가 가사 카드를 사진 앱에 저장합니다."
+            "value" : "저장한 가사 카드와 동영상을 Lily가 사진 앱에 추가합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Lily salva um cartão de letra em Fotos quando você escolhe Salvar Imagem."
+            "value" : "O Lily adiciona a Fotos os cartões e vídeos de letra que você salva."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lily сохраняет карточку с текстом песни в «Фото», если выбрать «Сохранить изображение»."
+            "value" : "Lily добавляет сохранённые карточки и видео с текстом песни в «Фото»."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Görüntüyü Kaydet’i seçtiğinizde Lily, Fotoğraflar’a bir şarkı sözü kartı kaydeder."
+            "value" : "Lily, kaydettiğiniz şarkı sözü kartlarını ve videolarını Fotoğraflar’a ekler."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当你选择“存储图像”时，Lily 会将歌词卡片存储到“照片”。"
+            "value" : "Lily 会将你保存的歌词卡片和视频添加到“照片”。"
           }
         }
       }
