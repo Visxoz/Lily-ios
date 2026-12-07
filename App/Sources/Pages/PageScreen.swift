@@ -126,13 +126,15 @@ private struct PageBody: View {
             // YouTube's order changed too, so its preview or later batches would be the old one's
             if app.refetched(from: old, to: new).contains(route) { Task { await model.refresh(in: app) } }
         }
-        // Unfiltered until the artists are read, once a session
+        // Library's artists once a session, and Release Radar's due artists on each visit
         .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.accountGeneration, app.artistsAsked] : nil) {
             // A task runs on every appear whatever its id
-            guard route.listsNewReleases else { return }
-            await app.readLibraryArtists()
+            guard route.listsNewReleases, app.isSignedIn, app.newReleases == .yourArtists else { return }
+            async let artists: Void = app.readLibraryArtists()
+            await app.refreshReleaseRadar()
+            await artists
         }
-        .onChange(of: route.listsNewReleases ? app.releaseArtists : nil) { model.rearrange(in: app) }
+        .onChange(of: route.listsNewReleases ? app.yourReleases : nil) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
     }

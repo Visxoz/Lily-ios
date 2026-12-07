@@ -266,8 +266,8 @@ final class PageModel {
             return page.withRecentPlays(heard)
         }
         if route.listsNewReleases {
-            let artists = app.releaseArtists
-            return arranging(page, by: artists) { $0.releases(by: artists) }
+            let yours = app.yourReleases
+            return arranging(page, by: yours) { $0.releases(keepingTo: yours) }
         }
         if case .podcast(let show) = route {
             let oldest = app.oldestFirstShows.contains(show)

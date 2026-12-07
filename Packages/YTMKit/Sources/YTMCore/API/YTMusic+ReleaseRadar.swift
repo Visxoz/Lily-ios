@@ -14,29 +14,43 @@ extension YTMusic {
         store.save(radar, to: .radar)
     }
 
-    /// Keeps reads made before a cancel, stops when offline
+    /// Keeps reads made before a cancel, stops when offline, `found` given the radar as each read adds to it
     @concurrent
     public func refreshReleaseRadar(
-        _ radar: ReleaseRadar, library: Page?, sorts: [LibraryList: LibrarySort], heard: [Track], at now: Date
+        _ radar: ReleaseRadar, library: Page?, sorts: [LibraryList: LibrarySort], heard: [Track], at now: Date,
+        found: @escaping @Sendable (ReleaseRadar) async -> Void = { _ in }
     ) async -> (radar: ReleaseRadar, offline: Bool) {
         var radar = radar
         var offline = false
-        var library = library
+        var due = radar.due(ReleaseRadar.artists(library: library, heard: heard), at: now)
         // Library's artists A to Z would have the same few read first each day, so they are asked for newest first
-        if library != nil, radar.readsLeft(at: now) > 0, LibraryList.artists.sortedByYouTube(sorts[.artists, default: .added]) {
-            library = (try? await libraryShelf(.artists, [:])).map { Self.cardsPage(nil, Renderers.cards(LibraryList.items($0))) } ?? library
+        if !due.isEmpty, library != nil, LibraryList.artists.sortedByYouTube(sorts[.artists, default: .added]),
+           let newest = try? await libraryShelf(.artists, [:]) {
+            due = radar.due(ReleaseRadar.artists(library: Self.cardsPage(nil, Renderers.cards(LibraryList.items(newest))), heard: heard), at: now)
         }
-        let due = radar.due(ReleaseRadar.artists(library: library, heard: heard), at: now)
+        let before = radar
         // nil keeps the artist due next time
-        await due.concurrently(ReleaseRadar.readsAtOnce) { artist -> (artist: String, cards: [Card]?)? in
+        await due.concurrently(ReleaseRadar.readsAtOnce) { artist -> (artist: String, cards: [Card]?, released: [String: Date])? in
             do {
-                return (artist, try await self.latestReleases(of: artist))
+                let releases = try await self.latestReleases(of: artist)
+                let unseen = Set(before.unseen(releases.map(\.card), of: artist, at: now).map(\.id))
+                var released: [String: Date] = [:]
+                var past: [AlbumType: Int] = [:]
+                for release in releases where unseen.contains(release.card.id) && past[release.type, default: 0] < 2 {
+                    let date = try await self.releaseDate(of: release.card.id)
+                    released[release.card.id] = date
+                    // Each kind lists newest first, so two in a row from before the window end its dating
+                    past[release.type] = date.map { ReleaseRadar.isBeforeWindow($0, at: now) } == true ? past[release.type, default: 0] + 1 : 0
+                }
+                return (artist, releases.map(\.card), released)
             } catch {
-                return Task.isCancelled || (error as? YTMError)?.kind == .network ? nil : (artist, nil)
+                return Task.isCancelled || (error as? YTMError)?.kind == .network ? nil : (artist, nil, [:])
             }
         } take: { read in
             if let read {
-                radar.note(read.cards, of: read.artist, at: now)
+                let count = radar.releases.count
+                radar.note(read.cards, released: read.released, of: read.artist, at: now)
+                if radar.releases.count != count { await found(radar) }
             } else if !Task.isCancelled {
                 offline = true
             }
@@ -44,5 +58,27 @@ extension YTMusic {
         }
         radar.trim(at: now)
         return (radar, offline)
+    }
+
+    /// When the release's last track went up, as the first is often a single's older upload, nil should YouTube
+    /// not say, thrown as offline when throttled or failing so the refresh stops with the artist still due
+    func releaseDate(of album: String) async throws -> Date? {
+        do {
+            let track = try Renderers.album(try await innerTube.browse(album, authenticated: false), id: album).tracks.last
+            guard let track else { return nil }
+            let player = try await innerTube.post(
+                "player", body: ["videoId": track.id], authenticated: false, fieldMask: "microformat.microformatDataRenderer.publishDate"
+            )
+            return Self.publishDate(player)
+        } catch let error as YTMError where error.kind != .network {
+            guard error.kind == .http, error.status.map({ $0 == 429 || $0 >= 500 }) ?? true else { return nil }
+            throw YTMError(.network, error.message, status: error.status)
+        }
+    }
+
+    /// A time, or a day alone as older answers give
+    static func publishDate(_ player: JSON) -> Date? {
+        guard let text = player["microformat", "microformatDataRenderer", "publishDate"].string else { return nil }
+        return (try? Date(text, strategy: .iso8601)) ?? (try? Date(text, strategy: Date.ISO8601FormatStyle().year().month().day()))
     }
 }

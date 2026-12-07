@@ -14,13 +14,34 @@ enum PageChecks {
             findings.expect(page.more == nil, "home: signed out, the page is whole")
         }
 
+        var newAlbums: [Card] = []
         await report.check("page explore") { findings in
             let page = try await Live.api.page(.explore)
             findings.audit(page, "explore", minimumSections: 4)
             findings.titles(page, ["Moods & moments", "Genres", "New albums & singles", "New music videos"])
-            findings.kinds(page.cards("New albums & singles"), .album, "explore › New albums & singles")
+            newAlbums = page.cards("New albums & singles")
+            findings.kinds(newAlbums, .album, "explore › New albums & singles")
             let videos = page.tracks("New music videos")
             findings.expect(videos.allSatisfy(\.isVideo), "explore › New music videos: not all marked as videos")
+        }
+
+        // A first read of the new albums' artists finds them dated lately, as Explore's Your artists shows
+        await report.check("release radar") { findings in
+            var artists: [String: Card] = [:]
+            for album in newAlbums.prefix(3) {
+                guard case .tracks(let tracks)? = try await Live.api.page(.album(album.id)).sections.first else { continue }
+                if let artist = tracks.tracks.first?.firstArtistId { artists[artist] = album }
+            }
+            let heard = artists.keys.map { Track(id: $0, title: $0, artists: [ArtistRef(id: $0, name: $0)]) }
+            let now = Date.now
+            let read = await Live.api.refreshReleaseRadar(ReleaseRadar(), library: nil, sorts: [:], heard: heard, at: now)
+            findings.expect(!read.offline && !artists.isEmpty, "release radar: \(artists.count) artists, offline \(read.offline)")
+            let dated = Dictionary(read.radar.releases.map { ($0.card.id, $0.released) }) { first, _ in first }
+            for album in artists.values {
+                guard let released = dated[album.id] else { findings.fail("release radar: \(album.title) not found"); continue }
+                findings.expect(now.timeIntervalSince(released) < 21 * ReleaseRadar.day, "release radar: \(album.title) dated \(released)")
+            }
+            findings.note("\(read.radar.releases.count) releases from \(artists.count) artists")
         }
 
         var genre: Card?

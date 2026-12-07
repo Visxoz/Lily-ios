@@ -29,8 +29,8 @@ extension YTMusic {
     }
 
     /// The page's latest releases in one signed-out request
-    func latestReleases(of id: String) async throws -> [Card] {
-        try Renderers.artist(try await innerTube.browse(id, authenticated: false), id: id, signedIn: false).releases.map(\.card)
+    func latestReleases(of id: String) async throws -> [ArtistRelease] {
+        try Renderers.artist(try await innerTube.browse(id, authenticated: false), id: id, signedIn: false).releases
     }
 
     /// As the account sees it, for whether it is subscribed.

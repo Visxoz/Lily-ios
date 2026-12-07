@@ -85,8 +85,9 @@ import Testing
         #expect(!unfollowed.credits("MORTEK") && unfollowed.credits("TV Girl"), "an unfollow drops the artist, the songs' stay")
     }
 
-    @Test func eachListKeepsToLibrarysArtistsEvenIfEmptied() {
+    @Test func yourArtistsLeadAlbumsWithTheRadarsAndKeepListsToTheirs() {
         let artists = LibraryArtists([Card(kind: .artist, id: "UCair", title: "Air")])
+        let radar = [Card(kind: .album, id: "r", title: "New", subtitle: "Album • Air • 2026"), Card(kind: .album, id: "a", title: "Talkie Walkie")]
         let video = { (id: String, artist: String) in Track(id: id, title: id, artists: [ArtistRef(id: nil, name: artist)], isVideo: true) }
         let albums = [
             Card(kind: .album, id: "a", title: "Talkie Walkie", subtitle: "Album • AIR • 2004"),
@@ -98,8 +99,14 @@ import Testing
             .cards(CardSection(title: "Music videos", cards: [Card(song: video("s", "Beck"))], layout: .carousel)),
             .tracks(TrackSection(title: "New music videos", tracks: (0..<30).map { video("t\($0)", $0 == 25 ? "Air" : "Jungle") }, mode: .radio)),
         ])
-        #expect(ids(page.releases(by: artists)) == [["a", "PL"], [], ["t25"]], "a list with none of theirs is emptied, not whole")
-        let everyone = ids(page.releases(by: nil))
+        #expect(ids(page.releases(keepingTo: YourReleases(radar: radar, artists: artists))) == [["r", "a", "PL"], [], ["t25"]], "an emptied list stays for its message")
+        #expect(ids(page.releases(keepingTo: YourReleases(radar: [], artists: nil))) == [["PL"], []], "albums stay with what is no artist's, Explore's videos go")
+        let videosAlone = Page(sections: [page.sections[2]])
+        #expect(ids(videosAlone.releases(keepingTo: YourReleases(radar: [], artists: nil))) == [[]], "without albums its header keeps the menu")
+        let emptied = Page(sections: [.cards(CardSection(title: "New albums & singles", cards: Array(albums.prefix(2)), layout: .carousel))])
+        #expect(ids(emptied.releases(keepingTo: YourReleases(radar: [], artists: artists))) == [["a"]])
+        #expect(ids(emptied.releases(keepingTo: YourReleases(radar: [], artists: nil))) == [[]], "an emptied album list stays for its header")
+        let everyone = ids(page.releases(keepingTo: nil))
         #expect(everyone.prefix(2) == [["a", "b", "PL"], ["s"]] && everyone[2] == (0..<YTMusic.shelfLimit).map { "t\($0)" }, "videos cut to a shelf")
         let routes: [Route] = [.explore, .newReleases, .browse(id: YTMusic.newAlbumsId, params: nil), .browse(id: YTMusic.newVideosId, params: nil)]
         #expect(routes.allSatisfy(\.listsNewReleases) && !Route.browse(id: Charts.browseId, params: nil).listsNewReleases)

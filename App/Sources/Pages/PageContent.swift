@@ -244,8 +244,7 @@ struct PageContent: View {
                         .environment(\.sortedList, sortedList(page.sections[index]))
                         .environment(\.libraryLayout, libraryLayout)
                         .environment(\.filtersReleases, route == .explore && app.isSignedIn && page.sections[index].holdsReleases)
-                    // Emptied by Your artists
-                    if route.listsNewReleases && page.sections[index].isEmpty && app.releaseArtists != nil {
+                    if route.listsNewReleases && page.sections[index].isEmpty && foundNone(page.sections[index]) {
                         Text("No new releases from the artists you follow yet.")
                             .scaledFont(15)
                             .foregroundStyle(theme.textSecondary)
@@ -311,6 +310,13 @@ struct PageContent: View {
             sticky.shown = shown
         }
         .tracksScroll()
+    }
+
+    /// Emptied by Your artists once what fills it is read, card lists waiting on Release Radar too
+    private func foundNone(_ section: YTMCore.Section) -> Bool {
+        guard app.isSignedIn, app.newReleases == .yourArtists, app.libraryArtists != nil else { return false }
+        if case .tracks = section { return true }
+        return app.radarRead && !app.radarOffline
     }
 
     /// Albums lead an artist's page when chosen, drawn first so Play still takes the songs leading the page

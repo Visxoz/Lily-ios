@@ -157,22 +157,43 @@ extension Route {
     }
 }
 
+/// Your artists' new releases, Release Radar's then theirs in YouTube's lists once Library's artists are read
+public struct YourReleases: Hashable, Sendable {
+    let radar: [Card]
+    let artists: LibraryArtists?
+
+    public init(radar: [Card], artists: LibraryArtists?) {
+        (self.radar, self.artists) = (radar, artists)
+    }
+
+    /// Playlists and the like are no artist's, so stay
+    func keeps(_ card: Card) -> Bool {
+        artists?.made(card) ?? (card.kind != .album && card.kind != .song)
+    }
+}
+
 extension Page {
-    /// Explore's videos cut to a shelf, and given `artists` each list keeps to theirs, kept though emptied so its
-    /// header still offers everyone's
-    public func releases(by artists: LibraryArtists?) -> Page {
+    /// Explore's videos cut to a shelf, and given `yours` the first album list leads with the radar's and lists keep
+    /// to theirs, kept though emptied for a header or the message, but Explore's videos go beside its albums
+    public func releases(keepingTo yours: YourReleases?) -> Page {
+        let albums = sections.firstIndex { section in
+            if case .cards(let shelf) = section { shelf.cards.contains { $0.kind == .album } } else { false }
+        }
         var page = self
-        for (at, section) in sections.enumerated() {
-            switch section {
+        page.sections = sections.indices.compactMap { at in
+            switch sections[at] {
             case .tracks(var shelf):
-                if let artists { shelf.tracks.removeAll { !artists.made($0) } }
+                if let yours { shelf.tracks.removeAll { yours.artists?.made($0) != true } }
                 shelf.tracks = Array(shelf.tracks.prefix(YTMusic.shelfLimit))
-                page.sections[at] = .tracks(shelf)
+                return shelf.tracks.isEmpty && albums != nil ? nil : .tracks(shelf)
             case .cards(var shelf):
-                guard let artists else { continue }
-                // Playlists and the like are no artist's, so stay
-                shelf.cards.removeAll { artists.made($0) == false }
-                page.sections[at] = .cards(shelf)
+                guard let yours else { return sections[at] }
+                shelf.cards.removeAll { !yours.keeps($0) }
+                if at == albums {
+                    let radar = Set(yours.radar.map(\.id))
+                    shelf.cards = yours.radar + shelf.cards.filter { !radar.contains($0.id) }
+                }
+                return .cards(shelf)
             }
         }
         return page

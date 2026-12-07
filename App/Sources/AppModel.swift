@@ -103,6 +103,11 @@ final class AppModel {
     private(set) var libraryArtists: LibraryArtists?
     /// Bumped by an edit that may change them, so a page showing them reads them again
     private(set) var artistsAsked = 0
+    /// This account's Release Radar, read from disk then refreshed where shown
+    private(set) var releaseRadar: ReleaseRadar?
+    /// A refresh has finished for this account, and whether the last found YouTube unreachable
+    private(set) var radarRead = false
+    private(set) var radarOffline = false
     /// Kept apart likewise, so shuffle or mute don't redraw the player
     private(set) var playerButtons = Settings().playerButtons
     /// Likewise, as every song row reads them
@@ -147,6 +152,8 @@ final class AppModel {
     /// Bumped when a rating or saved album may change the songs' artists, a follow never does
     @ObservationIgnored var songsAsked = 0
     @ObservationIgnored private var songsReadFor = -1
+    @ObservationIgnored private var radarRefresh: Task<Void, Never>?
+    @ObservationIgnored private var radarFor = -1
     /// The widget's last song, its writes so far, and the seeks and song showings it has taken in
     @ObservationIgnored var widgetShown: NowPlayingSnapshot?
     @ObservationIgnored var widgetWrites = 0
@@ -290,10 +297,43 @@ final class AppModel {
         }
     }
 
-    /// What new releases keep to, nil for everyone's or until the artists are read
-    var releaseArtists: LibraryArtists? {
-        isSignedIn && newReleases == .yourArtists ? libraryArtists : nil
+    /// What new releases keep to, nil for everyone's
+    var yourReleases: YourReleases? {
+        isSignedIn && newReleases == .yourArtists ? YourReleases(radar: releaseRadar?.cards ?? [], artists: libraryArtists) : nil
     }
+
+    /// One refresh shared by Release Radar and Explore, so the day's reads are spent once, the saved radar read
+    /// first for each account, left to finish as the day's reads are few
+    func refreshReleaseRadar() async {
+        guard accountGeneration > 0 else { return }
+        let refresh = radarRefresh ?? Task { [generation = accountGeneration] in
+            defer { if generation == accountGeneration { radarRefresh = nil } }
+            if radarFor != generation {
+                let saved = await api.savedReleaseRadar()
+                guard generation == accountGeneration else { return }
+                (releaseRadar, radarFor) = (saved, generation)
+            }
+            guard let radar = releaseRadar else { return }
+            let library = isSignedIn ? keptPage(.library)?.page : nil
+            // Replay's most played after, so listening imported from elsewhere counts too
+            let recent = history.history.heard
+            await player.replay.load()
+            let played = await offMain { [stats = player.replay.stats, top = Self.radarReplaySongs] in stats.mostPlayed(top: top) }
+            let ids = Set(recent.map(\.id))
+            let heard = recent + played.filter { !ids.contains($0.id) }
+            // Shown as each read finds some, as a first fill takes a while
+            let fresh = await api.refreshReleaseRadar(radar, library: library, sorts: librarySorts, heard: heard, at: .now) { found in
+                await MainActor.run { if generation == self.accountGeneration { self.releaseRadar = found } }
+            }
+            guard generation == accountGeneration else { return }
+            if fresh.radar != radar { api.saveReleaseRadar(fresh.radar) }
+            (releaseRadar, radarOffline, radarRead) = (fresh.radar, fresh.offline, true)
+        }
+        radarRefresh = refresh
+        await refresh.value
+    }
+
+    private static let radarReplaySongs = 300
 
     /// One read shared by the pages asking, a failure keeping the last set so the next visit asks again
     func readLibraryArtists() async {
@@ -408,6 +448,8 @@ final class AppModel {
         homeAhead.take()?.cancel()
         libraryArtistsChanged(songs: true)
         libraryArtists = nil
+        radarRefresh.take()?.cancel()
+        (releaseRadar, radarRead, radarOffline) = (nil, false, false)
         // With the bump, so the last account's pages are neither saved after it nor read by the next.
         api.forgetSavedPages()
         accountGeneration += 1
