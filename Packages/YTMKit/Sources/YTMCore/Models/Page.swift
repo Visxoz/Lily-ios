@@ -65,6 +65,13 @@ public enum Section: Codable, Hashable, Sendable {
         }
     }
 
+    public var isEmpty: Bool {
+        switch self {
+        case .tracks(let s): s.tracks.isEmpty
+        case .cards(let s): s.cards.isEmpty
+        }
+    }
+
     /// Empty sections are not worth a row.
     public static func tracks(_ title: String, _ tracks: [Track], mode: QueueMode, numbered: Bool = false, more: Route? = nil) -> Section? {
         tracks.isEmpty ? nil : .tracks(TrackSection(title: title, tracks: tracks, mode: mode, numbered: numbered, more: more))

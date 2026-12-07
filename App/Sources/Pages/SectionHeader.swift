@@ -58,11 +58,11 @@ struct SectionHeader: View {
 }
 
 extension YTMCore.Section {
-    /// Albums or videos, as Explore's new releases are
+    /// Albums or videos, as Explore's new releases are, or none left by Your artists
     var holdsReleases: Bool {
         switch self {
         case .tracks: true
-        case .cards(let shelf): shelf.cards.first?.kind == .album
+        case .cards(let shelf): shelf.cards.first.map { $0.kind == .album } ?? true
         }
     }
 }

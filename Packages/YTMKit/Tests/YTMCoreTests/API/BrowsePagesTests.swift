@@ -85,7 +85,7 @@ import Testing
         #expect(!unfollowed.credits("MORTEK") && unfollowed.credits("TV Girl"), "an unfollow drops the artist, the songs' stay")
     }
 
-    @Test func eachListKeepsToLibrarysArtistsOrStaysWhole() {
+    @Test func eachListKeepsToLibrarysArtistsEvenIfEmptied() {
         let artists = LibraryArtists([Card(kind: .artist, id: "UCair", title: "Air")])
         let video = { (id: String, artist: String) in Track(id: id, title: id, artists: [ArtistRef(id: nil, name: artist)], isVideo: true) }
         let albums = [
@@ -98,7 +98,7 @@ import Testing
             .cards(CardSection(title: "Music videos", cards: [Card(song: video("s", "Beck"))], layout: .carousel)),
             .tracks(TrackSection(title: "New music videos", tracks: (0..<30).map { video("t\($0)", $0 == 25 ? "Air" : "Jungle") }, mode: .radio)),
         ])
-        #expect(ids(page.releases(by: artists)) == [["a", "PL"], ["s"], ["t25"]], "a list with none of theirs stays whole")
+        #expect(ids(page.releases(by: artists)) == [["a", "PL"], [], ["t25"]], "a list with none of theirs is emptied, not whole")
         let everyone = ids(page.releases(by: nil))
         #expect(everyone.prefix(2) == [["a", "b", "PL"], ["s"]] && everyone[2] == (0..<YTMusic.shelfLimit).map { "t\($0)" }, "videos cut to a shelf")
         let routes: [Route] = [.explore, .newReleases, .browse(id: YTMusic.newAlbumsId, params: nil), .browse(id: YTMusic.newVideosId, params: nil)]

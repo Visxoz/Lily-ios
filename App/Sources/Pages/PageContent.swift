@@ -244,6 +244,13 @@ struct PageContent: View {
                         .environment(\.sortedList, sortedList(page.sections[index]))
                         .environment(\.libraryLayout, libraryLayout)
                         .environment(\.filtersReleases, route == .explore && app.isSignedIn && page.sections[index].holdsReleases)
+                    // Emptied by Your artists
+                    if route.listsNewReleases && page.sections[index].isEmpty && app.releaseArtists != nil {
+                        Text("No new releases from the artists you follow yet.")
+                            .scaledFont(15)
+                            .foregroundStyle(theme.textSecondary)
+                            .padding(.horizontal, Metrics.pagePadding)
+                    }
                 }
                 // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
                 if let more = page.more {

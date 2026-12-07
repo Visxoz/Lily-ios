@@ -158,29 +158,20 @@ extension Route {
 }
 
 extension Page {
-    /// Explore's videos cut to a shelf, and given `artists` each list keeps to theirs, or stays whole should none be
+    /// Explore's videos cut to a shelf, and given `artists` each list keeps to theirs, kept though emptied so its
+    /// header still offers everyone's
     public func releases(by artists: LibraryArtists?) -> Page {
         var page = self
         for (at, section) in sections.enumerated() {
             switch section {
             case .tracks(var shelf):
-                if let artists {
-                    let theirs = shelf.tracks.filter { artists.made($0) }
-                    if !theirs.isEmpty { shelf.tracks = theirs }
-                }
+                if let artists { shelf.tracks.removeAll { !artists.made($0) } }
                 shelf.tracks = Array(shelf.tracks.prefix(YTMusic.shelfLimit))
                 page.sections[at] = .tracks(shelf)
             case .cards(var shelf):
                 guard let artists else { continue }
-                var matched = false
                 // Playlists and the like are no artist's, so stay
-                let kept = shelf.cards.filter { card in
-                    guard let made = artists.made(card) else { return true }
-                    matched = matched || made
-                    return made
-                }
-                guard matched else { continue }
-                shelf.cards = kept
+                shelf.cards.removeAll { artists.made($0) == false }
                 page.sections[at] = .cards(shelf)
             }
         }

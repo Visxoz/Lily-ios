@@ -177,12 +177,7 @@ private struct PageBody: View {
     /// Its last row deleted too, as nothing else on an uploads list says how it fills
     private func isEmptyUploads(_ page: Page) -> Bool {
         guard route.listsUploads, page.more == nil else { return false }
-        return page.sections.allSatisfy { section in
-            switch section {
-            case .tracks(let s): s.tracks.isEmpty
-            case .cards(let s): s.cards.isEmpty
-            }
-        }
+        return page.sections.allSatisfy(\.isEmpty)
     }
 }
 
