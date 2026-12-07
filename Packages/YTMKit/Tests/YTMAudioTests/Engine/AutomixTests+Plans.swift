@@ -5,16 +5,26 @@ import Testing
 /// C, C 45 cents sharp so out of tune with it, and C sharp in tune but apart on the wheel
 private let (inTune, detuned, apart) = (keyTone(0), keyTone(0, cents: 45), keyTone(1))
 
+/// Whether `mix` sweeps, its curves skewed as `skew` says
+private func isSwept(_ mix: Automix.Mix, skew: Bool) -> Bool {
+    if case .sweep(let skewed) = mix.style { skewed == skew } else { false }
+}
+
+/// A steady beat at `bpm` from 0.13 s, in no bars
+private func steadyBeats(_ bpm: Double) -> Automix.Beats {
+    Automix.Beats(period: 60 / bpm * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil)
+}
+
 extension AutomixTests {
     @Test func blendsOverAFadeOut() {
-        // Found to the second.
+        // Found to the second
         let length = blendSeconds(noise(20, fadeOut))
         #expect((9.0...10.0).contains(length), "\(length) s")
     }
 
     @Test func blendsOverAQuietIntro() {
         let tail = analysed(noise(20) { _ in 1 })
-        // Up to loud only in the intro's last half second, too.
+        // Up to loud only in the intro's last half second, too
         for quiet in [7.0, 11.5] {
             let intro = analysed(noise(12) { $0 < quiet ? 0.1 : 1 })
             let mix = plan(tail, intro)
@@ -22,16 +32,16 @@ extension AutomixTests {
         }
     }
 
-    @Test func blendsHardEndsBrieflyAndNeverPastTheTail() {
+    @Test func blendsHardEndsBrieflyAndNeverPastHalfAShortTail() {
         #expect(blendSeconds(noise(20) { _ in 1 }) == Automix.minSeconds)
         let loud = analysed(noise(20) { _ in 1 })
         let short = analysed(noise(2) { _ in 1 })
-        #expect(plan(short, loud).frames == 96_000)
+        #expect(plan(short, loud).frames == 48_000)
     }
 
     @Test func landsTheIncomingBeatOnTheOutgoing() throws {
         // A hard end plans the shortest blend and a 16 s fade the longest, so alignment must stay within both
-        // bounds whatever the phases.
+        // bounds whatever the phases
         let tails = [clicks(124, from: 0.21, for: 20), fadedClicks(124)].map { analysed($0) }
         for step in 0..<40 {
             let offset = 0.01 + 0.012 * Double(step)
@@ -39,13 +49,13 @@ extension AutomixTests {
             let next = try #require(intro.beats)
             for (which, tail) in tails.enumerated() {
                 let mix = plan(tail, intro)
-                // Against where the clicks really are, not where they were heard.
+                // Against where the clicks really are, not where they were heard
                 let start = seconds(Double(tail.frames) - Double(mix.frames))
                 let off = offGrid(start + offset, 0.21, 60 / 124.0)
                 #expect(off < 0.003, "\(which)/\(step): \(off) s off the beat")
                 let length = seconds(Double(mix.frames))
                 #expect((Automix.minSeconds...Automix.maxSeconds).contains(length), "\(which)/\(step): \(length) s")
-                // Traded over half a beat, ending on an incoming beat.
+                // Traded over half a beat, ending on an incoming beat
                 guard case .blend(let trade?) = mix.style else {
                     Issue.record("\(which)/\(step): \(mix)")
                     continue
@@ -59,14 +69,14 @@ extension AutomixTests {
     }
 
     @Test func blendsOverASlowFadeOfMusic() {
-        // 40 dB over 30 s, which the music's own swell slows to under 1 dB in some seconds.
+        // 40 dB over 30 s, which the music's own swell slows to under 1 dB in some seconds
         let music = mixed([kicks(124, 24) { _ in 0.6 }, saw(41.2, 24, 0.25), noise(24) { _ in 0.2 }])
         let faded = shaped(music) { pow(10, Float(-2 * $0 / 30)) }
         #expect(blendSeconds(faded) == Automix.maxSeconds)
     }
 
     @Test func blendsOverAFadeIntoHiss() {
-        // 60 dB over 10 s, then tape hiss 44 dB down.
+        // 60 dB over 10 s, then tape hiss 44 dB down
         let length = blendSeconds(
             noise(22) { t in
                 let exponent = -3 * Float(max(t - 10, 0) / 10)
@@ -77,12 +87,12 @@ extension AutomixTests {
     }
 
     @Test func leavesASofterSectionHeldToTheEndAlone() {
-        // Applause 12 dB under the music, to the end.
+        // Applause 12 dB under the music, to the end
         #expect(blendSeconds(noise(24) { $0 < 10 ? 1 : 0.25 }) == Automix.minSeconds)
     }
 
     @Test func blendsOnlyOverTheFadeOfMusicThatSwells() {
-        // Faded 40 dB over the last 3 s.
+        // Faded 40 dB over the last 3 s
         let length = blendSeconds(
             noise(20) { t in
                 let exponent = -2 * Float(max(t - 17, 0) / 3)
@@ -93,7 +103,7 @@ extension AutomixTests {
     }
 
     @Test func leavesMusicThatSwellsAndStopsAlone() {
-        // No 5 s hold.
+        // No 5 s hold
         #expect(blendSeconds(noise(20, bars)) == Automix.minSeconds)
     }
 
@@ -110,7 +120,7 @@ extension AutomixTests {
     }
 
     @Test func leavesASoftEndingThatStopsAlone() {
-        // A last verse 8 dB down whose final chord rings out, 80 dB over `ring`.
+        // A last verse 8 dB down whose final chord rings out, 80 dB over `ring`
         for ring in [0.0, 1.0, 3.0] {
             let length = blendSeconds(
                 noise(18 + ring) { t in
@@ -125,7 +135,7 @@ extension AutomixTests {
     }
 
     @Test func blendsOverAFadeLinearInAmplitude() {
-        // Over 10 s, its first 4 s losing only 3 dB, which holds as the music.
+        // Over 10 s, its first 4 s losing only 3 dB, which holds as the music
         let length = blendSeconds(noise(20) { 1 - max(Float($0) - 10, 0) / 10 })
         #expect((6.0...7.0).contains(length), "\(length) s")
     }
@@ -135,9 +145,16 @@ extension AutomixTests {
         #expect(seconds(Double(mix.frames)) == 2.5)
     }
 
+    @Test func blendsOverAtMostHalfAShortOutgoingItem() {
+        // Fading 40 dB over its last 4 s, which would otherwise be blended over whole
+        let short = noise(5) { pow(10, -2 * Float(max($0 - 1, 0) / 4)) }
+        let mix = plan(analysed(short), analysed(noise(12) { _ in 1 }))
+        #expect(seconds(Double(mix.frames)) == 2.5, "\(mix)")
+    }
+
     @Test func leavesBeatsThatWouldDriftApart() {
-        // 6.7% apart, past what varispeed takes: an item that stops is echoed out over its last four beats, one that
-        // fades swept across.
+        // 6.7% apart, past what varispeed takes, an item that stops is echoed out over its last four beats, one that
+        // fades swept across
         let intro = analysed(clicks(128, from: 0.37, for: 12))
         let hard = clicks(120, from: 0.21, for: 20)
         let mix = plan(analysed(hard), intro)
@@ -149,8 +166,7 @@ extension AutomixTests {
         #expect(mix.warp == nil)
         #expect((3.0...4.0).contains(Double(mix.frames) / Double(beat)))
         let faded = plan(analysed(shaped(hard, fadeOut)), intro)
-        let swept = if case .sweep(skew: false) = faded.style { true } else { false }
-        #expect(swept, "\(faded)")
+        #expect(isSwept(faded, skew: false), "\(faded)")
         #expect(faded.warp == nil)
     }
 
@@ -169,10 +185,10 @@ extension AutomixTests {
                 let next = try #require(intro.beats)
                 let mix = plan(tail, intro)
                 let start = seconds(Double(tail.frames) - Double(mix.frames))
-                // Against where the downbeats really are.
+                // Against where the downbeats really are
                 let off = offGrid(start + 0.13 + Double(phase) * beat, 0.13 + beat, bar)
                 #expect(off < 0.012, "\(which)/\(phase): \(off) s off, \(mix)")
-                // Traded on an incoming bar line.
+                // Traded on an incoming bar line
                 guard case .blend(let trade?) = mix.style, let downbeat = next.downbeat else {
                     Issue.record("\(which)/\(phase): \(mix)")
                     continue
@@ -199,8 +215,8 @@ extension AutomixTests {
     }
 
     @Test func meetsByVarispeedWhereSingingRulesOutEveryBeatAsIs() {
-        // 1.25% apart, together as is for 4 s: some shorter blends the singing allows land on no beat as is, but on
-        // one sped up.
+        // 1.25% apart, together as is for 4 s, some shorter blends the singing allows land on no beat as is, but on
+        // one sped up
         let tail = analysed(fadedClicks(120))
         let intro = analysed(clicks(121.5, from: 0.05, for: 12))
         #expect(plan(tail, intro).warp == nil, "as is where it can")
@@ -216,10 +232,9 @@ extension AutomixTests {
         #expect(seconds(Double(mix.frames)) == 4 + 1 + Automix.sungSlackSeconds)
         let blended = if case .blend = mix.style { true } else { false }
         #expect(blended, "\(mix)")
-        // Too close to part, so swept with the overlap kept short.
+        // Too close to part, so swept with the overlap kept short
         let close = plan(tail, intro, voices: voices(0, 0.5))
-        let swept = if case .sweep(skew: true) = close.style { true } else { false }
-        #expect(swept, "\(close)")
+        #expect(isSwept(close, skew: true), "\(close)")
         #expect(seconds(Double(close.frames)) == Automix.minSeconds)
     }
 
@@ -235,7 +250,7 @@ extension AutomixTests {
 
     @Test func blendsDetunedKeysBrieflyOnTheBeat() {
         let beat = 60 / 124.0
-        let beats = Automix.Beats(period: beat * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil)
+        let beats = steadyBeats(124)
         let (hard, build) = (noise(20) { _ in 1 }, noise(12) { $0 < 7 ? 0.1 : 1 })
         #expect(seconds(Double(plan(analysed(hard, seed: beats), analysed(build, seed: beats)).frames)) > 6, "over the build")
         let tail = analysed(hard, seed: beats, tone: inTune)
@@ -246,12 +261,11 @@ extension AutomixTests {
     }
 
     @Test func singsOverDetunedKeysAsOverAny() {
-        let beats = Automix.Beats(period: 60 / 124 * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil)
+        let beats = steadyBeats(124)
         let (faded, intro) = (noise(20, fadeOut), noise(12) { _ in 1 })
         let bare = plan(analysed(faded, seed: beats), analysed(intro, seed: beats), voices: voices(0, 0.5))
         let mix = plan(analysed(faded, seed: beats, tone: inTune), analysed(intro, seed: beats, tone: detuned), voices: voices(0, 0.5))
-        let swept = if case .sweep(skew: true) = mix.style { true } else { false }
-        #expect(swept && mix.frames == bare.frames && mix.warp == nil, "\(mix)")
+        #expect(isSwept(mix, skew: true) && mix.frames == bare.frames && mix.warp == nil, "\(mix)")
     }
 
     @Test func plansAsBeforeWhereKeysAgreeOrAreUnknown() {
@@ -318,8 +332,7 @@ extension AutomixTests {
         #expect(bothApart.warp != nil && seconds(Double(bothApart.frames)) > 7, "\(bothApart)")
         // 2% apart, together as is for 4 s, C sharp 33 cents flat apart as is and agreeing once sped up 34 cents
         let (hard, steady) = (noise(20) { _ in 1 }, noise(12) { _ in 1 })
-        let beats = { (bpm: Double) in Automix.Beats(period: 60 / bpm * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil) }
-        let (slow, fast) = (beats(75), beats(76.5))
+        let (slow, fast) = (steadyBeats(75), steadyBeats(76.5))
         #expect(plan(analysed(hard, seed: slow), analysed(steady, seed: fast)).warp == nil, "as is where keys are unknown")
         let agreeing = plan(analysed(hard, seed: slow, tone: inTune), analysed(steady, seed: fast, tone: keyTone(1, cents: -33)))
         #expect(agreeing.warp != nil, "\(agreeing)")
