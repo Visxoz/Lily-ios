@@ -17,9 +17,10 @@ extension AppModel {
         settings.value.file(card, in: id, for: account)
     }
 
-    func newFolder(named name: String, filing card: Card) {
-        guard let account, let name = settings.value.addFolder(named: name, filing: card, for: account) else { return }
-        showToast("Moved to \u{201C}\(name)\u{201D}")
+    /// Filing `card`, else opened empty to fill
+    func newFolder(named name: String, filing card: Card?) {
+        guard let account, let folder = settings.value.addFolder(named: name, filing: card, for: account) else { return }
+        if card == nil { sheet = .fillFolder(folder.id) } else { showToast("Moved to \u{201C}\(folder.name)\u{201D}") }
     }
 
     /// Untouched unless filed, as `unpin`

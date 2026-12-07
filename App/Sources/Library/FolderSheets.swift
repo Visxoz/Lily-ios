@@ -28,14 +28,9 @@ struct FolderPickerSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .sheetChrome("Move to folder", dismiss: dismiss, theme: theme)
-            .alert("New folder", isPresented: $naming) {
-                TextField("Name", text: $name)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
-                    dismiss()
-                    app.newFolder(named: name, filing: card)
-                }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .newFolderAlert(isPresented: $naming, name: $name) {
+                dismiss()
+                app.newFolder(named: name, filing: card)
             }
         }
         .presentationDetents([.medium, .large])
@@ -46,6 +41,45 @@ struct FolderPickerSheet: View {
         guard folder.id != current?.id else { return }
         app.file(card, in: folder.id)
         app.showToast("Moved to \u{201C}\(folder.name)\u{201D}")
+    }
+}
+
+/// Beside Import, makes a folder or fills one, its own view so filing redraws it alone
+struct FolderMenu: View {
+    @Environment(AppModel.self) private var app
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        Menu {
+            Button("New folder") {
+                name = ""
+                naming = true
+            }
+            if !app.folders.isEmpty {
+                Section("Add playlists") {
+                    ForEach(app.folders) { folder in
+                        Button(folder.name) { app.sheet = .fillFolder(folder.id) }
+                    }
+                }
+            }
+        } label: {
+            IconLabel(icon: .folder)
+        }
+        .accessibilityLabel("Folders")
+        .newFolderAlert(isPresented: $naming, name: $name) { app.newFolder(named: name, filing: nil) }
+    }
+}
+
+extension View {
+    /// Asks a new folder's name, Create disabled while it is blank
+    func newFolderAlert(isPresented: Binding<Bool>, name: Binding<String>, create: @escaping () -> Void) -> some View {
+        alert("New folder", isPresented: isPresented) {
+            TextField("Name", text: name)
+            Button("Cancel", role: .cancel) {}
+            Button("Create", action: create)
+                .disabled(name.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
     }
 }
 

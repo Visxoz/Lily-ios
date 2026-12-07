@@ -206,8 +206,10 @@ import Testing
         let mix = Card(kind: .playlist, id: "PL1", title: "Mix")
         var phone = Settings()
         #expect(phone.addFolder(named: "  ", filing: mix, for: lily) == nil, "an empty name makes none")
-        #expect(phone.addFolder(named: " Chill ", filing: mix, for: lily) == "Chill")
+        #expect(phone.addFolder(named: " Chill ", filing: mix, for: lily)?.name == "Chill")
         _ = phone.addFolder(named: "Gym", filing: mix, for: lily)
+        #expect(phone.addFolder(named: "Empty", filing: nil, for: lily)?.playlists.isEmpty == true)
+        phone.removeFolder(try #require(phone.folders.last).id)
         #expect(phone.folders.map(\.name) == ["Chill", "Gym"] && phone.folders.map(\.playlists.count) == [0, 1], "moved, not copied")
         phone.retitle(playlist: "PL1", to: "Mix 2")
         #expect(phone.folders[1].playlists.map(\.title) == ["Mix 2"])
@@ -230,7 +232,7 @@ import Testing
 
     @Test func keepsPlaylistsPinnedByAnOlderVersion() throws {
         let old = try settings(#"{"pinned": ["LM", "PL1"], "account": {"name": "Lily", "handle": "@lily"}}"#)
-        #expect(old.pinned == ["LM", "PL1"].map { Card(kind: .playlist, id: $0, title: "") })
+        #expect(old.pinned == [Card(kind: .playlist, id: "LM", title: "Liked music"), Card(kind: .playlist, id: "PL1", title: "")])
         #expect(old.pins(for: Account(name: "Lily", handle: "@lily")).count == 2, "the account then signed in's")
     }
 

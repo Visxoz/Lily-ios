@@ -235,13 +235,14 @@ public struct Settings: Codable, Equatable, Sendable {
         }
     }
 
-    /// A new folder's name, it holding `card`, nil for an empty name
-    public mutating func addFolder(named name: String, filing card: Card, for account: Account) -> String? {
+    /// The new folder, holding `card` if given, nil for an empty name
+    public mutating func addFolder(named name: String, filing card: Card?, for account: Account) -> PlaylistFolder? {
         guard let name = Self.named(name) else { return nil }
         keepPins(for: account)
-        unfile(card)
-        folders.append(PlaylistFolder(name: name, playlists: [card]))
-        return name
+        if let card { unfile(card) }
+        let folder = PlaylistFolder(name: name, playlists: card.map { [$0] } ?? [])
+        folders.append(folder)
+        return folder
     }
 
     /// Ignores an empty name
@@ -362,7 +363,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&pinsAccount, .pinsAccount)
         // Older versions pinned playlists alone, by ID, for the account then signed in; Library's cards title them.
         if pinned.isEmpty, let ids = try? file.decodeIfPresent([String].self, forKey: .pinned), !ids.isEmpty {
-            pinned = ids.map { Card(kind: .playlist, id: $0, title: "") }
+            // Liked music titled here, as Library's grid no longer lists it
+            pinned = ids.map { Card(kind: .playlist, id: $0, title: $0 == BuiltInPlaylist.likedMusic ? String(localized: "Liked music") : "") }
             pinsAccount = account
         }
         if let artists: [ArtistRef] = file.readEach(.blockedArtists) { blockedArtists = artists }

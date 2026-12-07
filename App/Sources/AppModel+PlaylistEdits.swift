@@ -162,9 +162,9 @@ extension AppModel {
         let generation = accountGeneration
         Task {
             guard let card = await save(), generation == accountGeneration else { return }
-            editLibraryCards(.playlist, on: Self.playlistPages) { cards in
+            editLibraryCards(.playlist, on: Self.playlistPages, seeds: true) { cards in
                 guard !cards.contains(where: { $0.id == card.id }) else { return false }
-                // First among the account's own, after Liked music.
+                // First among the account's own, after any Liked music
                 cards.insert(card, at: cards.firstIndex { $0.id.hasPrefix("PL") } ?? cards.endIndex)
                 return true
             }
@@ -226,8 +226,8 @@ extension AppModel {
     }
 
     /// Shows a change to the cards of `kind` on `routes` and their saved copies at once, as YouTube's lists can take a
-    /// moment to, `edit` answers whether it changed a section's cards
-    private func editLibraryCards(_ kind: CardKind, on routes: [Route], _ edit: (inout [Card]) -> Bool) {
+    /// moment to, `edit` answers whether it changed a section's cards, `seeds` starting Library's Playlists if it has none
+    private func editLibraryCards(_ kind: CardKind, on routes: [Route], seeds: Bool = false, _ edit: (inout [Card]) -> Bool) {
         for route in routes {
             // An expired copy stays expired, rather than passing an old Library off as current.
             editPage(route, shown: nil, renewing: false) { page -> Void? in
@@ -237,6 +237,13 @@ extension AppModel {
                           edit(&section.cards)
                     else { continue }
                     page.sections[index] = .cards(section)
+                    found = true
+                }
+                // Library lists no Playlists before the account's first, Liked music having its own chip
+                var cards: [Card] = []
+                if !found, seeds, route == .library, edit(&cards),
+                   let section = Section.cards(String(localized: "Playlists"), cards, layout: .grid) {
+                    page.sections.insert(section, at: 0)
                     found = true
                 }
                 return found ? () : nil

@@ -110,14 +110,15 @@ extension YTMusic {
         return .cards(list.title, Renderers.cards(LibraryList.items(shelf)), layout: .grid, more: more)
     }
 
-    /// Liked music, then the saved playlists.
+    /// The saved playlists, the whole list led by Liked music, Library's preview leaving it to its chip
     private func libraryPlaylists(all: Bool) async throws -> (cards: [Card], hasMore: Bool) {
-        async let liked = likedMusic()
+        async let liked = all ? likedMusic() : nil
         let shelf = try await libraryShelf(.playlists, [:])
         let saved = try await libraryCards(shelf, all: all)
         let likedCard = await liked
-        // Liked music already leads
-        let playlists = saved.filter { likedCard == nil || $0.id != BuiltInPlaylist.likedMusic }
+        // YouTube's own card kept only where the whole list couldn't fetch ours
+        let keepsListed = all && likedCard == nil
+        let playlists = saved.filter { keepsListed || $0.id != BuiltInPlaylist.likedMusic }
         return ((likedCard.map { [$0] } ?? []) + playlists, !all && Renderers.continuation(shelf) != nil)
     }
 
