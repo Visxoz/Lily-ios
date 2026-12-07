@@ -40,6 +40,8 @@ extension AutomixTests {
         let seed = try #require(Automix.seed(beats: logits(beatFrames), downbeats: logits(downbeats)))
         #expect(abs(seed.period - 0.5) < 1e-9 && abs(seed.beat - 0.14) < 1e-9, "\(seed)")
         #expect(abs((seed.downbeat ?? 0) - 1.14) < 1e-9, "\(seed)")
+        // Given to a meter only where it heard six beats, from 0.14 s every 0.5 s
+        #expect(seed.beats(rate: 1, from: 0, within: 3) != nil && seed.beats(rate: 1, from: 0, within: 2) == nil)
     }
 
     @Test func seedsNothingFromTooFewOrUnsteadyBeats() throws {
@@ -61,14 +63,23 @@ extension AutomixTests {
         let beats = try #require(analysed(samples, seed: near).beats)
         #expect(abs(tempo(beats) - 124) < 0.25 && offGrid(seconds(beats.first), 0.13, 60 / 124.0) < 0.003, "\(beats)")
         #expect(abs(seconds((beats.downbeat ?? 0) - (first + 2 * period))) < 0.003, "the model's bar: \(beats)")
-        // Off the beat, or 5% slow, the onsets find their own grid, which has no bar
-        for far in [
-            Automix.Beats(period: period, first: first + period / 2, downbeat: first + period / 2),
-            Automix.Beats(period: period * 1.05, first: first, downbeat: first),
+        // Off the beat, 5% slow, or over silence the onsets can't fit, the model's own grid stands with its bar
+        let silence = [Float](repeating: 0, count: samples.count)
+        for (far, audio) in [
+            (Automix.Beats(period: period, first: first + period / 2, downbeat: first + period / 2), samples),
+            (Automix.Beats(period: period * 1.05, first: first, downbeat: first), samples),
+            (Automix.Beats(period: period, first: first, downbeat: first + 2 * period), silence),
         ] {
-            let own = try #require(analysed(samples, seed: far).beats)
-            #expect(abs(tempo(own) - 124) < 0.25 && own.downbeat == nil, "\(own)")
+            let own = try #require(analysed(audio, seed: far).beats)
+            let (beatsOff, barsOff) = ((own.first - far.first) / far.period, ((own.downbeat ?? .nan) - (far.downbeat ?? 0)) / (4 * far.period))
+            #expect(abs(own.period / far.period - 1) < 1e-9 && abs(beatsOff - beatsOff.rounded()) < 1e-6, "\(own)")
+            #expect(abs(barsOff - barsOff.rounded()) < 1e-6, "the model's bar: \(own)")
         }
+        // Two clicks 1% apart near mid fit within the gates, too few to keep to, so the model's grid stands
+        let pair = clicks(124 / 1.01, from: 9.7, for: 10.5) + [Float](repeating: 0, count: Int(9.5 * rate) * 2)
+        let model = Automix.Beats(period: period, first: 9.7 * rate, downbeat: 9.7 * rate)
+        let kept = try #require(analysed(pair, seed: model).beats)
+        #expect(abs(kept.period / period - 1) < 1e-9, "\(kept)")
     }
 
     @Test func countsTheModelsBarOnItsOwnBeats() throws {

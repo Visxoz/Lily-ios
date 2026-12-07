@@ -115,7 +115,7 @@ extension Track {
     func answered(_ window: AutomixAnalyses.Window, seed: Automix.Seed?, modelled: Bool) {
         guard let ask = beatAsks.removeValue(forKey: window), let rate = sampleRate else { return }
         let made = seed == nil ? ask.unseeded : nil
-        keep(window, made ?? ask.meter.analysis(frames: ask.frames, seed: seed?.beats(rate: rate, from: ask.start)), modelled: modelled)
+        keep(window, made ?? ask.meter.analysis(frames: ask.frames, seed: seed?.beats(rate: rate, from: ask.start, within: ask.frames)), modelled: modelled)
     }
 
     /// The window's analysis from its onsets alone, made once for a blend that waits for the model no longer

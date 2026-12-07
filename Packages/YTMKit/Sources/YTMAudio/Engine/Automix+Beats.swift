@@ -43,7 +43,7 @@ extension Automix {
     private static let offBeatShare = 0.8
     /// The fewest beats that must sound for a grid to count, the beat model's too
     static let minBeats = 6
-    /// How far the onsets may move the beat model's period as a share, and its beats in hops, before it is off
+    /// How far the onsets may move the beat model's period as a share, and its beats in hops, before its own stands
     private static let seedShare = 0.02
     private static let seedHops = 4.0
     /// How much more bass onset the downbeats must carry than the next likeliest beat of the bar, for a bar to count.
@@ -141,14 +141,18 @@ extension Automix {
         return steady(onsets, beat, hopRate: hopRate)
     }
 
-    /// The beat model's grid in hops fitted through `onsets` with its downbeat moved onto the fit, nil should the fit
-    /// stray from the seed or the stretches not keep to it, so the onsets find their own
-    static func beats(_ onsets: [Float], seed: Grid, downbeat: Double?, hopRate: Double) -> (grid: Grid, downbeat: Double?)? {
+    /// The beat model's grid in hops, fitted through `onsets` should they keep to it, its downbeat moved onto the grid
+    static func beats(_ onsets: [Float], seed: Grid, downbeat: Double?, hopRate: Double) -> (grid: Grid, downbeat: Double?) {
         // Anchored mid-window, where the fit's anchor is compared with the seed's
         let mid = Double(onsets.count / 2)
         let start = (period: seed.period, anchor: seed.anchor + ((mid - seed.anchor) / seed.period).rounded() * seed.period)
-        guard let grid = refit(onsets, start), abs(grid.period / start.period - 1) <= seedShare, abs(grid.anchor - start.anchor) <= seedHops,
-              let found = steady(onsets, grid, hopRate: hopRate) else { return nil }
+        // The model's own grid stands unless the onsets agree and keep to theirs, as a few beats alone fit astray
+        var grid = start
+        if let fitted = refit(onsets, start), abs(fitted.period / start.period - 1) <= seedShare,
+           abs(fitted.anchor - start.anchor) <= seedHops, steady(onsets, fitted, hopRate: hopRate) != nil {
+            grid = fitted
+        }
+        let found = firstBeat(grid)
         let bar = downbeat.map { downbeat in
             // Counted on the seed's beats from the shared anchor, as the fit's period strays far from it
             let beat = Int(((downbeat - start.anchor) / start.period).rounded())
@@ -228,6 +232,11 @@ extension Automix {
             }
         }
         guard !endsOff, kept >= keptShare * (kept + lost) else { return nil }
+        return firstBeat(grid)
+    }
+
+    /// `grid` with its first beat for its anchor
+    private static func firstBeat(_ grid: Grid) -> Grid {
         let first = grid.anchor.truncatingRemainder(dividingBy: grid.period)
         return (grid.period, first < 0 ? first + grid.period : first)
     }

@@ -191,7 +191,7 @@ enum Automix {
             }
             let level = smooth(all, hops)
             let (h, hopRate) = (Double(hop), rate / Double(hop))
-            let seeded = seed.flatMap { Automix.beats(onsets, seed: ($0.period / h, $0.first / h), downbeat: $0.downbeat.map { $0 / h }, hopRate: hopRate) }
+            let seeded = seed.map { Automix.beats(onsets, seed: ($0.period / h, $0.first / h), downbeat: $0.downbeat.map { $0 / h }, hopRate: hopRate) }
             let found = seeded ?? Automix.beats(onsets, hits, hopRate: hopRate).map { (grid: $0, downbeat: Double?.none) }
             // The model's bar where it gave one, else the bass's
             let beats = found.map { grid, bar in

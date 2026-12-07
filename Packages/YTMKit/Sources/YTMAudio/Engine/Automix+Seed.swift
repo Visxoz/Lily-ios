@@ -3,15 +3,18 @@ import Foundation
 /// The grid the beat model's beats and downbeats seed, picked from its logits as Beat This! picks them
 extension Automix {
     /// The beat model's grid in seconds from its window's start, between beats, one beat, and the first downbeat of a
-    /// bar of four should its bars agree
+    /// bar of four should its bars agree, and where it heard its beats
     struct Seed: Sendable, Equatable {
         let period: Double
         let beat: Double
         let downbeat: Double?
+        let times: [Double]
 
-        /// In frames at `rate`, its window starting `start` frames into the meter's
-        func beats(rate: Double, from start: Double) -> Beats {
-            Beats(period: period * rate, first: start + beat * rate, downbeat: downbeat.map { start + $0 * rate })
+        /// In frames at `rate`, its window starting `start` frames into the meter's, nil unless enough of the beats it
+        /// heard fall in the meter's `frames`, so a stretch without them isn't given its grid
+        func beats(rate: Double, from start: Double, within frames: Int) -> Beats? {
+            guard times.count(where: { (0..<Double(frames)).contains(start + $0 * rate) }) >= Automix.minBeats else { return nil }
+            return Beats(period: period * rate, first: start + beat * rate, downbeat: downbeat.map { start + $0 * rate })
         }
     }
 
@@ -60,7 +63,7 @@ extension Automix {
         }
         let phase = onBeat.indices.max { onBeat[$0] < onBeat[$1] } ?? 0
         let agree = bars.count >= minDownbeats && Double(onBeat[phase]) >= barShare * Double(bars.count)
-        return Seed(period: period, beat: beat, downbeat: agree ? beat + Double(phase) * period : nil)
+        return Seed(period: period, beat: beat, downbeat: agree ? beat + Double(phase) * period : nil, times: times)
     }
 
     /// Frames whose logit is over 0 and the highest of the `peakFrames` either side, neighbours merged to their mean as
