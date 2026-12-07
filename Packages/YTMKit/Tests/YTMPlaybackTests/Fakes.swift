@@ -31,6 +31,8 @@ final class FakeMusic: MusicService {
         var webRefused: Set<String> = []
         /// Every stream fails as if offline
         var unreachable = false
+        /// Songs only an AAC client plays, as when visionOS and the token path fail
+        var lesser: Set<String> = []
         /// Premium answers by video ID; songs missing have no Premium formats.
         var premium: [String: Bool] = [:]
         var premiumFails = false
@@ -117,6 +119,7 @@ final class FakeMusic: MusicService {
         if state.withLock({ $0.refused.contains(videoId) }) { throw YTMError(.unavailable, "Video unavailable") }
         var stream = Self.stream(videoId)
         if let length = state.withLock({ $0.lengths[videoId] }) { stream.contentLength = length }
+        if state.withLock({ $0.lesser.contains(videoId) }) { stream.client = ClientProfile.iOSProducer.name }
         return stream
     }
 

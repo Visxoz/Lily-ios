@@ -77,13 +77,19 @@ extension YTMusic {
         guard let client = ClientProfile.plainStreamClients.first(where: { $0.name == name }) else { throw StreamResolver.noAudio }
         let stream = try await StreamResolver(innerTube: innerTube, store: store).resolve(videoId: SelfTest.song.id, as: client, maxKbps: nil)
         try await Self.fetch(stream, from: 0)
-        let deep = stream.contentLength >= SelfTest.cutOffPoint + SelfTest.probeLength
-        if deep { try await Self.fetch(stream, from: SelfTest.cutOffPoint) }
+        let deep = try await Self.fetchPastCutOff(stream)
         return SelfTest.Outcome(
             passed: true, words: String(localized: "Gave a stream that downloads."),
             detail: "itag \(stream.itag) \(stream.badge)" + (stream.contentLength > 0 ? ", \(stream.contentLength >> 10) KB" : "")
                 + (deep ? ", past 1 MB" : "")
         )
+    }
+
+    /// Whether the file was long enough to fetch past where googlevideo cuts clients off
+    static func fetchPastCutOff(_ stream: ResolvedStream) async throws -> Bool {
+        guard stream.contentLength >= SelfTest.cutOffPoint + SelfTest.probeLength else { return false }
+        try await fetch(stream, from: SelfTest.cutOffPoint)
+        return true
     }
 
     /// A URL can resolve and still be refused, so a few bytes are fetched as the player would

@@ -13,19 +13,20 @@ import Testing
         let names = { (cut: [String], failed: [String: ContinuousClock.Instant]) in
             StreamResolver.clients(cut: cut, failed: failed, at: now).map(\.name)
         }
-        #expect(names([], [:]) == ["VISIONOS", "ANDROID_VR", "IOS"])
-        #expect(names([], ["VISIONOS": now]) == ["ANDROID_VR", "IOS", "VISIONOS"])
+        #expect(names([], [:]) == ["VISIONOS", "IOS_PRODUCER"])
+        #expect(names([], ["VISIONOS": now]) == ["IOS_PRODUCER", "VISIONOS"])
         #expect(
-            names([], ["ANDROID_VR": now, "VISIONOS": now - .seconds(60)]) == ["IOS", "VISIONOS", "ANDROID_VR"],
+            names([], ["VISIONOS": now, "IOS_PRODUCER": now - .seconds(60)]) == ["IOS_PRODUCER", "VISIONOS"],
             "failed longest ago first"
         )
-        #expect(names([], ["VISIONOS": now - StreamResolver.demotedFor]) == ["VISIONOS", "ANDROID_VR", "IOS"], "for a while only")
-        #expect(names(["IOS"], ["VISIONOS": now]) == ["ANDROID_VR", "VISIONOS", "IOS"], "cut-off clients stay last")
+        #expect(names([], ["VISIONOS": now - StreamResolver.demotedFor]) == ["VISIONOS", "IOS_PRODUCER"], "for a while only")
+        #expect(names(["VISIONOS"], ["IOS_PRODUCER": now]) == ["IOS_PRODUCER", "VISIONOS"], "cut-off clients stay last")
     }
 
     @Test func aPassDemotesTheClientsBeforeTheOneThatPlayed() {
-        var failed = ["IOS": now - StreamResolver.demotedFor, "ANDROID_VR": now - .seconds(60)]
-        StreamResolver.record(&failed, failing: ["VISIONOS"], played: "ANDROID_VR", at: now)
+        // Any name will do, a dropped client's failure still ages out
+        var failed = ["OLD": now - StreamResolver.demotedFor, "IOS_PRODUCER": now - .seconds(60)]
+        StreamResolver.record(&failed, failing: ["VISIONOS"], played: "IOS_PRODUCER", at: now)
         #expect(failed == ["VISIONOS": now], "the one that played is not demoted, and old failures go")
     }
 

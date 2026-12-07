@@ -1,6 +1,6 @@
 import Foundation
 
-/// The free path once YouTube refuses the plain-URL clients: YouTube Music's own web client, signed out, with a PO
+/// The free path once YouTube refuses visionOS, ahead of lesser clients: YouTube Music's own web client, signed out, with a PO
 /// token. Its formats come as scrambled URLs, played with the token added, or by SABR alone.
 struct TokenStreams: Sendable {
     let innerTube: InnerTube

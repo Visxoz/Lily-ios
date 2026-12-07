@@ -1,7 +1,7 @@
 import Foundation
 
 extension YTMusic {
-    /// The free path: plain-URL clients, then the web client with a PO token, best_audio within the quality's cap
+    /// The free path: visionOS, the web client with a PO token, then AAC-only clients, best_audio within the quality's cap
     /// (Opus first, AAC after). With `itag`, that format only, so a download can carry on from another client's URL.
     @concurrent
     public func stream(videoId: String, quality: AudioQuality, itag: Int? = nil) async throws -> ResolvedStream {
@@ -24,7 +24,7 @@ extension YTMusic {
     }
 
     /// Asks `client`'s streams last for the rest of the session, as googlevideo cuts them off here; the token path's
-    /// drops its tokens. The first cut readies the player script, and the last the tokens, which songs now need.
+    /// drops its tokens. A cut readies the player script, and the tokens once no client is left ahead of them.
     public func cutOffStreams(of client: String) async {
         guard client != TokenStreams.client else { return await POTokens.shared.discard() }
         let allCut = StreamResolver.cutOff(client: client)

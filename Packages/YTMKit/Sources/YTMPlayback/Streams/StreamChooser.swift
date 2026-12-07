@@ -138,7 +138,8 @@ final class StreamChooser: Sendable {
             }
         }
         var stream = try await free(videoId, signedIn: signedIn, quality: quality, keepingRefusalFrom: epoch, webRefused: webRefused)
-        stream.asked = StreamAsk(quality: quality, premiumPath: premiumPath)
+        // A lesser client's copy plays only offline, so the better stream is asked for again
+        stream.asked = stream.isLesser ? nil : StreamAsk(quality: quality, premiumPath: premiumPath)
         return stream
     }
 

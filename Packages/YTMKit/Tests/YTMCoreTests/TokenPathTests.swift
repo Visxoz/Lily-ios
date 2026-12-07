@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct TokenPathTests {
     private let openClients = [ClientProfile.visionOS]
-    private let cutClients = [ClientProfile.iOS]
+    private let laterClients = [ClientProfile.iOSProducer]
 
     private func stream(_ name: String) throws -> ResolvedStream {
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?from=\(name)"))
@@ -14,7 +14,7 @@ import Testing
     /// The stages asked in order, each answering with its result, and what the whole gave
     private func stages(
         open: Result<Void, any Error> = .success(()), token: Result<Void, any Error> = .success(()),
-        cut: Result<Void, any Error> = .success(()), opening: [ClientProfile]? = nil
+        later: Result<Void, any Error> = .success(()), opening: [ClientProfile]? = nil
     ) async throws -> (asked: [String], result: Result<String, any Error>) {
         var asked: [String] = []
         func answer(_ stage: String, _ result: Result<Void, any Error>) throws -> ResolvedStream {
@@ -25,11 +25,11 @@ import Testing
         let result: Result<String, any Error>
         do {
             let won = try await StreamResolver.inStages(
-                open: opening ?? openClients, cut: cutClients,
+                open: opening ?? openClients, later: laterClients,
                 asking: { clients in
                     switch clients.map(\.name) {
                     case openClients.map(\.name): try answer("open", open)
-                    case cutClients.map(\.name): try answer("cut", cut)
+                    case laterClients.map(\.name): try answer("later", later)
                     case let names: try answer(names.joined(separator: "+"), .success(()))
                     }
                 },
@@ -51,21 +51,34 @@ import Testing
         #expect(asked == ["open"] && (try? result.get()) == "from=open")
     }
 
-    @Test func triesTheTokenPathBeforeCutOffClients() async throws {
+    @Test func asksTheAACClientAfterTheTokenPathAndCutOffOnesLast() {
+        let split = { (cut: [String]) in
+            let (open, later) = StreamResolver.split(StreamResolver.clients(cut: cut), cut: cut)
+            return [open.map(\.name), later.map(\.name)]
+        }
+        #expect(split([]) == [["VISIONOS"], ["IOS_PRODUCER"]])
+        #expect(split(["VISIONOS"]) == [[], ["IOS_PRODUCER", "VISIONOS"]])
+        #expect(split(["IOS_PRODUCER"]) == [["VISIONOS"], ["IOS_PRODUCER"]])
+    }
+
+    @Test func triesTheTokenPathBeforeLaterClients() async throws {
         let (asked, result) = try await stages(open: .failure(refused))
         #expect(asked == ["open", "token"] && (try? result.get()) == "from=token")
         let (all, last) = try await stages(open: .failure(refused), token: .failure(refused))
-        #expect(all == ["open", "token", "cut"] && (try? last.get()) == "from=cut")
+        #expect(all == ["open", "token", "later"] && (try? last.get()) == "from=later")
     }
 
     @Test func startsWithTheTokenPathWhenEveryClientIsCutOff() async throws {
         let (asked, result) = try await stages(token: .failure(refused), opening: [])
-        #expect(asked == ["token", "cut"] && (try? result.get()) == "from=cut")
+        #expect(asked == ["token", "later"] && (try? result.get()) == "from=later")
     }
 
-    @Test func skipsTheTokenPathForALastingRefusal() async throws {
+    @Test func asksTheTokenPathEvenAfterARefusal() async throws {
         let (asked, result) = try await stages(open: .failure(gone))
-        #expect(asked == ["open", "cut"] && (try? result.get()) == "from=cut")
+        #expect(asked == ["open", "token"] && (try? result.get()) == "from=token")
+        let (all, last) = try await stages(open: .failure(gone), token: .failure(gone), later: .failure(gone))
+        #expect(all == ["open", "token", "later"])
+        #expect(throws: gone, "every path refusing still lasts") { try last.get() }
     }
 
     @Test func failsAtOnceWithNoConnection() async throws {
@@ -74,14 +87,14 @@ import Testing
         #expect(throws: offline) { try result.get() }
     }
 
-    @Test func goesOnToCutOffClientsWhenTheTokenPathHasNoConnection() async throws {
+    @Test func goesOnToLaterClientsWhenTheTokenPathHasNoConnection() async throws {
         let (asked, result) = try await stages(open: .failure(refused), token: .failure(offline))
-        #expect(asked == ["open", "token", "cut"] && (try? result.get()) == "from=cut")
+        #expect(asked == ["open", "token", "later"] && (try? result.get()) == "from=later")
     }
 
     @Test func hidesTheTokenPathsOwnFailures() async throws {
-        let (asked, result) = try await stages(token: .failure(URLError(.badServerResponse)), cut: .failure(offline), opening: [])
-        #expect(asked == ["token", "cut"])
+        let (asked, result) = try await stages(token: .failure(URLError(.badServerResponse)), later: .failure(offline), opening: [])
+        #expect(asked == ["token", "later"])
         #expect(throws: StreamResolver.noAudio, "an answer beats a failed connection") { try result.get() }
     }
 
@@ -92,9 +105,9 @@ import Testing
         let (fromToken, tokened) = try await stages(open: .failure(refused), token: .failure(CancellationError()))
         #expect(fromToken == ["open", "token"])
         #expect(throws: CancellationError.self) { try tokened.get() }
-        let (fromCut, cutting) = try await stages(open: .failure(refused), token: .failure(refused), cut: .failure(CancellationError()))
-        #expect(fromCut == ["open", "token", "cut"])
-        #expect(throws: CancellationError.self) { try cutting.get() }
+        let (fromLater, lastly) = try await stages(open: .failure(refused), token: .failure(refused), later: .failure(CancellationError()))
+        #expect(fromLater == ["open", "token", "later"])
+        #expect(throws: CancellationError.self) { try lastly.get() }
     }
 
     @Test func addsTheTokenKeepingTheSignedQueryAsItIs() throws {

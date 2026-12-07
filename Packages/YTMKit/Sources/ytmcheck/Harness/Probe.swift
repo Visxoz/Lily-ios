@@ -38,7 +38,15 @@ extension Findings {
         expect(isOpus == (stream.codec == .opus), "\(label): the file isn't \(stream.codec)")
         expect(rate == (isOpus ? 48_000 : 44_100), "\(label): \(rate) Hz")
         expect(source.packets.count > 0, "\(label): no packets in the first 64 KB")
+        // Past the first megabyte too, where googlevideo cuts off clients without a PO token, as the phone's test does
+        // Caught, as a throw would end the check and its text can carry the URL
+        var deep = false
+        do {
+            deep = try await YTMusic.fetchPastCutOff(stream)
+        } catch {
+            fail("\(label): past 1 MB, \(SelfTest.failure(error).detail)")
+        }
         return "\(stream.badge) itag \(stream.itag), \(stream.contentLength >> 10) KB, \(source.packets.count) packets in 64 KB"
-            + (stream.loudnessDb.map { String(format: ", %+.1f dB", $0) } ?? ", no loudness")
+            + (deep ? ", past 1 MB" : "") + (stream.loudnessDb.map { String(format: ", %+.1f dB", $0) } ?? ", no loudness")
     }
 }

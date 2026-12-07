@@ -80,6 +80,9 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
 
     private static let webLoudnessShift = 7.0
 
+    /// Came by a client asked after the token path, below the quality the others give
+    public var isLesser: Bool { ClientProfile.lesserStreamClients.contains { $0.name == client } }
+
     public init(
         url: URL, headers: [String: String], itag: Int, codec: AudioCodec,
         contentLength: Int64, bitrate: Int, duration: Double?, loudnessDb: Double?,

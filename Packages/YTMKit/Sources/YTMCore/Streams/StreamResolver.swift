@@ -15,13 +15,13 @@ struct StreamResolver: Sendable {
     /// PO token, the one refused longest ago first. Kept for the session.
     private static let cutOffClients = Mutex<[String]>([])
 
-    /// Whether every plain-URL client is cut off now, once `client` is newly
+    /// Whether every client asked before the token path is cut off once `client` newly is, so songs need tokens
     @discardableResult
     static func cutOff(client: String) -> Bool {
         guard ClientProfile.plainStreamClients.contains(where: { $0.name == client }),
-              let all = cutOffClients.withLock({ mark(&$0, client) ? $0.count : nil }) else { return false }
+              let cut = cutOffClients.withLock({ mark(&$0, client) ? $0 : nil }) else { return false }
         log.warning("\(client, privacy: .public) streams are cut off here; asking other clients first from now on")
-        return all == ClientProfile.plainStreamClients.count
+        return split(ClientProfile.plainStreamClients, cut: cut).open.isEmpty
     }
 
     /// When the token path played after every open client failed, it is asked first for `demotedFor`, saving their
@@ -93,8 +93,9 @@ struct StreamResolver: Sendable {
         let clients = Self.clients(cut: cut, failed: Self.failedClients.withLock { $0 })
         let tokens = TokenStreams(innerTube: innerTube, store: store)
         let tokenFirst = Self.tokenFirstSince.withLock { since in since.map { ContinuousClock.now - $0 < Self.demotedFor } ?? false }
+        let (open, later) = Self.split(clients, cut: cut)
         return try await Self.inStages(
-            open: clients.filter { !cut.contains($0.name) }, cut: clients.filter { cut.contains($0.name) }, tokenFirst: tokenFirst,
+            open: open, later: later, tokenFirst: tokenFirst,
             asking: { clients in
                 let (stream, failing) = try await Self.firstStream(of: clients, maxKbps: maxKbps, itag: itag) { client in
                     try await player(videoId: videoId, as: client, visitorData: visitorData)
@@ -108,10 +109,16 @@ struct StreamResolver: Sendable {
         )
     }
 
-    /// Open clients, the token path, then cut-off ones, which would win every song and stall a megabyte in
-    /// A lasting refusal skips the token path, `tokenFirst` asks it before the open clients
+    /// Lesser and cut-off clients go after the token path, in the order `clients` gives, which has cut-off ones last
+    static func split(_ clients: [ClientProfile], cut: [String]) -> (open: [ClientProfile], later: [ClientProfile]) {
+        let later = { (client: ClientProfile) in cut.contains(client.name) || ClientProfile.lesserStreamClients.contains(client) }
+        return (clients.filter { !later($0) }, clients.filter(later))
+    }
+
+    /// Open clients, the token path, then `later` ones, lesser or cut off, which would cost quality or stall a megabyte in
+    /// Even a refusal asks the token path, one client's word being too little, `tokenFirst` asks it before the open clients
     static func inStages(
-        open: [ClientProfile], cut: [ClientProfile], tokenFirst: Bool = false,
+        open: [ClientProfile], later: [ClientProfile], tokenFirst: Bool = false,
         asking: ([ClientProfile]) async throws -> ResolvedStream,
         token: () async throws -> ResolvedStream
     ) async throws -> ResolvedStream {
@@ -130,26 +137,24 @@ struct StreamResolver: Sendable {
             }
         }
         if !tokenFirst, let stream = try await askOpen() { return stream }
-        if (errors.first as? YTMError)?.kind != .unavailable {
-            do {
-                let stream = try await token()
-                if !tokenFirst, !open.isEmpty { tokenFirstSince.withLock { $0 = .now } }
-                return stream
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // Its own failures say nothing the user can act on
-                errors.append(error as? YTMError ?? noAudio)
-                log.info("Token path failed: \(reason(error), privacy: .public)")
-            }
+        do {
+            let stream = try await token()
+            if !tokenFirst, !open.isEmpty { tokenFirstSince.withLock { $0 = .now } }
+            return stream
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Its own failures say nothing the user can act on
+            errors.append(error as? YTMError ?? noAudio)
+            log.info("Token path failed: \(reason(error), privacy: .public)")
         }
         if tokenFirst, let stream = try await askOpen() {
             tokenFirstSince.withLock { $0 = nil }
             return stream
         }
-        if !cut.isEmpty {
+        if !later.isEmpty {
             do {
-                return try await asking(cut)
+                return try await asking(later)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

@@ -83,12 +83,13 @@ import Testing
 
 @Suite struct ClientProfileTests {
     @Test func appClientsDescribeTheirDevice() {
-        let context = ClientProfile.androidVR.context(hl: "en", visitorData: "V")
-        #expect(context["clientName"] as? String == "ANDROID_VR")
-        #expect(context["deviceModel"] as? String == "Quest 3")
-        #expect(context["androidSdkVersion"] as? Int == 32)
+        let context = ClientProfile.iOSProducer.context(hl: "en", visitorData: "V")
+        #expect(context["clientName"] as? String == "IOS_PRODUCER")
+        #expect(context["deviceModel"] as? String == "iPhone16,2")
+        #expect(context["androidSdkVersion"] == nil)
         #expect(context["visitorData"] as? String == "V")
-        #expect(context["userAgent"] as? String == ClientProfile.androidVR.userAgent)
+        #expect(context["userAgent"] as? String == ClientProfile.iOSProducer.userAgent)
+        #expect(ClientProfile.androidMusic.context(hl: "en", visitorData: nil)["androidSdkVersion"] as? Int == 34)
         let web = ClientProfile.webRemix.context(hl: "en", visitorData: nil)
         #expect(web["deviceMake"] == nil && web["visitorData"] == nil)
         #expect(web["gl"] == nil, "no country named")
@@ -108,7 +109,7 @@ import Testing
     @Test func buildsEndpointURLs() {
         let url = ClientProfile.webRemix.url("browse")
         #expect(url?.absoluteString == "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
-        #expect(ClientProfile.plainStreamClients.map(\.name) == ["VISIONOS", "ANDROID_VR", "IOS"])
+        #expect(ClientProfile.plainStreamClients.map(\.name) == ["VISIONOS", "IOS_PRODUCER"])
     }
 
     @Test func asksInTheAppsLanguageOnlyWhenYouTubeKnowsIt() {

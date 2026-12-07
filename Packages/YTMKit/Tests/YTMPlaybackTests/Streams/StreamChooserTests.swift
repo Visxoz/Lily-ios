@@ -40,6 +40,9 @@ struct StreamChooserTests {
         #expect(failed.asked == StreamAsk(quality: .high, premiumPath: false), "asked for again once it answers")
         let free = try await chooser.resolve(videoId: "c", wantPremium: false, signedIn: false, quality: .normal)
         #expect(free.asked == StreamAsk(quality: .normal, premiumPath: false))
+        music.set { $0.lesser = ["d"] }
+        let lesser = try await chooser.resolve(videoId: "d", wantPremium: false, signedIn: false, quality: .high)
+        #expect(lesser.isLesser && lesser.asked == nil, "its copy waits for a better stream online")
     }
 
     @Test func fallsBackToTheFreeStreamWhenPremiumFails() async throws {

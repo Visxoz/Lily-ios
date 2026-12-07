@@ -139,7 +139,7 @@ Everything you see and hear is native code, written in Swift. A web view appears
 ```mermaid
 flowchart LR
     yt(["YouTube Music"]) -->|InnerTube| pages["Pages, search,<br/>radio, lyrics"]
-    yt -->|player endpoint| url["Stream URL<br/>visionOS, then Android VR, then iOS"]
+    yt -->|player endpoint| url["Stream URL<br/>visionOS, then the web client with a PO token,<br/>then YouTube's iPhone producer app"]
     premium["Premium<br/>web player's code, cut down natively,<br/>run in a throwaway JavaScriptCore"] -.-> url
     url --> dl["Download<br/>1 MB ranges, to a disk cache"]
     dl --> dec["Demux and decode<br/>WebM and MP4, Opus and AAC"]
@@ -148,7 +148,7 @@ flowchart LR
     pages --> ui["SwiftUI"]
 ```
 
-Most YouTube clients get stream URLs that YouTube's player JavaScript has to unscramble. The visionOS client gets plain ones, so the app asks as that client and needs no JavaScript engine, falling back to Android VR and iOS if YouTube changes it. With Premium, the app unscrambles the web player's URLs itself, in a short-lived JavaScriptCore context with a cut-down copy of the player.
+Most YouTube clients get stream URLs that YouTube's player JavaScript has to unscramble. The visionOS client gets plain ones, so the app asks as that client and needs no JavaScript engine, falling back to the web client with a PO token if YouTube changes it, at the same quality, and to YouTube's iPhone producer app's AAC only if that fails too. With Premium, the app unscrambles the web player's URLs itself, in a short-lived JavaScriptCore context with a cut-down copy of the player.
 
 Apple's AudioToolbox decodes Opus, but can't read the WebM files YouTube keeps it in, so the app reads them itself and hands AudioToolbox the packets as they download.
 

@@ -11,8 +11,8 @@ final class StreamLoader {
     /// How long a connection that stops answering is retried, so one that comes back within it plays on.
     static let rideOut = Duration.seconds(60)
     /// Fresh URLs asked for in a row without a whole range arriving: one per plain-URL client in YTMCore, which this
-    /// module can't see, and one for the token path after them; StreamRecoveryTests keeps the two in step.
-    static let maxRefreshes = 4
+    /// module can't see, and one for the token path; StreamRecoveryTests keeps the two in step.
+    static let maxRefreshes = 3
     private static let replayLength: Int64 = 256 << 10
     static let warmLength: Int64 = 64 << 10
 

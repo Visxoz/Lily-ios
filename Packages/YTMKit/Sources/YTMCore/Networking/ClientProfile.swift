@@ -106,27 +106,21 @@ extension ClientProfile {
         androidSdkVersion: nil, isWeb: false
     )
 
-    /// YouTube on the Quest 3, the free path's second choice.
-    static let androidVR = ClientProfile(
-        name: "ANDROID_VR", id: "28", version: "1.65.10", host: "www.youtube.com",
-        userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        origin: "https://www.youtube.com",
-        device: Device(make: "Oculus", model: "Quest 3", osName: "Android", osVersion: "12L"),
-        androidSdkVersion: 32, isWeb: false
-    )
-
-    /// YouTube's iPhone app, the free path's last choice.
-    static let iOS = ClientProfile(
-        name: "IOS", id: "5", version: "20.10.4", host: "www.youtube.com",
-        userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    /// YouTube's producer app for iPhone, the free path's fallback, AAC only but whole songs without a PO token
+    static let iOSProducer = ClientProfile(
+        name: "IOS_PRODUCER", id: "92", version: "0.147.945", host: "www.youtube.com",
+        userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         origin: "https://www.youtube.com",
         device: Device(make: "Apple", model: "iPhone16,2", osName: "iPhone", osVersion: "18.3.2.22D82"),
         androidSdkVersion: nil, isWeb: false
     )
 
-    /// In the order the free path tries them: YouTube tends to change one at a time, so a song plays on the next
-    /// meanwhile.
-    static let plainStreamClients: [ClientProfile] = [.visionOS, .androidVR, .iOS]
+    /// Clients googlevideo serves past the first megabyte without a PO token, more than one as YouTube tends to change
+    /// one at a time
+    static let plainStreamClients: [ClientProfile] = [.visionOS, .iOSProducer]
+
+    /// Asked after the token path, as their AAC is below the Opus it and visionOS give
+    static let lesserStreamClients: [ClientProfile] = [.iOSProducer]
 }
 
 /// The browser the sign-in page and Spotify's requests pass as.

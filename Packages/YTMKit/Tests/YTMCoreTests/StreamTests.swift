@@ -79,7 +79,7 @@ import Testing
         let resaved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any] ?? [:]
         #expect(resaved["levelled"] == nil, "saved again, it stays unlevelled")
         var plain = old
-        plain.client = "IOS"
+        plain.client = "IOS_PRODUCER"
         #expect(plain.levelledLoudnessDb == 4.5, "a plain client's measures against -14 already")
     }
 
@@ -106,17 +106,15 @@ import Testing
 
     @Test func asksCutOffClientsLastRefusedLongestAgoFirst() {
         let names = { (cut: [String]) in StreamResolver.clients(cut: cut).map(\.name) }
-        #expect(names([]) == ["VISIONOS", "ANDROID_VR", "IOS"])
-        #expect(names(["ANDROID_VR"]) == ["VISIONOS", "IOS", "ANDROID_VR"])
+        #expect(names([]) == ["VISIONOS", "IOS_PRODUCER"])
+        #expect(names(["VISIONOS"]) == ["IOS_PRODUCER", "VISIONOS"])
 
-        // Only iOS works, and was refused once before: a download walking on from visionOS and Android VR still reaches it.
-        var cut = ["IOS"]
+        // Only the producer app works and was refused once before, so a download walking on from visionOS still reaches it
+        var cut = ["IOS_PRODUCER"]
         #expect(StreamResolver.mark(&cut, "VISIONOS"))
-        #expect(names(cut).first == "ANDROID_VR")
-        #expect(StreamResolver.mark(&cut, "ANDROID_VR"))
-        #expect(names(cut) == ["IOS", "VISIONOS", "ANDROID_VR"])
-        #expect(!StreamResolver.mark(&cut, "IOS"), "already marked")
-        #expect(cut == ["VISIONOS", "ANDROID_VR", "IOS"], "but now refused last")
+        #expect(names(cut) == ["IOS_PRODUCER", "VISIONOS"])
+        #expect(!StreamResolver.mark(&cut, "IOS_PRODUCER"), "already marked")
+        #expect(cut == ["VISIONOS", "IOS_PRODUCER"], "but now refused last")
     }
 
     @Test func scrambledURLsCountAsNone() throws {
@@ -172,29 +170,31 @@ import Testing
     @Test func onlyAFailedRequestCountsAgainstAClient() async throws {
         let refused = try JSON(data: Data(#"{"playabilityStatus":{"status":"ERROR","reason":"Video unavailable"}}"#.utf8))
         let playable = try response(opus)
-        let (stream, failing) = try await firstStream(["ANDROID_VR": refused, "IOS": playable])
-        #expect(stream.client == "IOS" && failing == ["VISIONOS"], "a refusal is an answer")
-        #expect(try await firstStream(["ANDROID_VR": refused, "IOS": playable], itag: 251).failing == ["VISIONOS"], "pinned to a format too")
+        let (stream, failing) = try await firstStream(["VISIONOS": refused, "IOS_PRODUCER": playable])
+        #expect(stream.client == "IOS_PRODUCER" && failing == [], "a refusal is an answer")
+        #expect(try await firstStream(["IOS_PRODUCER": playable]).failing == ["VISIONOS"], "no answer counts")
+        #expect(try await firstStream(["IOS_PRODUCER": playable], itag: 251).failing == ["VISIONOS"], "pinned to a format too")
         #expect(try await firstStream(["VISIONOS": playable]).failing == nil, "the first asked played")
         await #expect(throws: YTMError(.unavailable, "Video unavailable"), "every client refusing still lasts") {
-            try await firstStream(["VISIONOS": refused, "ANDROID_VR": refused, "IOS": refused])
+            try await firstStream(["VISIONOS": refused, "IOS_PRODUCER": refused])
         }
     }
 
     @Test func asksTheNextClientWhenOneStaysSilent() async throws {
         let playable = try response(opus)
         let refused = try JSON(data: Data(#"{"playabilityStatus":{"status":"ERROR","reason":"Video unavailable"}}"#.utf8))
-        let silent = ["VISIONOS": playable, "ANDROID_VR": playable]
-        let (stream, failing) = try await firstStream(silent, delays: ["VISIONOS": .seconds(60)], hedgeAfter: .milliseconds(20))
-        #expect(stream.client == "ANDROID_VR" && failing == ["VISIONOS"], "the silent one is cancelled and counts against it")
+        let both = ["VISIONOS": playable, "IOS_PRODUCER": playable]
+        let (stream, failing) = try await firstStream(both, delays: ["VISIONOS": .seconds(60)], hedgeAfter: .milliseconds(20))
+        #expect(stream.client == "IOS_PRODUCER" && failing == ["VISIONOS"], "the silent one is cancelled and counts against it")
 
-        let late = ["VISIONOS": playable, "IOS": playable]
-        let (first, outrun) = try await firstStream(late, delays: ["VISIONOS": .milliseconds(50), "IOS": .seconds(60)], hedgeAfter: .milliseconds(10))
-        #expect(first.client == "VISIONOS" && outrun == ["ANDROID_VR"], "a late first answer still wins")
+        let (first, unanswered) = try await firstStream(["VISIONOS": playable], delays: ["VISIONOS": .milliseconds(50)], hedgeAfter: .milliseconds(10))
+        #expect(first.client == "VISIONOS" && unanswered == ["IOS_PRODUCER"], "a late first answer still wins")
+        let pending = try await firstStream(both, delays: ["VISIONOS": .milliseconds(50), "IOS_PRODUCER": .seconds(60)], hedgeAfter: .milliseconds(10))
+        #expect(pending.failing == nil, "one still asking when the first answers isn't held against it")
 
         let privateVideo = try JSON(data: Data(#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"This video is private"}}"#.utf8))
         await #expect(throws: YTMError(.unavailable, "This video is private"), "errors keep client order") {
-            try await firstStream(["VISIONOS": privateVideo, "ANDROID_VR": refused, "IOS": refused], delays: ["VISIONOS": .milliseconds(50)], hedgeAfter: .milliseconds(10))
+            try await firstStream(["VISIONOS": privateVideo, "IOS_PRODUCER": refused], delays: ["VISIONOS": .milliseconds(50)], hedgeAfter: .milliseconds(10))
         }
     }
 

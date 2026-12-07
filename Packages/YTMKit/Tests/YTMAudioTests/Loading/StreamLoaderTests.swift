@@ -57,7 +57,7 @@ struct StreamLoaderTests {
         }
         let (loader, received, failure) = try await load(item, from: MemoryByteSource(files: [:], refuseFrom: 0))
         #expect(failure == .refused && received.isEmpty && !loader.isComplete)
-        #expect(asked.again.withLock { $0 } == [false, true, true, true], "the same client once more, then each of the others and the token path")
+        #expect(asked.again.withLock { $0 } == [false, true, true], "the same client once more, then the token path and the other")
     }
 
     @Test func aReadOnlyIntoTheCacheEndsAtARefusalAskingNoFreshURL() async throws {
