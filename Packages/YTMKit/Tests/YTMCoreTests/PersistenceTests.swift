@@ -108,31 +108,10 @@ import Testing
         #expect(try settings(#"{"speed": 1.7}"#).speed == 1, "not offered")
     }
 
-    @Test func keepsOnlyAPitchSettingsOffers() throws {
-        #expect(Settings().pitch == 0)
-        #expect(try settings(#"{"pitch": -4}"#).pitch == -4)
-        #expect(try settings(#"{"pitch": 13}"#).pitch == 0, "not offered")
-    }
-
     @Test func readsSkipSilence() throws {
         #expect(!Settings().skipSilence)
         #expect(try !settings(#"{"speed": 1.2}"#).skipSilence, "off in a file from before it")
         #expect(try settings(#"{"skipSilence": true}"#).skipSilence)
-    }
-
-    @Test func setsAndReadsSpeedPresets() {
-        var settings = Settings()
-        #expect(settings.speedPreset == nil)
-        for preset in SpeedPreset.allCases {
-            #expect(Settings.speeds.contains(preset.speed) && Settings.pitches.contains(preset.pitch), "kept on reading")
-            settings.speedPreset = preset
-            #expect(settings.speedPreset == preset)
-        }
-        settings.speedPreset = nil
-        #expect(settings.speed == 1 && settings.pitch == 0)
-        settings.pitch = 2
-        settings.speedPreset = nil
-        #expect(settings.pitch == 2, "no preset to leave")
     }
 
     @Test func keepsOnlyACacheSizeSettingsOffers() throws {

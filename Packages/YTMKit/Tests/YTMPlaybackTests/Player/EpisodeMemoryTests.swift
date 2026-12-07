@@ -289,22 +289,4 @@ struct EpisodeMemoryTests {
         await rig.play([episode("f")])
         #expect(rig.audio.speed == 1.1, "for every episode of the show")
     }
-
-    @Test func anEpisodeIsNeverShifted() async {
-        let rig = await started()
-        rig.settings.value.speedPreset = .slowed
-        rig.player.apply(rig.settings.value)
-        await rig.play(songs("a"))
-        #expect(rig.audio.pitch == -4)
-        await rig.play([episode("e")])
-        #expect(rig.audio.pitch == 0 && rig.audio.speed == 0.8)
-        rig.settings.value.muted = true
-        rig.player.apply(rig.settings.value)
-        #expect(rig.audio.pitch == 0, "another setting leaves it")
-        rig.settings.value.pitch = 2
-        rig.player.apply(rig.settings.value)
-        #expect(rig.audio.pitch == 0)
-        await rig.play(songs("b"))
-        #expect(rig.audio.pitch == 2)
-    }
 }

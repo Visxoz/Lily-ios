@@ -5,8 +5,6 @@ public struct Settings: Codable, Equatable, Sendable {
     static let equaliserFrequencies: [Float] = [31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000]
     /// In the order Settings offers them.
     public static let speeds = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3]
-    /// Semitones either way
-    public static let pitches = -12...12
     /// The crossfade lengths Settings offers, in seconds.
     public static let crossfadeLengths: [Double] = [1, 2, 3, 4, 5, 6, 8, 10, 12]
     /// The audio cache caps Settings offers, in bytes.
@@ -46,8 +44,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var audioCacheBytes: Int64 = 500_000_000
     /// One of `speeds`, keeping the pitch
     public var speed = 1.0
-    /// Semitones up or down, one of pitches, keeping the speed
-    public var pitch = 0
     public var autoplay = true
     /// Radios and autoplay leave out longer songs, 0 for no limit
     public var radioMaxMinutes = 0
@@ -135,15 +131,6 @@ public struct Settings: Codable, Equatable, Sendable {
 
     public func quality(metered: Bool) -> AudioQuality {
         metered ? meteredQuality : quality
-    }
-
-    /// The preset speed and pitch match, nil for none, setting nil goes back to 1x and no shift
-    public var speedPreset: SpeedPreset? {
-        get { SpeedPreset.allCases.first { $0.speed == speed && $0.pitch == pitch } }
-        set {
-            guard newValue != speedPreset else { return }
-            (speed, pitch) = newValue.map { ($0.speed, $0.pitch) } ?? (1, 0)
-        }
     }
 
     /// Blocks `artist`, or unblocks it, answering whether it is now blocked.
@@ -308,7 +295,6 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&pauseAtZeroVolume, .pauseAtZeroVolume)
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }
         file.read(&speed, .speed) { Self.speeds.contains($0) }
-        file.read(&pitch, .pitch) { Self.pitches.contains($0) }
         file.read(&autoplay, .autoplay)
         file.read(&radioMaxMinutes, .radioMaxMinutes) { Self.radioLengths.contains($0) }
         file.read(&radioSongsOnly, .radioSongsOnly)

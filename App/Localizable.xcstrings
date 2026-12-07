@@ -9132,66 +9132,66 @@
         }
       }
     },
-    "Blends briefly into the song you skip to, rather than cutting. At 1× speed and the song's own pitch only." : {
+    "Blends briefly into the song you skip to, rather than cutting. At 1× speed only." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Blendet kurz in den Titel über, zu dem du springst, statt hart zu schneiden. Nur bei 1× Geschwindigkeit und der Originaltonhöhe des Titels."
+            "value" : "Blendet kurz in den Titel über, zu dem du springst, statt hart zu schneiden. Nur bei 1× Geschwindigkeit."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hace un breve fundido con la canción a la que saltas, en lugar de cortar. Solo a velocidad 1× y con el tono original de la canción."
+            "value" : "Hace un breve fundido con la canción a la que saltas, en lugar de cortar. Solo a velocidad 1×."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enchaîne brièvement avec le morceau choisi au lieu de couper net. Uniquement à vitesse 1× et à la hauteur d’origine du morceau."
+            "value" : "Enchaîne brièvement avec le morceau choisi au lieu de couper net. À vitesse 1× uniquement."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sfuma brevemente nel brano a cui passi, invece di tagliare. Solo a velocità 1× e con l’intonazione originale del brano."
+            "value" : "Sfuma brevemente nel brano a cui passi, invece di tagliare. Solo a velocità 1×."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "途切れさせずに、スキップ先の曲へ短くクロスフェードします。再生速度が1×で、曲本来のピッチのときのみ。"
+            "value" : "途切れさせずに、スキップ先の曲へ短くクロスフェードします。再生速度が1×のときのみ。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "건너뛸 때 바로 끊지 않고 다음 노래로 짧게 자연스럽게 넘어갑니다. 1× 속도와 노래 본래의 음높이에서만 작동합니다."
+            "value" : "건너뛸 때 바로 끊지 않고 다음 노래로 짧게 자연스럽게 넘어갑니다. 1× 속도에서만 작동합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Faz uma breve fusão com a música para a qual você pula, em vez de cortar. Só na velocidade 1× e no tom original da música."
+            "value" : "Faz uma breve fusão com a música para a qual você pula, em vez de cortar. Só na velocidade 1×."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "При пропуске песни звук плавно переходит в новую, без резкого обрыва. Только на скорости 1× и с исходной высотой тона."
+            "value" : "При пропуске песни звук плавно переходит в новую, без резкого обрыва. Только на скорости 1×."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atladığınız parçaya birden kesmek yerine kısa bir geçişle bağlanır. Yalnızca 1× hızda ve parçanın kendi perdesinde."
+            "value" : "Atladığınız parçaya birden kesmek yerine kısa bir geçişle bağlanır. Yalnızca 1× hızda."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "跳到另一首歌曲时短暂交叉过渡，而非直接切换。仅限 1× 速度和原始音调。"
+            "value" : "跳到另一首歌曲时短暂交叉过渡，而非直接切换。仅限 1× 速度。"
           }
         }
       }
@@ -21512,70 +21512,6 @@
         }
       }
     },
-    "Higher or lower in semitones, keeping the speed." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Höher oder tiefer in Halbtönen, bei gleicher Geschwindigkeit."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Más agudo o más grave en semitonos, sin cambiar la velocidad."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plus aigu ou plus grave, en demi-tons, sans changer la vitesse."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Più alta o più bassa, in semitoni, mantenendo la velocità."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再生速度を保ったまま、半音単位で音程を上げ下げします。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "속도를 유지하며 반음 단위로 높이거나 낮춥니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mais agudo ou mais grave em semitons, mantendo a velocidade."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выше или ниже на полутоны, без изменения скорости."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hızı koruyarak yarım ton adımlarıyla daha tiz ya da daha pes."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以半音为单位升高或降低，速度保持不变。"
-          }
-        }
-      }
-    },
     "History" : {
       "localizations" : {
         "de" : {
@@ -31634,70 +31570,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已在资料库中置顶"
-          }
-        }
-      }
-    },
-    "Pitch" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tonhöhe"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tono"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hauteur"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intonazione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ピッチ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "음높이"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tom"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Высота тона"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Perde"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音调"
           }
         }
       }
@@ -44350,198 +44222,6 @@
         }
       }
     },
-    "Slowed" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verlangsamt"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ralentizado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ralenti"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rallentato"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スロー"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "느리게"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Desacelerado"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Замедленно"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Yavaşlatılmış"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "降速"
-          }
-        }
-      }
-    },
-    "Slowed and sped up" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verlangsamt und beschleunigt"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ralentizado y acelerado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ralenti et accéléré"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rallentato e accelerato"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スロー/スピードアップ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "느리게 및 빠르게 재생"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Desacelerado e Acelerado"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Замедление и ускорение"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Yavaşlatılmış ve Hızlandırılmış"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "降速和加速"
-          }
-        }
-      }
-    },
-    "Slower and lower, or faster and higher, as a record played at another speed." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Langsamer und tiefer oder schneller und höher, wie eine Schallplatte mit anderer Geschwindigkeit."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Más lento y grave, o más rápido y agudo, como un disco a otra velocidad."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plus lent et plus grave, ou plus rapide et plus aigu, comme un disque lu à une autre vitesse."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Più lento e più grave, o più veloce e più acuto, come un disco suonato a un’altra velocità."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "別の速度で再生したレコードのように、遅く低く、または速く高くします。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다른 속도로 재생한 레코드처럼 느리고 낮게, 또는 빠르고 높게 재생합니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mais lento e grave, ou mais rápido e agudo, como um disco tocado em outra velocidade."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Медленнее и ниже или быстрее и выше, как пластинка на другой скорости."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Başka bir hızda çalınan bir plak gibi daha yavaş ve pes ya da daha hızlı ve tiz."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "放慢并降调，或加快并升调，如同以另一种转速播放唱片。"
-          }
-        }
-      }
-    },
     "Smart Shuffle" : {
       "localizations" : {
         "de" : {
@@ -45691,70 +45371,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "来源：%@"
-          }
-        }
-      }
-    },
-    "Sped up" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Beschleunigt"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Acelerado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Accéléré"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Accelerato"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スピードアップ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "빠르게"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Acelerado"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ускоренно"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hızlandırılmış"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "加速"
           }
         }
       }

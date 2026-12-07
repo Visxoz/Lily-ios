@@ -128,9 +128,6 @@ extension PlayerController {
 
     func applySpeed() {
         updateShowSpeed()
-        // Speech is never shifted, set before the speed guard returns early
-        let pitch = current?.isEpisode == true ? 0 : settings.value.pitch
-        if audio.pitch != pitch { audio.pitch = pitch }
         let wanted = showSpeed ?? settings.value.speed
         guard audio.speed != wanted else { return }
         audio.speed = wanted

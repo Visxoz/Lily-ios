@@ -13,7 +13,6 @@ final class AudioGraph {
     private var level: Float = 1
     private var silenced = false
     private(set) var speed = 1.0
-    private var pitch = 0
     private var reverbPreset: AVAudioUnitReverbPreset?
 
     /// Renders into `offlineFormat` on demand rather than to the device, for tests.
@@ -32,9 +31,9 @@ final class AudioGraph {
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         let format = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2)
         // A standard format gives the engine no reason to refuse
-        // At 1x and no shift the time-pitch stays out, leaving the decoder's sound untouched
+        // At 1x the time-pitch stays out, leaving the decoder's sound untouched
         var chain: [AVAudioNode] = [mixer]
-        if stretching { chain.append(timePitch) }
+        if speed != 1 { chain.append(timePitch) }
         // Ahead of the limiter, which catches the level it adds
         if reverbPreset != nil { chain.append(reverb) }
         chain += [sound, engine.outputNode]
@@ -109,25 +108,10 @@ final class AudioGraph {
 
     /// True if the time-pitch joined or left the path, which stops the engine
     func setSpeed(_ speed: Double) -> Bool {
-        let was = stretching
+        let rewired = (speed == 1) != (self.speed == 1)
         self.speed = speed
         timePitch.rate = Float(speed)
-        return rewireTimePitch(was)
-    }
-
-    /// In semitones, true as for setSpeed
-    func setPitch(_ semitones: Int) -> Bool {
-        let was = stretching
-        pitch = semitones
-        timePitch.pitch = Float(semitones * 100)
-        return rewireTimePitch(was)
-    }
-
-    /// Whether the time pitch unit is in the path
-    private var stretching: Bool { speed != 1 || pitch != 0 }
-
-    private func rewireTimePitch(_ was: Bool) -> Bool {
-        guard stretching != was else { return false }
+        guard rewired else { return false }
         // So sound held from a stretch at the old speed never plays
         rewire(resetting: timePitch)
         return true
@@ -168,9 +152,9 @@ final class AudioGraph {
 
     /// With the player stopped, held sound and the reverb's tail ring on unless `dropping`
     func resetSound(dropping: Bool) {
-        guard dropping || (!stretching && reverbPreset == nil) else { return }
+        guard dropping || (speed == 1 && reverbPreset == nil) else { return }
         unit?.change { $0.resets &+= 1 }
-        if stretching { timePitch.reset() }
+        if speed != 1 { timePitch.reset() }
         // Leaves about a tenth of the tail, which the new sound covers
         if reverbPreset != nil { reverb.reset() }
     }
@@ -180,14 +164,13 @@ final class AudioGraph {
 
     /// Song seconds of the player's sound not yet heard
     var held: Double {
-        stretching ? Self.heldSeconds : 0
+        speed == 1 ? 0 : Self.heldSeconds
     }
 
     func adoptSettings(of old: AudioGraph) {
         setLevel(old.level)
         if let wanted = old.unit?.wanted { unit?.change { $0 = wanted } }
         _ = setSpeed(old.speed)
-        _ = setPitch(old.pitch)
         _ = setReverb(old.reverbPreset)
     }
 
