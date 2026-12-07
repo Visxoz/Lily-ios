@@ -3,28 +3,28 @@ import AVFoundation
 final class Track {
     let item: AudioItem
     let loudnessGain: Float
-    /// The normalisation gain its last buffer ended on, so a setting change ramps from there.
+    /// The normalisation gain its last buffer ended on, so a setting change ramps from there
     var gain: Float?
     let loader: StreamLoader
-    /// `play` started it, so its first sound is announced as `started`.
+    /// `play` started it, so its first sound is announced as `started`
     let announcesStart: Bool
     var download: Task<Void, Never>?
     private(set) var isCancelled = false
     private(set) var source: (any PacketSource)?
     private(set) var decoder: PacketDecoder?
-    /// Stereo, at its own rate.
+    /// Stereo, at its own rate
     private(set) var bufferFormat: AVAudioFormat?
     private(set) var failure: AudioFailure?
-    /// Its last frame has been decoded, or it failed.
+    /// Its last frame has been decoded, or it failed
     private(set) var finished = false
     /// A buffer of it is scheduled and, unless paused, the output has started
     var hasSounded = false
     private(set) var leadTrimmed: Bool
     /// Where its trailing silence is cut, nil plays to its last frame
     var stopAt: Int64?
-    /// Automix's varispeed, read in place of the decoder's frames while it plays.
+    /// Automix's varispeed, read in place of the decoder's frames while it plays
     private(set) var warp: Varispeed.Reader?
-    /// Automix's analyses, kept as each decodes seconds of the file.
+    /// Automix's analyses, kept as each decodes seconds of the file
     var analyses: AutomixAnalyses
     /// Those kept for this play alone, so the next tries again
     var unsaved: Set<AutomixAnalyses.Window> = []
@@ -34,13 +34,13 @@ final class Track {
     /// Crossfade's sound end, found once
     var foundEnd: Int64?
     private var startAt: Double
-    /// The file's first bytes, until there are enough to tell its container.
+    /// The file's first bytes, until there are enough to tell its container
     private var head = Data()
     private var parsed: Int64 = 0
     /// Lists packets from a seek point past those listed from the file's start, so a seek ahead plays once its own
-    /// bytes arrive rather than every byte before them.
+    /// bytes arrive rather than every byte before them
     private var seekRun: (source: any PacketSource, start: Int64, parsed: Int64)?
-    /// A seek run failed to parse, so later seeks wait for the bytes from the start.
+    /// A seek run failed to parse, so later seeks wait for the bytes from the start
     private var runsFail = false
     private static let pullLength = 256 << 10
 
@@ -54,24 +54,24 @@ final class Track {
         analyses = item.analyses?.fresh(modelling: modelling) ?? AutomixAnalyses()
         // Opened past its start, so it has no lead to trim
         leadTrimmed = startAt != 0
-        // A warmed or kept loader may have followed another track's seek.
+        // A warmed or kept loader may have followed another track's seek
         loader.readPosition = 0
     }
 
     var sampleRate: Double? { decoder?.sampleRate }
-    /// In song frames, through any varispeed.
+    /// In song frames, through any varispeed
     var position: Int64 { warp?.position ?? decoder?.position ?? 0 }
 
-    /// The item's length in frames, once its file is complete.
+    /// The item's length in frames, once its file is complete
     var length: Int64? { decoder?.length(of: state) }
 
-    /// Its length in seconds: exact once its file is complete, else as its container states.
+    /// Its length in seconds, exact once its file is complete, else as its container states
     var duration: Double? {
         guard let rate = sampleRate, let length else { return source?.format?.duration }
         return Double(length) / rate
     }
 
-    /// Where the bytes held from the read position run to, as a fraction of the file.
+    /// Where the bytes held from the read position run to, as a fraction of the file
     var bufferedFraction: Double {
         loader.isComplete ? 1 : loader.total > 0 ? Double(loader.runEnd(from: loader.readPosition)) / Double(loader.total) : 0
     }
@@ -83,7 +83,7 @@ final class Track {
         for task in beatTasks { task.cancel() }
     }
 
-    /// With no decoder yet nothing more can play; with one, it plays what it has and ends.
+    /// With no decoder yet nothing more can play, with one it plays what it has and ends
     func fail(_ failure: AudioFailure) {
         if self.failure == nil {
             self.failure = failure
@@ -106,7 +106,7 @@ final class Track {
             }
             try bytes.withUnsafeBytes { try source?.parse($0) }
             parsed += Int64(bytes.count)
-            // Left here rather than at the next supply, so a fade planned before it sees one timeline.
+            // Left here rather than at the next supply, so a fade planned before it sees one timeline
             if let run = seekRun, parsed >= run.parsed {
                 leaveRun()
             }
@@ -121,7 +121,7 @@ final class Track {
         }
     }
 
-    /// Starts again at `seconds`, or there once the decoder opens.
+    /// Starts again at `seconds`, or there once the decoder opens
     func seek(to seconds: Double) {
         finished = false
         warp = nil
@@ -133,7 +133,7 @@ final class Track {
         decoder.seek(to: Int64((seconds * decoder.sampleRate).rounded()))
     }
 
-    /// Through any varispeed, which reads silence past the decoder's end.
+    /// Through any varispeed, which reads silence past the decoder's end
     func supply() -> PacketDecoder.Supply {
         guard let warp, let decoder else { return decoded() }
         while warp.render() == 0 {
@@ -155,12 +155,12 @@ final class Track {
         if let warp { warp.consume(count) } else { decoder?.consume(count) }
     }
 
-    /// Plays on from here at `curve`'s speeds.
+    /// Plays on from here at `curve`'s speeds
     func startWarp(_ curve: Varispeed) {
         warp = Varispeed.Reader(curve: curve, from: position)
     }
 
-    /// Carries on at its own speed from the song frame the varispeed reached.
+    /// Carries on at its own speed from the song frame the varispeed reached
     func leaveWarp() {
         guard let warp else { return }
         self.warp = nil
@@ -168,7 +168,7 @@ final class Track {
         decoder?.seek(to: warp.position)
     }
 
-    /// A failed download ends the item where its bytes ran out.
+    /// A failed download ends the item where its bytes ran out
     private func decoded() -> PacketDecoder.Supply {
         guard let decoder, !finished else { return .ended }
         aim()
@@ -193,7 +193,7 @@ final class Track {
         warp?.channels ?? decoder?.stereo
     }
 
-    /// Cut so a blend brings in music rather than silence. False while waiting on the file.
+    /// Cut so a blend brings in music rather than silence, false while waiting on the file
     func trimLeadingSilence(limit: Int64) -> Bool {
         guard !leadTrimmed else { return true }
         guard let decoder else { return false }
@@ -219,7 +219,7 @@ final class Track {
     }
 
     /// Decodes from `frame` on a decoder of its own, so playback's stays put, handing `body` each run of frames and
-    /// the frame it starts on until it returns false. False if that decoder can't open or waits on bytes.
+    /// the frame it starts on until it returns false, false if that decoder can't open or waits on bytes
     func scan(from frame: Int64, _ body: (Crossfade.Channels, Int, Int64) -> Bool) -> Bool {
         guard let format = source?.format, let scanner = try? PacketDecoder(source: format, file: loader.reader) else { return false }
         scanner.seek(to: frame)
@@ -241,7 +241,7 @@ final class Track {
     private func aim() {
         guard let source, let decoder else { return }
         if let from = decoder.seekingFrom {
-            // The first point is the first packet's, which the bytes from the start reach first anyway.
+            // The first point is the first packet's, which the bytes from the start reach first anyway
             if from >= source.packets.frames, !runsFail, !loader.isComplete,
                let point = source.seekPoints.dropFirst().last(where: { $0.frame <= from }), point.offset > parsed,
                point.offset < loader.total {
@@ -271,7 +271,7 @@ final class Track {
         }
     }
 
-    /// Hands the decoder back to the packets listed from the start.
+    /// Hands the decoder back to the packets listed from the start
     private func leaveRun() {
         guard let run = seekRun else { return }
         seekRun = nil
@@ -281,7 +281,7 @@ final class Track {
         }
     }
 
-    /// A seek run's packets lie in the bytes held from its start, and its padding is never known.
+    /// A seek run's packets lie in the bytes held from its start, and its padding is never known
     private var decodingState: PacketDecoder.SourceState {
         guard let run = seekRun else { return state }
         return PacketDecoder.SourceState(
@@ -289,7 +289,7 @@ final class Track {
         )
     }
 
-    /// Complete once every byte has been both downloaded and read by the container.
+    /// Complete once every byte has been both downloaded and read by the container
     var state: PacketDecoder.SourceState {
         PacketDecoder.SourceState(
             packets: source?.packets ?? PacketIndex(),

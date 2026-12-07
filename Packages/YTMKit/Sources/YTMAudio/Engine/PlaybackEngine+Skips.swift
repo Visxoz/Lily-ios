@@ -19,6 +19,8 @@ extension PlaybackEngine {
             clear()
             return true
         }
+        // The same file, so what this play found of it carries over rather than being analysed again and read differently
+        if within { (track.analyses, track.unsaved, track.foundEnd) = (from.analyses, from.unsaved, from.foundEnd) }
         skippedFrom = from
         hear(track, from: seconds)
         // Offline has no clock, so the caller cuts the wait

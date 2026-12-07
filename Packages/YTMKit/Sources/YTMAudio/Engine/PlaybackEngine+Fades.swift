@@ -4,6 +4,8 @@ import Foundation
 extension PlaybackEngine {
     /// Seconds to spare past the tail's analysis before a blend waits no longer for the beat model
     private static let beatWaitSeconds = 3.0
+    /// Song seconds Automix's reach adds so the next item is asked of the beat model early enough to answer in time
+    static let beatModelSeconds = 10.0
 
     /// Nil goes back to the onsets alone and frees the model, as does a model that will not load
     func useBeatModel(_ url: URL?) {
@@ -15,8 +17,8 @@ extension PlaybackEngine {
         }
     }
 
-    /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does. A next item of
-    /// another rate follows with a gap instead.
+    /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does, a next item of
+    /// another rate follows with a gap instead
     func planFade() {
         guard plan == nil, let next, next.leadTrimmed, let track = producing,
               let rate = track.sampleRate, next.sampleRate == rate, let songLength = track.length else { return }
@@ -43,14 +45,14 @@ extension PlaybackEngine {
             let voices = Automix.Voices(
                 nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: Double(next.position) / rate, rate: rate
             )
-            // Within what is yet to be scheduled, so the beats still land together.
+            // Within what is yet to be scheduled, so the beats still land together
             let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices)
-            // The tail's frames counted from the item's, and the varispeed from as far back as its taps reach.
+            // The tail's frames counted from the item's, and the varispeed from as far back as its taps reach
             let tailStart = found - Int64(tail.frames)
             (end, length, style) = (found, Int64(mix.frames), mix.style)
             warp = mix.warp.map { (tailStart + Int64($0.start) - Int64(Varispeed.reach), $0.curve) }
         }
-        // What is scheduled already plays as it is, so a late plan shortens a crossfade; Automix plans within it.
+        // What is scheduled already plays as it is, so a late plan shortens a crossfade, Automix plans within it
         let start = max(warp?.start ?? end - length, track.position)
         let frames = warp == nil ? max(end - start, 0) : length
         plan = FadePlan(
@@ -59,7 +61,7 @@ extension PlaybackEngine {
         )
     }
 
-    /// Each window's answer, even a failure, makes its analysis unless the track is gone, and the next fill plans
+    /// Each window's answer, even a failure, makes its analysis unless the track is gone, and the blend is planned
     /// with it
     private func askBeats(_ track: Track, _ tracker: any BeatTracking) {
         for (window, mel) in track.takeMels() {
@@ -72,8 +74,16 @@ extension PlaybackEngine {
                 }
                 // A prediction under way still answers after a cancel
                 guard !track.isCancelled else { return }
-                track.answered(window, seed: answer.seed, modelled: answer.modelled)
-                if track === producing || track === next { fill() }
+                let seeded = track.answered(window, seed: answer.seed, modelled: answer.modelled)
+                guard track === producing || track === next else { return }
+                // A plan made on the onsets is made again with the beats while what is scheduled stops short of its
+                // start, the old one kept should none be made
+                if seeded, window == (track === producing ? .tail : .intro), let old = plan, old.from.position < old.start {
+                    plan = nil
+                    planFade()
+                    if plan == nil { plan = old }
+                }
+                fill()
             })
         }
     }

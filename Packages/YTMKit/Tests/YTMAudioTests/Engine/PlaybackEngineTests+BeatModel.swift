@@ -21,6 +21,40 @@ private final class Beatless: BeatTracking {
     func seed(_ mel: [Float]) async throws -> Automix.Seed? { nil }
 }
 
+/// A beat model held until let go, then hearing the clicks in the mel `shift` seconds late, so its grid is told from
+/// the onsets', or no steady beat unless `hears`
+private final class Late: BeatTracking {
+    static let shift = 0.1
+    let released = Mutex(false)
+    let hears: Bool
+
+    init(hears: Bool = true) {
+        self.hears = hears
+    }
+
+    func seed(_ mel: [Float]) async throws -> Automix.Seed? {
+        while !released.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        guard hears else { return nil }
+        // Each frame's loudness over the window's mean, so the clicks peak
+        let bands = BeatMel.bands
+        let loudness = stride(from: 0, to: mel.count, by: bands).map { mel[$0..<$0 + bands].reduce(0, +) }
+        let mean = loudness.reduce(0, +) / Float(loudness.count)
+        let heard = Automix.seed(beats: loudness.map { $0 - mean }, downbeats: [Float](repeating: -1, count: loudness.count))
+        return heard.map { Automix.Seed(times: $0.times.map { $0 + Self.shift }, downbeats: [], gap: $0.gap) }
+    }
+}
+
+/// A plan's mixer held so one made later cannot take its place in memory, read on the engine's queue alone
+private final class Kept: @unchecked Sendable {
+    let mixer: Automix.Mixer?
+
+    init(_ mixer: Automix.Mixer?) {
+        self.mixer = mixer
+    }
+}
+
 extension PlaybackEngineTests {
     private func modelFiles() throws -> [String: Data] {
         ["one": try Fixtures.opusWebM(clicks(120, seconds: 40)), "two": try Fixtures.opusWebM(clicks(123, seconds: 15))]
@@ -50,6 +84,68 @@ extension PlaybackEngineTests {
         }
         #expect(modelled, "both windows kept as the model's")
         await expectHeard(answered.playback)
+    }
+
+    @Test func plansAgainWithTheModelsBeatsBeforeTheBlend() async throws {
+        let late = Late()
+        defer { late.released.withLock { $0 = true } }
+        let playback = try await plannedVarispeed(try modelFiles(), tracker: late).playback
+        let (onsets, kept) = await playback.state { engine in (engine.producing?.beatAsks[.tail]?.unseeded?.beats, Kept(engine.plan?.mixer)) }
+        late.released.withLock { $0 = true }
+        await answers(playback)
+        let (remade, modelled, tail) = await playback.state { engine in
+            (
+                engine.plan.map { $0.mixer !== kept.mixer } == true,
+                engine.producing?.analyses.fresh(modelling: true)?.tail != nil && engine.next?.analyses.fresh(modelling: true)?.intro != nil,
+                engine.producing?.analyses.tail?.analysis.beats
+            )
+        }
+        #expect(remade, "planned again on the model's beats")
+        #expect(modelled, "both windows kept as the model's")
+        let seeded = try #require(tail, "the model's grid")
+        let unseeded = try #require(onsets, "the onsets' grid")
+        // Both from the meter's first frame, so the model's lies its shift past the clicks the onsets found
+        let off = (seeded.first - unseeded.first - Late.shift * Fixtures.rate).truncatingRemainder(dividingBy: seeded.period)
+        #expect(abs(seeded.period - unseeded.period) < 0.01 * unseeded.period, "\(seeded) against \(unseeded)")
+        #expect(min(abs(off), seeded.period - abs(off)) < Fixtures.rate / BeatMel.framesPerSecond, "\(seeded) against \(unseeded)")
+    }
+
+    @Test func keepsTheOnsetsPlanWhenTheModelHearsNoBeat() async throws {
+        let late = Late(hears: false)
+        defer { late.released.withLock { $0 = true } }
+        let playback = try await plannedVarispeed(try modelFiles(), tracker: late).playback
+        let kept = await playback.state { Kept($0.plan?.mixer) }
+        late.released.withLock { $0 = true }
+        await answers(playback)
+        let left = await playback.state { engine in kept.mixer.map { $0 === engine.plan?.mixer } == true }
+        #expect(left, "the onsets' plan stands")
+    }
+
+    @Test func leavesABlendUnderWayAsPlannedOnTheOnsets() async throws {
+        let late = Late()
+        defer { late.released.withLock { $0 = true } }
+        let playback = try await plannedVarispeed(try modelFiles(), tracker: late).playback
+        for _ in 0..<400 where await playback.state({ $0.producing?.warp == nil && $0.fade == nil }) {
+            _ = await playback.render(seconds: 0.1)
+        }
+        try #require(await playback.state { $0.producing?.warp != nil && $0.plan != nil }, "mid varispeed")
+        let kept = await playback.state { Kept($0.plan?.mixer) }
+        late.released.withLock { $0 = true }
+        await answers(playback)
+        let (left, modelled) = await playback.state { engine in
+            (
+                kept.mixer.map { $0 === engine.plan?.mixer || $0 === engine.fade?.mixer } == true,
+                (engine.fade?.from ?? engine.producing)?.analyses.fresh(modelling: true)?.tail != nil
+            )
+        }
+        #expect(left, "the varispeed carries on as planned")
+        #expect(modelled, "the answer still kept")
+    }
+
+    /// Waits for every window asked of the beat model to be answered
+    private func answers(_ playback: OfflinePlayback) async {
+        let asks = await playback.state { engine in [engine.producing, engine.next, engine.fade?.from].flatMap { $0?.beatTasks ?? [] } }
+        for ask in asks { await ask.value }
     }
 
     /// Both windows kept with a tone and no voice heard in clicks

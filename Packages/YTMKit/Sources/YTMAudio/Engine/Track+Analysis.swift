@@ -71,7 +71,7 @@ extension Track {
         if let ask = beatAsks[.tail] { return modelling ? nil : foundEnd.map { (end: $0, analysis: unseeded(.tail, ask)) } }
         guard let length, let rate = sampleRate else { return nil }
         let cut = max(length - limit, 0)
-        let measured = modelling ? max(frames, Int64(BeatMel.seconds * rate)) : frames
+        let measured = Self.decoding(frames, rate: rate, modelling: modelling)
         let (from, meterFrom) = (max(cut - measured, 0), max(cut - frames, 0))
         var meters = Meters(rate: rate, frames: Int(limit + frames))
         let mel = modelling ? BeatMel(rate: rate, seconds: Double(length - from) / rate) : nil
@@ -82,20 +82,10 @@ extension Track {
             meters.add((channels.left + skip, channels.right + skip), count: count - skip)
         }) else { return nil }
         foundEnd = end
-        let analysed = Int(end - meterFrom)
-        if let mel, meters.meter.frames > 0 {
-            mel.finish()
-            // The 30 s whose last frame is centred at or before the sound end
-            let first = Int(Double(end - from) / rate * BeatMel.framesPerSecond) + 1 - BeatMel.windowFrames
-            let start = Double(from - meterFrom) + Double(first) * rate / BeatMel.framesPerSecond
-            beatAsks[.tail] = meters.ask(frames: analysed, start: start, mel: mel.window(from: first))
-            return nil
-        }
-        let ask = meters.ask(frames: analysed)
-        let analysis = ask.analysis()
-        // One that would not decode or classify is not saved, so the next play tries again
-        keep(.tail, analysis, modelled: false, saving: ask.heard && meters.meter.frames > 0)
-        return (end, analysis)
+        // The 30 s whose last frame is centred at or before the sound end
+        let first = Int(Double(end - from) / rate * BeatMel.framesPerSecond) + 1 - BeatMel.windowFrames
+        let start = Double(from - meterFrom) + Double(first) * rate / BeatMel.framesPerSecond
+        return analyse(.tail, meters, frames: Int(end - meterFrom), mel: mel, from: first, start: start).map { (end: end, analysis: $0) }
     }
 
     /// Automix's analysis of its next `frames` from the lead trimmed, nil until their bytes have arrived, `modelling`
@@ -104,9 +94,9 @@ extension Track {
         if let intro = analyses.intro { return intro }
         if let ask = beatAsks[.intro] { return modelling ? nil : unseeded(.intro, ask) }
         guard leadTrimmed, let rate = sampleRate, let source, let format = source.format else { return nil }
-        let scanned = modelling ? max(frames, Int64(BeatMel.seconds * rate)) : frames
-        // Each try decodes all that has arrived, so it waits until the decoder can reach the last packet: its bytes
-        // on disk, and another listed after it, as the last listed waits for its padding.
+        let scanned = Self.decoding(frames, rate: rate, modelling: modelling)
+        // Each try decodes all that has arrived, so it waits until the decoder can reach the last packet, its bytes
+        // on disk and another listed after it, as the last listed waits for its padding
         if !state.complete {
             let packets = source.packets
             guard let (last, _) = packets.packet(holding: position + scanned + format.leadingFrames), last + 1 < packets.count,
@@ -123,15 +113,29 @@ extension Track {
             fed += taken
             return fed < total
         }) else { return nil }
-        let metered = meters.meter.frames
-        if let mel, metered > 0 {
+        return analyse(.intro, meters, frames: meters.meter.frames, mel: mel)
+    }
+
+    /// The frames decoded for a window of `frames`, the model's 30 s at least while `modelling`
+    private static func decoding(_ frames: Int64, rate: Double, modelling: Bool) -> Int64 {
+        modelling ? max(frames, Int64(BeatMel.seconds * rate)) : frames
+    }
+
+    /// Hands the model `mel`'s window from its frame `first`, `start` frames into the meters', nil until it answers,
+    /// else keeps the analysis from the onsets alone
+    private func analyse(
+        _ window: AutomixAnalyses.Window, _ meters: Meters, frames: Int, mel: BeatMel?, from first: Int = 0, start: Double = 0
+    ) -> Automix.Analysis? {
+        let metered = meters.meter.frames > 0
+        if let mel, metered {
             mel.finish()
-            beatAsks[.intro] = meters.ask(frames: metered, mel: mel.window(from: 0))
+            beatAsks[window] = meters.ask(frames: frames, start: start, mel: mel.window(from: first))
             return nil
         }
-        let ask = meters.ask(frames: metered)
+        let ask = meters.ask(frames: frames)
         let analysis = ask.analysis()
-        keep(.intro, analysis, modelled: false, saving: ask.heard)
+        // One that would not decode or classify is not saved, so the next play tries again
+        keep(window, analysis, modelled: false, saving: ask.heard && metered)
         return analysis
     }
 
@@ -147,11 +151,13 @@ extension Track {
     }
 
     /// A window's analysis from the beat model's answer, from the onsets alone should it give no grid in the window,
-    /// `modelled` false for a failure so the model is asked again next play
-    func answered(_ window: AutomixAnalyses.Window, seed: Automix.Seed?, modelled: Bool) {
-        guard let ask = beatAsks.removeValue(forKey: window), let rate = sampleRate else { return }
+    /// `modelled` false for a failure so the model is asked again next play, true when its grid was kept
+    @discardableResult
+    func answered(_ window: AutomixAnalyses.Window, seed: Automix.Seed?, modelled: Bool) -> Bool {
+        guard let ask = beatAsks.removeValue(forKey: window), let rate = sampleRate else { return false }
         let seeded = seed?.beats(rate: rate, from: ask.start, within: ask.frames).map { ask.analysis(seed: $0) }
         keep(window, seeded ?? ask.unseeded ?? ask.analysis(), modelled: modelled, saving: ask.heard)
+        return seeded != nil
     }
 
     /// The window's analysis from its onsets alone, made once for a blend that waits for the model no longer
