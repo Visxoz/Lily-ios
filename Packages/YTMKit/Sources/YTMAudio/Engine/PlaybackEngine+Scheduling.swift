@@ -24,7 +24,11 @@ extension PlaybackEngine {
             if let fade {
                 return mixedBuffer(track, under: fade)
             }
-            planFade()
+            // Automix analyses for long enough to hold up a first sound, so ones not yet kept wait for a cushion
+            let analysed = track.analyses.tail != nil && next?.analyses.intro != nil
+            if nextTransition != .automix || analysed || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds) {
+                planFade()
+            }
             var limit = frames(Self.bufferSeconds)
             if let plan, plan.from === track {
                 if let curve = plan.curve, track.warp == nil, track.position >= plan.start {

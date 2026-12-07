@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+@testable import YTMAudio
+
+/// A tone whose chroma is the profile of its key
+func keyTone(_ tonic: Int, minor: Bool = false, cents: Float = 0) -> Automix.Tone {
+    let profile = minor ? Automix.Tone.minor : Automix.Tone.major
+    return Automix.Tone(chroma: (0..<12).map { profile[($0 - tonic + 12) % 12] }, cents: cents)
+}
+
+struct ToneMeterTests {
+    /// Mono through a meter in uneven pieces as decoders hand them
+    private func measured(_ samples: [Float]) throws -> Automix.Tone? {
+        let meter = try #require(ToneMeter(rate: Fixtures.rate))
+        Fixtures.feed(samples) { meter.add($0, count: $1) }
+        return meter.tone()
+    }
+
+    private func harmony(_ out: Automix.Tone?, _ next: Automix.Tone?, speed: Double = 1) -> Automix.Harmony {
+        Automix.harmony(out: out?.key, next: next?.key, speed: speed)
+    }
+
+    /// C, F, G and C major triads around middle C for two and a half seconds each, sharp by cents and sped up by speed
+    private func cadence(cents: Double, speed: Double = 1) -> [Float] {
+        let chords: [[Double]] = [[60, 64, 67], [60, 65, 69], [59, 62, 67], [60, 64, 67]]
+        let length = Int(2.5 * Fixtures.rate)
+        return chords.flatMap { notes in
+            let hz = notes.map { 440 * pow(2, ($0 - 69 + cents / 100) / 12) * speed }
+            return (0..<length).map { n in Float(hz.reduce(0) { $0 + 0.2 * sin(2 * .pi * $1 * Double(n) / Fixtures.rate) }) }
+        }
+    }
+
+    @Test func readsADetunedCadencesKeyAndTuning() throws {
+        let tone = try #require(try measured(cadence(cents: 30)))
+        let key = try #require(tone.key)
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
+        #expect(abs(tone.cents - 30) < 3, "\(tone.cents) cents")
+    }
+
+    @Test func readsASemitoneUpWhenSpedUpByOne() throws {
+        let tone = try #require(try measured(cadence(cents: 30, speed: pow(2, 1.0 / 12))))
+        let key = try #require(tone.key)
+        #expect(key.tonic == 1 && !key.minor && key.confident, "\(key)")
+        #expect(abs(tone.cents - 30) < 3, "\(tone.cents) cents")
+    }
+
+    @Test func hearsNoKeyInNoise() throws {
+        for seed in UInt32(1)...4 {
+            let tone = try measured(Fixtures.noise(frames: 12 * Int(Fixtures.rate), seed: seed))
+            #expect(tone?.key?.confident == false, "seed \(seed)")
+        }
+    }
+
+    @Test func hearsNothingInSilence() throws {
+        #expect(try measured([Float](repeating: 0, count: 96_000)) == nil)
+    }
+
+    @Test func leavesHumUnderTheSoundEndOut() throws {
+        // 20 s of D sharp quieter than silence after the cadence, as a tail is fed past its sound end
+        let hum = (0..<20 * Int(Fixtures.rate)).map { Float(0.0007 * sin(2 * .pi * 311.13 * Double($0) / Fixtures.rate)) }
+        let key = try #require(try measured(cadence(cents: 0) + hum)?.key)
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
+    }
+
+    @Test func staysSureOfAKeyWhoseRunnerUpIsItsRelative() throws {
+        // C major and A minor alike share the notes, C and G do not
+        let blend = { (other: Automix.Tone) in
+            Automix.Tone(chroma: zip(keyTone(0).chroma, other.chroma).map { $0 + 0.95 * $1 }, cents: 0)
+        }
+        #expect(try #require(blend(keyTone(9, minor: true)).key).confident)
+        #expect(try #require(blend(keyTone(7)).key).confident == false)
+    }
+
+    @Test func agreesWhereTheWheelSaysSoInTune() {
+        let c = keyTone(0)
+        #expect(harmony(c, c) == .agree)
+        #expect(harmony(c, keyTone(7)) == .agree)
+        #expect(harmony(c, keyTone(9, minor: true)) == .agree)
+        #expect(harmony(c, keyTone(1)) == .apart)
+        #expect(harmony(c, keyTone(1), speed: pow(2, 1.0 / 12)) == .agree)
+        #expect(harmony(c, keyTone(11), speed: pow(2, -1.0 / 12)) == .agree)
+        #expect(harmony(keyTone(0, cents: 45), keyTone(1, cents: -45)) == .agree)
+    }
+
+    @Test func detunesPast35CentsOffASemitoneWhateverTheKeys() {
+        let c = keyTone(0)
+        #expect(harmony(c, keyTone(0, cents: 34)) == .agree)
+        #expect(harmony(c, keyTone(0, cents: 36)) == .detuned)
+        #expect(harmony(c, keyTone(1, cents: 40)) == .detuned, "apart as well")
+        #expect(harmony(c, c, speed: pow(2, 0.5 / 12)) == .detuned, "half a semitone up")
+    }
+
+    @Test func leavesHarmonyUnknownWithoutTwoConfidentKeys() {
+        #expect(harmony(nil, keyTone(0)) == .unknown)
+        #expect(harmony(keyTone(0), nil) == .unknown)
+        #expect(harmony(Fixtures.flatTone, keyTone(0)) == .unknown)
+        #expect(harmony(keyTone(0), keyTone(0), speed: 0) == .unknown)
+    }
+}

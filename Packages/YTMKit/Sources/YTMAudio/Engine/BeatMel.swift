@@ -63,10 +63,9 @@ final class BeatMel {
     func add(_ channels: Crossfade.Channels, count: Int) {
         guard count > 0 else { return }
         if mono.count < count { mono = [Float](repeating: 0, count: count) }
-        var half: Float = 0.5
         mono.withUnsafeMutableBufferPointer { mono in
             guard let mono = mono.baseAddress else { return }
-            vDSP_vasm(channels.left, 1, channels.right, 1, &half, mono, 1, vDSP_Length(count))
+            Crossfade.mono(channels, count: count, into: mono)
             if let resampler { resampler.add(mono, count: count, take) } else { take(mono, count) }
         }
     }

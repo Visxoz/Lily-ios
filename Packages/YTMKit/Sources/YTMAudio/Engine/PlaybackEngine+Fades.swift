@@ -40,7 +40,9 @@ extension PlaybackEngine {
                 askBeats(next, tracker)
             }
             guard let intro = opening, let (found, tail) = ending else { return }
-            let voices = Automix.Voices(nextSung, tailEnd: Double(found) / rate, introStart: Double(next.position) / rate, rate: rate)
+            let voices = Automix.Voices(
+                nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: Double(next.position) / rate, rate: rate
+            )
             // Within what is yet to be scheduled, so the beats still land together.
             let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices)
             // The tail's frames counted from the item's, and the varispeed from as far back as its taps reach.

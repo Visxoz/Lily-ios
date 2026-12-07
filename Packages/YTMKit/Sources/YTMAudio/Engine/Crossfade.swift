@@ -29,6 +29,11 @@ enum Crossfade {
     /// A stereo run of samples; a mono source gives the same channel twice.
     typealias Channels = (left: UnsafePointer<Float>, right: UnsafePointer<Float>)
 
+    static func mono(_ channels: Channels, count: Int, into mono: UnsafeMutablePointer<Float>) {
+        var half: Float = 0.5
+        vDSP_vasm(channels.left, 1, channels.right, 1, &half, mono, 1, vDSP_Length(count))
+    }
+
     static func isSilent(_ channels: Channels, at frame: Int) -> Bool {
         abs(channels.left[frame]) < silence && abs(channels.right[frame]) < silence
     }

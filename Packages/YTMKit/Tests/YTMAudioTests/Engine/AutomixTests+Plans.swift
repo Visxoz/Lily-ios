@@ -2,6 +2,9 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
+/// C, C 45 cents sharp so out of tune with it, and C sharp in tune but apart on the wheel
+private let (inTune, detuned, apart) = (keyTone(0), keyTone(0, cents: 45), keyTone(1))
+
 extension AutomixTests {
     @Test func blendsOverAFadeOut() {
         // Found to the second.
@@ -218,6 +221,108 @@ extension AutomixTests {
         let swept = if case .sweep(skew: true) = close.style { true } else { false }
         #expect(swept, "\(close)")
         #expect(seconds(Double(close.frames)) == Automix.minSeconds)
+    }
+
+    @Test func blendsDetunedKeysBrieflyOnTheBar() {
+        let (beat, bar) = (60 / 124.0, 4 * 60 / 124.0)
+        let tail = analysed(accented(124, 20, 1), tone: inTune)
+        let mix = plan(tail, analysed(accented(124, 12, 0), tone: detuned))
+        let length = seconds(Double(mix.frames))
+        #expect(length >= Automix.minSeconds && length < Automix.minSeconds + bar, "\(mix)")
+        let start = seconds(Double(tail.frames - mix.frames))
+        #expect(offGrid(start + 0.13, 0.13 + beat, bar) < 0.012, "\(mix)")
+    }
+
+    @Test func blendsDetunedKeysBrieflyOnTheBeat() {
+        let beat = 60 / 124.0
+        let beats = Automix.Beats(period: beat * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil)
+        let (hard, build) = (noise(20) { _ in 1 }, noise(12) { $0 < 7 ? 0.1 : 1 })
+        #expect(seconds(Double(plan(analysed(hard, seed: beats), analysed(build, seed: beats)).frames)) > 6, "over the build")
+        let tail = analysed(hard, seed: beats, tone: inTune)
+        let mix = plan(tail, analysed(build, seed: beats, tone: detuned))
+        let length = seconds(Double(mix.frames))
+        #expect(length >= Automix.minSeconds && length < Automix.minSeconds + beat, "\(mix)")
+        #expect(offGrid(seconds(Double(tail.frames - mix.frames)) + 0.13, 0.13, beat) < 0.001, "\(mix)")
+    }
+
+    @Test func singsOverDetunedKeysAsOverAny() {
+        let beats = Automix.Beats(period: 60 / 124 * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil)
+        let (faded, intro) = (noise(20, fadeOut), noise(12) { _ in 1 })
+        let bare = plan(analysed(faded, seed: beats), analysed(intro, seed: beats), voices: voices(0, 0.5))
+        let mix = plan(analysed(faded, seed: beats, tone: inTune), analysed(intro, seed: beats, tone: detuned), voices: voices(0, 0.5))
+        let swept = if case .sweep(skew: true) = mix.style { true } else { false }
+        #expect(swept && mix.frames == bare.frames && mix.warp == nil, "\(mix)")
+    }
+
+    @Test func plansAsBeforeWhereKeysAgreeOrAreUnknown() {
+        let (tail, intro) = (accented(124, 20, 1), accented(124, 12, 0))
+        let bare = plan(analysed(tail), analysed(intro))
+        let tones: [(Automix.Tone?, Automix.Tone?)] = [(inTune, keyTone(7)), (inTune, Fixtures.flatTone), (nil, apart)]
+        for (out, next) in tones {
+            let mix = plan(analysed(tail, tone: out), analysed(intro, tone: next))
+            #expect(mix.frames == bare.frames && mix.warp?.start == bare.warp?.start, "\(mix)")
+        }
+    }
+
+    @Test func capsThePhraseWhereKeysAreApartAsWhereSingingIsUnknown() {
+        // 4 bars at 100 BPM are 9.6 s, past the phrase unknown singing allows
+        let (tail, intro) = (accented(100, 20, 1), accented(100, 12, 0))
+        let unknown = plan(analysed(tail), analysed(intro))
+        let known = plan(analysed(tail, tone: inTune), analysed(intro, tone: keyTone(7)), voices: voices(9, 9))
+        let mix = plan(analysed(tail, tone: inTune), analysed(intro, tone: apart), voices: voices(9, 9))
+        #expect(mix.frames == unknown.frames && known.frames > mix.frames, "\(mix), \(known)")
+    }
+
+    @Test func keepsAFadeOutWhateverTheKeys() {
+        let intro = noise(12) { _ in 1 }
+        let faded = noise(20, fadeOut)
+        #expect(plan(analysed(faded, tone: inTune), analysed(intro, tone: detuned)).frames == plan(analysed(faded), analysed(intro)).frames)
+        // With beats too
+        let (clicked, next) = (fadedClicks(124), clicks(124, from: 0.05, for: 12))
+        let bare = plan(analysed(clicked), analysed(next))
+        #expect(seconds(Double(bare.frames)) > 10, "\(bare)")
+        for tone in [detuned, apart] {
+            let mix = plan(analysed(clicked, tone: inTune), analysed(next, tone: tone))
+            #expect(mix.frames == bare.frames && mix.warp?.start == bare.warp?.start, "\(mix)")
+        }
+        // With bars, on the bar
+        let (barred, bar) = (analysed(shaped(accented(124, 20, 1), fadeOut), tone: inTune), 4 * 60 / 124.0)
+        let onBar = plan(barred, analysed(accented(124, 12, 0), tone: detuned))
+        let start = seconds(Double(barred.frames - onBar.frames))
+        #expect(seconds(Double(onBar.frames)) > 8 && offGrid(start + 0.13, 0.13 + 60 / 124.0, bar) < 0.012, "\(onBar)")
+        // An end that stops into a quiet build, so the shortest where detuned, the build where only apart
+        let (hard, build) = (noise(20) { _ in 1 }, noise(12) { $0 < 7 ? 0.1 : 1 })
+        #expect(seconds(Double(plan(analysed(hard, tone: inTune), analysed(build, tone: detuned)).frames)) == Automix.minSeconds)
+        #expect(plan(analysed(hard, tone: inTune), analysed(build, tone: apart)).frames == plan(analysed(hard), analysed(build)).frames)
+        // Only the fade is kept, so a short one into a long build is the shortest too
+        let short = noise(20) { pow(10, -2 * Float(max($0 - 18, 0) / 2)) }
+        #expect(seconds(Double(plan(analysed(short, tone: inTune), analysed(build, tone: detuned)).frames)) == Automix.minSeconds)
+    }
+
+    @Test func meetsTheBeatTheWayTheKeysAgree() {
+        let (tail, intro) = (accented(120, 20, 1), accented(121.2, 12, 0))
+        #expect(plan(analysed(tail), analysed(intro)).warp != nil, "a phrase by varispeed")
+        // Sped up 17 cents, so 42 off the incoming tuning, where as is they agree
+        let mix = plan(analysed(tail, tone: inTune), analysed(intro, tone: keyTone(0, cents: -25)))
+        #expect(mix.warp == nil, "\(mix)")
+        // As is where it can, unless 45 cents off there and 24 once sped up
+        let (faded, near) = (analysed(fadedClicks(120)), clicks(121.5, from: 0.05, for: 12))
+        #expect(plan(faded, analysed(near)).warp == nil)
+        let warped = plan(analysed(fadedClicks(120), tone: inTune), analysed(near, tone: keyTone(0, cents: 45)))
+        #expect(warped.warp != nil, "\(warped)")
+        // Apart once sped up rather than detuned as is
+        let apartWarped = plan(analysed(fadedClicks(120), tone: inTune), analysed(near, tone: keyTone(1, cents: 45)))
+        #expect(apartWarped.warp != nil, "\(apartWarped)")
+        // Apart both ways, so the varispeed's phrase over a bar as is
+        let bothApart = plan(analysed(tail, tone: inTune), analysed(intro, tone: apart))
+        #expect(bothApart.warp != nil && seconds(Double(bothApart.frames)) > 7, "\(bothApart)")
+        // 2% apart, together as is for 4 s, C sharp 33 cents flat apart as is and agreeing once sped up 34 cents
+        let (hard, steady) = (noise(20) { _ in 1 }, noise(12) { _ in 1 })
+        let beats = { (bpm: Double) in Automix.Beats(period: 60 / bpm * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil) }
+        let (slow, fast) = (beats(75), beats(76.5))
+        #expect(plan(analysed(hard, seed: slow), analysed(steady, seed: fast)).warp == nil, "as is where keys are unknown")
+        let agreeing = plan(analysed(hard, seed: slow, tone: inTune), analysed(steady, seed: fast, tone: keyTone(1, cents: -33)))
+        #expect(agreeing.warp != nil, "\(agreeing)")
     }
 
     @Test func shortensABlendOnTheBeat() {

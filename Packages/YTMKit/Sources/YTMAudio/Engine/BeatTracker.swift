@@ -3,7 +3,7 @@ import os
 
 /// Finds the beat in a window's mel, so the engine's tests stand in for the model
 protocol BeatTracking: AnyObject, Sendable {
-    /// The window's grid, nil should its beats not be steady, throws should the model not run
+    /// The window's beats and downbeats, nil should they be too few or drift, throws should the model not run
     func seed(_ mel: [Float]) async throws -> Automix.Seed?
 }
 

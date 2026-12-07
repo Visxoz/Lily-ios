@@ -1,6 +1,12 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMAudio
+
+/// The analyses an item hands on to keep
+private final class Saves: Sendable {
+    let kept = Mutex<[AutomixAnalyses]>([])
+}
 
 /// A beat model that never answers, as one still loading
 private final class Silent: BeatTracking {
@@ -23,6 +29,7 @@ extension PlaybackEngineTests {
     @Test func blendsAsWithoutTheModelWhenItRunsOutOfTime() async throws {
         let files = try modelFiles()
         let alone = try await plannedVarispeed(files)
+        await expectHeard(alone.playback)
         let waited = try await plannedVarispeed(files, tracker: Silent())
         #expect(waited.output.count > alone.output.count, "planned once waiting ran out")
         #expect(
@@ -42,6 +49,38 @@ extension PlaybackEngineTests {
             $0.producing?.analyses.fresh(modelling: true)?.tail != nil && $0.next?.analyses.fresh(modelling: true)?.intro != nil
         }
         #expect(modelled, "both windows kept as the model's")
+        await expectHeard(answered.playback)
+    }
+
+    /// Both windows kept with a tone and no voice heard in clicks
+    private func expectHeard(_ playback: OfflinePlayback) async {
+        let heard = await playback.state { [$0.producing?.analyses.tail?.analysis, $0.next?.analyses.intro] }
+        #expect(heard.allSatisfy { $0?.tone != nil && $0?.voice == .unsung }, "\(heard)")
+    }
+
+    @Test func keepsAWindowNotHeardOutOfEverySave() async throws {
+        let files = ["one": try Fixtures.opusWebM(clicks(120, seconds: 2))]
+        let (plain, saves) = (try AudioItem.fixture("one", in: files), Saves())
+        let item = AudioItem(
+            id: plain.id, url: plain.url, headers: [:], contentLength: plain.contentLength, cacheKey: plain.cacheKey, loudnessDB: 0,
+            refresh: plain.refresh, analysed: { analyses in saves.kept.withLock { $0.append(analyses) } }
+        )
+        let playback = OfflinePlayback(files: files)
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        _ = await playback.render(seconds: 0.1)
+        // The classifier cannot be made to fail, so the tail's ask says it did
+        let (unsaved, kept) = await playback.state { engine -> (Set<AutomixAnalyses.Window>, Bool) in
+            guard let track = engine.producing, let rate = track.sampleRate else { return ([], false) }
+            track.foundEnd = 48_000
+            for (window, heard) in [(AutomixAnalyses.Window.tail, false), (.intro, true)] {
+                track.beatAsks[window] = Track.BeatAsk(meter: Automix.Meter(rate: rate, frames: 0), frames: 0, voice: nil, tone: nil, heard: heard, start: 0)
+                track.answered(window, seed: nil, modelled: false)
+            }
+            return (track.unsaved, track.analyses.tail != nil)
+        }
+        let saved = saves.kept.withLock { $0 }
+        #expect(unsaved == [.tail] && kept, "kept for this play alone")
+        #expect(saved.count == 1 && saved.first?.intro != nil && saved.first?.tail == nil, "left out of the intro's save, \(saved)")
     }
 
     @Test func leavesACancelledTracksAskUnanswered() async throws {

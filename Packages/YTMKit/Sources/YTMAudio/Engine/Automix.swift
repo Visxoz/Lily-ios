@@ -64,6 +64,9 @@ enum Automix {
         let beats: Beats?
         /// Bass is a good share of it, for trading.
         let bass: Bool
+        /// Where it is sung and its tonal evidence, nil unknown
+        let voice: Voice?
+        let tone: Tone?
         /// Frames the item fades out over: from an end `fadedDB` under its loud level back to where its level last
         /// held, or last swelled; 0 for an ending that stops or holds a softer level to the end.
         fileprivate let outro: Double
@@ -73,13 +76,15 @@ enum Automix {
         fileprivate let endsLoud: Bool
 
         /// From the smoothed loudness at each hop in dB, summed up small enough to keep
-        fileprivate init(frames: Int, hop: Int, level: [Float], beats: Beats?, bass: Bool) {
+        fileprivate init(frames: Int, hop: Int, level: [Float], beats: Beats?, bass: Bool, voice: Voice?, tone: Tone?) {
             // The level's 90th percentile: the item at its loud, not a peak.
             let loud = level.isEmpty ? 0 : level.sorted()[level.count * 9 / 10]
             let quiet = level.reduce(-Float.greatestFiniteMagnitude, max) - quietDB
             self.frames = frames
             self.beats = beats
             self.bass = bass
+            self.voice = voice
+            self.tone = tone
             outro = Self.fadeOut(level, loud: loud, hop: hop)
             build = level.firstIndex { $0 >= quiet }.map { Double($0 * hop) } ?? Double(frames)
             endsLoud = level[max(level.count - hopsPerSecond, 0)...].contains { $0 >= loud - hardDB }
@@ -174,10 +179,20 @@ enum Automix {
             frames += count
         }
 
-        /// `seed` is the beat model's grid in frames from the meter's first, which the onsets fit should they agree
-        func analysis(frames: Int, seed: Beats? = nil) -> Analysis {
+        /// `seed` is the beat model's grid in frames from the meter's first, taken as it is with its bar or none, the
+        /// voice and tone kept with it
+        func analysis(frames: Int, seed: Beats?, voice: Voice?, tone: Tone?) -> Analysis {
             let frames = min(frames, self.frames)
             let hops = frames / hop
+            return Analysis(
+                frames: frames, hop: hop, level: smooth(all, hops),
+                // Strictly, so silence carries none.
+                beats: seed ?? onsetBeats(hops), bass: low[hops] > bassShare * all[hops], voice: voice, tone: tone
+            )
+        }
+
+        /// The beat in the first `hops` from the onsets alone, the bar from the bass
+        private func onsetBeats(_ hops: Int) -> Beats? {
             // Where the bass's, highs' and whole's capped rises step up, as each stays flat while its hit is recent;
             // the bass's uncapped mark the downbeats.
             var last: Float = 0
@@ -191,19 +206,10 @@ enum Automix {
                 hits.append(bass.energy)
                 last = rise
             }
-            let level = smooth(all, hops)
-            let (h, hopRate) = (Double(hop), rate / Double(hop))
-            let seeded = seed.map { Automix.beats(onsets, seed: ($0.period / h, $0.first / h), downbeat: $0.downbeat.map { $0 / h }, hopRate: hopRate) }
-            let found = seeded ?? Automix.beats(onsets, hits, hopRate: hopRate).map { (grid: $0, downbeat: Double?.none) }
-            // The model's bar where it gave one, else the bass's
-            let beats = found.map { grid, bar in
-                Beats(period: grid.period * h, first: grid.anchor * h, downbeat: (bar ?? downbeat(hits, grid)).map { $0 * h })
+            let h = Double(hop)
+            return Automix.beats(onsets, hits, hopRate: rate / h).map { grid in
+                Beats(period: grid.period * h, first: grid.anchor * h, downbeat: downbeat(hits, grid).map { $0 * h })
             }
-            return Analysis(
-                frames: frames, hop: hop, level: level,
-                // Strictly, so silence carries none.
-                beats: beats, bass: low[hops] > bassShare * all[hops]
-            )
         }
     }
 
@@ -229,20 +235,6 @@ enum Automix {
         let frames: Int
         let warp: Warp?
         let style: Style
-    }
-
-    /// Where the two songs are sung about the blend, in frames: from the outgoing's last word to its tail's end, and
-    /// from the incoming's start to its first word.
-    struct Voices {
-        var last: Double?
-        var first: Double?
-
-        /// The longest blend, the outgoing played at `speed`, after which the incoming's first word follows the
-        /// outgoing's last; nil where either is unknown.
-        func longest(speed: Double, rate: Double) -> Double? {
-            guard let first, let last else { return nil }
-            return first + last / speed + sungSlackSeconds * rate
-        }
     }
 
     /// Blend lengths `step` apart through `at`.
@@ -298,10 +290,11 @@ enum Automix {
             case phrase = "a phrase on the bar"
         }
 
-        /// The blend nearest `want` within the singing, on the bar where there are bars, aiming at the longest phrase
-        /// that fits, no longer than `unsung` where the singing is unknown, else on the beat
-        func pick(shortest: Double, sung: Double, unsung: Double, want: Double) -> (length: Double, landing: Landing)? {
+        /// The blend nearest `want` within the singing, on the bar where there are bars aiming at the longest phrase that
+        /// fits, no longer than `unsung` where the singing is unknown or the keys apart, none where detuned, else on the beat
+        func pick(shortest: Double, sung: Double, unsung: Double, want: Double, keys: Harmony) -> (length: Double, landing: Landing)? {
             let longest = min(sung, self.longest)
+            let phrasing = keys != .detuned
             func nearest(_ lengths: Lengths, _ shortest: Double, want: Double, phrase: Bool) -> Double? {
                 func cost(_ length: Double) -> Double {
                     let phrased = phrase && phraseBars.contains((length / lengths.step).rounded())
@@ -311,10 +304,10 @@ enum Automix {
             }
             if let (bars, first) = bars {
                 // A whole phrase is heard as a mix rather than a fade
-                let most = sung.isFinite ? longest : min(longest, unsung)
-                let phrase = phraseBars.last { $0 * bars.step <= most }.map { $0 * bars.step } ?? 0
+                let most = sung.isFinite && keys != .apart ? longest : min(longest, unsung)
+                let phrase = phrasing ? (phraseBars.last { $0 * bars.step <= most }.map { $0 * bars.step } ?? 0) : 0
                 // Reaching the incoming item's first downbeat, so a bar really meets.
-                if let length = nearest(bars, max(shortest, first), want: max(want, phrase), phrase: true) {
+                if let length = nearest(bars, max(shortest, first), want: max(want, phrase), phrase: phrasing) {
                     return (length, phrase > 0 && (length / bars.step).rounded() * bars.step >= phrase ? .phrase : .bar)
                 }
             }
@@ -331,7 +324,7 @@ enum Automix {
     }
 
     /// Blends over the outgoing's fade-out or the incoming's build within `room` frames, on the bar or beat where both
-    /// have one, else echoed out, swept or blended, short of where their singing meets.
+    /// have one, else echoed out, swept or blended, short of where their singing meets, briefly where their keys are detuned
     static func plan(tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices) -> Mix {
         let end = Double(tail.frames)
         var longest = min(maxSeconds * rate, end, Double(room))
@@ -340,37 +333,44 @@ enum Automix {
         }
         let shortest = min(minSeconds * rate, longest)
         let outro = tail.outro
-        let want = min(max(outro, intro.build, shortest), longest)
+        // Detuned keys are heard together as briefly as still lands, though a fade out is kept
+        let aim = { (heard: Harmony) in min(max(outro, heard == .detuned ? 0 : intro.build, shortest), longest) }
         let sung = { (speed: Double) in voices.longest(speed: speed, rate: rate) ?? .infinity }
         let blend = { (length: Double) in Style.blend(trade: tail.bass && intro.bass ? trade(intro, length, rate) : nil) }
         let both = tail.beats.flatMap { out in intro.beats.map { (out, $0) } }
+        let (from, to) = (tail.tone?.key, intro.tone?.key)
+        let keys = { (speed: Double) in harmony(out: from, next: to, speed: speed) }
         let synced = both.flatMap { out, next in
             // The varispeed's taps reach back from its start, which must be yet to play.
             let picks = Sync.ways(
                 out: out, next: next, end: end,
                 reach: min(end, Double(room) - Double(Varispeed.reach)), longest: longest, rate: rate
             ).compactMap { way in
-                way.pick(shortest: shortest, sung: sung(way.speed), unsung: unsungPhraseSeconds * rate, want: want).map { (way, $0) }
+                let heard = keys(way.speed)
+                return way.pick(shortest: shortest, sung: sung(way.speed), unsung: unsungPhraseSeconds * rate, want: aim(heard), keys: heard)
+                    .map { (way, $0, heard) }
             }
-            // As is, unless only the varispeed reaches a phrase
-            return picks.first { $0.1.landing == .phrase } ?? picks.first
+            // As is, unless only the varispeed keeps the keys nearer or reaches a phrase
+            let rank = { (heard: Harmony, landing: Sync.Landing) in (heard == .detuned ? 2 : heard == .apart ? 1 : 0, landing == .phrase ? 0 : 1) }
+            return picks.min { rank($0.2, $0.1.landing) < rank($1.2, $1.1.landing) }
         }
-        let (length, style, warp, how): (Double, Style, Warp?, String)
-        if let (way, (found, landing)) = synced {
-            (length, style, warp, how) = (found, blend(found), way.warp(end: end, length: found), landing.rawValue)
+        let atOne = keys(1)
+        let (length, style, warp, how, heard): (Double, Style, Warp?, String, Harmony)
+        if let (way, (found, landing), harmony) = synced {
+            (length, style, warp, how, heard) = (found, blend(found), way.warp(end: end, length: found), landing.rawValue, harmony)
         } else if let (found, beat) = tail.echo(longest: longest), found <= sung(1) {
-            (length, style, warp, how) = (found, .echo(beat: Int(beat.rounded())), nil, "echoed out")
+            (length, style, warp, how, heard) = (found, .echo(beat: Int(beat.rounded())), nil, "echoed out", atOne)
         } else if shortest <= sung(1) {
-            let found = min(want, sung(1))
-            (length, style, warp, how) = (found, both == nil ? blend(found) : .sweep(skew: false), nil, "not aligned")
+            let found = min(aim(atOne), sung(1))
+            (length, style, warp, how, heard) = (found, both == nil ? blend(found) : .sweep(skew: false), nil, "not aligned", atOne)
         } else {
-            (length, style, warp, how) = (shortest, .sweep(skew: true), nil, "sung over")
+            (length, style, warp, how, heard) = (shortest, .sweep(skew: true), nil, "sung over", atOne)
         }
         let bpm = { (beats: Beats?) in
             beats.map { (60 * rate / $0.period).formatted(.number.precision(.fractionLength(1))) + ($0.downbeat == nil ? "" : " in bars") } ?? "no"
         }
         Logger.audio.debug(
-            "Automix: \(length / rate, format: .fixed(precision: 1)) s blend, \(bpm(tail.beats), privacy: .public) BPM into \(bpm(intro.beats), privacy: .public) BPM, \(how, privacy: .public), speed \(warp?.curve.speed ?? 1, format: .fixed(precision: 3))"
+            "Automix: \(length / rate, format: .fixed(precision: 1)) s blend, \(bpm(tail.beats), privacy: .public) BPM into \(bpm(intro.beats), privacy: .public) BPM, \(how, privacy: .public), speed \(warp?.curve.speed ?? 1, format: .fixed(precision: 3)), \(Tone.name(from), privacy: .public) into \(Tone.name(to), privacy: .public) \(String(describing: heard), privacy: .public)"
         )
         return Mix(frames: Int(length), warp: warp, style: style)
     }
@@ -394,15 +394,5 @@ enum Automix {
         while period > to * 1.5 { period /= 2 }
         while period < to * 0.75 { period *= 2 }
         return period
-    }
-}
-
-/// Apart, so the memberwise init stays.
-extension Automix.Voices {
-    /// From `sung`, for a tail ending at `tailEnd` and an intro starting at `introStart`, in song seconds. No spans, or
-    /// none past the intro's start, is as good as unknown.
-    init(_ sung: Sung, tailEnd: Double, introStart: Double, rate: Double) {
-        last = sung.current?.map(\.upperBound).max().map { max((tailEnd - $0) * rate, 0) }
-        first = sung.next?.filter { $0.upperBound > introStart }.map(\.lowerBound).min().map { max(($0 - introStart) * rate, 0) }
     }
 }

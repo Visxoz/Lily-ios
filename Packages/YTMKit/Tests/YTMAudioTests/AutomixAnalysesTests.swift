@@ -4,9 +4,10 @@ import Testing
 
 struct AutomixAnalysesTests {
     private func bothWindows() -> AutomixAnalyses {
-        let tail = analysed(clicks(120, from: 0, for: 20))
+        let tone = Automix.Tone(chroma: Automix.Tone.major, cents: 12)
+        let tail = analysed(clicks(120, from: 0, for: 20), voice: .sung(first: 0, last: 48_000), tone: tone)
         var kept = AutomixAnalyses()
-        kept.intro = analysed(clicks(120, from: 0.1, for: 12))
+        kept.intro = analysed(clicks(120, from: 0.1, for: 12), voice: .unsung)
         kept.tail = .init(end: Int64(tail.frames), analysis: tail)
         return kept
     }
@@ -23,6 +24,10 @@ struct AutomixAnalysesTests {
     @Test func leavesThoseAnOlderBuildMade() throws {
         let old = try JSONDecoder().decode(AutomixAnalyses.self, from: Data(#"{"version":0}"#.utf8))
         #expect(old.fresh(modelling: false) == nil)
+        // From before the voice and tone were kept
+        let unheard = #"{"version":2,"intro":{"frames":480000,"bass":false,"outro":0,"build":0,"endsLoud":true}}"#
+        let two = try JSONDecoder().decode(AutomixAnalyses.self, from: Data(unheard.utf8))
+        #expect(two.intro?.voice == nil && two.fresh(modelling: false) == nil)
     }
 
     @Test func makesAfreshWhatTheBeatModelHasNotAnswered() throws {

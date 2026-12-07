@@ -18,8 +18,10 @@ private func split(_ samples: [Float]) -> (left: [Float], right: [Float]) {
 }
 
 /// Interleaved stereo measured `piece` frames at a time, as the engine feeds it, and analysed up to `frames`, the
-/// beat model's `seed` refitted.
-func analysed(_ samples: [Float], piece: Int = .max, frames: Int? = nil, seed: Automix.Beats? = nil) -> Automix.Analysis {
+/// beat model's `seed` taken as it is
+func analysed(
+    _ samples: [Float], piece: Int = .max, frames: Int? = nil, seed: Automix.Beats? = nil, voice: Automix.Voice? = nil, tone: Automix.Tone? = nil
+) -> Automix.Analysis {
     let (left, right) = split(samples)
     var meter = Automix.Meter(rate: rate, frames: left.count)
     for at in stride(from: 0, to: left.count, by: piece) {
@@ -27,7 +29,7 @@ func analysed(_ samples: [Float], piece: Int = .max, frames: Int? = nil, seed: A
         let held = StereoBuffer(Array(left[range]), Array(right[range]))
         withExtendedLifetime(held) { meter.add(held.channels, count: held.count) }
     }
-    return meter.analysis(frames: frames ?? meter.frames, seed: seed)
+    return meter.analysis(frames: frames ?? meter.frames, seed: seed, voice: voice, tone: tone)
 }
 
 func seconds(_ frames: Double) -> Double {
@@ -170,9 +172,9 @@ func bars(_ t: Double) -> Float {
     Int(t / 2.5).isMultiple(of: 2) ? 1 : 0.25
 }
 
-/// The outgoing item's last word `last` seconds before its end, and the incoming's first `first` seconds in.
+/// The outgoing item's last lyric line ending `last` seconds before its end, and the incoming's first word `first` seconds in
 func voices(_ last: Double, _ first: Double) -> Automix.Voices {
-    Automix.Voices(last: last * rate, first: first * rate)
+    Automix.Voices(last: last * rate, first: first * rate, timed: true)
 }
 
 private let styles: [Automix.Style] = [.crossfade, .blend(trade: (2_000, 500)), .sweep(skew: false), .sweep(skew: true), .echo(beat: 1_100)]
@@ -218,13 +220,14 @@ struct AutomixTests {
             return Automix.Sync(out: beats(first.map { $0 - 0.3 * bar }), next: beats(first), end: 0, speed: 1, ramp: 0, longest: 20 * rate)
         }
         // The length picked, and 0 on the beat, 1 on the bar, 2 a phrase, the singing allowing `sung` bars, unknown singing capped at 4
-        func pick(_ sync: Automix.Sync, _ want: Double, sung: Double = .infinity) -> [Double]? {
-            sync.pick(shortest: 3 * rate, sung: sung * bar, unsung: 4 * bar, want: want * bar)
+        func pick(_ sync: Automix.Sync, _ want: Double, sung: Double = .infinity, keys: Automix.Harmony = .unknown) -> [Double]? {
+            sync.pick(shortest: 3 * rate, sung: sung * bar, unsung: 4 * bar, want: want * bar, keys: keys)
                 .map { [$0.length, $0.landing == .beat ? 0 : $0.landing == .bar ? 1 : 2] }
         }
         let onBar = { (k: Double, landing: Double) in [0.3 * bar + k * bar, landing] }
         #expect(pick(sync(first: 0), 3) == onBar(4, 2), "a phrase of 4 bars, the singing unknown")
         #expect(pick(sync(first: 0), 3, sung: 9) == onBar(8, 2), "of 8 where it is known")
+        #expect(pick(sync(first: 0), 3, sung: 9, keys: .apart) == onBar(4, 2), "of 4 as if unknown where the keys are apart")
         #expect(pick(sync(first: 0), 3, sung: 3) == onBar(2, 1), "the nearest where no phrase fits")
         #expect(pick(sync(first: 0), 3, sung: 4.2) == onBar(3, 1), "a phrase fits, but no length on the bar reaches it")
         #expect(pick(sync(first: 0), 5.2) == onBar(5, 2), "but not by over half a bar")
@@ -273,13 +276,24 @@ struct AutomixTests {
     }
 
     @Test func readsWhereEachSongIsSung() {
-        let sung = Sung(current: [10..<12, 170..<176], next: [0.2..<0.5, 2..<3])
-        let read = Automix.Voices(sung, tailEnd: 180, introStart: 0.8, rate: rate)
-        #expect(read.last == 4 * rate)
+        // 3 s windows, heard sung from 0.5 s to 2 s
+        let heard = { (voice: Automix.Voice?) in analysed(stereo(3) { _ in 0 }, voice: voice) }
+        let (sungOver, unknown, unsung) = (heard(.sung(first: 0.5 * rate, last: 2 * rate)), heard(nil), heard(.unsung))
+        let voices = { (sung: Sung, tail: Automix.Analysis, intro: Automix.Analysis) in
+            Automix.Voices(sung, tail: tail, intro: intro, tailEnd: 180, introStart: 0.8, rate: rate)
+        }
+        let read = voices(Sung(current: [10..<12, 170..<176], next: [0.2..<0.5, 2..<3]), sungOver, sungOver)
+        #expect(read.last == 4 * rate, "the lyrics over the voice heard")
         #expect(read.first == 1.2 * rate, "past the cut silence")
-        #expect(Automix.Voices(Sung(), tailEnd: 180, introStart: 0, rate: rate).longest(speed: 1, rate: rate) == nil)
-        let unsung = Automix.Voices(Sung(current: [], next: [0.2..<0.5]), tailEnd: 180, introStart: 0.8, rate: rate)
-        #expect(unsung.last == nil && unsung.first == nil, "no words left")
+        #expect(read.longest(speed: 1, rate: rate) == (5.2 + Automix.sungSlackSeconds) * rate, "slack for the line held past its singing")
+        #expect(voices(Sung(), unknown, unknown).longest(speed: 1, rate: rate) == nil)
+        let noWords = voices(Sung(current: [], next: [0.2..<0.5]), unknown, unknown)
+        #expect(noWords.last == nil && noWords.first == nil, "no words left")
+        let fromSound = voices(Sung(), sungOver, sungOver)
+        #expect(fromSound.last == rate && fromSound.first == 0.5 * rate, "the voice heard where there are no lyrics")
+        #expect(fromSound.longest(speed: 1, rate: rate) == 1.5 * rate, "no slack, as heard windows bound the singing")
+        let clear = voices(Sung(current: [], next: [0.2..<0.5]), unsung, unsung)
+        #expect(clear.last == 3 * rate && clear.first == 3 * rate, "no voice heard in either window")
     }
 
     @Test func tradesTheBassRatherThanSummingIt() {

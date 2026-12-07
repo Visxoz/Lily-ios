@@ -14,8 +14,8 @@ extension Automix {
     /// The most a rise counts for, in bels, so music entering out of a quiet stretch doesn't outweigh every beat.
     private static let maxRise: Float = 1
     /// The tempos searched, and the likeliest, which settles half or double time.
-    private static let minBPM = 70.0
-    private static let maxBPM = 180.0
+    static let minBPM = 70.0
+    static let maxBPM = 180.0
     private static let likelyBPM = 120.0
     /// The least correlation of onsets a beat apart, from 0 for noise to 1 for a metronome; the grid's own checks
     /// reject what passes wrongly, so this only spares them noise.
@@ -43,9 +43,6 @@ extension Automix {
     private static let offBeatShare = 0.8
     /// The fewest beats that must sound for a grid to count, the beat model's too
     static let minBeats = 6
-    /// How far the onsets may move the beat model's period as a share, and its beats in hops, before its own stands
-    private static let seedShare = 0.02
-    private static let seedHops = 4.0
     /// How much more bass onset the downbeats must carry than the next likeliest beat of the bar, for a bar to count.
     private static let barClarity = 1.5
     /// -100 dB, which keeps the log of silence finite.
@@ -141,27 +138,6 @@ extension Automix {
         return steady(onsets, beat, hopRate: hopRate)
     }
 
-    /// The beat model's grid in hops, fitted through `onsets` should they keep to it, its downbeat moved onto the grid
-    static func beats(_ onsets: [Float], seed: Grid, downbeat: Double?, hopRate: Double) -> (grid: Grid, downbeat: Double?) {
-        // Anchored mid-window, where the fit's anchor is compared with the seed's
-        let mid = Double(onsets.count / 2)
-        let start = (period: seed.period, anchor: seed.anchor + ((mid - seed.anchor) / seed.period).rounded() * seed.period)
-        // The model's own grid stands unless the onsets agree and keep to theirs, as a few beats alone fit astray
-        var grid = start
-        if let fitted = refit(onsets, start), abs(fitted.period / start.period - 1) <= seedShare,
-           abs(fitted.anchor - start.anchor) <= seedHops, steady(onsets, fitted, hopRate: hopRate) != nil {
-            grid = fitted
-        }
-        let found = firstBeat(grid)
-        let bar = downbeat.map { downbeat in
-            // Counted on the seed's beats from the shared anchor, as the fit's period strays far from it
-            let beat = Int(((downbeat - start.anchor) / start.period).rounded())
-                + Int(((grid.anchor - found.anchor) / found.period).rounded())
-            return found.anchor + Double((beat % 4 + 4) % 4) * found.period
-        }
-        return (found, bar)
-    }
-
     /// The grid near `lag`, should it be no shorter than `minLag`.
     private static func finer(_ onsets: [Float], _ blurred: [Float], _ lag: Double, _ minLag: Int) -> Grid? {
         lag < Double(minLag) ? nil : grid(onsets, blurred, lag)
@@ -182,12 +158,7 @@ extension Automix {
         let (period, anchor) = best(blurred, periods: periods, anchors: (rough - anchorHops)...(rough + anchorHops))
         // The blur that lets the comb find the beat also flattens it over small errors, so the grid is then fitted
         // through where each beat's onsets centre.
-        return refit(onsets, (period: period, anchor: Double(anchor)))
-    }
-
-    /// `grid` fitted twice through where each beat's onsets centre
-    private static func refit(_ onsets: [Float], _ grid: Grid) -> Grid? {
-        var grid = grid
+        var grid = (period: period, anchor: Double(anchor))
         for _ in 0..<2 {
             guard let fitted = fit(centres(onsets, grid)) else { return nil }
             grid = fitted
@@ -236,7 +207,7 @@ extension Automix {
     }
 
     /// `grid` with its first beat for its anchor
-    private static func firstBeat(_ grid: Grid) -> Grid {
+    static func firstBeat(_ grid: Grid) -> Grid {
         let first = grid.anchor.truncatingRemainder(dividingBy: grid.period)
         return (grid.period, first < 0 ? first + grid.period : first)
     }

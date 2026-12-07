@@ -196,6 +196,15 @@ struct PlaybackEngineTests {
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
 
+    @Test func plansAgainAfterASeekOnceACushionIsScheduled() async throws {
+        let playback = try await plannedVarispeed(varispeeded()).playback
+        let (planned, ahead) = await playback.state { engine in
+            engine.seek(to: 5, session: 1)
+            return (engine.plan != nil, engine.aheadFrames)
+        }
+        #expect(planned && ahead >= Int((PlaybackEngine.aheadSeconds - PlaybackEngine.bufferSeconds) * Fixtures.rate), "\(ahead) frames ahead")
+    }
+
     @Test func dropsTheNextWhenASeekFollowsTheSwitch() async throws {
         let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
         let playback = OfflinePlayback(files: files)

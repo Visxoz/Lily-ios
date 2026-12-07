@@ -1,13 +1,46 @@
 /// Where an item's sound ends, and Automix's analyses of its end and start, with the beat model's windows of them
 extension Track {
-    /// A window the beat model looks at, its meter and frames kept for the answer, where its window starts in them, the
-    /// model's input until handed on, and its analysis from the onsets alone once a blend waits no longer
+    /// A window the beat model looks at, its meter, frames, voice and tone kept for the answer, where its window starts in
+    /// them, the model's input until handed on, and its analysis from the onsets alone once a blend waits no longer
     struct BeatAsk {
         let meter: Automix.Meter
         let frames: Int
+        let voice: Automix.Voice?
+        let tone: Automix.Tone?
+        /// No classifier failed, so the analysis may be saved
+        let heard: Bool
         let start: Double
         var mel: [Float]?
         var unseeded: Automix.Analysis?
+
+        func analysis(seed: Automix.Beats? = nil) -> Automix.Analysis {
+            meter.analysis(frames: frames, seed: seed, voice: voice, tone: tone)
+        }
+    }
+
+    /// The meters a window is fed to, read alike for the tail and the intro
+    private struct Meters {
+        var meter: Automix.Meter
+        let sung: SungMeter?
+        let tone: ToneMeter?
+
+        init(rate: Double, frames: Int) {
+            meter = Automix.Meter(rate: rate, frames: frames)
+            (sung, tone) = (SungMeter(rate: rate), ToneMeter(rate: rate))
+        }
+
+        mutating func add(_ channels: Crossfade.Channels, count: Int) {
+            meter.add(channels, count: count)
+            sung?.add(channels, count: count)
+            tone?.add(channels, count: count)
+        }
+
+        /// Read over `frames`, the classifier finished before its failure is looked at
+        func ask(frames: Int, start: Double = 0, mel: [Float]? = nil) -> BeatAsk {
+            let (voice, tonal) = (sung?.voice(within: frames), tone?.tone())
+            // Only a classifier that ran and failed keeps it unsaved, as one missing stays missing
+            return BeatAsk(meter: meter, frames: frames, voice: voice, tone: tonal, heard: sung?.failed != true, start: start, mel: mel)
+        }
     }
 
     /// Cuts at most `limit` frames so a long quiet passage or hidden track is not mistaken for the end, handing
@@ -40,27 +73,28 @@ extension Track {
         let cut = max(length - limit, 0)
         let measured = modelling ? max(frames, Int64(BeatMel.seconds * rate)) : frames
         let (from, meterFrom) = (max(cut - measured, 0), max(cut - frames, 0))
-        var meter = Automix.Meter(rate: rate, frames: Int(limit + frames))
+        var meters = Meters(rate: rate, frames: Int(limit + frames))
         let mel = modelling ? BeatMel(rate: rate, seconds: Double(length - from) / rate) : nil
         guard let end = soundEnd(limit: limit, measuring: measured, { channels, count, start in
             mel?.add(channels, count: count)
-            // The meter takes its own window alone, so the planner's is as it is without the model
+            // The meters take their own window alone, so the planner's is as it is without the model
             let skip = Int(min(max(meterFrom - start, 0), Int64(count)))
-            meter.add((channels.left + skip, channels.right + skip), count: count - skip)
+            meters.add((channels.left + skip, channels.right + skip), count: count - skip)
         }) else { return nil }
         foundEnd = end
         let analysed = Int(end - meterFrom)
-        if let mel, meter.frames > 0 {
+        if let mel, meters.meter.frames > 0 {
             mel.finish()
             // The 30 s whose last frame is centred at or before the sound end
             let first = Int(Double(end - from) / rate * BeatMel.framesPerSecond) + 1 - BeatMel.windowFrames
             let start = Double(from - meterFrom) + Double(first) * rate / BeatMel.framesPerSecond
-            beatAsks[.tail] = BeatAsk(meter: meter, frames: analysed, start: start, mel: mel.window(from: first))
+            beatAsks[.tail] = meters.ask(frames: analysed, start: start, mel: mel.window(from: first))
             return nil
         }
-        let analysis = meter.analysis(frames: analysed)
-        // One that wouldn't decode isn't kept, so the next play tries again
-        keep(.tail, analysis, modelled: false, saving: meter.frames > 0)
+        let ask = meters.ask(frames: analysed)
+        let analysis = ask.analysis()
+        // One that would not decode or classify is not saved, so the next play tries again
+        keep(.tail, analysis, modelled: false, saving: ask.heard && meters.meter.frames > 0)
         return (end, analysis)
     }
 
@@ -79,23 +113,25 @@ extension Track {
                   Int64(packets[last].offset) + Int64(packets[last].size) <= loader.available else { return nil }
         }
         let (wanted, total) = (Int(frames), Int(scanned))
-        var meter = Automix.Meter(rate: rate, frames: wanted)
+        var meters = Meters(rate: rate, frames: wanted)
         let mel = modelling ? BeatMel(rate: rate, seconds: BeatMel.seconds) : nil
         var fed = 0
         guard scan(from: position, { channels, count, _ in
             let taken = min(count, total - fed)
-            meter.add(channels, count: min(taken, wanted - meter.frames))
+            meters.add(channels, count: min(taken, wanted - meters.meter.frames))
             mel?.add(channels, count: taken)
             fed += taken
             return fed < total
         }) else { return nil }
-        if let mel, meter.frames > 0 {
+        let metered = meters.meter.frames
+        if let mel, metered > 0 {
             mel.finish()
-            beatAsks[.intro] = BeatAsk(meter: meter, frames: meter.frames, start: 0, mel: mel.window(from: 0))
+            beatAsks[.intro] = meters.ask(frames: metered, mel: mel.window(from: 0))
             return nil
         }
-        let analysis = meter.analysis(frames: meter.frames)
-        keep(.intro, analysis, modelled: false)
+        let ask = meters.ask(frames: metered)
+        let analysis = ask.analysis()
+        keep(.intro, analysis, modelled: false, saving: ask.heard)
         return analysis
     }
 
@@ -110,24 +146,24 @@ extension Track {
         return mels
     }
 
-    /// A window's analysis from the beat model's answer, `seed` nil should it find no steady beat, `modelled` false
-    /// for a failure so the model is asked again next play
+    /// A window's analysis from the beat model's answer, from the onsets alone should it give no grid in the window,
+    /// `modelled` false for a failure so the model is asked again next play
     func answered(_ window: AutomixAnalyses.Window, seed: Automix.Seed?, modelled: Bool) {
         guard let ask = beatAsks.removeValue(forKey: window), let rate = sampleRate else { return }
-        let made = seed == nil ? ask.unseeded : nil
-        keep(window, made ?? ask.meter.analysis(frames: ask.frames, seed: seed?.beats(rate: rate, from: ask.start, within: ask.frames)), modelled: modelled)
+        let seeded = seed?.beats(rate: rate, from: ask.start, within: ask.frames).map { ask.analysis(seed: $0) }
+        keep(window, seeded ?? ask.unseeded ?? ask.analysis(), modelled: modelled, saving: ask.heard)
     }
 
     /// The window's analysis from its onsets alone, made once for a blend that waits for the model no longer
     private func unseeded(_ window: AutomixAnalyses.Window, _ ask: BeatAsk) -> Automix.Analysis {
         if let analysis = ask.unseeded { return analysis }
-        let analysis = ask.meter.analysis(frames: ask.frames)
+        let analysis = ask.analysis()
         beatAsks[window]?.unseeded = analysis
         return analysis
     }
 
     /// Kept for the item's later plays, handed on to be saved should `saving`
-    private func keep(_ window: AutomixAnalyses.Window, _ analysis: Automix.Analysis, modelled: Bool, saving: Bool = true) {
+    private func keep(_ window: AutomixAnalyses.Window, _ analysis: Automix.Analysis, modelled: Bool, saving: Bool) {
         switch window {
         case .intro:
             analyses.intro = analysis
@@ -135,6 +171,14 @@ extension Track {
             analyses.tail = foundEnd.map { AutomixAnalyses.Tail(end: $0, analysis: analysis) }
         }
         analyses.mark(window, modelled: modelled)
-        if saving { item.analysed?(analyses) }
+        guard saving else {
+            unsaved.insert(window)
+            return
+        }
+        // A window kept unsaved stays out of this save too, else the next play would load it and never try again
+        var saved = analyses
+        if unsaved.contains(.intro) { saved.intro = nil }
+        if unsaved.contains(.tail) { saved.tail = nil }
+        item.analysed?(saved)
     }
 }

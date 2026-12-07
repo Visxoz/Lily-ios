@@ -26,6 +26,8 @@ final class Track {
     private(set) var warp: Varispeed.Reader?
     /// Automix's analyses, kept as each decodes seconds of the file.
     var analyses: AutomixAnalyses
+    /// Those kept for this play alone, so the next tries again
+    var unsaved: Set<AutomixAnalyses.Window> = []
     /// The windows the beat model is looking at, and its asks, stopped with the track
     var beatAsks: [AutomixAnalyses.Window: BeatAsk] = [:]
     var beatTasks: [Task<Void, Never>] = []

@@ -48,6 +48,19 @@ enum Fixtures {
         }
     }
 
+    /// `samples` in both channels handed to `add` `piece` frames at a time, unevenly as decoders hand them
+    static func feed(_ samples: [Float], piece: Int = 1_001, into add: (Crossfade.Channels, Int) -> Void) {
+        let held = StereoBuffer(samples)
+        withExtendedLifetime(held) {
+            for start in stride(from: 0, to: held.count, by: piece) {
+                add((held.channels.left + start, held.channels.right + start), min(piece, held.count - start))
+            }
+        }
+    }
+
+    /// Every pitch class alike, so no key
+    static let flatTone = Automix.Tone(chroma: [Float](repeating: 1, count: 12), cents: 0)
+
     /// Runs a stage of the sound unit over two channels, in place.
     static func stereo(
         _ left: inout [Float], _ right: inout [Float],
