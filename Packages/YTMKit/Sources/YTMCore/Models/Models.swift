@@ -331,7 +331,6 @@ public struct Lyrics: Codable, Hashable, Sendable {
     /// `lineSeconds` and never past the next line. Nil if untimed.
     public var sung: [Range<Double>]? {
         guard isSynced else { return nil }
-        let lineEnds = ends.count == lines.count ? ends : nil
         var spans: [(start: Double, end: Double)] = []
         for (i, line) in lines.enumerated() {
             // Background vocals are sung too, so no fade cuts them
@@ -342,11 +341,7 @@ public struct Lyrics: Codable, Hashable, Sendable {
             }
             // A break still ends the line before
             guard !Self.isBreak(line) else { continue }
-            let start = starts[i]
-            let next = i + 1 < starts.count ? starts[i + 1] : .infinity
-            // YouTube's ends often run on to the next line, across a break.
-            let end = lineEnds.flatMap { $0[i] > start ? $0[i] : nil } ?? .infinity
-            spans.append((start, min(end, start + Self.lineSeconds, next)))
+            spans.append((starts[i], lineEnd(i)))
         }
         // Checked before they become ranges, which trap on an end before the start.
         let valid = spans.filter { $0.start.isFinite && $0.end.isFinite && $0.start < $0.end }.sorted { $0.start < $1.start }
@@ -359,6 +354,15 @@ public struct Lyrics: Codable, Hashable, Sendable {
             }
         }
         return merged.isEmpty ? nil : merged
+    }
+
+    /// Where synced line `i` stops: its end, at most `lineSeconds` and never past the next line
+    public func lineEnd(_ i: Int) -> Double {
+        let start = starts[i]
+        let next = i + 1 < starts.count ? starts[i + 1] : .infinity
+        // YouTube's ends often run on to the next line, across a break.
+        let end = ends.count == lines.count && ends[i] > start ? ends[i] : .infinity
+        return min(end, start + Self.lineSeconds, next)
     }
 }
 
