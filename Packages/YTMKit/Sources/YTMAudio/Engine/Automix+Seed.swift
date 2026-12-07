@@ -20,28 +20,45 @@ extension Automix {
 
     /// A peak tops the logits this many frames either side
     private static let peakFrames = 3
-    /// How far from the median gap a gap between beats may be, as a share of it, and the share of gaps that must be
+    /// How far a gap between beats may sit from a whole number of median gaps, as a share of one, and the share of gaps
+    /// that must, missed beats counting
     private static let gapSpread = 0.1
     private static let steadyGaps = 0.75
-    /// The share of downbeats that must fall on the same beat of the bar, and the fewest, for a bar of four
-    private static let barShare = 0.7
-    private static let minDownbeats = 3
+    /// The share of those gaps that must be one beat, so swing gives no grid
+    private static let singleGaps = 0.6
+    /// The share of downbeats that must fall on the same beat of the bar, how many times the next beat's, and the
+    /// fewest that must, for a bar of four
+    private static let barShare = 0.6
+    private static let barLead = 2
+    private static let minDownbeats = 5
 
     /// The model's grid from its beat and downbeat logits, nil unless enough beats keep to a steady gap
     static func seed(beats: [Float], downbeats: [Float]) -> Seed? {
         let found = peaks(beats).map { $0 / BeatMel.framesPerSecond }
         guard found.count >= minBeats else { return nil }
         let gaps = zip(found.dropFirst(), found).map { $0 - $1 }
-        let median = gaps.sorted()[gaps.count / 2]
-        let steady = gaps.count(where: { abs($0 - median) <= gapSpread * median })
-        guard median > 0, Double(steady) >= steadyGaps * Double(gaps.count) else { return nil }
-        // Each beat's number, a missed beat counted, a peak too close to the last dropped
-        var (times, numbers) = ([found[0]], [0.0])
-        for time in found.dropFirst() {
-            let step = ((time - times[times.count - 1]) / median).rounded()
-            guard step > 0 else { continue }
+        var median = gaps.sorted()[gaps.count / 2]
+        // The beats a gap spans, nil unless near a whole number of them
+        func span(_ gap: Double) -> Double? {
+            let step = (gap / median).rounded()
+            return step > 0 && abs(gap - step * median) <= gapSpread * median ? step : nil
+        }
+        // Two beat gaps pull the median long, so it is taken again over one beat gaps
+        let single = gaps.filter { span($0) == 1 }.sorted()
+        guard !single.isEmpty else { return nil }
+        median = single[single.count / 2]
+        let spans = gaps.map(span)
+        let steady = spans.count { $0 != nil }
+        guard Double(steady) >= steadyGaps * Double(gaps.count),
+              Double(spans.count { $0 == 1 }) >= singleGaps * Double(steady) else { return nil }
+        // Each beat's number, a missed beat counted, a peak dropped unless in a run of two spanning gaps
+        func spanned(_ i: Int) -> Bool { spans.indices.contains(i) && spans[i] != nil }
+        var (times, numbers) = ([Double](), [Double]())
+        for (i, time) in found.enumerated() where spanned(i - 1) && (spanned(i - 2) || spanned(i)) || spanned(i) && spanned(i + 1) {
+            let step = times.last.map { ((time - $0) / median).rounded() } ?? 0
+            guard times.isEmpty || step > 0 else { continue }
             times.append(time)
-            numbers.append(numbers[numbers.count - 1] + step)
+            numbers.append((numbers.last ?? 0) + step)
         }
         let (k, t) = (numbers.reduce(0, +) / Double(numbers.count), times.reduce(0, +) / Double(times.count))
         var (cov, variance) = (0.0, 0.0)
@@ -52,17 +69,15 @@ extension Automix {
         let period = cov / variance
         guard period > 0 else { return nil }
         let beat = t - period * k
-        // Each downbeat on its nearest beat, once, as Beat This! snaps them
-        let bars = Set(peaks(downbeats).compactMap { frame in
-            let time = frame / BeatMel.framesPerSecond
-            return times.indices.min { abs(times[$0] - time) < abs(times[$1] - time) }.map { Int(numbers[$0]) }
-        })
+        // Each downbeat on its nearest beat of the grid, once, so one where a beat was missed still counts right
+        let bars = Set(peaks(downbeats).map { Int((($0 / BeatMel.framesPerSecond - beat) / period).rounded()) })
         var onBeat = [0, 0, 0, 0]
         for bar in bars {
-            onBeat[bar % 4] += 1
+            onBeat[(bar % 4 + 4) % 4] += 1
         }
         let phase = onBeat.indices.max { onBeat[$0] < onBeat[$1] } ?? 0
-        let agree = bars.count >= minDownbeats && Double(onBeat[phase]) >= barShare * Double(bars.count)
+        let agree = onBeat[phase] >= minDownbeats && Double(onBeat[phase]) >= barShare * Double(bars.count)
+            && onBeat[phase] >= barLead * onBeat.sorted()[2]
         return Seed(period: period, beat: beat, downbeat: agree ? beat + Double(phase) * period : nil, times: times)
     }
 
