@@ -11,8 +11,8 @@ extension View {
 }
 
 private struct ScrollTracking: ViewModifier {
-    /// Past a tap's wobble and a lazy page settling its rows' heights
-    private static let travel: CGFloat = 30
+    /// Past a tap's wobble, a tiny scroll and a lazy page settling its rows' heights
+    private static let travel: CGFloat = 80
 
     @Environment(\.tabNavigation) private var tab
     /// Where a scroll began, never read by the body so a scroll redraws nothing
@@ -32,7 +32,8 @@ private struct ScrollTracking: ViewModifier {
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 start.map { abs(geometry.contentOffset.y - $0) > Self.travel } ?? false
             } action: { _, past in
-                if past { tab?.compact = true }
+                // A late action after settling must not compact a still page
+                if past, start != nil { tab?.compact = true }
             }
             .onDisappear(perform: settle)
     }
