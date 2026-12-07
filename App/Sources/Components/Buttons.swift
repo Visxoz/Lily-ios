@@ -146,8 +146,10 @@ struct ActionPill: View {
     let icon: Icon
     let title: LocalizedStringResource
     var primary = false
-    /// The icon alone, in a circle, where the row is too narrow for the words.
+    /// The icon alone, in a circle
     var compact = false
+    /// Stretched across the row, for a sheet's main action
+    var wide = false
     /// A spinner in the icon's place while the work runs
     var busy = false
     let action: () -> Void
@@ -175,6 +177,7 @@ struct ActionPill: View {
             .padding(.leading, compact ? 0 : 16)
             .padding(.trailing, compact ? 0 : 20)
             .frame(width: compact ? 48 : nil, height: 48)
+            .frame(maxWidth: wide ? .infinity : nil)
             .background {
                 Capsule().fill(primary ? theme.accent.opacity(0.18) : theme.hover)
             }

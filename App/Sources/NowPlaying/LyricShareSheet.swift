@@ -35,52 +35,80 @@ struct LyricShareSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    preview
-                        .containerRelativeFrame(.vertical) { height, _ in height * 0.55 }
-                    // Unsynced lyrics have no timing to light, and no artwork leaves nothing to style
+            // The preview takes what the controls leave, so no screen has a gap
+            VStack(spacing: 14) {
+                preview
+                    .padding(.bottom, 4)
+                if shared.clip != nil || shared.look != nil { row {
+                    // Unsynced lyrics have no timing to light
                     if shared.clip != nil {
                         ChoicePills(choices: LyricFormat.allCases.map { ($0, $0.title) }, selection: $choice.format)
                     }
+                } trailing: {
+                    // No artwork leaves nothing to style, and Frost only where the blur was made
                     if let look = shared.look {
-                        // Frost only where the blur was made, else it's Glow again
-                        let styles = LyricStyle.allCases.filter { $0 != .frost || look.frosted != nil }
-                        ChoicePills(choices: styles.map { ($0, $0.title) }, selection: $choice.style)
+                        HStack(spacing: 0) {
+                            ForEach(LyricStyle.allCases.filter { $0 != .frost || look.frosted != nil }, id: \.self) { swatch($0, look: look) }
+                        }
                     }
+                } }
+                row {
                     ChoicePills(choices: LyricShape.allCases.map { ($0, $0.title) }, selection: $choice.shape)
-                    ToggleRow(label: "Show Lily name", isOn: $choice.showsName)
+                } trailing: {
+                    Toggle(isOn: $choice.showsName) {
+                        Text("Show Lily name")
+                            .scaledFont(15, weight: .semibold)
+                            .foregroundStyle(theme.text)
+                    }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            // Over the content, as Now Playing's own toast sits under this sheet
-            .overlay(alignment: .bottom) { ToastView() }
-            // Pinned, so Save and Share never scroll off a small screen
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                ViewThatFits(in: .horizontal) {
-                    actions(compact: false)
-                    actions(compact: true)
+                HStack(spacing: 12) {
+                    ActionPill(icon: saved == choice ? .check : .download, title: saveTitle, compact: true, busy: work == .saving) { run(.saving) }
+                    ActionPill(icon: .share, title: "Share", primary: true, wide: true, busy: work == .sharing) { run(.sharing) }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(theme.menu)
                 .disabled(task != nil)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            // Over the content, as Now Playing's own toast sits under this sheet, lifted clear of the buttons
+            .overlay(alignment: .bottom) { ToastView().padding(.bottom, 64) }
             .sheetChrome("Share lyrics", dismiss: dismiss, theme: theme)
         }
         .onDisappear { task?.cancel() }
     }
 
-    /// Half the row each, so Save's changing title never moves Share
-    private func actions(compact: Bool) -> some View {
-        HStack(spacing: 12) {
-            ActionPill(icon: saved == choice ? .check : .download, title: saveTitle, compact: compact, busy: work == .saving) { run(.saving) }
-                .frame(maxWidth: .infinity)
-            ActionPill(icon: .share, title: "Share", primary: true, compact: compact, busy: work == .sharing) { run(.sharing) }
-                .frame(maxWidth: .infinity)
+    /// Side by side where they fit, else stacked, so the Duo's narrow screens cut nothing
+    private func row(@ViewBuilder _ leading: () -> some View, @ViewBuilder trailing: () -> some View) -> some View {
+        let leading = leading(), trailing = trailing()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                leading.fixedSize()
+                Spacer(minLength: 0)
+                trailing.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                leading
+                trailing
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func swatch(_ style: LyricStyle, look: LyricShare.Look) -> some View {
+        let picked = choice.style == style
+        return Button { choice.style = style } label: {
+            LyricCard.background(style, look: look)
+                .frame(width: 30, height: 30)
+                .clipShape(Circle())
+                .padding(3)
+                .overlay { Circle().strokeBorder(picked ? theme.text : theme.divider, lineWidth: 2) }
+                .animation(Theme.fast, value: picked)
+                // The tap target Apple asks for, round a smaller swatch
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale(scale: 0.92))
+        .accessibilityLabel(Text(plain: style.title))
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     /// Drawn as the video is, the still parts once and only the lines each frame, held still while exporting

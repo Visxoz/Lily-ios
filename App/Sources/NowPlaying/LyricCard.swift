@@ -79,20 +79,26 @@ struct LyricCard: View {
         }
     }
 
-    @ViewBuilder private var background: some View {
+    private var background: some View { Self.background(style, look: shared.look) }
+
+    /// The card's and the sheet's style swatches, in the card's own look whatever the app's
+    static func background(_ style: LyricStyle, look: LyricShare.Look?) -> some View {
         // Darker towards the foot, where the title sits
         let fade = LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-        if let look = shared.look {
-            if style == .solid {
-                Color(rgb: look.accent)
-            } else if style == .frost, let frosted = look.frosted {
-                FrostedGlass(frosted: frosted).overlay(fade)
+        return Group {
+            if let look {
+                if style == .solid {
+                    Color(rgb: look.accent)
+                } else if style == .frost, let frosted = look.frosted {
+                    FrostedGlass(frosted: frosted).overlay(fade)
+                } else {
+                    ArtworkMesh(mesh: look.mesh).overlay(fade)
+                }
             } else {
-                ArtworkMesh(mesh: look.mesh).overlay(fade)
+                theme.panel
             }
-        } else {
-            Self.theme.panel
         }
+        .environment(\.theme, theme)
     }
 
     private func lines(size: CGFloat) -> some View {
