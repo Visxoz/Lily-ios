@@ -41,8 +41,11 @@ extension Automix {
     private static let thirds = 0.2
     /// The share of the beats' onset, and of their bass, the off-beats may carry before the grid may be two beats.
     private static let offBeatShare = 0.8
-    /// The fewest beats that must sound for a grid to count.
-    private static let minBeats = 6
+    /// The fewest beats that must sound for a grid to count, the beat model's too
+    static let minBeats = 6
+    /// How far the onsets may move the beat model's period as a share, and its beats in hops, before it is off
+    private static let seedShare = 0.02
+    private static let seedHops = 4.0
     /// How much more bass onset the downbeats must carry than the next likeliest beat of the bar, for a bar to count.
     private static let barClarity = 1.5
     /// -100 dB, which keeps the log of silence finite.
@@ -138,6 +141,23 @@ extension Automix {
         return steady(onsets, beat, hopRate: hopRate)
     }
 
+    /// The beat model's grid in hops fitted through `onsets` with its downbeat moved onto the fit, nil should the fit
+    /// stray from the seed or the stretches not keep to it, so the onsets find their own
+    static func beats(_ onsets: [Float], seed: Grid, downbeat: Double?, hopRate: Double) -> (grid: Grid, downbeat: Double?)? {
+        // Anchored mid-window, where the fit's anchor is compared with the seed's
+        let mid = Double(onsets.count / 2)
+        let start = (period: seed.period, anchor: seed.anchor + ((mid - seed.anchor) / seed.period).rounded() * seed.period)
+        guard let grid = refit(onsets, start), abs(grid.period / start.period - 1) <= seedShare, abs(grid.anchor - start.anchor) <= seedHops,
+              let found = steady(onsets, grid, hopRate: hopRate) else { return nil }
+        let bar = downbeat.map { downbeat in
+            // Counted on the seed's beats from the shared anchor, as the fit's period strays far from it
+            let beat = Int(((downbeat - start.anchor) / start.period).rounded())
+                + Int(((grid.anchor - found.anchor) / found.period).rounded())
+            return found.anchor + Double((beat % 4 + 4) % 4) * found.period
+        }
+        return (found, bar)
+    }
+
     /// The grid near `lag`, should it be no shorter than `minLag`.
     private static func finer(_ onsets: [Float], _ blurred: [Float], _ lag: Double, _ minLag: Int) -> Grid? {
         lag < Double(minLag) ? nil : grid(onsets, blurred, lag)
@@ -158,7 +178,12 @@ extension Automix {
         let (period, anchor) = best(blurred, periods: periods, anchors: (rough - anchorHops)...(rough + anchorHops))
         // The blur that lets the comb find the beat also flattens it over small errors, so the grid is then fitted
         // through where each beat's onsets centre.
-        var grid = (period: period, anchor: Double(anchor))
+        return refit(onsets, (period: period, anchor: Double(anchor)))
+    }
+
+    /// `grid` fitted twice through where each beat's onsets centre
+    private static func refit(_ onsets: [Float], _ grid: Grid) -> Grid? {
+        var grid = grid
         for _ in 0..<2 {
             guard let fitted = fit(centres(onsets, grid)) else { return nil }
             grid = fitted

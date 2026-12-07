@@ -1,0 +1,83 @@
+import Foundation
+import Testing
+@testable import YTMAudio
+
+/// Logits of -5 with a peak of 4 at each frame given, 1 either side, as the model's are around a beat.
+private func logits(_ peaks: [Int], count: Int = BeatMel.windowFrames) -> [Float] {
+    var logits = [Float](repeating: -5, count: count)
+    for peak in peaks {
+        logits[peak] = 4
+        for side in [peak - 1, peak + 1] where logits.indices.contains(side) {
+            logits[side] = max(logits[side], 1)
+        }
+    }
+    return logits
+}
+
+/// Frames of beats `every` frames from `from`, numbered from 0, leaving out `missing`.
+private func beats(every: Int, from: Int, numbers: some Sequence<Int>, missing: Set<Int> = []) -> [Int] {
+    numbers.filter { !missing.contains($0) }.map { from + $0 * every }
+}
+
+extension AutomixTests {
+    @Test func picksTheModelsPeaksAsBeatThisDoes() {
+        var logits = [Float](repeating: -5, count: 40)
+        // A sixth of a frame late, a pair merged, one under 0, and one under a higher within 3 frames
+        logits.replaceSubrange(9...11, with: [1, 3, 2])
+        logits.replaceSubrange(19...22, with: [0, 2, 2, 0])
+        logits[30] = -1
+        logits[34] = 3
+        logits[36] = 2
+        let found = Automix.peaks(logits)
+        let want = [10 + 1.0 / 6, 20.5, 34]
+        #expect(found.count == want.count && zip(found, want).allSatisfy { abs($0 - $1) < 1e-9 }, "\(found)")
+    }
+
+    @Test func seedsAGridFromSteadyBeatsAndBars() throws {
+        // 120 BPM from 0.14 s, a beat missed, a stray peak, bars from the third beat with one stray downbeat
+        let beatFrames = (beats(every: 25, from: 7, numbers: 0..<60, missing: [11]) + [765]).sorted()
+        let downbeats = beats(every: 25, from: 7, numbers: Array(stride(from: 2, to: 60, by: 4)) + [5])
+        let seed = try #require(Automix.seed(beats: logits(beatFrames), downbeats: logits(downbeats)))
+        #expect(abs(seed.period - 0.5) < 1e-9 && abs(seed.beat - 0.14) < 1e-9, "\(seed)")
+        #expect(abs((seed.downbeat ?? 0) - 1.14) < 1e-9, "\(seed)")
+    }
+
+    @Test func seedsNothingFromTooFewOrUnsteadyBeats() throws {
+        #expect(Automix.seed(beats: logits(beats(every: 25, from: 7, numbers: 0..<5)), downbeats: logits([])) == nil, "five beats")
+        let swung = (0..<40).map { 51 * ($0 / 2) + ($0 % 2) * 20 }
+        #expect(Automix.seed(beats: logits(swung), downbeats: logits([])) == nil, "gaps of 20 and 31 frames")
+        // Downbeats on every beat of the bar in turn make no bar
+        let steady = beats(every: 25, from: 7, numbers: 0..<60)
+        let seed = try #require(Automix.seed(beats: logits(steady), downbeats: logits(Array(steady.prefix(8)))))
+        #expect(seed.downbeat == nil)
+    }
+
+    @Test func refitsTheModelsGridThroughTheOnsets() throws {
+        let rate = Fixtures.rate
+        let (period, first) = (60 / 124 * rate, 0.13 * rate)
+        let samples = clicks(124, from: 0.13, for: 20)
+        // A beat mid-window 4 ms late at a period 0.05% long, the bar from the third beat
+        let near = Automix.Beats(period: period * 1.0005, first: first + 20 * period + 192, downbeat: first + 22 * period)
+        let beats = try #require(analysed(samples, seed: near).beats)
+        #expect(abs(tempo(beats) - 124) < 0.25 && offGrid(seconds(beats.first), 0.13, 60 / 124.0) < 0.003, "\(beats)")
+        #expect(abs(seconds((beats.downbeat ?? 0) - (first + 2 * period))) < 0.003, "the model's bar: \(beats)")
+        // Off the beat, or 5% slow, the onsets find their own grid, which has no bar
+        for far in [
+            Automix.Beats(period: period, first: first + period / 2, downbeat: first + period / 2),
+            Automix.Beats(period: period * 1.05, first: first, downbeat: first),
+        ] {
+            let own = try #require(analysed(samples, seed: far).beats)
+            #expect(abs(tempo(own) - 124) < 0.25 && own.downbeat == nil, "\(own)")
+        }
+    }
+
+    @Test func countsTheModelsBarOnItsOwnBeats() throws {
+        let rate = Fixtures.rate
+        let (period, first) = (60 / 180 * rate, 0.13 * rate)
+        // A period 1% long, the bar 60 of its beats before mid-window as a tail's can be, so on beat 2
+        let mid = first + 30 * period
+        let seed = Automix.Beats(period: period * 1.01, first: mid, downbeat: mid - 60 * period * 1.01)
+        let beats = try #require(analysed(clicks(180, from: 0.13, for: 20), seed: seed).beats)
+        #expect(abs(seconds((beats.downbeat ?? 0) - (first + 2 * period))) < 0.003, "\(beats)")
+    }
+}

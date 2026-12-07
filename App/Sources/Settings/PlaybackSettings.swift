@@ -27,6 +27,7 @@ struct PlaybackSettings: View {
                 detail: "Blends each track into the next as a DJ would: over a fade-out or a quiet intro, on the beat when tempos agree, one bass at a time. Tracks of an album played in order still run straight on.",
                 isOn: $settings.value.automix
             )
+            BeatModelRow()
             // Automix blends in its place
             if !settings.value.automix {
                 SettingRow(label: "Crossfade", detail: "Fades each track into the next. Tracks of an album played in order still run straight on.") {

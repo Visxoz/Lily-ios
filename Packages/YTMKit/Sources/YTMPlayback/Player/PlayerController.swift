@@ -89,6 +89,8 @@ public struct MotionClip: Sendable {
     public internal(set) var sleepTimer: SleepTimer?
     /// The device playing, nil in tests
     public internal(set) var output: OutputDevice?
+    /// Automix's beat model, absent until the launch check finds it
+    public internal(set) var beatModel = BeatModelState.absent
     /// Low Power Mode or a hot phone, only ever set with the system hooked up
     var savingPower = false {
         didSet { powerChanged() }
@@ -195,6 +197,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var sleepWait: Task<Void, Never>?
     /// Block AI music's list being read or fetched
     @ObservationIgnored var aiArtistsLoad: Task<Void, Never>?
+    /// The beat model's launch check, download or removal, here so it outlives Settings
+    @ObservationIgnored var beatModelWork: Task<Void, Never>?
 
     public convenience init(
         api: YTMusic = .shared, settings: SettingsStore = .shared, history: LocalHistory = .shared, audio: AudioPlayer
@@ -243,7 +247,7 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, skipping.timer] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, skipping.timer] {
             task?.cancel()
         }
         toastSink.finish()

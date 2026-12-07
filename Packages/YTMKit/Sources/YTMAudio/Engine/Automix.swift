@@ -172,7 +172,8 @@ enum Automix {
             frames += count
         }
 
-        func analysis(frames: Int) -> Analysis {
+        /// `seed` is the beat model's grid in frames from the meter's first, which the onsets fit should they agree
+        func analysis(frames: Int, seed: Beats? = nil) -> Analysis {
             let frames = min(frames, self.frames)
             let hops = frames / hop
             // Where the bass's, highs' and whole's capped rises step up, as each stays flat while its hit is recent;
@@ -189,11 +190,12 @@ enum Automix {
                 last = rise
             }
             let level = smooth(all, hops)
-            let beats = Automix.beats(onsets, hits, hopRate: rate / Double(hop)).map { grid in
-                Beats(
-                    period: grid.period * Double(hop), first: grid.anchor * Double(hop),
-                    downbeat: downbeat(hits, grid).map { $0 * Double(hop) }
-                )
+            let (h, hopRate) = (Double(hop), rate / Double(hop))
+            let seeded = seed.flatMap { Automix.beats(onsets, seed: ($0.period / h, $0.first / h), downbeat: $0.downbeat.map { $0 / h }, hopRate: hopRate) }
+            let found = seeded ?? Automix.beats(onsets, hits, hopRate: hopRate).map { (grid: $0, downbeat: Double?.none) }
+            // The model's bar where it gave one, else the bass's
+            let beats = found.map { grid, bar in
+                Beats(period: grid.period * h, first: grid.anchor * h, downbeat: (bar ?? downbeat(hits, grid)).map { $0 * h })
             }
             return Analysis(
                 frames: frames, hop: hop, level: level,

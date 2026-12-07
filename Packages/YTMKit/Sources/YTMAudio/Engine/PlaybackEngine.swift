@@ -51,6 +51,8 @@ actor PlaybackEngine {
     var nextTransition = Transition.gapless
     /// Where the item heard and `next` are sung, for Automix.
     var nextSung = Sung()
+    /// Seeds Automix's beat grids, nil for the onsets alone
+    var beatTracker: (any BeatTracking)?
     var plan: FadePlan?
     var fade: Fade?
     /// Still sounding while the item skipped to opens

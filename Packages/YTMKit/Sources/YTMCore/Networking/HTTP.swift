@@ -212,7 +212,7 @@ enum HTTP {
     }
 
     /// Failures worded without their URL
-    private static func surfaced(_ error: URLError) -> any Error {
+    static func surfaced(_ error: URLError) -> any Error {
         error.code == .cancelled ? CancellationError() : YTMError(error)
     }
 
@@ -261,11 +261,10 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
 
 /// An upload's own delegate
 final class UploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    private let report: @Sendable (Double) -> Void
-    private let told = Mutex(-1)
+    private let report: PercentReport
 
     init(_ report: @escaping @Sendable (Double) -> Void) {
-        self.report = report
+        self.report = PercentReport(report)
     }
 
     /// Within YouTube only, as an upload carries the account's cookies and the file
@@ -280,9 +279,22 @@ final class UploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
         totalBytesExpectedToSend: Int64
     ) {
-        guard totalBytesExpectedToSend > 0 else { return }
-        let percent = Int(totalBytesSent * 100 / totalBytesExpectedToSend)
-        // Whole percents only, so a large file wakes the caller a hundred times at most
+        report(totalBytesSent, of: totalBytesExpectedToSend)
+    }
+}
+
+/// Whole percents only, so a large file wakes the caller a hundred times at most
+final class PercentReport: Sendable {
+    private let report: @Sendable (Double) -> Void
+    private let told = Mutex(-1)
+
+    init(_ report: @escaping @Sendable (Double) -> Void) {
+        self.report = report
+    }
+
+    func callAsFunction(_ done: Int64, of total: Int64) {
+        guard total > 0 else { return }
+        let percent = Int(min(done, total) * 100 / total)
         let changed = told.withLock { told in
             guard percent > told else { return false }
             told = percent

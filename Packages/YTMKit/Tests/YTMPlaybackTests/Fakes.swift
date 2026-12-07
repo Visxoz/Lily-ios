@@ -284,6 +284,7 @@ final class FakeMusic: MusicService {
     var balance: Float = 0
     var pauseOnUnplug = true
     var skipSilence = false
+    var beatModel: URL?
     var cacheLimitBytes = Int64.max
     var isMuted = false
     var speed = 1.0

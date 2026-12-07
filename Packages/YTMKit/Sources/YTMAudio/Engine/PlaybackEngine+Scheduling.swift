@@ -137,39 +137,6 @@ extension PlaybackEngine {
         return (buffer, UnsafePointer(out))
     }
 
-    /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does. A next item of
-    /// another rate follows with a gap instead.
-    private func planFade() {
-        guard plan == nil, let next, next.leadTrimmed, let track = producing,
-              let rate = track.sampleRate, next.sampleRate == rate, track.length != nil else { return }
-        let limit = Self.trimFrames(rate)
-        let (end, length, style, warp): (Int64, Int64, Automix.Style, (start: Int64, curve: Varispeed)?)
-        switch nextTransition {
-        case .gapless:
-            return
-        case .crossfade(let seconds):
-            guard let found = track.soundEnd(limit: limit) else { return }
-            (end, length, style, warp) = (found, Int64(seconds * rate), .crossfade, nil)
-        case .automix:
-            guard let intro = next.intro(frames: Int64(Automix.introSeconds * rate)),
-                  let (found, tail) = track.tail(limit: limit, frames: Int64(Automix.tailSeconds * rate)) else { return }
-            let voices = Automix.Voices(nextSung, tailEnd: Double(found) / rate, introStart: Double(next.position) / rate, rate: rate)
-            // Within what is yet to be scheduled, so the beats still land together.
-            let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices)
-            // The tail's frames counted from the item's, and the varispeed from as far back as its taps reach.
-            let tailStart = found - Int64(tail.frames)
-            (end, length, style) = (found, Int64(mix.frames), mix.style)
-            warp = mix.warp.map { (tailStart + Int64($0.start) - Int64(Varispeed.reach), $0.curve) }
-        }
-        // What is scheduled already plays as it is, so a late plan shortens a crossfade; Automix plans within it.
-        let start = max(warp?.start ?? end - length, track.position)
-        let frames = warp == nil ? max(end - start, 0) : length
-        plan = FadePlan(
-            from: track, start: start, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: style, rate: rate),
-            curve: warp?.curve
-        )
-    }
-
     private func beginFade(_ plan: FadePlan) {
         self.plan = nil
         producing = next

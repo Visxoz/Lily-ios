@@ -5,7 +5,7 @@ extension PlaybackEngine {
     func open(_ item: AudioItem, at seconds: Double, announcingStart: Bool) -> Track? {
         let warmUp = takeWarmed(item)
         guard let loader = warmUp?.loader ?? makeLoader(item) else { return nil }
-        let track = Track(item: item, loader: loader, startAt: seconds, announcesStart: announcingStart)
+        let track = Track(item: item, loader: loader, startAt: seconds, announcesStart: announcingStart, modelling: beatTracker != nil)
         track.download = Task { [self] in
             if let warming = warmUp?.task {
                 // The file's start is on its way, and the rest follows it.

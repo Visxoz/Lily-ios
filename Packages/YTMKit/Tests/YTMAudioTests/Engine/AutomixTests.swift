@@ -17,8 +17,9 @@ private func split(_ samples: [Float]) -> (left: [Float], right: [Float]) {
     return ((0..<frames).map { samples[2 * $0] }, (0..<frames).map { samples[2 * $0 + 1] })
 }
 
-/// Interleaved stereo measured `piece` frames at a time, as the engine feeds it, and analysed up to `frames`.
-func analysed(_ samples: [Float], piece: Int = .max, frames: Int? = nil) -> Automix.Analysis {
+/// Interleaved stereo measured `piece` frames at a time, as the engine feeds it, and analysed up to `frames`, the
+/// beat model's `seed` refitted.
+func analysed(_ samples: [Float], piece: Int = .max, frames: Int? = nil, seed: Automix.Beats? = nil) -> Automix.Analysis {
     let (left, right) = split(samples)
     var meter = Automix.Meter(rate: rate, frames: left.count)
     for at in stride(from: 0, to: left.count, by: piece) {
@@ -26,7 +27,7 @@ func analysed(_ samples: [Float], piece: Int = .max, frames: Int? = nil) -> Auto
         let held = StereoBuffer(Array(left[range]), Array(right[range]))
         withExtendedLifetime(held) { meter.add(held.channels, count: held.count) }
     }
-    return meter.analysis(frames: frames ?? meter.frames)
+    return meter.analysis(frames: frames ?? meter.frames, seed: seed)
 }
 
 func seconds(_ frames: Double) -> Double {

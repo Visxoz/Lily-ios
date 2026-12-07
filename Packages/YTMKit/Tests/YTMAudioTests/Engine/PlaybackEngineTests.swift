@@ -151,18 +151,19 @@ struct PlaybackEngineTests {
         ["one": try Fixtures.opusWebM(clicks(120, seconds: 30)), "two": try Fixtures.opusWebM(clicks(123, seconds: 15))]
     }
 
-    /// Plays one into two by Automix until the blend is planned: the output so far, and its varispeed's start and
-    /// curve and the blend's length.
-    private func plannedVarispeed(
-        _ files: [String: Data]
+    /// Plays one into two by Automix until the blend is planned, `tracker` seeding its beats: the output so far, and
+    /// its varispeed's start and curve and the blend's length.
+    func plannedVarispeed(
+        _ files: [String: Data], tracker: (any BeatTracking)? = nil
     ) async throws -> (playback: OfflinePlayback, output: [Float], start: Int, curve: Varispeed, length: Int) {
         let playback = OfflinePlayback(files: files)
         let one = try AudioItem.fixture("one", in: files)
         let two = try AudioItem.fixture("two", in: files)
+        playback.engine.send { $0.beatTracker = tracker }
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
         var output: [Float] = []
-        for _ in 0..<100 where await playback.state({ $0.plan == nil }) {
+        for _ in 0..<300 where await playback.state({ $0.plan == nil }) {
             output += await playback.render(seconds: 0.1)
         }
         let planned = await playback.state { engine in
@@ -345,7 +346,7 @@ struct PlaybackEngineTests {
 }
 
 /// Clicks at `bpm` from 0.125 s, over a faint steady floor, which Opus filters out as it does any DC.
-private func clicks(_ bpm: Double, seconds: Double) -> [Float] {
+func clicks(_ bpm: Double, seconds: Double) -> [Float] {
     let period = 60 / bpm * Fixtures.rate
     return (0..<Int(seconds * Fixtures.rate)).map { frame in
         frame >= 6_000 && Double(frame - 6_000).truncatingRemainder(dividingBy: period) < 240 ? 0.4 : 0.002

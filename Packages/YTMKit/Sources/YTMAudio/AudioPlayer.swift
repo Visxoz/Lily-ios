@@ -94,6 +94,16 @@ import Network
         }
     }
 
+    /// The compiled beat model seeding Automix's beat grids, loaded off the main actor, nil frees it so Automix finds
+    /// beats from the onsets alone
+    public var beatModel: URL? {
+        didSet {
+            guard beatModel != oldValue else { return }
+            let url = beatModel
+            engine.send { $0.useBeatModel(url) }
+        }
+    }
+
     /// The cache's cap; a lower one trims at once, sparing files being read.
     public var cacheLimitBytes: Int64 {
         didSet {

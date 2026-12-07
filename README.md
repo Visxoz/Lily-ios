@@ -152,7 +152,7 @@ Most YouTube clients get stream URLs that YouTube's player JavaScript has to uns
 
 Apple's AudioToolbox decodes Opus, but can't read the WebM files YouTube keeps it in, so the app reads them itself and hands AudioToolbox the packets as they download.
 
-The app talks only to YouTube's hosts, plus GitHub for updates and AutoEq's corrections (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB and KuGou (Tencent Music, in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing), SponsorBlock for parts of music videos and episodes to skip (sent only the start of a hash of the video's ID), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
+The app talks only to YouTube's hosts, plus GitHub for updates, AutoEq's corrections and the beat detection model when you download it (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB and KuGou (Tencent Music, in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing), SponsorBlock for parts of music videos and episodes to skip (sent only the start of a hash of the video's ID), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
 
 The hub wants a pass from Cloudflare's check, which the app runs about once a day in a hidden web view. It follows the proxy set in iOS, or an HTTP or SOCKS5 proxy of your own entered in **Settings ▸ Account ▸ Proxy**, used from Lily's next start.
 
@@ -188,6 +188,8 @@ Lyrics come partly from [Better Lyrics](https://github.com/better-lyrics/better-
 The parts of music videos and episodes Lily skips come from [SponsorBlock](https://sponsor.ajay.app), whose data is shared under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Thanks to its volunteers.
 
 **Block AI music** in **Settings ▸ Playback** uses the list of AI artists from [spotify-ai-blocker](https://github.com/CennoxX/spotify-ai-blocker), which includes [loved.music](https://loved.music)'s AI Artists list under CC BY 4.0. Thanks to both.
+
+Automix's beat detection, a download in **Settings ▸ Playback**, runs [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer (CPJKU), whose model is shared under the MIT licence, converted for Core ML. Thanks to its authors.
 
 <br>
 
