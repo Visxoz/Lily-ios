@@ -29,6 +29,8 @@ enum Automix {
     private static let maxDrift = 0.1
     /// Blends of this many bars are the likeliest a DJ plays.
     private static let phraseBars: [Double] = [4, 8]
+    /// The longest phrase a blend aims at where either song's singing is unknown, in seconds, so voices overlap little
+    private static let unsungPhraseSeconds = 8.5
     /// The least a tempo change takes, in seconds, in whole bars of at least two where there are bars.
     static let rampSeconds = 4.0
     /// The share of an item's energy that must be bass for it to carry bass.
@@ -289,22 +291,34 @@ enum Automix {
             bars = out.downbeat.flatMap { o in next.downbeat.map { n in (lengths(o, n, 4 * out.period), n) } }
         }
 
-        /// The blend no longer than the singing allows (`sung`) nearest `want`: on the bar where there are bars, a
-        /// phrase of 4 or 8 by up to half a bar further, else on the beat; and whether on the bar.
-        func pick(shortest: Double, sung: Double, want: Double) -> (length: Double, onBar: Bool)? {
+        /// Where a blend lands, as the log tells it
+        enum Landing: String {
+            case beat = "on the beat"
+            case bar = "on the bar"
+            case phrase = "a phrase on the bar"
+        }
+
+        /// The blend nearest `want` within the singing, on the bar where there are bars, aiming at the longest phrase
+        /// that fits, no longer than `unsung` where the singing is unknown, else on the beat
+        func pick(shortest: Double, sung: Double, unsung: Double, want: Double) -> (length: Double, landing: Landing)? {
             let longest = min(sung, self.longest)
-            func nearest(_ lengths: Lengths, _ shortest: Double, phrase: Bool) -> Double? {
+            func nearest(_ lengths: Lengths, _ shortest: Double, want: Double, phrase: Bool) -> Double? {
                 func cost(_ length: Double) -> Double {
                     let phrased = phrase && phraseBars.contains((length / lengths.step).rounded())
                     return abs(length - want) - (phrased ? lengths.step / 2 : 0)
                 }
                 return lengths.within(shortest, longest).min { cost($0) < cost($1) }
             }
-            // Reaching the incoming item's first downbeat, so a bar really meets.
-            if let (bars, first) = bars, let length = nearest(bars, max(shortest, first), phrase: true) {
-                return (length, true)
+            if let (bars, first) = bars {
+                // A whole phrase is heard as a mix rather than a fade
+                let most = sung.isFinite ? longest : min(longest, unsung)
+                let phrase = phraseBars.last { $0 * bars.step <= most }.map { $0 * bars.step } ?? 0
+                // Reaching the incoming item's first downbeat, so a bar really meets.
+                if let length = nearest(bars, max(shortest, first), want: max(want, phrase), phrase: true) {
+                    return (length, phrase > 0 && (length / bars.step).rounded() * bars.step >= phrase ? .phrase : .bar)
+                }
             }
-            return nearest(beats, shortest, phrase: false).map { ($0, false) }
+            return nearest(beats, shortest, want: want, phrase: false).map { ($0, .beat) }
         }
 
         /// Where the tail's varispeed starts for a blend of `length`, and its curve.
@@ -332,14 +346,18 @@ enum Automix {
         let both = tail.beats.flatMap { out in intro.beats.map { (out, $0) } }
         let synced = both.flatMap { out, next in
             // The varispeed's taps reach back from its start, which must be yet to play.
-            Sync.ways(
+            let picks = Sync.ways(
                 out: out, next: next, end: end,
                 reach: min(end, Double(room) - Double(Varispeed.reach)), longest: longest, rate: rate
-            ).lazy.compactMap { way in way.pick(shortest: shortest, sung: sung(way.speed), want: want).map { (way, $0) } }.first
+            ).compactMap { way in
+                way.pick(shortest: shortest, sung: sung(way.speed), unsung: unsungPhraseSeconds * rate, want: want).map { (way, $0) }
+            }
+            // As is, unless only the varispeed reaches a phrase
+            return picks.first { $0.1.landing == .phrase } ?? picks.first
         }
         let (length, style, warp, how): (Double, Style, Warp?, String)
-        if let (way, (found, onBar)) = synced {
-            (length, style, warp, how) = (found, blend(found), way.warp(end: end, length: found), onBar ? "on the bar" : "on the beat")
+        if let (way, (found, landing)) = synced {
+            (length, style, warp, how) = (found, blend(found), way.warp(end: end, length: found), landing.rawValue)
         } else if let (found, beat) = tail.echo(longest: longest), found <= sung(1) {
             (length, style, warp, how) = (found, .echo(beat: Int(beat.rounded())), nil, "echoed out")
         } else if shortest <= sung(1) {

@@ -215,18 +215,21 @@ struct AutomixTests {
         // Blends a beat apart through 0, and a bar apart through 0.3 of one reaching the first downbeat at `first`.
         func sync(first: Double?) -> Automix.Sync {
             let beats = { (downbeat: Double?) in Automix.Beats(period: bar / 4, first: 0, downbeat: downbeat) }
-            return Automix.Sync(out: beats(first.map { $0 - 0.3 * bar }), next: beats(first), end: 0, speed: 1, ramp: 0, longest: 12 * rate)
+            return Automix.Sync(out: beats(first.map { $0 - 0.3 * bar }), next: beats(first), end: 0, speed: 1, ramp: 0, longest: 20 * rate)
         }
-        // The length picked, and 1 should it be on the bar.
-        func pick(_ sync: Automix.Sync, _ want: Double) -> [Double]? {
-            sync.pick(shortest: 3 * rate, sung: .infinity, want: want * bar).map { [$0.length, $0.onBar ? 1 : 0] }
+        // The length picked, and 0 on the beat, 1 on the bar, 2 a phrase, the singing allowing `sung` bars, unknown singing capped at 4
+        func pick(_ sync: Automix.Sync, _ want: Double, sung: Double = .infinity) -> [Double]? {
+            sync.pick(shortest: 3 * rate, sung: sung * bar, unsung: 4 * bar, want: want * bar)
+                .map { [$0.length, $0.landing == .beat ? 0 : $0.landing == .bar ? 1 : 2] }
         }
-        let onBar = { (k: Double) in [0.3 * bar + k * bar, 1] }
-        #expect(pick(sync(first: 0), 3) == onBar(3), "the nearest")
-        #expect(pick(sync(first: 0), 3.6) == onBar(4), "4 bars over 3")
-        #expect(pick(sync(first: 0), 5.2) == onBar(5), "but not by over half a bar")
-        #expect(pick(sync(first: 0), 4.5) == onBar(4))
-        #expect(pick(sync(first: 3.5 * bar), 3) == onBar(4), "reaching the first downbeat")
+        let onBar = { (k: Double, landing: Double) in [0.3 * bar + k * bar, landing] }
+        #expect(pick(sync(first: 0), 3) == onBar(4, 2), "a phrase of 4 bars, the singing unknown")
+        #expect(pick(sync(first: 0), 3, sung: 9) == onBar(8, 2), "of 8 where it is known")
+        #expect(pick(sync(first: 0), 3, sung: 3) == onBar(2, 1), "the nearest where no phrase fits")
+        #expect(pick(sync(first: 0), 3, sung: 4.2) == onBar(3, 1), "a phrase fits, but no length on the bar reaches it")
+        #expect(pick(sync(first: 0), 5.2) == onBar(5, 2), "but not by over half a bar")
+        #expect(pick(sync(first: 0), 4.5) == onBar(4, 2))
+        #expect(pick(sync(first: 3.5 * bar), 3) == onBar(4, 2), "reaching the first downbeat")
         #expect(pick(sync(first: nil), 3.6) == [3.5 * bar, 0], "on the beat")
     }
 

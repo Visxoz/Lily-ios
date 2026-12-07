@@ -180,6 +180,21 @@ extension AutomixTests {
         }
     }
 
+    @Test func blendsAPhraseWhereBothHaveBars() {
+        // Neither fades nor builds, so a phrase of 4 bars, unless the singing comes closer
+        let bar = 4 * 60 / 124.0
+        let (tail, intro) = (analysed(accented(124, 20, 1)), analysed(accented(124, 12, 0)))
+        let mix = plan(tail, intro)
+        let length = seconds(Double(mix.frames))
+        #expect(abs(length - 4 * bar) <= bar / 2 && mix.warp == nil, "\(mix)")
+        let close = seconds(Double(plan(tail, intro, voices: voices(1, 2)).frames))
+        #expect(close <= 2 + 1 + Automix.sungSlackSeconds, "\(close) s")
+        // 1% apart, together as is for 5 s, so a phrase only by varispeed
+        let near = plan(analysed(accented(120, 20, 1)), analysed(accented(121.2, 12, 0)))
+        let nearBar = 4 * 60 / 121.2
+        #expect(near.warp != nil && abs(seconds(Double(near.frames)) - 4 * nearBar) <= nearBar / 2, "\(near)")
+    }
+
     @Test func meetsByVarispeedWhereSingingRulesOutEveryBeatAsIs() {
         // 1.25% apart, together as is for 4 s: some shorter blends the singing allows land on no beat as is, but on
         // one sped up.
