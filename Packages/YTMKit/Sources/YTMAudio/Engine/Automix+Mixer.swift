@@ -4,8 +4,8 @@ import Foundation
 extension Automix {
     /// How much of each echo feeds the next
     private static let feedback: Float = 0.45
-    /// How long the beat sent to the echo takes to fade in and out, in seconds
-    private static let edgeSeconds = 0.003
+    /// How long the beat sent to the echo crossfades into its own start, in seconds, shorter ticks
+    private static let edgeSeconds = 0.01
     /// The echo's damping, each repeat darker and thinner, in Hz
     private static let echoLowHz = 4_000.0
     private static let echoHighHz = 150.0
@@ -170,7 +170,7 @@ extension Automix {
             let step: Float
             /// Where the outgoing item's bass cut starts, so it has settled by the trade
             let warm: Int
-            /// Frames the beat sent to the echo fades in and out over, so its repeats don't click
+            /// Frames the beat's tail crossfades into its own start over, so its repeats don't click
             let edge: Float
             /// The echo's beat, which `line` holds interleaved
             let beat: Int
@@ -261,16 +261,21 @@ extension Automix {
                 return (heard, (old + (low - old) * filtered) * fade.fall)
             }
 
-            /// The outgoing's first beat fades as the incoming comes in and repeats a beat apart, each echo darker and thinner,
-            /// rung out by the end, only the first beat fades and is sent, only the last rings out, a blend of one beat does both
+            /// The outgoing's first beat plays whole as the incoming comes in, then repeats a beat apart, each echo quieter,
+            /// darker and thinner, rung out by the end, its tail past the beat fades under each repeat's start
             private mutating func echo(_ new: Pair, _ old: Pair, at frame: Int) -> (Pair, Pair) {
                 var (fadeIn, dry, send): (Float, Float, Float) = (1, 0, 0)
                 if frame < beat {
-                    (fadeIn, dry) = equalPower(Float(frame) / Float(beat))
-                    send = ease(Float(frame + 1) / edge) * ease(Float(beat - frame) / edge)
+                    fadeIn = equalPower(Float(frame) / Float(beat)).rise
+                    (dry, send) = (1, ease(Float(frame + 1) / edge))
+                } else if Float(frame - beat) < edge {
+                    // Sent a feedback down, as the repeat it joins is, so the line's own seam is a crossfade
+                    dry = ease(1 - Float(frame - beat) / edge)
+                    send = dry * feedback
                 }
                 let left = max(frames - frame, 0)
-                let ring = left < beat ? sin(Float(left) / Float(beat) * quarterTurn) : 1
+                // The line holds the beat at full, so the first repeat is already one feedback down
+                let ring = feedback * (left < beat ? sin(Float(left) / Float(beat) * quarterTurn) : 1)
                 let at = frame % beat * 2
                 let echoed = Pair(line[at], line[at + 1])
                 func repeated(_ old: Float, _ echo: Float, _ damp: inout (Lows, Lows)) -> Float {

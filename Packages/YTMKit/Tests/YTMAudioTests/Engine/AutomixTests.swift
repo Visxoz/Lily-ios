@@ -376,8 +376,13 @@ struct AutomixTests {
         let mixer = Automix.Mixer(frames: 4 * beat, style: .echo(beat: beat), rate: Fixtures.rate)
         let heard = mixer.mixed(StereoBuffer(Array(repeating: 0, count: 4 * beat)), StereoBuffer(tone)).left
         let peak = { (beats: Range<Int>) in heard[(beats.lowerBound * beat)..<(beats.upperBound * beat)].map(abs).max() ?? 0 }
-        let (second, third) = (peak(1..<2), peak(2..<3))
-        #expect(second > 0.3, "the first echo at \(second)")
+        // Past the seam, where the beat's tail still fades under the repeat
+        let (second, third) = (heard[(beat + 960)..<(2 * beat)].map(abs).max() ?? 0, peak(2..<3))
+        let closing = heard[(beat * 3 / 4)..<beat].map(abs).max() ?? 0
+        #expect(closing > 0.45, "the first beat whole to its end, at \(closing)")
+        let seam = heard[(beat + 192)..<(beat + 288)].map(abs).max() ?? 0
+        #expect(seam > 0.2 && seam < 0.45, "crossfaded into the repeat with no gap, at \(seam)")
+        #expect(second > 0.15 && second < 0.3, "the first echo one feedback down at \(second)")
         #expect(third < second * 0.6 && third > 0.05, "fed back at \(third)")
         let end = heard[(4 * beat - 48)...].map(abs).max() ?? 1
         #expect(end < 0.01, "rung out to \(end)")
@@ -390,7 +395,7 @@ struct AutomixTests {
         let silence = { StereoBuffer(Array(repeating: 0, count: beat)) }
         _ = mixer.mixed(silence(), StereoBuffer(tone))
         let after = mixer.mixed(silence(), nil, at: beat).left.map(abs).max() ?? 0
-        #expect(after > 0.3, "the first echo at \(after)")
+        #expect(after > 0.15, "the first echo at \(after)")
     }
 
     @Test func mixesAtTheBuffersOffsetOnEachSidesRamp() {
