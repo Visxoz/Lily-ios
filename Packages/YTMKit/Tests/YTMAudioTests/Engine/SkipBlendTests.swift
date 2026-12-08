@@ -151,11 +151,16 @@ struct SkipBlendTests {
         #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "the incoming's own time, from its start")
     }
 
-    @Test func cutsDuringAVarispeed() async throws {
+    @Test func cutsWhileADeckIsAttached() async throws {
         let files = try self.files()
-        // As Automix ramps before its blend
-        let (playback, _) = try await skipping(to: "two", files, first: { $0.heard?.startWarp(Varispeed(ramp: 48_000, speed: 1.04)) })
-        #expect(!(await outgoingLeft(playback)), "played as with the setting off")
+        let curve = try #require(Stretch([(0, 1), (48_000, 1.04)]))
+        // As Automix attaches at its blend, a deck that fails to attach leaves the skip to blend and fail below
+        let (playback, _) = try await skipping(to: "two", files, first: { engine in
+            guard let heard = engine.heard, let rate = heard.sampleRate,
+                  let deck = Stretch.Reader(curve: curve, from: heard.position, rate: rate) else { return }
+            heard.startDeck(deck)
+        })
+        #expect(!(await outgoingLeft(playback)), "cut rather than blended")
         let output = await playback.render(seconds: 0.5)
         let decoded = try DecodableFile("two", in: files).decode(limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from its start")

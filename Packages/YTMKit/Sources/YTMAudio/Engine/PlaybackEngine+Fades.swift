@@ -18,18 +18,20 @@ extension PlaybackEngine {
     }
 
     /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does, a next item of
-    /// another rate follows with a gap instead
+    /// another rate follows with a gap instead, waiting for a last blend's deck to drain as its decoder is ahead
     func planFade() {
-        guard plan == nil, let next, next.leadTrimmed, let track = producing,
+        guard plan == nil, let next, next.leadTrimmed, let track = producing, track.deck == nil,
               let rate = track.sampleRate, next.sampleRate == rate, let songLength = track.length else { return }
         let limit = Self.trimFrames(rate)
-        let (end, length, style, warp): (Int64, Int64, Automix.Style, (start: Int64, curve: Varispeed)?)
+        let (start, length, style, decks): (Int64, Int64, Automix.Style, Automix.Decks?)
         switch nextTransition {
         case .gapless:
             return
         case .crossfade(let seconds):
             guard let found = track.soundEnd(limit: limit) else { return }
-            (end, length, style, warp) = (found, Int64(seconds * rate), .crossfade, nil)
+            // What is scheduled already plays as it is, so a late plan shortens the fade
+            let from = max(found - Int64(seconds * rate), track.position)
+            (start, length, style, decks) = (from, max(found - from, 0), .crossfade, nil)
         case .automix:
             // The model is waited for only while a blend could still start well after its answer
             let spare = Double(songLength - limit - track.position) / rate
@@ -47,17 +49,12 @@ extension PlaybackEngine {
             )
             // Within what is yet to be scheduled, so the beats still land together
             let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices)
-            // The tail's frames counted from the item's, and the varispeed from as far back as its taps reach
-            let tailStart = found - Int64(tail.frames)
-            (end, length, style) = (found, Int64(mix.frames), mix.style)
-            warp = mix.warp.map { (tailStart + Int64($0.start) - Int64(Varispeed.reach), $0.curve) }
+            // The tail's frames counted from the item's
+            (start, length, style, decks) = (found - Int64(tail.frames) + Int64(mix.start), Int64(mix.frames), mix.style, mix.decks)
         }
-        // What is scheduled already plays as it is, so a late plan shortens a crossfade, Automix plans within it
-        let start = max(warp?.start ?? end - length, track.position)
-        let frames = warp == nil ? max(end - start, 0) : length
         plan = FadePlan(
-            from: track, start: start, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: style, rate: rate),
-            curve: warp?.curve
+            from: track, start: start, length: length, mixer: Automix.Mixer(frames: Int(length), style: style, rate: rate),
+            decks: decks
         )
     }
 

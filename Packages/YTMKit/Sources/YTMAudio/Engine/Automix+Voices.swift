@@ -7,11 +7,25 @@ extension Automix {
         /// The last word of the outgoing ends a timed lyric line, held past its singing
         var timed = false
 
-        /// The longest blend, the outgoing played at `speed`, after which the incoming's first word follows the
-        /// outgoing's last, nil where either is unknown
-        func longest(speed: Double, rate: Double) -> Double? {
+        /// Both songs' singing is known
+        var known: Bool { first != nil && last != nil }
+
+        /// The longest blend ending at the tail's end after which the incoming's first word follows the outgoing's
+        /// last, nil where either is unknown
+        func longest(rate: Double) -> Double? {
             guard let first, let last else { return nil }
-            return first + last / speed + (timed ? sungSlackSeconds * rate : 0)
+            return first + last + slack(rate)
+        }
+
+        /// The incoming's first word starts no earlier than the outgoing's last ends, less the slack, in output
+        /// frames, `out` and `into` mapping tail and intro frames to them, true where either is unknown
+        func apart(tail: Double, out: (Double) -> Double, into: (Double) -> Double, rate: Double) -> Bool {
+            guard let first, let last else { return true }
+            return into(first) >= out(tail - last) - slack(rate)
+        }
+
+        private func slack(_ rate: Double) -> Double {
+            timed ? sungSlackSeconds * rate : 0
         }
     }
 }

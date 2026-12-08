@@ -4,13 +4,13 @@ import Foundation
 /// Worked out once both items' silences are known
 struct FadePlan {
     let from: Track
-    /// The frame of the item fading out where the fade starts, or its varispeed should it have one
+    /// The outgoing item's frame where the fade starts
     let start: Int64
-    /// Frames played, from the end of any varispeed's ramp
+    /// Output frames of the blend
     let length: Int64
     let mixer: Automix.Mixer
-    /// Automix's varispeed from `start`, meeting the incoming item's tempo by the fade
-    let curve: Varispeed?
+    /// Both decks, nil plays both as they are
+    let decks: Automix.Decks?
 }
 
 struct Fade {

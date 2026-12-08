@@ -31,7 +31,7 @@ struct PlaybackClockTests {
         #expect(abs(clock.position(at: now + 2 * second) - 13) < 1e-6, "a pin keeps the speed")
     }
 
-    @Test func runsOnAtAVarispeedsPace() {
+    @Test func runsOnAtADecksPace() {
         let clock = PlaybackClock()
         let now = mach_absolute_time()
         clock.pin(30, since: now, pace: 1.03)

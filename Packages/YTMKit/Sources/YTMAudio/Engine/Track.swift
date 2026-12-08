@@ -22,8 +22,8 @@ final class Track {
     private(set) var leadTrimmed: Bool
     /// Where its trailing silence is cut, nil plays to its last frame
     var stopAt: Int64?
-    /// Automix's varispeed, read in place of the decoder's frames while it plays
-    private(set) var warp: Varispeed.Reader?
+    /// Automix's deck, read in place of the decoder's frames from the blend's start until drained
+    private(set) var deck: Stretch.Reader?
     /// Automix's analyses, kept as each decodes seconds of the file
     var analyses: AutomixAnalyses
     /// Those kept for this play alone, so the next tries again
@@ -59,8 +59,8 @@ final class Track {
     }
 
     var sampleRate: Double? { decoder?.sampleRate }
-    /// In song frames, through any varispeed
-    var position: Int64 { warp?.position ?? decoder?.position ?? 0 }
+    /// In song frames, through any deck
+    var position: Int64 { deck?.position ?? decoder?.position ?? 0 }
 
     /// The item's length in frames, once its file is complete
     var length: Int64? { decoder?.length(of: state) }
@@ -124,7 +124,7 @@ final class Track {
     /// Starts again at `seconds`, or there once the decoder opens
     func seek(to seconds: Double) {
         finished = false
-        warp = nil
+        deck = nil
         if seconds != 0 { leadTrimmed = true }
         guard let decoder else {
             startAt = seconds
@@ -133,39 +133,42 @@ final class Track {
         decoder.seek(to: Int64((seconds * decoder.sampleRate).rounded()))
     }
 
-    /// Through any varispeed, which reads silence past the decoder's end
+    /// Through any deck, fed until it has its look-ahead, then dropped once drained or played out
     func supply() -> PacketDecoder.Supply {
-        guard let warp, let decoder else { return decoded() }
-        while warp.render() == 0 {
-            if warp.inputEnded { return .ended }
+        guard let deck, let decoder else { return decoded() }
+        // Handed back, it renders 0 only once drained, so nothing is appended after
+        while deck.render() == 0 {
+            if deck.drained || deck.inputEnded {
+                assert(!deck.drained || decoder.position == deck.position, "handed back off the decoder's next frame")
+                self.deck = nil
+                return decoded()
+            }
             switch decoded() {
             case .frames(let count):
-                warp.append(decoder.stereo, count: count)
+                deck.append(decoder.stereo, count: count)
                 decoder.consume(count)
             case .waiting:
                 return .waiting
             case .ended:
-                warp.endInput()
+                deck.endInput()
             }
         }
-        return .frames(warp.available)
+        return .frames(deck.available)
     }
 
     func consume(_ count: Int) {
-        if let warp { warp.consume(count) } else { decoder?.consume(count) }
+        if let deck { deck.consume(count) } else { decoder?.consume(count) }
     }
 
-    /// Plays on from here at `curve`'s speeds
-    func startWarp(_ curve: Varispeed) {
-        warp = Varispeed.Reader(curve: curve, from: position)
+    /// Plays on from here through `deck`
+    func startDeck(_ deck: Stretch.Reader) {
+        self.deck = deck
     }
 
-    /// Carries on at its own speed from the song frame the varispeed reached
-    func leaveWarp() {
-        guard let warp else { return }
-        self.warp = nil
-        finished = false
-        decoder?.seek(to: warp.position)
+    /// Carries on as it is from the deck's held frames, then the decoder, never seeking it, at speed 1 as a deck
+    /// played out short of the blend's end is already gone
+    func leaveDeck() {
+        deck?.handBack()
     }
 
     /// A failed download ends the item where its bytes ran out
@@ -190,7 +193,7 @@ final class Track {
     }
 
     var channels: Crossfade.Channels? {
-        warp?.channels ?? decoder?.stereo
+        deck?.channels ?? decoder?.stereo
     }
 
     /// Cut so a blend brings in music rather than silence, false while waiting on the file

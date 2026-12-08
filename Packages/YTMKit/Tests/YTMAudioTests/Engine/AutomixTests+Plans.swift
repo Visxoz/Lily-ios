@@ -5,14 +5,39 @@ import Testing
 /// C, C 45 cents sharp so out of tune with it, and C sharp in tune but apart on the wheel
 private let (inTune, detuned, apart) = (keyTone(0), keyTone(0, cents: 45), keyTone(1))
 
+/// Loud noise as long as a synced plan's tail and intro
+private let (loudTail, loudIntro) = (noise(34) { _ in 1 }, noise(30) { _ in 1 })
+
 /// Whether `mix` sweeps, its curves skewed as `skew` says
 private func isSwept(_ mix: Automix.Mix, skew: Bool) -> Bool {
     if case .sweep(let skewed) = mix.style { skewed == skew } else { false }
 }
 
-/// A steady beat at `bpm` from 0.13 s, in no bars
-private func steadyBeats(_ bpm: Double) -> Automix.Beats {
-    Automix.Beats(period: 60 / bpm * Fixtures.rate, first: 0.13 * Fixtures.rate, downbeat: nil)
+/// A steady beat at `bpm` from 0.13 s, its first a downbeat where `bars`
+private func steadyBeats(_ bpm: Double, bars: Bool = false) -> Automix.Beats {
+    let first = 0.13 * Fixtures.rate
+    return Automix.Beats(period: 60 / bpm * Fixtures.rate, first: first, downbeat: bars ? first : nil)
+}
+
+/// A loud tail into a loud intro on steady beats in bars at `out` and `next` BPM, keyed by `tones`
+private func seeded(_ out: Double, _ next: Double, tones: (Automix.Tone?, Automix.Tone?) = (nil, nil)) -> (Automix.Analysis, Automix.Analysis) {
+    (analysed(loudTail, seed: steadyBeats(out, bars: true), tone: tones.0), analysed(loudIntro, seed: steadyBeats(next, bars: true), tone: tones.1))
+}
+
+/// Accented kicks at `out` into `next` BPM over a synced plan's windows, keyed by `tones`
+private func kicked(_ out: Double, _ next: Double, tones: (Automix.Tone?, Automix.Tone?) = (nil, nil)) -> (Automix.Analysis, Automix.Analysis) {
+    (analysed(accented(out, 34, 1), tone: tones.0), analysed(accented(next, 30, 0), tone: tones.1))
+}
+
+/// 40 dB down over the last 10 s of 34
+private func lateFade(_ t: Double) -> Float {
+    let exponent = -2 * Float(max(t - 24, 0) / 10)
+    return pow(10, exponent)
+}
+
+/// The bars a synced blend runs
+private func barsRun(_ found: Automix.Synced) -> Int {
+    sizes(found.layout).reduce(0, +)
 }
 
 extension AutomixTests {
@@ -30,6 +55,9 @@ extension AutomixTests {
             let mix = plan(tail, intro)
             #expect(abs(seconds(Double(mix.frames)) - quiet) < 0.4, "\(mix)")
         }
+        // A 30 s intro loud only from 20 s, past any unsynced blend, is blended as its quiet 12 s alone
+        let late = plan(tail, analysed(noise(30) { $0 < 20 ? 0.1 : 1 }))
+        #expect(seconds(Double(late.frames)) == Automix.minSeconds, "\(late)")
     }
 
     @Test func blendsHardEndsBrieflyAndNeverPastHalfAShortTail() {
@@ -40,31 +68,24 @@ extension AutomixTests {
     }
 
     @Test func landsTheIncomingBeatOnTheOutgoing() throws {
-        // A hard end plans the shortest blend and a 16 s fade the longest, so alignment must stay within both
-        // bounds whatever the phases
-        let tails = [clicks(124, from: 0.21, for: 20), fadedClicks(124)].map { analysed($0) }
-        for step in 0..<40 {
-            let offset = 0.01 + 0.012 * Double(step)
-            let intro = analysed(clicks(124, from: offset, for: 12))
-            let next = try #require(intro.beats)
-            for (which, tail) in tails.enumerated() {
-                let mix = plan(tail, intro)
-                // Against where the clicks really are, not where they were heard
-                let start = seconds(Double(tail.frames) - Double(mix.frames))
-                let off = offGrid(start + offset, 0.21, 60 / 124.0)
-                #expect(off < 0.003, "\(which)/\(step): \(off) s off the beat")
-                let length = seconds(Double(mix.frames))
-                #expect((Automix.minSeconds...Automix.maxSeconds).contains(length), "\(which)/\(step): \(length) s")
-                // Traded over half a beat, ending on an incoming beat
-                guard case .blend(let trade?) = mix.style else {
-                    Issue.record("\(which)/\(step): \(mix)")
-                    continue
-                }
-                #expect(trade.length == Int(next.period / 2), "\(which)/\(step): \(mix)")
-                let end = Double(trade.at + trade.length) - next.first
-                let beats = end / next.period
-                #expect(abs(beats - beats.rounded()) < 0.01, "\(which)/\(step): the trade ends \(end) frames from the first beat")
+        // Equal tempi play as they are, so the clicks must line up whatever the phase
+        let tail = analysed(clicks(124, from: 0.21, for: 34))
+        let out = try #require(tail.beats)
+        for step in 0..<10 {
+            let offset = 0.01 + 0.048 * Double(step)
+            let mix = plan(tail, analysed(clicks(124, from: offset, for: 30)))
+            // Against where the clicks really are, not where they were heard
+            let off = offGrid(seconds(Double(mix.start)) + offset, 0.21, 60 / 124.0)
+            #expect(off < 0.003, "\(step): \(off) s off the beat")
+            #expect(mix.decks == nil && (16...17).contains(Double(mix.frames) / out.period), "\(step): 4 bars and the pickup, \(mix)")
+            // Traded over half a beat, ending on an outgoing beat
+            guard case .blend(let trade?) = mix.style else {
+                Issue.record("\(step): \(mix)")
+                continue
             }
+            #expect(abs(seconds(Double(trade.length)) - 30 / 124.0) < 0.001, "\(step): \(mix)")
+            let end = seconds(Double(mix.start + trade.at + trade.length))
+            #expect(offGrid(end, seconds(out.first), seconds(out.period)) < 0.001, "\(step): \(mix)")
         }
     }
 
@@ -152,76 +173,249 @@ extension AutomixTests {
         #expect(seconds(Double(mix.frames)) == 2.5, "\(mix)")
     }
 
-    @Test func leavesBeatsThatWouldDriftApart() {
-        // 6.7% apart, past what varispeed takes, an item that stops is echoed out over its last four beats, one that
-        // fades swept across
-        let intro = analysed(clicks(128, from: 0.37, for: 12))
-        let hard = clicks(120, from: 0.21, for: 20)
-        let mix = plan(analysed(hard), intro)
+    @Test func leavesAGapPastTheCapUnsynced() {
+        // 26 percent apart, an item that stops is echoed out over its last four beats, one that fades swept across
+        let intro = analysed(clicks(95.2, from: 0.37, for: 30))
+        let hard = clicks(120, from: 0.21, for: 34)
+        let tail = analysed(hard)
+        let mix = plan(tail, intro)
         guard case .echo(let beat) = mix.style else {
             Issue.record("\(mix)")
             return
         }
         #expect(abs(beat - 24_000) < 50, "\(mix)")
-        #expect(mix.warp == nil)
+        #expect(mix.decks == nil && mix.start == tail.frames - mix.frames)
         #expect((3.0...4.0).contains(Double(mix.frames) / Double(beat)))
-        let faded = plan(analysed(shaped(hard, fadeOut)), intro)
-        #expect(isSwept(faded, skew: false), "\(faded)")
-        #expect(faded.warp == nil)
+        let faded = plan(analysed(shaped(hard, lateFade)), intro)
+        #expect(isSwept(faded, skew: false) && faded.decks == nil, "\(faded)")
     }
 
     @Test func foldsDoubleTimeOntoTheBeat() {
         #expect(Automix.fold(250, to: 500) == 500)
         #expect(Automix.fold(1_000, to: 500) == 500)
         #expect(Automix.fold(600, to: 500) == 600)
+        #expect(Automix.fold(720, to: 500) == 360)
+        #expect(Automix.fold(700, to: 500) == 700)
     }
 
     @Test func landsTheFirstDownbeatOnADownbeat() throws {
-        let (beat, bar) = (60 / 124.0, 4 * 60 / 124.0)
-        let hard = accented(124, 20, 1)
-        for (which, tail) in [hard, shaped(hard, longFade)].map({ analysed($0) }).enumerated() {
-            for phase in 0..<4 {
-                let intro = analysed(accented(124, 12, phase))
-                let next = try #require(intro.beats)
-                let mix = plan(tail, intro)
-                let start = seconds(Double(tail.frames) - Double(mix.frames))
-                // Against where the downbeats really are
-                let off = offGrid(start + 0.13 + Double(phase) * beat, 0.13 + beat, bar)
-                #expect(off < 0.012, "\(which)/\(phase): \(off) s off, \(mix)")
-                // Traded on an incoming bar line
-                guard case .blend(let trade?) = mix.style, let downbeat = next.downbeat else {
-                    Issue.record("\(which)/\(phase): \(mix)")
-                    continue
-                }
-                let end = seconds(Double(trade.at + trade.length) - downbeat)
-                #expect(offGrid(end, 0, bar) < 0.001, "\(which)/\(phase): \(mix)")
+        let beat = 60 / 124.0
+        let tail = analysed(accented(124, 34, 1))
+        let out = try #require(tail.beats)
+        let bar = 4 * seconds(out.period)
+        for phase in 0..<4 {
+            let intro = analysed(accented(124, 30, phase))
+            let next = try #require(intro.beats)
+            let mix = plan(tail, intro)
+            // Against where the downbeats really are
+            let off = offGrid(seconds(Double(mix.start)) + 0.13 + Double(phase) * beat, 0.13 + beat, 4 * beat)
+            #expect(off < 0.012, "\(phase): \(off) s off, \(mix)")
+            // Traded on an incoming bar line
+            guard case .blend(let trade?) = mix.style, let downbeat = next.downbeat else {
+                Issue.record("\(phase): \(mix)")
+                continue
             }
+            #expect(offGrid(seconds(Double(trade.at + trade.length) - downbeat), 0, bar) < 0.001, "\(phase): \(mix)")
         }
     }
 
-    @Test func blendsAPhraseWhereBothHaveBars() {
-        // Neither fades nor builds, so a phrase of 4 bars, unless the singing comes closer
-        let bar = 4 * 60 / 124.0
-        let (tail, intro) = (analysed(accented(124, 20, 1)), analysed(accented(124, 12, 0)))
-        let mix = plan(tail, intro)
-        let length = seconds(Double(mix.frames))
-        #expect(abs(length - 4 * bar) <= bar / 2 && mix.warp == nil, "\(mix)")
-        let close = seconds(Double(plan(tail, intro, voices: voices(1, 2)).frames))
-        #expect(close <= 2 + 1 + Automix.sungSlackSeconds, "\(close) s")
-        // 1% apart, together as is for 5 s, so a phrase only by varispeed
-        let near = plan(analysed(accented(120, 20, 1)), analysed(accented(121.2, 12, 0)))
-        let nearBar = 4 * 60 / 121.2
-        #expect(near.warp != nil && abs(seconds(Double(near.frames)) - 4 * nearBar) <= nearBar / 2, "\(near)")
+    @Test func blendsAPhraseWhereBothHaveBars() throws {
+        // Neither fades nor builds, so a phrase of 4 bars with the singing unknown
+        let (tail, intro) = kicked(124, 124)
+        let unknown = try #require(synced(tail, intro))
+        #expect(unknown.landing == .phrase && barsRun(unknown) == 4, "\(unknown)")
+        // Unless the singing comes closer than any phrase
+        let close = plan(tail, intro, voices: voices(1, 2))
+        #expect(close.decks == nil && seconds(Double(close.frames)) <= 2 + 1 + Automix.sungSlackSeconds, "\(close)")
+        // 1 percent apart, so a phrase on the clock
+        let (out, next) = kicked(120, 121.2)
+        let near = try #require(synced(out, next))
+        #expect(near.stretched != nil && near.landing == .phrase && barsRun(near) == 4, "\(near)")
     }
 
-    @Test func meetsByVarispeedWhereSingingRulesOutEveryBeatAsIs() {
-        // 1.25% apart, together as is for 4 s, some shorter blends the singing allows land on no beat as is, but on
-        // one sped up
-        let tail = analysed(fadedClicks(120))
-        let intro = analysed(clicks(121.5, from: 0.05, for: 12))
-        #expect(plan(tail, intro).warp == nil, "as is where it can")
-        let warped = (0..<50).count { plan(tail, intro, voices: voices(0, 1.5 + 0.01 * Double($0))).warp != nil }
-        #expect(warped > 0, "never sped up")
+    @Test func playsTempiThatAgreeAsTheyAre() throws {
+        let (tail, intro) = kicked(124, 124)
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        #expect(found.stretched == nil && found.landing == .phrase && sizes(found.layout) == [4, 2, 2], "\(found)")
+        let mix = plan(tail, intro, voices: voices(30, 30))
+        #expect(mix.decks == nil && mix.start == found.start && mix.frames == found.frames, "\(mix)")
+    }
+
+    @Test func blendsEightBarsOfTwoLoudSongs() throws {
+        let (tail, intro) = kicked(120, 121.2)
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        #expect(found.stretched != nil && found.landing == .phrase && sizes(found.layout) == [4, 2, 2], "\(found)")
+        // 32 beats between the two tempi, after the incoming's pickup of 0.13 s
+        let mix = plan(tail, intro, voices: voices(30, 30))
+        let beats: ClosedRange<Double> = 32 * 60 / 121.2...32 * 60 / 120 + 0.2
+        #expect(beats.contains(seconds(Double(mix.frames))), "\(mix)")
+    }
+
+    @Test func prefersTheClockToAShortBlendAsIs() throws {
+        // Together as they are over 4 bars but not 8
+        let (tail, intro) = seeded(120, 120.55)
+        let short = try #require(synced(tail, intro))
+        #expect(short.stretched == nil && barsRun(short) == 4, "\(short)")
+        let long = try #require(synced(tail, intro, voices: voices(30, 30)))
+        #expect(long.stretched != nil && long.landing == .phrase && sizes(long.layout) == [4, 2, 2], "\(long)")
+    }
+
+    @Test func meetsAFarTempoOnOneClock() throws {
+        let tail = analysed(accented(120, 34, 1))
+        let out = try #require(tail.beats)
+        let first = try #require(out.downbeat)
+        let (o0, bar) = (seconds(first), 4 * seconds(out.period))
+        let span = Automix.spanSeconds * Fixtures.rate
+        for bpm in [117.0, 124, 106] {
+            let intro = analysed(accented(bpm, 30, 0))
+            let downbeat = try #require(intro.beats?.downbeat, "\(bpm)")
+            let found = try #require(synced(tail, intro, voices: voices(30, 30)), "\(bpm)")
+            let decks = try #require(found.stretched, "\(bpm)").decks
+            let heard = { (frame: Double) in Double(found.start) + decks.outgoing.songFrames(frame) }
+            // The incoming's first downbeat on an outgoing one through both curves
+            #expect(offGrid(seconds(heard(decks.incoming.playedFrames(downbeat))), o0, bar) < 0.001, "\(bpm)")
+            // Ending on one by the sound end, each deck within the model's window
+            let last = heard(Double(found.frames))
+            #expect(offGrid(seconds(last), o0, bar) < 0.001 && last <= Double(tail.frames), "\(bpm)")
+            #expect(last - Double(found.start) <= span && decks.incoming.songFrames(Double(found.frames)) <= span, "\(bpm)")
+        }
+    }
+
+    @Test func laysOutPairsAsTheyWereHeard() throws {
+        // Keys apart cap 130.1 into 137.9 at 4 bars, so the steeper ramp
+        let (fast, faster) = kicked(130.1, 137.9, tones: (inTune, apart))
+        #expect(synced(fast, faster, voices: voices(30, 30)).map { sizes($0.layout) } == [1, 2, 1])
+        // 16 bars of 123.1 into 107.6 span past 30 s, so 8 with the steeper ramp
+        let (slow, slower) = kicked(123.1, 107.6, tones: (inTune, keyTone(7)))
+        let found = try #require(synced(slow, slower, voices: voices(30, 30)))
+        #expect(found.stretched != nil && sizes(found.layout) == [1, 6, 1], "\(found)")
+        // 123.1 into 107.7 with the singing unknown fits no 4 bars, so the 8 holding the steeper ramp, not an echo out
+        let (unsung, unsungNext) = kicked(123.1, 107.7)
+        #expect(synced(unsung, unsungNext).map { sizes($0.layout) } == [1, 6, 1])
+        // 123.1 into 97.8 lies past the cap
+        let (out, next) = kicked(123.1, 97.8)
+        let (slowest, from) = (try #require(next.beats), try #require(out.beats))
+        #expect(slowest.period / from.period > 1 + Automix.maxGap, "heard \(slowest) after \(from)")
+        #expect(synced(out, next, voices: voices(30, 30)) == nil && plan(out, next).decks == nil)
+    }
+
+    @Test func meetsDoubleTimeAnOctaveDown() throws {
+        // 140 BPM heard as 70 under 75, so sped up by 75 / 70 with its first downbeat on an outgoing one
+        let (tail, intro) = seeded(75, 140)
+        let out = try #require(tail.beats)
+        let downbeat = try #require(intro.beats?.downbeat)
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        let decks = try #require(found.stretched).decks
+        #expect(abs(decks.incoming.songFrames(1_000) / 1_000 - 75 / 70.0) < 1e-3, "\(found)")
+        let landed = Double(found.start) + decks.outgoing.songFrames(decks.incoming.playedFrames(downbeat))
+        #expect(offGrid(seconds(landed), seconds(out.downbeat ?? .nan), 4 * seconds(out.period)) < 0.001, "\(found)")
+    }
+
+    @Test func landsOnTheBeatWhereOnlyOneHasBars() throws {
+        for bars in [(true, false), (false, true)] {
+            let tail = analysed(loudTail, seed: steadyBeats(120, bars: bars.0))
+            let intro = analysed(loudIntro, seed: steadyBeats(121.2, bars: bars.1))
+            let out = try #require(tail.beats)
+            let next = try #require(intro.beats)
+            let found = try #require(synced(tail, intro, voices: voices(30, 30)), "\(bars)")
+            let decks = try #require(found.stretched, "\(bars)").decks
+            // The incoming's first beat on an outgoing one, wherever their bars fall
+            let landed = Double(found.start) + decks.outgoing.songFrames(decks.incoming.playedFrames(next.first))
+            #expect(found.landing == .beat && offGrid(seconds(landed), seconds(out.first), seconds(out.period)) < 0.001, "\(bars): \(found)")
+        }
+    }
+
+    @Test func blendsAtMostHalfAShortWindowOnTheBeat() throws {
+        // A 20 s tail or intro holds 4 bars at 120 BPM in its half, not 8
+        for (out, next) in [(20.0, 30.0), (34, 20)] {
+            let tail = analysed(noise(out) { _ in 1 }, seed: steadyBeats(120, bars: true))
+            let intro = analysed(noise(next) { _ in 1 }, seed: steadyBeats(120, bars: true))
+            let found = try #require(synced(tail, intro, voices: voices(30, 30)), "\(out) into \(next)")
+            #expect(barsRun(found) == 4 && found.frames <= min(tail.frames, intro.frames) / 2, "\(out) into \(next): \(found)")
+        }
+    }
+
+    @Test func blendsDetunedKeysOverTheSteeperRamp() throws {
+        // 7.8 BPM apart, so 1+2+1 bars before the gentler 1+4+1
+        let (tail, intro) = seeded(120, 127.8, tones: (inTune, detuned))
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        #expect(found.stretched != nil && sizes(found.layout) == [1, 2, 1] && found.landing == .bar, "\(found)")
+    }
+
+    @Test func keepsTheBlendWithinTheRoomAndWindows() {
+        let (tail, intro) = kicked(120, 124)
+        let span = Automix.spanSeconds * Fixtures.rate
+        // 6 s holds no 4 bars, 14 s holds 4 and 24 s 8
+        let lengths = [6.0, 14, 24].map { limit in
+            let room = Int(limit * Fixtures.rate)
+            let mix = Automix.plan(tail: tail, intro: intro, rate: Fixtures.rate, room: room, voices: voices(30, 30))
+            #expect(mix.start >= tail.frames - room, "\(limit) s: \(mix)")
+            guard let decks = mix.decks else {
+                #expect(mix.frames <= room, "\(limit) s: \(mix)")
+                return 0
+            }
+            let (out, into) = (decks.outgoing.songFrames(Double(mix.frames)), decks.incoming.songFrames(Double(mix.frames)))
+            #expect(out <= span && into <= span && Double(mix.start) + out <= Double(tail.frames), "\(limit) s: \(mix)")
+            // Bars of about 2 s
+            return Int((Double(mix.frames) / (2 * Fixtures.rate)).rounded())
+        }
+        #expect(lengths == [0, 4, 8])
+    }
+
+    @Test func shortensForTheVoicesInTheStatedOrder() {
+        // 150 into 168 BPM tries 16 bars then 8, and into 156 8 then 4, as the outgoing's last word comes later
+        let tail = analysed(loudTail, seed: steadyBeats(150, bars: true))
+        for (next, phrases) in [(168.0, Set([16, 8])), (156, [8, 4])] {
+            let intro = analysed(loudIntro, seed: steadyBeats(next, bars: true))
+            let order = Automix.layouts(gap: next - 150, most: 16, detuned: false, outroBars: 0).map(sizes)
+            let taken = stride(from: 26.0, through: 0, by: -1).compactMap { last in
+                synced(tail, intro, voices: voices(last, 2)).flatMap { order.firstIndex(of: sizes($0.layout)) }
+            }
+            #expect(taken == taken.sorted(), "\(next): \(taken)")
+            #expect(Set(taken.map { order[$0].reduce(0, +) }) == phrases, "\(next): \(taken)")
+        }
+    }
+
+    @Test func capsAtFourBarsWhereSingingIsUnknown() {
+        let bars = { (tones: (Automix.Tone?, Automix.Tone?), voices: Automix.Voices) in
+            let (tail, intro) = seeded(120, 121.2, tones: tones)
+            return synced(tail, intro, voices: voices).map(barsRun)
+        }
+        #expect(bars((nil, nil), Automix.Voices()) == 4)
+        #expect(bars((inTune, apart), voices(30, 30)) == 4, "or where the keys are apart")
+        #expect(bars((inTune, keyTone(7)), voices(30, 30)) == 8, "known and agreeing")
+    }
+
+    @Test func blendsDetunedKeysOverTheShortestLayout() throws {
+        let (tail, intro) = seeded(120, 121.2, tones: (inTune, detuned))
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        #expect(sizes(found.layout) == [1, 1, 1] && found.landing == .bar, "\(found)")
+        // A fade-out kept by a longer lead-in
+        let faded = analysed(shaped(loudTail, lateFade), seed: steadyBeats(120, bars: true), tone: inTune)
+        let over = try #require(synced(faded, intro, voices: voices(30, 30)))
+        #expect(over.layout.lead > 1 && over.layout.ramp == 1 && over.layout.settle == 1, "\(over)")
+        // A fade of 20 s kept over its last 12 alone, 6 bars at 120 BPM
+        let long = analysed(shaped(loudTail) { pow(10, -2 * Float(max($0 - 14, 0) / 20)) }, seed: steadyBeats(120, bars: true), tone: inTune)
+        let bounded = try #require(synced(long, intro, voices: voices(30, 30)))
+        #expect(sizes(bounded.layout) == [4, 1, 1], "\(bounded)")
+    }
+
+    @Test func tradesTheBassOnTheRampsMiddleDownbeat() throws {
+        let (tail, intro) = kicked(120, 124)
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        let (clock, decks) = try #require(found.stretched)
+        // E4 R2 X2, so the downbeat 5 bars in
+        #expect(sizes(found.layout) == [4, 2, 2])
+        let end = clock.frame(at: 20)
+        #expect(abs(Double(found.trade.at + found.trade.length) - end) <= 2, "\(found.trade) for \(end)")
+        // Half the incoming's beat as its deck plays it
+        let played = decks.incoming.songFrames(Double(found.trade.at + found.trade.length)) - decks.incoming.songFrames(Double(found.trade.at))
+        #expect(abs(seconds(played) - 30 / 124.0) < 0.002, "\(found.trade)")
+        guard case .blend(let trade?) = plan(tail, intro, voices: voices(30, 30)).style else {
+            Issue.record("no trade")
+            return
+        }
+        #expect(trade == found.trade)
     }
 
     @Test func shortensABlendSoTheIncomingSingsAfterTheOutgoing() {
@@ -240,24 +434,22 @@ extension AutomixTests {
 
     @Test func blendsDetunedKeysBrieflyOnTheBar() {
         let (beat, bar) = (60 / 124.0, 4 * 60 / 124.0)
-        let tail = analysed(accented(124, 20, 1), tone: inTune)
-        let mix = plan(tail, analysed(accented(124, 12, 0), tone: detuned))
+        let (tail, intro) = kicked(124, 124, tones: (inTune, detuned))
+        let mix = plan(tail, intro)
+        // 3 bars and the pickup
         let length = seconds(Double(mix.frames))
-        #expect(length >= Automix.minSeconds && length < Automix.minSeconds + bar, "\(mix)")
-        let start = seconds(Double(tail.frames - mix.frames))
-        #expect(offGrid(start + 0.13, 0.13 + beat, bar) < 0.012, "\(mix)")
+        #expect(length >= 3 * bar && length < 3 * bar + beat, "\(mix)")
+        #expect(offGrid(seconds(Double(mix.start)) + 0.13, 0.13 + beat, bar) < 0.012, "\(mix)")
     }
 
     @Test func blendsDetunedKeysBrieflyOnTheBeat() {
         let beat = 60 / 124.0
         let beats = steadyBeats(124)
-        let (hard, build) = (noise(20) { _ in 1 }, noise(12) { $0 < 7 ? 0.1 : 1 })
-        #expect(seconds(Double(plan(analysed(hard, seed: beats), analysed(build, seed: beats)).frames)) > 6, "over the build")
-        let tail = analysed(hard, seed: beats, tone: inTune)
-        let mix = plan(tail, analysed(build, seed: beats, tone: detuned))
+        let mix = plan(analysed(loudTail, seed: beats, tone: inTune), analysed(noise(30) { $0 < 7 ? 0.1 : 1 }, seed: beats, tone: detuned))
+        // 12 beats and the pickup
         let length = seconds(Double(mix.frames))
-        #expect(length >= Automix.minSeconds && length < Automix.minSeconds + beat, "\(mix)")
-        #expect(offGrid(seconds(Double(tail.frames - mix.frames)) + 0.13, 0.13, beat) < 0.001, "\(mix)")
+        #expect(length >= 12 * beat && length < 13 * beat, "\(mix)")
+        #expect(offGrid(seconds(Double(mix.start)) + 0.13, 0.13, beat) < 0.001, "\(mix)")
     }
 
     @Test func singsOverDetunedKeysAsOverAny() {
@@ -265,44 +457,27 @@ extension AutomixTests {
         let (faded, intro) = (noise(20, fadeOut), noise(12) { _ in 1 })
         let bare = plan(analysed(faded, seed: beats), analysed(intro, seed: beats), voices: voices(0, 0.5))
         let mix = plan(analysed(faded, seed: beats, tone: inTune), analysed(intro, seed: beats, tone: detuned), voices: voices(0, 0.5))
-        #expect(isSwept(mix, skew: true) && mix.frames == bare.frames && mix.warp == nil, "\(mix)")
+        #expect(isSwept(mix, skew: true) && mix.frames == bare.frames && mix.decks == nil, "\(mix)")
     }
 
     @Test func plansAsBeforeWhereKeysAgreeOrAreUnknown() {
-        let (tail, intro) = (accented(124, 20, 1), accented(124, 12, 0))
+        let (tail, intro) = (accented(124, 34, 1), accented(124, 30, 0))
         let bare = plan(analysed(tail), analysed(intro))
         let tones: [(Automix.Tone?, Automix.Tone?)] = [(inTune, keyTone(7)), (inTune, Fixtures.flatTone), (nil, apart)]
         for (out, next) in tones {
             let mix = plan(analysed(tail, tone: out), analysed(intro, tone: next))
-            #expect(mix.frames == bare.frames && mix.warp?.start == bare.warp?.start, "\(mix)")
+            #expect(mix.frames == bare.frames && mix.start == bare.start, "\(mix)")
         }
-    }
-
-    @Test func capsThePhraseWhereKeysAreApartAsWhereSingingIsUnknown() {
-        // 4 bars at 100 BPM are 9.6 s, past the phrase unknown singing allows
-        let (tail, intro) = (accented(100, 20, 1), accented(100, 12, 0))
-        let unknown = plan(analysed(tail), analysed(intro))
-        let known = plan(analysed(tail, tone: inTune), analysed(intro, tone: keyTone(7)), voices: voices(9, 9))
-        let mix = plan(analysed(tail, tone: inTune), analysed(intro, tone: apart), voices: voices(9, 9))
-        #expect(mix.frames == unknown.frames && known.frames > mix.frames, "\(mix), \(known)")
     }
 
     @Test func keepsAFadeOutWhateverTheKeys() {
         let intro = noise(12) { _ in 1 }
         let faded = noise(20, fadeOut)
         #expect(plan(analysed(faded, tone: inTune), analysed(intro, tone: detuned)).frames == plan(analysed(faded), analysed(intro)).frames)
-        // With beats too
-        let (clicked, next) = (fadedClicks(124), clicks(124, from: 0.05, for: 12))
-        let bare = plan(analysed(clicked), analysed(next))
-        #expect(seconds(Double(bare.frames)) > 10, "\(bare)")
-        for tone in [detuned, apart] {
-            let mix = plan(analysed(clicked, tone: inTune), analysed(next, tone: tone))
-            #expect(mix.frames == bare.frames && mix.warp?.start == bare.warp?.start, "\(mix)")
-        }
-        // With bars, on the bar
-        let (barred, bar) = (analysed(shaped(accented(124, 20, 1), fadeOut), tone: inTune), 4 * 60 / 124.0)
-        let onBar = plan(barred, analysed(accented(124, 12, 0), tone: detuned))
-        let start = seconds(Double(barred.frames - onBar.frames))
+        // With bars, on the bar over a longer lead-in
+        let (barred, bar) = (analysed(shaped(accented(124, 34, 1), lateFade), tone: inTune), 4 * 60 / 124.0)
+        let onBar = plan(barred, analysed(accented(124, 30, 0), tone: detuned))
+        let start = seconds(Double(onBar.start))
         #expect(seconds(Double(onBar.frames)) > 8 && offGrid(start + 0.13, 0.13 + 60 / 124.0, bar) < 0.012, "\(onBar)")
         // An end that stops into a quiet build, so the shortest where detuned, the build where only apart
         let (hard, build) = (noise(20) { _ in 1 }, noise(12) { $0 < 7 ? 0.1 : 1 })
@@ -314,36 +489,24 @@ extension AutomixTests {
     }
 
     @Test func meetsTheBeatTheWayTheKeysAgree() {
-        let (tail, intro) = (accented(120, 20, 1), accented(121.2, 12, 0))
-        #expect(plan(analysed(tail), analysed(intro)).warp != nil, "a phrase by varispeed")
-        // Sped up 17 cents, so 42 off the incoming tuning, where as is they agree
-        let mix = plan(analysed(tail, tone: inTune), analysed(intro, tone: keyTone(0, cents: -25)))
-        #expect(mix.warp == nil, "\(mix)")
-        // As is where it can, unless 45 cents off there and 24 once sped up
-        let (faded, near) = (analysed(fadedClicks(120)), clicks(121.5, from: 0.05, for: 12))
-        #expect(plan(faded, analysed(near)).warp == nil)
-        let warped = plan(analysed(fadedClicks(120), tone: inTune), analysed(near, tone: keyTone(0, cents: 45)))
-        #expect(warped.warp != nil, "\(warped)")
-        // Apart once sped up rather than detuned as is
-        let apartWarped = plan(analysed(fadedClicks(120), tone: inTune), analysed(near, tone: keyTone(1, cents: 45)))
-        #expect(apartWarped.warp != nil, "\(apartWarped)")
-        // Apart both ways, so the varispeed's phrase over a bar as is
-        let bothApart = plan(analysed(tail, tone: inTune), analysed(intro, tone: apart))
-        #expect(bothApart.warp != nil && seconds(Double(bothApart.frames)) > 7, "\(bothApart)")
-        // 2% apart, together as is for 4 s, C sharp 33 cents flat apart as is and agreeing once sped up 34 cents
-        let (hard, steady) = (noise(20) { _ in 1 }, noise(12) { _ in 1 })
-        let (slow, fast) = (steadyBeats(75), steadyBeats(76.5))
-        #expect(plan(analysed(hard, seed: slow), analysed(steady, seed: fast)).warp == nil, "as is where keys are unknown")
-        let agreeing = plan(analysed(hard, seed: slow, tone: inTune), analysed(steady, seed: fast, tone: keyTone(1, cents: -33)))
-        #expect(agreeing.warp != nil, "\(agreeing)")
+        // Keys decide how long, the tempi whether on the clock or as they are
+        for (out, next) in [(120.0, 121.2), (120, 120)] {
+            let lengths = [keyTone(0, cents: -25), keyTone(7), apart, detuned].compactMap { tone -> Int? in
+                let (tail, intro) = seeded(out, next, tones: (inTune, tone))
+                guard let found = synced(tail, intro, voices: voices(30, 30)) else { return nil }
+                #expect((found.stretched != nil) == (out != next), "\(out) into \(next): \(found)")
+                return barsRun(found)
+            }
+            #expect(lengths == [8, 8, 4, 3], "\(out) into \(next)")
+        }
     }
 
-    @Test func shortensABlendOnTheBeat() {
-        let tail = analysed(fadedClicks(124))
-        let mix = plan(tail, analysed(clicks(124, from: 0.05, for: 12)), voices: voices(5, 1))
-        let length = seconds(Double(mix.frames))
-        #expect((7.0...7.5).contains(length), "\(mix)")
-        let start = seconds(Double(tail.frames)) - length
-        #expect(offGrid(start + 0.05, 0.21, 60 / 124.0) < 0.003, "\(mix)")
+    @Test func shortensABlendOnTheBeat() throws {
+        let tail = analysed(clicks(124, from: 0.21, for: 34))
+        let intro = analysed(clicks(124, from: 0.05, for: 30))
+        let long = try #require(synced(tail, intro, voices: voices(30, 30)))
+        let short = try #require(synced(tail, intro, voices: voices(6, 1)))
+        #expect(barsRun(long) == 8 && barsRun(short) == 4, "\(long), \(short)")
+        #expect(short.landing == .beat && offGrid(seconds(Double(short.start)) + 0.05, 0.21, 60 / 124.0) < 0.003, "\(short)")
     }
 }

@@ -8,11 +8,11 @@ extension PlaybackEngine {
     /// Any longer feels slower than a cut
     private static let skipWait = DispatchTimeInterval.milliseconds(300)
 
-    /// False off 1x, where held sound doubles a join, or during Automix's varispeed, which it undoes
+    /// False off 1x, where held sound doubles a join, or while Automix's deck holds frames the decoder has passed
     /// Within jumps in the item heard, keeping the next and announcing nothing
     func blend(into item: AudioItem, from seconds: Double, within: Bool = false) -> Bool {
         guard !paused, graph.speed == 1, playerRunning, skippedFrom == nil, let from = heard, producing === from,
-              from.warp == nil, fade == nil, !scheduled.isEmpty else { return false }
+              from.deck == nil, fade == nil, !scheduled.isEmpty else { return false }
         // A planned fade was from the old copy
         if within { plan = nil } else { dropNext() }
         guard let track = open(item, at: seconds, announcingStart: !within) else {

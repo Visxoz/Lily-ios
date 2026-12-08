@@ -12,7 +12,7 @@ public enum Transition: Equatable, Sendable {
         switch self {
         case .gapless: 0
         case .crossfade(let seconds): seconds + AudioPlayer.silenceTrimSeconds
-        // Room for the longest blend and the varispeed before it, and for the beat model to answer for both songs
+        // Room for the longest blend and the music before it, and for the beat model to answer for both songs
         case .automix: Automix.tailSeconds + AudioPlayer.silenceTrimSeconds + PlaybackEngine.beatModelSeconds
         }
     }

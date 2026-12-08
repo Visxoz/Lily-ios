@@ -188,16 +188,52 @@ extension AutomixTests {
         #expect(abs(tail.period - 0.64) < 1e-9 && abs(tail.first - 0.38) < 1e-9, "\(tail)")
     }
 
-    @Test func takesTheModelsGridAsItIs() throws {
+    @Test func dropsAKeptGridNoClockCounts() throws {
+        let read = { (json: String) in try JSONDecoder().decode(Automix.Beats.self, from: Data(json.utf8)) }
+        for period in ["0", "-1"] {
+            #expect(throws: DecodingError.self) { try read(#"{"period":\#(period),"first":0}"#) }
+        }
+        #expect(try read(#"{"period":1,"first":0,"downbeat":2}"#) == Automix.Beats(period: 1, first: 0, downbeat: 2))
+    }
+
+    @Test func movesTheModelsGridBackPastItsFirstFrame() throws {
+        let rate = Fixtures.rate
+        let period = 60 / 124 * rate
+        // Clicks a beat less 5 ms on, a seed 25 ms late, so moved before frame 0 and counted from the next beat, the
+        // bar on the same click, the second
+        let late = 0.02 * rate
+        let seed = Automix.Beats(period: period, first: late, downbeat: late + 2 * period)
+        let beats = try #require(analysed(clicks(124, from: period / rate - 0.005, for: 20), seed: seed).beats)
+        let click = period - 0.005 * rate
+        #expect(seconds(abs(beats.first - click)) < 0.003 && abs((beats.downbeat ?? .nan) - beats.first - period) < 1e-6, "\(beats)")
+    }
+
+    @Test func movesTheModelsGridOntoTheAttacks() throws {
         let rate = Fixtures.rate
         let (period, first) = (60 / 124 * rate, 0.13 * rate)
-        // 1% long and half a beat off the clicks, with the bar from the third beat
-        let model = Automix.Beats(period: period * 1.01, first: first + period / 2, downbeat: first + period / 2 + 2 * period * 1.01)
-        let beats = try #require(analysed(clicks(124, from: 0.13, for: 20), seed: model).beats)
-        let off = [beats.period - model.period, beats.first - model.first, (beats.downbeat ?? .nan) - (model.downbeat ?? 0)]
-        #expect(off.allSatisfy { abs($0) < 1e-6 }, "\(beats)")
+        let samples = clicks(124, from: 0.13, for: 20)
+        // 25 ms late, its bar from the third beat, so it lands where the onsets' own grid does with its bar kept
+        let late = Automix.Beats(period: period, first: first + 0.025 * rate, downbeat: first + 0.025 * rate + 2 * period)
+        let beats = try #require(analysed(samples, seed: late).beats)
+        let own = try #require(analysed(samples).beats)
+        #expect(abs(beats.first - own.first) < 0.001 * rate && seconds(abs(beats.first - first)) < 0.003, "\(beats) against \(own)")
+        #expect(beats.period == period && abs((beats.downbeat ?? .nan) - beats.first - 2 * period) < 1e-6, "\(beats)")
+        // Half a beat off, further than it moves, so kept
+        let off = Automix.Beats(period: period, first: first + period / 2, downbeat: nil)
+        #expect(analysed(samples, seed: off).beats == off)
+        // Over onsets tied to no beat, kept too
+        let draw = Fixtures.white(7)
+        var scattered = [Float](repeating: 0, count: samples.count)
+        var at = 0.0
+        while Int(at) + 240 < scattered.count / 2 {
+            for frame in Int(at)..<Int(at) + 240 { (scattered[2 * frame], scattered[2 * frame + 1]) = (0.8, 0.8) }
+            at += (0.125 + 0.15 * Double(draw())) * rate
+        }
+        let seed = Automix.Beats(period: period, first: first, downbeat: first)
+        #expect(analysed(scattered, seed: seed).beats == seed)
         // Its bars agreed on none, so none from the bass either
         let barless = Automix.Beats(period: period, first: first, downbeat: nil)
-        #expect(analysed(accented(124, 20, 1)).beats?.downbeat != nil && analysed(accented(124, 20, 1), seed: barless).beats == barless)
+        let kept = try #require(analysed(accented(124, 20, 1), seed: barless).beats)
+        #expect(analysed(accented(124, 20, 1)).beats?.downbeat != nil && kept.period == period && kept.downbeat == nil, "\(kept)")
     }
 }

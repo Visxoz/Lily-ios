@@ -31,11 +31,8 @@ extension PlaybackEngine {
             }
             var limit = frames(Self.bufferSeconds)
             if let plan, plan.from === track {
-                if let curve = plan.curve, track.warp == nil, track.position >= plan.start {
-                    track.startWarp(curve)
-                }
-                // Frames before the fade: to the plan's start, then through any varispeed's ramp.
-                let left = track.warp?.beforeSpeed ?? plan.start - track.position
+                // As it is up to the fade, so any deck joins it there
+                let left = plan.start - track.position
                 guard left > 0 else {
                     beginFade(plan)
                     continue
@@ -108,6 +105,7 @@ extension PlaybackEngine {
         self.fade?.mixed += Int64(filled)
         if let fade = self.fade, fade.remaining <= 0 {
             self.fade = nil
+            track.leaveDeck()
         }
         guard filled > 0 else { return nil }
         buffer.frameLength = AVAudioFrameCount(filled)
@@ -145,7 +143,16 @@ extension PlaybackEngine {
         self.plan = nil
         producing = next
         next = nil
-        fade = plan.length > 0 ? Fade(from: plan.from, length: plan.length, mixer: plan.mixer) : nil
+        if plan.length > 0 {
+            // Both or neither so the beats never meet halfway
+            if let decks = plan.decks, let incoming = producing, let rate = plan.from.sampleRate,
+               let outgoing = Stretch.Reader(curve: decks.outgoing, from: plan.from.position, rate: rate),
+               let into = Stretch.Reader(curve: decks.incoming, from: incoming.position, rate: rate) {
+                plan.from.startDeck(outgoing)
+                incoming.startDeck(into)
+            }
+            fade = Fade(from: plan.from, length: plan.length, mixer: plan.mixer)
+        }
     }
 
     private func followOn() -> Bool {

@@ -13,7 +13,7 @@ final class PlaybackClock: Sendable {
         var duration: Double?
         var buffered: Double = 0
         var speed = 1.0
-        /// Song seconds a second of the sound pinned plays, which Automix's varispeed moves off 1.
+        /// Song seconds a second of the sound pinned plays, which Automix's decks move off 1.
         var pace = 1.0
 
         func position(at hostTime: UInt64) -> Double {

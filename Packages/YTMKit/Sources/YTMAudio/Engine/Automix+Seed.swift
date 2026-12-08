@@ -16,10 +16,7 @@ extension Automix {
             guard let grid = Automix.grid(times.filter { span.contains(start + $0 * rate) }, downbeats, gap: gap),
                   grid.offset <= Automix.maxOffset, let first = grid.times.first, let last = grid.times.last,
                   (last - first + grid.period) * rate >= Automix.minCover * Double(frames) else { return nil }
-            // From its first beat in the span, the downbeat in its first bar
-            let (period, beat) = Automix.firstBeat((grid.period * rate, start + grid.beat * rate))
-            let bar = grid.downbeat.map { Int(((start + $0 * rate - beat) / period).rounded()) }
-            return Beats(period: period, first: beat, downbeat: bar.map { beat + Double(($0 % 4 + 4) % 4) * period })
+            return Beats(period: grid.period * rate, beat: start + grid.beat * rate, downbeat: grid.downbeat.map { start + $0 * rate })
         }
     }
 

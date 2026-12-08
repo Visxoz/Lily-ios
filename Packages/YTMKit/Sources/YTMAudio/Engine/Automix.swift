@@ -1,16 +1,21 @@
 import Foundation
 import os
 
-/// Plans a blend on the bar or beat, varispeeding the outgoing item to a near tempo and keeping two voices apart, and
-/// mixes it by trading bass, sweeping filters or echoing out
+/// Plans a blend on the bar or beat, both items stretched onto one beat clock and two voices kept apart, and mixes it
+/// by trading bass, sweeping filters or echoing out
 enum Automix {
-    /// The outgoing item's end analysed, room for the longest blend and its varispeed, and the music before it, which
+    /// The outgoing item's end analysed, the model's window, room for the longest blend and the music before it, which
     /// sets its loud level
-    static let tailSeconds = 20.0
-    /// The incoming item's start analysed, for its build and its beats
-    static let introSeconds = maxSeconds
+    static let tailSeconds = 30.0
+    /// The incoming item's start analysed, for its build, voice and beats
+    static let introSeconds = 30.0
+    /// The most song seconds either deck plays through a synced blend, as the beat model's grid spans no more
+    static let spanSeconds = BeatMel.seconds
+    /// An unsynced blend's shortest and longest
     static let minSeconds = 3.0
     static let maxSeconds = 12.0
+    /// Below these an item is blended over half of itself at most without a beat, as before the windows grew
+    private static let shortTailSeconds = 20.0, shortIntroSeconds = maxSeconds
     /// 2.5 ms steps, so two items' beats, each fitted within a step, line up within 5 ms, short of a flam
     static let hopsPerSecond = 400
     /// How far under its loudest an intro is still building, in dB, half the amplitude
@@ -25,16 +30,20 @@ enum Automix {
     private static let hissDB: Float = 30
     /// How far under the loud level a fade-out ends, at least, in dB, an item ending above it stops
     private static let fadedDB: Float = 20
-    /// The furthest the two items' beats may drift apart over a blend, in beats
+    /// The furthest the two items' beats may drift apart over a blend played as they are, in beats
     private static let maxDrift = 0.1
-    /// Blends of this many bars are the likeliest a DJ plays
-    private static let phraseBars: [Double] = [4, 8]
+    /// The widest folded tempo gap met on the clock, as a ratio less 1, within the stretch's 30 percent
+    static let maxGap = 0.25
+    /// Synced blends are whole phrases of these many bars, longest first
+    private static let phrases = [16, 8, 4]
+    /// Bars of the clock before the ramp and after it, at most
+    private static let leadBars = 4, settleBars = 2
+    /// The ramp's steepest in BPM per bar, then the steeper one tried before giving up on the beat
+    private static let slope = 2.5, steepSlope = 5.0
+    /// The most bars a blend runs where either song's singing is unknown or the keys are apart
+    private static let unsungBars = 4
     /// Beats to a bar
     static let barBeats = 4.0
-    /// The longest phrase a blend aims at where either song's singing is unknown, in seconds, so voices overlap little
-    private static let unsungPhraseSeconds = 8.5
-    /// The least a tempo change takes, in seconds, in whole bars of at least two where there are bars
-    static let rampSeconds = 4.0
     /// The share of an item's energy that must be bass for it to carry bass
     private static let bassShare = 0.15
     /// How close to its loud level an item ending without a fade ends, in dB, for it to stop hard
@@ -72,7 +81,8 @@ enum Automix {
         /// Frames the item fades out over, from an end `fadedDB` under its loud level back to where its level last
         /// held or last swelled, 0 for an ending that stops or holds a softer level to the end
         fileprivate let outro: Double
-        /// Frames before the item first sounds near its loudest
+        /// Frames before the item first sounds near the loudest of its first `shortIntroSeconds`, as before the windows
+        /// grew, so a build later than an unsynced blend runs is not waited for
         fileprivate let build: Double
         /// Its last second comes near its loud level
         fileprivate let endsLoud: Bool
@@ -81,7 +91,7 @@ enum Automix {
         fileprivate init(frames: Int, hop: Int, level: [Float], beats: Beats?, bass: Bool, voice: Voice?, tone: Tone?) {
             // The level's 90th percentile, the item at its loud, not a peak
             let loud = level.isEmpty ? 0 : level.sorted()[level.count * 9 / 10]
-            let quiet = level.reduce(-Float.greatestFiniteMagnitude, max) - quietDB
+            let quiet = level.prefix(Int(shortIntroSeconds) * hopsPerSecond).reduce(-Float.greatestFiniteMagnitude, max) - quietDB
             self.frames = frames
             self.beats = beats
             self.bass = bass
@@ -181,34 +191,40 @@ enum Automix {
             frames += count
         }
 
-        /// `seed` is the beat model's grid in frames from the meter's first, taken as it is with its bar or none, the
-        /// voice and tone kept with it
+        /// `seed` is the beat model's grid in frames from the meter's first, kept with its bar or none, the voice and
+        /// tone kept with it
         func analysis(frames: Int, seed: Beats?, voice: Voice?, tone: Tone?) -> Analysis {
             let frames = min(frames, self.frames)
             let hops = frames / hop
             return Analysis(
                 frames: frames, hop: hop, level: smooth(all, hops),
                 // Strictly, so silence carries none
-                beats: seed ?? onsetBeats(hops), bass: low[hops] > bassShare * all[hops], voice: voice, tone: tone
+                beats: beats(hops, seed: seed), bass: low[hops] > bassShare * all[hops], voice: voice, tone: tone
             )
         }
 
-        /// The beat in the first `hops` from the onsets alone, the bar from the bass
-        private func onsetBeats(_ hops: Int) -> Beats? {
+        /// The beat in the first `hops`, the seed's moved onto the onsets else theirs alone with the bar from the bass
+        private func beats(_ hops: Int, seed: Beats?) -> Beats? {
             // Where the bass's, highs' and whole's capped rises step up, as each stays flat while its hit is recent,
             // the bass's uncapped mark the downbeats
             var last: Float = 0
             var (onsets, hits) = ([Float](), [Float]())
             onsets.reserveCapacity(hops)
-            hits.reserveCapacity(hops)
+            hits.reserveCapacity(seed == nil ? hops : 0)
             for i in 0..<hops {
                 let bass = Automix.rise(low, i)
                 let rise = Automix.rise(all, i).bels + bass.bels + Automix.rise(high, i).bels
                 onsets.append(max(rise - last, 0))
-                hits.append(bass.energy)
+                // Only the onsets' own grid finds its bar from them
+                if seed == nil { hits.append(bass.energy) }
                 last = rise
             }
             let h = Double(hop)
+            // The model's grid sits a little off the attacks, so it is moved onto them as the onsets' own grid sits
+            if let seed {
+                let moved = Automix.phased(onsets, (seed.period / h, seed.first / h)).map { $0.anchor * h - seed.first } ?? 0
+                return Beats(period: seed.period, beat: seed.first + moved, downbeat: seed.downbeat.map { $0 + moved })
+            }
             return Automix.beats(onsets, hits, hopRate: rate / h).map { grid in
                 Beats(period: grid.period * h, first: grid.anchor * h, downbeat: downbeat(hits, grid).map { $0 * h })
             }
@@ -229,171 +245,239 @@ enum Automix {
         static let crossfade = Style.blend(trade: nil)
     }
 
-    /// The tail from `start` on played by the curve, so the blend is at the incoming item's tempo
-    typealias Warp = (start: Int, curve: Varispeed)
-
-    /// A planned blend over the tail's last `frames`, counted at the incoming item's speed, mixed in `style`
+    /// A planned blend of `frames` output frames from tail frame `start`, through two decks or as they are, mixed in
+    /// `style`
     struct Mix {
         let frames: Int
-        let warp: Warp?
+        /// The tail frame heard at the blend's first output frame
+        let start: Int
+        /// Nil plays both as they are
+        let decks: Decks?
         let style: Style
     }
 
-    /// Blend lengths `step` apart through `at`
-    fileprivate struct Lengths {
-        let at: Double
-        let step: Double
-
-        func within(_ shortest: Double, _ longest: Double) -> [Double] {
-            let k = { ($0 - at) / step }
-            return stride(from: k(shortest).rounded(.up), through: k(longest).rounded(.down), by: 1).map { at + $0 * step }
-        }
+    /// Where a synced blend lands, as the log tells it
+    enum Landing: String {
+        case beat = "on the beat"
+        case bar = "on the bar"
+        case phrase = "a phrase on the bar"
     }
 
-    /// How the outgoing item's beat is met, its tail at `speed` after a `ramp` of song frames, and the blends up to
-    /// `longest` on the beat, or on the bar
-    struct Sync {
-        fileprivate let speed: Double
-        fileprivate let ramp: Double
-        fileprivate let longest: Double
-        fileprivate let beats: Lengths
-        /// The bar lengths, and the incoming item's first downbeat, which they reach
-        fileprivate let bars: (lengths: Lengths, first: Double)?
+    /// Bars of lead-in, ramp and settle
+    typealias Layout = (lead: Int, ramp: Int, settle: Int)
 
-        /// Both ways to meet the beat for `plan` to rank, as is while drift stays under `maxDrift`, and varispeeded to the
-        /// incoming's period folded to its own within `Varispeed.most`, its taps reaching back no further than `reach`
-        fileprivate static func ways(out: Beats, next: Beats, end: Double, reach: Double, longest: Double, rate: Double) -> [Sync] {
-            let period = fold(next.period, to: out.period)
-            let (drift, speed) = (abs(1 / out.period - 1 / period), out.period / period)
-            let asIs = Sync(out: out, next: next, end: end, speed: 1, ramp: 0, longest: min(longest, maxDrift / drift))
-            guard abs(speed - 1) <= Varispeed.most else { return [asIs] }
-            let bar = barBeats * out.period
-            let ramp = out.downbeat == nil ? rampSeconds * rate : max((rampSeconds * rate / bar).rounded(.up), 2) * bar
-            return [asIs, Sync(out: out, next: next, end: end, speed: speed, ramp: ramp, longest: min(longest, (reach - ramp) / speed))]
-        }
-
-        init(out: Beats, next: Beats, end: Double, speed: Double, ramp: Double, longest: Double) {
-            // An outgoing beat at `o` lies `(end - o) / speed` before the end once played at speed, so a blend that
-            // long, plus `n`, lands one on it
-            func lengths(_ o: Double, _ n: Double, _ step: Double) -> Lengths {
-                Lengths(at: (end - o) / speed + n, step: step / speed)
-            }
-            self.speed = speed
-            self.ramp = ramp
-            self.longest = longest
-            beats = lengths(out.first, next.first, out.period)
-            bars = out.downbeat.flatMap { o in next.downbeat.map { n in (lengths(o, n, barBeats * out.period), n) } }
-        }
-
-        /// Where a blend lands, as the log tells it
-        enum Landing: String {
-            case beat = "on the beat"
-            case bar = "on the bar"
-            case phrase = "a phrase on the bar"
-        }
-
-        /// The blend nearest `want` within the singing, on the bar where there are bars aiming at the longest phrase
-        /// that fits, aimed no further than `unsung` where singing is unknown or keys apart, none if detuned, else on the beat
-        func pick(shortest: Double, sung: Double, unsung: Double, want: Double, keys: Harmony) -> (length: Double, landing: Landing)? {
-            let longest = min(sung, self.longest)
-            let phrasing = keys != .detuned
-            func nearest(_ lengths: Lengths, _ shortest: Double, want: Double, phrase: Bool) -> Double? {
-                func cost(_ length: Double) -> Double {
-                    let phrased = phrase && phraseBars.contains((length / lengths.step).rounded())
-                    return abs(length - want) - (phrased ? lengths.step / 2 : 0)
-                }
-                return lengths.within(shortest, longest).min { cost($0) < cost($1) }
-            }
-            if let (bars, first) = bars {
-                // A whole phrase is heard as a mix rather than a fade
-                let most = sung.isFinite && keys != .apart ? longest : min(longest, unsung)
-                let phrase = phrasing ? (phraseBars.last { $0 * bars.step <= most }.map { $0 * bars.step } ?? 0) : 0
-                // Reaching the incoming item's first downbeat, so a bar really meets
-                if let length = nearest(bars, max(shortest, first), want: max(want, phrase), phrase: phrasing) {
-                    return (length, phrase > 0 && (length / bars.step).rounded() * bars.step >= phrase ? .phrase : .bar)
-                }
-            }
-            return nearest(beats, shortest, want: want, phrase: false).map { ($0, .beat) }
-        }
-
-        /// Where the tail's varispeed starts for a blend of `length`, and its curve
-        fileprivate func warp(end: Double, length: Double) -> Warp? {
-            guard ramp > 0 else { return nil }
-            let curve = Varispeed(ramp: (ramp * 2 / (1 + speed)).rounded(), speed: speed)
-            let start = end - speed * length - curve.songFrames(curve.ramp)
-            return (Int(max(start.rounded(), 0)), curve)
-        }
+    /// A blend on one beat clock from tail frame `start`, played as they are where `stretched` is nil
+    struct Synced {
+        let layout: Layout
+        let landing: Landing
+        let start: Int
+        let frames: Int
+        let stretched: (clock: TempoClock, decks: Decks)?
+        let trade: (at: Int, length: Int)
     }
 
-    /// Blends over the outgoing's fade-out or the incoming's build within `room` frames, on the bar or beat where both
-    /// have one, else echoed out, swept or blended, short of where their singing meets, briefly where their keys are detuned
+    /// Blends on one beat clock where both have beats within `maxGap`, as they are where their tempi agree, else
+    /// over the outgoing's fade-out or the incoming's build within `room` frames, echoed out, swept or blended
     static func plan(tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices) -> Mix {
-        let end = Double(tail.frames)
-        // An item shorter than its window is blended over half of it at most
-        let half = { (frames: Double, seconds: Double) in frames < seconds * rate ? frames / 2 : .infinity }
-        let longest = min(maxSeconds * rate, Double(room), half(end, tailSeconds), half(Double(intro.frames), introSeconds))
-        let shortest = min(minSeconds * rate, longest)
-        let outro = tail.outro
-        // Detuned keys are heard together as briefly as still lands, though a fade out is kept
-        let aim = { (heard: Harmony) in min(max(outro, heard == .detuned ? 0 : intro.build, shortest), longest) }
-        let sung = { (speed: Double) in voices.longest(speed: speed, rate: rate) ?? .infinity }
-        let blend = { (length: Double) in Style.blend(trade: tail.bass && intro.bass ? trade(intro, length, rate) : nil) }
-        let both = tail.beats.flatMap { out in intro.beats.map { (out, $0) } }
         let (from, to) = (tail.tone?.key, intro.tone?.key)
-        let keys = { (speed: Double) in harmony(out: from, next: to, speed: speed) }
-        let synced = both.flatMap { out, next in
-            // The varispeed's taps reach back from its start, which must be yet to play
-            let picks = Sync.ways(
-                out: out, next: next, end: end,
-                reach: min(end, Double(room) - Double(Varispeed.reach)), longest: longest, rate: rate
-            ).compactMap { way in
-                let heard = keys(way.speed)
-                return way.pick(shortest: shortest, sung: sung(way.speed), unsung: unsungPhraseSeconds * rate, want: aim(heard), keys: heard)
-                    .map { (way, $0, heard) }
-            }
-            // As is, unless only the varispeed keeps the keys nearer or reaches a phrase
-            let rank = { (heard: Harmony, landing: Sync.Landing) in (heard == .detuned ? 2 : heard == .apart ? 1 : 0, landing == .phrase ? 0 : 1) }
-            return picks.min { rank($0.2, $0.1.landing) < rank($1.2, $1.1.landing) }
-        }
-        let atOne = keys(1)
-        let (length, style, warp, how, heard): (Double, Style, Warp?, String, Harmony)
-        if let (way, (found, landing), harmony) = synced {
-            (length, style, warp, how, heard) = (found, blend(found), way.warp(end: end, length: found), landing.rawValue, harmony)
-        } else if let (found, beat) = tail.echo(longest: longest), found <= sung(1) {
-            (length, style, warp, how, heard) = (found, .echo(beat: Int(beat.rounded())), nil, "echoed out", atOne)
-        } else if shortest <= sung(1) {
-            let found = min(aim(atOne), sung(1))
-            (length, style, warp, how, heard) = (found, both == nil ? blend(found) : .sweep(skew: false), nil, "not aligned", atOne)
+        let heard = harmony(out: from, next: to)
+        let (frames, start, decks, style, how, shape): (Int, Int, Decks?, Style, String, String)
+        if let synced = synced(tail: tail, intro: intro, rate: rate, room: room, voices: voices, heard: heard) {
+            let (lead, ramp, settle) = synced.layout
+            (frames, start, decks) = (synced.frames, synced.start, synced.stretched?.decks)
+            (style, how) = (.blend(trade: tail.bass && intro.bass ? synced.trade : nil), synced.landing.rawValue)
+            shape = synced.stretched.map { stretched in
+                let (po, pi) = (stretched.clock.outPeriod, stretched.clock.inPeriod)
+                return String(format: "%d+%d+%d bars, speeds %.3f to %.3f", lead, ramp, settle, pi / po, po / pi)
+            } ?? "\(lead + ramp + settle) bars as is"
         } else {
-            (length, style, warp, how, heard) = (shortest, .sweep(skew: true), nil, "sung over", atOne)
+            let longest = min(
+                maxSeconds * rate, Double(room), half(Double(tail.frames), shortTailSeconds, rate),
+                half(Double(intro.frames), shortIntroSeconds, rate)
+            )
+            let shortest = min(minSeconds * rate, longest)
+            let sung = voices.longest(rate: rate) ?? .infinity
+            let length: Double
+            if let (found, beat) = tail.echo(longest: longest), found <= sung {
+                (length, style, how) = (found, .echo(beat: Int(beat.rounded())), "echoed out")
+            } else if shortest <= sung {
+                // Detuned keys are heard together as briefly as still lands, though a fade out is kept
+                length = min(max(tail.outro, heard == .detuned ? 0 : intro.build, shortest), longest, sung)
+                let beatless = tail.beats == nil || intro.beats == nil
+                style = beatless ? .blend(trade: tail.bass && intro.bass ? trade(intro, length, rate) : nil) : .sweep(skew: false)
+                how = "not aligned"
+            } else {
+                (length, style, how) = (shortest, .sweep(skew: true), "sung over")
+            }
+            (frames, decks, shape) = (Int(length), nil, "unsynced")
+            start = tail.frames - frames
         }
         let bpm = { (beats: Beats?) in
             beats.map { (60 * rate / $0.period).formatted(.number.precision(.fractionLength(1))) + ($0.downbeat == nil ? "" : " in bars") } ?? "no"
         }
-        Logger.audio.debug(
-            "Automix: \(length / rate, format: .fixed(precision: 1)) s blend, \(bpm(tail.beats), privacy: .public) BPM into \(bpm(intro.beats), privacy: .public) BPM, \(how, privacy: .public), speed \(warp?.curve.speed ?? 1, format: .fixed(precision: 3)), \(Tone.name(from), privacy: .public) into \(Tone.name(to), privacy: .public) \(String(describing: heard), privacy: .public)"
+        let mixed = switch style {
+        case .blend(let trade): trade == nil ? "blend" : "blend, bass traded"
+        case .sweep(let skew): skew ? "skewed sweep" : "sweep"
+        case .echo: "echo out"
+        }
+        let line = String(
+            format: "Automix: %@, %@ BPM into %@ BPM, %@, %@, %@ into %@ %@", mixed, bpm(tail.beats), bpm(intro.beats), how,
+            shape, Tone.name(from), Tone.name(to), String(describing: heard)
         )
-        return Mix(frames: Int(length), warp: warp, style: style)
+        Logger.audio.debug("\(Double(frames) / rate, format: .fixed(precision: 1)) s \(line, privacy: .public)")
+        return Mix(frames: frames, start: start, decks: decks, style: style)
+    }
+
+    /// The first layout whose blend lands the incoming's first downbeat, or beat, on the outgoing's and ends on one
+    /// within the room, both windows and the singing, nil past `maxGap` or where either has no beat
+    static func synced(tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices, heard: Harmony) -> Synced? {
+        guard let out = tail.beats, let next = intro.beats else { return nil }
+        let (po, end) = (out.period, Double(tail.frames))
+        let pi = fold(next.period, to: po)
+        guard max(po / pi, pi / po) <= 1 + maxGap else { return nil }
+        let span = spanSeconds * rate
+        let (outSpan, inSpan) = (half(end, tailSeconds, rate), min(span, half(Double(intro.frames), introSeconds, rate)))
+        let downbeats = out.downbeat.flatMap { o in next.downbeat.map { (o, $0) } }
+        // The outgoing's landing points from `o0` a `step` apart, and the intro frame landing on one
+        let (o0, step, d) = downbeats.map { ($0.0, barBeats * po, $0.1) } ?? (out.first, po, next.first)
+        let candidates = layouts(
+            gap: abs(60 * rate / po - 60 * rate / pi), most: voices.known && heard != .apart ? phrases[0] : unsungBars,
+            detuned: heard == .detuned, outroBars: min(tail.outro, maxSeconds * rate) / (barBeats * po)
+        )
+        for layout in candidates {
+            let bars = layout.lead + layout.ramp + layout.settle
+            let beats = barBeats * Double(bars)
+            // The latest landing whose blend ends on a downbeat by the sound end
+            let k = ((end - beats * po - o0) / step).rounded(.down)
+            guard k >= 0 else { continue }
+            let landing = o0 + k * step
+            let last = landing + beats * po
+            let start: Int
+            let stretched: (clock: TempoClock, decks: Decks)?
+            if abs(1 / po - 1 / pi) * (d + beats * po) <= maxDrift {
+                (start, stretched) = (Int((landing - d).rounded()), nil)
+            } else {
+                start = Int((landing - d / pi * po).rounded())
+                let clock = TempoClock(
+                    first: (Double(start) - landing) / po, outPeriod: po, inPeriod: pi, rampFrom: barBeats * Double(layout.lead),
+                    rampTo: barBeats * Double(layout.lead + layout.ramp), end: beats
+                )
+                guard let decks = clock.decks else { continue }
+                stretched = (clock, decks)
+            }
+            let (s, decks) = (Double(start), stretched?.decks)
+            let frames = Int((stretched?.clock.frames ?? last - s).rounded())
+            guard start >= 0, s >= end - Double(room), s >= end - span, last - s <= outSpan,
+                  (decks?.incoming.songFrames(Double(frames)) ?? Double(frames)) <= inSpan,
+                  voices.apart(
+                      tail: end, out: { decks?.outgoing.playedFrames($0 - s) ?? $0 - s }, into: { decks?.incoming.playedFrames($0) ?? $0 },
+                      rate: rate
+                  )
+            else { continue }
+            // The bass traded over half a beat ending on the downbeat at the ramp's middle, the later of two
+            let traded = barBeats * Double(layout.lead + (layout.ramp + 1) / 2)
+            let at = stretched?.clock.frame(at: traded) ?? d + traded * po
+            let landed: Landing = downbeats == nil ? .beat : heard != .detuned ? .phrase : .bar
+            return Synced(
+                layout: layout, landing: landed, start: start, frames: frames, stretched: stretched,
+                trade: trade(ending: at, over: (stretched?.clock.period(at: at) ?? po) / 2, frames: Double(frames))
+            )
+        }
+        return nil
+    }
+
+    /// The layouts tried for a tempo gap of `bpm`, in order, `most` bars at most else the shortest phrase up to 8 that
+    /// holds one, a detuned pair's covering an `outroBars` fade-out within 16
+    static func layouts(gap bpm: Double, most: Int, detuned: Bool, outroBars: Double) -> [Layout] {
+        if detuned {
+            // Detuned keys are heard together as briefly as still lands, though the lead-in keeps a fade-out, so those
+            // covering it shortest first then the rest longest first, a gentle ramp first at equal length
+            let (least, steep) = (max(Int((bpm / slope).rounded(.up)), 1), max(Int((bpm / steepSlope).rounded(.up)), 1))
+            let fade = Int(outroBars.rounded(.up))
+            let ramps: [Int] = steep < least ? [least, steep] : [least]
+            var all: [Layout] = []
+            // Never past the 16 bars of any other pair
+            for ramp in ramps where ramp + 2 <= phrases[0] {
+                let leads = 1...min(max(fade - ramp - 1, 1), phrases[0] - ramp - 1)
+                all += leads.map { (lead: $0, ramp: ramp, settle: 1) }
+            }
+            func rank(_ layout: Layout) -> (Int, Int, Int) {
+                let bars = layout.lead + layout.ramp + layout.settle
+                return bars >= fade ? (0, bars, -layout.ramp) : (1, -bars, -layout.ramp)
+            }
+            return all.sorted { rank($0) < rank($1) }
+        }
+        // The lead-in shortened to a bar first, then the settle
+        let ends = (1...leadBars).reversed().map { ($0, settleBars) } + (1..<settleBars).reversed().map { (1, $0) }
+        func gentle(_ bars: Int) -> [Layout] {
+            ends.compactMap { (lead, settle) -> Layout? in
+                let ramp = bars - lead - settle
+                return ramp >= 1 && bpm <= slope * Double(ramp) ? (lead, ramp, settle) : nil
+            }
+        }
+        // The steeper ramp only where no gentle one fits the phrase
+        func phrase(_ bars: Int) -> [Layout] {
+            let (found, ramp) = (gentle(bars), bars - 2)
+            return found.isEmpty && ramp >= 1 && bpm <= steepSlope * Double(ramp) ? [(1, ramp, 1)] : found
+        }
+        // 8 bars where a gentle ramp fits them, else 16
+        let top = gentle(phrases[1]).isEmpty ? phrases[0] : phrases[1]
+        let within = phrases.filter { $0 <= min(top, most) }.flatMap(phrase)
+        guard within.isEmpty else { return within }
+        // Past `most` only to 8 bars, any longer unsynced
+        let shortest: [Int] = [phrases[2], phrases[1]]
+        return shortest.lazy.map(phrase).first { !$0.isEmpty } ?? []
     }
 
     /// The bass trade over half a beat, ending on the incoming item's bar line nearest midway, or its beat
     private static func trade(_ intro: Analysis, _ length: Double, _ rate: Double) -> (at: Int, length: Int) {
-        var tradeLength = tradeSeconds * rate
-        var tradeEnd = (length + tradeLength) / 2
-        if let beats = intro.beats {
-            let (first, step) = beats.downbeat.map { ($0, barBeats * beats.period) } ?? (beats.first, beats.period)
-            let k = max(((length / 2 - first) / step).rounded(), 0)
-            (tradeLength, tradeEnd) = (beats.period / 2, first + k * step)
+        guard let beats = intro.beats else {
+            let tradeLength = tradeSeconds * rate
+            return trade(ending: (length + tradeLength) / 2, over: tradeLength, frames: length)
         }
-        tradeLength = min(tradeLength, length)
-        return (Int(min(max(tradeEnd - tradeLength, 0), length - tradeLength)), max(Int(tradeLength), 1))
+        let (first, step) = beats.downbeat.map { ($0, barBeats * beats.period) } ?? (beats.first, beats.period)
+        let k = max(((length / 2 - first) / step).rounded(), 0)
+        return trade(ending: first + k * step, over: beats.period / 2, frames: length)
     }
 
-    /// `period` halved or doubled to within `to`'s range, as an item in double time still lands on every other beat
+    /// A bass trade over `length` frames ending at `end`, kept within a blend of `frames`
+    private static func trade(ending end: Double, over length: Double, frames: Double) -> (at: Int, length: Int) {
+        let length = min(length, frames)
+        return (Int(min(max(end - length, 0), frames - length)), max(Int(length), 1))
+    }
+
+    /// An item shorter than `seconds` is blended over half of it at most
+    private static func half(_ frames: Double, _ seconds: Double, _ rate: Double) -> Double {
+        frames < seconds * rate ? frames / 2 : .infinity
+    }
+
+    /// `period` halved or doubled to the octave nearest `to` on a log scale, as an item in double time still lands on
+    /// every other beat
     static func fold(_ period: Double, to: Double) -> Double {
         var period = period
-        while period > to * 1.5 { period /= 2 }
-        while period < to * 0.75 { period *= 2 }
+        while period > to * 2.0.squareRoot() { period /= 2 }
+        while period < to / 2.0.squareRoot() { period *= 2 }
         return period
+    }
+}
+
+extension Automix.Beats {
+    /// From any `beat`, counted back to its first at or past 0, and any `downbeat` on it, to its first bar's
+    init(period: Double, beat: Double, downbeat: Double?) {
+        let (_, first) = Automix.firstBeat((period, beat))
+        let bar = downbeat.map { Int((($0 - first) / period).rounded()) }
+        self.init(period: period, first: first, downbeat: bar.map { first + Double(($0 % 4 + 4) % 4) * period })
+    }
+
+    /// Kept on disk, so one with a period no clock counts is dropped rather than hang `fold` or trap
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let period = try values.decode(Double.self, forKey: .period)
+        let first = try values.decode(Double.self, forKey: .first)
+        let downbeat = try values.decodeIfPresent(Double.self, forKey: .downbeat)
+        guard period > 0, period.isFinite, first.isFinite, downbeat?.isFinite != false else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Beats"))
+        }
+        self.init(period: period, first: first, downbeat: downbeat)
     }
 }

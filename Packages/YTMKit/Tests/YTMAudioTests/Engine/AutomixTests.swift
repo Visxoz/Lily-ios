@@ -43,6 +43,17 @@ func plan(_ tail: Automix.Analysis, _ intro: Automix.Analysis, voices: Automix.V
     Automix.plan(tail: tail, intro: intro, rate: Fixtures.rate, room: .max, voices: voices)
 }
 
+/// The blend on one clock `plan` takes, if any, the keys heard as it hears them
+func synced(_ tail: Automix.Analysis, _ intro: Automix.Analysis, voices: Automix.Voices = Automix.Voices()) -> Automix.Synced? {
+    let heard = Automix.harmony(out: tail.tone?.key, next: intro.tone?.key)
+    return Automix.synced(tail: tail, intro: intro, rate: Fixtures.rate, room: .max, voices: voices, heard: heard)
+}
+
+/// Bars of lead-in, ramp and settle, comparable
+func sizes(_ layout: Automix.Layout) -> [Int] {
+    [layout.lead, layout.ramp, layout.settle]
+}
+
 /// Rust's `rem_euclid`, never negative, as a phase before the first beat still lands within a period
 private func euclid(_ x: Double, _ period: Double) -> Double {
     let remainder = x.truncatingRemainder(dividingBy: period)
@@ -156,16 +167,6 @@ func fadeOut(_ t: Double) -> Float {
     return pow(10, exponent)
 }
 
-/// 40 dB down over the last 16 s of 20, so the blend runs long
-func longFade(_ t: Double) -> Float {
-    let exponent = -2 * Float(max(t - 4, 0) / 16)
-    return pow(10, exponent)
-}
-
-func fadedClicks(_ bpm: Double) -> [Float] {
-    shaped(clicks(bpm, from: 0.21, for: 20), longFade)
-}
-
 /// Bars of 2.5 s, every other 12 dB down
 func bars(_ t: Double) -> Float {
     Int(t / 2.5).isMultiple(of: 2) ? 1 : 0.25
@@ -211,67 +212,20 @@ struct AutomixTests {
         #expect(analysed(samples).beats == nil)
     }
 
-    @Test func prefersAPhraseOfFourOrEightBars() {
-        let bar = 2 * Fixtures.rate
-        // Blends a beat apart through 0, and a bar apart through 0.3 of one reaching the first downbeat at `first`
-        func sync(first: Double?) -> Automix.Sync {
-            let beats = { (downbeat: Double?) in Automix.Beats(period: bar / 4, first: 0, downbeat: downbeat) }
-            return Automix.Sync(out: beats(first.map { $0 - 0.3 * bar }), next: beats(first), end: 0, speed: 1, ramp: 0, longest: 20 * Fixtures.rate)
-        }
-        // The length picked, and 0 on the beat, 1 on the bar, 2 a phrase, the singing allowing `sung` bars, unknown singing capped at 4
-        func pick(_ sync: Automix.Sync, _ want: Double, sung: Double = .infinity, keys: Automix.Harmony = .unknown) -> [Double]? {
-            sync.pick(shortest: 3 * Fixtures.rate, sung: sung * bar, unsung: 4 * bar, want: want * bar, keys: keys)
-                .map { [$0.length, $0.landing == .beat ? 0 : $0.landing == .bar ? 1 : 2] }
-        }
-        let onBar = { (k: Double, landing: Double) in [0.3 * bar + k * bar, landing] }
-        #expect(pick(sync(first: 0), 3) == onBar(4, 2), "a phrase of 4 bars, the singing unknown")
-        #expect(pick(sync(first: 0), 3, sung: 9) == onBar(8, 2), "of 8 where it is known")
-        #expect(pick(sync(first: 0), 3, sung: 9, keys: .apart) == onBar(4, 2), "of 4 as if unknown where the keys are apart")
-        #expect(pick(sync(first: 0), 3, sung: 3) == onBar(2, 1), "the nearest where no phrase fits")
-        #expect(pick(sync(first: 0), 3, sung: 4.2) == onBar(3, 1), "a phrase fits, but no length on the bar reaches it")
-        #expect(pick(sync(first: 0), 5.2) == onBar(5, 2), "but not by over half a bar")
-        #expect(pick(sync(first: 0), 4.5) == onBar(4, 2))
-        #expect(pick(sync(first: 3.5 * bar), 3) == onBar(4, 2), "reaching the first downbeat")
-        #expect(pick(sync(first: nil), 3.6) == [3.5 * bar, 0], "on the beat")
-    }
-
-    @Test func meetsANearTempoByVarispeed() throws {
+    @Test func meetsANearTempoOnOneClock() throws {
+        let tail = analysed(clicks(120, from: 0.21, for: 34))
         for bpm in [117.0, 124] {
-            let tail = fadedClicks(120)
-            let intro = analysed(clicks(bpm, from: 0.05, for: 12))
-            let next = try #require(intro.beats)
-            let mix = plan(analysed(tail), intro)
-            let (start, curve) = try #require(mix.warp, "varispeed")
-            #expect(abs(curve.speed - bpm / 120) < 0.002, "\(mix)")
-            #expect(curve.ramp >= Automix.rampSeconds * Fixtures.rate * 0.95, "\(mix)")
-            let ramp = Int(curve.ramp)
-            // From `reach` before `start`, which pass as they are, as the engine reads it
-            let skip = Varispeed.reach + ramp
-            let warped = curve.read(split(tail), from: start - Varispeed.reach, frames: skip + mix.frames)
-            // The blend at the incoming's tempo, its beats on the incoming's
-            let blend = try #require(analysed(zip(warped.left[skip...], warped.right[skip...]).flatMap { [$0, $1] }).beats)
-            #expect(abs(blend.period / next.period - 1) < 0.002, "\(bpm): \(blend) for \(next)")
-            let off = offGrid(seconds(blend.first), seconds(next.first), seconds(next.period))
-            #expect(off < 0.004, "\(bpm): \(off) s off the beat")
-            // Ending as the tail does
-            let last = Double(start) + curve.songFrames(Double(ramp + mix.frames))
-            #expect(abs(last - Double(tail.count / 2)) < 2, "\(last)")
+            let found = try #require(synced(tail, analysed(clicks(bpm, from: 0.05, for: 30))), "\(bpm)")
+            let (clock, decks) = try #require(found.stretched, "\(bpm)")
+            // The incoming at the outgoing's tempo, the outgoing at the incoming's by the end
+            let speed = { (deck: Stretch, at: Double) in deck.songFrames(at + 1) - deck.songFrames(at) }
+            #expect(abs(speed(decks.incoming, 0) - 120 / bpm) < 0.002, "\(bpm)")
+            #expect(abs(speed(decks.outgoing, clock.frames - 1) - bpm / 120) < 0.002, "\(bpm)")
+            // The incoming's first click heard on an outgoing click, the blend ending on another
+            let heard = { (frame: Double) in seconds(Double(found.start) + decks.outgoing.songFrames(frame)) }
+            #expect(offGrid(heard(decks.incoming.playedFrames(0.05 * Fixtures.rate)), 0.21, 0.5) < 0.004, "\(bpm)")
+            #expect(offGrid(heard(clock.frames), 0.21, 0.5) < 0.012, "\(bpm)")
         }
-    }
-
-    @Test func keepsTheVarispeedAndBlendWithinTheRoomLeft() {
-        let tail = analysed(fadedClicks(120))
-        let intro = analysed(clicks(124, from: 0.05, for: 12))
-        // All shorter than the tail, so each bounds it, 6 s leaves too little after the ramp to blend
-        let warps = [6.0, 10, 14].count { seconds in
-            let room = Int(seconds * Fixtures.rate)
-            let mix = Automix.plan(tail: tail, intro: intro, rate: Fixtures.rate, room: room, voices: Automix.Voices())
-            #expect(mix.frames <= room, "\(seconds) s: \(mix)")
-            guard let (start, _) = mix.warp else { return false }
-            #expect(start - Varispeed.reach >= tail.frames - room, "\(seconds) s: its taps reach back no further")
-            return true
-        }
-        #expect(warps == 2, "sped up within 10 and 14 s")
     }
 
     @Test func readsWhereEachSongIsSung() {
@@ -284,13 +238,24 @@ struct AutomixTests {
         let read = voices(Sung(current: [10..<12, 170..<176], next: [0.2..<0.5, 2..<3]), sungOver, sungOver)
         #expect(read.last == 4 * Fixtures.rate, "the lyrics over the voice heard")
         #expect(read.first == 1.2 * Fixtures.rate, "past the cut silence")
-        #expect(read.longest(speed: 1, rate: Fixtures.rate) == (5.2 + Automix.sungSlackSeconds) * Fixtures.rate, "slack for the line held past its singing")
-        #expect(voices(Sung(), unknown, unknown).longest(speed: 1, rate: Fixtures.rate) == nil)
+        #expect(read.longest(rate: Fixtures.rate) == (5.2 + Automix.sungSlackSeconds) * Fixtures.rate, "slack for the line held past its singing")
+        let none = voices(Sung(), unknown, unknown)
+        #expect(read.known && !none.known)
+        #expect(none.longest(rate: Fixtures.rate) == nil)
+        // A 10 s tail heard `by` seconds earlier and the intro as it is, so the lyrics' last word ends at 6 less `by`
+        let earlier = { (by: Double) in { (frame: Double) in frame - by * Fixtures.rate } }
+        let apart = { (voices: Automix.Voices, by: Double) in
+            voices.apart(tail: 10 * Fixtures.rate, out: earlier(by), into: earlier(0), rate: Fixtures.rate)
+        }
+        #expect(apart(read, 3.4), "within the slack")
+        #expect(!apart(read, 3.2), "past it")
+        #expect(apart(none, 10), "unknown")
         let noWords = voices(Sung(current: [], next: [0.2..<0.5]), unknown, unknown)
         #expect(noWords.last == nil && noWords.first == nil, "no words left")
         let fromSound = voices(Sung(), sungOver, sungOver)
         #expect(fromSound.last == Fixtures.rate && fromSound.first == 0.5 * Fixtures.rate, "the voice heard where there are no lyrics")
-        #expect(fromSound.longest(speed: 1, rate: Fixtures.rate) == 1.5 * Fixtures.rate, "no slack, as heard windows bound the singing")
+        #expect(fromSound.longest(rate: Fixtures.rate) == 1.5 * Fixtures.rate, "no slack, as heard windows bound the singing")
+        #expect(!apart(fromSound, 3.4), "no slack without lyrics")
         let clear = voices(Sung(current: [], next: [0.2..<0.5]), unsung, unsung)
         #expect(clear.last == 3 * Fixtures.rate && clear.first == 3 * Fixtures.rate, "no voice heard in either window")
     }

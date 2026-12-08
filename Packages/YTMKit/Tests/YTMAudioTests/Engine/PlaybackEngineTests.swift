@@ -3,11 +3,11 @@ import Testing
 @testable import YTMAudio
 
 struct PlaybackEngineTests {
-    private let first = Fixtures.signal(frames: 48_000, silence: 200)
+    let first = Fixtures.signal(frames: 48_000, silence: 200)
     private let second = Fixtures.signal(frames: 48_000).map { -$0 }
 
     /// The engine renders the same samples the decoder gives, past the start's fade-in.
-    private func expectSame(_ output: ArraySlice<Float>, _ expected: ArraySlice<Float>, _ comment: Comment) {
+    func expectSame(_ output: ArraySlice<Float>, _ expected: ArraySlice<Float>, _ comment: Comment) {
         #expect(largestError(output, expected) < 1e-6 && output.count <= expected.count, comment)
     }
 
@@ -77,7 +77,7 @@ struct PlaybackEngineTests {
         // The fade ends where the first item's sound does, and brings in the second's first
         // sound; the codec rings on a little past the one and leads the other.
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
-        let lead = incoming.firstIndex { abs($0) >= Crossfade.silence } ?? 0
+        let lead = incoming.leadingSound
         #expect(abs(end - 228_000) < 1_000 && abs(lead - 2_000) < 300)
         let length = 24_000
         let start = end - length
@@ -110,7 +110,7 @@ struct PlaybackEngineTests {
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
-        let lead = incoming.firstIndex { abs($0) >= Crossfade.silence } ?? 0
+        let lead = incoming.leadingSound
         let length = Int(Automix.minSeconds * Fixtures.rate)
         expectSame(output[480..<end - length], outgoing[480...], "the first item up to the blend")
         let after = incoming[(lead + length)...].map { $0 * pow(10, Float(-6) / 20) }
@@ -136,7 +136,7 @@ struct PlaybackEngineTests {
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
-        let lead = incoming.firstIndex { abs($0) >= Crossfade.silence } ?? 0
+        let lead = incoming.leadingSound
         // The blend's length is where the second item carries on after the first's sound ends.
         let after = output[end..<end + 480]
         let length = try #require((432_000...480_000).first { length in
@@ -146,58 +146,8 @@ struct PlaybackEngineTests {
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
 
-    /// Two click tracks 2.5% apart, which Automix meets by speeding the first up.
-    private func varispeeded() throws -> [String: Data] {
-        ["one": try Fixtures.opusWebM(clicks(120, seconds: 30)), "two": try Fixtures.opusWebM(clicks(123, seconds: 15))]
-    }
-
-    /// Plays one into two by Automix until the blend is planned, `tracker` seeding its beats: the output so far, and
-    /// its varispeed's start and curve and the blend's length.
-    func plannedVarispeed(
-        _ files: [String: Data], tracker: (any BeatTracking)? = nil
-    ) async throws -> (playback: OfflinePlayback, output: [Float], start: Int, curve: Varispeed, length: Int) {
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
-        playback.engine.send { $0.beatTracker = tracker }
-        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
-        playback.engine.send { $0.setNext(two, .automix, session: 1) }
-        var output: [Float] = []
-        for _ in 0..<300 where await playback.state({ $0.plan == nil }) {
-            output += await playback.render(seconds: 0.1)
-        }
-        let planned = await playback.state { engine in
-            engine.plan.flatMap { plan in plan.curve.map { (Int(plan.start), $0, Int(plan.length)) } }
-        }
-        let (start, curve, length) = try #require(planned, "a varispeed")
-        return (playback, output, start, curve, length)
-    }
-
-    @Test func blendsThroughAVarispeedOntoTheIncomingWhole() async throws {
-        let files = try varispeeded()
-        let (playback, planning, start, curve, length) = try await plannedVarispeed(files)
-        var output = planning
-        for _ in 0..<100 where !playback.events.contains(.finished) {
-            output += await playback.render(seconds: 0.5)
-        }
-        let outgoing = try DecodableFile("one", in: files).decode()
-        let incoming = try DecodableFile("two", in: files).decode()
-        expectSame(output[480..<start], outgoing[480...], "the first item whole up to the varispeed")
-        // Its first frames pass as they are, then the ramp, then the blend at the incoming item's tempo.
-        let ramp = Varispeed.reach + Int(curve.ramp)
-        let last = Double(start + Varispeed.reach) + curve.songFrames(curve.ramp) + curve.speed * Double(length)
-        // Opus drops the clicks' steady floor, so the sound ends with the last click, short of the file.
-        let sounded = outgoing.lastIndex { abs($0) >= Crossfade.silence }.map { $0 + 1 } ?? 0
-        #expect(abs(last - Double(sounded)) < 2, "the blend ends as the first item's sound does, at \(last) of \(sounded)")
-        let warped = curve.read((outgoing, outgoing), from: start, frames: ramp).left
-        expectSame(output[start..<(start + ramp)], warped[...], "the ramp read from the decoder's packets as in one")
-        let end = start + ramp + length
-        expectSame(output[end...].prefix(48_000), incoming[length...], "then the second item whole from the blend's end")
-        #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
-    }
-
     @Test func plansAgainAfterASeekOnceACushionIsScheduled() async throws {
-        let playback = try await plannedVarispeed(varispeeded()).playback
+        let playback = try await plannedBlend(stretched()).playback
         let (planned, ahead) = await playback.state { engine in
             engine.seek(to: 5, session: 1)
             return (engine.plan != nil, engine.aheadFrames)
@@ -360,6 +310,11 @@ func clicks(_ bpm: Double, seconds: Double) -> [Float] {
     return (0..<Int(seconds * Fixtures.rate)).map { frame in
         frame >= 6_000 && Double(frame - 6_000).truncatingRemainder(dividingBy: period) < 240 ? 0.4 : 0.002
     }
+}
+
+extension [Float] {
+    /// The first frame heard, where a blend trims the incoming's lead to
+    var leadingSound: Int { firstIndex { abs($0) >= Crossfade.silence } ?? 0 }
 }
 
 /// The power of `samples` at `hz`.

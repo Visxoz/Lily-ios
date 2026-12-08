@@ -68,12 +68,12 @@ extension Automix {
     /// The most cents two tunings may sit off a whole semitone, 25 heard plus the estimate's own spread
     private static let maxDetune = 35.0
 
-    /// For two confident keys, detuned where the outgoing's tuning at speed sits over `maxDetune` off the next's, else
-    /// agree within one step of it on the Camelot wheel or its relative, apart further
-    static func harmony(out: Tone.Key?, next: Tone.Key?, speed: Double) -> Harmony {
+    /// For two confident keys, detuned where their tunings sit over `maxDetune` off a whole semitone apart, else agree
+    /// within one step of it on the Camelot wheel or its relative, apart further
+    static func harmony(out: Tone.Key?, next: Tone.Key?) -> Harmony {
         guard let out, let next, out.confident, next.confident else { return .unknown }
-        let shift = (Double(out.cents) + 1_200 * log2(speed) - Double(next.cents)) / 100
-        // Also keeps a speed or tuning that is not a number from the conversion below
+        let shift = (Double(out.cents) - Double(next.cents)) / 100
+        // A kept tuning out of range, or not a number, would trap the conversion below
         guard abs(shift) < 100 else { return .unknown }
         let semitones = shift.rounded()
         guard abs(shift - semitones) * 100 <= maxDetune else { return .detuned }

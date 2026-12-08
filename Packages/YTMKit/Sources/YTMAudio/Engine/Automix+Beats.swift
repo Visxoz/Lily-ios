@@ -30,6 +30,11 @@ extension Automix {
     private static let stretchSeconds = 4.0
     /// How far either side of a beat its onsets are its own, in hops
     private static let centreHops = 6.0
+    /// How far the beat model's grid is moved onto the onsets at most, 40 ms, past the 25 ms or so it lags them
+    private static let phaseHops = hopsPerSecond / 25
+    /// How many times the mean over those phases the comb's peak must gather, which a song's beat tops and onsets
+    /// tied to none fall short of, 2.3 against 1.9 on the probe's nearest pair
+    private static let phaseContrast: Float = 2
     /// How far a stretch's beats may fall from the grid on average, in hops, before the period or tempo is off
     private static let steadyHops = 4.0
     /// How many times more of a stretch's onset must lie near its beats than an even spread would leave there
@@ -167,13 +172,37 @@ extension Automix {
         return grid
     }
 
+    /// `grid` moved by no more than `phaseHops` to where its beats' onsets centre, its period kept, nil should too few
+    /// beats sound, or their onsets peak at the bound or no clearer than `phaseContrast`
+    static func phased(_ onsets: [Float], _ grid: Grid) -> Grid? {
+        // The comb first, as a centre straddling a beat and an off-beat hit would split them
+        let near = Int(grid.anchor.rounded())
+        let blurred = spread(onsets)
+        let anchors = (near - phaseHops)...(near + phaseHops)
+        let scores: [Float] = anchors.map { comb(blurred, grid.period, $0) }
+        // The last of equals, as `best` takes
+        guard let peak = scores.indices.reversed().max(by: { scores[$0] < scores[$1] }) else { return nil }
+        let (rough, mean) = (anchors.lowerBound + peak, scores.reduce(0, +) / Float(scores.count))
+        // One at the bound is likely another onset's, further than the model strays, and onsets tied to no beat, as
+        // pads or a crowd, peak somewhere too but barely
+        guard abs(rough - near) < phaseHops, scores[peak] > phaseContrast * mean else { return nil }
+        let teeth = centres(onsets, (grid.period, Double(rough)))
+        guard sound(teeth) else { return nil }
+        let (mass, off) = teeth.reduce((0.0, 0.0)) { ($0.0 + $1.mass, $0.1 + $1.mass * ($1.at - $1.k * grid.period)) }
+        let bound = Double(phaseHops)
+        return (grid.period, grid.anchor + min(max(off / mass - grid.anchor, -bound), bound))
+    }
+
+    /// Enough beats carry onset for a grid to count, as a few hits alone space out a tempo of their own
+    private static func sound(_ teeth: [Tooth]) -> Bool {
+        let typical = teeth.reduce(0) { $0 + $1.mass } / Double(teeth.count)
+        return teeth.count(where: { $0.mass >= typical / 2 }) >= minBeats
+    }
     /// `grid` with its first beat for its anchor, should enough beats sound and the stretches keep to it
     private static func steady(_ onsets: [Float], _ grid: Grid, hopRate: Double) -> Grid? {
         let n = onsets.count
-        // A few hits alone space out a tempo of their own
         let teeth = centres(onsets, grid)
-        let typical = teeth.reduce(0) { $0 + $1.mass } / Double(teeth.count)
-        guard teeth.count(where: { $0.mass >= typical / 2 }) >= minBeats else { return nil }
+        guard sound(teeth) else { return nil }
         // A period a little off, or a tempo that wanders, leaves a stretch off the grid, and off-beat stretches, as in a
         // breakdown, pass only between ones on the beat
         let offBeats = centres(onsets, (grid.period, grid.anchor + grid.period / 2))

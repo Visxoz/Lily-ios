@@ -46,30 +46,17 @@ private final class Late: BeatTracking {
     }
 }
 
-/// A plan's mixer held so one made later cannot take its place in memory, read on the engine's queue alone
-private final class Kept: @unchecked Sendable {
-    let mixer: Automix.Mixer?
-
-    init(_ mixer: Automix.Mixer?) {
-        self.mixer = mixer
-    }
-}
-
 extension PlaybackEngineTests {
-    private func modelFiles() throws -> [String: Data] {
-        ["one": try Fixtures.opusWebM(clicks(120, seconds: 40)), "two": try Fixtures.opusWebM(clicks(123, seconds: 15))]
-    }
-
     @Test func blendsAsWithoutTheModelWhenItRunsOutOfTime() async throws {
-        let files = try modelFiles()
-        let alone = try await plannedVarispeed(files)
+        let files = try stretched()
+        let alone = try await plannedBlend(files)
         await expectHeard(alone.playback)
-        let waited = try await plannedVarispeed(files, tracker: Silent())
+        let waited = try await plannedBlend(files, tracker: Silent())
         #expect(waited.output.count > alone.output.count, "planned once waiting ran out")
+        let played = { (blend: Blend) in [blend.decks.outgoing, blend.decks.incoming].map { $0.songFrames(Double(blend.length)) } }
         #expect(
-            [waited.start, waited.length] == [alone.start, alone.length] && waited.curve.speed == alone.curve.speed
-                && waited.curve.ramp == alone.curve.ramp,
-            "the same blend from the onsets alone, the model's longer windows aside"
+            [waited.start, waited.length] == [alone.start, alone.length] && played(waited) == played(alone),
+            "the same blend from the onsets alone"
         )
         let kept = await waited.playback.state {
             $0.producing?.beatAsks[.tail]?.unseeded != nil && $0.next?.beatAsks[.intro]?.unseeded != nil
@@ -78,7 +65,7 @@ extension PlaybackEngineTests {
     }
 
     @Test func keepsTheModelsAnswerInTime() async throws {
-        let answered = try await plannedVarispeed(try modelFiles(), tracker: Beatless())
+        let answered = try await plannedBlend(try stretched(), tracker: Beatless())
         let modelled = await answered.playback.state {
             $0.producing?.analyses.fresh(modelling: true)?.tail != nil && $0.next?.analyses.fresh(modelling: true)?.intro != nil
         }
@@ -89,13 +76,13 @@ extension PlaybackEngineTests {
     @Test func plansAgainWithTheModelsBeatsBeforeTheBlend() async throws {
         let late = Late()
         defer { late.released.withLock { $0 = true } }
-        let playback = try await plannedVarispeed(try modelFiles(), tracker: late).playback
+        let playback = try await plannedBlend(try stretched(), tracker: late).playback
         let (onsets, kept) = await playback.state { engine in (engine.producing?.beatAsks[.tail]?.unseeded?.beats, Kept(engine.plan?.mixer)) }
         late.released.withLock { $0 = true }
         await answers(playback)
         let (remade, modelled, tail) = await playback.state { engine in
             (
-                engine.plan.map { $0.mixer !== kept.mixer } == true,
+                engine.plan.map { $0.mixer !== kept.value } == true,
                 engine.producing?.analyses.fresh(modelling: true)?.tail != nil && engine.next?.analyses.fresh(modelling: true)?.intro != nil,
                 engine.producing?.analyses.tail?.analysis.beats
             )
@@ -113,33 +100,27 @@ extension PlaybackEngineTests {
     @Test func keepsTheOnsetsPlanWhenTheModelHearsNoBeat() async throws {
         let late = Late(hears: false)
         defer { late.released.withLock { $0 = true } }
-        let playback = try await plannedVarispeed(try modelFiles(), tracker: late).playback
+        let playback = try await plannedBlend(try stretched(), tracker: late).playback
         let kept = await playback.state { Kept($0.plan?.mixer) }
         late.released.withLock { $0 = true }
         await answers(playback)
-        let left = await playback.state { engine in kept.mixer.map { $0 === engine.plan?.mixer } == true }
+        let left = await playback.state { engine in kept.value.map { $0 === engine.plan?.mixer } == true }
         #expect(left, "the onsets' plan stands")
     }
 
     @Test func leavesABlendUnderWayAsPlannedOnTheOnsets() async throws {
         let late = Late()
         defer { late.released.withLock { $0 = true } }
-        let playback = try await plannedVarispeed(try modelFiles(), tracker: late).playback
-        for _ in 0..<400 where await playback.state({ $0.producing?.warp == nil && $0.fade == nil }) {
-            _ = await playback.render(seconds: 0.1)
-        }
-        try #require(await playback.state { $0.producing?.warp != nil && $0.plan != nil }, "mid varispeed")
-        let kept = await playback.state { Kept($0.plan?.mixer) }
+        let files = try stretched()
+        let planned = try await plannedBlend(files, tracker: late)
+        let blend = await played(planned, to: planned.start)
+        try #require(await blend.playback.state { $0.fade != nil && $0.producing?.deck != nil }, "mid blend")
         late.released.withLock { $0 = true }
-        await answers(playback)
-        let (left, modelled) = await playback.state { engine in
-            (
-                kept.mixer.map { $0 === engine.plan?.mixer || $0 === engine.fade?.mixer } == true,
-                (engine.fade?.from ?? engine.producing)?.analyses.fresh(modelling: true)?.tail != nil
-            )
-        }
-        #expect(left, "the varispeed carries on as planned")
+        await answers(blend.playback)
+        let modelled = await blend.playback.state { $0.fade?.from.analyses.fresh(modelling: true)?.tail != nil }
         #expect(modelled, "the answer still kept")
+        // The model's beats come too late to move it, so it hands back where the onsets planned
+        expectHandedBack(await playedOut(blend), try DecodableFile("two", in: files).decode(), blend)
     }
 
     /// Waits for every window asked of the beat model to be answered
@@ -180,7 +161,7 @@ extension PlaybackEngineTests {
     }
 
     @Test func leavesACancelledTracksAskUnanswered() async throws {
-        let files = try modelFiles()
+        let files = try stretched()
         let playback = OfflinePlayback(files: files)
         let one = try AudioItem.fixture("one", in: files)
         let two = try AudioItem.fixture("two", in: files)

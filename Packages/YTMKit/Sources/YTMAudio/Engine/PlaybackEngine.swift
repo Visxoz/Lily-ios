@@ -80,7 +80,7 @@ actor PlaybackEngine {
         /// The item frame of its first frame.
         let first: Int64
         let frames: Int
-        /// The item frames its frames play, which a varispeed packs more or fewer of.
+        /// The item frames its frames play, which a deck packs more or fewer of.
         let song: Int64
         /// Its first frame on the player's timeline.
         var start: Int64 = 0

@@ -333,31 +333,12 @@ extension Automix.Mixer {
     }
 }
 
-extension Varispeed {
-    /// Up to `frames` read at the curve's speeds from `input`'s frame `origin` on, as a track reads its decoder: fed
-    /// `piece` frames at a time and handed on at most `take` at a time.
-    func read(_ input: (left: [Float], right: [Float]), from origin: Int, frames: Int, piece: Int = 4_096, take: Int = .max) -> (left: [Float], right: [Float]) {
-        let reader = Reader(curve: self, from: Int64(origin))
-        var (fed, out) = (origin, (left: [Float](), right: [Float]()))
-        while out.left.count < frames {
-            let ready = reader.render()
-            if ready > 0 {
-                let count = min(ready, take, frames - out.left.count)
-                out.left += UnsafeBufferPointer(start: reader.channels.left, count: count)
-                out.right += UnsafeBufferPointer(start: reader.channels.right, count: count)
-                reader.consume(count)
-            } else if reader.inputEnded {
-                break
-            } else if fed < input.left.count {
-                let end = min(fed + piece, input.left.count)
-                let held = StereoBuffer(Array(input.left[fed..<end]), Array(input.right[fed..<end]))
-                withExtendedLifetime(held) { reader.append(held.channels, count: held.count) }
-                fed = end
-            } else {
-                reader.endInput()
-            }
-        }
-        return out
+/// Held across the engine's turns so nothing made later can take its place in memory, read on the engine's queue alone
+final class Kept<Value>: @unchecked Sendable {
+    let value: Value
+
+    init(_ value: Value) {
+        self.value = value
     }
 }
 

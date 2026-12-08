@@ -16,8 +16,8 @@ struct ToneMeterTests {
         return meter.tone()
     }
 
-    private func harmony(_ out: Automix.Tone?, _ next: Automix.Tone?, speed: Double = 1) -> Automix.Harmony {
-        Automix.harmony(out: out?.key, next: next?.key, speed: speed)
+    private func harmony(_ out: Automix.Tone?, _ next: Automix.Tone?) -> Automix.Harmony {
+        Automix.harmony(out: out?.key, next: next?.key)
     }
 
     /// C, F, G and C major triads around middle C for two and a half seconds each, sharp by cents and sped up by speed
@@ -79,8 +79,6 @@ struct ToneMeterTests {
         #expect(harmony(c, keyTone(7)) == .agree)
         #expect(harmony(c, keyTone(9, minor: true)) == .agree)
         #expect(harmony(c, keyTone(1)) == .apart)
-        #expect(harmony(c, keyTone(1), speed: pow(2, 1.0 / 12)) == .agree)
-        #expect(harmony(c, keyTone(11), speed: pow(2, -1.0 / 12)) == .agree)
         #expect(harmony(keyTone(0, cents: 45), keyTone(1, cents: -45)) == .agree)
     }
 
@@ -89,13 +87,11 @@ struct ToneMeterTests {
         #expect(harmony(c, keyTone(0, cents: 34)) == .agree)
         #expect(harmony(c, keyTone(0, cents: 36)) == .detuned)
         #expect(harmony(c, keyTone(1, cents: 40)) == .detuned, "apart as well")
-        #expect(harmony(c, c, speed: pow(2, 0.5 / 12)) == .detuned, "half a semitone up")
     }
 
     @Test func leavesHarmonyUnknownWithoutTwoConfidentKeys() {
         #expect(harmony(nil, keyTone(0)) == .unknown)
         #expect(harmony(keyTone(0), nil) == .unknown)
         #expect(harmony(Fixtures.flatTone, keyTone(0)) == .unknown)
-        #expect(harmony(keyTone(0), keyTone(0), speed: 0) == .unknown)
     }
 }
