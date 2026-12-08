@@ -37,7 +37,7 @@ extension YTMusic {
                 var released: [String: Date] = [:]
                 var past: [AlbumType: Int] = [:]
                 for release in releases where unseen.contains(release.card.id) && past[release.type, default: 0] < 2 {
-                    let date = try await self.releaseDate(of: release.card.id)
+                    let date = try await self.releaseDate(of: release.card.id, firstReadAt: before.known[artist] == nil ? now : nil)
                     released[release.card.id] = date
                     // Each kind lists newest first, so two in a row from before the window end its dating
                     past[release.type] = date.map { ReleaseRadar.isBeforeWindow($0, at: now) } == true ? past[release.type, default: 0] + 1 : 0
@@ -60,20 +60,26 @@ extension YTMusic {
         return (radar, offline)
     }
 
-    /// When the release's last track went up, as the first is often a single's older upload, nil should YouTube
-    /// not say, thrown as offline when throttled or failing so the refresh stops with the artist still due
-    func releaseDate(of album: String) async throws -> Date? {
+    /// When the release's last track went up, as the first is often a single's older upload, or on a first read its first
+    /// when newer and the last is before the window, nil should YouTube not say, thrown as offline when throttled or
+    /// failing so the refresh stops with the artist still due
+    func releaseDate(of album: String, firstReadAt now: Date?) async throws -> Date? {
         do {
-            let track = try Renderers.album(try await innerTube.browse(album, authenticated: false), id: album).tracks.last
-            guard let track else { return nil }
-            let player = try await innerTube.post(
-                "player", body: ["videoId": track.id], authenticated: false, fieldMask: "microformat.microformatDataRenderer.publishDate"
-            )
-            return Self.publishDate(player)
+            let tracks = try Renderers.album(try await innerTube.browse(album, authenticated: false), id: album).tracks
+            guard let last = tracks.last, let date = try await uploadDate(of: last.id) else { return nil }
+            // A new edition may lead with its new tracks, read only where a first read would drop it
+            guard let now, ReleaseRadar.isBeforeWindow(date, at: now), let first = tracks.first, first.id != last.id else { return date }
+            return max(date, (try? await uploadDate(of: first.id)) ?? date)
         } catch let error as YTMError where error.kind != .network {
             guard error.kind == .http, error.status.map({ $0 == 429 || $0 >= 500 }) ?? true else { return nil }
             throw YTMError(.network, error.message, status: error.status)
         }
+    }
+
+    private func uploadDate(of video: String) async throws -> Date? {
+        Self.publishDate(try await innerTube.post(
+            "player", body: ["videoId": video], authenticated: false, fieldMask: "microformat.microformatDataRenderer.publishDate"
+        ))
     }
 
     /// A time, or a day alone as older answers give

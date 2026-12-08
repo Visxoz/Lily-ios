@@ -7,6 +7,7 @@ import YTMCore
 /// In the order `all` runs them.
 let groups: [(name: String, run: @MainActor (Report) async -> Void)] = [
     ("pages", { await PageChecks.run($0); await CatalogueChecks.run($0) }),
+    ("radar", PageChecks.radar),
     ("streams", StreamChecks.run),
     ("tokens", TokenChecks.run),
     ("premium", PremiumChecks.run),
