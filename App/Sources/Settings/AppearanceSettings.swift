@@ -8,6 +8,7 @@ struct AppearanceSettings: View {
         @Bindable var settings = app.settings
         let accent = settings.value.accent
         let accentDetail: LocalizedStringResource = accent == .artwork ? "Follows the artwork of the song playing." : "\(accent.name)"
+        let regionTitle: LocalizedStringResource = settings.value.contentRegion.map { "\(RegionScreen.name(for: $0))" } ?? "Automatic"
         SettingRow(label: "Theme", stacked: true) {
             ChoicePills(choices: [(Look.dark, "Dark"), (.light, "Light"), (.black, "Black"), (.system, "System")], selection: $settings.value.look)
         }
@@ -71,7 +72,31 @@ struct AppearanceSettings: View {
                 detail: "Takes shows and episodes off Home, Library and search. History and Replay keep what you've played.",
                 isOn: $settings.value.hidesPodcasts
             )
+            SettingRow(
+                label: "Music language",
+                detail: "Song titles, artist names and descriptions from YouTube Music."
+            ) {
+                ChoiceMenu(label: "Music language", choices: Self.languageChoices, selection: $settings.value.contentLanguage)
+            }
+            SettingRow(
+                label: "Music region",
+                detail: "Charts, new releases and regional search results."
+            ) {
+                PillLink(title: regionTitle, page: .contentRegion)
+            }
         }
+    }
+
+    private static let languageChoices: [(value: String?, title: LocalizedStringResource)] = {
+        let languages = YouTubeLocale.contentLanguages
+            .map { (code: $0, name: languageName($0)) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return [(String?.none, LocalizedStringResource("App language"))]
+            + languages.map { (Optional($0.code), "\($0.name)") }
+    }()
+
+    private static func languageName(_ code: String) -> String {
+        Locale.current.localizedString(forIdentifier: code)?.localizedCapitalized ?? code
     }
 
     private func swipeRow(_ label: LocalizedStringResource, detail: LocalizedStringResource? = nil, _ selection: Binding<SwipeAction>) -> some View {

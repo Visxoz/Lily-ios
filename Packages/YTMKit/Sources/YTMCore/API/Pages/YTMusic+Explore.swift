@@ -3,8 +3,7 @@ import Foundation
 // Explore's pages are the same for every account, so are asked signed out.
 
 extension YTMusic {
-    /// Fetched once a session: the same for every account and barely changes.
-    private static let moodsAndGenresCache = SessionCache<MoodsAndGenres>()
+    static let moodsAndGenresCache = SessionCache<ContentLocale, MoodsAndGenres>()
 
     @concurrent
     func explorePage() async throws -> Page {
@@ -23,8 +22,9 @@ extension YTMusic {
 
     @concurrent
     func genrePage(params: String) async throws -> Page {
-        let response = try await innerTube.browse("FEmusic_moods_and_genres_category", params: params, authenticated: false, language: InnerTube.appLanguage)
-        let sections = Renderers.sections(Renderers.sectionList(in: response)).compactMap { section -> Section? in
+        let locale = innerTube.currentLocale()
+        let response = try await innerTube.browse("FEmusic_moods_and_genres_category", params: params, authenticated: false, locale: locale)
+        let sections = Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl)).compactMap { section -> Section? in
             guard case .cards(let shelf) = section else { return nil }
             return .cards(shelf.title, shelf.cards.filter { $0.kind == .playlist }, layout: .carousel, more: shelf.more)
         }
@@ -43,21 +43,24 @@ extension YTMusic {
 
     @concurrent
     func newReleasesPage() async throws -> Page {
-        try await browsePage("FEmusic_new_releases", params: nil, shownTitle: String(localized: "New releases"))
+        try await browsePage("FEmusic_new_releases", params: nil, authenticated: false, shownTitle: String(localized: "New releases"))
     }
 
     @concurrent
     func chartsPage() async throws -> Page {
-        try await browsePage(Charts.browseId, params: Charts.params, shownTitle: String(localized: "Charts"))
+        let locale = innerTube.currentLocale()
+        return try await browsePage(
+            Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
+            authenticated: false, shownTitle: String(localized: "Charts"), locale: locale
+        )
     }
-
-    // MARK: - Shared with Home
 
     static let shelfLimit = 20
 
     func moodsAndGenres() async throws -> MoodsAndGenres {
-        try await Self.moodsAndGenresCache.value { [innerTube] in
-            try MoodsAndGenres(try await innerTube.browse("FEmusic_moods_and_genres", authenticated: false, language: InnerTube.appLanguage))
+        let locale = innerTube.currentLocale()
+        return try await Self.moodsAndGenresCache.value(for: locale) { [innerTube] in
+            try MoodsAndGenres(try await innerTube.browse("FEmusic_moods_and_genres", authenticated: false, locale: locale))
         }
     }
 
@@ -73,13 +76,18 @@ extension YTMusic {
     }
 
     func charts() async throws -> Charts {
-        let response = try await innerTube.browse(Charts.browseId, params: Charts.params, authenticated: false)
-        return Charts(Renderers.sections(Renderers.sectionList(in: response)))
+        let locale = innerTube.currentLocale()
+        let response = try await innerTube.browse(
+            Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
+            authenticated: false, locale: locale
+        )
+        return Charts(Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl)))
     }
 
-    private func browseSections(_ id: String, params: String? = nil) async -> [Section] {
-        guard let response = try? await innerTube.browse(id, params: params, authenticated: false) else { return [] }
-        return Renderers.sections(Renderers.sectionList(in: response))
+    private func browseSections(_ id: String) async -> [Section] {
+        let locale = innerTube.currentLocale()
+        guard let response = try? await innerTube.browse(id, authenticated: false, locale: locale) else { return [] }
+        return Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl))
     }
 
     private static func headerTitle(_ response: JSON) -> String? {
@@ -114,6 +122,10 @@ struct Charts: Sendable {
     static let browseId = "FEmusic_charts"
     static let params = "sgYPRkVtdXNpY19leHBsb3Jl"
 
+    static func formData(region: String?) -> [String: Any]? {
+        region.map { ["selectedValues": [$0]] }
+    }
+
     /// The chart lists come without tracks, so trending is read from here.
     var trendingPlaylistId: String?
     /// The trending chart's own tracks, should there be no such playlist.
@@ -125,7 +137,8 @@ struct Charts: Sendable {
             if case .playlist? = section.more { true } else { false }
         }
         let others = sections.filter { !isChartList($0) }
-        trendingPlaylistId = others.cards(.playlist).first { $0.title.hasPrefix("Trending") }?.id
+        trendingPlaylistId = others.cards(.playlist).first { $0.id.hasPrefix("OLAK") }?.id
+            ?? others.cards(.playlist).first { $0.title.hasPrefix("Trending") }?.id
         trendingTracks = sections.filter(isChartList).dropFirst().first.map(\.tracks) ?? []
         artists = others.cards(.artist)
     }
@@ -245,20 +258,33 @@ public struct LibraryArtists: Hashable, Sendable {
     }
 }
 
-/// A value kept for the session. Callers arriving mid-fetch share it; a failure isn't kept, so the next caller asks
-/// again.
-actor SessionCache<Value: Sendable> {
-    private var cached: Value?
-    private var fetching: Task<Value, any Error>?
+actor SessionCache<Key: Equatable & Sendable, Value: Sendable> {
+    private var cached: (key: Key, value: Value)?
+    private var fetching: (key: Key, generation: UInt64, task: Task<Value, any Error>)?
+    private var generation: UInt64 = 0
 
-    func value(_ fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
-        if let cached { return cached }
-        if let fetching { return try await fetching.value }
+    func value(for key: Key, _ fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        if let cached, cached.key == key { return cached.value }
+        if let fetching, fetching.key == key { return try await fetching.task.value }
+        fetching?.task.cancel()
+        generation &+= 1
+        let gen = generation
         let task = Task { try await fetch() }
-        fetching = task
-        defer { fetching = nil }
+        fetching = (key, gen, task)
+        defer {
+            if fetching?.generation == gen { fetching = nil }
+        }
         let fetched = try await task.value
-        cached = fetched
+        if generation == gen {
+            cached = (key, fetched)
+        }
         return fetched
+    }
+
+    func clear() {
+        generation &+= 1
+        cached = nil
+        fetching?.task.cancel()
+        fetching = nil
     }
 }

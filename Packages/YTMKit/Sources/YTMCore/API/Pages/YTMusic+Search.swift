@@ -38,15 +38,13 @@ extension YTMusic {
         return Page(sections: [section.retitled("")], more: more)
     }
 
-    /// A failed batch, nil, keeps the step for the next ask, and an empty one ends the list so empty ones cannot chain,
-    /// page needs a section, cards keep it too as every kind pages on scroll here
     static func addingSearchBatch(
-        _ batch: (items: [JSON], token: String?)?, to page: Page, stepsLeft: Int
+        _ batch: (items: [JSON], token: String?)?, to page: Page, stepsLeft: Int, language: String = InnerTube.english
     ) -> (page: Page, whole: Bool) {
         guard let batch else { return (page, false) }
         var page = page
         page.more = nil
-        page.sections[0].append(batch.items, context: ItemContext())
+        page.sections[0].append(batch.items, context: ItemContext(language: language))
         if let next = batch.token, !batch.items.isEmpty, stepsLeft > 1 {
             page.more = .search(token: next, stepsLeft: stepsLeft - 1)
         }
@@ -57,26 +55,26 @@ extension YTMusic {
     /// never ends.
     private static let searchSteps = 50
 
-    /// The kind's shelf, parsed and as sent, so its continuation can be read.
     private func shelf(
         _ query: String, _ kind: SearchKind, layout: CardLayout, retries: Int
     ) async throws -> (section: Section, shelf: JSON)? {
+        let locale = innerTube.currentLocale()
         let response = try await innerTube.post(
-            "search", body: ["query": query, "params": kind.params], authenticated: false, retries: retries
+            "search", body: ["query": query, "params": kind.params], authenticated: false, retries: retries, locale: locale
         )
+        let context = ItemContext(language: locale.hl)
         for wrapped in Renderers.sectionList(in: response)["contents"].array {
-            if let (_, shelf) = wrapped.onlyValue, let section = Renderers.section(wrapped, mode: .radio, layout: layout) {
+            if let (_, shelf) = wrapped.onlyValue, let section = Renderers.section(wrapped, context: context, mode: .radio, layout: layout) {
                 return (section, shelf)
             }
         }
         return nil
     }
 
-    /// Only when YouTube Music leads with an artist, album or playlist; a song or video in the lead shows among the
-    /// others.
     private func topResult(_ query: String) async throws -> Section? {
-        let response = try await innerTube.post("search", body: ["query": query], authenticated: false)
-        guard let lead = Renderers.section(Renderers.sectionList(in: response)["contents"][0]),
+        let locale = innerTube.currentLocale()
+        let response = try await innerTube.post("search", body: ["query": query], authenticated: false, locale: locale)
+        guard let lead = Renderers.section(Renderers.sectionList(in: response)["contents"][0], context: ItemContext(language: locale.hl)),
               case .cards(let cards) = lead, cards.layout == .top
         else { return nil }
         return lead

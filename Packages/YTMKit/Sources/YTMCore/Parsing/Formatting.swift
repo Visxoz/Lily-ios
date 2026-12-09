@@ -1,6 +1,6 @@
 import Foundation
+import Synchronization
 
-/// The parsers read YouTube's English text only.
 public enum Formatting {
     /// 225 → "3:45", 3725 → "1:02:05".
     public static func duration(_ seconds: Int) -> String {
@@ -21,9 +21,8 @@ public enum Formatting {
         return n.formatted(style.precision(.fractionLength(0)))
     }
 
-    /// YouTube's English episode date or length in the app's language, other text as it is
-    static func episodeText(_ text: String, locale: Locale = appLocale) -> String {
-        guard locale.language.languageCode != .english, let first = text.first else { return text }
+    static func episodeText(_ text: String, language: String = InnerTube.english, locale: Locale = appLocale) -> String {
+        guard language == InnerTube.english, locale.language.languageCode != .english, let first = text.first else { return text }
         let reworded = if !first.isASCIIDigit { episodeDate(text, locale) } else if text.hasSuffix(" ago") { episodeAge(text, locale) } else { episodeLength(text, locale) }
         return reworded ?? text
     }
@@ -45,43 +44,131 @@ public enum Formatting {
         return Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .condensedAbbreviated).locale(locale))
     }
 
-    /// "2d ago", minutes left alone as "m" could be months
+    private static func relativeAge(
+        _ text: String, language: String, now: Date
+    ) -> (date: Date, field: Date.RelativeFormatStyle.Field)? {
+        guard let unit = YouTubeLocale.relativeUnit(in: text, language: language),
+              let date = gregorian.date(byAdding: unit.component, value: -unit.amount, to: now)
+        else { return nil }
+        return (date, unit.field)
+    }
+
     private static func episodeAge(_ text: String, _ locale: Locale) -> String? {
-        guard let then = age(text, now: .now) else { return nil }
-        // Pinned, so 4w ago stays weeks
-        let style = Date.RelativeFormatStyle(allowedFields: [then.field], presentation: .numeric, unitsStyle: .abbreviated, locale: locale, calendar: gregorian)
-        return then.date.formatted(style)
+        guard let age = relativeAge(text, language: InnerTube.english, now: .now) else { return nil }
+        let style = Date.RelativeFormatStyle(allowedFields: [age.field], presentation: .numeric, unitsStyle: .abbreviated, locale: locale, calendar: gregorian)
+        return age.date.formatted(style)
     }
 
-    /// When an age like 2d ago was, with the unit it counts in
-    private static func age(_ text: String, now: Date) -> (date: Date, field: Date.RelativeFormatStyle.Field)? {
-        guard text.hasSuffix(" ago") else { return nil }
-        let amount = text.dropLast(4)
-        let digits = amount.prefix(while: \.isASCIIDigit)
-        guard digits.count <= 4, let n = Int(digits) else { return nil }
-        let unit: (Calendar.Component, Date.RelativeFormatStyle.Field)? = switch amount.dropFirst(digits.count) {
-        case "h": (.hour, .hour)
-        case "d": (.day, .day)
-        case "w": (.weekOfYear, .week)
-        case "mo": (.month, .month)
-        case "y": (.year, .year)
-        default: nil
+    static func episodeDay(_ text: String, language: String = InnerTube.english, now: Date = .now) -> Date? {
+        guard text.contains(where: \.isASCIIDigit) else { return nil }
+        if let age = relativeAge(text, language: language, now: now) {
+            return gregorian.startOfDay(for: age.date)
         }
-        guard let unit, let date = gregorian.date(byAdding: unit.0, value: -n, to: now) else { return nil }
-        return (date, unit.1)
+        if language == InnerTube.english {
+            guard text.first?.isASCIIDigit == false, text.last?.isASCIIDigit == true else { return nil }
+            if text.contains(",") { return try? Date(text, strategy: dated) }
+            guard let anchored = try? Date("\(text), 2000", strategy: dated) else { return nil }
+            let md = gregorian.dateComponents([.month, .day], from: anchored)
+            guard let month = md.month, let day = md.day else { return nil }
+            return resolveYearless(month: month, day: day, now: now)
+        }
+        enum CacheResult: Sendable {
+            case hit((date: Date, hasYear: Bool)?)
+            case miss
+        }
+        let lookup: CacheResult = formatterCache.withLock { cache in
+            guard let entry = cache, entry.language == language else { return .miss }
+            return .hit(parseLocalizedDate(text, dated: entry.dated, yearless: entry.yearless))
+        }
+        let parsed: (date: Date, hasYear: Bool)?
+        switch lookup {
+        case .hit(let result):
+            parsed = result
+        case .miss:
+            let built = makeDateFormatters(language: language)
+            parsed = parseLocalizedDate(text, dated: built.dated, yearless: built.yearless)
+            formatterCache.withLock { cache in
+                cache = (language, built.dated, built.yearless)
+            }
+        }
+        guard let parsed else { return nil }
+        if parsed.hasYear { return parsed.date }
+        let md = gregorian.dateComponents([.month, .day], from: parsed.date)
+        guard let month = md.month, let day = md.day else { return nil }
+        return resolveYearless(month: month, day: day, now: now)
     }
 
-    /// The day of YouTube's English episode date or age, nil for other text
-    static func episodeDay(_ text: String, now: Date = .now) -> Date? {
-        // To the day, so a refresh the same day reads the same
-        if let then = age(text, now: now) { return gregorian.startOfDay(for: then.date) }
-        guard text.first?.isASCIIDigit == false, text.last?.isASCIIDigit == true else { return nil }
-        if text.contains(",") { return try? Date(text, strategy: dated) }
-        // Yearless means this year, else last year for a date still to come, a day's slack for time zones
-        let year = gregorian.component(.year, from: now)
-        guard let date = try? Date("\(text), \(year)", strategy: dated) else { return nil }
-        return date.timeIntervalSince(now) > 86_400 ? gregorian.date(byAdding: .year, value: -1, to: date) : date
+    private static func resolveYearless(month: Int, day: Int, now: Date) -> Date? {
+        let currentYear = gregorian.component(.year, from: now)
+        for y in [currentYear + 1, currentYear, currentYear - 1] {
+            let comps = DateComponents(year: y, month: month, day: day)
+            guard comps.isValidDate(in: gregorian),
+                  let date = gregorian.date(from: comps),
+                  date.timeIntervalSince(now) <= 86_400
+            else { continue }
+            return date
+        }
+        return nil
     }
+
+    private static func makeDateFormatter(locale: Locale) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = gregorian
+        formatter.timeZone = .gmt
+        formatter.locale = locale
+        formatter.isLenient = false
+        return formatter
+    }
+
+    private static func makeDateFormatters(language: String) -> (dated: [DateFormatter], yearless: DateFormatter) {
+        let locale = Locale(identifier: language)
+        let medium = makeDateFormatter(locale: locale)
+        medium.dateStyle = .medium
+        medium.timeStyle = .none
+        var dated = [medium]
+        if let template = DateFormatter.dateFormat(fromTemplate: "yMMMd", options: 0, locale: locale),
+           template != medium.dateFormat {
+            let templated = makeDateFormatter(locale: locale)
+            templated.dateFormat = template
+            dated.append(templated)
+        }
+        let yearless = makeDateFormatter(locale: locale)
+        yearless.defaultDate = leapYearAnchor
+        yearless.dateFormat = DateFormatter.dateFormat(fromTemplate: "MMMd", options: 0, locale: locale)
+        return (dated, yearless)
+    }
+
+    private static func parseLocalizedDate(
+        _ text: String, dated: [DateFormatter], yearless: DateFormatter
+    ) -> (date: Date, hasYear: Bool)? {
+        func match(_ candidate: String) -> (date: Date, hasYear: Bool)? {
+            for formatter in dated {
+                if let date = formatter.date(from: candidate) { return (date, true) }
+            }
+            if let date = yearless.date(from: candidate) { return (date, false) }
+            return nil
+        }
+        if let hit = match(text) { return hit }
+        let plain = text.contains(where: \.isNonBreakingSpace)
+            ? String(text.map { $0.isNonBreakingSpace ? " " : $0 })
+            : text
+        if plain != text, let hit = match(plain) { return hit }
+        if plain.hasSuffix(" г.") {
+            let prefix = plain.dropLast(3)
+            let narrow = "\(prefix)\u{202F}г."
+            if narrow != text, let hit = match(narrow) { return hit }
+            let nbsp = "\(prefix)\u{00A0}г."
+            if nbsp != text, let hit = match(nbsp) { return hit }
+        }
+        if plain.contains(". ") {
+            let withoutDots = plain.replacingOccurrences(of: ". ", with: " ")
+            if withoutDots != plain, let hit = match(withoutDots) { return hit }
+        }
+        return nil
+    }
+
+    private static let leapYearAnchor = gregorian.date(from: DateComponents(year: 2000, month: 1, day: 1))
+    private static let formatterCache = Mutex<(language: String, dated: [DateFormatter], yearless: DateFormatter)?>(nil)
 
     /// Gregorian in GMT as YouTube's dates are, so no time zone, daylight saving or calendar moves a day
     private static let gregorian = {
@@ -146,56 +233,166 @@ public enum Formatting {
         return counted(tracks.areEpisodes ? String(localized: "\(n) episodes") : songs(n), seconds: length(of: tracks))
     }
 
-    /// "3:45" or "1:02:05" → seconds; nil for any other text.
     static func seconds(_ text: String) -> Int? {
-        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
-        guard (2...3).contains(parts.count), parts.dropFirst().allSatisfy({ $0.count == 2 }) else { return nil }
-        var total = 0
-        for part in parts {
-            // Over six digits is no clock and could overflow
-            guard (1...6).contains(part.count), part.allSatisfy(\.isASCIIDigit), let n = Int(part) else { return nil }
-            total = total * 60 + n
+        let utf8 = text.utf8
+        guard utf8.contains(UInt8(ascii: ":")) else { return nil }
+        var start = utf8.startIndex
+        var end = utf8.endIndex
+        while start < end, isASCIIWhitespace(utf8[start]) {
+            utf8.formIndex(after: &start)
         }
-        return total
+        while end > start {
+            let prev = utf8.index(before: end)
+            guard isASCIIWhitespace(utf8[prev]) else { break }
+            end = prev
+        }
+        guard start < end else { return nil }
+        var total = 0
+        var parts = 0
+        var partValue = 0
+        var partDigits = 0
+        var i = start
+        while i < end {
+            let b = utf8[i]
+            if b == UInt8(ascii: ":") {
+                guard parts < 2, parts == 0 ? (1...6).contains(partDigits) : partDigits == 2 else { return nil }
+                total = total * 60 + partValue
+                parts += 1
+                partValue = 0
+                partDigits = 0
+            } else if b >= 48 && b <= 57 {
+                guard partDigits < 6 else { return nil }
+                partValue = partValue * 10 + Int(b - 48)
+                partDigits += 1
+            } else {
+                return nil
+            }
+            utf8.formIndex(after: &i)
+        }
+        guard parts == 1 || parts == 2, partDigits == 2 else { return nil }
+        return total * 60 + partValue
     }
 
-    /// "1.66K subscribers" → 1660, "12,345 views" → 12345; nil without digits.
-    static func count(_ text: String) -> Int? {
-        var digits = "", words = "", exponent = 0
-        var afterPoint = false, inNumber = false
-        for c in text {
-            if c.isASCIIDigit {
-                digits.append(c)
-                if afterPoint { exponent -= 1 }
-                if !inNumber { words.append(" ") }
-                inNumber = true
-            } else if c == ".", !digits.isEmpty {
-                afterPoint = true
-            } else if c != "," {
-                words += c.lowercased()
-                inNumber = false
+    static func count(_ text: String, language: String = InnerTube.english) -> Int? {
+        guard var i = text.firstIndex(where: \.isASCIIDigit) else { return nil }
+        if i > text.startIndex, text[text.index(before: i)] == "-" { return nil }
+        let rule = YouTubeLocale.compactNumberRule(for: language)
+        guard var value = scanGroupedInteger(
+            text, from: &i, excludingDecimal: rule.decimal, allowSpaceGrouping: rule.decimal == ","
+        ) else { return nil }
+        let end = text.endIndex
+        var exponent = 0
+        if i < end, text[i] == rule.decimal {
+            let next = text.index(after: i)
+            if next < end, text[next].isASCIIDigit {
+                i = next
+                while i < end, text[i].isASCIIDigit {
+                    guard appendDigit(text[i], to: &value) else { return nil }
+                    exponent -= 1
+                    text.formIndex(after: &i)
+                }
             }
         }
-        guard let n = Int(digits) else { return nil }
-        for word in words.split(separator: " ") {
-            exponent += magnitudes[word] ?? 0
+        if hasUnconsumedDecimal(text, at: i) { return nil }
+        while i < end, text[i] == " " || text[i].isNonBreakingSpace {
+            text.formIndex(after: &i)
         }
-        guard exponent >= 0 else { return nil }
-        let (value, overflow) = n.multipliedReportingOverflow(by: Int(pow(10, Double(min(exponent, 18)))))
-        return overflow || exponent > 18 ? nil : value
+        if i < end {
+            let first = text[i]
+            if !first.isASCII, let unit = rule.units[String(first)] {
+                exponent += unit
+            } else if first.isLetter {
+                let start = i
+                while i < end, text[i].isLetter {
+                    text.formIndex(after: &i)
+                }
+                if let unit = rule.units[text[start..<i].lowercased()] {
+                    exponent += unit
+                }
+            }
+        }
+        guard exponent >= 0, exponent <= 18 else { return nil }
+        for _ in 0..<exponent {
+            let (scaled, overflow) = value.multipliedReportingOverflow(by: 10)
+            if overflow { return nil }
+            value = scaled
+        }
+        return value
     }
 
-    private static let magnitudes: [Substring: Int] = ["k": 3, "m": 6, "b": 9]
+    static func year(_ text: String) -> String? {
+        var body = text[...]
+        while let first = body.first, first.isWhitespace { body = body.dropFirst() }
+        while let last = body.last, last.isWhitespace { body = body.dropLast() }
+        if body.last == "年" || body.last == "년" {
+            body = body.dropLast()
+        }
+        guard body.utf8.count == 4, body.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
+        return body.startIndex == text.startIndex && body.endIndex == text.endIndex ? text : String(body)
+    }
 
-    /// A subtitle's "2024".
     static func isYear(_ text: String) -> Bool {
-        text.count == 4 && Int(text) != nil
+        year(text) != nil
     }
 
-    /// The first run of digits in `text`, as in "49 songs" or "2,024".
     static func number(_ text: String) -> Int? {
-        let digits = text.drop { !$0.isASCIIDigit }.prefix { $0.isASCIIDigit || $0 == "," }.filter(\.isASCIIDigit)
-        return Int(digits)
+        guard var i = text.firstIndex(where: \.isASCIIDigit) else { return nil }
+        if i > text.startIndex, text[text.index(before: i)] == "-" { return nil }
+        guard let value = scanGroupedInteger(text, from: &i) else { return nil }
+        if hasUnconsumedDecimal(text, at: i) { return nil }
+        return value
+    }
+
+    private static func hasUnconsumedDecimal(_ text: String, at i: String.Index) -> Bool {
+        guard i < text.endIndex, text[i] == "." || text[i] == "," else { return false }
+        let next = text.index(after: i)
+        return next < text.endIndex && text[next].isASCIIDigit
+    }
+
+    private static func scanGroupedInteger(
+        _ text: String, from i: inout String.Index,
+        excludingDecimal decimal: Character? = nil,
+        allowSpaceGrouping: Bool = false
+    ) -> Int? {
+        let end = text.endIndex
+        var value = 0
+        while i < end, text[i].isASCIIDigit {
+            guard appendDigit(text[i], to: &value) else { return nil }
+            text.formIndex(after: &i)
+        }
+        while i < end, text[i] != decimal, isGroupingSeparator(text[i], allowSpace: allowSpaceGrouping) {
+            let d1 = text.index(after: i)
+            guard d1 < end, text[d1].isASCIIDigit else { break }
+            let d2 = text.index(after: d1)
+            guard d2 < end, text[d2].isASCIIDigit else { break }
+            let d3 = text.index(after: d2)
+            guard d3 < end, text[d3].isASCIIDigit else { break }
+            let after = text.index(after: d3)
+            guard after == end || !text[after].isASCIIDigit else { break }
+            guard appendDigit(text[d1], to: &value),
+                  appendDigit(text[d2], to: &value),
+                  appendDigit(text[d3], to: &value)
+            else { return nil }
+            i = after
+        }
+        return value
+    }
+
+    private static func appendDigit(_ c: Character, to value: inout Int) -> Bool {
+        guard let d = c.asciiDigitValue else { return false }
+        let (scaled, o1) = value.multipliedReportingOverflow(by: 10)
+        let (next, o2) = scaled.addingReportingOverflow(d)
+        guard !o1, !o2 else { return false }
+        value = next
+        return true
+    }
+
+    private static func isGroupingSeparator(_ c: Character, allowSpace: Bool = false) -> Bool {
+        c == "," || c == "." || c.isNonBreakingSpace || (allowSpace && c == " ")
+    }
+
+    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
     }
 
     private static func twoDigits(_ n: Int) -> String {
@@ -205,4 +402,11 @@ public enum Formatting {
 
 extension Character {
     var isASCIIDigit: Bool { isASCII && isNumber }
+
+    var isNonBreakingSpace: Bool { self == "\u{00A0}" || self == "\u{202F}" }
+
+    var asciiDigitValue: Int? {
+        guard isASCII, let value = asciiValue, value >= 48, value <= 57 else { return nil }
+        return Int(value - 48)
+    }
 }

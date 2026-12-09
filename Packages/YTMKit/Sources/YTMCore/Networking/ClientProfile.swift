@@ -34,8 +34,9 @@ struct ClientProfile: Sendable, Hashable {
         return parts.url
     }
 
-    func context(hl: String, visitorData: String?) -> [String: Any] {
+    func context(hl: String, gl: String? = nil, visitorData: String?) -> [String: Any] {
         var client: [String: Any] = ["clientName": name, "clientVersion": version, "hl": hl]
+        if let gl { client["gl"] = gl }
         if let visitorData { client["visitorData"] = visitorData }
         if let device {
             client["deviceMake"] = device.make

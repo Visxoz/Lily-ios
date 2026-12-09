@@ -23,10 +23,10 @@ extension YTMusic {
         var radar = radar
         var offline = false
         var due = radar.due(ReleaseRadar.artists(library: library, heard: heard), at: now)
-        // Library's artists A to Z would have the same few read first each day, so they are asked for newest first
+        let locale = innerTube.currentLocale()
         if !due.isEmpty, library != nil, LibraryList.artists.sortedByYouTube(sorts[.artists, default: .added]),
-           let newest = try? await libraryShelf(.artists, [:]) {
-            due = radar.due(ReleaseRadar.artists(library: Self.cardsPage(nil, Renderers.cards(LibraryList.items(newest))), heard: heard), at: now)
+           let newest = try? await libraryShelf(.artists, [:], locale: locale) {
+            due = radar.due(ReleaseRadar.artists(library: Self.cardsPage(nil, Renderers.cards(LibraryList.items(newest), context: ItemContext(language: locale.hl))), heard: heard), at: now)
         }
         let before = radar
         // nil keeps the artist due next time
@@ -65,7 +65,8 @@ extension YTMusic {
     /// failing so the refresh stops with the artist still due
     func releaseDate(of album: String, firstReadAt now: Date?) async throws -> Date? {
         do {
-            let tracks = try Renderers.album(try await innerTube.browse(album, authenticated: false), id: album).tracks
+            let locale = innerTube.currentLocale()
+            let tracks = try Renderers.album(try await innerTube.browse(album, authenticated: false, locale: locale), id: album, language: locale.hl).tracks
             guard let last = tracks.last, let date = try await uploadDate(of: last.id) else { return nil }
             // A new edition may lead with its new tracks, read only where a first read would drop it
             guard let now, ReleaseRadar.isBeforeWindow(date, at: now), let first = tracks.first, first.id != last.id else { return date }
@@ -78,7 +79,8 @@ extension YTMusic {
 
     private func uploadDate(of video: String) async throws -> Date? {
         Self.publishDate(try await innerTube.post(
-            "player", body: ["videoId": video], authenticated: false, fieldMask: "microformat.microformatDataRenderer.publishDate"
+            "player", body: ["videoId": video], authenticated: false,
+            fieldMask: "microformat.microformatDataRenderer.publishDate", localized: false
         ))
     }
 

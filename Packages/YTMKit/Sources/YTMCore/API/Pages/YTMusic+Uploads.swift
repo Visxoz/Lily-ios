@@ -3,7 +3,6 @@ import Foundation
 extension YTMusic {
     private static let uploadsSignIn: LocalizedStringResource = "Sign in to see your uploads."
 
-    /// The account's uploads, songs a batch at a time
     @concurrent
     func uploadsPage(_ route: Route) async throws -> Page {
         let (title, browseId, songs) = switch route {
@@ -12,21 +11,27 @@ extension YTMusic {
         case .libraryUploadedArtists: (String(localized: "Uploaded artists"), "FEmusic_library_privately_owned_artists", false)
         default: throw YTMError(.notFound, String(localized: "This page doesn't exist."))
         }
-        let shelf = Renderers.uploadsShelf(in: try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(browseId) })
+        let locale = innerTube.currentLocale()
+        let shelf = Renderers.uploadsShelf(in: try await accountRequest(Self.uploadsSignIn) {
+            try await innerTube.browse(browseId, locale: locale)
+        })
         let header = PageHeader(label: String(localized: "Library"), title: title)
-        if songs { return Self.songsPage(header, shelf) }
-        return Self.cardsPage(header, try await libraryCards(shelf, all: true))
+        if songs { return Self.songsPage(header, shelf, language: locale.hl) }
+        return Self.cardsPage(header, try await libraryCards(shelf, all: true, locale: locale))
     }
 
     @concurrent
     func uploadedArtistPage(_ id: String) async throws -> Page {
-        Self.uploadedArtist(try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(id) })
+        let locale = innerTube.currentLocale()
+        return Self.uploadedArtist(
+            try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(id, locale: locale) },
+            language: locale.hl
+        )
     }
 
-    /// An uploaded artist's songs, a batch at a time
-    static func uploadedArtist(_ response: JSON) -> Page {
+    static func uploadedArtist(_ response: JSON, language: String = InnerTube.english) -> Page {
         let shelf = Renderers.uploadsShelf(in: response)
         let header = PageHeader(label: String(localized: "Artist"), title: response["header", "musicHeaderRenderer", "title"].text ?? "")
-        return songsPage(header, shelf)
+        return songsPage(header, shelf, language: language)
     }
 }

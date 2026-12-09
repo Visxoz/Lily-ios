@@ -264,7 +264,8 @@ struct StreamResolver: Sendable {
             authenticated: false,
             visitorData: visitorData,
             retries: 0,
-            fieldMask: PlayerResponse.fieldMask
+            fieldMask: PlayerResponse.fieldMask,
+            localized: false
         )
     }
 

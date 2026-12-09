@@ -170,4 +170,18 @@ import Testing
             }
         }
     }
+
+    @Test func carriesContentLocaleThroughBackup() throws {
+        var settings = Settings()
+        settings.contentLanguage = "ja"
+        settings.contentRegion = "JP"
+        let exported = try roundTrip(settings)
+        #expect(exported.contentLanguage == "ja" && exported.contentRegion == "JP")
+        let restored = Settings().restoring(exported)
+        #expect(restored.contentLanguage == "ja" && restored.contentRegion == "JP")
+
+        let invalidBackup = file(#"{"contentLanguage": "zz", "contentRegion": "AD"}"#)
+        let preserved = try SettingsBackup.settings(from: invalidBackup, over: settings)
+        #expect(preserved.contentLanguage == "ja" && preserved.contentRegion == "JP")
+    }
 }

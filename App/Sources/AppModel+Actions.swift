@@ -28,13 +28,13 @@ extension AppModel {
 
     /// From the page cached, its whole copy kept once queued so it opens whole
     func play(_ card: Card) {
-        let generation = accountGeneration
+        let generation = pageGeneration
         let edits = card.route.flatMap { pageEdits[$0] }
         Task {
             await player.play(card, page: cardPage(card), whole: { [self] whole in
                 // Only over a copy still half-loaded, as one completed meanwhile may be newer, and for this account.
                 // Unedited meanwhile too, as an uploaded artist's songs can be deleted while the rest loads
-                guard generation == accountGeneration, let route = card.route, let kept = pageCache[route], kept.page.more != nil,
+                guard generation == pageGeneration, let route = card.route, let kept = pageCache[route], kept.page.more != nil,
                       edits == pageEdits[route]
                 else { return }
                 pageCache[route]?.page = whole.keepingLibraryState(of: kept.page)

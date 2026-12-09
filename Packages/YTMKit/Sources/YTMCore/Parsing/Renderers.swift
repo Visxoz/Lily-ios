@@ -20,7 +20,7 @@ enum Renderers {
         case "musicNavigationButtonRenderer":
             return genreCard(renderer).map(Item.card)
         case "musicMultiRowListItemRenderer":
-            return episode(renderer).map(Item.track)
+            return episode(renderer, language: context.language).map(Item.track)
         default:
             return nil
         }
@@ -52,8 +52,8 @@ struct ItemContext: Sendable {
     var subtitles: CardSubtitles = .composed
     /// Home: only official music videos count as videos, as uploads have no song version to look up.
     var musicVideosOnly = false
-    /// The account's own playlist: each row keeps its entry ID, which edits take.
     var entries = false
+    var language: String = InnerTube.english
 }
 
 enum CardSubtitles: Sendable {
@@ -66,16 +66,9 @@ enum CardSubtitles: Sendable {
 enum AlbumType: Sendable {
     case album, ep, single, audiobook, show
 
-    /// From YouTube's English label; nil for any other text.
     init?(label: String) {
-        switch label.trimmingCharacters(in: .whitespaces).lowercased() {
-        case "album", "albums": self = .album
-        case "ep": self = .ep
-        case "single", "singles": self = .single
-        case "audiobook": self = .audiobook
-        case "show": self = .show
-        default: return nil
-        }
+        guard let type = YouTubeLocale.albumType(for: label) else { return nil }
+        self = type
     }
 
     /// Phone's language, saved copies keep theirs
@@ -180,21 +173,29 @@ extension Renderers {
 // MARK: - Runs
 
 extension Renderers {
-    /// Text runs split at YouTube's " • " separators: "Song • A & B • 3:45" gives three segments.
     static func segments(_ runs: [JSON]) -> [[JSON]] {
-        var segments: [[JSON]] = [[]]
+        var segments: [[JSON]] = []
+        var current: [JSON] = []
         for run in runs {
             if run["text"].string == " • " {
-                segments.append([])
+                if !current.isEmpty {
+                    segments.append(current)
+                    current.removeAll(keepingCapacity: true)
+                }
             } else {
-                segments[segments.count - 1].append(run)
+                current.append(run)
             }
         }
-        return segments.filter { !$0.isEmpty }
+        if !current.isEmpty {
+            segments.append(current)
+        }
+        return segments
     }
 
     static func text(_ runs: [JSON]) -> String {
-        runs.lazy.compactMap { $0["text"].string }.joined()
+        if runs.isEmpty { return "" }
+        if runs.count == 1 { return runs[0]["text"].string ?? "" }
+        return runs.lazy.compactMap { $0["text"].string }.joined()
     }
 
     static func linkedArtists(_ runs: [JSON]) -> [ArtistRef] {
@@ -207,18 +208,17 @@ extension Renderers {
         }
     }
 
-    /// Artists named without links, as uploads' are: the first non-label segment's even runs, as the odd ones are
-    /// separators (", ", " & ").
-    static func unlinkedArtists(_ segments: [[JSON]]) -> [ArtistRef] {
-        guard let segment = segments.first(where: { !typeLabels.contains(text($0)) }) else { return [] }
-        return segment.enumerated().compactMap { index, run in
-            guard let name = run["text"].string, index.isMultiple(of: 2), name != "Various Artists" else { return nil }
+    static func unlinkedArtists(in segment: [JSON]) -> [ArtistRef] {
+        segment.enumerated().compactMap { index, run in
+            guard let name = run["text"].string, index.isMultiple(of: 2), !YouTubeLocale.isVariousArtists(name) else { return nil }
             return ArtistRef(id: nil, name: name)
         }
     }
 
-    /// The labels YouTube puts before an item's details.
-    static let typeLabels: Set<String> = ["Song", "Video", "Episode", "Podcast", "Album", "Single", "EP", "Playlist", "Artist", "Profile"]
+    static func unlinkedArtists(_ segments: [[JSON]]) -> [ArtistRef] {
+        guard let segment = segments.first(where: { !YouTubeLocale.isTypeLabel(text($0)) }) else { return [] }
+        return unlinkedArtists(in: segment)
+    }
 
     static func album(_ runs: [JSON]) -> AlbumRef? {
         runs.lazy.compactMap { run -> AlbumRef? in

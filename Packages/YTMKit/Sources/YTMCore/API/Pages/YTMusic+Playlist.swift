@@ -3,19 +3,19 @@ import Foundation
 extension YTMusic {
     static let playlistLimit = 500
 
-    /// The first batch; `loadMore` adds the rest, up to `playlistLimit`.
-    func playlistPage(_ id: String) async throws -> Page {
-        try Renderers.playlistPage(try await playlistResponse(id, asOwner: true), id: id)
+    func playlistPage(_ id: String, locale: ContentLocale? = nil) async throws -> Page {
+        let locale = locale ?? innerTube.currentLocale()
+        return try Renderers.playlistPage(try await playlistResponse(id, asOwner: true, locale: locale), id: id, language: locale.hl)
     }
 
-    /// A batch that fails ends the list with what arrived, unless `whole`, when it throws instead.
-    func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false) async throws -> [Track] {
-        let shelf = Renderers.trackShelf(in: try await playlistResponse(id, asOwner: asOwner))
+    func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> [Track] {
+        let locale = locale ?? innerTube.currentLocale()
+        let shelf = Renderers.trackShelf(in: try await playlistResponse(id, asOwner: asOwner, locale: locale))
         var seen = Set<String>()
-        var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].array, seen: &seen)
+        var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].array, language: locale.hl, seen: &seen)
         var token = Renderers.continuation(shelf)
         while let current = token, fetched < limit {
-            guard let batch = try await playlistBatch(after: current, asOwner: asOwner, seen: &seen) else {
+            guard let batch = try await playlistBatch(after: current, asOwner: asOwner, locale: locale, seen: &seen) else {
                 if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
             }
@@ -27,15 +27,14 @@ extension YTMusic {
         return tracks
     }
 
-    /// Nil when the batch failed for any reason but cancellation. Leaves out the entries `seen` holds, as
-    /// `Renderers.playlistRows` does; `fetched` counts them too.
     func playlistBatch(
-        after token: String, asOwner: Bool, entries: Bool = false, seen: inout Set<String>
+        after token: String, asOwner: Bool, entries: Bool = false, locale: ContentLocale? = nil, seen: inout Set<String>
     ) async throws -> (tracks: [Track], fetched: Int, next: String?)? {
         do {
-            let response = try await asAccount(asOwner) { try await self.innerTube.continuation(token, authenticated: $0) }.response
+            let locale = locale ?? innerTube.currentLocale()
+            let response = try await asAccount(asOwner) { try await self.innerTube.continuation(token, authenticated: $0, locale: locale) }.response
             let (items, next) = Renderers.continuationItems(in: response)
-            let batch = Renderers.playlistRows(items, entries: entries, seen: &seen)
+            let batch = Renderers.playlistRows(items, entries: entries, language: locale.hl, seen: &seen)
             return (batch.tracks, batch.fetched, next)
         } catch {
             try Task.checkCancellation()
@@ -43,8 +42,8 @@ extension YTMusic {
         }
     }
 
-    private func playlistResponse(_ id: String, asOwner: Bool) async throws -> JSON {
-        try await asAccount(asOwner) { try await self.innerTube.browse("VL" + id, authenticated: $0) }.response
+    private func playlistResponse(_ id: String, asOwner: Bool, locale: ContentLocale) async throws -> JSON {
+        try await asAccount(asOwner) { try await self.innerTube.browse("VL" + id, authenticated: $0, locale: locale) }.response
     }
 
     /// With `asOwner`, asks as the account, then signed out should that fail, so a stale cookie still opens public
@@ -64,17 +63,16 @@ extension YTMusic {
 }
 
 extension Renderers {
-    static func playlistPage(_ response: JSON, id: String) throws -> Page {
+    static func playlistPage(_ response: JSON, id: String, language: String = InnerTube.english) throws -> Page {
         let header = detailHeader(in: response)
         let shelf = trackShelf(in: response)
         guard header.exists || shelf.exists else {
             throw YTMError(.notFound, String(localized: "This playlist isn't available."))
         }
         let ownership = ownership(in: response)
-        // Only those the account made take edits, not Liked music or the mixes.
         let own = ownership.editable && id.hasPrefix("PL")
         var seen = Set<String>()
-        let (tracks, fetched) = playlistRows(shelf["contents"].array, entries: own, seen: &seen)
+        let (tracks, fetched) = playlistRows(shelf["contents"].array, entries: own, language: language, seen: &seen)
         let token = continuation(shelf)
         // An empty batch ends the list too
         let whole = token == nil || tracks.isEmpty
@@ -105,17 +103,15 @@ extension Renderers {
         )
     }
 
-    /// Drops the entries `seen` already holds and adds the rest: YouTube sometimes answers a long playlist's next
-    /// batch from its start again. By entry, not song, so a song listed twice keeps both. `fetched` counts the
-    /// repeats too; `entries` keeps entry IDs, for the account's own playlist.
-    static func playlistRows(_ items: [JSON], entries: Bool = false, seen: inout Set<String>) -> (tracks: [Track], fetched: Int) {
+    static func playlistRows(
+        _ items: [JSON], entries: Bool = false, language: String = InnerTube.english, seen: inout Set<String>
+    ) -> (tracks: [Track], fetched: Int) {
         let rows = items.filter { item in
             let entry = item["musicResponsiveListItemRenderer", "playlistItemData", "playlistSetVideoId"].string
-                // Episodes have no entry ID
                 ?? item["musicMultiRowListItemRenderer", "onTap", "watchEndpoint", "videoId"].string
             return entry.map { seen.insert($0).inserted } ?? true
         }
-        let tracks = tracks(rows, context: ItemContext(entries: entries))
+        let tracks = tracks(rows, context: ItemContext(entries: entries, language: language))
         return (tracks, tracks.count + items.count - rows.count)
     }
 

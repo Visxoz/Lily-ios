@@ -359,4 +359,35 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         let shared = HomeFeed.withoutRepeats([songs("Song mixes", ["q", "r"]), songs("Trending songs for you", ["r", "t"])])
         #expect(ids(shared[1]) == ["t"], "only the songs already shown go")
     }
+
+    @Test func readsAndArrangesLocalisedJapaneseHomeFeed() throws {
+        let radioRow = #"{"musicResponsiveListItemRenderer":{"flexColumns":[\#(column(#"{"text":"夜に駆ける","navigationEndpoint":{"watchEndpoint":{"videoId":"r1","playlistId":"RDAMVMr1","params":"wAEB"}}}"#))]}}"#
+        let page = try json(#"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          \#(carousel("新しい発見とお気に入り", [mixTile])),
+          \#(carousel("おすすめのミックス", [mixTile])),
+          \#(carousel("おすすめの話題の曲", [row(1)])),
+          \#(carousel("懐かしのお気に入り", [mixTile])),
+          \#(carousel("曲からスタート", [radioRow])),
+          \#(carousel("もう一度聴く", [mixTile]))]}}}}]}}}
+        """#)
+        let sections = try HomeFeed.firstPage(page, language: "ja").sections
+        #expect(sections.map(\.title) == [
+            "Fresh finds, old favorites",
+            "Mixed for you",
+            "Trending songs for you",
+            "Forgotten favorites",
+            "Song mixes",
+            "Speed dial",
+        ])
+        #expect(HomeFeed.isComplete(sections))
+        let arranged = HomeFeed.arranged(sections)
+        #expect(arranged.map(\.title) == HomeFeed.shelfOrder)
+        guard case .cards(let dial) = arranged[0], case .tracks(let mixes) = arranged[1] else {
+            Issue.record("expected Speed dial then Song mixes")
+            return
+        }
+        #expect(dial.layout == .speedDial)
+        #expect(mixes.mode == .radio)
+    }
 }

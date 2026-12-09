@@ -43,11 +43,21 @@ import Testing
         #expect(charts.artists.map(\.id) == ["UCa"])
     }
 
+    @Test func findsLocalisedTrendingChartByOLAKPrefix() {
+        let sections: [Section] = [
+            .cards(CardSection(title: "チャート", cards: [
+                Card(kind: .playlist, id: "PL100jp", title: "ミュージック ビデオ トップ 100 - 日本"),
+                Card(kind: .playlist, id: "OLAK5uy_jp_trend", title: "人気上昇中の曲 - 日本"),
+            ], layout: .carousel)),
+        ]
+        #expect(Charts(sections).trendingPlaylistId == "OLAK5uy_jp_trend")
+    }
+
     @Test func sharesOneFetchAndForgetsFailures() async throws {
         let counter = Counter()
-        let cache = SessionCache<Int>()
+        let cache = SessionCache<String, Int>()
         await #expect(throws: YTMError.self) {
-            try await cache.value {
+            try await cache.value(for: "en") {
                 _ = await counter.next()
                 throw YTMError(.network, "Offline")
             }
@@ -56,12 +66,25 @@ import Testing
             try await Task.sleep(for: .milliseconds(50))
             return await counter.next()
         }
-        async let first = cache.value(fetch)
-        async let second = cache.value(fetch)
+        async let first = cache.value(for: "en", fetch)
+        async let second = cache.value(for: "en", fetch)
         let values = try await [first, second]
         #expect(values == [2, 2], "the failure was not kept; the two callers shared one fetch")
-        #expect(try await cache.value(fetch) == 2)
+        #expect(try await cache.value(for: "en", fetch) == 2)
         #expect(await counter.calls == 2)
+    }
+
+    @Test func clearAndKeyChangesDropCachedValueForNextFetch() async throws {
+        let counter = Counter()
+        let cache = SessionCache<String, Int>()
+        let fetch: @Sendable () async throws -> Int = { await counter.next() }
+        #expect(try await cache.value(for: "en", fetch) == 1)
+        #expect(try await cache.value(for: "en", fetch) == 1)
+        #expect(try await cache.value(for: "ja", fetch) == 2)
+        #expect(try await cache.value(for: "ja", fetch) == 2)
+        await cache.clear()
+        #expect(try await cache.value(for: "ja", fetch) == 3)
+        #expect(await counter.calls == 3)
     }
 
     @Test func matchesLibrarysArtistsByIDOrWholeName() {

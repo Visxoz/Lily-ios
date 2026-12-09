@@ -28,30 +28,31 @@ extension Renderers {
         }.first
     }
 
-    /// The date alone, the rest shown elsewhere, and the day it names
-    static func episodeDetails(_ segments: [[JSON]]) -> (text: String, day: Date?) {
+    static func episodeDetails(_ segments: [[JSON]], language: String = InnerTube.english) -> (text: String, day: Date?) {
         let texts = segments.filter { segment in !segment.contains { $0["navigationEndpoint"].exists } }
             .map(text)
-            .filter { !typeLabels.contains($0) && Formatting.seconds($0) == nil }
-        return (texts.map { Formatting.episodeText($0) }.joined(separator: " • "), texts.lazy.compactMap { Formatting.episodeDay($0) }.first)
+            .filter { !YouTubeLocale.isTypeLabel($0) && Formatting.seconds($0) == nil }
+        return (
+            texts.map { Formatting.episodeText($0, language: language) }.joined(separator: " • "),
+            texts.lazy.compactMap { Formatting.episodeDay($0, language: language) }.first
+        )
     }
 
-    /// As Home and episode lists show them
-    static func episode(_ renderer: JSON) -> Track? {
+    static func episode(_ renderer: JSON, language: String = InnerTube.english) -> Track? {
         guard let id = renderer["onTap", "watchEndpoint", "videoId"].string, !id.isEmpty,
               let title = renderer["title"].text, !title.isEmpty
         else { return nil }
-        // Minutes only, so shown with the date, not as the length
         let length = renderer["playbackProgress", "musicPlaybackProgressRenderer", "durationText"].runs.last?["text"].string
-        let date = segments(renderer["subtitle"].runs).map(text).first { !$0.hasSuffix("view") && !$0.hasSuffix("views") }
+        let parts = segments(renderer["subtitle"].runs).map(text)
+        let date = parts.last { !YouTubeLocale.isViewCount($0) }
         let show = renderer["secondTitle"].runs
         var track = Track(
             id: id, title: title, artists: shows(show),
             thumbnail: Thumbnail.pick(Thumbnail.list(in: renderer), edge: Thumbnail.row),
-            episode: [date, length].compactMap(\.self).map { Formatting.episodeText($0) }.joined(separator: " • "), showId: showId(show)
+            episode: [date, length].compactMap(\.self).map { Formatting.episodeText($0, language: language) }.joined(separator: " • "),
+            showId: showId(show)
         )
-        // New episodes sort by it
-        track.published = date.flatMap { Formatting.episodeDay($0) }
+        track.published = date.flatMap { Formatting.episodeDay($0, language: language) }
         return track
     }
 }

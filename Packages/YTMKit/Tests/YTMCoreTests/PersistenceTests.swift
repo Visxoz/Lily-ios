@@ -298,6 +298,25 @@ import Testing
         #expect(Accent.artwork.rgb == nil)
         #expect(Accent.artwork.name == "From the artwork")
     }
+
+    @Test func keepsOnlyValidContentLanguageAndRegion() throws {
+        #expect(Settings().contentLanguage == nil && Settings().contentRegion == nil)
+
+        let older = try settings(#"{"look": "dark"}"#)
+        #expect(older.contentLanguage == nil && older.contentRegion == nil)
+
+        let valid = try settings(#"{"contentLanguage": "ja", "contentRegion": "JP"}"#)
+        #expect(valid.contentLanguage == "ja" && valid.contentRegion == "JP")
+
+        let invalid = try settings(#"{"contentLanguage": "zz", "contentRegion": "AD"}"#)
+        #expect(invalid.contentLanguage == nil && invalid.contentRegion == nil)
+
+        var chosen = Settings()
+        chosen.contentLanguage = "zh-Hant"
+        chosen.contentRegion = "TW"
+        let saved = try roundTripped(chosen)
+        #expect(saved.contentLanguage == "zh-Hant" && saved.contentRegion == "TW")
+    }
 }
 
 @Suite struct HistoryTests {

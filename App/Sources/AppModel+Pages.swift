@@ -26,11 +26,11 @@ extension AppModel {
     func fetchPage(_ route: Route) async throws -> Page {
         // A History load under way may predate plays taken off it
         if let load = pageLoads[route], route != .history || historyRemovals.isEmpty { return try await load.value }
-        let generation = accountGeneration
+        let generation = pageGeneration
         let edits = pageEdits[route]
         let ahead = route == .home ? homeAhead.take() : nil
         let load = Task<Page, any Error> { [api] in
-            defer { if generation == self.accountGeneration { self.pageLoads[route] = nil } }
+            defer { if generation == self.pageGeneration { self.pageLoads[route] = nil } }
             if route == .history { await self.sendHistoryRemovals() }
             let page: Page
             do {
@@ -46,7 +46,7 @@ extension AppModel {
             // Edited meanwhile, as Library is by a rename, the copy fetched is older than the edit: the cached one,
             // edited alike, stands instead, and with none it is left uncached.
             if edits != self.pageEdits[route] { return self.pageCache[route]?.page ?? page }
-            if generation == self.accountGeneration, route != .history {
+            if generation == self.pageGeneration, route != .history {
                 self.cache(page, for: route)
             }
             return page
@@ -58,11 +58,11 @@ extension AppModel {
     /// The expired page whole again, nil if any step fails, kept unless forgotten or edited meanwhile
     func refreshPage(_ route: Route, since: ContinuousClock.Instant) async -> Page? {
         if let refresh = pageRefreshes[route] { return await refresh.value }
-        let generation = accountGeneration
+        let generation = pageGeneration
         let edits = pageEdits[route]
         let revision = libraryRevisions[route]
         let refresh = Task<Page?, Never> { [api] in
-            defer { if generation == self.accountGeneration { self.pageRefreshes[route] = nil } }
+            defer { if generation == self.pageGeneration { self.pageRefreshes[route] = nil } }
             var fresh: Page
             do {
                 var page = try await api.page(route, sorts: await self.savedSorts())
@@ -78,7 +78,7 @@ extension AppModel {
                 Self.log.warning("could not refresh the page: \(sentence(for: error), privacy: .public)")
                 return self.player.downloads.online == false ? self.player.downloads.page(for: route) : nil
             }
-            guard generation == self.accountGeneration, let entry = self.pageCache[route], edits == self.pageEdits[route]
+            guard generation == self.pageGeneration, let entry = self.pageCache[route], edits == self.pageEdits[route]
             else { return nil }
             if revision != self.libraryRevisions[route] { fresh = fresh.keepingLibraryState(of: entry.page) }
             if entry.at == since { self.cache(fresh, for: route) }
@@ -91,7 +91,7 @@ extension AppModel {
     /// A page cut short by a failed step is dropped from the cache, so the next visit asks again.
     /// Leaving the screen doesn't cancel it; a step of a page refreshed meanwhile never lands.
     func fetchMore(of page: Page, for route: Route) async throws -> (page: Page, whole: Bool)? {
-        let generation = accountGeneration
+        let generation = pageGeneration
         let since = pageCache[route]?.at
         let step = try await Task { [api] in try await api.loadStep(page) }.value
         if !step.whole {
@@ -99,7 +99,7 @@ extension AppModel {
             // Failed with more to ask, nothing changed, so the page waits for the next ask
             if step.page.more != nil { return nil }
         }
-        if generation == accountGeneration, let kept = pageCache[route], kept.at == since {
+        if generation == pageGeneration, let kept = pageCache[route], kept.at == since {
             if step.whole {
                 let whole = step.page.keepingLibraryState(of: kept.page)
                 pageCache[route]?.page = whole
@@ -178,8 +178,8 @@ extension AppModel {
     /// Last run's Library, as an expired copy, so it shows at once while a fresh one loads. Only where no Library
     /// has loaded meanwhile, and for the account it was saved for.
     func seedLibrary() async {
-        let generation = accountGeneration
-        guard let saved = await api.savedLibrary(), generation == accountGeneration, pageCache[.library] == nil else { return }
+        let generation = pageGeneration
+        guard let saved = await api.savedLibrary(), generation == pageGeneration, pageCache[.library] == nil else { return }
         pageCache[.library] = CachedPage(page: saved, at: .now - Self.pageFreshFor)
     }
 
@@ -187,9 +187,9 @@ extension AppModel {
     func seedSaved(_ route: Route) async {
         // Offline a download shows the phone's page instead, listing only what plays
         guard api.pages.keeps(route), player.downloads.online != false || player.downloads.page(for: route) == nil else { return }
-        let generation = accountGeneration
+        let generation = pageGeneration
         let edits = pageEdits[route]
-        guard let saved = await api.pages.load(route), generation == accountGeneration, keptPage(route) == nil,
+        guard let saved = await api.pages.load(route), generation == pageGeneration, keptPage(route) == nil,
               edits == pageEdits[route]
         else { return }
         admit(saved, for: route, at: .now - Self.pageFreshFor)

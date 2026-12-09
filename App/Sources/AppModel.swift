@@ -67,6 +67,7 @@ final class AppModel {
     /// Bumped whenever the account changes, so the last account's results are dropped. Zero until the stored sign-in
     /// is read, before which only Home's launch request loads, taken over by Home's first load in its generation.
     private(set) var accountGeneration = 0
+    private(set) var pageGeneration = 0
 
     private(set) var theme: Theme
     /// The window's appearance, which is the phone's whenever the System look is on.
@@ -194,6 +195,7 @@ final class AppModel {
         Task { [locals] in await locals.load() }
         // Before the load, which belongs to the generation it starts in.
         accountGeneration += 1
+        pageGeneration += 1
         // Read from here, once the sign-in is known; an answer that came before waits in the stream.
         Task { [weak self, lost = api.auth.signInLost] in
             for await _ in lost { await self?.checkSignIn() }
@@ -263,12 +265,25 @@ final class AppModel {
                     sorts: settings.value.librarySorts, read: settings.isLoaded, oldestFirst: settings.value.oldestFirstShows,
                     layout: settings.value.libraryLayout, hidesListened: settings.value.hidesListened,
                     hidesPodcasts: settings.value.hidesPodcasts
-                ), settings.value.newReleases
+                ), settings.value.newReleases,
+                (language: settings.value.contentLanguage, region: settings.value.contentRegion)
             )
         }
         // The saved sorts arriving at launch change no order
         var sortsRead = false
-        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases) in changes {
+        var lastLocale: (language: String?, region: String?)?
+        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases, contentLocale) in changes {
+            if library.read {
+                if let previous = lastLocale {
+                    if previous.language != contentLocale.language || previous.region != contentLocale.region {
+                        lastLocale = contentLocale
+                        await contentLocaleChanged(language: contentLocale.language, region: contentLocale.region)
+                    }
+                } else {
+                    lastLocale = contentLocale
+                    _ = api.setContentLocale(language: contentLocale.language, region: contentLocale.region)
+                }
+            }
             if library.sorts != librarySorts {
                 if sortsRead { reorder(from: librarySorts, to: library.sorts) }
                 librarySorts = library.sorts
@@ -305,12 +320,12 @@ final class AppModel {
     /// One refresh shared by Release Radar and Explore, so the day's reads are spent once, the saved radar read
     /// first for each account, left to finish as the day's reads are few
     func refreshReleaseRadar() async {
-        guard accountGeneration > 0 else { return }
-        let refresh = radarRefresh ?? Task { [generation = accountGeneration] in
-            defer { if generation == accountGeneration { radarRefresh = nil } }
+        guard pageGeneration > 0 else { return }
+        let refresh = radarRefresh ?? Task { [generation = pageGeneration] in
+            defer { if generation == pageGeneration { radarRefresh = nil } }
             if radarFor != generation {
                 let saved = await api.savedReleaseRadar()
-                guard generation == accountGeneration else { return }
+                guard generation == pageGeneration else { return }
                 (releaseRadar, radarFor) = (saved, generation)
             }
             guard let radar = releaseRadar else { return }
@@ -323,9 +338,9 @@ final class AppModel {
             let heard = recent + played.filter { !ids.contains($0.id) }
             // Shown as each read finds some, as a first fill takes a while
             let fresh = await api.refreshReleaseRadar(radar, library: library, sorts: librarySorts, heard: heard, at: .now) { found in
-                await MainActor.run { if generation == self.accountGeneration { self.releaseRadar = found } }
+                await MainActor.run { if generation == self.pageGeneration { self.releaseRadar = found } }
             }
-            guard generation == accountGeneration else { return }
+            guard generation == pageGeneration else { return }
             if fresh.radar != radar { api.saveReleaseRadar(fresh.radar) }
             (releaseRadar, radarOffline, radarRead) = (fresh.radar, fresh.offline, true)
         }
@@ -339,9 +354,9 @@ final class AppModel {
     func readLibraryArtists() async {
         guard isSignedIn, newReleases == .yourArtists, artistsReadFor != artistsAsked else { return }
         let last = songsReadFor == songsAsked ? libraryArtists : nil
-        let read = artistsRead ?? Task { [api, generation = accountGeneration, asked = artistsAsked, songs = songsAsked] in
+        let read = artistsRead ?? Task { [api, generation = pageGeneration, asked = artistsAsked, songs = songsAsked] in
             let artists = try? await api.libraryArtists(keeping: last)
-            guard generation == accountGeneration, !Task.isCancelled else { return }
+            guard generation == pageGeneration, !Task.isCancelled else { return }
             if let artists { (libraryArtists, artistsReadFor, songsReadFor) = (artists, asked, songs) }
             artistsRead = nil
         }
@@ -428,6 +443,38 @@ final class AppModel {
         try? await Task.sleep(for: Self.signInRecheckAfter)
     }
 
+    private func dropPages(keepAccountCaches: Bool = false, clearArtists: Bool = true) {
+        pageCache.removeAll()
+        pageLoads.values.forEach { $0.cancel() }
+        pageLoads.removeAll()
+        pageRefreshes.values.forEach { $0.cancel() }
+        pageRefreshes.removeAll()
+        homeAhead.take()?.cancel()
+        if keepAccountCaches {
+            if clearArtists {
+                libraryArtistsChanged(songs: false)
+                libraryArtists = nil
+            }
+            api.forgetSavedContentPages()
+        } else {
+            libraryArtistsChanged(songs: true)
+            libraryArtists = nil
+            radarRefresh.take()?.cancel()
+            (releaseRadar, radarRead, radarOffline) = (nil, false, false)
+            api.forgetSavedPages()
+        }
+        pageGeneration += 1
+    }
+
+    private func contentLocaleChanged(language: String?, region: String?) async {
+        let changed = api.setContentLocale(language: language, region: region)
+        guard changed.languageChanged || changed.regionChanged else { return }
+        if changed.regionChanged {
+            await api.forgetVisitorData()
+        }
+        dropPages(keepAccountCaches: true, clearArtists: changed.languageChanged)
+    }
+
     /// Drops everything the last account loaded. `quietly`, as for a rejected sign-in, skips the toast and tab switch.
     func accountChanged(quietly: Bool = false) async {
         // First, so the last account's pins are gone before anything waits.
@@ -438,20 +485,7 @@ final class AppModel {
         renewSignInWhenDue()
         // It may be another account's.
         settings.value.account = nil
-        // Together with the bump, so no page the last account asked for lands in the cache once it is cleared.
-        pageCache.removeAll()
-        // A request the last account made must not be shared with the next.
-        pageLoads.values.forEach { $0.cancel() }
-        pageLoads.removeAll()
-        pageRefreshes.values.forEach { $0.cancel() }
-        pageRefreshes.removeAll()
-        homeAhead.take()?.cancel()
-        libraryArtistsChanged(songs: true)
-        libraryArtists = nil
-        radarRefresh.take()?.cancel()
-        (releaseRadar, radarRead, radarOffline) = (nil, false, false)
-        // With the bump, so the last account's pages are neither saved after it nor read by the next.
-        api.forgetSavedPages()
+        dropPages()
         accountGeneration += 1
         if !quietly {
             sheet = nil

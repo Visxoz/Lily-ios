@@ -27,7 +27,7 @@ private struct PageBody: View {
     /// A new account or a return from the background, as Home may have aged; Control Centre and the like leave the app
     /// in the foreground.
     private struct Visit: Hashable {
-        let account: Int
+        let page: Int
         let foreground: Bool
     }
 
@@ -96,7 +96,7 @@ private struct PageBody: View {
         // Still behind the rising page, so nothing shows through the gap it leaves.
         .background { theme.panel.ignoresSafeArea() }
         .animation(.easeOut(duration: 0.3), value: model.page != nil)
-        .task(id: Visit(account: app.accountGeneration, foreground: scenePhase != .background)) {
+        .task(id: Visit(page: app.pageGeneration, foreground: scenePhase != .background)) {
             guard scenePhase != .background else {
                 backgrounded = true
                 return
@@ -127,7 +127,7 @@ private struct PageBody: View {
             if app.refetched(from: old, to: new).contains(route) { Task { await model.refresh(in: app) } }
         }
         // Library's artists once a session, and Release Radar's due artists on each visit
-        .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.accountGeneration, app.artistsAsked] : nil) {
+        .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.pageGeneration, app.artistsAsked] : nil) {
             // A task runs on every appear whatever its id
             guard route.listsNewReleases, app.isSignedIn, app.newReleases == .yourArtists else { return }
             async let artists: Void = app.readLibraryArtists()

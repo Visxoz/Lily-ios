@@ -2,13 +2,11 @@ import Foundation
 
 extension YTMusic {
     func albumPage(_ id: String) async throws -> Page {
-        // As the account sees it, for whether it is saved.
-        let response = try await asAccount(true) { try await self.innerTube.browse(id, authenticated: $0) }.response
-        var album = try Renderers.album(response, id: id)
-        // YouTube Music lists some album tracks by their music videos and cuts long albums short; the album's
-        // playlist has the songs and the rest.
+        let locale = innerTube.currentLocale()
+        let response = try await asAccount(true) { try await self.innerTube.browse(id, authenticated: $0, locale: locale) }.response
+        var album = try Renderers.album(response, id: id, language: locale.hl)
         if let playlistId = album.playlistId, album.needsPlaylist,
-           let songs = try? await playlistTracks(playlistId, limit: album.trackCount, asOwner: false) {
+           let songs = try? await playlistTracks(playlistId, limit: album.trackCount, asOwner: false, locale: locale) {
             album.adopt(songs)
         }
         try Task.checkCancellation()
@@ -82,21 +80,19 @@ struct AlbumDetails {
 }
 
 extension Renderers {
-    static func album(_ response: JSON, id: String) throws -> AlbumDetails {
+    static func album(_ response: JSON, id: String, language: String = InnerTube.english) throws -> AlbumDetails {
         let header = detailHeader(in: response)
         guard let title = header["title"].text, !title.isEmpty else {
             throw YTMError(.notFound, String(localized: "This album isn't available."))
         }
         let subtitle = segments(header["subtitle"].runs)
         let strapline = header["straplineTextOne"].runs
-        // "Album • 2021" with the artists in the strapline, or, in the older layout, "Album • Artist • 2021",
-        // "Album • 2021" or "Album • Artist".
         var yearRuns: [JSON]?
         var artistRuns: [JSON]? = strapline.isEmpty ? nil : strapline
         switch (strapline.isEmpty, subtitle.count) {
         case (false, 2...): yearRuns = subtitle[1]
         case (true, 3...): (artistRuns, yearRuns) = (subtitle[1], subtitle[2])
-        case (true, 2) where text(subtitle[1]).allSatisfy(\.isASCIIDigit): yearRuns = subtitle[1]
+        case (true, 2) where Formatting.year(text(subtitle[1])) != nil: yearRuns = subtitle[1]
         case (true, 2): artistRuns = subtitle[1]
         default: break
         }
@@ -106,7 +102,7 @@ extension Renderers {
         } ?? []
 
         let ref = AlbumRef(id: id, name: title)
-        let context = ItemContext(album: ref, artists: artists)
+        let context = ItemContext(album: ref, artists: artists, language: language)
         var tracks = trackShelf(in: response)["contents"].array.compactMap { row -> Track? in
             let renderer = row["musicResponsiveListItemRenderer"]
             guard var track = track(renderer, context: context) else { return nil }
@@ -130,7 +126,7 @@ extension Renderers {
             ref: ref,
             type: subtitle.first.flatMap { AlbumType(label: text($0)) } ?? .album,
             artists: artists,
-            year: yearRuns?.first?["text"].string.flatMap(Formatting.number),
+            year: yearRuns.flatMap { Formatting.year(text($0)) }.flatMap(Int.init),
             description: description(header),
             cover: Thumbnail.list(in: header),
             playlistId: albumPlaylistId(response, header: header),
@@ -138,8 +134,15 @@ extension Renderers {
             trackCount: trackCount(header) ?? tracks.count,
             tracks: tracks,
             versions: sectionList(in: response)["contents"].array.lazy
-                .filter { $0["musicCarouselShelfRenderer", "header", "musicCarouselShelfBasicHeaderRenderer", "title"].text == "Other versions" }
-                .compactMap { section($0, layout: .carousel) }.first
+                .filter {
+                    $0["musicCarouselShelfRenderer", "header", "musicCarouselShelfBasicHeaderRenderer", "title"].text
+                        .map(YouTubeLocale.isOtherVersions) == true
+                }
+                .compactMap { wrapped -> Section? in
+                    guard case .cards(var shelf)? = section(wrapped, context: ItemContext(language: language), layout: .carousel) else { return nil }
+                    shelf.title = "Other versions"
+                    return .cards(shelf)
+                }.first
         )
     }
 

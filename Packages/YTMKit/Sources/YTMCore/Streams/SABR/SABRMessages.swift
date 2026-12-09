@@ -75,7 +75,7 @@ struct SABRRequest {
         var format = Protobuf.field(1, Int64(itag)) + Protobuf.field(2, Int64(bitPattern: details.lastModified))
         if let xtags = details.xtags { format += Protobuf.field(3, Data(xtags.utf8)) }
         let state = Protobuf.field(28, playerMs) + Protobuf.field(40, Self.audioOnly)
-        let client = Protobuf.field(1, Data(InnerTube.language.utf8)) + Protobuf.field(16, Self.clientName)
+        let client = Protobuf.field(1, Data(InnerTube.english.utf8)) + Protobuf.field(16, Self.clientName)
             + Protobuf.field(17, Data(ClientProfile.webRemix.version.utf8))
         var context = Protobuf.field(1, client)
         if let token { context += Protobuf.field(2, token) }

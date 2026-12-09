@@ -72,7 +72,7 @@ import Testing
 
         let context = P.message(19, in: body)
         let client = P.message(1, in: context)
-        #expect(string(1, in: client) == InnerTube.language)
+        #expect(string(1, in: client) == InnerTube.english)
         #expect(P.varints(16, in: client) == [67], "YouTube Music's web client")
         #expect(string(17, in: client) == ClientProfile.webRemix.version)
         #expect(P.bytes(2, in: context).map { Array($0) } == [1, 2])

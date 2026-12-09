@@ -122,6 +122,6 @@ public struct ReleaseRadar: Codable, Equatable, Sendable {
 extension Card {
     /// The year ending an album's subtitle
     var year: Int? {
-        subtitle.components(separatedBy: " • ").last.flatMap { Formatting.isYear($0) ? Int($0) : nil }
+        subtitle.components(separatedBy: " • ").last.flatMap { Formatting.year($0).flatMap(Int.init) }
     }
 }

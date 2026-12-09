@@ -52,7 +52,8 @@ extension YTMusic {
             page.more = nil
             guard case .tracks? = page.sections.first else { return (page, whole) }
             let entries = page.header?.editable == true
-            guard let batch = try await playlistBatch(after: token, asOwner: true, entries: entries, seen: &seen) else {
+            let locale = innerTube.currentLocale()
+            guard let batch = try await playlistBatch(after: token, asOwner: true, entries: entries, locale: locale, seen: &seen) else {
                 return (page, false)
             }
             page = Renderers.addingBatch(batch, to: page, seen: seen, fetched: fetched)
@@ -61,8 +62,9 @@ extension YTMusic {
                 page.more = nil
                 return (page, whole)
             }
-            let batch = try await nextBatch(token, endpoint: "search", authenticated: false)
-            return Self.addingSearchBatch(batch, to: page, stepsLeft: stepsLeft)
+            let locale = innerTube.currentLocale()
+            let batch = try await nextBatch(token, endpoint: "search", authenticated: false, locale: locale)
+            return Self.addingSearchBatch(batch, to: page, stepsLeft: stepsLeft, language: locale.hl)
         case .shelves(let token, let pagesLeft, var held)?:
             page.more = nil
             var next: String?

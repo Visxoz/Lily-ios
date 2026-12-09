@@ -1,14 +1,14 @@
 import Foundation
 
 extension YTMusic {
-    /// The full discography is asked alongside the page, and stands in for the page's own releases when it has more.
     func artistPage(_ id: String) async throws -> Page {
-        async let discography = try? releases(of: id)
-        var artist = try await self.artist(id)
+        let locale = innerTube.currentLocale()
+        async let discography = try? releases(of: id, locale: locale)
+        var artist = try await self.artist(id, locale: locale)
         let shown = artist.releases.count
         var all = await discography
         if Self.asksAgain(found: all?.count, shown: shown, alias: artist.id != id) {
-            all = try? await releases(of: artist.id)
+            all = try? await releases(of: artist.id, locale: locale)
         }
         try Task.checkCancellation()
         if let all, all.count > shown {
@@ -17,36 +17,39 @@ extension YTMusic {
         return artist.page
     }
 
-    /// An alias's discography is already the artist's, asked again by its own ID should it fail or add nothing
     static func asksAgain(found: Int?, shown: Int, alias: Bool) -> Bool {
         alias && (found ?? 0) <= shown
     }
 
-    /// Asked again by the artist's own ID when `id` is an alias.
-    func artist(_ id: String) async throws -> ArtistDetails {
-        let artist = try await fetchArtist(id)
-        return artist.id == id ? artist : try await fetchArtist(artist.id)
+    func artist(_ id: String, locale: ContentLocale? = nil) async throws -> ArtistDetails {
+        let locale = locale ?? innerTube.currentLocale()
+        let artist = try await fetchArtist(id, locale: locale)
+        return artist.id == id ? artist : try await fetchArtist(artist.id, locale: locale)
     }
 
-    /// The page's latest releases in one signed-out request
-    func latestReleases(of id: String) async throws -> [ArtistRelease] {
-        try Renderers.artist(try await innerTube.browse(id, authenticated: false), id: id, signedIn: false).releases
+    func latestReleases(of id: String, locale: ContentLocale? = nil) async throws -> [ArtistRelease] {
+        let locale = locale ?? innerTube.currentLocale()
+        return try Renderers.artist(
+            try await innerTube.browse(id, authenticated: false, locale: locale),
+            id: id, signedIn: false, language: locale.hl
+        ).releases
     }
 
-    /// As the account sees it, for whether it is subscribed.
-    private func fetchArtist(_ id: String) async throws -> ArtistDetails {
-        let (response, signedIn) = try await asAccount(true) { try await self.innerTube.browse(id, authenticated: $0) }
-        return try Renderers.artist(response, id: id, signedIn: signedIn)
+    private func fetchArtist(_ id: String, locale: ContentLocale) async throws -> ArtistDetails {
+        let (response, signedIn) = try await asAccount(true) {
+            try await self.innerTube.browse(id, authenticated: $0, locale: locale)
+        }
+        return try Renderers.artist(response, id: id, signedIn: signedIn, language: locale.hl)
     }
 
-    private func releases(of artistId: String) async throws -> [ArtistRelease] {
-        let response = try await innerTube.browse("MPAD" + artistId, params: Self.newestFirst, authenticated: false)
+    private func releases(of artistId: String, locale: ContentLocale) async throws -> [ArtistRelease] {
+        let response = try await innerTube.browse("MPAD" + artistId, params: Self.newestFirst, authenticated: false, locale: locale)
         let name = response["header", "musicHeaderRenderer", "title"].text ?? ""
-        let context = ItemContext(artists: [ArtistRef(id: artistId, name: name)])
+        let context = ItemContext(artists: [ArtistRef(id: artistId, name: name)], language: locale.hl)
         var releases: [ArtistRelease] = []
         for grid in Renderers.sectionList(in: response)["contents"].array.map({ $0["gridRenderer"] }) where grid.exists {
             releases += grid["items"].array.compactMap { Renderers.release($0, context: context) }
-            try await following(grid, authenticated: false) { batch in
+            try await following(grid, authenticated: false, locale: locale) { batch in
                 releases += batch.compactMap { Renderers.release($0, context: context) }
             }
         }
@@ -90,9 +93,7 @@ struct ArtistDetails {
 }
 
 extension Renderers {
-    /// `signedIn` when the account's own request was answered as its, as only then does the subscribe button say
-    /// whether it is subscribed.
-    static func artist(_ response: JSON, id: String, signedIn: Bool) throws -> ArtistDetails {
+    static func artist(_ response: JSON, id: String, signedIn: Bool, language: String = InnerTube.english) throws -> ArtistDetails {
         let header = response["header"].first("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer")
         guard let name = header["title"].text, !name.isEmpty else {
             throw YTMError(.notFound, String(localized: "This artist isn't available."))
@@ -100,7 +101,7 @@ extension Renderers {
         let ownId = header["shareEndpoint", "shareEntityEndpoint", "serializedShareEntity"].string
             .flatMap(sharedChannelId) ?? id
         let subscription = header["subscriptionButton", "subscribeButtonRenderer"]
-        let subscribers = subscription["subscriberCountText"].text.flatMap(Formatting.count)
+        let subscribers = subscription["subscriberCountText"].text.flatMap { Formatting.count($0, language: language) }
         // The largest, whose wide size marks it as a banner for the image pipeline to ask for in its own shape.
         let banner = Thumbnail.list(in: header).array
             .max { ($0["width"].int ?? 0) < ($1["width"].int ?? 0) }?["url"].string
@@ -120,7 +121,7 @@ extension Renderers {
         artist.header.channelId = subscription["channelId"].string
         artist.header.artistId = ownId
 
-        var context = ItemContext(artists: [ArtistRef(id: ownId, name: name)])
+        var context = ItemContext(artists: [ArtistRef(id: ownId, name: name)], language: language)
         for wrapped in sectionList(in: response)["contents"].array {
             let list = wrapped["musicShelfRenderer"]
             if list.exists {
@@ -133,10 +134,13 @@ extension Renderers {
             }
             let carousel = wrapped["musicCarouselShelfRenderer"]
             let shelfHeader = carousel["header", "musicCarouselShelfBasicHeaderRenderer"]
-            // The untitled shelf holds the artist's own channel, not a page the app opens.
             guard let title = shelfHeader["title"].text, !title.isEmpty else { continue }
             let more = route(shelfHeader["moreContentButton", "buttonRenderer", "navigationEndpoint"])
-            context.albumType = AlbumType(label: title) ?? (title.contains("Single") ? .single : .album)
+            context.albumType = switch more {
+            case .browse(_, let params)? where params == "ggMIegYIAhoCAQI%3D": .single
+            case .browse(_, let params)? where params == "ggMIegYIARoCAQI%3D": .album
+            default: AlbumType(label: title) ?? (YouTubeLocale.isSinglesShelf(title) ? .single : .album)
+            }
             for item in carousel["contents"].array {
                 switch Renderers.item(item, context: context) {
                 // Episodes aren't top songs

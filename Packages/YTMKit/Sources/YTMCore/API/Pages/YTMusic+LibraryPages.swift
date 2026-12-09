@@ -7,42 +7,44 @@ extension YTMusic {
     @concurrent
     func libraryPage(_ sorts: [LibraryList: LibrarySort]) async throws -> Page {
         try await requireSignIn(Self.librarySignIn)
-        async let albums = try? libraryShelf(.albums, sorts)
-        async let artists = try? libraryShelf(.artists, sorts)
-        async let songs = try? libraryShelf(.songs, sorts)
-        async let podcasts = try? libraryShelf(.podcasts, sorts)
-        let playlists = try await libraryPlaylists(all: false)
+        let locale = innerTube.currentLocale()
+        let context = ItemContext(language: locale.hl)
+        async let albums = try? libraryShelf(.albums, sorts, locale: locale)
+        async let artists = try? libraryShelf(.artists, sorts, locale: locale)
+        async let songs = try? libraryShelf(.songs, sorts, locale: locale)
+        async let podcasts = try? libraryShelf(.podcasts, sorts, locale: locale)
+        let playlists = try await libraryPlaylists(all: false, locale: locale)
         let (albumShelf, artistShelf, songShelf) = await (albums ?? .missing, artists ?? .missing, songs ?? .missing)
         let podcastShelf = await podcasts ?? .missing
-        let liked = Renderers.tracks(LibraryList.items(songShelf))
+        let liked = Renderers.tracks(LibraryList.items(songShelf), context: context)
         let moreSongs = liked.count > Self.librarySongsShown || Renderers.continuation(songShelf) != nil
         let sections: [Section?] = [
             .cards(LibraryList.playlists.title, playlists.cards, layout: .grid, more: playlists.hasMore ? .libraryPlaylists : nil),
-            Self.librarySection(.albums, albumShelf),
-            Self.librarySection(.artists, artistShelf),
-            Self.librarySection(.podcasts, podcastShelf),
+            Self.librarySection(.albums, albumShelf, context: context),
+            Self.librarySection(.artists, artistShelf, context: context),
+            Self.librarySection(.podcasts, podcastShelf, context: context),
             .tracks(LibraryList.songs.title, Array(liked.prefix(Self.librarySongsShown)), mode: .section, more: moreSongs ? .librarySongs : nil),
         ]
         return Page(sections: sections.compactMap(\.self))
     }
 
-    /// The list in full, but for the liked songs, whose rest `more` fetches.
     @concurrent
     func libraryListPage(_ route: Route, _ sorts: [LibraryList: LibrarySort]) async throws -> Page {
         guard let list = LibraryList(route) else { throw YTMError(.notFound, String(localized: "This page doesn't exist.")) }
         try await requireSignIn(Self.librarySignIn)
+        let locale = innerTube.currentLocale()
         let header = PageHeader(label: String(localized: "Library"), title: list.title)
         let cards: [Card]
         switch list {
         case .songs:
-            let shelf = try await libraryShelf(list, sorts)
-            return Self.songsPage(header, shelf)
+            let shelf = try await libraryShelf(list, sorts, locale: locale)
+            return Self.songsPage(header, shelf, language: locale.hl)
         case .playlists:
-            cards = try await libraryPlaylists(all: true).cards
+            cards = try await libraryPlaylists(all: true, locale: locale).cards
         case .podcasts:
-            return try await podcastsPage(header, sorts)
+            return try await podcastsPage(header, sorts, locale: locale)
         case .albums, .artists:
-            cards = try await libraryCards(try await libraryShelf(list, sorts), all: true)
+            cards = try await libraryCards(try await libraryShelf(list, sorts, locale: locale), all: true, locale: locale)
         }
         return Self.cardsPage(header, cards)
     }
@@ -61,18 +63,18 @@ extension YTMusic {
         store.load(Page.self, from: .library)
     }
 
-    /// Every artist in Library and of its songs, as Artists leaves out those of liked songs, which new releases may
-    /// keep to, thrown for a failed batch as it is kept for the session, the songs' taken from `last` when they stand
     @concurrent
     public func libraryArtists(keeping last: LibraryArtists?) async throws -> LibraryArtists {
         try await requireSignIn(Self.librarySignIn)
-        async let artists = libraryCards(libraryShelf(.artists, [:]), all: true, whole: true)
+        let locale = innerTube.currentLocale()
+        let context = ItemContext(language: locale.hl)
+        async let artists = libraryCards(libraryShelf(.artists, [:], locale: locale), all: true, whole: true, locale: locale)
         if let last { return LibraryArtists(try await artists, last.credited) }
-        let songs = try await libraryShelf(.songs, [:])
-        // Credits alone, so each batch's songs are freed as it is folded in
-        var credited = Set(Renderers.tracks(LibraryList.items(songs)).flatMap(\.artists))
-        // shortcut: past following's batch cap a huge Library's oldest songs are left out, fine for new releases
-        try await following(songs, authenticated: true, whole: true) { credited.formUnion(Renderers.tracks($0).flatMap(\.artists)) }
+        let songs = try await libraryShelf(.songs, [:], locale: locale)
+        var credited = Set(Renderers.tracks(LibraryList.items(songs), context: context).flatMap(\.artists))
+        try await following(songs, authenticated: true, whole: true, locale: locale) {
+            credited.formUnion(Renderers.tracks($0, context: context).flatMap(\.artists))
+        }
         return LibraryArtists(try await artists, credited)
     }
 
@@ -97,45 +99,42 @@ extension YTMusic {
         return try Self.ofAccount(try await request(), message)
     }
 
-    /// The shelf's first batch, `more` fetches the rest
-    static func songsPage(_ header: PageHeader, _ shelf: JSON) -> Page {
+    static func songsPage(_ header: PageHeader, _ shelf: JSON, language: String = InnerTube.english) -> Page {
         var seen = Set<String>()
-        let (tracks, fetched) = Renderers.playlistRows(LibraryList.items(shelf), seen: &seen)
+        let (tracks, fetched) = Renderers.playlistRows(LibraryList.items(shelf), language: language, seen: &seen)
         guard let section = Section.tracks("", tracks, mode: .section) else { return Page(header: header, sections: []) }
         return Page(header: header, sections: [section], more: Renderers.continuation(shelf).map { .tracks(token: $0, seen: seen, fetched: fetched) })
     }
 
-    private static func librarySection(_ list: LibraryList, _ shelf: JSON) -> Section? {
+    private static func librarySection(_ list: LibraryList, _ shelf: JSON, context: ItemContext) -> Section? {
         let more = Renderers.continuation(shelf) == nil ? nil : list.route
-        return .cards(list.title, Renderers.cards(LibraryList.items(shelf)), layout: .grid, more: more)
+        return .cards(list.title, Renderers.cards(LibraryList.items(shelf), context: context), layout: .grid, more: more)
     }
 
-    /// The saved playlists, the whole list led by Liked music, Library's preview leaving it to its chip
-    private func libraryPlaylists(all: Bool) async throws -> (cards: [Card], hasMore: Bool) {
-        async let liked = all ? likedMusic() : nil
-        let shelf = try await libraryShelf(.playlists, [:])
-        let saved = try await libraryCards(shelf, all: all)
+    private func libraryPlaylists(all: Bool, locale: ContentLocale) async throws -> (cards: [Card], hasMore: Bool) {
+        async let liked = all ? likedMusic(locale: locale) : nil
+        let shelf = try await libraryShelf(.playlists, [:], locale: locale)
+        let saved = try await libraryCards(shelf, all: all, locale: locale)
         let likedCard = await liked
-        // YouTube's own card kept only where the whole list couldn't fetch ours
         let keepsListed = all && likedCard == nil
         let playlists = saved.filter { keepsListed || $0.id != BuiltInPlaylist.likedMusic }
         return ((likedCard.map { [$0] } ?? []) + playlists, !all && Renderers.continuation(shelf) != nil)
     }
 
-    private func likedMusic() async -> Card? {
-        guard let response = try? await innerTube.browse("VL" + BuiltInPlaylist.likedMusic) else { return nil }
-        return LibraryList.likedMusicCard(response)
+    private func likedMusic(locale: ContentLocale) async -> Card? {
+        guard let response = try? await innerTube.browse("VL" + BuiltInPlaylist.likedMusic, locale: locale) else { return nil }
+        return LibraryList.likedMusicCard(response, language: locale.hl)
     }
 
-    /// In YouTube's own order for a list the sorts don't name
-    func libraryShelf(_ list: LibraryList, _ sorts: [LibraryList: LibrarySort]) async throws -> JSON {
-        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]))
+    func libraryShelf(_ list: LibraryList, _ sorts: [LibraryList: LibrarySort], locale: ContentLocale) async throws -> JSON {
+        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]), locale: locale)
         return LibraryList.shelf(in: try Self.ofAccount(response, Self.librarySignIn))
     }
 
-    func libraryCards(_ shelf: JSON, all: Bool, whole: Bool = false) async throws -> [Card] {
-        var cards = Renderers.cards(LibraryList.items(shelf))
-        if all { try await following(shelf, authenticated: true, whole: whole) { cards += Renderers.cards($0) } }
+    func libraryCards(_ shelf: JSON, all: Bool, whole: Bool = false, locale: ContentLocale) async throws -> [Card] {
+        let context = ItemContext(language: locale.hl)
+        var cards = Renderers.cards(LibraryList.items(shelf), context: context)
+        if all { try await following(shelf, authenticated: true, whole: whole, locale: locale) { cards += Renderers.cards($0, context: context) } }
         return cards
     }
 }
@@ -369,12 +368,13 @@ public enum LibraryList: String, CaseIterable, Codable, CodingKeyRepresentable, 
         shelf.first("items", "contents").array
     }
 
-    /// Counts the songs listed when they all are, else the header's count. Nil when the page has no list of songs.
-    static func likedMusicCard(_ response: JSON) -> Card? {
+    static func likedMusicCard(_ response: JSON, language: String = InnerTube.english) -> Card? {
         let shelf = Renderers.trackShelf(in: response)
         guard shelf.exists else { return nil }
         let header = Renderers.detailHeader(in: response)
-        let count = Renderers.continuation(shelf) == nil ? Renderers.tracks(shelf["contents"].array).count : Renderers.trackCount(header)
+        let count = Renderers.continuation(shelf) == nil
+            ? Renderers.tracks(shelf["contents"].array, context: ItemContext(language: language)).count
+            : Renderers.trackCount(header)
         let label = String(localized: "Auto playlist")
         return Card(
             kind: .playlist, id: BuiltInPlaylist.likedMusic, title: String(localized: "Liked music"),

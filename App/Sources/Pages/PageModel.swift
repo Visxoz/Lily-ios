@@ -46,7 +46,7 @@ final class PageModel {
     /// Shows a page the cache still holds at once, so a page returned to has no skeleton or fade.
     init(route: Route, app: AppModel) {
         self.route = route
-        if app.accountGeneration > 0, let kept = app.keptPage(route) { show(kept.page, for: app) }
+        if app.pageGeneration > 0, let kept = app.keptPage(route) { show(kept.page, for: app) }
     }
 
     var page: Page? {
@@ -72,8 +72,8 @@ final class PageModel {
     /// Skips the load if it already holds this account's page, except History each visit, Home while a stand-in shows,
     /// any page once `isStale`, and one the cache holds a newer copy of.
     func appear(in app: AppModel, returning: Bool) async {
-        guard app.accountGeneration > 0 else { return }
-        if shownFor == app.accountGeneration {
+        guard app.pageGeneration > 0 else { return }
+        if shownFor == app.pageGeneration {
             rearrange(in: app)
             let newer = app.keptPage(route).map { $0.at != shownAt } ?? false
             if route != .history, !showsSaved, !newer, !isStale(in: app, returning: returning) { return }
@@ -86,7 +86,7 @@ final class PageModel {
     /// Shows a newer copy the cache holds, as one a playlist was put in, without loading: an expired copy's
     /// refresh now would bring back YouTube's list from before the edit.
     func adoptCached(in app: AppModel) {
-        guard shownFor == app.accountGeneration, let kept = app.keptPage(route), kept.at != shownAt else { return }
+        guard shownFor == app.pageGeneration, let kept = app.keptPage(route), kept.at != shownAt else { return }
         // A step of the page from before the edit, landing after, would show YouTube's list over it.
         generation += 1
         loadingMore = false
@@ -107,16 +107,16 @@ final class PageModel {
     func loadMore(in app: AppModel) async {
         guard let source, source.more != nil, !loadingMore else { return }
         let generation = generation
-        let account = app.accountGeneration
+        let pageGeneration = app.pageGeneration
         loadingMore = true
         defer { if generation == self.generation { loadingMore = false } }
         // Nil after a failed search step, so step stays and the bones ask again only once scrolled back to
         guard let step = try? await app.fetchMore(of: source, for: route) else {
             // Scrolled off meanwhile, an ask the bones made on their return was turned away, so they ask again
-            if Task.isCancelled, isCurrent(generation, account, in: app) { self.step += 1 }
+            if Task.isCancelled, isCurrent(generation, pageGeneration, in: app) { self.step += 1 }
             return
         }
-        guard isCurrent(generation, account, in: app) else { return }
+        guard isCurrent(generation, pageGeneration, in: app) else { return }
         // Keeps saves made meanwhile
         show(step.page.keepingLibraryState(of: self.source), for: app, saved: !step.whole)
     }
@@ -134,7 +134,7 @@ final class PageModel {
     private func load(in app: AppModel, cached: Bool) async {
         generation += 1
         let generation = generation
-        let account = app.accountGeneration
+        let pageGeneration = app.pageGeneration
         let revision = app.libraryRevisions[route]
         let edits = app.pageEdits[route]
         // No step of the page shown starts meanwhile, as it would land over this load's page. Cleared before what this
@@ -152,14 +152,14 @@ final class PageModel {
         // A saved page stands in, expired, when memory has none
         if cached, source == nil, app.keptPage(route) == nil {
             await app.seedSaved(route)
-            guard isCurrent(generation, account, in: app) else { return }
+            guard isCurrent(generation, pageGeneration, in: app) else { return }
         }
         if cached, let kept = app.keptPage(route) {
             if kept.at != shownAt { present(kept.page) }
             // A kind's whole search list would take every step again, for results that barely age.
             guard !kept.isFresh, !route.pagesOnScroll, let fresh = await app.refreshPage(route, since: kept.at) else { return }
             // Home's shelves differ on every load and Home never moves what is shown, so its fresh feed waits.
-            let onScreen = isCurrent(generation, account, in: app)
+            let onScreen = isCurrent(generation, pageGeneration, in: app)
             let current = onScreen && (route != .home || !app.isSignedIn)
             let swap = current && (fresh.sections != source?.sections || fresh.header != source?.header)
             // Whether the refresh cached what it brought, not merely that another load replaced the copy.
@@ -179,7 +179,7 @@ final class PageModel {
         }
         do {
             var page = try await app.fetchPage(route)
-            guard isCurrent(generation, account, in: app) else { return }
+            guard isCurrent(generation, pageGeneration, in: app) else { return }
             // Edited meanwhile, the page shown is newer and resumes the step this load dropped
             guard edits == app.pageEdits[route] || self.page == nil else {
                 step += 1
@@ -197,7 +197,7 @@ final class PageModel {
             present(page)
         } catch {
             // A change of account cancels the last account's requests, whose failure is no news.
-            guard isCurrent(generation, account, in: app) else { return }
+            guard isCurrent(generation, pageGeneration, in: app) else { return }
             // This load dropped any step of the page shown in flight, so the page carries on from where it was.
             guard !Task.isCancelled else {
                 if self.page != nil { step += 1 }
@@ -206,7 +206,7 @@ final class PageModel {
             // The saved feed or the charts stand in only once every request has failed, and the next visit asks
             // again; a feed on screen stays instead.
             if route == .home, self.page == nil, let standIn = await app.homeStandIn() {
-                guard isCurrent(generation, account, in: app) else { return }
+                guard isCurrent(generation, pageGeneration, in: app) else { return }
                 present(standIn, saved: true)
             } else if self.page == nil {
                 phase = .failed(sentence(for: error))
@@ -219,8 +219,8 @@ final class PageModel {
         }
     }
 
-    private func isCurrent(_ generation: Int, _ account: Int, in app: AppModel) -> Bool {
-        generation == self.generation && account == app.accountGeneration
+    private func isCurrent(_ generation: Int, _ pageGeneration: Int, in app: AppModel) -> Bool {
+        generation == self.generation && pageGeneration == app.pageGeneration
     }
 
     /// Home ages out, as the app stays alive for days; other pages once the cache's copy isn't fresh, unless
@@ -292,7 +292,7 @@ final class PageModel {
     private func show(_ page: Page, for app: AppModel, saved: Bool = false) {
         source = page
         phase = .loaded(onScreen(page, in: app))
-        shownFor = app.accountGeneration
+        shownFor = app.pageGeneration
         shownAt = app.pageCache[route]?.at ?? .now
         showsSaved = saved
         step += 1

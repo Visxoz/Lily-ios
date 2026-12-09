@@ -176,6 +176,78 @@ private let homePage = #"""
         #expect(Renderers.twoRowCard(playlist)?.subtitle == "Playlist • 53 songs")
     }
 
+    @Test func composesLocalisedCardSubtitles() throws {
+        let ja = ItemContext(language: "ja")
+        let jaAlbum = try json(#"""
+        {"flexColumns":[
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"KICK BACK"}]}}},
+          {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"シングル"},{"text":" • "},
+            {"text":"米津玄師","navigationEndpoint":{"browseEndpoint":{"browseId":"UCyonezu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}},
+            {"text":" • "},{"text":"2026年"}]}}}],
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_kb","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        """#)
+        #expect(Renderers.listCard(jaAlbum, context: ja)?.subtitle == "Single • 米津玄師 • 2026")
+
+        let jaPlaylist = try json(#"""
+        {"title":{"runs":[{"text":"J-Pop ヒット"}]},"subtitle":{"runs":[{"text":"YouTube Music"},{"text":" • "},{"text":"130 曲"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLjp","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(jaPlaylist, context: ja)?.subtitle == "Playlist • 130 songs")
+
+        let jaArtist = try json(#"""
+        {"title":{"runs":[{"text":"米津玄師"}]},"subtitle":{"runs":[{"text":"アーティスト"},{"text":" • "},{"text":"月間視聴者数: 5070万 人"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCyonezu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(jaArtist, context: ja)?.subtitle == "50.7M subscribers")
+
+        let trArtist = try json(#"""
+        {"title":{"runs":[{"text":"Tarkan"}]},"subtitle":{"runs":[{"text":"Sanatçı"},{"text":" • "},{"text":"42\u00A0B abone"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCtarkan","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(trArtist, context: ItemContext(language: "tr"))?.subtitle == "42K subscribers")
+
+        let dePlaylist = try json(#"""
+        {"title":{"runs":[{"text":"Top Hits"}]},"subtitle":{"runs":[{"text":"YouTube Music"},{"text":" • "},{"text":"1.204 Titel"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLde","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_PLAYLIST"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(dePlaylist, context: ItemContext(language: "de"))?.subtitle == "Playlist • 1,204 songs")
+
+        let deArtist = try json(#"""
+        {"title":{"runs":[{"text":"Rammstein"}]},"subtitle":{"runs":[{"text":"Künstler"},{"text":" • "},{"text":"7,5\u00A0Mio. Abonnenten"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"UCramm","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(deArtist, context: ItemContext(language: "de"))?.subtitle == "7.5M subscribers")
+
+        let zhCompilation = try json(#"""
+        {"title":{"runs":[{"text":"精选合辑"}]},"subtitle":{"runs":[{"text":"专辑"},{"text":" • "},{"text":"群星"},{"text":" • "},{"text":"2024"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_zh","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(zhCompilation, context: ItemContext(language: "zh-Hans"))?.subtitle == "Album • 2024")
+        #expect(Renderers.unlinkedArtists([[try json(#"{"text":"群星"}"#)]]).isEmpty)
+
+        let deTop = try json(#"""
+        {"musicCardShelfRenderer":{"title":{"runs":[{"text":"Rammstein"}]},
+          "subtitle":{"runs":[{"text":"Künstler"},{"text":" • "},{"text":"59,8\u00A0Mio. Abonnenten"}]},
+          "onTap":{"browseEndpoint":{"browseId":"UCramm","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}
+        """#)
+        if case .cards(let top)? = Renderers.section(deTop, context: ItemContext(language: "de")) {
+            #expect(top.cards.first?.subtitle == "59.8M subscribers")
+        } else {
+            Issue.record("expected top result card")
+        }
+
+        let jaTop = try json(#"""
+        {"musicCardShelfRenderer":{"title":{"runs":[{"text":"米津玄師"}]},
+          "subtitle":{"runs":[{"text":"アーティスト"},{"text":" • "},{"text":"5980万人"}]},
+          "onTap":{"browseEndpoint":{"browseId":"UCyonezu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}
+        """#)
+        if case .cards(let top)? = Renderers.section(jaTop, context: ItemContext(language: "ja")) {
+            #expect(top.cards.first?.subtitle == "59.8M subscribers")
+        } else {
+            Issue.record("expected top result card")
+        }
+    }
+
     @Test func skipsBuiltInPlaylists() throws {
         let liked = try json(#"""
         {"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Liked music"}]}}}],

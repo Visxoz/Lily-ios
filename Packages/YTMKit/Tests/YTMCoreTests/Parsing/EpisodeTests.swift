@@ -186,6 +186,49 @@ import Testing
         #expect(Renderers.playlistRows([try json(item)], seen: &seen).tracks.map(\.id) == ["ep2"])
     }
 
+    @Test func readsLocalisedJapaneseEpisodes() throws {
+        var gmt = Calendar(identifier: .gregorian)
+        gmt.timeZone = .gmt
+        let dec8 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        let ja = ItemContext(language: "ja")
+
+        let multiRow = #"""
+        {"musicMultiRowListItemRenderer":{
+          "onTap":{"watchEndpoint":{"videoId":"epja1",\#(episodeWatch)}},
+          "title":{"runs":[{"text":"深夜ラジオ"}]},
+          "subtitle":{"runs":[{"text":"4.2万回視聴"},{"text":" • "},{"text":"7 時間前"}]},
+          "secondTitle":{"runs":[\#(show)]},
+          "playbackProgress":{"musicPlaybackProgressRenderer":{"durationText":{"runs":[{"text":" • "},{"text":"25 分"}]}}}}}
+        """#
+        guard case .track(let multi)? = Renderers.item(try json(multiRow), context: ja) else {
+            Issue.record("expected a multi-row episode")
+            return
+        }
+        #expect(multi.id == "epja1" && multi.episode == "7 時間前 • 25 分")
+        #expect(multi.published != nil)
+
+        let reversed = #"""
+        {"musicMultiRowListItemRenderer":{
+          "onTap":{"watchEndpoint":{"videoId":"epja2",\#(episodeWatch)}},
+          "title":{"runs":[{"text":"深夜ラジオ 2"}]},
+          "subtitle":{"runs":[{"text":"7 時間前"},{"text":" • "},{"text":"4.2万回視聴"}]},
+          "secondTitle":{"runs":[\#(show)]},
+          "playbackProgress":{"musicPlaybackProgressRenderer":{"durationText":{"runs":[{"text":" • "},{"text":"25 分"}]}}}}}
+        """#
+        guard case .track(let skipped)? = Renderers.item(try json(reversed), context: ja) else {
+            Issue.record("expected a multi-row episode")
+            return
+        }
+        #expect(skipped.episode == "7 時間前 • 25 分" && skipped.published != nil)
+
+        let playlistRow = row([column(title), column(show), column(#"{"text":"エピソード"},{"text":" • "},{"text":"2026/12/08"}"#)])
+        guard case .track(let listed)? = Renderers.item(try json(playlistRow), context: ja) else {
+            Issue.record("expected a playlist episode")
+            return
+        }
+        #expect(listed.episode == "2026/12/08" && listed.published == dec8)
+    }
+
     @Test func showsOpenAsPodcastsByTheirPlaylist() throws {
         let card = try #require(Renderers.listCard(try json(#"""
         {"flexColumns":[\#(column(#"{"text":"Quiet Hours"}"#)),

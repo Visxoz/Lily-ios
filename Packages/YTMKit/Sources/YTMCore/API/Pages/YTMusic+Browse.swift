@@ -1,20 +1,21 @@
 import Foundation
 
 extension YTMusic {
-    /// A "More" page, each list followed to its end. Asked as the account, since Home's shelves are its own.
-    /// `shownTitle` replaces YouTube's English one
-    func browsePage(_ id: String, params: String?, shownTitle: String? = nil) async throws -> Page {
-        let response = try await innerTube.browse(id, params: params)
+    func browsePage(
+        _ id: String, params: String?, formData: [String: Any]? = nil,
+        authenticated: Bool = true, shownTitle: String? = nil, locale: ContentLocale? = nil
+    ) async throws -> Page {
+        let locale = locale ?? innerTube.currentLocale()
+        let response = try await innerTube.browse(id, params: params, formData: formData, authenticated: authenticated, locale: locale)
         let title = response["header"].onlyValue?.value["title"].text ?? ""
-        // A discography's tiles say only "Album • 2021"; the page is the artist's.
         let context = id.hasPrefix("MPAD") && !title.isEmpty
-            ? ItemContext(artists: [ArtistRef(id: String(id.dropFirst(4)), name: title)])
-            : ItemContext()
+            ? ItemContext(artists: [ArtistRef(id: String(id.dropFirst(4)), name: title)], language: locale.hl)
+            : ItemContext(language: locale.hl)
         var sections: [Section] = []
         for wrapped in Renderers.sectionList(in: response)["contents"].array {
             guard var section = Renderers.section(wrapped, context: context) else { continue }
             if let list = wrapped.onlyValue?.value {
-                try await following(list, authenticated: true) { section.append($0, context: context) }
+                try await following(list, authenticated: authenticated, locale: locale) { section.append($0, context: context) }
             }
             sections.append(section)
         }
@@ -23,25 +24,22 @@ extension YTMusic {
         return Page(header: shown.isEmpty ? nil : PageHeader(title: shown), sections: sections)
     }
 
-    /// Hands `take` each batch after the list's first as it arrives, so its JSON is freed before the next is asked
-    /// for, a failed batch ending it, or throwing when `whole`
-    func following(_ list: JSON, authenticated: Bool, whole: Bool = false, _ take: ([JSON]) -> Void) async throws {
+    func following(_ list: JSON, authenticated: Bool, whole: Bool = false, locale: ContentLocale? = nil, _ take: ([JSON]) -> Void) async throws {
         var token = Renderers.continuation(list)
         var batches = 0
         while let current = token, batches < Self.maxBatches {
-            guard let (batch, next) = try await nextBatch(current, authenticated: authenticated, whole: whole) else { break }
+            guard let (batch, next) = try await nextBatch(current, authenticated: authenticated, whole: whole, locale: locale) else { break }
             take(batch)
             token = next
             batches += 1
         }
     }
 
-    /// Nil when the batch failed, only cancellation throws, or any failure when `whole`
     func nextBatch(
-        _ token: String, endpoint: String = "browse", authenticated: Bool, whole: Bool = false
+        _ token: String, endpoint: String = "browse", authenticated: Bool, whole: Bool = false, locale: ContentLocale? = nil
     ) async throws -> (items: [JSON], token: String?)? {
         do {
-            return Renderers.continuationItems(in: try await innerTube.continuation(token, endpoint: endpoint, authenticated: authenticated))
+            return Renderers.continuationItems(in: try await innerTube.continuation(token, endpoint: endpoint, authenticated: authenticated, locale: locale))
         } catch {
             if whole { throw error }
             try Task.checkCancellation()

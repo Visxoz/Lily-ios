@@ -44,12 +44,11 @@ extension Renderers {
         return pageCard(endpoint, title: title, subtitle: subtitle, thumbnails: Thumbnail.list(in: renderer), context: context)
     }
 
-    /// A `musicCardShelfRenderer`'s top search result, when it is an artist, album or playlist.
-    static func topResultCard(_ renderer: JSON) -> Card? {
+    static func topResultCard(_ renderer: JSON, context: ItemContext = ItemContext()) -> Card? {
         guard let title = renderer["title"].text, !title.isEmpty else { return nil }
         return pageCard(
             renderer["onTap"], title: title, subtitle: renderer["subtitle"].runs,
-            thumbnails: Thumbnail.list(in: renderer), context: ItemContext()
+            thumbnails: Thumbnail.list(in: renderer), context: context
         )
     }
 
@@ -87,32 +86,26 @@ extension Renderers {
         let segments = segments(runs).map { (runs: $0, text: text($0)) }
         switch kind {
         case .album:
-            // "Album • Artist • 2024"; artist pages' tiles say only "2024" or "Album • 2024", and the page's
-            // artist stands in.
             let type = segments.lazy.compactMap { AlbumType(label: $0.text) }.first ?? context.albumType
-            let year = segments.first { Formatting.isYear($0.text) }?.text
+            let year = segments.lazy.compactMap { segment in Formatting.year(segment.text).map { (raw: segment.text, year: $0) } }.first
             var artists = linkedArtists(runs)
-            if artists.isEmpty {
-                let names = segments.filter { AlbumType(label: $0.text) == nil && $0.text != year && !typeLabels.contains($0.text) }
-                artists = unlinkedArtists(names.map(\.runs))
+            if artists.isEmpty, let names = segments.first(where: { $0.text != year?.raw && !YouTubeLocale.isTypeLabel($0.text) }) {
+                artists = unlinkedArtists(in: names.runs)
             }
             if artists.isEmpty { artists = context.artists }
             let names = ArtistRef.joined(artists)
-            return [type.label, names.isEmpty ? nil : names, year].compactMap(\.self).joined(separator: " • ")
+            return [type.label, names.isEmpty ? nil : names, year?.year].compactMap(\.self).joined(separator: " • ")
         case .artist:
-            // Library's and uploaded artists count their songs
             if let songs = songCount(segments.lazy.map(\.text)) { return Formatting.songs(songs) }
-            let count = segments.lazy.compactMap { Formatting.count($0.text) }.first
+            let count = segments.lazy.compactMap { Formatting.count($0.text, language: context.language) }.first
             return count.map { String(localized: "\(Formatting.compact($0)) subscribers") } ?? String(localized: "Artist")
         case .playlist:
-            // "Playlist • Channel • 12 songs": the count only for YouTube Music's own playlists.
             let channel = linkedArtists(runs).first?.name
             let byYouTube = segments.contains { $0.text.hasPrefix("YouTube") }
             let songs = byYouTube ? songCount(segments.lazy.map(\.text)) : nil
             return [String(localized: "Playlist"), channel, songs.map(Formatting.songs)].compactMap(\.self).joined(separator: " • ")
         case .podcast:
-            // Type first, whatever order YouTube gives
-            let author = segments.first { !typeLabels.contains($0.text) }?.text
+            let author = segments.first { !YouTubeLocale.isTypeLabel($0.text) }?.text
             return [String(localized: "Podcast"), author].compactMap(\.self).joined(separator: " • ")
         case .genre, .song:
             return text(runs)
@@ -120,6 +113,6 @@ extension Renderers {
     }
 
     private static func songCount(_ texts: some Collection<String>) -> Int? {
-        texts.lazy.filter { $0.hasSuffix(" song") || $0.hasSuffix(" songs") }.compactMap(Formatting.number).first
+        texts.lazy.filter(YouTubeLocale.isSongCount).compactMap(Formatting.number).first
     }
 }

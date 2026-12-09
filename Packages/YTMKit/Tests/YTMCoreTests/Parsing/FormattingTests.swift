@@ -64,6 +64,137 @@ import Testing
         #expect(Formatting.number("49 songs") == 49)
         #expect(Formatting.number("2,024 tracks") == 2024)
     }
+
+    @Test func parsesCountsAcrossAllLanguages() {
+        #expect(Formatting.count("1B", language: "en") == 1_000_000_000)
+
+        #expect(Formatting.count("750万", language: "ja") == 7_500_000)
+        #expect(Formatting.count("1.5億", language: "ja") == 150_000_000)
+        #expect(Formatting.count("4.2万回視聴", language: "ja") == 42_000)
+        #expect(Formatting.count("月間視聴者数: 311万 人", language: "ja") == 3_110_000)
+
+        #expect(Formatting.count("750만", language: "ko") == 7_500_000)
+        #expect(Formatting.count("1.5억", language: "ko") == 150_000_000)
+        #expect(Formatting.count("조회수 4.2만회", language: "ko") == 42_000)
+        #expect(Formatting.count("2.5천", language: "ko") == 2_500)
+
+        #expect(Formatting.count("750万", language: "zh-Hans") == 7_500_000)
+        #expect(Formatting.count("1.5亿", language: "zh-Hans") == 150_000_000)
+
+        #expect(Formatting.count("750萬", language: "zh-Hant") == 7_500_000)
+        #expect(Formatting.count("1.5億", language: "zh-Hant") == 150_000_000)
+
+        #expect(Formatting.count("7,5\u{00A0}Mio.", language: "de") == 7_500_000)
+        #expect(Formatting.count("1,2\u{00A0}Mrd.", language: "de") == 1_200_000_000)
+        #expect(Formatting.count("35.400 Abonnenten", language: "de") == 35_400)
+
+        #expect(Formatting.count("35,4\u{00A0}k\u{00A0}abonnés", language: "fr") == 35_400)
+        #expect(Formatting.count("7,5\u{00A0}M", language: "fr") == 7_500_000)
+        #expect(Formatting.count("1,2\u{00A0}Md", language: "fr") == 1_200_000_000)
+
+        #expect(Formatting.count("7,5\u{00A0}Mln", language: "it") == 7_500_000)
+        #expect(Formatting.count("35,4K iscritti", language: "it") == 35_400)
+
+        #expect(Formatting.count("7,5\u{00A0}mi", language: "pt") == 7_500_000)
+        #expect(Formatting.count("117\u{00A0}mil visualizações", language: "pt") == 117_000)
+
+        #expect(Formatting.count("7,5\u{00A0}млн", language: "ru") == 7_500_000)
+        #expect(Formatting.count("42\u{00A0}тыс. просмотров", language: "ru") == 42_000)
+        #expect(Formatting.count("1,2\u{00A0}млрд", language: "ru") == 1_200_000_000)
+
+        #expect(Formatting.count("7,5\u{00A0}Mn", language: "tr") == 7_500_000)
+        #expect(Formatting.count("42\u{00A0}B görüntüleme", language: "tr") == 42_000)
+        #expect(Formatting.count("1,2\u{00A0}Mr", language: "tr") == 1_200_000_000)
+        #expect(Formatting.count("1B", language: "tr") == 1_000)
+
+        #expect(Formatting.count("42\u{00A0}k vistas", language: "es-419") == 42_000)
+        #expect(Formatting.count("7.5\u{00A0}M", language: "es-419") == 7_500_000)
+    }
+
+    @Test func parsesGroupedNumbersAndYears() {
+        #expect(Formatting.number("1.204 Titel") == 1204)
+        #expect(Formatting.number("1\u{00A0}204 titres") == 1204)
+        #expect(Formatting.number("1,204 曲") == 1204)
+        #expect(Formatting.number("12곡") == 12)
+
+        #expect(Formatting.year("2026") == "2026" && Formatting.isYear("2026"))
+        #expect(Formatting.year("2026年") == "2026" && Formatting.isYear("2026年"))
+        #expect(Formatting.year("2026년") == "2026" && Formatting.isYear("2026년"))
+        #expect(Formatting.year("20260") == nil && !Formatting.isYear("20260"))
+    }
+
+    @Test func parsesLocalisedEpisodeDatesAndPassesThroughNonEnglishText() throws {
+        var gmt = Calendar(identifier: .gregorian)
+        gmt.timeZone = .gmt
+        let now = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15)))
+        let dec8 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        let dec7 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        let dec6 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 6)))
+        let dec4 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 4)))
+
+        #expect(Formatting.episodeDay("2026/12/08", language: "ja", now: now) == dec8)
+        #expect(Formatting.episodeDay("4 日前", language: "ja", now: now) == dec4)
+        #expect(Formatting.episodeDay("2026. 12. 8.", language: "ko", now: now) == dec8)
+        #expect(Formatting.episodeDay("1일 전", language: "ko", now: now) == dec7)
+        #expect(Formatting.episodeDay("2026年12月8日", language: "zh-Hans", now: now) == dec8)
+        #expect(Formatting.episodeDay("7小时前", language: "zh-Hans", now: now) == dec8)
+        #expect(Formatting.episodeDay("08.12.2026", language: "de", now: now) == dec8)
+        #expect(Formatting.episodeDay("vor 2 Tagen", language: "de", now: now) == dec6)
+        #expect(Formatting.episodeDay("8 déc. 2026", language: "fr", now: now) == dec8)
+        #expect(Formatting.episodeDay("il y a 1 j", language: "fr", now: now) == dec7)
+        #expect(Formatting.episodeDay("8 дек. 2026\u{202F}г.", language: "ru", now: now) == dec8)
+        #expect(Formatting.episodeDay("1 дн. назад", language: "ru", now: now) == dec7)
+        #expect(Formatting.episodeDay("8 Ara 2026", language: "tr", now: now) == dec8)
+        #expect(Formatting.episodeDay("1 gün önce", language: "tr", now: now) == dec7)
+        #expect(Formatting.episodeDay("8 dic 2026", language: "es-419", now: now) == dec8)
+        #expect(Formatting.episodeDay("hace 1 día", language: "es-419", now: now) == dec7)
+        #expect(Formatting.episodeDay("8 dic 2026", language: "it", now: now) == dec8)
+        #expect(Formatting.episodeDay("1 g fa", language: "it", now: now) == dec7)
+        #expect(Formatting.episodeDay("8 de dez. de 2026", language: "pt", now: now) == dec8)
+        #expect(Formatting.episodeDay("há 1 dia", language: "pt", now: now) == dec7)
+
+        let de = Locale(identifier: "de")
+        #expect(Formatting.episodeText("4 日前", language: "ja", locale: de) == "4 日前")
+        #expect(Formatting.episodeText("24 min", language: "ja", locale: de) == "24 min")
+    }
+
+    @Test func handlesDateEdgeCasesAndStrictNumberRejections() throws {
+        var gmt = Calendar(identifier: .gregorian)
+        gmt.timeZone = .gmt
+        let nov14 = try #require(gmt.date(from: DateComponents(year: 2025, month: 11, day: 14)))
+        let dec8 = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        #expect(Formatting.episodeDay("2025年11月14日", language: "ja") == nov14)
+        #expect(Formatting.episodeDay("14. Nov. 2025", language: "de") == nov14)
+        #expect(Formatting.episodeDay("8 дек. 2026 г.", language: "ru") == dec8)
+        #expect(Formatting.episodeDay("14 nov. 2025", language: "es-419") == nov14)
+
+        let jan2025 = try #require(gmt.date(from: DateComponents(year: 2025, month: 1, day: 15, hour: 12)))
+        let feb29 = try #require(gmt.date(from: DateComponents(year: 2024, month: 2, day: 29)))
+        #expect(Formatting.episodeDay("Feb 29", language: "en", now: jan2025) == feb29)
+        #expect(Formatting.episodeDay("2月29日", language: "ja", now: jan2025) == feb29)
+
+        let dec31 = try #require(gmt.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 23)))
+        let jan1 = try #require(gmt.date(from: DateComponents(year: 2026, month: 1, day: 1)))
+        #expect(Formatting.episodeDay("Jan 1", language: "en", now: dec31) == jan1)
+
+        #expect(Formatting.number("-5") == nil)
+        #expect(Formatting.number("1.2M") == nil)
+        #expect(Formatting.number("1.25") == nil)
+        #expect(Formatting.count("-5K") == nil)
+        #expect(Formatting.count("1.2M", language: "de") == nil)
+        #expect(Formatting.count("1,23", language: "en") == nil)
+        #expect(Formatting.count("12 345 abonnés", language: "fr") == 12_345)
+
+        let refNow = try #require(gmt.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15)))
+        let fiveYearsAgo = try #require(gmt.date(from: DateComponents(year: 2021, month: 12, day: 8)))
+        #expect(Formatting.episodeDay("5 YIL ÖNCE", language: "tr", now: refNow) == fiveYearsAgo)
+        #expect(YouTubeLocale.isOtherVersions("DİĞER VERSİYONLAR"))
+
+        #expect(!YouTubeLocale.isSongCount("Soundtrack 2024"))
+        #expect(!YouTubeLocale.isSongCount("Songbird 2"))
+        #expect(!YouTubeLocale.isViewCount("Preview"))
+        #expect(!YouTubeLocale.isViewCount("Buena Vista 1"))
+    }
 }
 
 @Suite struct ThumbnailTests {

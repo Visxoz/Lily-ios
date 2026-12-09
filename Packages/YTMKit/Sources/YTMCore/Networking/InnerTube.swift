@@ -1,51 +1,94 @@
 import Foundation
+import Synchronization
+
+struct ContentLocale: Equatable, Sendable {
+    var language: String?
+    var region: String?
+
+    var hl: String {
+        if let language, YouTubeLocale.isValidLanguage(language) { return language }
+        return InnerTube.appLanguage
+    }
+
+    var gl: String? {
+        if let region, YouTubeLocale.isValidRegion(region) { return region }
+        return nil
+    }
+}
 
 final class InnerTube: Sendable {
+    private struct SavedLocale: Decodable {
+        var contentLanguage: String?
+        var contentRegion: String?
+    }
+
     let auth: GoogleAuth
+    private let store: FileStore
     private let visitor: VisitorData
     private let refusals = Refusals()
+    private let localeState = Mutex<ContentLocale?>(nil)
+    private let loadLock = Mutex<Void>(())
 
-    /// English, so parsers can read YouTube's labels ("Song", "1.2M"). No country is sent, so YouTube goes by the IP
-    /// address; naming one it doesn't serve, such as Andorra, gets every request refused.
-    static let language = "en"
+    static let english = "en"
 
-    /// The app's language for labels only shown, YouTube refuses unknown codes
     static let appLanguage = youTubeLanguage(Bundle.main.preferredLocalizations.first)
 
     static func youTubeLanguage(_ localisation: String?) -> String {
-        // Spanish is the catalogue's Latin American
-        let shipped = ["tr": "tr", "es": "es-419", "pt": "pt", "fr": "fr", "de": "de", "it": "it", "ja": "ja", "ko": "ko", "zh-Hans": "zh-Hans", "ru": "ru"]
-        return localisation.flatMap { shipped[$0] } ?? language
+        guard let localisation else { return english }
+        if localisation == "es" { return "es-419" }
+        return YouTubeLocale.isValidLanguage(localisation) ? localisation : english
     }
 
     static let retries = 2
 
-    /// The consent cookie a browser that dismissed YouTube's banner sends, so signed-out web requests from Europe get
-    /// pages, not the banner.
     static let consentCookie = "SOCS=CAISAiAD"
 
     init(auth: GoogleAuth, store: FileStore) {
         self.auth = auth
+        self.store = store
         visitor = VisitorData(store: store, request: VisitorData.request)
     }
 
-    /// Keys `body` gives in `context.client` override the client's own. `authenticated` only affects web clients;
-    /// `visitorData` tries an ID before keeping it. Requests with a fallback of their own pass `retries: 0`. With
-    /// `watchesSession`, signed-in requests wait out refusal pauses, take in Set-Cookies and notice a lost session.
-    /// `fieldMask` names the only fields YouTube answers with
+    func currentLocale() -> ContentLocale {
+        if let cached = localeState.withLock({ $0 }) { return cached }
+        return loadLock.withLock { _ in
+            if let cached = localeState.withLock({ $0 }) { return cached }
+            let saved = store.load(SavedLocale.self, from: .settings)
+            let loaded = ContentLocale(language: saved?.contentLanguage, region: saved?.contentRegion)
+            return localeState.withLock { state in
+                if let existing = state { return existing }
+                state = loaded
+                return loaded
+            }
+        }
+    }
+
+    @discardableResult
+    func setLocale(_ locale: ContentLocale) -> (languageChanged: Bool, regionChanged: Bool) {
+        localeState.withLock { state in
+            let previous = state
+            state = locale
+            guard let previous else { return (false, false) }
+            return (previous.hl != locale.hl, previous.gl != locale.gl)
+        }
+    }
+
     @concurrent
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, retries: Int = InnerTube.retries,
-        watchesSession: Bool = true, fieldMask: String? = nil
+        watchesSession: Bool = true, fieldMask: String? = nil, localized: Bool = true, locale: ContentLocale? = nil
     ) async throws -> JSON {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
         let visitorData = if let visitorData { visitorData } else { try await visitor.value() }
+        let active = localized ? (locale ?? currentLocale()) : nil
+        let effectiveHL = active?.hl ?? Self.english
+        let effectiveGL = active?.gl
         var body = body
         var context = body["context"] as? [String: Any] ?? [:]
-        context["client"] = client.context(hl: Self.language, visitorData: visitorData)
+        context["client"] = client.context(hl: effectiveHL, gl: effectiveGL, visitorData: visitorData)
             .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
         body["context"] = context
         guard JSONSerialization.isValidJSONObject(body) else {
@@ -85,16 +128,20 @@ final class InnerTube: Sendable {
         return json
     }
 
-    func browse(_ browseId: String, params: String? = nil, authenticated: Bool = true, language: String? = nil) async throws -> JSON {
+    func browse(
+        _ browseId: String, params: String? = nil, formData: [String: Any]? = nil,
+        authenticated: Bool = true, locale: ContentLocale? = nil
+    ) async throws -> JSON {
         var body: [String: Any] = ["browseId": browseId]
         if let params { body["params"] = params }
-        if let language { body["context"] = ["client": ["hl": language]] }
-        return try await post("browse", body: body, authenticated: authenticated)
+        if let formData { body["formData"] = formData }
+        return try await post("browse", body: body, authenticated: authenticated, locale: locale)
     }
 
-    /// A search's next batch is asked of `search`, a page's of `browse`.
-    func continuation(_ token: String, endpoint: String = "browse", authenticated: Bool = true) async throws -> JSON {
-        try await post(endpoint, body: ["continuation": token], authenticated: authenticated)
+    func continuation(
+        _ token: String, endpoint: String = "browse", authenticated: Bool = true, locale: ContentLocale? = nil
+    ) async throws -> JSON {
+        try await post(endpoint, body: ["continuation": token], authenticated: authenticated, locale: locale)
     }
 
     func visitorData() async throws -> String {

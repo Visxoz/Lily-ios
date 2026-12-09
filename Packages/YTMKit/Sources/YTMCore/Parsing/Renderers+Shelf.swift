@@ -27,7 +27,7 @@ extension Renderers {
             items = shelf["items"].array
             shelfLayout = .grid
         case "musicCardShelfRenderer":
-            return topResultCard(shelf).flatMap { .cards(String(localized: "Top result"), [$0], layout: .top) }
+            return topResultCard(shelf, context: context).flatMap { .cards(String(localized: "Top result"), [$0], layout: .top) }
         default:
             return nil
         }

@@ -1,12 +1,12 @@
 import Foundation
 
 extension YTMusic {
-    /// The account's history, so plays on other devices show too; only the first page YouTube sends.
     @concurrent
     func historyPage() async throws -> Page {
+        let locale = innerTube.currentLocale()
         let tracks = Self.historyTracks(in: try await accountRequest("Sign in to see your YouTube Music history.") {
-            try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D")
-        })
+            try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D", locale: locale)
+        }, language: locale.hl)
         guard let section = Section.tracks("", tracks, mode: .section) else {
             throw YTMError(.notFound, String(localized: "Songs you play will show up here."))
         }
@@ -24,13 +24,12 @@ extension YTMusic {
         guard Self.historyRemoved(reply) else { throw YTMError(.refused, String(localized: "YouTube kept the song in your history.")) }
     }
 
-    /// One shelf per day, each row's menu holding its remove token
-    static func historyTracks(in response: JSON) -> [Track] {
-        Renderers.sectionList(in: response)["contents"].array.flatMap { section in
+    static func historyTracks(in response: JSON, language: String = InnerTube.english) -> [Track] {
+        let context = ItemContext(language: language)
+        return Renderers.sectionList(in: response)["contents"].array.flatMap { section in
             section["musicShelfRenderer", "contents"].array.compactMap { item -> Track? in
                 let row = item["musicResponsiveListItemRenderer"]
-                guard var track = Renderers.track(row) else { return nil }
-                // By icon as ytmusicapi does, items vary in order and wording
+                guard var track = Renderers.track(row, context: context) else { return nil }
                 let remove = row["menu", "menuRenderer", "items"].array.lazy.map { $0["menuServiceItemRenderer"] }
                     .first { $0["icon", "iconType"].string == "REMOVE_FROM_HISTORY" }
                 track.historyToken = Self.historyToken(remove?["serviceEndpoint", "feedbackEndpoint", "feedbackToken"].string)

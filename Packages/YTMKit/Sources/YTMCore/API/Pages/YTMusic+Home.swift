@@ -39,21 +39,19 @@ extension YTMusic {
         return try? await publicHome()
     }
 
-    /// The next page; after the first, the next `HomeFeed.atOnce` together, their tokens made from the first's.
     @concurrent
-    func homeShelves(token: String, pagesLeft: Int) async throws -> HomeFeed.Pages {
-        // Only the first page's token gives the page length.
+    func homeShelves(token: String, pagesLeft: Int, locale: ContentLocale? = nil) async throws -> HomeFeed.Pages {
+        let locale = locale ?? innerTube.currentLocale()
         guard pagesLeft == HomeFeed.continuations, let tokens = HomeFeed.laterTokens(token) else {
-            let page = HomeFeed.nextPage(try await homeFeed(continuation: token))
+            let page = HomeFeed.nextPage(try await homeFeed(continuation: token, locale: locale), language: locale.hl)
             return (page.sections, page.next, 1)
         }
         let answers = await withTaskGroup(of: (Int, Result<HomeFeed.Shelves, any Error>).self) { group in
             for (index, token) in tokens.enumerated() {
-                // The first is YouTube's own token, so it gets every attempt.
                 let attempts = index == 0 ? HomeFeed.attempts : HomeFeed.madePageAttempts
                 group.addTask {
                     do {
-                        return (index, .success(HomeFeed.nextPage(try await self.homeFeed(continuation: token, attempts: attempts))))
+                        return (index, .success(HomeFeed.nextPage(try await self.homeFeed(continuation: token, attempts: attempts, locale: locale), language: locale.hl)))
                     } catch {
                         return (index, .failure(error))
                     }
@@ -62,12 +60,10 @@ extension YTMusic {
             var answers = [Result<HomeFeed.Shelves, any Error>?](repeating: nil, count: tokens.count)
             for await (index, answer) in group {
                 answers[index] = answer
-                // The pages after it would be thrown away, so they stop.
                 if HomeFeed.isCutShort(tokens, answers) { group.cancelAll() }
             }
             return answers.compactMap(\.self)
         }
-        // Else a later page cut short by cancellation would read as one to fetch again.
         try Task.checkCancellation()
         return try HomeFeed.batch(tokens, answers)
     }
@@ -85,12 +81,15 @@ extension YTMusic {
         await innerTube.forgetVisitorData()
     }
 
-    /// Not async so a later read or save comes after it
-    public func forgetSavedPages() {
+    public func forgetSavedContentPages() {
         store.remove(.home)
         store.remove(.library)
-        store.remove(.radar)
         pages.removeAll()
+    }
+
+    public func forgetSavedPages() {
+        forgetSavedContentPages()
+        store.remove(.radar)
     }
 
     /// Only once whole: a first page alone would stand in later as a shorter, different feed.
@@ -98,17 +97,16 @@ extension YTMusic {
         store.save(Page(sections: page.sections), to: .home)
     }
 
-    /// Reads on past the first page until a shelf can show, as when Speed dial comes later.
     private func personalHome() async throws -> Page {
-        var (held, next) = try HomeFeed.firstPage(try await homeFeed(continuation: nil))
+        let locale = innerTube.currentLocale()
+        var (held, next) = try HomeFeed.firstPage(try await homeFeed(continuation: nil, locale: locale), language: locale.hl)
         var pagesLeft = HomeFeed.continuations
         var sections = HomeFeed.release(&held, after: [], done: next == nil)
         while sections.isEmpty, let token = next, pagesLeft > 0 {
             let page: HomeFeed.Pages
             do {
-                page = try await homeShelves(token: token, pagesLeft: pagesLeft)
+                page = try await homeShelves(token: token, pagesLeft: pagesLeft, locale: locale)
             } catch {
-                // Left to `loadStep` with the shelves read so far, so the feed keeps its order.
                 try Task.checkCancellation()
                 guard !held.isEmpty else { throw error }
                 return Page(sections: [], more: .shelves(token: token, pagesLeft: pagesLeft, held: held))
@@ -125,13 +123,12 @@ extension YTMusic {
         return Page(sections: sections)
     }
 
-    /// Asked again while YouTube refuses it, up to `attempts` times.
-    private func homeFeed(continuation token: String?, attempts: Int = HomeFeed.attempts) async throws -> JSON {
+    private func homeFeed(continuation token: String?, attempts: Int = HomeFeed.attempts, locale: ContentLocale) async throws -> JSON {
         var attempt = 1
         while true {
             do {
-                if let token { return try await innerTube.continuation(token) }
-                return try await innerTube.browse("FEmusic_home")
+                if let token { return try await innerTube.continuation(token, locale: locale) }
+                return try await innerTube.browse("FEmusic_home", locale: locale)
             } catch where HomeFeed.isRefusal(error) && attempt < attempts {
                 try await Task.sleep(for: HomeFeed.retryDelay(after: attempt))
                 attempt += 1

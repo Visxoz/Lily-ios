@@ -126,6 +126,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Nothing until chosen, as the system's back swipe goes that way too
     public var swipeRight: SwipeAction = .none
     public var swipeLeft: SwipeAction = .addToQueue
+    public var contentLanguage: String?
+    public var contentRegion: String?
 
     public init() {}
 
@@ -377,6 +379,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)
         file.read(&swipeLeft, .swipeLeft)
+        file.readOptional(&contentLanguage, .contentLanguage, valid: YouTubeLocale.isValidLanguage)
+        file.readOptional(&contentRegion, .contentRegion, valid: YouTubeLocale.isValidRegion)
     }
 
     /// Throws for anything but an object
@@ -417,6 +421,14 @@ extension KeyedDecodingContainer {
     /// Overwrites `value` with the key's when present, readable and `valid`.
     func read<T: Decodable>(_ value: inout T, _ key: Key, valid: (T) -> Bool = { _ in true }) {
         if let decoded = try? decodeIfPresent(T.self, forKey: key), valid(decoded) {
+            value = decoded
+        }
+    }
+
+    func readOptional<T: Decodable>(_ value: inout T?, _ key: Key, valid: (T) -> Bool) {
+        if (try? decodeNil(forKey: key)) == true {
+            value = nil
+        } else if let decoded = try? decodeIfPresent(T.self, forKey: key), valid(decoded) {
             value = decoded
         }
     }

@@ -17,6 +17,11 @@ public final class YTMusic: Sendable {
         innerTube = InnerTube(auth: auth, store: store)
     }
 
+    @discardableResult
+    public func setContentLocale(language: String?, region: String?) -> (languageChanged: Bool, regionChanged: Bool) {
+        innerTube.setLocale(ContentLocale(language: language, region: region))
+    }
+
     /// Opens the stream clients' and artwork hosts' connections at launch, each on the session that uses it, so the
     /// first tap and art skip the handshake
     @concurrent

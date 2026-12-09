@@ -18,7 +18,7 @@ struct ReleaseRadarScreen: View {
         .toolbarTitleDisplayMode(.inline)
         .refreshable { await app.refreshReleaseRadar() }
         // Again on each return, reading only artists still due
-        .task(id: [app.accountGeneration, scenePhase == .background ? 0 : 1]) {
+        .task(id: [app.pageGeneration, scenePhase == .background ? 0 : 1]) {
             guard scenePhase != .background else { return }
             await app.refreshReleaseRadar()
         }

@@ -115,9 +115,54 @@ import Testing
     @Test func asksInTheAppsLanguageOnlyWhenYouTubeKnowsIt() {
         #expect(InnerTube.youTubeLanguage("tr") == "tr")
         #expect(InnerTube.youTubeLanguage("zh-Hans") == "zh-Hans")
+        #expect(InnerTube.youTubeLanguage("zh-Hant") == "zh-Hant")
         #expect(InnerTube.youTubeLanguage("es") == "es-419")
         #expect(InnerTube.youTubeLanguage("Base") == "en")
         #expect(InnerTube.youTubeLanguage(nil) == "en")
+    }
+
+    @Test func includesRegionInContextWhenProvided() {
+        let withRegion = ClientProfile.webRemix.context(hl: "ja", gl: "JP", visitorData: nil)
+        #expect(withRegion["hl"] as? String == "ja")
+        #expect(withRegion["gl"] as? String == "JP")
+
+        let withoutRegion = ClientProfile.webRemix.context(hl: "ja", gl: nil, visitorData: nil)
+        #expect(withoutRegion["hl"] as? String == "ja")
+        #expect(withoutRegion["gl"] == nil)
+    }
+
+    @Test func validatesLocaleCodesAndResolvesContentLocale() {
+        #expect(YouTubeLocale.isValidLanguage("ja"))
+        #expect(YouTubeLocale.isValidLanguage("zh-Hant"))
+        #expect(!YouTubeLocale.isValidLanguage("AD"))
+        #expect(!YouTubeLocale.isValidLanguage("xx"))
+        #expect(!YouTubeLocale.isValidLanguage(""))
+
+        #expect(YouTubeLocale.isValidRegion("JP"))
+        #expect(YouTubeLocale.isValidRegion("US"))
+        #expect(!YouTubeLocale.isValidRegion("AD"))
+        #expect(!YouTubeLocale.isValidRegion("xx"))
+        #expect(!YouTubeLocale.isValidRegion(""))
+
+        let valid = ContentLocale(language: "ja", region: "JP")
+        #expect(valid.hl == "ja" && valid.gl == "JP")
+
+        let empty = ContentLocale(language: nil, region: nil)
+        #expect(empty.hl == InnerTube.appLanguage && empty.gl == nil)
+
+        let invalid = ContentLocale(language: "xx", region: "AD")
+        #expect(invalid.hl == InnerTube.appLanguage && invalid.gl == nil)
+
+        let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-locale-\(UUID().uuidString)"))
+        let tube = InnerTube(auth: GoogleAuth(), store: store)
+        let initial = tube.setLocale(ContentLocale(language: nil, region: nil))
+        #expect(!initial.languageChanged && !initial.regionChanged)
+        let sameEffective = tube.setLocale(ContentLocale(language: InnerTube.appLanguage, region: nil))
+        #expect(!sameEffective.languageChanged && !sameEffective.regionChanged)
+        let langChange = tube.setLocale(ContentLocale(language: InnerTube.appLanguage == "ja" ? "de" : "ja", region: nil))
+        #expect(langChange.languageChanged && !langChange.regionChanged)
+        let regionChange = tube.setLocale(ContentLocale(language: InnerTube.appLanguage == "ja" ? "de" : "ja", region: "JP"))
+        #expect(!regionChange.languageChanged && regionChange.regionChanged)
     }
 }
 

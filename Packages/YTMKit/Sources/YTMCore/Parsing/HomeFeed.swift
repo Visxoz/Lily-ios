@@ -7,14 +7,9 @@ enum HomeFeed {
     /// Pages fetched at most after the first; the whole feed is five or six.
     static let continuations = 8
     static let listLimit = 10
-    /// The web feed's Listen again, which YouTube's phone apps show as Speed dial.
     private static let speedDialId = "FEmusic_listen_again"
     static let speedDialTitle = "Speed dial"
-    /// For when the title leads nowhere; the feed is always in English (`InnerTube.language`).
-    private static let speedDialTitles: Set<String> = ["Listen again", speedDialTitle]
     private static let songMixesTitle = "Song mixes"
-    /// Song mixes' older name
-    private static let quickPicksTitle = "Quick picks"
     private static let mixedForYouTitle = "Mixed for you"
     /// Home's title for a shelf by where its More leads
     private static let titlesByMore = [speedDialId: speedDialTitle, "FEmusic_mixed_for_you": mixedForYouTitle]
@@ -57,56 +52,70 @@ enum HomeFeed {
     /// Shelves read from one or more pages, and how many.
     typealias Pages = (sections: [Section], next: String?, pages: Int)
 
-    static func firstPage(_ response: JSON) throws -> Shelves {
+    static func firstPage(_ response: JSON, language: String = InnerTube.english) throws -> Shelves {
         let list = response["contents", "singleColumnBrowseResultsRenderer", "tabs"][0]["tabRenderer", "content", "sectionListRenderer"]
         guard list.exists else { throw YTMError(.parse, String(localized: "YouTube sent Home in a shape the app doesn't know.")) }
-        return (shelves(list), Renderers.continuation(list))
+        return (shelves(list, language: language), Renderers.continuation(list))
     }
 
-    static func nextPage(_ response: JSON) -> Shelves {
+    static func nextPage(_ response: JSON, language: String = InnerTube.english) -> Shelves {
         let list = response["continuationContents", "sectionListContinuation"]
-        return (shelves(list), Renderers.continuation(list))
+        return (shelves(list, language: language), Renderers.continuation(list))
     }
 
-    /// Other shelves (the taste picker, banners) are skipped.
-    private static func shelves(_ list: JSON) -> [Section] {
-        let context = ItemContext(subtitles: .asShown, musicVideosOnly: true)
+    private static func shelves(_ list: JSON, language: String) -> [Section] {
+        let context = ItemContext(subtitles: .asShown, musicVideosOnly: true, language: language)
         return list["contents"].array.compactMap { wrapped -> Section? in
             guard let kind = wrapped.onlyValue?.key, shelfKinds.contains(kind) else { return nil }
-            switch Renderers.section(wrapped, context: context) {
-            case .tracks(var shelf)?:
+            guard let parsed = Renderers.section(wrapped, context: context) else { return nil }
+            switch withKnownTitle(parsed) {
+            case .tracks(var shelf):
                 shelf.tracks = Array(shelf.tracks.prefix(listLimit))
-                // A known list keeps its title, Trending can be a copy of Song mixes
                 if !shelfOrder.contains(shelf.title), isSongMixes(wrapped) { shelf.title = songMixesTitle }
-                return withKnownTitle(.tracks(shelf))
-            case let section?:
-                return withKnownTitle(section)
-            case nil:
-                return nil
+                return .tracks(shelf)
+            case .cards(var shelf):
+                if !shelf.cards.isEmpty, !shelfOrder.contains(shelf.title), hasAvatarHeader(wrapped) {
+                    shelf.title = speedDialTitle
+                    shelf.layout = .speedDial
+                }
+                return .cards(shelf)
             }
         }
     }
 
-    /// By its songs starting their own radio, whatever YouTube calls it
+    private static func hasAvatarHeader(_ wrapped: JSON) -> Bool {
+        guard let header = wrapped.onlyValue?.value["header"].onlyValue?.value else { return false }
+        guard Thumbnail.list(in: header).exists else { return false }
+        let titleEndpoint = header["title"].runs.first?["navigationEndpoint"] ?? .missing
+        return Renderers.page(titleEndpoint) == nil
+    }
+
     private static func isSongMixes(_ wrapped: JSON) -> Bool {
         let row = wrapped.onlyValue?.value["contents"][0]["musicResponsiveListItemRenderer"] ?? .missing
         let title = Renderers.columnText(row["flexColumns"][0]).runs.first ?? .missing
         return title["navigationEndpoint", "watchEndpoint", "playlistId"].string?.hasPrefix("RDAMVM") == true
     }
 
-    /// Shelves under Home's titles, whatever YouTube calls them
     private static func withKnownTitle(_ section: Section) -> Section {
-        if case .tracks(var shelf) = section, shelf.title == quickPicksTitle {
-            shelf.title = songMixesTitle
+        switch section {
+        case .tracks(var shelf):
+            if let known = YouTubeLocale.homeShelfTitle(for: shelf.title) {
+                shelf.title = known
+            }
             return .tracks(shelf)
+        case .cards(var shelf):
+            guard !shelf.cards.isEmpty else { return section }
+            if let known = YouTubeLocale.homeShelfTitle(for: shelf.title) {
+                shelf.title = known
+            }
+            if case .browse(let id, _)? = shelf.more, let title = titlesByMore[id] {
+                shelf.title = title
+            }
+            if shelf.title == speedDialTitle {
+                shelf.layout = .speedDial
+            }
+            return .cards(shelf)
         }
-        guard case .cards(var shelf) = section, !shelf.cards.isEmpty else { return section }
-        if case .browse(let id, _)? = shelf.more, let title = titlesByMore[id] { shelf.title = title }
-        if speedDialTitles.contains(shelf.title) {
-            shelf.title = speedDialTitle
-            shelf.layout = .speedDial
-        }
-        return .cards(shelf)
     }
 
     /// YouTube reorders shelves each load, so each in `shelfOrder` waits for those above it and Home never moves, once `done`

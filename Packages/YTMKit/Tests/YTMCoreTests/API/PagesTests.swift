@@ -97,6 +97,10 @@ private let editablePlaylist = #"""
         let two = try json(#"{"secondSubtitle":{"runs":[{"text":"12 songs"},{"text":" • "},{"text":"53 minutes"}]}}"#)
         #expect(Renderers.trackCount(three) == 492)
         #expect(Renderers.trackCount(two) == 12)
+        let viewsAndSongs = try json(#"{"secondSubtitle":{"runs":[{"text":"1.2M views"},{"text":" • "},{"text":"50 songs"}]}}"#)
+        let viewsOnly = try json(#"{"secondSubtitle":{"runs":[{"text":"1.2K views"}]}}"#)
+        #expect(Renderers.trackCount(viewsAndSongs) == 50)
+        #expect(Renderers.trackCount(viewsOnly) == nil)
         #expect(Renderers.trackCount(.missing) == nil)
     }
 }
@@ -194,6 +198,38 @@ private func libraryToggle(toggled: Bool, _ off: String, _ on: String) -> String
         #expect(details.tracks.map(\.id) == ["a1", "song2", "song3"])
         #expect(!details.tracks[1].isVideo && details.tracks[1].duration == 261)
         #expect(details.tracks[2].trackNumber == 3 && details.tracks[2].album?.name == "OK Computer")
+    }
+
+    @Test func readsALocalisedJapaneseAlbum() throws {
+        let response = try json(#"""
+        {"contents":{"twoColumnBrowseResultsRenderer":{
+          "tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+            {"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"OK Computer"}]},
+              "subtitle":{"runs":[{"text":"アルバム"},{"text":" • "},{"text":"1997年"}]},
+              "straplineTextOne":{"runs":[{"text":"Radiohead","navigationEndpoint":{"browseEndpoint":{"browseId":"UCrh",
+                "browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}]},
+              "secondSubtitle":{"runs":[{"text":"12 曲"},{"text":" • "},{"text":"53 分"}]}}}
+          ]}}}}],
+          "secondaryContents":{"sectionListRenderer":{"contents":[
+            {"musicShelfRenderer":{"contents":[
+              {"musicResponsiveListItemRenderer":{"index":{"runs":[{"text":"1"}]},"playlistItemData":{"videoId":"a1"},
+                "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Airbag"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer":{"text":{}}}],
+                "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"4:48"}]}}}]}}
+            ]}},
+            {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"他のバージョン"}]}}},
+              "contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"OKNOTOK"}]},"subtitle":{"runs":[{"text":"アルバム"},{"text":" • "},{"text":"Radiohead"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_ok2","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]}}
+          ]}}}}}
+        """#)
+        let details = try Renderers.album(response, id: "MPREb_ok", language: "ja")
+        #expect(details.type == .album && details.year == 1997 && details.trackCount == 12)
+        guard case .cards(let versions)? = details.versions else {
+            Issue.record("expected other versions carousel")
+            return
+        }
+        #expect(versions.title == "Other versions")
+        #expect(versions.cards.map(\.subtitle) == ["Album • Radiohead"])
     }
 }
 
@@ -311,6 +347,37 @@ private let artist = #"""
         #expect(YTMusic.asksAgain(found: nil, shown: 8, alias: true), "the alias's failed")
         #expect(YTMusic.asksAgain(found: 8, shown: 8, alias: true), "the alias's adds nothing")
         #expect(!YTMusic.asksAgain(found: nil, shown: 8, alias: false), "no alias")
+    }
+
+    @Test func readsALocalisedJapaneseArtist() throws {
+        let response = try json(#"""
+        {"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"YOASOBI"}]},
+          "subscriptionButton":{"subscribeButtonRenderer":{"subscriberCountText":{"runs":[{"text":"750万"}]}}}}},
+         "contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"アルバム"}]}}},
+            "contents":[
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"THE BOOK 3"}]},"subtitle":{"runs":[{"text":"2023年"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_tb3","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"シングルと EP"}]},
+            "moreContentButton":{"buttonRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"MPADUCyoa","params":"ggMIegYIAhoCAQI%3D"}}}}}},
+            "contents":[
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"アイドル"}]},"subtitle":{"runs":[{"text":"シングル"},{"text":" • "},{"text":"2026年"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_idol","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]}}
+         ]}}}}]}}}
+        """#)
+        let page = try Renderers.artist(response, id: "UCyoa", signedIn: false, language: "ja").page
+        let header = try #require(page.header)
+        #expect(header.title == "YOASOBI" && header.subtitle == "7.5M subscribers")
+        #expect(page.sections.map(\.title) == ["Albums", "Singles & EPs"])
+        guard case .cards(let albums) = page.sections[0], case .cards(let singles) = page.sections[1] else {
+            Issue.record("expected albums and singles sections")
+            return
+        }
+        #expect(albums.cards.map(\.title) == ["THE BOOK 3"])
+        #expect(albums.cards.map(\.subtitle) == ["Album • YOASOBI • 2023"])
+        #expect(singles.cards.map(\.title) == ["アイドル"])
+        #expect(singles.cards.map(\.subtitle) == ["Single • YOASOBI • 2026"])
+        #expect(singles.more == .browse(id: "MPADUCyoa", params: "ggMIegYIAhoCAQI%3D"))
     }
 }
 

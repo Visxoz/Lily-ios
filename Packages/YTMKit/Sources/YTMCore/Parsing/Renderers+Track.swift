@@ -14,18 +14,23 @@ extension Renderers {
         let watch = playButton.exists ? playButton : titleRuns.first?["navigationEndpoint", "watchEndpoint"] ?? .missing
         guard let id = renderer["playlistItemData", "videoId"].string ?? watch["videoId"].string, !id.isEmpty else { return nil }
 
-        // The details are found by their links and shapes rather than their column order, which differs between lists.
-        let details = columns.dropFirst().flatMap(\.runs)
-        let segments = columns.dropFirst().flatMap { Renderers.segments($0.runs) }
+        let detailColumns = columns.dropFirst().map(\.runs)
+        let details = detailColumns.flatMap { $0 }
+        var builtSegments: [[JSON]]?
+        func getSegments() -> [[JSON]] {
+            if let builtSegments { return builtSegments }
+            let built = detailColumns.flatMap(Renderers.segments)
+            builtSegments = built
+            return built
+        }
         let type = musicVideoType(watch)
-        // An episode's show else its linked author is its artist, and its date takes the album's place
-        let dated = type == episodeType ? episodeDetails(segments) : nil
+        let dated = type == episodeType ? episodeDetails(getSegments(), language: context.language) : nil
         let episode = dated?.text
-        var artists = episode == nil ? Self.artists(details, type: type, else: segments) : shows(details)
+        var artists = episode == nil ? Self.artists(details, type: type, else: getSegments()) : shows(details)
         if artists.isEmpty { artists = episode == nil ? context.artists : linkedArtists(details) }
         let fixed = renderer["fixedColumns"][0]
         let duration = columnText(fixed).text.flatMap(Formatting.seconds)
-            ?? segments.lazy.compactMap { Formatting.seconds(text($0)) }.last
+            ?? getSegments().lazy.compactMap { Formatting.seconds(text($0)) }.last
 
         let thumbnails = Thumbnail.list(in: renderer)
         // Without a video type, a wide thumbnail means a video; album tracks are songs.

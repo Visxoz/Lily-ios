@@ -58,13 +58,14 @@ extension Renderers {
             .first { $0.exists } ?? .missing
     }
 
-    /// The whole list's track count from a header's second subtitle: "64 songs • 3 hours", or
-    /// "1B views • 200 songs • 6+ hours".
     static func trackCount(_ header: JSON) -> Int? {
-        let parts = segments(header["secondSubtitle"].runs)
-        let index = parts.count > 2 ? 1 : 0
-        guard parts.indices.contains(index), let first = parts[index].first?["text"].string else { return nil }
-        return Formatting.number(first)
+        let texts = segments(header["secondSubtitle"].runs).map(text)
+        if let count = texts.lazy.filter(YouTubeLocale.isSongCount).compactMap(Formatting.number).first {
+            return count
+        }
+        let index = texts.count > 2 ? 1 : 0
+        guard texts.indices.contains(index), !YouTubeLocale.isViewCount(texts[index]) else { return nil }
+        return Formatting.number(texts[index])
     }
 
     static func description(_ header: JSON) -> String? {

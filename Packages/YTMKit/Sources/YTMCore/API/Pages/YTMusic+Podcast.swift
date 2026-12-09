@@ -1,25 +1,23 @@
 import Foundation
 
 extension YTMusic {
-    /// The show page's header, episodes from its playlist for exact lengths and dates
     func podcastPage(_ id: String) async throws -> Page {
-        async let show = try? asAccount(true) { try await self.innerTube.browse(Renderers.showPrefix + id, authenticated: $0) }
-        var page = try await playlistPage(id)
+        let locale = innerTube.currentLocale()
+        async let show = try? asAccount(true) { try await self.innerTube.browse(Renderers.showPrefix + id, authenticated: $0, locale: locale) }
+        var page = try await playlistPage(id, locale: locale)
         if let response = await show?.response, let header = Renderers.podcastHeader(response, id: id, episodes: page.header) {
             page.header = header
         } else {
-            // The playlist's header stands in
             page.header?.label = String(localized: "Podcast")
             page.header?.radioId = nil
         }
         return page
     }
 
-    /// New episodes from the account's shows above the shows, fetched together, the episodes left out should theirs fail
-    func podcastsPage(_ header: PageHeader, _ sorts: [LibraryList: LibrarySort]) async throws -> Page {
-        async let new = try? playlistPage(BuiltInPlaylist.newEpisodes)
-        // It has its own section
-        let shows = try await libraryCards(libraryShelf(.podcasts, sorts), all: true).filter { $0.id != BuiltInPlaylist.newEpisodes }
+    func podcastsPage(_ header: PageHeader, _ sorts: [LibraryList: LibrarySort], locale: ContentLocale? = nil) async throws -> Page {
+        let locale = locale ?? innerTube.currentLocale()
+        async let new = try? playlistPage(BuiltInPlaylist.newEpisodes, locale: locale)
+        let shows = try await libraryCards(libraryShelf(.podcasts, sorts, locale: locale), all: true, locale: locale).filter { $0.id != BuiltInPlaylist.newEpisodes }
         let episodes = await new
         let sections: [Section?] = [
             .tracks(
