@@ -66,8 +66,8 @@ enum CardSubtitles: Sendable {
 enum AlbumType: Sendable {
     case album, ep, single, audiobook, show
 
-    init?(label: String) {
-        guard let type = YouTubeLocale.albumType(for: label) else { return nil }
+    init?(label: String, language: String) {
+        guard let type = YouTubeLocale.albumType(for: label, language: language) else { return nil }
         self = type
     }
 
@@ -178,17 +178,13 @@ extension Renderers {
         var current: [JSON] = []
         for run in runs {
             if run["text"].string == " • " {
-                if !current.isEmpty {
-                    segments.append(current)
-                    current.removeAll(keepingCapacity: true)
-                }
+                if !current.isEmpty { segments.append(current) }
+                current = []
             } else {
                 current.append(run)
             }
         }
-        if !current.isEmpty {
-            segments.append(current)
-        }
+        if !current.isEmpty { segments.append(current) }
         return segments
     }
 
@@ -215,8 +211,8 @@ extension Renderers {
         }
     }
 
-    static func unlinkedArtists(_ segments: [[JSON]]) -> [ArtistRef] {
-        guard let segment = segments.first(where: { !YouTubeLocale.isTypeLabel(text($0)) }) else { return [] }
+    static func unlinkedArtists(_ segments: [[JSON]], language: String) -> [ArtistRef] {
+        guard let segment = segments.first(where: { !YouTubeLocale.isTypeLabel(text($0), language: language) }) else { return [] }
         return unlinkedArtists(in: segment)
     }
 

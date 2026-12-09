@@ -271,19 +271,8 @@ final class AppModel {
         }
         // The saved sorts arriving at launch change no order
         var sortsRead = false
-        var lastLocale: (language: String?, region: String?)?
         for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases, contentLocale) in changes {
-            if library.read {
-                if let previous = lastLocale {
-                    if previous.language != contentLocale.language || previous.region != contentLocale.region {
-                        lastLocale = contentLocale
-                        await contentLocaleChanged(language: contentLocale.language, region: contentLocale.region)
-                    }
-                } else {
-                    lastLocale = contentLocale
-                    _ = api.setContentLocale(language: contentLocale.language, region: contentLocale.region)
-                }
-            }
+            if library.read { contentLocaleChanged(language: contentLocale.language, region: contentLocale.region) }
             if library.sorts != librarySorts {
                 if sortsRead { reorder(from: librarySorts, to: library.sorts) }
                 librarySorts = library.sorts
@@ -320,12 +309,12 @@ final class AppModel {
     /// One refresh shared by Release Radar and Explore, so the day's reads are spent once, the saved radar read
     /// first for each account, left to finish as the day's reads are few
     func refreshReleaseRadar() async {
-        guard pageGeneration > 0 else { return }
-        let refresh = radarRefresh ?? Task { [generation = pageGeneration] in
-            defer { if generation == pageGeneration { radarRefresh = nil } }
+        guard accountGeneration > 0 else { return }
+        let refresh = radarRefresh ?? Task { [generation = accountGeneration] in
+            defer { if generation == accountGeneration { radarRefresh = nil } }
             if radarFor != generation {
                 let saved = await api.savedReleaseRadar()
-                guard generation == pageGeneration else { return }
+                guard generation == accountGeneration else { return }
                 (releaseRadar, radarFor) = (saved, generation)
             }
             guard let radar = releaseRadar else { return }
@@ -338,9 +327,9 @@ final class AppModel {
             let heard = recent + played.filter { !ids.contains($0.id) }
             // Shown as each read finds some, as a first fill takes a while
             let fresh = await api.refreshReleaseRadar(radar, library: library, sorts: librarySorts, heard: heard, at: .now) { found in
-                await MainActor.run { if generation == self.pageGeneration { self.releaseRadar = found } }
+                await MainActor.run { if generation == self.accountGeneration { self.releaseRadar = found } }
             }
-            guard generation == pageGeneration else { return }
+            guard generation == accountGeneration else { return }
             if fresh.radar != radar { api.saveReleaseRadar(fresh.radar) }
             (releaseRadar, radarOffline, radarRead) = (fresh.radar, fresh.offline, true)
         }
@@ -354,9 +343,9 @@ final class AppModel {
     func readLibraryArtists() async {
         guard isSignedIn, newReleases == .yourArtists, artistsReadFor != artistsAsked else { return }
         let last = songsReadFor == songsAsked ? libraryArtists : nil
-        let read = artistsRead ?? Task { [api, generation = pageGeneration, asked = artistsAsked, songs = songsAsked] in
+        let read = artistsRead ?? Task { [api, generation = accountGeneration, asked = artistsAsked, songs = songsAsked] in
             let artists = try? await api.libraryArtists(keeping: last)
-            guard generation == pageGeneration, !Task.isCancelled else { return }
+            guard generation == accountGeneration, !Task.isCancelled else { return }
             if let artists { (libraryArtists, artistsReadFor, songsReadFor) = (artists, asked, songs) }
             artistsRead = nil
         }
@@ -443,36 +432,22 @@ final class AppModel {
         try? await Task.sleep(for: Self.signInRecheckAfter)
     }
 
-    private func dropPages(keepAccountCaches: Bool = false, clearArtists: Bool = true) {
+    private func dropPages() {
         pageCache.removeAll()
         pageLoads.values.forEach { $0.cancel() }
         pageLoads.removeAll()
         pageRefreshes.values.forEach { $0.cancel() }
         pageRefreshes.removeAll()
         homeAhead.take()?.cancel()
-        if keepAccountCaches {
-            if clearArtists {
-                libraryArtistsChanged(songs: false)
-                libraryArtists = nil
-            }
-            api.forgetSavedContentPages()
-        } else {
-            libraryArtistsChanged(songs: true)
-            libraryArtists = nil
-            radarRefresh.take()?.cancel()
-            (releaseRadar, radarRead, radarOffline) = (nil, false, false)
-            api.forgetSavedPages()
-        }
         pageGeneration += 1
     }
 
-    private func contentLocaleChanged(language: String?, region: String?) async {
+    private func contentLocaleChanged(language: String?, region: String?) {
         let changed = api.setContentLocale(language: language, region: region)
-        guard changed.languageChanged || changed.regionChanged else { return }
-        if changed.regionChanged {
-            await api.forgetVisitorData()
-        }
-        dropPages(keepAccountCaches: true, clearArtists: changed.languageChanged)
+        guard changed.language || changed.region else { return }
+        api.forgetSavedContentPages()
+        dropPages()
+        if changed.language { libraryArtistsChanged(songs: true) }
     }
 
     /// Drops everything the last account loaded. `quietly`, as for a rejected sign-in, skips the toast and tab switch.
@@ -485,7 +460,12 @@ final class AppModel {
         renewSignInWhenDue()
         // It may be another account's.
         settings.value.account = nil
+        api.forgetSavedPages()
         dropPages()
+        libraryArtistsChanged(songs: true)
+        libraryArtists = nil
+        radarRefresh.take()?.cancel()
+        (releaseRadar, radarRead, radarOffline) = (nil, false, false)
         accountGeneration += 1
         if !quietly {
             sheet = nil

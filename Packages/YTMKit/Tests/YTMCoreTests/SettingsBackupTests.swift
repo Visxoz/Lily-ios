@@ -180,8 +180,9 @@ import Testing
         let restored = Settings().restoring(exported)
         #expect(restored.contentLanguage == "ja" && restored.contentRegion == "JP")
 
-        let invalidBackup = file(#"{"contentLanguage": "zz", "contentRegion": "AD"}"#)
-        let preserved = try SettingsBackup.settings(from: invalidBackup, over: settings)
-        #expect(preserved.contentLanguage == "ja" && preserved.contentRegion == "JP")
+        let older = try SettingsBackup.settings(from: SettingsBackup.data(of: Settings()), over: settings)
+        #expect(older.contentLanguage == "ja" && older.contentRegion == "JP", "a backup without them keeps the phone's")
+        let invalid = try SettingsBackup.settings(from: file(#"{"contentLanguage": "zz", "contentRegion": "AD"}"#), over: settings)
+        #expect(invalid.contentLanguage == "ja" && invalid.contentRegion == "JP", "codes YouTube refuses are skipped")
     }
 }

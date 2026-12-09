@@ -24,7 +24,7 @@ private struct PageBody: View {
     /// The app went to the background with the page on screen, so the next visit is a return to the app, not the page.
     @State private var backgrounded = false
 
-    /// A new account or a return from the background, as Home may have aged; Control Centre and the like leave the app
+    /// A new account, music language or region, or a return from the background, as Home may have aged; Control Centre and the like leave the app
     /// in the foreground.
     private struct Visit: Hashable {
         let page: Int
@@ -127,7 +127,7 @@ private struct PageBody: View {
             if app.refetched(from: old, to: new).contains(route) { Task { await model.refresh(in: app) } }
         }
         // Library's artists once a session, and Release Radar's due artists on each visit
-        .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.pageGeneration, app.artistsAsked] : nil) {
+        .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.accountGeneration, app.artistsAsked] : nil) {
             // A task runs on every appear whatever its id
             guard route.listsNewReleases, app.isSignedIn, app.newReleases == .yourArtists else { return }
             async let artists: Void = app.readLibraryArtists()

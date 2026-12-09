@@ -34,7 +34,7 @@ private let next = #"""
 
 @Suite struct RadioTests {
     @Test func readsTheQueuePanel() throws {
-        let tracks = try Renderers.queue(in: JSON(data: Data(next.utf8)))
+        let tracks = try Renderers.queue(in: JSON(data: Data(next.utf8)), language: InnerTube.english)
         #expect(tracks.map(\.id) == ["pRIZohFFOMo", "yPYZpwSpKmA", "a8dzSKRtctU"])
 
         let song = tracks[0]
@@ -57,7 +57,7 @@ private let next = #"""
     }
 
     @Test func noQueueIsNoRadio() throws {
-        #expect(throws: YTMError.self) { try Renderers.queue(in: JSON(data: Data("{}".utf8))) }
+        #expect(throws: YTMError.self) { try Renderers.queue(in: JSON(data: Data("{}".utf8)), language: InnerTube.english) }
     }
 
     @Test func findsTheLyricsTab() throws {

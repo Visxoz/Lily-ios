@@ -98,7 +98,7 @@ extension Renderers {
         }
         let artists = artistRuns.map { runs -> [ArtistRef] in
             let linked = linkedArtists(runs)
-            return linked.isEmpty ? unlinkedArtists([runs]) : linked
+            return linked.isEmpty ? unlinkedArtists([runs], language: language) : linked
         } ?? []
 
         let ref = AlbumRef(id: id, name: title)
@@ -124,9 +124,9 @@ extension Renderers {
 
         return AlbumDetails(
             ref: ref,
-            type: subtitle.first.flatMap { AlbumType(label: text($0)) } ?? .album,
+            type: subtitle.first.flatMap { AlbumType(label: text($0), language: language) } ?? .album,
             artists: artists,
-            year: yearRuns.flatMap { Formatting.year(text($0)) }.flatMap(Int.init),
+            year: yearRuns.flatMap { Formatting.year(text($0)) },
             description: description(header),
             cover: Thumbnail.list(in: header),
             playlistId: albumPlaylistId(response, header: header),

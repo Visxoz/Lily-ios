@@ -117,10 +117,8 @@ import Testing
         #expect(Formatting.number("1,204 曲") == 1204)
         #expect(Formatting.number("12곡") == 12)
 
-        #expect(Formatting.year("2026") == "2026" && Formatting.isYear("2026"))
-        #expect(Formatting.year("2026年") == "2026" && Formatting.isYear("2026年"))
-        #expect(Formatting.year("2026년") == "2026" && Formatting.isYear("2026년"))
-        #expect(Formatting.year("20260") == nil && !Formatting.isYear("20260"))
+        #expect(Formatting.year("2026") == 2026 && Formatting.year("2026年") == 2026 && Formatting.year("2026년") == 2026)
+        #expect(Formatting.year("20260") == nil && Formatting.year("Album") == nil)
     }
 
     @Test func parsesLocalisedEpisodeDatesAndPassesThroughNonEnglishText() throws {

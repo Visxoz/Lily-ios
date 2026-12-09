@@ -5,6 +5,8 @@ struct ContentLocale: Equatable, Sendable {
     var language: String?
     var region: String?
 
+    static let english = ContentLocale(language: InnerTube.english)
+
     var hl: String {
         if let language, YouTubeLocale.isValidLanguage(language) { return language }
         return InnerTube.appLanguage
@@ -63,8 +65,7 @@ final class InnerTube: Sendable {
         }
     }
 
-    @discardableResult
-    func setLocale(_ locale: ContentLocale) -> (languageChanged: Bool, regionChanged: Bool) {
+    func setLocale(_ locale: ContentLocale) -> (language: Bool, region: Bool) {
         localeState.withLock { state in
             let previous = state
             state = locale
@@ -77,18 +78,16 @@ final class InnerTube: Sendable {
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, retries: Int = InnerTube.retries,
-        watchesSession: Bool = true, fieldMask: String? = nil, localized: Bool = true, locale: ContentLocale? = nil
+        watchesSession: Bool = true, fieldMask: String? = nil, locale: ContentLocale? = nil
     ) async throws -> JSON {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
         let visitorData = if let visitorData { visitorData } else { try await visitor.value() }
-        let active = localized ? (locale ?? currentLocale()) : nil
-        let effectiveHL = active?.hl ?? Self.english
-        let effectiveGL = active?.gl
+        let locale = locale ?? currentLocale()
         var body = body
         var context = body["context"] as? [String: Any] ?? [:]
-        context["client"] = client.context(hl: effectiveHL, gl: effectiveGL, visitorData: visitorData)
+        context["client"] = client.context(hl: locale.hl, gl: locale.gl, visitorData: visitorData)
             .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
         body["context"] = context
         guard JSONSerialization.isValidJSONObject(body) else {

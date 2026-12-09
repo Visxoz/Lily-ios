@@ -82,6 +82,14 @@ public enum YouTubeLocale: Sendable {
         ]),
     ])
 
+    private static let englishAlbumTypes: [String: AlbumType] = [
+        "album": .album, "albums": .album, "ep": .ep, "single": .single, "singles": .single, "audiobook": .audiobook, "show": .show,
+    ]
+
+    private static let englishTypeLabels: Set<String> = [
+        "Song", "Video", "Episode", "Podcast", "Album", "Single", "EP", "Playlist", "Artist", "Profile",
+    ]
+
     private static let typeLabels: Set<String> = Set(albumTypes.keys).union([
         "song", "video", "episode", "podcast", "playlist", "artist", "profile",
         "曲", "動画", "エピソード", "ポッドキャスト", "プレイリスト", "アーティスト", "プロフィール",
@@ -120,7 +128,7 @@ public enum YouTubeLocale: Sendable {
         ("Song mixes", [
             "song mixes", "quick picks", "start radio from a song", "曲のミックス", "クイックピック",
             "曲からラジオを開始", "노래 믹스", "빠른 선곡", "歌曲合辑", "快速点播", "歌曲合輯", "快速點播",
-            "titel-mixe", "kurzauswahl", "mixes de canciones", "selección rápida", "mix de morceaux",
+            "titel-mixe", "song-mixe", "kurzauswahl", "mixes de canciones", "selección rápida", "mix de morceaux",
             "sélection rapide", "mix di brani", "scelte rapide", "mixes de músicas", "escolhas rápidas",
             "миксы песен", "быстрые подборки", "parça mixleri", "hızlı seçimler",
         ]),
@@ -180,7 +188,7 @@ public enum YouTubeLocale: Sendable {
             "es-419": dot(["mil": 3]),
             "de": comma(["tsd": 3, "mio": 6, "mrd": 9, "k": 3, "m": 6]),
             "fr": comma(["k": 3, "m": 6, "md": 9]),
-            "it": comma(["k": 3, "mln": 6, "mld": 9]),
+            "it": comma(["k": 3, "mln": 6, "mld": 9, "mrd": 9]),
             "pt": comma(["mil": 3, "mi": 6, "bi": 9]),
             "ru": comma(["тыс": 3, "млн": 6, "млрд": 9]),
             "tr": comma(["b": 3, "mn": 6, "mr": 9]),
@@ -200,16 +208,17 @@ public enum YouTubeLocale: Sendable {
         RelativeRule(["tr"], suffix: " önce", h: ["sa", "saat"], d: ["gün"], w: ["hf", "hafta"], mo: ["ay"], y: ["yıl", "sene"]),
     ]
 
-    private static let relativeRuleIndexByLanguage: [String: Int] = {
-        var map: [String: Int] = [:]
-        for (idx, rule) in allRelativeRules.enumerated() {
-            for lang in rule.languages { map[lang] = idx }
-        }
-        return map
-    }()
+    private static let relativeRules = index(allRelativeRules.map { ($0, $0.languages) })
 
-    static func albumType(for label: String) -> AlbumType? { albumTypes[normalized(label)] }
-    static func isTypeLabel(_ text: String) -> Bool { typeLabels.contains(normalized(text)) }
+    static func albumType(for label: String, language: String) -> AlbumType? {
+        language == InnerTube.english
+            ? englishAlbumTypes[label.trimmingCharacters(in: .whitespaces).lowercased()]
+            : albumTypes[normalized(label)]
+    }
+
+    static func isTypeLabel(_ text: String, language: String) -> Bool {
+        language == InnerTube.english ? englishTypeLabels.contains(text) : typeLabels.contains(normalized(text))
+    }
     static func isVariousArtists(_ name: String) -> Bool { variousArtists.contains(normalized(name)) }
     static func isOtherVersions(_ title: String) -> Bool { otherVersionsTitles.contains(normalized(title)) }
     static func homeShelfTitle(for title: String) -> String? { homeShelfTitles[normalized(title)] }
@@ -239,7 +248,7 @@ public enum YouTubeLocale: Sendable {
     static func relativeUnit(
         in text: String, language: String
     ) -> (amount: Int, component: Calendar.Component, field: Date.RelativeFormatStyle.Field)? {
-        guard text.contains(where: \.isASCIIDigit) else { return nil }
+        guard let rule = relativeRules[language], text.contains(where: \.isASCIIDigit) else { return nil }
         let trimmed = trimmedSubstring(text)
         guard !trimmed.isEmpty else { return nil }
         var lowered = language == "tr"
@@ -253,16 +262,7 @@ public enum YouTubeLocale: Sendable {
             }
             lowered = String(scalars)
         }
-        let primary = relativeRuleIndexByLanguage[language]
-        if let primary, let parsed = matchRelative(lowered, using: allRelativeRules[primary]) {
-            return parsed
-        }
-        for idx in allRelativeRules.indices where idx != primary {
-            if let parsed = matchRelative(lowered, using: allRelativeRules[idx]) {
-                return parsed
-            }
-        }
-        return nil
+        return matchRelative(lowered, using: rule)
     }
 
     private static func matchRelative(

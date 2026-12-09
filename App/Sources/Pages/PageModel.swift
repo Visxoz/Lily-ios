@@ -23,7 +23,7 @@ final class PageModel {
     private(set) var replacements = 0
 
     @ObservationIgnored private var generation = 0
-    /// The account the page shown was loaded for.
+    /// The page generation the page shown was loaded in, a new account or music language making it old.
     @ObservationIgnored private var shownFor: Int?
     /// The page as YouTube sent it, before recent plays join Home's Speed dial, pins lead Library and its lists are
     /// sorted, so further steps, the cache, the saved feed and change checks use YouTube's
@@ -69,7 +69,7 @@ final class PageModel {
         return YTMusic.homeShelves.filter { !arrived.contains($0.title) }.map(\.layout)
     }
 
-    /// Skips the load if it already holds this account's page, except History each visit, Home while a stand-in shows,
+    /// Skips the load if it already holds this generation's page, except History each visit, Home while a stand-in shows,
     /// any page once `isStale`, and one the cache holds a newer copy of.
     func appear(in app: AppModel, returning: Bool) async {
         guard app.pageGeneration > 0 else { return }
@@ -196,7 +196,7 @@ final class PageModel {
             }
             present(page)
         } catch {
-            // A change of account cancels the last account's requests, whose failure is no news.
+            // A change of account or music language cancels the last requests, whose failure is no news.
             guard isCurrent(generation, pageGeneration, in: app) else { return }
             // This load dropped any step of the page shown in flight, so the page carries on from where it was.
             guard !Task.isCancelled else {

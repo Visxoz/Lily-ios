@@ -140,6 +140,19 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(titled.layout == .speedDial, "known by its title when it leads nowhere, as the feed usually sends it")
     }
 
+    @Test func knowsAnUntranslatedSpeedDialByItsAvatarOutsideEnglish() throws {
+        let avatar = #"{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Unknown"}]},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/a","width":60,"height":60}]}}}}},"contents":[\#(mixTile)]}}"#
+        let page = try json(#"{"continuationContents":{"sectionListContinuation":{"contents":[\#(avatar)]}}}"#)
+        guard case .cards(let dial)? = HomeFeed.nextPage(page, language: "ja").sections.first,
+              case .cards(let english)? = HomeFeed.nextPage(page).sections.first
+        else {
+            Issue.record("expected a card shelf")
+            return
+        }
+        #expect(dial.title == "Speed dial" && dial.layout == .speedDial)
+        #expect(english.title == "Unknown" && english.layout == .carousel, "English keeps to titles")
+    }
+
     private func shelf(_ title: String, _ ids: [String], layout: CardLayout = .carousel) -> Section {
         .cards(CardSection(title: title, cards: ids.map { Card(kind: .album, id: $0, title: $0) }, layout: layout))
     }

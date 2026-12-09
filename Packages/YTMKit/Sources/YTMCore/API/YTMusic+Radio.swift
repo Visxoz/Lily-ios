@@ -4,15 +4,17 @@ extension YTMusic {
     /// Asked as the account when signed in, so private playlists' radios play.
     @concurrent
     public func radio(playlistId: String) async throws -> [Track] {
-        let next = try await innerTube.next(["playlistId": playlistId, "params": Self.radioParams], authenticated: true)
-        return try Renderers.queue(in: next)
+        let locale = innerTube.currentLocale()
+        let next = try await innerTube.next(["playlistId": playlistId, "params": Self.radioParams], authenticated: true, locale: locale)
+        return try Renderers.queue(in: next, language: locale.hl)
     }
 
     /// 50 tracks, without the song itself, which callers queue first.
     @concurrent
     public func radio(videoId: String) async throws -> [Track] {
-        let next = try await innerTube.next(["playlistId": "RDAMVM" + videoId, "params": Self.radioParams], authenticated: false)
-        return try Renderers.queue(in: next)
+        let locale = innerTube.currentLocale()
+        let next = try await innerTube.next(["playlistId": "RDAMVM" + videoId, "params": Self.radioParams], authenticated: false, locale: locale)
+        return try Renderers.queue(in: next, language: locale.hl)
     }
 
     public static func radioId(forPlaylist id: String) -> String { "RDAMPL" + id }
@@ -22,14 +24,14 @@ extension YTMusic {
 }
 
 extension InnerTube {
-    func next(_ target: [String: String], authenticated: Bool) async throws -> JSON {
+    func next(_ target: [String: String], authenticated: Bool, locale: ContentLocale? = nil) async throws -> JSON {
         var body: [String: Any] = [
             "enablePersistentPlaylistPanel": true,
             "isAudioOnly": true,
             "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
         ]
         body.merge(target) { $1 }
-        return try await post("next", body: body, authenticated: authenticated)
+        return try await post("next", body: body, authenticated: authenticated, locale: locale)
     }
 }
 
@@ -40,7 +42,7 @@ extension Renderers {
     }
 
     /// Fails when there is no queue, which is how YouTube answers for a radio it can't make.
-    static func queue(in next: JSON) throws -> [Track] {
+    static func queue(in next: JSON, language: String) throws -> [Track] {
         guard let panel = watchNextTabs(next).lazy
             .map({ $0["content", "musicQueueRenderer", "content", "playlistPanelRenderer"] })
             .first(where: \.exists)
@@ -48,12 +50,12 @@ extension Renderers {
         return panel["contents"].array.compactMap { item in
             // Signed in, a song with a music video comes wrapped with it; the song is the primary one.
             let direct = item["playlistPanelVideoRenderer"]
-            return queueTrack(direct.exists ? direct : item["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"])
+            return queueTrack(direct.exists ? direct : item["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"], language: language)
         }
     }
 
     /// The byline's first part names the artists and, for songs, the second the album.
-    static func queueTrack(_ renderer: JSON) -> Track? {
+    static func queueTrack(_ renderer: JSON, language: String) -> Track? {
         guard let id = renderer["videoId"].string, !id.isEmpty,
               let title = renderer["title"].text, !title.isEmpty
         else { return nil }
@@ -69,7 +71,7 @@ extension Renderers {
         return Track(
             id: id,
             title: title,
-            artists: artists(byline, type: type, else: [byline]),
+            artists: artists(byline, type: type, language: language, else: [byline]),
             album: isVideo ? nil : segments.dropFirst().first.flatMap(album),
             duration: renderer["lengthText"].text.flatMap(Formatting.seconds),
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),

@@ -13,7 +13,7 @@ extension Renderers {
             if watch["playlistId"].string?.hasPrefix("RDQM") == true { return nil }
             let type = musicVideoType(watch)
             let track = Track(
-                id: videoId, title: title, artists: artists(subtitle, type: type, else: segments(subtitle)),
+                id: videoId, title: title, artists: artists(subtitle, type: type, language: context.language, else: segments(subtitle)),
                 thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
                 isVideo: isVideo(type: type, context: context) ?? false, isUpload: type == uploadType,
                 isExplicit: isExplicit(renderer["subtitleBadges"].array),
@@ -86,15 +86,18 @@ extension Renderers {
         let segments = segments(runs).map { (runs: $0, text: text($0)) }
         switch kind {
         case .album:
-            let type = segments.lazy.compactMap { AlbumType(label: $0.text) }.first ?? context.albumType
+            let type = segments.lazy.compactMap { AlbumType(label: $0.text, language: context.language) }.first ?? context.albumType
             let year = segments.lazy.compactMap { segment in Formatting.year(segment.text).map { (raw: segment.text, year: $0) } }.first
             var artists = linkedArtists(runs)
-            if artists.isEmpty, let names = segments.first(where: { $0.text != year?.raw && !YouTubeLocale.isTypeLabel($0.text) }) {
+            if artists.isEmpty, let names = segments.first(where: {
+                $0.text != year?.raw && AlbumType(label: $0.text, language: context.language) == nil
+                    && !YouTubeLocale.isTypeLabel($0.text, language: context.language)
+            }) {
                 artists = unlinkedArtists(in: names.runs)
             }
             if artists.isEmpty { artists = context.artists }
             let names = ArtistRef.joined(artists)
-            return [type.label, names.isEmpty ? nil : names, year?.year].compactMap(\.self).joined(separator: " • ")
+            return [type.label, names.isEmpty ? nil : names, year.map { String($0.year) }].compactMap(\.self).joined(separator: " • ")
         case .artist:
             if let songs = songCount(segments.lazy.map(\.text)) { return Formatting.songs(songs) }
             let count = segments.lazy.compactMap { Formatting.count($0.text, language: context.language) }.first
@@ -105,7 +108,7 @@ extension Renderers {
             let songs = byYouTube ? songCount(segments.lazy.map(\.text)) : nil
             return [String(localized: "Playlist"), channel, songs.map(Formatting.songs)].compactMap(\.self).joined(separator: " • ")
         case .podcast:
-            let author = segments.first { !YouTubeLocale.isTypeLabel($0.text) }?.text
+            let author = segments.first { !YouTubeLocale.isTypeLabel($0.text, language: context.language) }?.text
             return [String(localized: "Podcast"), author].compactMap(\.self).joined(separator: " • ")
         case .genre, .song:
             return text(runs)

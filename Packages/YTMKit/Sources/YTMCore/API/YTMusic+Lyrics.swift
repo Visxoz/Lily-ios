@@ -83,9 +83,10 @@ extension YTMusic {
     /// The track with its length, which the other sites need and home tiles lack, and the `next` answer read for it.
     private func withLength(_ track: Track) async throws -> (Track, JSON?) {
         guard track.duration == nil else { return (track, nil) }
-        let next = try await innerTube.next(["videoId": track.id], authenticated: false)
+        let locale = innerTube.currentLocale()
+        let next = try await innerTube.next(["videoId": track.id], authenticated: false, locale: locale)
         var known = track
-        known.duration = (try? Renderers.queue(in: next))?.first { $0.id == track.id }?.duration
+        known.duration = (try? Renderers.queue(in: next, language: locale.hl))?.first { $0.id == track.id }?.duration
         return (known, next)
     }
 

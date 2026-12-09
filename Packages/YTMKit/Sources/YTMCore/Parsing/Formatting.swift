@@ -320,19 +320,13 @@ public enum Formatting {
         return value
     }
 
-    static func year(_ text: String) -> String? {
+    static func year(_ text: String) -> Int? {
         var body = text[...]
         while let first = body.first, first.isWhitespace { body = body.dropFirst() }
         while let last = body.last, last.isWhitespace { body = body.dropLast() }
-        if body.last == "年" || body.last == "년" {
-            body = body.dropLast()
-        }
+        if body.last == "年" || body.last == "년" { body = body.dropLast() }
         guard body.utf8.count == 4, body.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
-        return body.startIndex == text.startIndex && body.endIndex == text.endIndex ? text : String(body)
-    }
-
-    static func isYear(_ text: String) -> Bool {
-        year(text) != nil
+        return Int(body)
     }
 
     static func number(_ text: String) -> Int? {

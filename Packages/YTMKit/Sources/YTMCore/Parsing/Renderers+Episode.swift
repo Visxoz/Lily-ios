@@ -7,9 +7,9 @@ extension Renderers {
     static let showPrefix = "MPSP"
 
     /// An episode's show, else linked artists, else the names first in `segments`
-    static func artists(_ runs: [JSON], type: String?, else segments: @autoclosure () -> [[JSON]]) -> [ArtistRef] {
+    static func artists(_ runs: [JSON], type: String?, language: String, else segments: @autoclosure () -> [[JSON]]) -> [ArtistRef] {
         let artists = type == episodeType ? shows(runs) : linkedArtists(runs)
-        return artists.isEmpty ? unlinkedArtists(segments()) : artists
+        return artists.isEmpty ? unlinkedArtists(segments(), language: language) : artists
     }
 
     /// No ID, as a show is no artist page
@@ -28,10 +28,10 @@ extension Renderers {
         }.first
     }
 
-    static func episodeDetails(_ segments: [[JSON]], language: String = InnerTube.english) -> (text: String, day: Date?) {
+    static func episodeDetails(_ segments: [[JSON]], language: String) ->(text: String, day: Date?) {
         let texts = segments.filter { segment in !segment.contains { $0["navigationEndpoint"].exists } }
             .map(text)
-            .filter { !YouTubeLocale.isTypeLabel($0) && Formatting.seconds($0) == nil }
+            .filter { !YouTubeLocale.isTypeLabel($0, language: language) && Formatting.seconds($0) == nil }
         return (
             texts.map { Formatting.episodeText($0, language: language) }.joined(separator: " • "),
             texts.lazy.compactMap { Formatting.episodeDay($0, language: language) }.first
@@ -43,8 +43,7 @@ extension Renderers {
               let title = renderer["title"].text, !title.isEmpty
         else { return nil }
         let length = renderer["playbackProgress", "musicPlaybackProgressRenderer", "durationText"].runs.last?["text"].string
-        let parts = segments(renderer["subtitle"].runs).map(text)
-        let date = parts.last { !YouTubeLocale.isViewCount($0) }
+        let date = segments(renderer["subtitle"].runs).map(text).first { !YouTubeLocale.isViewCount($0) }
         let show = renderer["secondTitle"].runs
         var track = Track(
             id: id, title: title, artists: shows(show),

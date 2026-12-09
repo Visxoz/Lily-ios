@@ -61,6 +61,11 @@ extension YTMusic {
     private static let newestFirst = "ggMIegYQARoCAQI%3D"
 }
 
+extension Renderers {
+    fileprivate static let singlesParams = "ggMIegYIAhoCAQI%3D"
+    fileprivate static let albumsParams = "ggMIegYIARoCAQI%3D"
+}
+
 struct ArtistRelease {
     var card: Card
     var type: AlbumType
@@ -137,9 +142,9 @@ extension Renderers {
             guard let title = shelfHeader["title"].text, !title.isEmpty else { continue }
             let more = route(shelfHeader["moreContentButton", "buttonRenderer", "navigationEndpoint"])
             context.albumType = switch more {
-            case .browse(_, let params)? where params == "ggMIegYIAhoCAQI%3D": .single
-            case .browse(_, let params)? where params == "ggMIegYIARoCAQI%3D": .album
-            default: AlbumType(label: title) ?? (YouTubeLocale.isSinglesShelf(title) ? .single : .album)
+            case .browse(_, let params)? where params == singlesParams: .single
+            case .browse(_, let params)? where params == albumsParams: .album
+            default: AlbumType(label: title, language: language) ?? (YouTubeLocale.isSinglesShelf(title) ? .single : .album)
             }
             for item in carousel["contents"].array {
                 switch Renderers.item(item, context: context) {
@@ -149,7 +154,7 @@ extension Renderers {
                 case .card(let card)?:
                     switch card.kind {
                     case .album:
-                        let type = releaseType(item["musicTwoRowItemRenderer"]) ?? context.albumType
+                        let type = releaseType(item["musicTwoRowItemRenderer"], language: context.language) ?? context.albumType
                         artist.releases.append(ArtistRelease(card: card, type: type))
                         if context.albumType == .single || context.albumType == .ep {
                             artist.singlesMore = artist.singlesMore ?? more
@@ -173,11 +178,11 @@ extension Renderers {
 
     static func release(_ wrapped: JSON, context: ItemContext) -> ArtistRelease? {
         guard case .card(let card)? = item(wrapped, context: context), card.kind == .album else { return nil }
-        return ArtistRelease(card: card, type: releaseType(wrapped["musicTwoRowItemRenderer"]) ?? context.albumType)
+        return ArtistRelease(card: card, type: releaseType(wrapped["musicTwoRowItemRenderer"], language: context.language) ?? context.albumType)
     }
 
-    private static func releaseType(_ tile: JSON) -> AlbumType? {
-        segments(tile["subtitle"].runs).lazy.compactMap { AlbumType(label: text($0)) }.first
+    private static func releaseType(_ tile: JSON, language: String) -> AlbumType? {
+        segments(tile["subtitle"].runs).lazy.compactMap { AlbumType(label: text($0), language: language) }.first
     }
 
     /// Field 3 of the base64 protobuf: the artist's own ID when the page was asked for by an alias.

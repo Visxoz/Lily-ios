@@ -96,7 +96,8 @@ struct AppearanceSettings: View {
     }()
 
     private static func languageName(_ code: String) -> String {
-        Locale.current.localizedString(forIdentifier: code)?.localizedCapitalized ?? code
+        guard let name = Locale.current.localizedString(forIdentifier: code) else { return code }
+        return name.prefix(1).localizedUppercase + name.dropFirst()
     }
 
     private func swipeRow(_ label: LocalizedStringResource, detail: LocalizedStringResource? = nil, _ selection: Binding<SwipeAction>) -> some View {

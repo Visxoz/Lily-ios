@@ -426,11 +426,7 @@ extension KeyedDecodingContainer {
     }
 
     func readOptional<T: Decodable>(_ value: inout T?, _ key: Key, valid: (T) -> Bool) {
-        if (try? decodeNil(forKey: key)) == true {
-            value = nil
-        } else if let decoded = try? decodeIfPresent(T.self, forKey: key), valid(decoded) {
-            value = decoded
-        }
+        if let decoded = try? decodeIfPresent(T.self, forKey: key), valid(decoded) { value = decoded }
     }
 
     /// One by one so a bad element loses only itself, nil without the key

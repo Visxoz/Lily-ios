@@ -17,8 +17,7 @@ public final class YTMusic: Sendable {
         innerTube = InnerTube(auth: auth, store: store)
     }
 
-    @discardableResult
-    public func setContentLocale(language: String?, region: String?) -> (languageChanged: Bool, regionChanged: Bool) {
+    public func setContentLocale(language: String?, region: String?) -> (language: Bool, region: Bool) {
         innerTube.setLocale(ContentLocale(language: language, region: region))
     }
 

@@ -223,7 +223,24 @@ private let homePage = #"""
          "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_zh","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
         """#)
         #expect(Renderers.twoRowCard(zhCompilation, context: ItemContext(language: "zh-Hans"))?.subtitle == "Album • 2024")
-        #expect(Renderers.unlinkedArtists([[try json(#"{"text":"群星"}"#)]]).isEmpty)
+        #expect(Renderers.unlinkedArtists([[try json(#"{"text":"群星"}"#)]], language: "zh-Hans").isEmpty)
+
+        let program = try json(#"""
+        {"title":{"runs":[{"text":"Mixtape"}]},"subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"Program"},{"text":" • "},{"text":"2024"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_en","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        """#)
+        let english = ItemContext(language: InnerTube.english)
+        #expect(Renderers.twoRowCard(program, context: english)?.subtitle == "Album • Program • 2024", "another language's label is an English name")
+        #expect(AlbumType(label: "Program", language: InnerTube.english) == nil)
+        #expect(AlbumType(label: "Program", language: "tr") == .show)
+        let audiobook = try json(#"""
+        {"title":{"runs":[{"text":"Memoir"}]},"subtitle":{"runs":[{"text":"Audiobook"},{"text":" • "},{"text":"Jane Doe"},{"text":" • "},{"text":"2024"}]},
+         "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_ab","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        """#)
+        #expect(Renderers.twoRowCard(audiobook, context: english)?.subtitle == "Audiobook • Jane Doe • 2024")
+        let titel = [[try json(#"{"text":"Titel"}"#)], [try json(#"{"text":"Kraftklub"}"#)]]
+        #expect(Renderers.unlinkedArtists(titel, language: "de").map(\.name) == ["Kraftklub"])
+        #expect(Renderers.unlinkedArtists(titel, language: InnerTube.english).map(\.name) == ["Titel"])
 
         let deTop = try json(#"""
         {"musicCardShelfRenderer":{"title":{"runs":[{"text":"Rammstein"}]},

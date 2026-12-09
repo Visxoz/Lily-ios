@@ -80,7 +80,7 @@ extension YTMusic {
     private func uploadDate(of video: String) async throws -> Date? {
         Self.publishDate(try await innerTube.post(
             "player", body: ["videoId": video], authenticated: false,
-            fieldMask: "microformat.microformatDataRenderer.publishDate", localized: false
+            fieldMask: "microformat.microformatDataRenderer.publishDate", locale: .english
         ))
     }
 

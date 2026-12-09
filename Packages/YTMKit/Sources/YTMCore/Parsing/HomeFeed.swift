@@ -74,7 +74,7 @@ enum HomeFeed {
                 if !shelfOrder.contains(shelf.title), isSongMixes(wrapped) { shelf.title = songMixesTitle }
                 return .tracks(shelf)
             case .cards(var shelf):
-                if !shelf.cards.isEmpty, !shelfOrder.contains(shelf.title), hasAvatarHeader(wrapped) {
+                if language != InnerTube.english, !shelf.cards.isEmpty, !shelfOrder.contains(shelf.title), hasAvatarHeader(wrapped) {
                     shelf.title = speedDialTitle
                     shelf.layout = .speedDial
                 }

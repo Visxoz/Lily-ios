@@ -26,7 +26,7 @@ extension Renderers {
         let type = musicVideoType(watch)
         let dated = type == episodeType ? episodeDetails(getSegments(), language: context.language) : nil
         let episode = dated?.text
-        var artists = episode == nil ? Self.artists(details, type: type, else: getSegments()) : shows(details)
+        var artists = episode == nil ? Self.artists(details, type: type, language: context.language, else: getSegments()) : shows(details)
         if artists.isEmpty { artists = episode == nil ? context.artists : linkedArtists(details) }
         let fixed = renderer["fixedColumns"][0]
         let duration = columnText(fixed).text.flatMap(Formatting.seconds)

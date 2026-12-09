@@ -156,13 +156,14 @@ import Testing
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-locale-\(UUID().uuidString)"))
         let tube = InnerTube(auth: GoogleAuth(), store: store)
         let initial = tube.setLocale(ContentLocale(language: nil, region: nil))
-        #expect(!initial.languageChanged && !initial.regionChanged)
+        #expect(!initial.language && !initial.region)
         let sameEffective = tube.setLocale(ContentLocale(language: InnerTube.appLanguage, region: nil))
-        #expect(!sameEffective.languageChanged && !sameEffective.regionChanged)
+        #expect(!sameEffective.language && !sameEffective.region)
         let langChange = tube.setLocale(ContentLocale(language: InnerTube.appLanguage == "ja" ? "de" : "ja", region: nil))
-        #expect(langChange.languageChanged && !langChange.regionChanged)
+        #expect(langChange.language && !langChange.region)
         let regionChange = tube.setLocale(ContentLocale(language: InnerTube.appLanguage == "ja" ? "de" : "ja", region: "JP"))
-        #expect(!regionChange.languageChanged && regionChange.regionChanged)
+        #expect(!regionChange.language && regionChange.region)
+        #expect(ContentLocale.english.hl == "en" && ContentLocale.english.gl == nil, "player and stats requests stay English")
     }
 }
 

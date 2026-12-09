@@ -74,7 +74,7 @@ import Testing
         #expect(await counter.calls == 2)
     }
 
-    @Test func clearAndKeyChangesDropCachedValueForNextFetch() async throws {
+    @Test func aNewKeyDropsTheCachedValue() async throws {
         let counter = Counter()
         let cache = SessionCache<String, Int>()
         let fetch: @Sendable () async throws -> Int = { await counter.next() }
@@ -82,8 +82,7 @@ import Testing
         #expect(try await cache.value(for: "en", fetch) == 1)
         #expect(try await cache.value(for: "ja", fetch) == 2)
         #expect(try await cache.value(for: "ja", fetch) == 2)
-        await cache.clear()
-        #expect(try await cache.value(for: "ja", fetch) == 3)
+        #expect(try await cache.value(for: "en", fetch) == 3, "only the latest key is kept")
         #expect(await counter.calls == 3)
     }
 

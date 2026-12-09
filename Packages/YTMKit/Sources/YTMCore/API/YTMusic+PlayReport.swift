@@ -10,7 +10,7 @@ extension YTMusic {
         let client = ClientProfile.webRemix
         let cookie = try await statsCookie()
         let kept = PlayTrackings.shared.withLock { $0.take(videoId: videoId, login: PlayReport.login(cookie), at: .now) }
-        let player = if let kept { kept } else { try await innerTube.post("player", body: ["videoId": videoId], client: client, localized: false) }
+        let player = if let kept { kept } else { try await innerTube.post("player", body: ["videoId": videoId], client: client, locale: .english) }
         // Both pings carry the same nonce, which ties the watch time to the play.
         let cpn = PlayReport.cpn()
         guard let url = PlayReport.statsURL(player["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string, client: client.name, cpn: cpn)
