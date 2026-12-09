@@ -56,10 +56,10 @@ extension YTMusic {
 
     /// The create call takes only so many songs, so the rest are added after.
     @concurrent
-    public func createPlaylist(title: String, videoIds: [String]) async throws -> String {
+    public func createPlaylist(title: String, videoIds: [String] = []) async throws -> String {
         let videoIds = try videoIds.map(Self.videoId)
         let first = Array(videoIds.prefix(Self.perRequest))
-        let created = try await edit("playlist/create", ["title": title, "privacyStatus": "PRIVATE", "videoIds": first], retries: 0)
+        let created = try await edit("playlist/create", try Self.createPlaylistBody(title: title, videoIds: first), retries: 0)
         guard let id = created["playlistId"].string, !id.isEmpty else {
             throw YTMError(.parse, String(localized: "YouTube didn't return the new playlist."))
         }
@@ -71,6 +71,13 @@ extension YTMusic {
             }
         }
         return id
+    }
+
+    static func createPlaylistBody(title: String, videoIds: [String]) throws -> [String: Any] {
+        guard let title = Settings.named(title) else { throw YTMError(.refused, String(localized: "A playlist needs a name.")) }
+        var body: [String: Any] = ["title": title, "privacyStatus": "PRIVATE"]
+        if !videoIds.isEmpty { body["videoIds"] = videoIds }
+        return body
     }
 
     /// Removes `tracks`, as its page has them, from one of the account's playlists.
@@ -94,8 +101,7 @@ extension YTMusic {
 
     @concurrent
     public func renamePlaylist(_ playlistId: String, title: String) async throws {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw YTMError(.refused, String(localized: "A playlist needs a name.")) }
+        guard let title = Settings.named(title) else { throw YTMError(.refused, String(localized: "A playlist needs a name.")) }
         try await editPlaylist(playlistId, actions: [["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title]])
     }
 

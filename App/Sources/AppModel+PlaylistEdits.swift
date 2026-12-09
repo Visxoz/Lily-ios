@@ -154,6 +154,22 @@ extension AppModel {
         )
     }
 
+    func createPlaylist(named title: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        savePlaylist { [self, api] in
+            do {
+                let id = try await api.createPlaylist(title: name)
+                showToast("Created \u{201C}\(name)\u{201D}")
+                let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(0))"
+                return Card(kind: .playlist, id: id, title: name, subtitle: subtitle)
+            } catch {
+                showToast("Couldn't create the playlist: \(sentence(for: error))")
+                return nil
+            }
+        }
+    }
+
     func saveQueueAsPlaylist() {
         savePlaylist { [player] in await player.saveQueueAsPlaylist() }
     }

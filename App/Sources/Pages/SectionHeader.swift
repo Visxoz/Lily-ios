@@ -39,6 +39,7 @@ struct SectionHeader: View {
             Group {
                 if importsPlaylists {
                     FolderMenu()
+                    NewPlaylistButton()
                 }
                 if let sortedList {
                     SortMenu(list: sortedList, whole: more == nil) { IconLabel(icon: .sort) }

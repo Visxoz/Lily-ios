@@ -28,12 +28,7 @@ struct PlaylistPickerSheet: View {
                         .disabled(picked.isEmpty)
                     }
                 }
-                .alert("New playlist", isPresented: $naming) {
-                    TextField("Title", text: $title)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Create", action: create)
-                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+                .nameAlert("New playlist", field: "Title", isPresented: $naming, text: $title, create: create)
         }
         .presentationDetents([.medium, .large])
         .task { await load() }
@@ -45,7 +40,10 @@ struct PlaylistPickerSheet: View {
             // One ternary each, as string extraction skips literals in nested ones
             let has: LocalizedStringResource = tracks.count == 1 ? "Has this song" : "Has these songs"
             PickerList {
-                PickerRow(title: "New playlist", new: true) { naming = true }
+                PickerRow(title: "New playlist", new: true) {
+                    title = ""
+                    naming = true
+                }
                 ForEach(playlists) { playlist in
                     let pick: LocalizedStringResource? = picked.contains(playlist.id) ? "Picked" : nil
                     let tick: LocalizedStringResource? = playlist.contains ? has : pick
@@ -133,5 +131,21 @@ struct PlaylistPickerSheet: View {
         // The ones ticked too, so making one never drops them
         saveToPicked(named: title.trimmingCharacters(in: .whitespaces))
         dismiss()
+    }
+}
+
+/// Makes an empty playlist from Library's Playlists header
+struct NewPlaylistButton: View {
+    @Environment(AppModel.self) private var app
+    @State private var naming = false
+    @State private var title = ""
+
+    var body: some View {
+        IconButton(icon: .add) {
+            title = ""
+            naming = true
+        }
+        .accessibilityLabel("New playlist")
+        .nameAlert("New playlist", field: "Title", isPresented: $naming, text: $title) { app.createPlaylist(named: title) }
     }
 }

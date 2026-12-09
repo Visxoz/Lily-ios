@@ -67,4 +67,14 @@ import Testing
         ])
         #expect(PlaylistOption.list(in: try json("{}")) == nil)
     }
+
+    @Test func buildsCreatePlaylistBody() throws {
+        let empty = try YTMusic.createPlaylistBody(title: "  Chill  ", videoIds: [])
+        #expect(empty["title"] as? String == "Chill")
+        #expect(empty["privacyStatus"] as? String == "PRIVATE")
+        #expect(empty["videoIds"] == nil)
+        let filled = try YTMusic.createPlaylistBody(title: "Mix", videoIds: ["dQw4w9WgXcQ"])
+        #expect(filled["videoIds"] as? [String] == ["dQw4w9WgXcQ"])
+        #expect(throws: YTMError.self) { try YTMusic.createPlaylistBody(title: "   ", videoIds: []) }
+    }
 }

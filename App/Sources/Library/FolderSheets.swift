@@ -28,7 +28,7 @@ struct FolderPickerSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .sheetChrome("Move to folder", dismiss: dismiss, theme: theme)
-            .newFolderAlert(isPresented: $naming, name: $name) {
+            .nameAlert("New folder", field: "Name", isPresented: $naming, text: $name) {
                 dismiss()
                 app.newFolder(named: name, filing: card)
             }
@@ -67,18 +67,23 @@ struct FolderMenu: View {
             IconLabel(icon: .folder)
         }
         .accessibilityLabel("Folders")
-        .newFolderAlert(isPresented: $naming, name: $name) { app.newFolder(named: name, filing: nil) }
+        .nameAlert("New folder", field: "Name", isPresented: $naming, text: $name) { app.newFolder(named: name, filing: nil) }
     }
 }
 
 extension View {
-    /// Asks a new folder's name, Create disabled while it is blank
-    func newFolderAlert(isPresented: Binding<Bool>, name: Binding<String>, create: @escaping () -> Void) -> some View {
-        alert("New folder", isPresented: isPresented) {
-            TextField("Name", text: name)
+    /// Asks a new folder's or playlist's name, Create and Return doing nothing while it is blank
+    func nameAlert(
+        _ title: LocalizedStringKey, field: LocalizedStringKey, isPresented: Binding<Bool>, text: Binding<String>,
+        create: @escaping () -> Void
+    ) -> some View {
+        alert(title, isPresented: isPresented) {
+            let blank = { text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            TextField(field, text: text)
+                .onSubmit { if !blank() { create() } }
             Button("Cancel", role: .cancel) {}
             Button("Create", action: create)
-                .disabled(name.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(blank())
         }
     }
 }
