@@ -80,6 +80,30 @@ extension PlaybackEngineTests {
         #expect(song.map { abs(seconds * Fixtures.rate - $0) < 48 } == true, "\(seconds * Fixtures.rate) against \(String(describing: song))")
     }
 
+    /// Verifies both decks' clicks stay aligned and land within `tolerance` frames across a stretched blend
+    private func expectAlignedClicks(
+        in output: [Float], outClicks: [Float], inClicks: [Float], blend: Blend, inOrigin: Int, inScale: Double = 1, tolerance: Int
+    ) throws {
+        let extract = { (samples: [Float], deck: Stretch, origin: Int, scale: Double) in
+            samples.indices.dropFirst().filter { samples[$0] >= 0.1 && samples[$0 - 1] < 0.1 }
+                .map { blend.start + Int(deck.playedFrames(Double($0 - origin) * scale).rounded()) }
+                .filter { $0 - 2_400 >= blend.start && $0 + 2_400 <= blend.start + blend.length }
+        }
+        let (out, into) = (
+            extract(outClicks, blend.decks.outgoing, blend.start, 1),
+            extract(inClicks, blend.decks.incoming, inOrigin, inScale)
+        )
+        #expect(out.count > 8 && into.count > 8, "both decks' beats through the blend")
+        #expect(out.allSatisfy { beat in into.contains { abs($0 - beat) <= tolerance } }, "one beat at a time")
+        for beat in out + into {
+            // The first frame over half the loudest within 50 ms, so the earlier of two clicks apart
+            let near = (beat - 2_400)..<(beat + 2_400)
+            let loudest = near.map { abs(output[$0]) }.max() ?? 0
+            let onset = try #require(near.first { abs(output[$0]) >= loudest / 2 })
+            #expect(abs(onset - beat) <= tolerance, "within \(tolerance) frames at \(beat)")
+        }
+    }
+
     @Test func blendsTwoDecksOnOneClockOntoTheIncomingWhole() async throws {
         let files = try stretched()
         let blend = try await plannedBlend(files)
@@ -87,25 +111,10 @@ extension PlaybackEngineTests {
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
         expectSame(output[480..<blend.start], outgoing[480...], "the first item whole up to the blend")
-        // Each deck's clicks within the blend where its curve plays them
-        let heard = { (clicks: [Float], deck: Stretch, origin: Int) in
-            clicks.indices.dropFirst().filter { clicks[$0] >= 0.1 && clicks[$0 - 1] < 0.1 }
-                .map { blend.start + Int(deck.playedFrames(Double($0 - origin)).rounded()) }
-                .filter { $0 - 2_400 >= blend.start && $0 + 2_400 <= blend.start + blend.length }
-        }
-        let (out, into) = (
-            heard(Self.stretchedClicks.one, blend.decks.outgoing, blend.start),
-            heard(Self.stretchedClicks.two, blend.decks.incoming, incoming.leadingSound)
+        try expectAlignedClicks(
+            in: output, outClicks: Self.stretchedClicks.one, inClicks: Self.stretchedClicks.two,
+            blend: blend, inOrigin: incoming.leadingSound, tolerance: 48
         )
-        #expect(out.count > 8 && into.count > 8, "both decks' beats through the blend")
-        #expect(out.allSatisfy { beat in into.contains { abs($0 - beat) <= 48 } }, "one beat at a time")
-        for beat in out + into {
-            // The first frame over half the loudest within 50 ms, so the earlier of two clicks apart
-            let near = (beat - 2_400)..<(beat + 2_400)
-            let loudest = near.map { abs(output[$0]) }.max() ?? 0
-            let onset = try #require(near.first { abs(output[$0]) >= loudest / 2 })
-            #expect(abs(onset - beat) <= 48, "within 1 ms at \(beat)")
-        }
         expectHandedBack(output, incoming, blend)
         #expect(blend.playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
@@ -266,5 +275,71 @@ extension PlaybackEngineTests {
         let after = await played(blend, to: blend.start + blend.length + 48_000)
         let planned = await after.playback.state { $0.producing?.deck == nil && $0.plan?.from === $0.producing }
         #expect(planned, "planned once drained")
+    }
+
+    @Test func blendsAcrossDifferentSampleRates() async throws {
+        let twoRate = 44_100.0
+        let twoClicks = clicks(126, seconds: 45, rate: twoRate, floor: 0)
+        let files = [
+            "one": try Fixtures.opusWebM(Self.stretchedClicks.one),
+            "two": try Fixtures.aacMP4(twoClicks, rate: twoRate, edited: true),
+        ]
+        let blend = try await plannedBlend(files)
+        let output = await playedOut(blend)
+        let outgoing = try DecodableFile("one", in: files).decode()
+        let incoming = try DecodableFile("two", in: files).decode()
+        expectSame(output[480..<blend.start], outgoing[480...], "the first item whole up to the blend")
+        try expectAlignedClicks(
+            in: output, outClicks: Self.stretchedClicks.one, inClicks: twoClicks,
+            blend: blend, inOrigin: incoming.leadingSound, inScale: Fixtures.rate / twoRate, tolerance: 96
+        )
+        #expect(blend.playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
+    }
+
+    @Test func replansWhenNextSungArrivesBeforeBlendStart() async throws {
+        let files = try stretched()
+        let plainOne = try AudioItem.fixture("one", in: files)
+        let plainTwo = try AudioItem.fixture("two", in: files)
+        var oneAnalyses = AutomixAnalyses()
+        oneAnalyses.tail = .init(end: Int64(60 * Fixtures.rate), analysis: analysed(clicks(120, from: 0.125, for: 30)))
+        var twoAnalyses = AutomixAnalyses()
+        twoAnalyses.intro = analysed(clicks(126, from: 0, for: 30))
+        let one = AudioItem(
+            id: plainOne.id, url: plainOne.url, headers: [:], contentLength: plainOne.contentLength, cacheKey: plainOne.cacheKey,
+            loudnessDB: 0, refresh: plainOne.refresh, analyses: oneAnalyses
+        )
+        let two = AudioItem(
+            id: plainTwo.id, url: plainTwo.url, headers: [:], contentLength: plainTwo.contentLength, cacheKey: plainTwo.cacheKey,
+            loudnessDB: 0, refresh: plainTwo.refresh, analyses: twoAnalyses
+        )
+        let playback = OfflinePlayback(files: files)
+        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
+        playback.engine.send { $0.setNext(two, .automix, session: 1) }
+        for _ in 0..<300 where await playback.state({ $0.plan == nil }) {
+            _ = await playback.render(seconds: 0.1)
+        }
+        let before = try #require(await playback.state { $0.plan?.length }, "initial 4-bar blend with unknown voices")
+        let upgraded = await playback.state { engine -> Int64? in
+            engine.updateNextSung(Sung(current: [0..<10], next: [30..<40]), session: 1)
+            return engine.plan?.length
+        }
+        let after = try #require(upgraded, "replanned blend once timed lyrics arrive")
+        // 4 bars at 123 BPM is around 7.8 s, upgraded to 8 bars around 15.6 s once both songs' singing is known
+        #expect(before < Int64(10 * Fixtures.rate) && after > Int64(14 * Fixtures.rate), "\(before) -> \(after)")
+    }
+
+    @Test func pinsClockToIncomingStartWhenCrossing() async throws {
+        let files = try stretched()
+        let planned = try await plannedBlend(files)
+        let before = await played(planned, to: planned.start - 4_096)
+        let outgoingTime = await before.playback.pinnedPosition()
+        #expect(outgoingTime > 20, "clock sits near the end of the outgoing track before crossing")
+        for _ in 0..<200 where await before.playback.state({ $0.heard?.item.id != "two" }) {
+            _ = await before.playback.state(OfflinePlayback.piece)
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let (heard, incomingTime) = await before.playback.state { ($0.heard?.item.id, $0.clock.position()) }
+        #expect(heard == "two")
+        #expect(incomingTime < 0.5, "clock pinned to the incoming's start at crossing, got \(incomingTime)")
     }
 }

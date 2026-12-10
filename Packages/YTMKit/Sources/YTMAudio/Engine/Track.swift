@@ -12,7 +12,7 @@ final class Track {
     private(set) var isCancelled = false
     private(set) var source: (any PacketSource)?
     private(set) var decoder: PacketDecoder?
-    /// Stereo, at its own rate
+    /// Stereo, at the playback rate
     private(set) var bufferFormat: AVAudioFormat?
     private(set) var failure: AudioFailure?
     /// Its last frame has been decoded, or it failed
@@ -24,6 +24,10 @@ final class Track {
     var stopAt: Int64?
     /// Automix's deck, read in place of the decoder's frames from the blend's start until drained
     private(set) var deck: Stretch.Reader?
+    /// Resamples decoded frames when sharing a player of another rate
+    private var resampler: StereoResampler?
+    /// A rate `matchRate` failed to open a converter for, so planning stops retrying it
+    private var failedRate: Double?
     /// Automix's analyses, kept as each decodes seconds of the file
     var analyses: AutomixAnalyses
     /// Those kept for this play alone, so the next tries again
@@ -58,12 +62,70 @@ final class Track {
         loader.readPosition = 0
     }
 
-    var sampleRate: Double? { decoder?.sampleRate }
-    /// In song frames, through any deck
-    var position: Int64 { deck?.position ?? decoder?.position ?? 0 }
+    /// The file's own sample rate, unaffected by any rate-matching resampler
+    var nativeRate: Double? { decoder?.sampleRate }
+    var sampleRate: Double? { resampler?.target ?? decoder?.sampleRate }
+    /// In output frames, through any deck or resampler
+    var position: Int64 { deck?.position ?? resampler?.position ?? decoder?.position ?? 0 }
 
-    /// The item's length in frames, once its file is complete
-    var length: Int64? { decoder?.length(of: state) }
+    /// The item's length in native frames, once its file is complete
+    var nativeLength: Int64? { decoder?.length(of: state) }
+
+    /// The item's length in output frames, once its file is complete
+    var length: Int64? { nativeLength.map(outputFrames) }
+
+    func outputFrames(_ native: Int64) -> Int64 {
+        resampler.map { Self.scaledFrames(native, ratio: $0.target / $0.source) } ?? native
+    }
+
+    func nativeFrames(_ output: Int64) -> Int64 {
+        resampler.map { Self.scaledFrames(output, ratio: $0.source / $0.target) } ?? output
+    }
+
+    /// Scales a frame count safely so corrupt persisted bounds can never trap Int64 conversion
+    private static func scaledFrames(_ frames: Int64, ratio: Double) -> Int64 {
+        let scaled = (Double(frames) * ratio).rounded()
+        guard scaled.isFinite else { return frames }
+        if scaled >= Double(Int64.max) { return .max }
+        if scaled <= Double(Int64.min) { return .min }
+        return Int64(scaled)
+    }
+
+    /// Rejects destructive downsampling or >2x upsampling so an odd-rate clip never degrades or bloats the queue
+    func canMatchRate(_ target: Double) -> Bool {
+        if sampleRate == target { return true }
+        guard resampler == nil, deck == nil, failedRate != target, let native = nativeRate, target > 0, target.isFinite else {
+            return false
+        }
+        if native >= 44_100, target < 44_100 { return false }
+        if target > native * 2 { return false }
+        return true
+    }
+
+    /// Resamples decoded frames to `target` so the track can share a player of that rate
+    func matchRate(_ target: Double) -> Bool {
+        if sampleRate == target { return true }
+        guard canMatchRate(target), let decoder,
+              let format = AVAudioFormat(standardFormatWithSampleRate: target, channels: 2),
+              let made = StereoResampler(
+                  from: decoder.sampleRate, to: target,
+                  origin: Self.scaledFrames(decoder.position, ratio: target / decoder.sampleRate)
+              )
+        else {
+            failedRate = target
+            return false
+        }
+        resampler = made
+        bufferFormat = format
+        return true
+    }
+
+    /// Drops any resampler so playback returns to the file's own rate after a seek or restart
+    func resetRate() {
+        guard resampler != nil, let decoder else { return }
+        resampler = nil
+        bufferFormat = AVAudioFormat(standardFormatWithSampleRate: decoder.sampleRate, channels: 2)
+    }
 
     /// Its length in seconds, exact once its file is complete, else as its container states
     var duration: Double? {
@@ -130,23 +192,27 @@ final class Track {
             startAt = seconds
             return
         }
-        decoder.seek(to: Int64((seconds * decoder.sampleRate).rounded()))
+        let target = Int64((seconds * decoder.sampleRate).rounded())
+        decoder.seek(to: target)
+        resampler?.reset(origin: outputFrames(target))
     }
 
     /// Through any deck, fed until it has its look-ahead, then dropped once drained or played out
     func supply() -> PacketDecoder.Supply {
-        guard let deck, let decoder else { return decoded() }
+        guard let deck else { return resampled() }
         // Handed back, it renders 0 only once drained, so nothing is appended after
         while deck.render() == 0 {
             if deck.drained || deck.inputEnded {
-                assert(!deck.drained || decoder.position == deck.position, "handed back off the decoder's next frame")
+                let sourcePosition = resampler?.position ?? decoder?.position ?? 0
+                assert(!deck.drained || sourcePosition == deck.position, "handed back off the decoder's next frame")
                 self.deck = nil
-                return decoded()
+                return resampled()
             }
-            switch decoded() {
+            switch resampled() {
             case .frames(let count):
-                deck.append(decoder.stereo, count: count)
-                decoder.consume(count)
+                guard let channels = resampler?.channels ?? decoder?.stereo else { return .ended }
+                deck.append(channels, count: count)
+                consumeSource(count)
             case .waiting:
                 return .waiting
             case .ended:
@@ -157,7 +223,30 @@ final class Track {
     }
 
     func consume(_ count: Int) {
-        if let deck { deck.consume(count) } else { decoder?.consume(count) }
+        if let deck { deck.consume(count) } else { consumeSource(count) }
+    }
+
+    private func consumeSource(_ count: Int) {
+        if let resampler { resampler.consume(count) } else { decoder?.consume(count) }
+    }
+
+    /// Converts decoded chunks lazily to the matched rate so cross-rate blends stay aligned without copying upfront
+    private func resampled() -> PacketDecoder.Supply {
+        guard let resampler else { return decoded() }
+        while resampler.available == 0 {
+            if resampler.ended { return .ended }
+            switch decoded() {
+            case .frames(let count):
+                guard let decoder else { return .ended }
+                let used = resampler.fill(from: decoder.stereo, count: count)
+                decoder.consume(used)
+            case .waiting:
+                return .waiting
+            case .ended:
+                resampler.flush()
+            }
+        }
+        return .frames(resampler.available)
     }
 
     /// Plays on from here through `deck`
@@ -178,7 +267,8 @@ final class Track {
         do {
             var supply = try decoder.supply(decodingState)
             if let stopAt, case .frames(let count) = supply {
-                supply = decoder.position < stopAt ? .frames(min(count, Int(stopAt - decoder.position))) : .ended
+                let end = nativeFrames(stopAt)
+                supply = decoder.position < end ? .frames(min(count, Int(end - decoder.position))) : .ended
             }
             if supply == .ended || (supply == .waiting && failure != nil) {
                 finished = true
@@ -193,7 +283,7 @@ final class Track {
     }
 
     var channels: Crossfade.Channels? {
-        deck?.channels ?? decoder?.stereo
+        deck?.channels ?? resampler?.channels ?? decoder?.stereo
     }
 
     /// Cut so a blend brings in music rather than silence, false while waiting on the file

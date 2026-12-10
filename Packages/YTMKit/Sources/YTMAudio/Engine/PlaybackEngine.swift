@@ -56,6 +56,8 @@ actor PlaybackEngine {
     var nextSung = Sung()
     /// Seeds Automix's beat grids, nil for the onsets alone
     var beatTracker: (any BeatTracking)?
+    /// Background Core ML warm-up task, cancelled on model change or shutdown
+    var beatPrepareTask: Task<Void, Never>?
     var plan: FadePlan?
     var fade: Fade?
     /// Still sounding while the item skipped to opens
@@ -184,6 +186,7 @@ actor PlaybackEngine {
         fade = nil
         plan = nil
         awaitingNext = false
+        heard.resetRate()
         heard.seek(to: max(seconds, 0))
         clock.pin(max(seconds, 0), since: nil)
         restartPlayer(dropping: true)
@@ -307,6 +310,8 @@ actor PlaybackEngine {
     }
 
     func shutDown() {
+        beatPrepareTask?.cancel()
+        beatPrepareTask = nil
         clear()
         for warm in [warmed, guessed] { warm?.task.cancel() }
         warmed = nil

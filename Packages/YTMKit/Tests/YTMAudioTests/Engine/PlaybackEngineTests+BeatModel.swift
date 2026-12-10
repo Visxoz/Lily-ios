@@ -181,4 +181,24 @@ extension PlaybackEngineTests {
         let untouched = await playback.state { $0.producing?.analyses.tail == nil && $0.producing?.beatAsks[.tail] != nil }
         #expect(untouched, "nothing analysed or kept for a track gone")
     }
+
+    @Test func refreshesUnmodelledAnalysesWhenBeatModelArrivesBeforePlanning() async throws {
+        let files = try stretched()
+        let plain = try AudioItem.fixture("one", in: files)
+        var cached = AutomixAnalyses()
+        cached.tail = .init(end: Int64(60 * Fixtures.rate), analysis: analysed(clicks(120, from: 0.125, for: 30)))
+        let one = AudioItem(
+            id: plain.id, url: plain.url, headers: [:], contentLength: plain.contentLength, cacheKey: plain.cacheKey,
+            loudnessDB: 0, refresh: plain.refresh, analyses: cached
+        )
+        let playback = OfflinePlayback(files: files)
+        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
+        _ = await playback.render(seconds: 0.1)
+        let (before, cleared) = await playback.state { engine in
+            let hadTail = engine.producing?.analyses.tail != nil
+            engine.useBeatModel(URL(filePath: "/nonexistent-beat-model"))
+            return (hadTail, engine.producing?.analyses.tail == nil)
+        }
+        #expect(before && cleared, "unmodelled cached tail cleared when the beat model arrives before planning")
+    }
 }

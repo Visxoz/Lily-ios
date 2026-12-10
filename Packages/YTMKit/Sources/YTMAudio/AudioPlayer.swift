@@ -161,6 +161,12 @@ import Network
         engine.send { $0.setNext(item, transition, sung: sung, session: session) }
     }
 
+    /// Updates where the current and next songs are sung so an unstarted Automix blend can replan
+    package func updateNextSung(_ sung: Sung) {
+        let session = session
+        engine.send { $0.updateNextSung(sung, session: session) }
+    }
+
     /// Fetches an item's start for a quicker skip, keeping the last one and the last `guess`
     public func warm(_ item: AudioItem, guess: Bool) {
         engine.send { $0.warm(item, guess: guess) }

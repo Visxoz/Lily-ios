@@ -24,9 +24,10 @@ extension PlaybackEngine {
             if let fade {
                 return mixedBuffer(track, under: fade)
             }
-            // Automix analyses for long enough to hold up a first sound, so ones not yet kept wait for a cushion
+            // Automix analyses for long enough to hold up a first sound, so ones not yet kept wait for a cushion unless the track is nearly over
             let analysed = track.analyses.tail != nil && next?.analyses.intro != nil
-            if nextTransition != .automix || analysed || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds) {
+            let nearEnd = track.length.map { $0 - track.position <= Int64(frames(Self.aheadSeconds)) } == true
+            if nextTransition != .automix || analysed || nearEnd || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds) {
                 planFade()
             }
             var limit = frames(Self.bufferSeconds)
@@ -141,17 +142,36 @@ extension PlaybackEngine {
 
     private func beginFade(_ plan: FadePlan) {
         self.plan = nil
-        producing = next
-        next = nil
-        if plan.length > 0 {
-            // Both or neither so the beats never meet halfway
-            if let decks = plan.decks, let incoming = producing, let rate = plan.from.sampleRate,
-               let outgoing = Stretch.Reader(curve: decks.outgoing, from: plan.from.position, rate: rate),
+        guard let incoming = next, let rate = plan.from.sampleRate else { return }
+        if incoming.sampleRate != rate, !incoming.matchRate(rate) {
+            return
+        }
+        var (length, mixer) = (plan.length, plan.mixer)
+        if length > 0, let decks = plan.decks {
+            // Both or neither so the beats never meet halfway, deferring a short crossfade if a deck fails
+            if let outgoing = Stretch.Reader(curve: decks.outgoing, from: plan.from.position, rate: rate),
                let into = Stretch.Reader(curve: decks.incoming, from: incoming.position, rate: rate) {
                 plan.from.startDeck(outgoing)
                 incoming.startDeck(into)
+            } else {
+                let short = min(length, Int64(0.5 * rate))
+                let fallback = Automix.Mixer(frames: Int(short), style: .crossfade, rate: rate)
+                let deferred = plan.start + length - short
+                if plan.from.position < deferred {
+                    // Drop the pre-matched resampler so a seek or startAfresh before `deferred` keeps native rate
+                    incoming.resetRate()
+                    self.plan = FadePlan(
+                        from: plan.from, start: deferred, length: short, mixer: fallback, decks: nil
+                    )
+                    return
+                }
+                (length, mixer) = (short, fallback)
             }
-            fade = Fade(from: plan.from, length: plan.length, mixer: plan.mixer)
+        }
+        producing = incoming
+        next = nil
+        if length > 0 {
+            fade = Fade(from: plan.from, length: length, mixer: mixer)
         }
     }
 
@@ -177,8 +197,9 @@ extension PlaybackEngine {
             fadeInNext = nil
         }
         // The player ran dry before this buffer, so it starts the next item at once.
-        if scheduled.isEmpty, let heard, entry.track !== heard {
-            crossed(into: entry.track)
+        let didCross = scheduled.isEmpty && heard != nil && entry.track !== heard
+        if didCross {
+            crossed(into: entry.track, first: entry.first)
         }
         entry.start = playerFrames
         playerFrames += Int64(entry.frames)
@@ -192,6 +213,9 @@ extension PlaybackEngine {
             startPlayer()
             // The output refused, so the track never sounded
             guard playerRunning else { return }
+        } else if didCross, playerRunning, !paused {
+            // Re-anchor the clock immediately when crossing while the player stayed running
+            pinClock()
         }
         if !entry.track.hasSounded {
             entry.track.hasSounded = true
@@ -206,14 +230,17 @@ extension PlaybackEngine {
         let done = scheduled.removeFirst()
         aheadFrames -= done.frames
         if let following = scheduled.first, following.track !== done.track {
-            crossed(into: following.track)
+            crossed(into: following.track, first: following.first)
         }
         pinClock()
         fill()
     }
 
-    private func crossed(into track: Track) {
+    private func crossed(into track: Track, first: Int64) {
         heard = track
+        if let rate = track.sampleRate {
+            clock.pin(Double(first) / rate, since: nil)
+        }
         describeHeard()
         emit(.advanced(id: track.item.id))
     }
@@ -282,6 +309,7 @@ extension PlaybackEngine {
     /// Starts the item on a fresh player timeline, as one of another rate must.
     func startAfresh(_ track: Track) {
         heard?.cancel()
+        track.resetRate()
         heard = track
         producing = track
         next = nil
@@ -337,10 +365,13 @@ extension PlaybackEngine {
     /// Pins the clock to `heard`'s audible frame, the rendered one less what the time-pitch holds
     func pinClock() {
         guard let heard, let rate = heard.sampleRate,
+              let first = scheduled.first(where: { $0.track === heard }),
               let last = scheduled.last(where: { $0.track === heard }) else { return }
+        let start = Double(first.first) / rate
         let end = Double(last.first + last.song) / rate
         guard let (seconds, hostTime, pace) = sounding(heard) else {
-            clock.pin(min(clock.position(), end), since: nil)
+            let current = clock.position()
+            clock.pin(current > end + 1 ? start : min(current, end), since: nil)
             return
         }
         clock.pin(seconds, since: hostTime, limit: end, pace: pace)

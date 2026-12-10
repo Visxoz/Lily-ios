@@ -39,4 +39,15 @@ struct AutomixAnalysesTests {
         analyses.mark(.tail, modelled: false)
         #expect(analyses.fresh(modelling: true)?.tail == nil, "a failure asks again")
     }
+
+    @Test func mergeKeepsBeatModelledWindowsOverUnmodelledSaves() {
+        var older = bothWindows()
+        older.mark(.intro, modelled: true)
+        older.mark(.tail, modelled: true)
+        var unmodelled = AutomixAnalyses()
+        unmodelled.tail = .init(end: 99_999, analysis: analysed(clicks(100, from: 0, for: 10), voice: .unsung))
+        let merged = unmodelled.merged(with: older)
+        #expect(merged.tail == older.tail && merged.intro == older.intro)
+        #expect(merged.fresh(modelling: true)?.tail == older.tail && merged.fresh(modelling: true)?.intro == older.intro)
+    }
 }

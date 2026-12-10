@@ -7,21 +7,41 @@ extension PlaybackEngine {
     /// Song seconds Automix's reach adds so the next item is asked of the beat model early enough to answer in time
     static let beatModelSeconds = 10.0
 
-    /// Nil goes back to the onsets alone and frees the model, as does a model that will not load
+    /// Nil goes back to the onsets alone and frees the model
     func useBeatModel(_ url: URL?) {
+        beatPrepareTask?.cancel()
+        beatPrepareTask = nil
         let tracker = url.map(BeatTracker.init)
         beatTracker = tracker
+        let canRefresh = plan.map { $0.from.position < $0.start } ?? true
+        if canRefresh {
+            for track in [producing, next].compactMap(\.self) {
+                track.resetBeats(modelling: tracker != nil)
+            }
+        }
         guard let tracker else { return }
-        Task { [self] in
-            if await !tracker.prepare(), beatTracker === tracker { beatTracker = nil }
+        // Detached so warm-up never retains the engine actor; keep tracker so transient load failures can retry
+        beatPrepareTask = Task.detached(priority: .utility) { await tracker.prepare() }
+        if canRefresh, plan != nil, nextTransition == .automix, replan() {
+            fill()
         }
     }
 
-    /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does, a next item of
-    /// another rate follows with a gap instead, waiting for a last blend's deck to drain as its decoder is ahead
+    /// Refreshes where the two songs are sung and replans an unstarted Automix blend with the new spans
+    func updateNextSung(_ sung: Sung, session: UInt64) {
+        guard session == self.session, sung != nextSung else { return }
+        nextSung = sung
+        if nextTransition == .automix, replan() {
+            fill()
+        }
+    }
+
+    /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does, waiting for a
+    /// last blend's deck to drain as its decoder is ahead
     func planFade() {
         guard plan == nil, let next, next.leadTrimmed, let track = producing, track.deck == nil,
-              let rate = track.sampleRate, next.sampleRate == rate, let songLength = track.length else { return }
+              let rate = track.sampleRate, let nextRate = next.nativeRate, next.canMatchRate(rate),
+              let songLength = track.length else { return }
         let limit = Self.trimFrames(rate)
         let (start, length, style, decks): (Int64, Int64, Automix.Style, Automix.Decks?)
         switch nextTransition {
@@ -36,16 +56,21 @@ extension PlaybackEngine {
             // The model is waited for only while a blend could still start well after its answer
             let spare = Double(songLength - limit - track.position) / rate
             let tracker = spare > Automix.tailSeconds + Self.beatWaitSeconds ? beatTracker : nil
-            // Both asked before either is waited for
-            let ending = track.tail(limit: limit, frames: Int64(Automix.tailSeconds * rate), modelling: tracker != nil)
-            let opening = next.intro(frames: Int64(Automix.introSeconds * rate), modelling: tracker != nil)
+            let outRate = track.nativeRate ?? rate
+            // Both asked before either is waited for, each at its own native rate so cached analyses stay native
+            let ending = track.tail(limit: Self.trimFrames(outRate), frames: Int64(Automix.tailSeconds * outRate), modelling: tracker != nil)
+            let opening = next.intro(frames: Int64(Automix.introSeconds * nextRate), modelling: tracker != nil)
             if let tracker {
                 askBeats(track, tracker)
                 askBeats(next, tracker)
             }
-            guard let intro = opening, let (found, tail) = ending else { return }
+            guard let opening, let (nativeEnd, nativeTail) = ending else { return }
+            let found = track.outputFrames(nativeEnd)
+            let tail = outRate == rate ? nativeTail : nativeTail.scaled(by: rate / outRate)
+            let intro = nextRate == rate ? opening : opening.scaled(by: rate / nextRate)
+            let introRate = next.sampleRate ?? nextRate
             let voices = Automix.Voices(
-                nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: Double(next.position) / rate, rate: rate
+                nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: Double(next.position) / introRate, rate: rate
             )
             // Within what is yet to be scheduled, so the beats still land together
             let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices)
@@ -56,6 +81,15 @@ extension PlaybackEngine {
             from: track, start: start, length: length, mixer: Automix.Mixer(frames: Int(length), style: style, rate: rate),
             decks: decks
         )
+    }
+
+    /// Replans while what is scheduled still stops short of the blend's start, keeping the old plan if none is made
+    private func replan() -> Bool {
+        guard let old = plan, old.from.position < old.start else { return false }
+        plan = nil
+        planFade()
+        if plan == nil { plan = old }
+        return true
     }
 
     /// Each window's answer, even a failure, makes its analysis unless the track is gone, and the blend is planned
@@ -75,10 +109,8 @@ extension PlaybackEngine {
                 guard track === producing || track === next else { return }
                 // A plan made on the onsets is made again with the beats while what is scheduled stops short of its
                 // start, the old one kept should none be made
-                if seeded, window == (track === producing ? .tail : .intro), let old = plan, old.from.position < old.start {
-                    plan = nil
-                    planFade()
-                    if plan == nil { plan = old }
+                if seeded, window == (track === producing ? .tail : .intro) {
+                    _ = replan()
                 }
                 fill()
             })

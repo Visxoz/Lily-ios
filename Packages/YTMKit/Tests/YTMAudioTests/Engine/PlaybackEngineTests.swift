@@ -377,11 +377,13 @@ struct PlaybackEngineTests {
     }
 }
 
-/// Clicks at `bpm` from 0.125 s, over a faint steady floor, which Opus filters out as it does any DC.
-func clicks(_ bpm: Double, seconds: Double) -> [Float] {
-    let period = 60 / bpm * Fixtures.rate
-    return (0..<Int(seconds * Fixtures.rate)).map { frame in
-        frame >= 6_000 && Double(frame - 6_000).truncatingRemainder(dividingBy: period) < 240 ? 0.4 : 0.002
+/// Clicks at `bpm` from 0.125 s, over a faint steady floor, which Opus filters out as it does any DC
+func clicks(_ bpm: Double, seconds: Double, rate: Double = Fixtures.rate, floor: Float = 0.002) -> [Float] {
+    let first = Int(0.125 * rate)
+    let width = 0.005 * rate
+    let period = 60 / bpm * rate
+    return (0..<Int(seconds * rate)).map { frame in
+        frame >= first && Double(frame - first).truncatingRemainder(dividingBy: period) < width ? 0.4 : floor
     }
 }
 
