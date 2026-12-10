@@ -132,19 +132,12 @@ import Testing
         """#)
         #expect(YTMusic.queueLength(in: lengthNext, videoId: "v1") == 202, "parses length without requiring title")
 
-        // wordsPreferred == false skips Wave-2 KuGou and LrcRed whenever synced lines are already available
-        let lineOnly = YTMusic.waveTwoPlan(own: timed, agreed: [], answered: [], wordsPreferred: false)
-        #expect(!lineOnly.kugou && !lineOnly.lrclib && !lineOnly.lrcRed)
-        let plainOnly = Lyrics(lines: ["Hello world"])
-        let needsSync = YTMusic.waveTwoPlan(own: plainOnly, agreed: [], answered: [], wordsPreferred: false)
-        #expect(!needsSync.kugou && needsSync.lrclib && needsSync.lrcRed)
-        let wordUpgrade = YTMusic.waveTwoPlan(own: timed, agreed: [], answered: [], wordsPreferred: true)
+        let wordUpgrade = YTMusic.waveTwoPlan(own: timed, agreed: [], answered: [])
         #expect(wordUpgrade.kugou && !wordUpgrade.lrclib && wordUpgrade.lrcRed)
 
         var hubLines = LyricsHub.Found(others: [Lyrics(lines: ["A"], starts: [1], source: "Source: LRCLIB")], answered: ["lrclib"])
         let track = Track(id: "song1234567", title: "Hello", artists: [ArtistRef(id: nil, name: "Band")], duration: 200)
-        #expect(!YTMusic.asksLrcRedNow(&hubLines, for: track, wordsPreferred: false))
-        #expect(YTMusic.asksLrcRedNow(&hubLines, for: track, wordsPreferred: true))
+        #expect(YTMusic.asksLrcRedNow(&hubLines, for: track))
 
         // lyricsSources reuses hub events for binimum/lrclib on exact names while keeping KuGou direct
         let hubFull = LyricsHub.Found(

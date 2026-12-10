@@ -7,22 +7,19 @@ extension YTMusic {
     }
 
     /// YouTube's lyrics, or another site's better ones that agree with them, nil when there are none
-    /// When `wordsPreferred` is false, skips word-sync upgrades once synced lines are in hand
     @concurrent
-    package func lyrics(
-        for track: Track, excluding wrong: Set<LyricsSource> = [], wordsPreferred: Bool = true
-    ) async throws -> Lyrics? {
+    package func lyrics(for track: Track, excluding wrong: Set<LyricsSource> = []) async throws -> Lyrics? {
         // A music video's timing is its own, which other sites' songs needn't share.
         guard !track.isVideo else { return try await wrong.contains(.youtube) ? nil : youtubeLyrics(videoId: track.id) }
         let (track, next) = try await withLength(track)
-        async let sites = Self.otherSites(for: track, excluding: wrong, wordsPreferred: wordsPreferred)
+        async let sites = Self.otherSites(for: track, excluding: wrong)
         // Asked even when reported wrong as only its failure shows the network is down, then neither shown nor checked against
         let youtube = try await youtubeLyrics(videoId: track.id, next: next)
         let own = wrong.contains(.youtube) ? nil : youtube
         let found = await sites
         var apple = found.apple.compactMap { Lyrics.checked($0, against: own) }
         var others = found.others.compactMap { Lyrics.checked($0, against: own) }
-        let plan = Self.waveTwoPlan(own: own, agreed: apple + others, answered: found.answered, wordsPreferred: wordsPreferred)
+        let plan = Self.waveTwoPlan(own: own, agreed: apple + others, answered: found.answered)
         async let kugou = plan.kugou && !wrong.contains(.kugou) ? Self.asked(.kugou, for: track) : nil
         async let lrclib = plan.lrclib && !wrong.contains(.lrclib) ? Self.asked(.lrclib, for: track) : nil
         async let lrcRed = plan.lrcRed && !wrong.contains(.lrcRed) ? Self.asked(.lrcRed, for: track) : nil
@@ -39,14 +36,14 @@ extension YTMusic {
         let lrcRed: Bool
     }
 
-    static func waveTwoPlan(own: Lyrics?, agreed: [Lyrics], answered: Set<String>, wordsPreferred: Bool) -> WaveTwoPlan {
+    static func waveTwoPlan(own: Lyrics?, agreed: [Lyrics], answered: Set<String>) -> WaveTwoPlan {
         let hasSynced = own?.isSynced == true || agreed.contains(where: \.isSynced)
         // KuGou is slow and often has another version, so it's asked only for word timing the rest lack
-        let wantsWords = wordsPreferred && own != nil && !agreed.contains(where: \.isWordSynced)
+        let wantsWords = own != nil && !agreed.contains(where: \.isWordSynced)
         // LRCLIB only for timing YouTube's lyrics lack, unless the hub asked it already
         let wantsLines = !hasSynced && !answered.contains("lrclib")
-        // The hub stops at word timing before checking it, so lrc.red runs here when word timing or synced lines are still needed
-        let wantsLrcRed = (wantsWords || (!wordsPreferred && !hasSynced)) && !answered.contains("binimum")
+        // The hub stops at word timing before checking it, so lrc.red runs here when word timing is still needed
+        let wantsLrcRed = wantsWords && !answered.contains("binimum")
         return WaveTwoPlan(kugou: wantsWords, lrclib: wantsLines, lrcRed: wantsLrcRed)
     }
 
@@ -210,16 +207,14 @@ extension YTMusic {
     /// The hub's lyrics, and lrc.red's when the hub has no word timing of Apple Music's kind. Neither waits on
     /// YouTube's, so both run alongside them.
     static func otherSites(
-        for track: Track, excluding wrong: Set<LyricsSource> = [], wordsPreferred: Bool = true, hedgingAfter delay: Duration = .seconds(1.5),
-        hub: @escaping @Sendable (Track, Set<String>, Bool) async -> LyricsHub.Found? = {
-            await LyricsHub.lyrics(for: $0, ignoring: $1, wordsPreferred: $2)
-        },
+        for track: Track, excluding wrong: Set<LyricsSource> = [], hedgingAfter delay: Duration = .seconds(1.5),
+        hub: @escaping @Sendable (Track, Set<String>) async -> LyricsHub.Found? = { await LyricsHub.lyrics(for: $0, ignoring: $1) },
         lrcRed: @escaping @Sendable (Track) async -> Lyrics? = { await YTMusic.asked(.lrcRed, for: $0) }
     ) async -> LyricsHub.Found {
         await withTaskGroup(of: OtherSite?.self) { group in
             defer { group.cancelAll() }
             let ignored = Set(wrong.map(\.rawValue))
-            group.addTask { .hub(await hub(track, ignored, wordsPreferred) ?? LyricsHub.Found()) }
+            group.addTask { .hub(await hub(track, ignored) ?? LyricsHub.Found()) }
             // lrc.red starts early when the hub is slow
             group.addTask {
                 try? await Task.sleep(for: delay)
@@ -233,7 +228,7 @@ extension YTMusic {
                 switch site {
                 case .hub(var answer):
                     // lrc.red's answer already in is kept past word timing, so it isn't asked again
-                    guard asksLrcRedNow(&answer, for: track, wordsPreferred: wordsPreferred)
+                    guard asksLrcRedNow(&answer, for: track)
                         || (lrcRedAnswer != nil && !answer.answered.contains("binimum"))
                     else { return answer }
                     found = answer
@@ -261,13 +256,10 @@ extension YTMusic {
     }
 
     /// Keeps binimum, lrc.red, as answered only where it searched as lrc.red would, asks lrc.red now only without
-    /// Apple Music word timing (or without any synced lines when `wordsPreferred` is false)
-    static func asksLrcRedNow(_ found: inout LyricsHub.Found, for track: Track, wordsPreferred: Bool = true) -> Bool {
+    /// Apple Music word timing
+    static func asksLrcRedNow(_ found: inout LyricsHub.Found, for track: Track) -> Bool {
         if found.answered.contains("binimum"), !LrcRed.searchesAsGiven(track) { found.answered.remove("binimum") }
         guard !found.answered.contains("binimum") else { return false }
-        if !wordsPreferred, found.apple.contains(where: \.isSynced) || found.others.contains(where: \.isSynced) {
-            return false
-        }
         return !found.apple.contains(where: \.isWordSynced)
     }
 

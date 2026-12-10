@@ -5,22 +5,16 @@ import os
 import YTMAudio
 import YTMCore
 
-/// Cached in-memory lyrics alongside the pick and whether word-sync sites were checked
+/// Cached in-memory lyrics alongside the pick they were fetched for
 struct CachedLyrics: Equatable, Sendable {
     let lyrics: Lyrics?
     let picked: LyricsPick
-    let wordsChecked: Bool
-
-    func needsWordUpgrade(wordsPreferred: Bool) -> Bool {
-        wordsPreferred && !wordsChecked && lyrics?.isWordSynced != true
-    }
 }
 
-/// In-flight next-song lyrics prefetch, joined by `loadLyrics` on skip when pick and word preference match
+/// In-flight next-song lyrics prefetch, joined by `loadLyrics` on skip when the pick matches
 struct PrefetchedLyrics: Sendable {
     let token: UInt64
     let picked: LyricsPick
-    let wordsPreferred: Bool
     let task: Task<Result<LyricsFetchOutcome, any Error>, Never>
 
     var isCancelled: Bool { task.isCancelled }
@@ -67,17 +61,9 @@ public struct MotionClip: Sendable {
     public var showsLyrics = false {
         didSet {
             if showsLyrics, !oldValue { loadLyrics() }
-            if !wantsLyrics { cancelPrefetchLyrics() }
+            if !showsLyrics { cancelPrefetchLyrics() }
         }
     }
-    /// Set while the lock screen shows the sung line, so they load off screen too, in Low Data Mode only from the phone
-    public var feedsLyrics = false {
-        didSet {
-            if feedsLyrics, !oldValue { loadLyrics() }
-            if !wantsLyrics { cancelPrefetchLyrics() }
-        }
-    }
-    var wantsLyrics: Bool { showsLyrics || feedsLyrics && !downloads.constrained }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
     /// Nil until `start` reads them, and while their file is locked
@@ -183,8 +169,6 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let sessionSaving = Debounce()
     /// The song whose lyrics are shown or loading.
     @ObservationIgnored var lyricsFor: String?
-    /// True once the active or completed lyrics load for `lyricsFor` checked word-sync sites
-    @ObservationIgnored var lyricsWordsChecked = false
     /// Monotonic generation passed into `LyricsCache` writes and removals so out-of-order tasks never clobber newer ones
     @ObservationIgnored var lyricsDiskGeneration: UInt64 = 0
     @ObservationIgnored var lyricsAheadSerial: UInt64 = 0

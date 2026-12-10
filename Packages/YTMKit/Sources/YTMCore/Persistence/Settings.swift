@@ -80,8 +80,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var lyricsTranslation: LyricsTranslation = .off
     /// Likewise its romanisation.
     public var lyricsRomanisation = false
-    /// The line being sung as a Live Activity on the lock screen and in the Dynamic Island
-    public var lyricsOnLockScreen = false
     /// The account has been served Premium formats, so songs without them (music videos) never mark it as not Premium.
     public var premiumAccount = false
     /// The account was taken as without Premium: songs start on the free stream while a background check confirms it.
@@ -345,7 +343,6 @@ public struct Settings: Codable, Equatable, Sendable {
             lyricsTranslation = on ? .under : .off
         }
         file.read(&lyricsRomanisation, .lyricsRomanisation)
-        file.read(&lyricsOnLockScreen, .lyricsOnLockScreen)
         file.read(&premiumAccount, .premiumAccount)
         file.read(&noPremium, .noPremium)
         file.read(&downloadQuality, .downloadQuality)

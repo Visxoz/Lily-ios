@@ -22,10 +22,7 @@ struct LilyApp: App {
         }
         // Initial, so a background launch by Siri isn't counted as on screen
         .onChange(of: scenePhase != .background, initial: true) { app.player.downloads.setOnScreen($1) }
-        .onChange(of: scenePhase, initial: true) {
-            app.lyricActivitySceneChanged($1)
-            app.discordSceneChanged($1)
-        }
+        .onChange(of: scenePhase, initial: true) { app.discordSceneChanged($1) }
         .onChange(of: scenePhase) { _, phase in
             app.hideArtwork(phase == .background)
             switch phase {

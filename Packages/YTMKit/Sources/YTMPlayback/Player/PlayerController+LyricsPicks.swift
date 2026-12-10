@@ -1,11 +1,10 @@
 import YTMCore
 
-/// Outcome of a lyrics fetch, separating phone-cache hits from network fetches and word-sync checks
+/// Outcome of a lyrics fetch, separating phone-cache hits from network fetches
 struct LyricsFetchOutcome: Sendable {
     let lyrics: Lyrics?
     let provisional: Bool
     let cacheToDisk: Bool
-    let wordsChecked: Bool
 }
 
 extension PlayerController {
@@ -17,7 +16,7 @@ extension PlayerController {
     /// Every source's lyrics, only when choosing as it asks every site, reusing what is already loaded
     public func lyricsSources() async -> [LyricsSource: Lyrics] {
         guard let current, !current.isEpisode else { return [:] }
-        let existing: Lyrics? = if case .loaded(let shown) = lyrics, lyricsFor == current.id { shown } else { nil }
+        let existing: Lyrics? = if case .loaded(let shown) = lyrics { shown } else { nil }
         return await music.lyricsSources(for: withKnownDuration(current), existing: existing)
     }
 
@@ -47,7 +46,6 @@ extension PlayerController {
         lyricsAhead.removeValue(forKey: id)?.task.cancel()
         if pick.source != nil, let found {
             lyricsFor = id
-            lyricsWordsChecked = true
             remember(found, for: id, picked: pick.untimed)
             lyrics = .loaded(found)
         } else {
@@ -56,7 +54,8 @@ extension PlayerController {
             Task { await disk.remove(id, generation: generation) }
             lyricsCache.remove(id)
             lyricsFor = nil
-            lyricsWordsChecked = false
+            // The rejected lyrics go at once rather than stay up while asked again
+            lyrics = .loading
             loadLyrics()
         }
     }
@@ -83,9 +82,7 @@ extension PlayerController {
     }
 
     /// `song`'s pick fetched, a download's copy and disk cache first, `provisional` if a held site may change it
-    func lyricsFetch(
-        for song: Track, offline: Bool = false, wordsPreferred: Bool = true
-    ) -> (picked: LyricsPick, fetch: @Sendable () async throws -> LyricsFetchOutcome) {
+    func lyricsFetch(for song: Track) -> (picked: LyricsPick, fetch: @Sendable () async throws -> LyricsFetchOutcome) {
         let song = withKnownDuration(song)
         let (music, picked, saved, disk) = (music, lyricsPicks[song.id].untimed, downloads.lyrics, lyricsDiskCache)
         let source = picked.source
@@ -93,46 +90,34 @@ extension PlayerController {
         let file = source == nil ? downloads.files.stream(for: song.id)?.url : nil
         return (picked, {
             if song.isEpisode {
-                return LyricsFetchOutcome(lyrics: nil, provisional: false, cacheToDisk: false, wordsChecked: true)
+                return LyricsFetchOutcome(lyrics: nil, provisional: false, cacheToDisk: false)
             }
             let own: Lyrics? = if let file { await YourFiles.lyrics(in: file) } else { nil }
             if own?.isSynced == true {
-                return LyricsFetchOutcome(lyrics: own, provisional: false, cacheToDisk: false, wordsChecked: true)
+                return LyricsFetchOutcome(lyrics: own, provisional: false, cacheToDisk: false)
             }
             // Timed lyrics beat plain ones from your file
             func best(_ other: Lyrics?) -> Lyrics? { other?.isSynced == true || own == nil ? other : own }
             if let kept = await saved.read(song.id) {
-                return LyricsFetchOutcome(lyrics: best(kept), provisional: false, cacheToDisk: false, wordsChecked: true)
+                return LyricsFetchOutcome(lyrics: best(kept), provisional: false, cacheToDisk: false)
             }
-            if let entry = await disk.readEntry(song.id, picked: picked, wordsPreferred: wordsPreferred) {
-                let chosen = best(entry.lyrics)
-                return LyricsFetchOutcome(
-                    lyrics: chosen, provisional: false, cacheToDisk: false,
-                    wordsChecked: entry.wordsChecked || chosen?.isWordSynced == true
-                )
-            }
-            // Only what is on the phone, provisional so the network is asked later
-            if offline {
-                return LyricsFetchOutcome(lyrics: own, provisional: true, cacheToDisk: false, wordsChecked: false)
+            if let cached = await disk.read(song.id, picked: picked) {
+                return LyricsFetchOutcome(lyrics: best(cached), provisional: false, cacheToDisk: false)
             }
             if let source {
                 let found = await music.lyrics(for: song, from: [source])[source]
-                return LyricsFetchOutcome(lyrics: found, provisional: false, cacheToDisk: true, wordsChecked: true)
+                return LyricsFetchOutcome(lyrics: found, provisional: false, cacheToDisk: true)
             }
             let start = ContinuousClock.now
             let found: Lyrics?
             do {
-                found = try await music.lyrics(for: song, excluding: picked.wrong, wordsPreferred: wordsPreferred)
+                found = try await music.lyrics(for: song, excluding: picked.wrong)
             } catch where own != nil {
                 // Tagged lyrics stand in, provisional so asked again
-                return LyricsFetchOutcome(lyrics: own, provisional: true, cacheToDisk: false, wordsChecked: false)
+                return LyricsFetchOutcome(lyrics: own, provisional: true, cacheToDisk: false)
             }
-            let chosen = best(found)
-            // A video's lyrics are YouTube's alone, so word-sync sites never apply
-            let checked = wordsPreferred || song.isVideo || chosen?.isWordSynced == true
             return LyricsFetchOutcome(
-                lyrics: chosen, provisional: !song.isVideo && music.lyricsHeld(since: start),
-                cacheToDisk: true, wordsChecked: checked
+                lyrics: best(found), provisional: !song.isVideo && music.lyricsHeld(since: start), cacheToDisk: true
             )
         })
     }

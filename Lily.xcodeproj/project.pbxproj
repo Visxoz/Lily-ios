@@ -57,7 +57,6 @@
 				Localizable.xcstrings,
 				Sources/Intents/ControlIntents.swift,
 				Sources/Intents/PlaybackIntents.swift,
-				Sources/Widget/LyricActivity.swift,
 				Sources/Widget/NowPlayingSnapshot.swift,
 			);
 			target = AA0000000000000000000T02 /* LilyWidget */;

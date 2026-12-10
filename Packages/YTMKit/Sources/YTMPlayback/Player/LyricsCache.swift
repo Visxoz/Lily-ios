@@ -16,24 +16,6 @@ actor LyricsCache {
         /// Source and reported-wrong sites at fetch time, timing aside
         let picked: LyricsPick
         let saved: Date
-        /// False when fetched for Lock Screen alone without checking word-synced sites
-        let wordsChecked: Bool
-
-        init(lyrics: Lyrics?, picked: LyricsPick, saved: Date, wordsChecked: Bool = true) {
-            self.lyrics = lyrics
-            self.picked = picked
-            self.saved = saved
-            self.wordsChecked = wordsChecked
-        }
-
-        /// Older cache entries lacked `wordsChecked`, treating them as already checked
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            lyrics = try container.decodeIfPresent(Lyrics.self, forKey: .lyrics)
-            picked = try container.decode(LyricsPick.self, forKey: .picked)
-            saved = try container.decode(Date.self, forKey: .saved)
-            wordsChecked = try container.decodeIfPresent(Bool.self, forKey: .wordsChecked) ?? true
-        }
     }
 
     private let directory: URL
@@ -48,8 +30,8 @@ actor LyricsCache {
         maxEntries = limit
     }
 
-    /// Nil on miss, expired entry, changed pick or an entry needing a word-sync upgrade
-    func readEntry(_ id: String, picked: LyricsPick, wordsPreferred: Bool = true, now: Date = .now) -> Entry? {
+    /// Nil on miss, expired entry or changed pick, `.some(nil)` for a fresh confirmed miss
+    func read(_ id: String, picked: LyricsPick, now: Date = .now) -> Lyrics?? {
         guard let url = file(id), let data = try? Data(contentsOf: url) else { return nil }
         guard let entry = try? JSONDecoder().decode(Entry.self, from: data) else {
             deleteFile(url)
@@ -60,25 +42,16 @@ actor LyricsCache {
             return nil
         }
         guard entry.picked == picked.untimed else { return nil }
-        if wordsPreferred, !entry.wordsChecked, entry.lyrics?.isWordSynced != true { return nil }
         // Touch mtime so LRU trimming keeps recently read songs
         url.touch(at: now)
-        return entry
-    }
-
-    /// Nil on miss, expired entry or changed pick, `.some(nil)` for a fresh confirmed miss
-    func read(_ id: String, picked: LyricsPick, wordsPreferred: Bool = true, now: Date = .now) -> Lyrics?? {
-        readEntry(id, picked: picked, wordsPreferred: wordsPreferred, now: now).map(\.lyrics)
+        return .some(entry.lyrics)
     }
 
     /// Writes `lyrics` (or a confirmed miss when `nil`) and trims the oldest files past `maxEntries`
-    func save(
-        _ lyrics: Lyrics?, for id: String, picked: LyricsPick, wordsChecked: Bool = true,
-        generation: UInt64 = 0, now: Date = .now
-    ) {
+    func save(_ lyrics: Lyrics?, for id: String, picked: LyricsPick, generation: UInt64 = 0, now: Date = .now) {
         guard accepts(generation: generation, for: id), let url = file(id) else { return }
         let existed = FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
-        let entry = Entry(lyrics: lyrics, picked: picked.untimed, saved: now, wordsChecked: wordsChecked)
+        let entry = Entry(lyrics: lyrics, picked: picked.untimed, saved: now)
         guard let data = try? JSONEncoder().encode(entry) else { return }
         guard url.save(data, log: .playback) else { return }
         url.touch(at: now)

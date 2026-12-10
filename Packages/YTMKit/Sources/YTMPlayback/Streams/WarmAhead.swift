@@ -13,7 +13,7 @@ extension PlayerController {
     /// Stops speculative work once Low Data Mode, Low Power Mode or a metered network bars it
     func stopFetchingAheadIfBarred() {
         if downloads.constrained || savingPower { cancelPrefetchNext() }
-        if !wantsLyrics || savingPower { cancelPrefetchLyrics() }
+        if !showsLyrics || savingPower { cancelPrefetchLyrics() }
         if downloads.constrained, markersLoad != nil {
             markersLoad?.cancel()
             markersLoad = nil

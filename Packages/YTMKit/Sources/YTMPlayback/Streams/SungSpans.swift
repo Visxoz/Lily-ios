@@ -109,7 +109,7 @@ extension PlayerController {
                 let kept: Lyrics?? = if let local = await saved.read(id) {
                     local
                 } else {
-                    await disk.read(id, picked: picked, wordsPreferred: false)
+                    await disk.read(id, picked: picked)
                 }
                 guard let self, !Task.isCancelled else { return }
                 if let kept {

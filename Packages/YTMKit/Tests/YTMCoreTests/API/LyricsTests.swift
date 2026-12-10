@@ -138,49 +138,4 @@ import Testing
         #expect(Lyrics.lines("a\n\n") == ["a", ""])
         #expect(Lyrics.lines("a\r\nb") == ["a", "b"])
     }
-
-    @Test func cueAdvancesThroughLinesBreaksAndOffsets() {
-        let lyrics = timedLines(["♪", "First", "Second", "♪", "♪", "Third"], [0, 10, 14, 18, 20, 25])
-        #expect(lyrics.cue(at: 0) == .init(line: nil, next: 10))
-        #expect(lyrics.cue(at: 10) == .init(line: "First", next: 14))
-        #expect(lyrics.cue(at: 14) == .init(line: "Second", next: 18))
-        #expect(lyrics.cue(at: 18) == .init(line: nil, next: 25), "skips consecutive breaks")
-        #expect(lyrics.cue(at: 25) == .init(line: "Third", next: nil))
-        #expect(lyrics.cue(at: 11.5, offset: 2) == .init(line: nil, next: 12))
-        #expect(lyrics.cue(at: 12, offset: 2) == .init(line: "First", next: 16))
-        #expect(lyrics.cue(at: 8, offset: -2) == .init(line: "First", next: 12))
-    }
-
-    @Test func cueClearsLongInstrumentalGapsAndOutrosOnly() {
-        let lyrics = timedLines(["One", "Two", "Last"], [10, 15, 35], ends: [14, 18, 38])
-        // Short 1s gap between One and Two stays lit without flashing a note
-        #expect(lyrics.cue(at: 10) == .init(line: "One", next: 15))
-        // Long 17s gap between Two and Last clears briefly after Two ends
-        #expect(lyrics.cue(at: 15) == .init(line: "Two", next: 18.5))
-        #expect(lyrics.cue(at: 18.5) == .init(line: nil, next: 35))
-        // Non-zero offset shifts the clear point along with the line
-        #expect(lyrics.cue(at: 17, offset: 2) == .init(line: "Two", next: 20.5))
-        #expect(lyrics.cue(at: 20.5, offset: 2) == .init(line: nil, next: 37))
-        // Outro after Last clears too
-        #expect(lyrics.cue(at: 35) == .init(line: "Last", next: 38.5))
-        #expect(lyrics.cue(at: 38.5) == .init(line: nil, next: nil))
-        // A break following a long gap is skipped once cleared
-        let withBreak = timedLines(["One", "♪", "Two"], [10, 25, 30], ends: [13, 26, 33])
-        #expect(withBreak.cue(at: 13.5) == .init(line: nil, next: 30))
-        // Word-synced lyrics without line ends still clear long gaps from their last word
-        let wordTimed = timedLines(["One", "Two"], [10, 30], words: [words([(10, 12), (12, 14)]), words([(30, 33)])])
-        #expect(wordTimed.cue(at: 10) == .init(line: "One", next: 14.5))
-        #expect(wordTimed.cue(at: 14.5) == .init(line: nil, next: 30))
-        #expect(wordTimed.cue(at: 30) == .init(line: "Two", next: 33.5))
-    }
-
-    @Test func cueNeverSpinsOnDuplicateOrOutOfOrderStarts() {
-        let duplicate = timedLines(["First", "Same", "Next"], [10, 10, 14])
-        #expect(duplicate.cue(at: 10) == .init(line: "Same", next: 14))
-        let duet = timedLines(["Lead", "Overlap", "Reply", "After"], [10, 20, 19.5, 25])
-        #expect(duet.cue(at: 19.6) == .init(line: "Reply", next: 20))
-        #expect(duet.cue(at: 20) == .init(line: "Overlap", next: 25))
-        #expect(Lyrics(lines: ["Untimed"]).cue(at: 5) == nil)
-        #expect(duplicate.cue(at: .nan) == nil)
-    }
 }

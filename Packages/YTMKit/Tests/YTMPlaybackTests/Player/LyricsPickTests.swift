@@ -128,6 +128,11 @@ struct LyricsPickTests {
         }
         #expect(rig.player.lyrics == .loaded(own), "shown all the same")
         #expect(rig.player.lyricsCache.peek("a") == nil, "only what the other sites had, so asked again")
+        rig.player.showsLyrics = false
+        rig.player.showsLyrics = true
+        #expect(rig.player.lyrics == .loaded(own), "kept on screen while asked again")
+        await rig.player.lyricsLoad?.value
+        #expect(asked(rig) == ["lyrics a", "lyrics a"], "asked again when next shown")
         rig.player.prefetchLyrics(of: song("b"))
         await rig.yieldToTasks()
         #expect(rig.player.lyricsCache.peek("b")?.lyrics == kugou, "a picked source's answer is its own")

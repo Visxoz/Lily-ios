@@ -20,7 +20,7 @@ protocol MusicService: Sendable {
     func page(_ route: Route, sorts: [LibraryList: LibrarySort]) async throws -> Page
     func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool)
     func songVersion(of video: Track) async throws -> Track?
-    func lyrics(for song: Track, excluding wrong: Set<LyricsSource>, wordsPreferred: Bool) async throws -> Lyrics?
+    func lyrics(for song: Track, excluding wrong: Set<LyricsSource>) async throws -> Lyrics?
     func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics]
     func lyricsSources(for song: Track, existing: Lyrics?) async -> [LyricsSource: Lyrics]
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool

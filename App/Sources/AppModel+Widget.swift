@@ -8,19 +8,15 @@ extension AppModel {
     /// Keeps the widget on the playing song, its play state and place, for the app's life
     func feedWidget() async {
         showInWidget()
-        prepareLyricActivity()
         let changes = Observations {
             let player = self.player
             // Presentations so a song shown again, as on repeat, starts its bar again
             return (
                 player.current, player.presentations, player.isPlaying, player.isBuffering, player.duration, player.lastSeek,
-                player.playbackSpeed, player.lyrics, player.lyricsPick, self.settings.value.lyricsOnLockScreen
+                player.playbackSpeed
             )
         }
-        for await _ in changes {
-            showInWidget()
-            showLyricActivity()
-        }
+        for await _ in changes { showInWidget() }
     }
 
     /// Current playback time in seconds, holding a recent seek briefly until the engine's clock catches up

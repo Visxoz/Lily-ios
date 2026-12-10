@@ -14,10 +14,6 @@
 	</array>
 	<key>AVInitialRouteSharingPolicy</key>
 	<string>LongFormAudio</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
-	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lily adds the lyric cards and videos you save to Photos.</string>
 	<key>UIBackgroundModes</key>

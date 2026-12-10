@@ -185,7 +185,7 @@ extension AppModel {
         flushAndDisconnectDiscord()
     }
 
-    /// Starts clearing presence for app exit so it overlaps with Live Activity shutdown under one timeout
+    /// Starts clearing presence for app exit, the caller waits on the group with a timeout
     func beginEndingDiscordOnTerminate(in group: DispatchGroup) {
         discordSceneTask?.cancel()
         discordSceneTask = nil

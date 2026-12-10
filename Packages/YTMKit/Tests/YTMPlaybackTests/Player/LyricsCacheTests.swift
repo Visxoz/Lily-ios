@@ -72,21 +72,10 @@ struct LyricsCacheTests {
         #expect(!second.music.calls.contains("lyrics a"), "served from Caches/lyrics with zero network requests")
     }
 
-    @Test func legacyEntriesWithoutWordsCheckedDecodeAsCheckedAndGenerationPreventsClobbering() async throws {
+    @Test func generationPreventsClobbering() async throws {
         let (cache, dir) = makeCache()
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        struct LegacyEntry: Encodable {
-            let lyrics: Lyrics?
-            let picked: LyricsPick
-            let saved: Date
-        }
-        let lyrics = Lyrics(lines: ["legacy"], starts: [1])
-        let legacyJSON = try JSONEncoder().encode(LegacyEntry(lyrics: lyrics, picked: LyricsPick(), saved: .now))
-        try legacyJSON.write(to: dir.appending(path: "old"))
-        let read = await cache.readEntry("old", picked: LyricsPick(), wordsPreferred: true)
-        #expect(read?.lyrics == lyrics && read?.wordsChecked == true, "legacy entries default to wordsChecked true")
-
         // Monotonic generation ignores stale removes and stale saves
         let first = Lyrics(lines: ["first"])
         let second = Lyrics(lines: ["second"])
@@ -101,60 +90,19 @@ struct LyricsCacheTests {
     }
 
     @MainActor
-    @Test func liveActivityFetchUpgradesToWordSyncedWithoutPoisoningDownloadsOrDiskTTL() async throws {
-        let first = await started()
-        let lineSynced = Lyrics(lines: ["la"], starts: [1], source: "Source: YouTube")
-        let wordSynced = Lyrics(
-            lines: ["la"], starts: [1], words: [[Lyrics.Word(text: "la", start: 1, end: 2)]], source: "Source: KuGou"
-        )
-        first.music.set {
-            $0.lyrics["a"] = lineSynced
-            $0.wordLyrics["a"] = wordSynced
-        }
-        first.player.downloads.index.singles = [song("a")]
-        first.player.downloads.index.songs = ["a": DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)]
-
-        // Lock Screen feed fetches with wordsPreferred false, never poisoning downloads.lyrics
-        first.player.feedsLyrics = true
-        await first.play(songs("a"))
-        await first.player.lyricsLoad?.value
-        #expect(first.player.lyrics == .loaded(lineSynced))
-        #expect(first.player.lyricsCache.peek("a")?.wordsChecked == false)
-        #expect(await first.player.downloads.lyrics.read("a") == nil, "line-only Live Activity fetch never persisted to downloads")
-
-        // Wait for disk cache write with wordsChecked false
-        for _ in 0..<200 {
-            if await first.player.lyricsDiskCache.readEntry("a", picked: LyricsPick(), wordsPreferred: false) != nil { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        let diskBefore = await first.player.lyricsDiskCache.readEntry("a", picked: LyricsPick(), wordsPreferred: false)
-        #expect(diskBefore?.wordsChecked == false)
-        #expect(await first.player.lyricsDiskCache.readEntry("a", picked: LyricsPick(), wordsPreferred: true) == nil)
-
-        // Opening the Lyrics panel upgrades the playing track in place to word-synced
-        first.player.showsLyrics = true
-        await first.player.lyricsLoad?.value
-        #expect(first.player.lyrics == .loaded(wordSynced))
-        #expect(first.player.lyricsCache.peek("a")?.wordsChecked == true)
-        #expect(await first.player.downloads.lyrics.read("a") == .some(wordSynced))
-        let calls = first.music.state.withLock(\.lyricsCalls)
-        #expect(calls.map(\.wordsPreferred) == [false, true])
-
-        // Wait for upgraded disk write, then relaunch and confirm cache hit does NOT rewrite saved timestamp
-        for _ in 0..<200 {
-            if await first.player.lyricsDiskCache.readEntry("a", picked: LyricsPick(), wordsPreferred: true)?.lyrics == wordSynced { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        let savedAt = try #require(await first.player.lyricsDiskCache.readEntry("a", picked: LyricsPick(), wordsPreferred: true)?.saved)
-        try await Task.sleep(for: .milliseconds(25))
-
-        let second = await started(Rig(store: first.store))
-        second.player.showsLyrics = true
-        await second.play(songs("a"))
-        await second.player.lyricsLoad?.value
-        await second.yieldToTasks()
-        let savedAfter = try #require(await second.player.lyricsDiskCache.readEntry("a", picked: LyricsPick(), wordsPreferred: true)?.saved)
-        #expect(savedAfter == savedAt, "disk cache hit never rewrites file or resets TTL")
-        #expect(!second.music.calls.contains("lyrics a"))
+    @Test func diskCacheHitNeverRewritesOrResetsTTL() async {
+        let rig = await started()
+        let lyrics = Lyrics(lines: ["la"], starts: [1])
+        // Saved a minute short of expiry, so a rewrite on read would push it out
+        let old = Date.now.addingTimeInterval(60 - LyricsCache.hitTTL)
+        await rig.player.lyricsDiskCache.save(lyrics, for: "a", picked: LyricsPick(), now: old)
+        rig.player.showsLyrics = true
+        await rig.play(songs("a"))
+        await rig.player.lyricsLoad?.value
+        await rig.yieldToTasks()
+        #expect(rig.player.lyrics == .loaded(lyrics))
+        #expect(!rig.music.calls.contains("lyrics a"))
+        let later = Date.now.addingTimeInterval(120)
+        #expect(await rig.player.lyricsDiskCache.read("a", picked: LyricsPick(), now: later) == nil, "still expires on its old date")
     }
 }

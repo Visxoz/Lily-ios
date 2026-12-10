@@ -556,22 +556,6 @@ struct PlayerControllerTests {
         #expect(rig.player.lyrics == .unavailable)
     }
 
-    @Test func loadsLyricsForTheLockScreenOutsideLowDataMode() async {
-        let rig = await started()
-        rig.music.set { $0.lyrics["a"] = Lyrics(lines: ["la"]) }
-        rig.player.downloads.follow(online: true, metered: false, constrained: true)
-        rig.player.play(songs("a", "b"))
-        await rig.settle()
-        rig.player.feedsLyrics = true
-        await rig.player.lyricsLoad?.value
-        #expect(rig.player.lyrics == .idle, "not fetched in Low Data Mode")
-        #expect(!rig.music.calls.contains { $0.hasPrefix("lyrics") })
-        rig.player.downloads.follow(online: true, metered: false, constrained: false)
-        await rig.settle()
-        await rig.player.lyricsLoad?.value
-        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])), "asked once Low Data Mode ends")
-    }
-
     @Test func fetchesAheadTheLyricsOfWhatWillPlay() async {
         let rig = await started()
         rig.player.songVersions.found(song("s"), for: "v")
@@ -696,7 +680,7 @@ struct PlayerControllerTests {
         let rig = await started()
         rig.player.afterStartDelay = .seconds(10)
         let cached = Lyrics(lines: ["cached"])
-        rig.player.lyricsCache.set(CachedLyrics(lyrics: cached, picked: LyricsPick(), wordsChecked: true), for: "a")
+        rig.player.lyricsCache.set(CachedLyrics(lyrics: cached, picked: LyricsPick()), for: "a")
         rig.player.showsLyrics = true
         rig.player.play(songs("a"))
         #expect(rig.player.lyrics == .loaded(cached))
@@ -821,7 +805,7 @@ struct PlayerControllerTests {
         #expect(!rig.player.isPlaying)
     }
 
-    @Test func lyricsPassDurationWordsPreferredAndExistingSource() async {
+    @Test func lyricsPassDurationAndExistingSource() async {
         let rig = await started()
         let lineSynced = Lyrics(lines: ["la"], starts: [1], source: "Source: YouTube")
         rig.music.set {
@@ -831,12 +815,11 @@ struct PlayerControllerTests {
         // Track without duration (as on Home tiles) inherits stream duration (200s) before lyrics fetch
         rig.player.afterStartDelay = .seconds(5)
         let undated = Track(id: "a", title: "Undated", duration: nil)
-        rig.player.feedsLyrics = true
+        rig.player.showsLyrics = true
         await rig.play([undated])
         await rig.player.lyricsLoad?.value
         let call = rig.music.state.withLock(\.lyricsCalls).first
         #expect(call?.id == "a")
-        #expect(call?.wordsPreferred == false, "Lock-Screen-only feed skips word-sync upgrades")
         #expect(call?.duration == 200, "stream duration supplied to avoid `/next` length lookup")
 
         _ = await rig.player.lyricsSources()
@@ -861,15 +844,12 @@ struct PlayerControllerTests {
         #expect(rig.player.lyricsCache.peek("b") == nil, "cancelled prefetch does not populate cache")
     }
 
-    @Test func loadLyricsJoinsMatchingInFlightPrefetchAndCancelsMismatchedOne() async {
+    @Test func loadLyricsJoinsMatchingInFlightPrefetch() async {
         let rig = await started()
         let lyricsB = Lyrics(lines: ["from prefetch"], starts: [1])
-        let wordC = Lyrics(lines: ["word"], starts: [1], words: [[Lyrics.Word(text: "word", start: 1, end: 2)]])
         rig.music.set {
             $0.lyrics["b"] = lyricsB
-            $0.lyrics["c"] = Lyrics(lines: ["line"], starts: [1])
-            $0.wordLyrics["c"] = wordC
-            $0.held = ["lyrics b", "lyrics c"]
+            $0.held = ["lyrics b"]
         }
         rig.player.showsLyrics = true
         await rig.play(songs("a", "b", "c"))
@@ -886,24 +866,6 @@ struct PlayerControllerTests {
         rig.music.release("lyrics b")
         await rig.player.lyricsLoad?.value
         #expect(rig.player.lyrics == .loaded(lyricsB))
-
-        // Prefetch c with feedsLyrics only (wordsPreferred false), then open Lyrics and skip -> cancels & refetches with wordsPreferred true
-        rig.player.showsLyrics = false
-        rig.player.feedsLyrics = true
-        rig.player.prefetchLyrics(of: song("c"))
-        await rig.yieldToTasks()
-        let lowAhead = rig.player.lyricsAhead["c"]
-        #expect(lowAhead?.wordsPreferred == false)
-
-        rig.player.showsLyrics = true
-        rig.player.next()
-        await rig.player.resolving?.value
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
-        #expect(lowAhead?.isCancelled == true, "mismatched wordsPreferred prefetch cancelled")
-        rig.music.release("lyrics c")
-        await rig.player.lyricsLoad?.value
-        #expect(rig.player.lyrics == .loaded(wordC))
     }
 
     @Test func stopCancelsMarkersLoadAndSmartShuffleTaskCancelsOnQueueChangeAndDisable() async throws {

@@ -64,8 +64,8 @@ extension PlayerController {
                 guard let self else { return }
                 followQuality()
                 stopFetchingAheadIfBarred()
-                // A load that failed offline or waited out Low Data Mode is asked again
-                if wantsLyrics { loadLyrics() }
+                // A load that failed offline is asked again
+                if showsLyrics { loadLyrics() }
                 if !downloads.constrained { runDeferredMarkers() }
                 prefetchSung()
             }

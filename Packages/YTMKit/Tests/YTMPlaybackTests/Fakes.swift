@@ -39,14 +39,12 @@ final class FakeMusic: MusicService {
         /// The Premium path's player script can't be had.
         var playerUnprepared = false
         var lyrics: [String: Lyrics] = [:]
-        /// Returned when `wordsPreferred` is true, falling back to `lyrics`
-        var wordLyrics: [String: Lyrics] = [:]
         var lyricsFail = false
         var lyricsOnHold = false
         /// Each site's lyrics by video ID, for choosing by hand
         var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
         /// Captured parameters for wire-byte tests
-        var lyricsCalls: [(id: String, wordsPreferred: Bool, duration: Int?)] = []
+        var lyricsCalls: [(id: String, duration: Int?)] = []
         var lyricsSourcesCalls: [(id: String, existing: Lyrics?, duration: Int?)] = []
         var markersCalls: [(videoId: String, includeChapters: Bool)] = []
         var segmentCalls: [(videoId: String, categories: Set<SegmentCategory>)] = []
@@ -232,12 +230,12 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.songVersions[video.id] }
     }
 
-    func lyrics(for song: Track, excluding wrong: Set<LyricsSource>, wordsPreferred: Bool) async throws -> Lyrics? {
+    func lyrics(for song: Track, excluding wrong: Set<LyricsSource>) async throws -> Lyrics? {
         log("lyrics \(song.id)" + (wrong.isEmpty ? "" : " without \(wrong.map(\.rawValue).sorted().joined(separator: ","))"))
-        state.withLock { $0.lyricsCalls.append((song.id, wordsPreferred, song.duration)) }
+        state.withLock { $0.lyricsCalls.append((song.id, song.duration)) }
         await waitWhileHeld("lyrics \(song.id)")
         if state.withLock(\.lyricsFail) { throw YTMError(.network, "No connection.") }
-        return state.withLock { wordsPreferred ? ($0.wordLyrics[song.id] ?? $0.lyrics[song.id]) : $0.lyrics[song.id] }
+        return state.withLock { $0.lyrics[song.id] }
     }
 
     func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics] {

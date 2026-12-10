@@ -114,10 +114,8 @@ extension Downloads {
         guard let id = pending.first(where: { !lyrics.failed.contains($0) }) ?? pending.first,
               let song = index.songs[id]?.track ?? files.files[id]?.track
         else { return }
-        // The player's cached lyrics need no request when already word-checked for the current pick
-        if let held = player.lyricsCache.peek(id),
-           held.picked == player.lyricsPicks[id].untimed,
-           !held.needsWordUpgrade(wordsPreferred: true) {
+        // The player's cached lyrics for the current pick need no request
+        if let held = player.lyricsCache.peek(id), held.picked == player.lyricsPicks[id].untimed {
             lyrics.asked.insert(id)
             keepLyrics(held.lyrics, for: id)
             return fetchLyrics()
