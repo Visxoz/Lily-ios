@@ -4,6 +4,12 @@ import Foundation
 extension AudioCache {
     private static let recordName = "local.lily.record"
 
+    enum RecordLookup: Equatable {
+        case found(Data)
+        case noRecord
+        case missingFile
+    }
+
     /// Set on the part, as the rename keeps it
     static func keep(_ record: Data, on part: URL) {
         let path = part.path(percentEncoded: false)
@@ -12,11 +18,12 @@ extension AudioCache {
 
     /// A whole file opened again takes the record of the stream that opened it, written only should it differ
     static func restamp(_ record: Data, on file: URL) {
-        if Self.record(of: file) != record { keep(record, on: file) }
+        if Self.record(of: file) != .found(record) { keep(record, on: file) }
     }
 
+    /// Reads from the in-memory index, touching disk only for files matching `prefix`
     func records(prefix: String) -> [Data] {
-        Self.cachedFiles(in: directory, prefix: prefix).compactMap(Self.record(of:))
+        index.records(prefix: prefix) ?? []
     }
 
     /// Names of the whole files with a record, the ones that replay offline
@@ -29,12 +36,23 @@ extension AudioCache {
         getxattr(path, recordName, nil, 0, 0, 0)
     }
 
-    private static func record(of url: URL) -> Data? {
-        let path = url.path(percentEncoded: false)
-        let size = recordSize(path)
-        guard size > 0 else { return nil }
-        var data = Data(count: size)
-        let read = data.withUnsafeMutableBytes { getxattr(path, Self.recordName, $0.baseAddress, size, 0, 0) }
-        return read == size ? data : nil
+    /// Tells a missing file apart from a missing xattr so callers only prune gone files
+    static func record(of url: URL) -> RecordLookup {
+        url.path(percentEncoded: false).withCString { path -> RecordLookup in
+            let size = getxattr(path, Self.recordName, nil, 0, 0, 0)
+            if size < 0 {
+                return errno == ENOENT ? .missingFile : .noRecord
+            }
+            guard size > 0 else { return .noRecord }
+            var data = Data(count: size)
+            let (read, error) = data.withUnsafeMutableBytes { buffer -> (Int, Int32) in
+                let read = getxattr(path, Self.recordName, buffer.baseAddress, size, 0, 0)
+                return (read, read < 0 ? errno : 0)
+            }
+            if read < 0 {
+                return error == ENOENT ? .missingFile : .noRecord
+            }
+            return read == size ? .found(data) : .noRecord
+        }
     }
 }

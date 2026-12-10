@@ -44,18 +44,55 @@ final class HTTPByteSource: ByteSource {
     }
 
     func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        var request = URLRequest(url: url)
-        for (name, value) in headers {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        let last = range.upperBound == .max ? "" : String(range.upperBound - 1)
-        request.setValue("bytes=\(range.lowerBound)-\(last)", forHTTPHeaderField: "Range")
+        let (request, queryRanged) = Self.request(for: url, headers: headers, range: range)
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
         let task = session.dataTask(with: request)
-        task.delegate = RangeDelegate(continuation: continuation, partial: range.lowerBound > 0, domain: url.host().map(Self.domain))
+        task.delegate = RangeDelegate(
+            continuation: continuation,
+            partial: range.lowerBound > 0,
+            queryRanged: queryRanged,
+            range: range,
+            expectedLength: queryRanged ? range.upperBound - range.lowerBound : nil,
+            domain: url.host().map(Self.domain)
+        )
         continuation.onTermination = { _ in task.cancel() }
         task.resume()
         return stream
+    }
+
+    /// Bounded googlevideo ranges go in the query instead of a Range header, saving a few ms on cold streams
+    static func request(for url: URL, headers: [String: String], range: Range<Int64>) -> (request: URLRequest, queryRanged: Bool) {
+        let ranged = queryRangedURL(url, range: range)
+        let target = ranged ?? url
+        var request = URLRequest(url: target)
+        request.assumesHTTP3Capable = isGooglevideoHTTPS(target)
+        for (name, value) in headers {
+            if ranged != nil, name.caseInsensitiveCompare("Range") == .orderedSame { continue }
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        if ranged == nil {
+            let last = range.upperBound == .max ? "" : String(range.upperBound - 1)
+            request.setValue("bytes=\(range.lowerBound)-\(last)", forHTTPHeaderField: "Range")
+        }
+        return (request, ranged != nil)
+    }
+
+    /// Preserves the percent encoding of every other query item so signed googlevideo URLs stay valid
+    static func queryRangedURL(_ url: URL, range: Range<Int64>) -> URL? {
+        guard range.lowerBound >= 0, range.upperBound != .max, !range.isEmpty,
+              isGooglevideoHTTPS(url),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+        var items = parts.percentEncodedQueryItems ?? []
+        items.removeAll { $0.name == "range" }
+        items.append(URLQueryItem(name: "range", value: "\(range.lowerBound)-\(range.upperBound - 1)"))
+        parts.percentEncodedQueryItems = items
+        return parts.url
+    }
+
+    /// Only HTTPS googlevideo hosts get query ranges and HTTP/3 hints
+    static func isGooglevideoHTTPS(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host().map(domain) == "googlevideo.com"
     }
 
     /// The host's last two labels, which a redirect may not leave.
@@ -65,15 +102,51 @@ final class HTTPByteSource: ByteSource {
 }
 
 /// Refuses statuses the download cannot use and redirects to another domain.
-private final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
+final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
     let continuation: AsyncThrowingStream<Data, any Error>.Continuation
     let partial: Bool
+    let queryRanged: Bool
+    let range: Range<Int64>
+    let expectedLength: Int64?
     let domain: String?
 
-    init(continuation: AsyncThrowingStream<Data, any Error>.Continuation, partial: Bool, domain: String?) {
+    init(
+        continuation: AsyncThrowingStream<Data, any Error>.Continuation,
+        partial: Bool,
+        queryRanged: Bool,
+        range: Range<Int64>,
+        expectedLength: Int64?,
+        domain: String?
+    ) {
         self.continuation = continuation
         self.partial = partial
+        self.queryRanged = queryRanged
+        self.range = range
+        self.expectedLength = expectedLength
         self.domain = domain
+    }
+
+    /// Query-ranged googlevideo answers send HTTP 200 for the slice alone, so reject a full-file body
+    static func responseError(
+        status: Int,
+        partial: Bool,
+        queryRanged: Bool,
+        expectedContentLength: Int64 = -1,
+        expectedLength: Int64? = nil
+    ) -> ByteSourceError? {
+        switch status {
+        case 206:
+            return nil
+        case 200:
+            guard partial else { return nil }
+            if !queryRanged { return .notPartial }
+            if let expectedLength, expectedContentLength > expectedLength { return .notPartial }
+            return nil
+        case 403:
+            return .refused
+        default:
+            return .status(status)
+        }
     }
 
     func urlSession(
@@ -82,13 +155,13 @@ private final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         didReceive response: URLResponse
     ) async -> URLSession.ResponseDisposition {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let error: ByteSourceError? = switch status {
-        case 206: nil
-        case 200: partial ? .notPartial : nil
-        case 403: .refused
-        default: .status(status)
-        }
-        guard let error else { return .allow }
+        guard let error = Self.responseError(
+            status: status,
+            partial: partial,
+            queryRanged: queryRanged,
+            expectedContentLength: response.expectedContentLength,
+            expectedLength: expectedLength
+        ) else { return .allow }
         continuation.finish(throwing: error)
         return .cancel
     }
@@ -101,15 +174,31 @@ private final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         continuation.finish(throwing: error)
     }
 
+    /// Keeps redirects on the same domain and puts the query range back if the server dropped it
+    func redirectedRequest(for request: URLRequest) -> URLRequest? {
+        // YTMCore's `HostAllowlist.isHost`, copied, as YTMAudio depends on no other module.
+        guard let url = request.url, url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), let domain,
+              host == domain || host.hasSuffix("." + domain) else { return nil }
+        var next = request
+        if queryRanged {
+            let hasRange = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .percentEncodedQueryItems?.contains { $0.name == "range" && !($0.value ?? "").isEmpty } == true
+            if !hasRange {
+                guard let ranged = HTTPByteSource.queryRangedURL(url, range: range) else { return nil }
+                next.url = ranged
+            }
+            next.setValue(nil, forHTTPHeaderField: "Range")
+        }
+        next.assumesHTTP3Capable = HTTPByteSource.isGooglevideoHTTPS(next.url ?? url)
+        return next
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? {
-        // YTMCore's `HostAllowlist.isHost`, copied, as YTMAudio depends on no other module.
-        guard let url = request.url, url.scheme == "https", let host = url.host()?.lowercased(), let domain,
-              host == domain || host.hasSuffix("." + domain) else { return nil }
-        return request
+        redirectedRequest(for: request)
     }
 }

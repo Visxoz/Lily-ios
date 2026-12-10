@@ -124,10 +124,95 @@ struct StreamLoaderTests {
             received.append(piece)
         }
         let piece = Int64(MemoryByteSource(files: [:]).piece)
-        let ranges = [0..<megabyte, megabyte..<2 * megabyte, 2 * megabyte..<3 * megabyte, 3 * megabyte..<3 * megabyte + 100,
+        let ranges = [0..<megabyte, 2 * megabyte..<3 * megabyte, 3 * megabyte..<3 * megabyte + 100,
                       piece..<megabyte, megabyte..<2 * megabyte]
         #expect(failure == nil && source.noted == ranges, "the seek's block after one piece, then the rest of the first")
         #expect(received == file)
+    }
+
+    @Test func defersSpeculativeSecondRangeUntilAheadAfter() async throws {
+        let megabyte = StreamLoader.rangeLength
+        let file = Data((0..<Int(3 * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let item = try AudioItem.fixture("song", length: file.count)
+        let piece = Int64(MemoryByteSource(files: [:]).piece)
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
+        let loader = try StreamLoader(item: item, cache: cache)
+        var received = Data()
+        var rangesAtThreshold: [Range<Int64>] = []
+        var rangesJustPastThreshold: [Range<Int64>] = []
+        let failure = await loader.run(source: source) { chunk in
+            received.append(chunk)
+            let count = Int64(received.count)
+            if count == StreamLoader.aheadAfter {
+                rangesAtThreshold = source.noted
+            } else if count == StreamLoader.aheadAfter + piece {
+                rangesJustPastThreshold = source.noted
+            }
+        }
+        #expect(failure == nil && received == file && loader.isComplete)
+        #expect(rangesAtThreshold == [0..<megabyte], "range 2 waits until aheadAfter has arrived")
+        #expect(rangesJustPastThreshold == [0..<megabyte, megabyte..<2 * megabyte], "range 2 fires once aheadAfter arrives")
+        #expect(source.noted == [0..<megabyte, megabyte..<2 * megabyte, 2 * megabyte..<3 * megabyte, 3 * megabyte..<3 * megabyte + 100])
+    }
+
+    @Test func startsSecondRangeAtOnceAfterAWarmUp() async throws {
+        let megabyte = StreamLoader.rangeLength
+        let file = Data((0..<Int(2 * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let item = try AudioItem.fixture("song", length: file.count)
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
+        let loader = try StreamLoader(item: item, cache: cache)
+        await loader.warm(source: source)
+        var firstChunkRanges: [Range<Int64>] = []
+        let failure = await loader.run(source: source) { _ in
+            if firstChunkRanges.isEmpty, source.noted.count > 1 {
+                firstChunkRanges = source.noted
+            }
+        }
+        #expect(failure == nil && loader.isComplete)
+        #expect(firstChunkRanges == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<megabyte, megabyte..<2 * megabyte])
+    }
+
+    @Test func loadsSmallFileUnderAheadAfterInOneRange() async throws {
+        let small = Data((0..<Int(StreamLoader.aheadAfter / 2)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let item = try AudioItem.fixture("song", length: small.count)
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": small])) { $2 }
+        let (loader, received, failure) = try await load(item, from: source)
+        #expect(failure == nil && received == small && loader.isComplete)
+        #expect(source.noted == [0..<Int64(small.count)])
+    }
+
+    @Test func defersNonZeroColdStartAndFiresWarmGapFillImmediately() async throws {
+        let megabyte = StreamLoader.rangeLength
+        let file = Data((0..<Int(4 * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let item = try AudioItem.fixture("song", length: file.count)
+        let piece = Int64(MemoryByteSource(files: [:]).piece)
+        let thresholdPieces = Int(StreamLoader.aheadAfter / piece)
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
+        let loader = try StreamLoader(item: item, cache: cache)
+        loader.readPosition = 2 * megabyte + 10
+        var received = Data()
+        var elsewhere = 0
+        var rangesAtThreshold: [Range<Int64>] = []
+        var rangesJustPastThreshold: [Range<Int64>] = []
+        var rangesAtFirstGapByte: [Range<Int64>] = []
+        let failure = await loader.run(source: source) { chunk in
+            if rangesAtFirstGapByte.isEmpty { rangesAtFirstGapByte = source.noted }
+            received.append(chunk)
+        } onElsewhere: {
+            elsewhere += 1
+            if elsewhere == thresholdPieces {
+                rangesAtThreshold = source.noted
+            } else if elsewhere == thresholdPieces + 1 {
+                rangesJustPastThreshold = source.noted
+            }
+        }
+        #expect(failure == nil && received == file && loader.isComplete)
+        #expect(rangesAtThreshold == [2 * megabyte..<3 * megabyte], "non-zero cold start still waits for aheadAfter")
+        #expect(rangesJustPastThreshold == [2 * megabyte..<3 * megabyte, 3 * megabyte..<4 * megabyte])
+        #expect(
+            rangesAtFirstGapByte.contains(megabyte..<2 * megabyte),
+            "gap fill from 0 starts its next range right away once the connection is warm"
+        )
     }
 
     @Test func keepsTheFileItPlaysPastTheCap() async throws {

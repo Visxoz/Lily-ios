@@ -15,6 +15,8 @@ final class StreamLoader {
     static let maxRefreshes = 3
     private static let replayLength: Int64 = 256 << 10
     static let warmLength: Int64 = 64 << 10
+    /// How much of the first range has to land before we prefetch the next one, so the first chunk gets the full connection
+    static let aheadAfter: Int64 = 256 << 10
 
     /// Its descriptor follows the file as a finished part becomes the cached file.
     let reader: FileHandle
@@ -106,6 +108,8 @@ final class StreamLoader {
         var failingSince: ContinuousClock.Instant?
         // The range after the one arriving, asked for already so it follows with no round trip.
         var ahead: (start: Int64, bytes: AsyncThrowingStream<Data, any Error>)?
+        // Only the very first cold range waits to prefetch the next one; later gap fills fire right away
+        var cold = available == 0
         while total <= 0 || available < total {
             guard !Task.isCancelled else { return nil }
             guard let start = held.nextRange(readingAt: readPosition) else { break }
@@ -117,13 +121,13 @@ final class StreamLoader {
                 request(start..<end, from: source)
             }
             ahead = nil
+            var deferAhead = false
             // A fetch's gap ends only at bytes held, so nothing follows it with no round trip
             if fetch == nil, end < total {
-                // Dropped next time round should the reader have moved by then.
-                var after = held
-                after.put(at: start, count: end - start)
-                ahead = after.nextRange(readingAt: readPosition).map { next in
-                    (next, request(next..<Self.rangeEnd(from: next, total: total), from: source))
+                if cold {
+                    deferAhead = true
+                } else {
+                    ahead = nextAhead(from: start, upTo: end, source: source)
                 }
             }
             do {
@@ -133,6 +137,7 @@ final class StreamLoader {
                     // Never past the range, as the block after it may be held already.
                     let piece = Int64(data.count) > end - at ? data.prefix(Int(end - at)) : data
                     try write(piece, at: at)
+                    if !piece.isEmpty { cold = false }
                     if at == delivered {
                         onBytes(piece)
                         delivered += Int64(piece.count)
@@ -155,6 +160,10 @@ final class StreamLoader {
                     let range = fetch == nil ? start..<end : at..<min(at + Self.rangeLength, end)
                     if total > 0, let next = held.nextRange(readingAt: readPosition), !range.contains(next) {
                         break
+                    }
+                    if deferAhead, at - start >= Self.aheadAfter {
+                        deferAhead = false
+                        ahead = nextAhead(from: at, upTo: end, source: source)
                     }
                 }
                 guard !Task.isCancelled else { return nil }
@@ -243,6 +252,17 @@ final class StreamLoader {
             }
         } catch {
             Logger.audio.debug("Could not warm a stream")
+        }
+    }
+
+    private func nextAhead(
+        from at: Int64, upTo end: Int64, source: any ByteSource
+    ) -> (start: Int64, bytes: AsyncThrowingStream<Data, any Error>)? {
+        // Dropped next time round should the reader have moved by then
+        var after = held
+        after.put(at: at, count: end - at)
+        return after.nextRange(readingAt: readPosition).map { next in
+            (next, request(next..<Self.rangeEnd(from: next, total: total), from: source))
         }
     }
 

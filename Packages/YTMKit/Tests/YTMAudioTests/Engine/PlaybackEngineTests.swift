@@ -302,6 +302,79 @@ struct PlaybackEngineTests {
         let decoded = try DecodableFile(two).decode(limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the item from its first byte")
     }
+
+    @Test func preparesOutputSilentlyAndLeavesPlayingItemAlone() async throws {
+        let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 96_000))
+        playback.engine.send { $0.prepare() }
+        let (running, silent) = await playback.state { engine in
+            (engine.graph.engine.isRunning, OfflinePlayback.piece(engine).left)
+        }
+        #expect(running)
+        #expect(silent.allSatisfy { $0 == 0 }, "silenced until play starts")
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        let before = await playback.render(seconds: 0.5)
+        // Calling prepare while already playing must not silence the sound
+        playback.engine.send { $0.prepare() }
+        let after = await playback.render(seconds: 0.5)
+        let decoded = try DecodableFile(file).decode()
+        // Past the mixer's smoothing ramp out of silence, then straight on through the second prepare
+        expectSame(before[4_800..<24_000], decoded[4_800...], "play unsilenced the prepared output")
+        expectSame(after[..<24_000], decoded[before.count...], "second prepare left the playing item alone")
+    }
+
+    @Test func preparedOutputStopsWhenIdleAfterKeepingOutput() async throws {
+        let playback = OfflinePlayback(files: [:])
+        let stillRunning = await playback.state { engine -> Bool in
+            engine.prepareIdleAfter = .milliseconds(80)
+            engine.prepare()
+            engine.stop(session: 1, keepingOutput: true)
+            engine.prepare()
+            return engine.graph.engine.isRunning
+        }
+        #expect(stillRunning)
+        for _ in 0..<100 where await playback.state({ $0.graph.engine.isRunning }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await playback.state { !$0.graph.engine.isRunning }, "second prepare still shuts down when idle")
+    }
+
+    @Test func stalePrepareTimerDoesNotCutPauseRampShort() async throws {
+        let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 96_000))
+        await playback.state { engine in
+            engine.prepareIdleAfter = .milliseconds(250)
+            engine.pauseRamp = .milliseconds(500)
+            engine.prepare()
+        }
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        _ = await playback.render(seconds: 0.1)
+        playback.engine.send { $0.pause() }
+        // Past the stale prepare timer, still inside pause's ramp
+        try await Task.sleep(for: .milliseconds(330))
+        #expect(await playback.state { $0.graph.engine.isRunning }, "stale prepare timer left pause's ramp alone")
+        for _ in 0..<60 where await playback.state({ $0.graph.engine.isRunning }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await playback.state { !$0.graph.engine.isRunning }, "pause stops output once its ramp finishes")
+    }
+
+    @Test func failedPlayOpenReSilencesAndStopsPreparedOutput() async throws {
+        let playback = OfflinePlayback(files: [:])
+        let missing = FileManager.default.temporaryDirectory.appending(path: "missing-\(UUID().uuidString)")
+        let item = AudioItem(id: "missing", url: missing, headers: [:], contentLength: 100, cacheKey: "missing", loudnessDB: 0) { _ in
+            (url: missing, headers: [:], fetch: nil)
+        }
+        let runningAfterFailure = await playback.state { engine -> Bool in
+            engine.prepareIdleAfter = .milliseconds(80)
+            engine.prepare()
+            engine.play(item, from: 0, paused: false, session: 1)
+            return engine.graph.engine.isRunning
+        }
+        #expect(runningAfterFailure)
+        for _ in 0..<100 where await playback.state({ $0.graph.engine.isRunning }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await playback.state { !$0.graph.engine.isRunning }, "failed open still shuts the prepared output down")
+    }
 }
 
 /// Clicks at `bpm` from 0.125 s, over a faint steady floor, which Opus filters out as it does any DC.

@@ -63,4 +63,61 @@ struct AudioCacheRecordsTests {
         cache.clear()
         #expect(cache.records(prefix: "new-").isEmpty, "cleared")
     }
+
+    @Test func indexStaysInSyncAcrossMutationsAndReload() throws {
+        let index = AudioCache.Index(directory: directory)
+        #expect(index.records(prefix: "song-") == nil, "nil until the initial scan finishes")
+        let cache = AudioCache(.init(directory: directory, limit: 1 << 20), index: index)
+        #expect(index.records(prefix: "song-") == [])
+        try commit("a-251", record: Data("a".utf8), in: cache)
+        try commit("b-251", record: Data("b".utf8), in: cache)
+        try commit("c-251", record: Data("c".utf8), in: cache)
+        #expect(index.records(prefix: "a-") == [Data("a".utf8)])
+        #expect(cache.records(prefix: "missing-").isEmpty)
+        cache.remove("a-251")
+        #expect(index.records(prefix: "a-") == [])
+        cache.removeAll(except: ["c-251"])
+        #expect(index.records(prefix: "b-") == [])
+        #expect(index.records(prefix: "c-") == [Data("c".utf8)])
+        // Reloading over the same folder populates a fresh index from disk, skipping parts
+        _ = try cache.makePart(for: "c-250")
+        let reloaded = AudioCache.Index(directory: directory)
+        _ = AudioCache(.init(directory: directory, limit: 1 << 20), index: reloaded)
+        #expect(reloaded.records(prefix: "c-") == [Data("c".utf8)])
+    }
+
+    @Test func buffersRemovalsBeforeInitialScanCompletes() throws {
+        let seed = AudioCache(.init(directory: directory, limit: 1 << 20))
+        try commit("a-251", record: Data("a".utf8), in: seed)
+        try commit("b-251", record: Data("b".utf8), in: seed)
+
+        let index = AudioCache.Index(directory: directory)
+        index.remove(AudioCache.safeName("a-251"))
+        let cache = AudioCache(.init(directory: directory, limit: 1 << 20), index: index)
+        #expect(index.records(prefix: "a-") == [], "removal before scan isn't undone by populate")
+        #expect(index.records(prefix: "b-") == [Data("b".utf8)])
+        #expect(cache.records(prefix: "a-").isEmpty)
+    }
+
+    @Test func prunesMissingFilesWithoutPruningFilesMissingAnAttribute() throws {
+        let index = AudioCache.Index(directory: directory)
+        let cache = AudioCache(.init(directory: directory, limit: 1 << 20), index: index)
+        try commit("gone-251", record: Data("gone".utf8), in: cache)
+        try commit("bare-251", record: nil, in: cache)
+
+        let gone = directory.appending(path: "gone-251")
+        let bare = directory.appending(path: "bare-251")
+        try FileManager.default.removeItem(at: gone)
+        #expect(AudioCache.record(of: gone) == .missingFile)
+        #expect(AudioCache.record(of: bare) == .noRecord)
+        #expect(index.records(prefix: "gone-") == [])
+        #expect(index.records(prefix: "bare-") == [])
+
+        // Recreating the file behind the index's back shows gone-251 was pruned, while bare-251 stayed
+        try Data(count: 10).write(to: gone)
+        AudioCache.keep(Data("back".utf8), on: gone)
+        #expect(index.records(prefix: "gone-") == [], "gone-251 was pruned on ENOENT")
+        AudioCache.restamp(Data("stamped".utf8), on: bare)
+        #expect(index.records(prefix: "bare-") == [Data("stamped".utf8)], "bare-251 survived ENOATTR")
+    }
 }

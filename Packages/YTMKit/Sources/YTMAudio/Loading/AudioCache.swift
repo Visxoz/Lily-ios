@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Downloads go to `.part` files that count only once complete; past the size cap the least recently played go first.
 final class AudioCache {
@@ -8,7 +9,116 @@ final class AudioCache {
         let limit: Int64
     }
 
+    /// Complete file names held in memory so cache misses need no directory scan or engine queue hop
+    final class Index: Sendable {
+        private enum Names {
+            case uninitialized(removed: Set<String>)
+            case ready(Set<String>)
+        }
+
+        let directory: URL
+        private let names = Mutex<Names>(.uninitialized(removed: []))
+
+        init(directory: URL) {
+            self.directory = directory
+        }
+
+        func populate(_ entries: Set<String>) {
+            names.withLock { names in
+                switch names {
+                case .uninitialized(let removed):
+                    names = .ready(removed.isEmpty ? entries : entries.subtracting(removed))
+                case .ready:
+                    names = .ready(entries)
+                }
+            }
+        }
+
+        func insert(_ name: String) {
+            names.withLock { names in
+                switch names {
+                case .uninitialized(var removed):
+                    names = .uninitialized(removed: [])
+                    removed.remove(name)
+                    names = .uninitialized(removed: removed)
+                case .ready(var entries):
+                    names = .ready([])
+                    entries.insert(name)
+                    names = .ready(entries)
+                }
+            }
+        }
+
+        func remove(_ name: String) {
+            names.withLock { names in
+                switch names {
+                case .uninitialized(var removed):
+                    names = .uninitialized(removed: [])
+                    removed.insert(name)
+                    names = .uninitialized(removed: removed)
+                case .ready(var entries):
+                    names = .ready([])
+                    entries.remove(name)
+                    names = .ready(entries)
+                }
+            }
+        }
+
+        func remove(_ dropped: Set<String>) {
+            guard !dropped.isEmpty else { return }
+            names.withLock { names in
+                switch names {
+                case .uninitialized(var removed):
+                    names = .uninitialized(removed: [])
+                    removed.formUnion(dropped)
+                    names = .uninitialized(removed: removed)
+                case .ready(var entries):
+                    names = .ready([])
+                    entries.subtract(dropped)
+                    names = .ready(entries)
+                }
+            }
+        }
+
+        func retain(_ kept: Set<String>) {
+            names.withLock { names in
+                switch names {
+                case .uninitialized:
+                    break
+                case .ready(var entries):
+                    names = .ready([])
+                    entries.formIntersection(kept)
+                    names = .ready(entries)
+                }
+            }
+        }
+
+        /// Nil until the cache has scanned its folder once; drops names whose files are gone on disk
+        func records(prefix: String) -> [Data]? {
+            let prefix = AudioCache.safeName(prefix)
+            guard let matches = names.withLock({ names -> Set<String>? in
+                guard case .ready(let entries) = names else { return nil }
+                return entries.filter { $0.hasPrefix(prefix) }
+            }) else { return nil }
+            var found: [Data] = []
+            var missing: Set<String> = []
+            for name in matches {
+                switch AudioCache.record(of: directory.appending(path: name)) {
+                case .found(let data):
+                    found.append(data)
+                case .noRecord:
+                    break
+                case .missingFile:
+                    missing.insert(name)
+                }
+            }
+            if !missing.isEmpty { remove(missing) }
+            return found
+        }
+    }
+
     let directory: URL
+    let index: Index
     private var limit: Int64
     private let files = FileManager.default
     /// Loaders on each file name, as the same song can play twice at once.
@@ -16,14 +126,23 @@ final class AudioCache {
     private static let partExtension = "part"
 
     /// Works on the disk, so it is made on the engine's queue. Trims to the cap, if it has one.
-    init(_ location: Location) {
+    init(_ location: Location, index: Index? = nil) {
         directory = location.directory
         limit = location.limit
+        self.index = index ?? Index(directory: location.directory)
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
-        for url in contents() where url.pathExtension == Self.partExtension {
-            try? files.removeItem(at: url)
+        var names: Set<String> = []
+        for url in contents() {
+            if url.pathExtension == Self.partExtension {
+                try? files.removeItem(at: url)
+            } else {
+                names.insert(url.lastPathComponent)
+            }
         }
-        evict()
+        if limit < .max {
+            names.subtract(evict())
+        }
+        self.index.populate(names)
     }
 
     static var defaultDirectory: URL {
@@ -64,7 +183,9 @@ final class AudioCache {
             discard(part)
             return false
         }
-        evict(sparing: url.lastPathComponent)
+        let name = url.lastPathComponent
+        index.insert(name)
+        evict(sparing: name)
         return true
     }
 
@@ -96,15 +217,22 @@ final class AudioCache {
     }
 
     func remove(_ key: String) {
-        try? files.removeItem(at: file(for: key))
+        let name = Self.safeName(key)
+        if removeFile(at: directory.appending(path: name)) {
+            index.remove(name)
+        }
     }
 
     /// Parts under way are left to finish.
     func removeAll(except keys: Set<String>) {
         let kept = Set(keys.map(Self.safeName))
-        for entry in completeFiles() where !kept.contains(entry.url.lastPathComponent) {
-            try? files.removeItem(at: entry.url)
+        var failed: Set<String> = []
+        for entry in completeFiles() {
+            let name = entry.url.lastPathComponent
+            guard !kept.contains(name) else { continue }
+            if !removeFile(at: entry.url) { failed.insert(name) }
         }
+        index.retain(failed.isEmpty ? kept : kept.union(failed))
     }
 
     func setLimit(_ bytes: Int64) {
@@ -124,15 +252,34 @@ final class AudioCache {
     }
 
     /// By name, as the listing's URLs start /private/var where a built one has /var.
-    private func evict(sparing kept: String? = nil) {
-        guard limit < .max else { return }
+    @discardableResult
+    private func evict(sparing kept: String? = nil) -> Set<String> {
+        guard limit < .max else { return [] }
         let entries = completeFiles().sorted { $0.used < $1.used }
         var total = entries.reduce(0) { $0 + $1.size }
+        var removed: Set<String> = []
         for entry in entries where total > limit {
             let name = entry.url.lastPathComponent
             guard name != kept, reading[name] == nil else { continue }
-            try? files.removeItem(at: entry.url)
+            guard removeFile(at: entry.url) else { continue }
+            removed.insert(name)
             total -= entry.size
+        }
+        if !removed.isEmpty { index.remove(removed) }
+        return removed
+    }
+
+    /// True if the file was deleted or already missing so the index stays honest
+    private func removeFile(at url: URL) -> Bool {
+        do {
+            try files.removeItem(at: url)
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            return true
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return true
+        } catch {
+            return false
         }
     }
 

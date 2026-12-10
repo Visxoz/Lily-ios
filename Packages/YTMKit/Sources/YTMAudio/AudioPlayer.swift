@@ -105,7 +105,7 @@ import Network
     }
 
     private let continuation: AsyncStream<AudioEvent>.Continuation
-    private let engine: PlaybackEngine
+    private nonisolated let engine: PlaybackEngine
     private var relay: Task<Void, Never>?
     /// Counts `play` and `stop` calls, so events of what they replaced are dropped.
     private var session: UInt64 = 0
@@ -123,8 +123,12 @@ import Network
         (events, continuation) = AsyncStream.makeStream(of: AudioEvent.self)
         let (stamped, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)
         engine = PlaybackEngine(output: output, source: source, cache: cache, events: sink)
-        // Made now, on the engine's queue, so stale parts go before the first song's download.
+        // Made now, on the engine's queue, so stale parts go before the first song's download
         engine.send { _ = $0.cache }
+        // Warm AudioToolbox's Opus plug-in off the audio queue so early plays don't wait on it
+        DispatchQueue.global(qos: .utility).async {
+            PacketDecoder.warmOpus()
+        }
         relay = Task { [weak self] in
             for await event in stamped {
                 self?.deliver(event)
@@ -135,6 +139,11 @@ import Network
     deinit {
         relay?.cancel()
         engine.send { $0.shutDown() }
+    }
+
+    /// Wakes the output early while a stream resolves
+    public func prepare() {
+        engine.send { $0.prepare() }
     }
 
     /// `blending` blends from the sounding item if this is ready soon at its rate
@@ -213,13 +222,13 @@ import Network
     }
 
     /// Records of whole cached files whose keys start with `prefix`
-    public func cachedRecords(prefix: String) async -> [Data] {
+    public nonisolated func cachedRecords(prefix: String) async -> [Data] {
         await engine.cachedRecords(prefix: prefix)
     }
 
     /// Drops the copy kept under key, as one that failed to play, before anything called after
     public func removeCachedCopy(_ key: String) {
-        engine.send { $0.cache.remove(key) }
+        engine.removeCachedCopy(key)
     }
 
     private func sendStereo() {

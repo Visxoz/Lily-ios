@@ -179,4 +179,12 @@ struct PacketDecoderTests {
         #expect(out.count == whole.count && reached + Int64(out.count) == 144_000, "to the exact end")
         #expect(largestError(out, whole) < 1e-6)
     }
+
+    @Test func warmsOpusDecoderCleanly() throws {
+        PacketDecoder.warmOpus()
+        PacketDecoder.warmOpus()
+        let samples = Fixtures.signal(frames: 4_800)
+        let decoded = try DecodableFile(Fixtures.opusWebM(samples)).decode()
+        #expect(decoded.count == samples.count)
+    }
 }

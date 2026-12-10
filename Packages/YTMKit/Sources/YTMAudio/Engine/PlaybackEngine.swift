@@ -23,14 +23,17 @@ actor PlaybackEngine {
     static let pauseRamp = DispatchTimeInterval.milliseconds(60)
     /// After this long with nothing playing, the output stops so the device can sleep.
     static let idleAfter = DispatchTimeInterval.seconds(30)
+    /// Shorter idle wait for a pre-started output so a failed resolve doesn't hold hardware awake
+    static let prepareIdleAfter = DispatchTimeInterval.seconds(10)
     /// The fade-in after a start, seek or stall: about one device callback.
     static let fadeInSeconds = 0.01
 
     /// Made on the engine's queue at first use, as both reach for the system.
     lazy var graph = makeGraph()
-    lazy var cache = AudioCache(cacheLocation)
+    lazy var cache = AudioCache(cacheLocation, index: cacheIndex)
     private let output: Output
     private let cacheLocation: AudioCache.Location
+    private nonisolated let cacheIndex: AudioCache.Index
     let source: any ByteSource
     let events: AsyncStream<Stamped>.Continuation
     private var observers: [any NSObjectProtocol] = []
@@ -74,6 +77,9 @@ actor PlaybackEngine {
     var buffering = false
     /// Bumped by every pause and resume, so a stale delayed stop does nothing.
     var pauseToken = 0
+    var pauseRamp = PlaybackEngine.pauseRamp
+    var idleAfter = PlaybackEngine.idleAfter
+    var prepareIdleAfter = PlaybackEngine.prepareIdleAfter
 
     struct Scheduled {
         let track: Track
@@ -90,6 +96,7 @@ actor PlaybackEngine {
         self.output = output
         self.source = source
         cacheLocation = cache
+        cacheIndex = AudioCache.Index(directory: cache.directory)
         self.events = events
     }
 
@@ -109,18 +116,36 @@ actor PlaybackEngine {
 
     // MARK: Commands
 
+    /// Wakes the output early while a stream resolves, silenced so nothing clicks before `play`
+    func prepare() {
+        guard heard == nil else { return }
+        observeOutputChanges()
+        graph.setSilenced(true)
+        if !graph.engine.isRunning {
+            guard graph.start() else { return }
+        }
+        stopOutputWhenIdle(after: prepareIdleAfter)
+    }
+
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool = false, session: UInt64) {
         self.session = session
         if blending, !paused, blend(into: item, from: seconds) { return }
         observeOutputChanges()
         clear()
         self.paused = paused
+        pauseToken += 1
         graph.setSilenced(paused)
         // As a pause does, so iOS stops counting a song loaded paused as playing.
         if paused { stopOutput() }
-        guard let track = open(item, at: seconds, announcingStart: true) else { return }
+        guard let track = open(item, at: seconds, announcingStart: true) else {
+            if !paused {
+                graph.setSilenced(true)
+                if graph.engine.isRunning { stopOutputWhenIdle(after: prepareIdleAfter) }
+            }
+            return
+        }
         // Sent after the download's first job, so the output wakes while the first range is in flight, not after it.
-        if !paused { send { _ = $0.graph.start() } }
+        if !paused { send { if $0.session == session, $0.heard != nil, !$0.paused { _ = $0.graph.start() } } }
         hear(track, from: seconds)
         // Said afresh for the new item
         buffering = false
@@ -170,12 +195,17 @@ actor PlaybackEngine {
         let token = pauseToken
         graph.setSilenced(true)
         // The mixer's ramp must pass the time-pitch before the output stops, or it clicks
-        queue.asyncAfter(deadline: .now() + Self.pauseRamp + graph.held / graph.speed) { [self] in
-            assumeIsolated { engine in
+        queue.asyncAfter(deadline: .now() + pauseRamp + graph.held / graph.speed) { [weak self] in
+            guard let self else { return }
+            self.assumeIsolated { engine in
                 guard engine.paused, engine.pauseToken == token else { return }
                 // iOS counts a running output as playing, so a second AirPods squeeze would pause again. Between
                 // songs it waits, as a stopped output lets iOS suspend the app mid-fetch.
-                if engine.heard == nil { engine.stopOutputWhenIdle() } else { engine.stopOutput(unlessInterrupted: true) }
+                if engine.heard == nil {
+                    engine.stopOutputWhenIdle(after: engine.prepareIdleAfter)
+                } else {
+                    engine.stopOutput(unlessInterrupted: true)
+                }
             }
         }
         updateBuffering()
@@ -247,8 +277,21 @@ actor PlaybackEngine {
         cache.clear()
     }
 
-    func cachedRecords(prefix: String) -> [Data] {
+    nonisolated func cachedRecords(prefix: String) async -> [Data] {
+        if let records = cacheIndex.records(prefix: prefix) {
+            return records
+        }
+        return await isolatedCachedRecords(prefix: prefix)
+    }
+
+    private func isolatedCachedRecords(prefix: String) -> [Data] {
         cache.records(prefix: prefix)
+    }
+
+    /// Updates the index straight away so a nonisolated lookup never sees a dropped copy
+    nonisolated func removeCachedCopy(_ key: String) {
+        cacheIndex.remove(AudioCache.safeName(key))
+        send { $0.cache.remove(key) }
     }
 
     /// For after a media services reset, when the old graph no longer reaches the device. Drops anything playing; the
@@ -311,12 +354,15 @@ actor PlaybackEngine {
         seek(to: clock.position(), session: session)
     }
 
-    func stopOutputWhenIdle() {
+    func stopOutputWhenIdle(after delay: DispatchTimeInterval? = nil) {
         let generation = generation
-        queue.asyncAfter(deadline: .now() + Self.idleAfter) { [self] in
-            assumeIsolated { engine in
-                let stopped = engine.heard == nil && engine.generation == generation
-                guard engine.paused || stopped else { return }
+        let pauseToken = pauseToken
+        queue.asyncAfter(deadline: .now() + (delay ?? idleAfter)) { [weak self] in
+            guard let self else { return }
+            self.assumeIsolated { engine in
+                guard engine.generation == generation,
+                      engine.heard == nil || (engine.paused && engine.pauseToken == pauseToken)
+                else { return }
                 engine.stopOutput()
             }
         }

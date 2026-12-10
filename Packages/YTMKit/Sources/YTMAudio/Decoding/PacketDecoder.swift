@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import Synchronization
 
 /// Cuts the codec's padding at both ends, so gapless joins are exact. One decoder serves every codec AudioToolbox
 /// has, Opus, AAC, FLAC and ALAC alike, through its converter, as AVAudioConverter won't decode ALAC
@@ -80,11 +81,7 @@ final class PacketDecoder {
     /// Every source gives one or two channels, so they come out as they go in
     init(source format: SourceFormat, file: FileHandle) throws {
         let channels = Int(format.description.mChannelsPerFrame)
-        formats = (format.description, AudioStreamBasicDescription(
-            mSampleRate: format.sampleRate, mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4,
-            mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0
-        ))
+        formats = (format.description, Self.pcmDescription(sampleRate: format.sampleRate, channels: UInt32(channels)))
         cookie = format.cookie
         // Made before anything is allocated, as a throw here skips deinit
         guard let converter = Self.converter(formats, cookie: cookie) else { throw AudioFailure.unsupported }
@@ -116,6 +113,34 @@ final class PacketDecoder {
         descriptions.deallocate()
         pcm.deallocate()
         free(output.unsafeMutablePointer)
+    }
+
+    private static let opusWarmed = Mutex(false)
+
+    /// Loads AudioToolbox's Opus plug-in once per process so the first song doesn't stall on AudioConverterNew
+    static func warmOpus() {
+        let first = opusWarmed.withLock { warmed in
+            guard !warmed else { return false }
+            warmed = true
+            return true
+        }
+        guard first else { return }
+        let input = AudioStreamBasicDescription(
+            mSampleRate: 48_000, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0,
+            mFramesPerPacket: 960, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+        )
+        let output = pcmDescription(sampleRate: 48_000, channels: 2)
+        if let converter = converter((input, output), cookie: nil) {
+            AudioConverterDispose(converter)
+        }
+    }
+
+    private static func pcmDescription(sampleRate: Double, channels: UInt32) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
+            mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4,
+            mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0
+        )
     }
 
     /// Nil when AudioToolbox has no decoder for the format or refuses its cookie
