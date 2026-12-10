@@ -48,7 +48,7 @@ private let homePage = #"""
         let song = try #require(listen.cards[0].track)
         #expect(song.id == "44zDzdf08s4" && song.isVideo)
         #expect(song.artistNames == "Trippie Redd, Juice WRLD")
-        #expect(song.thumbnail == "https://lh3.googleusercontent.com/x=w120-h120-l90-rj")
+        #expect(song.thumbnail == "https://lh3.googleusercontent.com/x=w120-h120-l80-rj")
         #expect(listen.cards[1].kind == .playlist && listen.cards[1].id == "RDTMAK5uy_kset", "the VL prefix is dropped")
         #expect(listen.cards[1].subtitle == "Juice WRLD, MXZI")
 

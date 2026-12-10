@@ -133,6 +133,78 @@ import Testing
         let routes: [Route] = [.explore, .newReleases, .browse(id: YTMusic.newAlbumsId, params: nil), .browse(id: YTMusic.newVideosId, params: nil)]
         #expect(routes.allSatisfy(\.listsNewReleases) && !Route.browse(id: Charts.browseId, params: nil).listsNewReleases)
     }
+
+    @Test func readsExploreFeedByKindAndRouteAcrossLanguages() {
+        let episode = Track(id: "ep1", title: "Episode 1", episode: "1d ago")
+        let song = Track(id: "tr1", title: "Trending Song")
+        let album = Card(kind: .album, id: "MPREb1", title: "New LP")
+        let otherAlbum = Card(kind: .album, id: "MPREb2", title: "Other LP")
+        let genre = Card(kind: .genre, id: "ggMP", title: "Chill", color: 0xA4C5FF)
+        let video = Card(kind: .song, id: "vid1", title: "Video")
+        let sections: [Section] = [
+            .cards(CardSection(title: "新作アルバムとシングル", cards: [album], layout: .carousel, more: .browse(id: YTMusic.newAlbumsId, params: nil))),
+            .cards(CardSection(title: "ムードとジャンル", cards: [genre], layout: .chips, more: .moodsAndGenres)),
+            .tracks(TrackSection(title: "人気のエピソード", tracks: [episode], mode: .section, more: .browse(id: "FEmusic_top_non_music_audio_episodes", params: nil))),
+            .tracks(TrackSection(title: "急上昇", tracks: [song], mode: .section, more: .playlist("OLAKtrend"))),
+            .cards(CardSection(title: "新着ミュージック ビデオ", cards: [video], layout: .carousel, more: .browse(id: YTMusic.newVideosId, params: nil))),
+            .cards(CardSection(title: "おすすめ", cards: [otherAlbum], layout: .carousel)),
+        ]
+        let feed = ExploreFeed(sections)
+        #expect(feed.trending.map(\.id) == ["tr1"], "skips episode shelves and matches by playlist route")
+        #expect(feed.albums.map(\.id) == ["MPREb1"], "prefers the new releases shelf without mixing duplicates")
+        #expect(feed.genres.map(\.id) == ["ggMP"])
+
+        let unlinked = ExploreFeed([
+            .tracks(TrackSection(title: "Unlinked", tracks: [song], mode: .section)),
+            .cards(CardSection(title: "Unlinked albums", cards: [otherAlbum], layout: .carousel)),
+            .cards(CardSection(title: "Unlinked genres", cards: [genre], layout: .chips)),
+        ])
+        #expect(unlinked.trending.map(\.id) == ["tr1"])
+        #expect(unlinked.albums.map(\.id) == ["MPREb2"])
+        #expect(unlinked.genres.map(\.id) == ["ggMP"])
+
+        let empty = ExploreFeed([.tracks(TrackSection(title: "Episodes", tracks: [episode], mode: .section))])
+        #expect(empty.trending.isEmpty && empty.albums.isEmpty && empty.genres.isEmpty)
+    }
+
+    @Test func exploreFeedRequiresMatchingCardKindsAndAcceptsNewReleasesRoute() {
+        let firstAlbum = Card(kind: .album, id: "MPREb1", title: "First LP")
+        let linkedAlbum = Card(kind: .album, id: "MPREb2", title: "New Releases LP")
+        let video = Card(kind: .song, id: "vid1", title: "Music Video")
+        let playlist = Card(kind: .playlist, id: "PL1", title: "Mood Playlist")
+        let genre = Card(kind: .genre, id: "ggMP", title: "Jazz", color: 0xA4C5FF)
+
+        // Accepts .newReleases and parameterized newAlbumsId routes when they hold albums
+        let byNewReleases = ExploreFeed([
+            .cards(CardSection(title: "Other", cards: [firstAlbum], layout: .carousel)),
+            .cards(CardSection(title: "New", cards: [linkedAlbum], layout: .carousel, more: .newReleases)),
+        ])
+        #expect(byNewReleases.albums.map(\.id) == ["MPREb2"])
+
+        let byParams = ExploreFeed([
+            .cards(CardSection(title: "Other", cards: [firstAlbum], layout: .carousel)),
+            .cards(CardSection(title: "New", cards: [linkedAlbum], layout: .carousel, more: .browse(id: YTMusic.newAlbumsId, params: "p"))),
+        ])
+        #expect(byParams.albums.map(\.id) == ["MPREb2"])
+
+        // Skips route-matched shelves that lack the right card kind and falls back to real ones
+        let mismatchedRoutes = ExploreFeed([
+            .cards(CardSection(title: "New videos", cards: [video], layout: .carousel, more: .newReleases)),
+            .cards(CardSection(title: "Empty new", cards: [], layout: .carousel, more: .browse(id: YTMusic.newAlbumsId, params: nil))),
+            .cards(CardSection(title: "Moods playlists", cards: [playlist], layout: .carousel, more: .moodsAndGenres)),
+            .cards(CardSection(title: "Albums", cards: [firstAlbum], layout: .carousel)),
+            .cards(CardSection(title: "Genres", cards: [genre], layout: .chips)),
+        ])
+        #expect(mismatchedRoutes.albums.map(\.id) == ["MPREb1"])
+        #expect(mismatchedRoutes.genres.map(\.id) == ["ggMP"])
+
+        // Deduplicates cards flattened across multiple shelves
+        let charts = Charts([
+            .cards(CardSection(title: "Top artists", cards: [Card(kind: .artist, id: "UC1", title: "A"), Card(kind: .artist, id: "UC2", title: "B")], layout: .carousel)),
+            .cards(CardSection(title: "More artists", cards: [Card(kind: .artist, id: "UC1", title: "A"), Card(kind: .artist, id: "UC3", title: "C")], layout: .carousel)),
+        ])
+        #expect(charts.artists.map(\.id) == ["UC1", "UC2", "UC3"])
+    }
 }
 
 private actor Counter {
@@ -303,7 +375,7 @@ private func ids(_ page: Page) -> [[String]] {
     @Test func pagesPinAsCards() throws {
         var header = PageHeader(title: "Currents", subtitle: "Tame Impala", thumbnail: "https://lh3.googleusercontent.com/a=w544-h544-l90-rj")
         let album = try #require(Card(pinning: .album("MPREb1"), header))
-        #expect(album.kind == .album && album.id == "MPREb1" && album.thumbnail == "https://lh3.googleusercontent.com/a=w240-h240-l90-rj")
+        #expect(album.kind == .album && album.id == "MPREb1" && album.thumbnail == "https://lh3.googleusercontent.com/a=w240-h240-l80-rj")
         #expect(Card(pinning: .podcast("PLshow"), header)?.route == .podcast("PLshow"))
         header.banner = true
         header.thumbnail = "https://lh3.googleusercontent.com/b=w1440-h600-p-l90-rj"

@@ -60,12 +60,22 @@ extension YTMusic {
     func moodsAndGenres() async throws -> MoodsAndGenres {
         let locale = innerTube.currentLocale()
         return try await Self.moodsAndGenresCache.value(for: locale) { [innerTube] in
-            try MoodsAndGenres(try await innerTube.browse("FEmusic_moods_and_genres", authenticated: false, locale: locale))
+            try MoodsAndGenres(try await innerTube.browse(
+                "FEmusic_moods_and_genres", authenticated: false, fieldMask: FieldMasks.browse, locale: locale
+            ))
         }
     }
 
     static let newAlbumsId = "FEmusic_new_releases_albums"
     static let newVideosId = "FEmusic_new_releases_videos"
+
+    func exploreFeed() async -> ExploreFeed {
+        ExploreFeed(await browseSections(ExploreFeed.browseId))
+    }
+
+    func newReleaseAlbums() async -> [Card] {
+        await browseSections("FEmusic_new_releases").cards(.album)
+    }
 
     func newAlbums() async -> [Card] {
         await browseSections(Self.newAlbumsId).cards(.album)
@@ -79,19 +89,62 @@ extension YTMusic {
         let locale = innerTube.currentLocale()
         let response = try await innerTube.browse(
             Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
-            authenticated: false, locale: locale
+            authenticated: false, fieldMask: FieldMasks.browse, locale: locale
         )
         return Charts(Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl)))
     }
 
     private func browseSections(_ id: String) async -> [Section] {
         let locale = innerTube.currentLocale()
-        guard let response = try? await innerTube.browse(id, authenticated: false, locale: locale) else { return [] }
+        guard let response = try? await innerTube.browse(id, authenticated: false, fieldMask: FieldMasks.browse, locale: locale) else {
+            return []
+        }
         return Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl))
     }
 
     private static func headerTitle(_ response: JSON) -> String? {
         response["header", "musicHeaderRenderer", "title"].text
+    }
+}
+
+/// The shelves `FEmusic_explore` holds that signed-out Home needs, matched by route and card kind rather than titles
+struct ExploreFeed: Sendable {
+    static let browseId = "FEmusic_explore"
+
+    var trending: [Track]
+    var albums: [Card]
+    var genres: [Card]
+
+    init(_ sections: [Section]) {
+        // Popular episodes arrives as a track shelf too, so skip episode shelves when finding Trending
+        let songShelves = sections.compactMap { section -> TrackSection? in
+            guard case .tracks(let shelf) = section, !shelf.tracks.areEpisodes else { return nil }
+            return shelf
+        }
+        let trendingShelf = songShelves.first { if case .playlist? = $0.more { true } else { false } } ?? songShelves.first
+        trending = trendingShelf?.tracks ?? []
+
+        let cardShelves = sections.compactMap { section -> CardSection? in
+            if case .cards(let shelf) = section { shelf } else { nil }
+        }
+        let albumShelf = cardShelves.first {
+            Self.isNewReleases($0.more) && $0.cards.contains { $0.kind == .album }
+        } ?? cardShelves.first { $0.cards.contains { $0.kind == .album } }
+        albums = albumShelf?.cards.filter { $0.kind == .album } ?? []
+
+        let genreShelf = cardShelves.first {
+            $0.more == .moodsAndGenres && $0.cards.contains { $0.kind == .genre }
+        } ?? cardShelves.first { $0.cards.contains { $0.kind == .genre } }
+        genres = genreShelf?.cards.filter { $0.kind == .genre } ?? []
+    }
+
+    private static func isNewReleases(_ route: Route?) -> Bool {
+        guard let route else { return false }
+        return switch route {
+        case .newReleases: true
+        case .browse(let id, _): id == YTMusic.newAlbumsId
+        default: false
+        }
     }
 }
 
@@ -152,10 +205,15 @@ private extension Section {
 
 private extension [Section] {
     func cards(_ kind: CardKind) -> [Card] {
-        flatMap { section -> [Card] in
-            guard case .cards(let s) = section else { return [] }
-            return s.cards.filter { $0.kind == kind }
+        var seen = Set<String>()
+        var result: [Card] = []
+        for section in self {
+            guard case .cards(let shelf) = section else { continue }
+            for card in shelf.cards where card.kind == kind && seen.insert(card.id).inserted {
+                result.append(card)
+            }
         }
+        return result
     }
 }
 

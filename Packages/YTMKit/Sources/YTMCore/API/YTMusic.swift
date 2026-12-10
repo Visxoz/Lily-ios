@@ -7,6 +7,7 @@ public final class YTMusic: Sendable {
     public let auth: GoogleAuth
     let innerTube: InnerTube
     let store: FileStore
+    let homePrefetch = HomePrefetch()
     /// The caller keeps them to the account signed in
     public let pages: PageStore
 
@@ -18,24 +19,31 @@ public final class YTMusic: Sendable {
     }
 
     public func setContentLocale(language: String?, region: String?) -> (language: Bool, region: Bool) {
-        innerTube.setLocale(ContentLocale(language: language, region: region))
+        let changed = innerTube.setLocale(ContentLocale(language: language, region: region))
+        if changed.language || changed.region { homePrefetch.clear() }
+        return changed
     }
 
-    /// Opens the stream clients' and artwork hosts' connections at launch, each on the session that uses it, so the
-    /// first tap and art skip the handshake
+    /// Warms artwork hosts at launch, plus www.youtube.com when signed in, so first art and account calls skip the handshake
     @concurrent
     public static func preconnect() async {
         let targets = [
-            ("https://www.youtube.com/generate_204", HTTP.api),
-            ("https://lh3.googleusercontent.com/", HTTP.media),
-            ("https://i.ytimg.com/", HTTP.media),
+            ("https://yt3.googleusercontent.com/generate_204", HTTP.media, "GET"),
+            ("https://lh3.googleusercontent.com/generate_204", HTTP.media, "GET"),
+            ("https://i.ytimg.com/", HTTP.media, "HEAD"),
         ]
         await withTaskGroup(of: Void.self) { group in
-            for (address, session) in targets {
+            for (address, session, method) in targets {
                 guard let url = URL(string: address) else { continue }
                 var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-                request.httpMethod = "HEAD"
-                group.addTask { _ = try? await HTTP.data(for: request, session: session) }
+                request.httpMethod = method
+                group.addTask { [request] in _ = try? await HTTP.data(for: request, session: session) }
+            }
+            if await GoogleAuth.shared.isSignedIn, let url = URL(string: "https://www.youtube.com/generate_204") {
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+                request.httpMethod = "GET"
+                request.assumesHTTP3Capable = true
+                group.addTask { [request] in _ = try? await HTTP.data(for: request, session: HTTP.api) }
             }
         }
     }

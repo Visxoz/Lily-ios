@@ -208,10 +208,14 @@ import Testing
 
     @Test func resizesGoogleusercontentThumbnails() {
         #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 360)
-            == "https://lh3.googleusercontent.com/abc=w360-h360-l90-rj")
+            == "https://lh3.googleusercontent.com/abc=w360-h360-l80-rj")
+        #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 544)
+            == "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj")
+        #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 1080)
+            == "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj")
         let ytimg = "https://i.ytimg.com/vi/x/hqdefault.jpg"
         #expect(Thumbnail.resized(ytimg, edge: 360) == ytimg)
         #expect(Thumbnail.resized("//lh3.googleusercontent.com/abc=w60-h60", edge: 90)
-            == "https://lh3.googleusercontent.com/abc=w90-h90-l90-rj")
+            == "https://lh3.googleusercontent.com/abc=w90-h90-l80-rj")
     }
 }

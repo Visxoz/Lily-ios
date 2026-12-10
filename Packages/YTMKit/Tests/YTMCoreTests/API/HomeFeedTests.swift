@@ -290,31 +290,95 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(HomeFeed.laterTokens(feedToken(shelf: 40)) == nil, "past one byte")
     }
 
-    @Test func addsABatchUpToWhereItGoesWrong() throws {
+    @Test(.timeLimit(.minutes(1))) func addsABatchUpToWhereItGoesWrong() async throws {
         typealias Answer = Result<HomeFeed.Shelves, any Error>
         func page(_ title: String, _ next: String?) -> Answer { .success(([shelf(title, [title])], next)) }
         let refused = Answer.failure(YTMError(.http, "Invalid argument", status: 400))
-        func read(_ answers: [Answer]) throws -> String {
-            let batch = try HomeFeed.batch(["t1", "t2", "t3", "t4"], answers)
-            return "\(batch.sections.map(\.title).joined(separator: " ")), next \(batch.next ?? "none"), \(batch.pages) pages"
+        func read(_ answers: [Answer]) async throws -> String {
+            let tokens = ["t1", "t2", "t3", "t4"]
+            let byToken = Dictionary(uniqueKeysWithValues: zip(tokens, answers))
+            let batch = HomeBatch.start(tokens: tokens, locale: .english) { token, _ in
+                guard let answer = byToken[token] else { return ([], nil) }
+                return try answer.get()
+            }
+            let (pages, remaining) = try await batch.read()
+            #expect(remaining == nil)
+            return "\(pages.sections.map(\.title).joined(separator: " ")), next \(pages.next ?? "none"), \(pages.pages) pages"
         }
 
         let all = [page("a", "t2"), page("b", "t3"), page("c", "t4"), page("d", "t5")]
-        #expect(try read(all) == "a b c d, next t5, 4 pages", "read on from the last")
+        #expect(try await read(all) == "a b c d, next t5, 4 pages", "read on from the last")
         let ended = [page("a", "t2"), page("b", nil), page("", nil), page("", nil)]
-        #expect(try read(ended) == "a b, next none, 2 pages", "the feed ended")
+        #expect(try await read(ended) == "a b, next none, 2 pages", "the feed ended")
         let failed = [page("a", "t2"), page("b", "t3"), refused, page("d", nil)]
-        #expect(try read(failed) == "a b, next t3, 2 pages", "the failed page read again")
+        #expect(try await read(failed) == "a b, next t3, 2 pages", "the failed page read again")
         let elsewhere = [page("a", "other"), page("wrong", "t3"), page("wrong", "t4"), page("wrong", nil)]
-        #expect(try read(elsewhere) == "a, next other, 1 pages", "made tokens that lead elsewhere are dropped")
-        #expect(throws: YTMError.self) { try read([refused, page("b", "t3"), page("c", "t4"), page("d", nil)]) }
+        #expect(try await read(elsewhere) == "a, next other, 1 pages", "made tokens that lead elsewhere are dropped")
+        await #expect(throws: YTMError.self) {
+            try await read([refused, page("b", "t3"), page("c", "t4"), page("d", nil)])
+        }
+    }
 
-        let tokens = ["t1", "t2", "t3", "t4"]
-        #expect(!HomeFeed.isCutShort(tokens, [nil, refused, nil, nil]), "the first may yet lead on")
-        #expect(!HomeFeed.isCutShort(tokens, [page("a", "t2"), nil, page("c", "t4"), nil]))
-        #expect(HomeFeed.isCutShort(tokens, [page("a", "t2"), refused, nil, nil]), "the pages after a failed one are wasted")
-        #expect(HomeFeed.isCutShort(tokens, [page("a", nil), nil, nil, nil]), "the feed ended")
-        #expect(!HomeFeed.isCutShort(tokens, [page("a", "t2"), page("b", "t3"), page("c", "t4"), page("d", nil)]), "the last may end")
+    @Test(.timeLimit(.minutes(1))) func cancelsTrailingTasksOnFailureFirstThrowAndFeedEnd() async throws {
+        let first = shelf("First", ["a"])
+        let refused = YTMError(.http, "Invalid argument", status: 400)
+
+        // Mid-batch failure cancels trailing tasks and returns pages read so far
+        let (midStarted, midDidStart) = AsyncStream.makeStream(of: Void.self)
+        let (midCancelled, midDidCancel) = AsyncStream.makeStream(of: Void.self)
+        let midFail = HomeBatch.start(tokens: ["t1", "t2", "t3"], locale: .english) { token, _ in
+            switch token {
+            case "t1": return ([first], "t2")
+            case "t2": throw refused
+            default:
+                midDidStart.yield()
+                await withTaskCancellationHandler {
+                    try? await Task.sleep(for: .seconds(10))
+                } onCancel: {
+                    midDidCancel.yield()
+                }
+                return ([], nil)
+            }
+        }
+        for await _ in midStarted { break }
+        let (midPages, midRemaining) = try await midFail.read()
+        #expect(midPages.sections.map(\.title) == ["First"] && midPages.next == "t2" && midPages.pages == 1 && midRemaining == nil)
+        for await _ in midCancelled { break }
+
+        // First-page throw cancels trailing tasks and rethrows
+        let (throwStarted, throwDidStart) = AsyncStream.makeStream(of: Void.self)
+        let (throwCancelled, throwDidCancel) = AsyncStream.makeStream(of: Void.self)
+        let firstThrow = HomeBatch.start(tokens: ["t1", "t2"], locale: .english) { token, _ in
+            if token == "t1" { throw refused }
+            throwDidStart.yield()
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(10))
+            } onCancel: {
+                throwDidCancel.yield()
+            }
+            return ([], nil)
+        }
+        for await _ in throwStarted { break }
+        await #expect(throws: YTMError.self) { try await firstThrow.read() }
+        for await _ in throwCancelled { break }
+
+        // Feed ending with next == nil cancels trailing tasks cleanly
+        let (endStarted, endDidStart) = AsyncStream.makeStream(of: Void.self)
+        let (endCancelled, endDidCancel) = AsyncStream.makeStream(of: Void.self)
+        let feedEnd = HomeBatch.start(tokens: ["t1", "t2"], locale: .english) { token, _ in
+            if token == "t1" { return ([first], nil) }
+            endDidStart.yield()
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(10))
+            } onCancel: {
+                endDidCancel.yield()
+            }
+            return ([], nil)
+        }
+        for await _ in endStarted { break }
+        let (endPages, endRemaining) = try await feedEnd.read()
+        #expect(endPages.sections.map(\.title) == ["First"] && endPages.next == nil && endPages.pages == 1 && endRemaining == nil)
+        for await _ in endCancelled { break }
     }
 
     @Test func keepsARenamedFeedWholeOnceItEnds() {
@@ -402,5 +466,197 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         }
         #expect(dial.layout == .speedDial)
         #expect(mixes.mode == .radio)
+    }
+
+    private actor BatchLog {
+        var calls: [String] = []
+        var cancelled: Set<String> = []
+
+        func record(_ token: String) {
+            calls.append(token)
+        }
+
+        func markCancelled(_ token: String) {
+            cancelled.insert(token)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func releasesEarlyAndKeepsRemainingPagesInFlight() async throws {
+        let log = BatchLog()
+        let (gate, openGate) = AsyncStream.makeStream(of: Void.self)
+        let speedDial = dial(["a"])
+        let mixes = songs("Song mixes", ["q"])
+        let forYou = shelf("Mixed for you", ["m"])
+        let batch = HomeBatch.start(tokens: ["t1", "t2", "t3"], locale: .english) { token, _ in
+            await log.record(token)
+            switch token {
+            case "t1":
+                return ([speedDial], "t2")
+            case "t2":
+                for await _ in gate { break }
+                return ([mixes], "t3")
+            default:
+                return ([forYou], nil)
+            }
+        }
+
+        let (first, remaining) = try await batch.read(stopWhen: { arrived, _, _ in
+            arrived.contains { $0.title == HomeFeed.speedDialTitle }
+        })
+        #expect(first.sections.map(\.title) == [HomeFeed.speedDialTitle])
+        #expect(first.next == "t2" && first.pages == 1)
+        let tail = try #require(remaining)
+        #expect(tail.tokens == ["t2", "t3"] && tail.sliced)
+
+        let prefetch = HomePrefetch()
+        prefetch.store(tail)
+        #expect(prefetch.take(token: "t2", locale: ContentLocale(language: "ja")) == nil, "locale must match")
+        let taken = try #require(prefetch.take(token: "t2", locale: .english))
+        #expect(prefetch.take(token: "t2", locale: .english) == nil, "taken once")
+
+        openGate.yield()
+        openGate.finish()
+        let (rest, more) = try await taken.read()
+        #expect(rest.sections.map(\.title) == ["Song mixes", "Mixed for you"])
+        #expect(rest.next == nil && rest.pages == 2 && more == nil)
+        #expect(await log.calls.sorted() == ["t1", "t2", "t3"], "each page fetched once")
+    }
+
+    @Test func retriesRefusalOnSlicedTailFirstPage() async throws {
+        let speedDial = dial(["a"])
+        let mixes = songs("Song mixes", ["q"])
+        let forYou = shelf("Mixed for you", ["m"])
+        let batch = HomeBatch.start(tokens: ["t1", "t2", "t3"], locale: .english) { token, _ in
+            switch token {
+            case "t1": return ([speedDial], "t2")
+            case "t2": throw YTMError(.http, "Invalid argument", status: 400)
+            default: return ([forYou], nil)
+            }
+        }
+        let (_, remaining) = try await batch.read(stopWhen: { arrived, _, _ in
+            arrived.contains { $0.title == HomeFeed.speedDialTitle }
+        })
+        let tail = try #require(remaining)
+        let (rest, _) = try await tail.read(retry: { token, _ in
+            #expect(token == "t2")
+            return ([mixes], "t3")
+        })
+        #expect(rest.sections.map(\.title) == ["Song mixes", "Mixed for you"])
+        #expect(rest.next == nil && rest.pages == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancelsTrailingTasksWhenTokensDivergeAndBoundsPrefetch() async throws {
+        let log = BatchLog()
+        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
+        let (ended, didEnd) = AsyncStream.makeStream(of: Void.self)
+        let other = shelf("Other", ["o"])
+        let diverged = HomeBatch.start(tokens: ["t1", "t2"], locale: .english) { token, _ in
+            if token == "t1" { return ([other], "elsewhere") }
+            didStart.yield()
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(10))
+            } onCancel: {
+                Task {
+                    await log.markCancelled(token)
+                    didEnd.yield()
+                }
+            }
+            return ([], nil)
+        }
+        for await _ in started { break }
+        let (pages, remaining) = try await diverged.read()
+        #expect(pages.next == "elsewhere" && pages.pages == 1 && remaining == nil)
+        for await _ in ended { break }
+        #expect(await log.cancelled.contains("t2"))
+
+        let prefetch = HomePrefetch(maxAge: .seconds(60))
+        for token in ["a", "b", "c"] {
+            prefetch.store(HomeBatch.start(tokens: [token], locale: .english) { _, _ in ([], nil) })
+        }
+        #expect(prefetch.take(token: "a", locale: .english) == nil, "oldest evicted past the cap")
+        #expect(prefetch.take(token: "b", locale: .english) != nil)
+        #expect(prefetch.take(token: "c", locale: .english) != nil)
+
+        let shortLived = HomePrefetch(maxAge: .milliseconds(30))
+        shortLived.store(HomeBatch.start(tokens: ["stale"], locale: .english) { _, _ in ([], nil) })
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(shortLived.take(token: "stale", locale: .english) == nil, "expired entries drop")
+    }
+
+    private func hangingBatch(token: String, created: ContinuousClock.Instant = .now) -> (HomeBatch, AsyncStream<Void>) {
+        let (cancelled, didCancel) = AsyncStream.makeStream(of: Void.self)
+        let task: Task<Result<HomeFeed.Shelves, any Error>, Never> = Task {
+            await withTaskCancellationHandler {
+                try? await Task.sleep(for: .seconds(10))
+            } onCancel: {
+                didCancel.yield()
+            }
+            return .success((sections: [], next: nil))
+        }
+        return (HomeBatch(tokens: [token], locale: .english, created: created, tasks: [task]), cancelled)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundExpiryCancelsStaleBatchesAndCleansUp() async {
+        // Expiry timer cancels the batch on its own without calling take() first
+        let timerPrefetch = HomePrefetch(maxAge: .milliseconds(30))
+        let (expiring, expiredCancelled) = hangingBatch(token: "timer")
+        timerPrefetch.store(expiring)
+        for await _ in expiredCancelled { break }
+        #expect(timerPrefetch.take(token: "timer", locale: .english) == nil)
+
+        // Already-expired batch gets rejected and cancelled right away on store
+        let longPrefetch = HomePrefetch(maxAge: .seconds(60))
+        let (stale, staleCancelled) = hangingBatch(token: "old", created: ContinuousClock.now - .seconds(120))
+        longPrefetch.store(stale)
+        for await _ in staleCancelled { break }
+        #expect(longPrefetch.take(token: "old", locale: .english) == nil)
+
+        // Expiry picks the oldest created timestamp even when stored after a newer batch
+        let outOfOrder = HomePrefetch(maxAge: .seconds(2))
+        let now = ContinuousClock.now
+        let (newer, _) = hangingBatch(token: "newer", created: now)
+        let (older, olderCancelled) = hangingBatch(token: "older", created: now - .milliseconds(1_950))
+        outOfOrder.store(newer)
+        outOfOrder.store(older)
+        for await _ in olderCancelled { break }
+        let kept = outOfOrder.take(token: "newer", locale: .english)
+        #expect(kept != nil, "newer batch stays while the older timestamp expires first")
+        kept?.cancel()
+
+        // Taking the oldest entry reschedules expiry for whatever is left
+        let rescheduled = HomePrefetch(maxAge: .seconds(2))
+        let base = ContinuousClock.now
+        let (first, _) = hangingBatch(token: "first", created: base - .milliseconds(1_960))
+        let (second, secondCancelled) = hangingBatch(token: "second", created: base - .milliseconds(1_920))
+        rescheduled.store(first)
+        rescheduled.store(second)
+        rescheduled.take(token: "first", locale: .english)?.cancel()
+        for await _ in secondCancelled { break }
+        #expect(rescheduled.take(token: "second", locale: .english) == nil)
+
+        // Deinit cancels any batches still sitting in the cache
+        let (deinitBatch, deinitCancelled) = hangingBatch(token: "gone")
+        var scoped: HomePrefetch? = HomePrefetch(maxAge: .seconds(60))
+        scoped?.store(deinitBatch)
+        scoped = nil
+        for await _ in deinitCancelled { break }
+
+        // Changing content locale clears held prefetches right away
+        let dir = FileManager.default.temporaryDirectory.appending(path: "ytm-home-locale-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let music = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        _ = music.setContentLocale(language: "en", region: nil)
+        let (sameLocaleBatch, _) = hangingBatch(token: "same")
+        music.homePrefetch.store(sameLocaleBatch)
+        _ = music.setContentLocale(language: "en", region: nil)
+        let stillThere = music.homePrefetch.take(token: "same", locale: .english)
+        #expect(stillThere != nil, "same locale keeps held prefetch")
+        stillThere?.cancel()
+
+        let (changedLocaleBatch, changedCancelled) = hangingBatch(token: "drop")
+        music.homePrefetch.store(changedLocaleBatch)
+        _ = music.setContentLocale(language: "ja", region: nil)
+        for await _ in changedCancelled { break }
+        #expect(music.homePrefetch.take(token: "drop", locale: .english) == nil)
     }
 }

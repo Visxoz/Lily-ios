@@ -1,4 +1,6 @@
 import Foundation
+import os
+import Synchronization
 
 /// The signed-in Home feed (`FEmusic_home`).
 enum HomeFeed {
@@ -200,5 +202,212 @@ extension Page {
     /// and repeats no list's songs.
     public func withRecentPlays(_ recent: [Track]) -> Page {
         Page(header: header, sections: HomeFeed.addingRecent(HomeFeed.withoutRepeats(sections), recent: recent), more: more)
+    }
+}
+
+/// One in-flight group of Home continuation pages, safe to hand from `personalHome` to `loadStep`
+final class HomeBatch: Sendable {
+    typealias Fetch = @Sendable (_ token: String, _ attempts: Int) async throws -> HomeFeed.Shelves
+
+    private static let log = Logger(subsystem: "Lily", category: "Home")
+
+    let tokens: [String]
+    let locale: ContentLocale
+    let created: ContinuousClock.Instant
+    /// True for a tail split off after early release, whose first page ran with fewer attempts
+    let sliced: Bool
+    private let tasks: [Task<Result<HomeFeed.Shelves, any Error>, Never>]
+
+    init(
+        tokens: [String], locale: ContentLocale, created: ContinuousClock.Instant = .now,
+        sliced: Bool = false, tasks: [Task<Result<HomeFeed.Shelves, any Error>, Never>]
+    ) {
+        self.tokens = tokens
+        self.locale = locale
+        self.created = created
+        self.sliced = sliced
+        self.tasks = tasks
+    }
+
+    static func start(tokens: [String], locale: ContentLocale, fetch: @escaping Fetch) -> HomeBatch {
+        let tasks = tokens.enumerated().map { index, token in
+            let attempts = index == 0 ? HomeFeed.attempts : HomeFeed.madePageAttempts
+            return Task<Result<HomeFeed.Shelves, any Error>, Never> {
+                do {
+                    return .success(try await fetch(token, attempts))
+                } catch {
+                    return .failure(error)
+                }
+            }
+        }
+        return HomeBatch(tokens: tokens, locale: locale, tasks: tasks)
+    }
+
+    func cancel(from index: Int = 0) {
+        guard index < tasks.count else { return }
+        for task in tasks[index...] { task.cancel() }
+    }
+
+    /// Reads pages in order until `unlocked` fires, a page fails or tokens diverge, returning any unused in-flight tail
+    func read(
+        retry: Fetch? = nil,
+        stopWhen unlocked: ([Section], String?, Int) -> Bool = { _, _, _ in false }
+    ) async throws -> (pages: HomeFeed.Pages, remaining: HomeBatch?) {
+        var sections: [Section] = []
+        var next: String?
+        for index in tokens.indices {
+            try Task.checkCancellation()
+            var answer = await tasks[index].value
+            try Task.checkCancellation()
+            // A split-off tail ran with fewer attempts, so give a refusal the rest of its budget
+            if index == 0, sliced, case .failure(let error) = answer, HomeFeed.isRefusal(error), let retry {
+                let extra = max(1, HomeFeed.attempts - HomeFeed.madePageAttempts)
+                do {
+                    answer = .success(try await retry(tokens[0], extra))
+                } catch {
+                    try Task.checkCancellation()
+                    answer = .failure(error)
+                }
+            }
+            let page: HomeFeed.Shelves
+            do {
+                page = try answer.get()
+            } catch {
+                cancel(from: index + 1)
+                guard index > 0 else { throw error }
+                return ((sections, next, index), nil)
+            }
+            sections += page.sections
+            next = page.next
+            let read = index + 1
+            let leadsOn = read >= tokens.count || page.next == tokens[read]
+            if !leadsOn {
+                // Nil ends the feed; another token means our guessed tokens drifted
+                if page.next != nil { Self.log.debug("Home's tokens no longer match the pages made") }
+                cancel(from: read)
+                return ((sections, next, read), nil)
+            }
+            if unlocked(sections, next, read) {
+                let tail: HomeBatch? = read < tokens.count
+                    ? HomeBatch(
+                        tokens: Array(tokens[read...]), locale: locale, created: created,
+                        sliced: true, tasks: Array(tasks[read...])
+                    )
+                    : nil
+                return ((sections, next, read), tail)
+            }
+        }
+        return ((sections, next, tokens.count), nil)
+    }
+}
+
+/// Holds a couple of started Home batches so the next load step doesn't wait
+final class HomePrefetch: Sendable {
+    private static let limit = 2
+
+    private struct State: Sendable {
+        var entries: [HomeBatch] = []
+        var expiry: Task<Void, Never>?
+        var expiryGeneration: UInt64 = 0
+    }
+
+    private let maxAge: Duration
+    private let state = Mutex(State())
+
+    init(maxAge: Duration = .seconds(60)) {
+        self.maxAge = maxAge
+    }
+
+    deinit {
+        clear()
+    }
+
+    func store(_ batch: HomeBatch) {
+        let now = ContinuousClock.now
+        guard let token = batch.tokens.first, batch.created.duration(to: now) < maxAge else {
+            batch.cancel()
+            return
+        }
+        let (cancelled, oldExpiry): ([HomeBatch], Task<Void, Never>?) = state.withLock { state in
+            var cancelled = removeExpired(from: &state.entries, now: now)
+            state.entries.removeAll { existing in
+                guard existing.tokens.first == token else { return false }
+                cancelled.append(existing)
+                return true
+            }
+            while state.entries.count >= Self.limit {
+                cancelled.append(state.entries.removeFirst())
+            }
+            state.entries.append(batch)
+            return (cancelled, rescheduleExpiry(in: &state, now: now))
+        }
+        oldExpiry?.cancel()
+        for stale in cancelled { stale.cancel() }
+    }
+
+    func take(token: String, locale: ContentLocale) -> HomeBatch? {
+        let now = ContinuousClock.now
+        let (batch, expired, oldExpiry): (HomeBatch?, [HomeBatch], Task<Void, Never>?) = state.withLock { state in
+            let expired = removeExpired(from: &state.entries, now: now)
+            let taken = state.entries
+                .firstIndex { $0.tokens.first == token && $0.locale == locale }
+                .map { state.entries.remove(at: $0) }
+            let oldExpiry = taken != nil || !expired.isEmpty ? rescheduleExpiry(in: &state, now: now) : nil
+            return (taken, expired, oldExpiry)
+        }
+        oldExpiry?.cancel()
+        for stale in expired { stale.cancel() }
+        return batch
+    }
+
+    func clear() {
+        let (entries, expiry): ([HomeBatch], Task<Void, Never>?) = state.withLock { state in
+            let old = (state.entries, state.expiry)
+            state.entries.removeAll()
+            state.expiry = nil
+            state.expiryGeneration &+= 1
+            return old
+        }
+        expiry?.cancel()
+        for batch in entries { batch.cancel() }
+    }
+
+    private func expire(generation: UInt64) {
+        let now = ContinuousClock.now
+        let expired: [HomeBatch] = state.withLock { state in
+            guard state.expiryGeneration == generation else { return [] }
+            state.expiry = nil
+            let expired = removeExpired(from: &state.entries, now: now)
+            _ = rescheduleExpiry(in: &state, now: now)
+            return expired
+        }
+        for stale in expired { stale.cancel() }
+    }
+
+    private func removeExpired(from entries: inout [HomeBatch], now: ContinuousClock.Instant) -> [HomeBatch] {
+        var expired: [HomeBatch] = []
+        entries.removeAll { batch in
+            guard batch.created.duration(to: now) >= maxAge else { return false }
+            expired.append(batch)
+            return true
+        }
+        return expired
+    }
+
+    private func rescheduleExpiry(in state: inout State, now: ContinuousClock.Instant) -> Task<Void, Never>? {
+        let previous = state.expiry
+        state.expiryGeneration &+= 1
+        guard let oldest = state.entries.min(by: { $0.created < $1.created }) else {
+            state.expiry = nil
+            return previous
+        }
+        let generation = state.expiryGeneration
+        let wait = maxAge - oldest.created.duration(to: now)
+        state.expiry = Task { [weak self] in
+            if wait > .zero { try? await Task.sleep(for: wait) }
+            guard !Task.isCancelled, let self else { return }
+            self.expire(generation: generation)
+        }
+        return previous
     }
 }

@@ -1,8 +1,6 @@
 import Foundation
-import os
 
 extension HomeFeed {
-    private static let log = Logger(subsystem: "Lily", category: "Home")
     /// Pages after the first asked for together, the feed's usual rest.
     static let atOnce = 4
     /// Low, as a batch waits for its slowest page; a failed one is read again later.
@@ -38,43 +36,6 @@ extension HomeFeed {
             return outerSpelling.encode(outer).replacingOccurrences(of: "=", with: "%3D")
         }
         return tokens.first == token ? tokens : nil
-    }
-
-    /// A batch's pages in order, up to one that failed or led elsewhere. Throws only if the first failed.
-    static func batch(_ tokens: [String], _ answers: [Result<Shelves, any Error>]) throws -> Pages {
-        var sections: [Section] = []
-        var next: String?
-        for (index, answer) in answers.enumerated() {
-            let page: Shelves
-            do {
-                page = try answer.get()
-            } catch {
-                guard index > 0 else { throw error }
-                return (sections, next, index)
-            }
-            sections += page.sections
-            next = page.next
-            if !leadsOn(page, at: index, tokens) {
-                // Leading nowhere ends the feed; elsewhere, the tokens were wrong.
-                if page.next != nil { log.debug("Home's tokens no longer match the pages made") }
-                return (sections, next, index + 1)
-            }
-        }
-        return (sections, next, answers.count)
-    }
-
-    /// Whether a page in order, answers still to come aside, failed or led elsewhere, so those after it are wasted.
-    static func isCutShort(_ tokens: [String], _ answers: [Result<Shelves, any Error>?]) -> Bool {
-        for (index, answer) in answers.enumerated() {
-            guard let answer else { return false }
-            guard case .success(let page) = answer, leadsOn(page, at: index, tokens) else { return true }
-        }
-        return false
-    }
-
-    /// Whether the page at `index` leads to the next token made, the last always.
-    private static func leadsOn(_ page: Shelves, at index: Int, _ tokens: [String]) -> Bool {
-        index + 1 >= tokens.count || page.next == tokens[index + 1]
     }
 }
 

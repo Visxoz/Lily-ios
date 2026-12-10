@@ -21,9 +21,8 @@ public final class ImagePipeline: Sendable {
     /// In the background nothing draws, so room for the playing song's player and row copies and the next song's,
     /// which StreamPrefetcher decodes for the lock screen, at 4.5 MB each at 1080 pixels over Windows's whole 2 MB
     static let hiddenLimit = 10 << 20
-    /// Prefetches at once per page, besides any its last run left finishing: few, so the artwork a view asks for
-    /// itself never queues behind a page's worth for the media host's connections.
-    private static let prefetchWidth = 4
+    /// Prefetches at once per page, matching the media session's per-host limit
+    private static let prefetchWidth = 8
     private static let log = Logger(subsystem: "Lily", category: "ImagePipeline")
     /// Downloaded songs' artwork, at the player's size, which serves every smaller one.
     private static let kept = artwork(in: FileStore.shared.downloads)
@@ -152,7 +151,7 @@ public final class ImagePipeline: Sendable {
         var request = URLRequest(url: url)
         if let kept = inDateCopy(of: &request), let image = decode(kept, edge: edge, maxWidth: maxWidth) { return image }
         do {
-            let (data, _) = try await HTTP.data(for: request, session: HTTP.media)
+            let data = try await mediaData(for: request, delegate: .onDemand)
             try Task.checkCancellation()
             guard let image = decode(data, edge: edge, maxWidth: maxWidth) else {
                 log.debug("Undecodable artwork.")
@@ -173,7 +172,21 @@ public final class ImagePipeline: Sendable {
               var request = requestURL(url, edge: edge).map({ URLRequest(url: $0) }),
               inDateCopy(of: &request) == nil
         else { return }
-        _ = try? await HTTP.data(for: request, session: HTTP.media)
+        _ = try? await mediaData(for: request, delegate: .prefetch)
+    }
+
+    private static func mediaData(for request: URLRequest, delegate: ArtworkDelegate) async throws -> Data {
+        guard let url = request.url, HTTP.isAllowed(url) else { throw YTMError.blocked }
+        do {
+            let (data, response) = try await HTTP.media.data(for: request, delegate: delegate)
+            guard let http = response as? HTTPURLResponse else {
+                throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
+            }
+            guard (200..<300).contains(http.statusCode) else { throw YTMError(status: http.statusCode) }
+            return data
+        } catch let error as URLError {
+            throw HTTP.surfaced(error)
+        }
     }
 
     /// The cached copy if under `maxAge` old; an older one is dropped and `request` set to skip the cache.
@@ -257,5 +270,28 @@ public final class ImagePipeline: Sendable {
         let left = (image.width - width) / 2
         context.draw(image, in: CGRect(x: -left, y: 0, width: image.width, height: image.height))
         return context.makeImage()
+    }
+}
+
+/// Sets task priority so visible artwork beats prefetches, while keeping the host allowlist on redirects
+final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    static let onDemand = ArtworkDelegate(priority: URLSessionTask.highPriority)
+    static let prefetch = ArtworkDelegate(priority: URLSessionTask.lowPriority)
+
+    let priority: Float
+
+    private init(priority: Float) {
+        self.priority = priority
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        task.priority = priority
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        request.url.map { HTTP.isAllowed($0) } == true ? request : nil
     }
 }

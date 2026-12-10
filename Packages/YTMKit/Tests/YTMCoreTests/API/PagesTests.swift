@@ -166,7 +166,7 @@ private func libraryToggle(toggled: Bool, _ off: String, _ on: String) -> String
             return
         }
         #expect(list.numbered && list.title.isEmpty)
-        #expect(list.tracks.allSatisfy { $0.thumbnail == "https://lh3.googleusercontent.com/c=w120-h120-l90-rj" && $0.album?.id == "MPREb_ok" })
+        #expect(list.tracks.allSatisfy { $0.thumbnail == "https://lh3.googleusercontent.com/c=w120-h120-l80-rj" && $0.album?.id == "MPREb_ok" })
         #expect(page.sections.count == 2, "only other versions follow the tracks")
         #expect(versions.title == "Other versions" && versions.cards.map(\.subtitle) == ["Album • Radiohead"])
     }

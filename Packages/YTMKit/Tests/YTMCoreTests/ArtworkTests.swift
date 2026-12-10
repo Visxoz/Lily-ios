@@ -99,9 +99,11 @@ private actor DownloadLog {
 @Suite struct ImagePipelineTests {
     @Test func asksForTheSizeDrawnButBannersInTheirOwnShape() {
         let square = "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"
-        #expect(ImagePipeline.requestURL(square, edge: 240)?.absoluteString == "https://lh3.googleusercontent.com/abc=w240-h240-l90-rj")
+        #expect(ImagePipeline.requestURL(square, edge: 240)?.absoluteString == "https://lh3.googleusercontent.com/abc=w240-h240-l80-rj")
+        #expect(ImagePipeline.requestURL(square, edge: 544)?.absoluteString == "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj")
+        #expect(ImagePipeline.requestURL(square, edge: 1080)?.absoluteString == "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj")
         #expect(ImagePipeline.requestURL("//lh3.googleusercontent.com/abc=w60-h60", edge: 90)?.absoluteString
-            == "https://lh3.googleusercontent.com/abc=w90-h90-l90-rj")
+            == "https://lh3.googleusercontent.com/abc=w90-h90-l80-rj")
         let banner = "https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj"
         #expect(ImagePipeline.isWide(banner))
         #expect(ImagePipeline.requestURL(banner, edge: 360)?.absoluteString == "https://lh3.googleusercontent.com/abc=h360-l90-rj")
@@ -299,5 +301,30 @@ private actor DownloadLog {
         #expect(ImagePipeline.isStale(sent, now: at.addingTimeInterval(31 * 24 * 60 * 60)))
         #expect(!ImagePipeline.isStale(sent, now: at.addingTimeInterval(24 * 60 * 60)))
         #expect(!ImagePipeline.isStale(try response([:]), now: at.addingTimeInterval(365 * 24 * 60 * 60)), "no date, kept")
+    }
+
+    @Test func separatesArtworkPrioritiesAndChecksRedirects() async throws {
+        #expect(ArtworkDelegate.onDemand.priority == URLSessionTask.highPriority)
+        #expect(ArtworkDelegate.prefetch.priority == URLSessionTask.lowPriority)
+        #expect(ArtworkDelegate.onDemand.priority > ArtworkDelegate.prefetch.priority)
+
+        let allowed = try #require(URL(string: "https://lh3.googleusercontent.com/abc=w240-h240-l80-rj"))
+        let blocked = try #require(URL(string: "https://example.com/evil.jpg"))
+        let task = HTTP.media.dataTask(with: allowed)
+        defer { task.cancel() }
+        ArtworkDelegate.onDemand.urlSession(HTTP.media, didCreateTask: task)
+        #expect(task.priority == URLSessionTask.highPriority)
+        ArtworkDelegate.prefetch.urlSession(HTTP.media, didCreateTask: task)
+        #expect(task.priority == URLSessionTask.lowPriority)
+
+        let redirect = try #require(HTTPURLResponse(url: allowed, statusCode: 302, httpVersion: nil, headerFields: nil))
+        let kept = await ArtworkDelegate.onDemand.urlSession(
+            HTTP.media, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: allowed)
+        )
+        let dropped = await ArtworkDelegate.prefetch.urlSession(
+            HTTP.media, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: blocked)
+        )
+        #expect(kept?.url == allowed)
+        #expect(dropped == nil, "disallowed redirect host is blocked")
     }
 }
