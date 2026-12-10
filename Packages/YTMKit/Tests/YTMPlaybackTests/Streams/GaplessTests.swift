@@ -48,9 +48,19 @@ struct GaplessTests {
     @Test func runsAnAlbumInOrderStraightOnWhateverIsSet() {
         let scheduler = GaplessScheduler()
         func plan(at position: Double) -> (stale: Bool, due: (id: String, transition: Transition)?) {
-            scheduler.plan(position: position, duration: 200, started: true, current: track("a", 1), next: track("a", 2), transition: .automix, speed: 1)
+            scheduler.plan(
+                position: position, duration: 200, started: true, current: song("1", album: "a", number: 1),
+                next: song("2", album: "a", number: 2), transition: .automix, speed: 1
+            )
         }
         #expect(plan(at: 184).due == nil, "queued by the gapless lead alone")
         #expect(plan(at: 186).due?.transition == .gapless)
+    }
+
+    @Test func loopsRepeatOneStraightOnUnderAutomix() {
+        let a = song("a", album: "x", number: 3)
+        #expect(GaplessScheduler.transition(.automix, from: a, to: a) == .gapless)
+        #expect(GaplessScheduler.transition(.crossfade(6), from: a, to: a) == .crossfade(6), "a fade the user picked stays")
+        #expect(GaplessScheduler.transition(.automix, from: a, to: song("b")) == .automix)
     }
 }

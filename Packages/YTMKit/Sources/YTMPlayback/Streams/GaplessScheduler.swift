@@ -34,7 +34,9 @@ struct GaplessScheduler {
 
     /// How `next` follows `current` with `setting` as set.
     static func transition(_ setting: Transition, from current: Track?, to next: Track?) -> Transition {
-        if let next, !inAlbumOrder(current, next) { setting } else { .gapless }
+        // Repeat one wants the whole song again, so Automix doesn't mix it into its own start
+        guard let next, !inAlbumOrder(current, next), setting != .automix || next.id != current?.id else { return .gapless }
+        return setting
     }
 
     /// In song time, which passes `speed` times as fast as wall time.
