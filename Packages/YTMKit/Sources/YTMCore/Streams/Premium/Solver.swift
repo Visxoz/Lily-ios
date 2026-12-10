@@ -43,6 +43,7 @@ enum Solver {
         private let queue: DispatchQueue
         private let idleTimeout: Duration
         private let timeLimit: Duration
+        private let onEvict: (@Sendable () -> Void)?
         private let memoryPressure: any DispatchSourceMemoryPressure
         private var warmed: Warmed?
         private var idleEvict: DispatchWorkItem?
@@ -50,10 +51,12 @@ enum Solver {
         init(
             idleTimeout: Duration = Solver.idleTimeout,
             timeLimit: Duration = Solver.timeLimit,
-            label: String = "Lily.Solver"
+            label: String = "Lily.Solver",
+            onEvict: (@Sendable () -> Void)? = nil
         ) {
             self.idleTimeout = idleTimeout
             self.timeLimit = timeLimit
+            self.onEvict = onEvict
             let queue = DispatchQueue(label: label, qos: .userInitiated)
             self.queue = queue
             let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
@@ -110,7 +113,9 @@ enum Solver {
         private func evictNow() {
             idleEvict?.cancel()
             idleEvict = nil
+            guard warmed != nil else { return }
             warmed = nil
+            onEvict?()
         }
 
         private func scheduleEviction() {

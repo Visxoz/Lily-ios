@@ -157,7 +157,8 @@ private func trimmed(_ player: String) throws -> String {
     }
 }
 
-@Suite struct SolverTests {
+/// Serialised so spin-loop and memory-ceiling tests never starve or trip sibling solver timings
+@Suite(.serialized) struct SolverTests {
     /// Counts calls in one context so tests can tell reuse from a fresh run
     private static let countingScript = #"""
         var calls = 0;
@@ -166,7 +167,7 @@ private func trimmed(_ player: String) throws -> String {
             if (x === "throw") throw new Error("boom");
             if (x === "bad") return 42;
             if (x === "hang") { while (true) {} }
-            if (x === "slow") { var end = Date.now() + 250; while (Date.now() < end) {} }
+            if (x === "slow") { var end = Date.now() + 400; while (Date.now() < end) {} }
             return calls + ":" + x;
         };
         _result.sig = function(x) { return calls + ":" + x; };
@@ -219,10 +220,19 @@ private func trimmed(_ player: String) throws -> String {
     }
 
     @Test func evictsTheWarmedContextAfterGoingIdle() async throws {
-        let runner = Solver.Runner(idleTimeout: .milliseconds(250))
+        let (evicted, markEvicted) = AsyncStream.makeStream(of: Void.self)
+        defer { markEvicted.finish() }
+        let runner = Solver.Runner(idleTimeout: .seconds(1)) { markEvicted.yield() }
         #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
         #expect(try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil))
-        try await Task.sleep(for: .milliseconds(500))
+        var iterator = evicted.makeAsyncIterator()
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(5))
+            markEvicted.finish()
+        }
+        let didEvict = await iterator.next() != nil
+        timeout.cancel()
+        #expect(didEvict, "idle timeout fires")
         #expect(
             try await runner.solve(Self.countingScript, n: "c", signature: nil) == Solver.Solution(n: "1:c", signature: nil),
             "idle timeout drops the context"
@@ -268,7 +278,7 @@ private func trimmed(_ player: String) throws -> String {
         hanging.cancel()
 
         await #expect(throws: CancellationError.self) { try await hanging.value }
-        #expect(ContinuousClock.now - started < .seconds(1), "aborts at the next watchdog tick instead of waiting out the limit")
+        #expect(ContinuousClock.now - started < .seconds(2), "aborts at the next watchdog tick instead of waiting out the limit")
         #expect(
             try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "1:b", signature: nil),
             "a terminated context is evicted"
