@@ -61,7 +61,7 @@ struct SignInScreen<Session>: View {
             VStack(spacing: 20) {
                 Text(message)
                     .scaledFont(13)
-                    .foregroundStyle(theme.signInError)
+                    .foregroundStyle(theme.error)
                     .multilineTextAlignment(.center)
                 PillButton(title: "Try again", primary: true) { phase = .browsing }
             }
@@ -87,11 +87,5 @@ struct SignInScreen<Session>: View {
                 phase = .failed(sentence(for: error))
             }
         }
-    }
-}
-
-private extension Theme {
-    var signInError: Color {
-        Color(rgb: RGB(hex: isLight ? 0xc4002b : 0xff6b81))
     }
 }

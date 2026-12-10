@@ -42,6 +42,20 @@ extension AppModel {
         return widgetSeek?.to ?? time
     }
 
+    /// Playback time without mutating seek tracking, for previews that only read it
+    func peekPlaybackTime() -> Double {
+        let time = player.currentTime
+        guard player.presentations == widgetSong else { return time }
+        if player.lastSeek.count != widgetSeeks {
+            let target = player.lastSeek.to
+            return abs(time - target) >= 0.5 ? target : time
+        }
+        if let pending = widgetSeek, abs(time - pending.to) >= 0.5, ContinuousClock.now - pending.at <= .seconds(1) {
+            return pending.to
+        }
+        return time
+    }
+
     /// Writes the player's state for the widget, returning the write unless nothing changed
     @discardableResult func showInWidget() -> Task<Void, Never>? {
         let elapsed = currentPlaybackTime()

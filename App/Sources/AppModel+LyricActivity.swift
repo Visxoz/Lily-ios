@@ -151,10 +151,10 @@ extension AppModel {
         endLyricActivity()
     }
 
-    /// Ends every Live Activity synchronously on app exit before the process dies
-    func endLyricActivityOnTerminate() {
+    /// Starts ending every Live Activity on app exit so it overlaps with Discord shutdown under one timeout
+    func beginEndingLyricActivityOnTerminate(in group: DispatchGroup) {
         clearLyricFeed()
-        lyricFeed.worker.endNow(timeout: 1.5)
+        lyricFeed.worker.beginEndingNow(in: group)
     }
 
     private func startLyricActivity(

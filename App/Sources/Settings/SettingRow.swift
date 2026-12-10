@@ -76,8 +76,8 @@ struct SettingSection<Content: View>: View {
 
 extension View {
     /// A text field's look in Settings.
-    func settingField() -> some View {
-        modifier(SettingField())
+    func settingField(autocapitalization: TextInputAutocapitalization = .never) -> some View {
+        modifier(SettingField(autocapitalization: autocapitalization))
     }
 
     /// A note between rows
@@ -97,17 +97,20 @@ private struct SettingNote: ViewModifier {
 }
 
 private struct SettingField: ViewModifier {
+    let autocapitalization: TextInputAutocapitalization
+
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         content
             .scaledFont(13)
             .foregroundStyle(theme.text)
-            .textInputAutocapitalization(.never)
+            .textInputAutocapitalization(autocapitalization)
             .autocorrectionDisabled()
             .submitLabel(.done)
             .padding(.horizontal, 14)
-            .frame(height: 32)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
             .background(Capsule().strokeBorder(theme.ink.opacity(0.44), lineWidth: 1))
     }
 }

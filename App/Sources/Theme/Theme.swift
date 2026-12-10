@@ -63,6 +63,7 @@ nonisolated struct Theme: Equatable, Sendable {
     let textDim: Color
     /// Text on a fill of `text`'s colour, such as a primary button.
     let textInverse: Color
+    let error: Color
     /// Text and icons on the accent, artwork and other strong colours: white in every look.
     let onColour = Color(rgb: .white)
     /// Under a speed dial title, dark in every look as the title is white
@@ -104,6 +105,7 @@ nonisolated struct Theme: Equatable, Sendable {
         textSecondary = Color(rgb: RGB(hex: light ? 0x5c5c5c : 0xb3b3b3))
         textDim = Color(rgb: RGB(hex: light ? 0x8a8a8a : 0x7a7a7a))
         textInverse = Color(rgb: light ? .white : .black)
+        error = Color(rgb: RGB(hex: light ? 0xc4002b : 0xff6b81))
         homeTint = accent.mixed(with: .black, weight: 0.36)
     }
 
@@ -129,6 +131,14 @@ nonisolated struct Theme: Equatable, Sendable {
 
     func pageTint(_ colour: RGB?) -> Color {
         tint(colour ?? homeTint)
+    }
+
+    func discordStatus(_ status: DiscordStatus) -> Color {
+        switch status {
+        case .online: Color(rgb: RGB(hex: isLight ? 0x1a7f37 : 0x3ba55c))
+        case .idle: Color(rgb: RGB(hex: isLight ? 0xb57600 : 0xfaa61a))
+        case .dnd: Color(rgb: RGB(hex: isLight ? 0xc4002b : 0xed4245))
+        }
     }
 
     /// The tint of a page without artwork; nil for Home, Explore, History and Downloads, whose tint follows the accent.

@@ -38,6 +38,9 @@ struct ArtworkImage: View {
     var pixelEdge: Int?
     /// The width drawn in pixels, where a wide image fills a narrower frame (a banner), so no more of it is held.
     var pixelWidth: Int?
+    var placeholderIcon: Icon = .note
+    var placeholderScale: CGFloat = 0.38
+    var placeholderColour: Color?
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.theme) private var theme
@@ -63,7 +66,7 @@ struct ArtworkImage: View {
                     .scaledToFill()
                     .transition(.opacity)
             } else if placeholder {
-                IconView(icon: .note, size: edge * 0.38, colour: theme.textDim)
+                IconView(icon: placeholderIcon, size: edge * placeholderScale, colour: placeholderColour ?? theme.textDim)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

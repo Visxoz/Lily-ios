@@ -12,7 +12,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
-        AppModel.shared.endLyricActivityOnTerminate()
+        let group = DispatchGroup()
+        AppModel.shared.beginEndingLyricActivityOnTerminate(in: group)
+        AppModel.shared.beginEndingDiscordOnTerminate(in: group)
+        _ = group.wait(timeout: .now() + 1.5)
     }
 }
 
@@ -24,6 +27,7 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 
     func sceneDidDisconnect(_ scene: UIScene) {
         AppModel.shared.endLyricActivityIfPaused()
+        AppModel.shared.endDiscordIfPaused()
     }
 
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {

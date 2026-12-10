@@ -95,8 +95,8 @@ final class LyricActivityWorker: Sendable {
         }
     }
 
-    /// Captures live IDs synchronously and ends only those concurrently so a thawed task never kills newer ones
-    nonisolated func endNow(timeout: TimeInterval) {
+    /// Captures live IDs synchronously and starts ending them so termination can overlap with other cleanups
+    nonisolated func beginEndingNow(in group: DispatchGroup) {
         let ids = Set(Activity<LyricActivity>.activities.map(\.id))
         mailbox.withLock {
             $0.epoch += 1
@@ -110,12 +110,18 @@ final class LyricActivityWorker: Sendable {
             $0.activeID = nil
         }
         guard !ids.isEmpty else { return }
-        let done = DispatchSemaphore(value: 0)
+        group.enter()
         Task.detached(priority: .high) {
             await Self.endActivities(ids: ids)
-            done.signal()
+            group.leave()
         }
-        _ = done.wait(timeout: .now() + timeout)
+    }
+
+    /// Captures live IDs synchronously and ends only those concurrently so a thawed task never kills newer ones
+    nonisolated func endNow(timeout: TimeInterval) {
+        let group = DispatchGroup()
+        beginEndingNow(in: group)
+        _ = group.wait(timeout: .now() + timeout)
     }
 
     private nonisolated func enqueue(_ mutate: (inout Mailbox) -> Void) {

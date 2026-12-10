@@ -119,6 +119,13 @@ final class AppModel {
     private(set) var toast: Toast?
     /// GitHub has a newer release, looked for once a launch.
     private(set) var hasUpdate = false
+    /// Signed-in Discord account and gateway state, observed only by Settings
+    var discordUser: DiscordUser?
+    var discordState = DiscordConnectionState.signedOut
+    var discordConnecting = false
+    var discordSigningOut = false
+    /// Kept apart from Settings so unrelated edits don't wake Discord observation
+    private(set) var discordPreferences = DiscordPreferences(settings: Settings())
 
     @ObservationIgnored private let home = TabNavigation()
     @ObservationIgnored private let explore = TabNavigation()
@@ -165,6 +172,15 @@ final class AppModel {
     /// A seek the engine's clock may not show yet, and when it was seen
     @ObservationIgnored var widgetSeek: (to: Double, at: ContinuousClock.Instant)?
     @ObservationIgnored var lyricFeed = LyricFeed()
+    @ObservationIgnored var discordBackgroundTask = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored var discordSceneTask: Task<Void, Never>?
+    @ObservationIgnored var discordControlTask: Task<Void, Never>?
+    @ObservationIgnored var discordSignInTask: Task<Void, Never>?
+    @ObservationIgnored var discordAuthGeneration: UInt64 = 0
+    @ObservationIgnored var discordInBackground = false
+    @ObservationIgnored var discordListenersAttached = false
+    @ObservationIgnored var discordHasPlayed = false
+    @ObservationIgnored var discordSettingsVisible = false
 
     init() {
         let api = YTMusic.shared
@@ -225,6 +241,7 @@ final class AppModel {
         isRestored = true
         // Only now, as before the restore there is no song and the widget would be cleared on every launch
         Task { await feedWidget() }
+        Task { await startDiscord() }
         await homeSettled.value
         await refreshAccount()
         hasUpdate = await AppRelease.hasUpdate()
@@ -278,12 +295,13 @@ final class AppModel {
                     layout: settings.value.libraryLayout, hidesListened: settings.value.hidesListened,
                     hidesPodcasts: settings.value.hidesPodcasts
                 ), settings.value.newReleases,
-                (language: settings.value.contentLanguage, region: settings.value.contentRegion)
+                (language: settings.value.contentLanguage, region: settings.value.contentRegion),
+                DiscordPreferences(settings: settings.value)
             )
         }
         // The saved sorts arriving at launch change no order
         var sortsRead = false
-        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases, contentLocale) in changes {
+        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases, contentLocale, discordPreferences) in changes {
             if library.read { contentLocaleChanged(language: contentLocale.language, region: contentLocale.region) }
             if library.sorts != librarySorts {
                 if sortsRead { reorder(from: librarySorts, to: library.sorts) }
@@ -310,6 +328,7 @@ final class AppModel {
             if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
             if swipes != self.swipes { self.swipes = swipes }
             if newReleases != self.newReleases { self.newReleases = newReleases }
+            if discordPreferences != self.discordPreferences { self.discordPreferences = discordPreferences }
         }
     }
 

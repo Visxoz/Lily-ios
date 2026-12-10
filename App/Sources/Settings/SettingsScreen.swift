@@ -31,6 +31,7 @@ struct SettingsScreen: View {
                 case .playerButtons: PlayerButtonsScreen()
                 case .contentRegion: RegionScreen()
                 case .selfTest: SelfTestScreen()
+                case .discord: DiscordScreen()
                 }
             }
             .toolbar {
@@ -138,4 +139,5 @@ enum SettingsPage: Hashable {
     case playerButtons
     case contentRegion
     case selfTest
+    case discord
 }

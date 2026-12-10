@@ -39,6 +39,9 @@ struct AccountSettings: View {
             LastFMRow()
             ListenBrainzRow()
         }
+        SettingSection(title: "Discord") {
+            DiscordRow()
+        }
         SettingSection(title: "Network") {
             ProxyRow()
         }
