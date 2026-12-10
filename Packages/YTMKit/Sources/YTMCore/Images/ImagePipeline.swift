@@ -10,16 +10,18 @@ import UniformTypeIdentifiers
 public final class ImagePipeline: Sendable {
     public static let shared = ImagePipeline()
 
-    /// Now Playing's artwork (the phone's width less its margins, at 3x), shared with the lock screen's decode.
-    public static let playerEdge = 1080
-    /// Any artwork drawn 56 points or smaller (at 3x), so a row's copy, the mini player's and the prefetched one
-    /// share one decode.
-    public static let smallEdge = 168
+    /// Now Playing, album headers and lock screen artwork
+    public static let playerEdge = 800
+    /// Cards, grids and speed dial tiles
+    public static let cardEdge = 384
+    /// Rows, mini player and small badges
+    public static let smallEdge = 128
+    static let canonicalTiers = [smallEdge, cardEdge, playerEdge]
 
-    /// In bytes: enough for a Home feed's cards and the player's 1080-pixel copy to outlast a scroll.
+    /// In bytes: enough for a Home feed's cards and the player's 800-pixel copy to outlast a scroll.
     static let memoryLimit = 96 << 20
     /// In the background nothing draws, so room for the playing song's player and row copies and the next song's,
-    /// which StreamPrefetcher decodes for the lock screen, at 4.5 MB each at 1080 pixels over Windows's whole 2 MB
+    /// which Now Playing decodes for the lock screen
     static let hiddenLimit = 10 << 20
     /// Prefetches at once per page, matching the media session's per-host limit
     private static let prefetchWidth = 8
@@ -28,22 +30,52 @@ public final class ImagePipeline: Sendable {
     private static let kept = artwork(in: FileStore.shared.downloads)
     /// Past this a picture isn't decoded, as one declaring a huge size would need hundreds of MB
     static let maxPixels = 40_000_000
-    /// How long the URL cache's copy is used before it is fetched again, as artwork can change under the same URL.
-    private static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
-    let memory = MemoryCache(limit: memoryLimit)
+    typealias DataLoader = @Sendable (URLRequest, StaleCopy?, ArtworkDelegate, URLCache) async throws -> Data
+
+    let memory: MemoryCache
+    private let cache: URLCache
+    private let keptFolder: URL
+    private let loader: DataLoader
     private let downloads = Downloads()
+    private let keeping = Joined<String, Void>()
+
+    init(
+        memoryLimit: Int = ImagePipeline.memoryLimit,
+        cache: URLCache = HTTP.artworkCache,
+        keptFolder: URL = ImagePipeline.kept,
+        loader: @escaping DataLoader = ImagePipeline.mediaData
+    ) {
+        self.memory = MemoryCache(limit: memoryLimit)
+        self.cache = cache
+        self.keptFolder = keptFolder
+        self.loader = loader
+    }
+
+    /// Snaps square requests into three shared tiers so rows, cards, headers and Now Playing share cached bytes
+    public static func canonicalEdge(for pixelEdge: Int) -> Int {
+        if pixelEdge <= 168 { return smallEdge }
+        if pixelEdge <= 480 { return cardEdge }
+        return playerEdge
+    }
+
+    /// Rounds a banner dimension up to a 64 px step so 1-2 pt safe-area jitter hits cache
+    public static func quantised(_ pixels: Int, cap: Int = 2048) -> Int {
+        let clamped = min(max(pixels, 64), cap)
+        return ((clamped + 63) / 64) * 64
+    }
 
     /// Scaled so its shorter side is `pixelEdge` pixels, and cut to `maxWidth` about its middle where wider (a
     /// banner filling a frame narrower than the photograph); nil when it can't be had or the caller was cancelled.
     public func image(for url: String, pixelEdge: Int, maxWidth: Int? = nil) async -> CGImage? {
-        let key = Self.key(url, pixelEdge, maxWidth: maxWidth)
+        let (edge, cut) = Self.resolve(pixelEdge, maxWidth: maxWidth)
+        let key = Self.key(url, edge, maxWidth: cut)
         if let image = memory[key] { return image }
-        return await downloads.image(for: key) { [memory] in
+        return await downloads.image(for: key) { [self] in
             // Another request may have finished it since the check above.
-            if let image = memory[key] { return image }
-            guard let image = await Self.fetch(url, edge: pixelEdge, maxWidth: maxWidth) else { return nil }
-            memory.insert(image, for: key)
+            if let image = self.memory[key] { return image }
+            guard let image = await self.fetch(url, edge: edge, maxWidth: cut) else { return nil }
+            self.memory.insert(image, for: key)
             return image
         }
     }
@@ -63,41 +95,77 @@ public final class ImagePipeline: Sendable {
         playing.map { url in [playerEdge, smallEdge].map { key(url, $0) } } ?? []
     }
 
-    /// Without fetching.
-    public func cachedImage(for url: String, pixelEdge: Int, maxWidth: Int? = nil) -> CGImage? {
-        memory[Self.key(url, pixelEdge, maxWidth: maxWidth)]
+    /// Without fetching or touching disk
+    public func cachedImage(for url: String, pixelEdge: Int = smallEdge, maxWidth: Int? = nil) -> CGImage? {
+        let (edge, cut) = Self.resolve(pixelEdge, maxWidth: maxWidth)
+        return memory[Self.key(url, edge, maxWidth: cut)]
+    }
+
+    /// Decodes from memory, offline artwork or disk cache at `pixelEdge` or any larger tier without touching the wire
+    @concurrent
+    public func cachedOnDisk(for url: String, pixelEdge: Int = smallEdge) async -> CGImage? {
+        let edge = Self.canonicalEdge(for: pixelEdge)
+        let key = Self.key(url, edge)
+        if let image = memory[key] { return image }
+        guard case .image(let image) = localVariant(url, edge: edge) else { return nil }
+        memory.insert(image, for: key)
+        return image
     }
 
     /// Into the disk URL cache without decoding, so memory stays bounded. Nothing more starts once cancelled.
     public func prefetch(_ urls: [String], pixelEdge: Int) async {
+        let edge = Self.canonicalEdge(for: pixelEdge)
         var seen = Set<String>()
-        let wanted = urls.map { (url: $0, key: Self.key($0, pixelEdge)) }
-            .filter { memory[$0.key] == nil && seen.insert($0.key).inserted }
-        await wanted.concurrently(Self.prefetchWidth) { [downloads] art -> Void in
-            await downloads.prefetch(art.key) { await Self.download(art.url, edge: pixelEdge) }
+        let wanted = urls.map { (url: $0, key: Self.key($0, edge)) }
+            .filter { !hasMemoryVariant($0.url, edge: edge) && seen.insert($0.key).inserted }
+        await wanted.concurrently(Self.prefetchWidth) { [self] art -> Void in
+            await self.downloads.prefetch(art.key) { await self.download(art.url, edge: edge) }
         } take: { _ in true }
     }
 
-    /// Keeps `url`'s artwork in the `downloads` folder until `keepOnly` lets it go, so it shows offline, else `picture`,
-    /// read only when the artwork is gone for good or its host isn't one the app uses
+    /// Keeps `url`'s artwork in the `downloads` folder until `keepOnly` lets it go, so it shows offline
     @concurrent
-    public func keep(_ url: String, in downloads: URL, else picture: @Sendable () -> Data? = { nil }) async {
+    public func keep(_ url: String, in downloads: URL) async {
         let folder = Self.artwork(in: downloads)
-        let file = Self.keptFile(url, in: folder)
-        guard !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
-        var data: Data?
-        if let request = Self.requestURL(url, edge: Self.playerEdge) {
-            do {
-                data = try await HTTP.data(for: URLRequest(url: request), session: HTTP.media).0
-            } catch {
-                // A lost connection or a refusal that may pass leaves it for another time
-                guard let status = (error as? YTMError)?.status, [404, 410].contains(status) else { return }
+        let key = Self.hashedFile(Thumbnail.canonicalKey(url), in: folder).path(percentEncoded: false)
+        _ = try? await keeping.value(for: key) { [cache, loader] in
+            let file = Self.keptFile(url, in: folder)
+            guard !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
+            var data: Data?
+            if let requestURL = Self.requestURL(url, edge: Self.playerEdge) {
+                let baseRequest = URLRequest(url: requestURL)
+                let lookup = Self.cacheLookup(for: baseRequest, in: cache)
+                if case .fresh(let cached) = lookup {
+                    data = cached
+                } else {
+                    do {
+                        data = try await loader(baseRequest, lookup.stale, .prefetch, cache)
+                    } catch {
+                        // A lost connection or a refusal that may pass leaves it for another time
+                        guard let status = (error as? YTMError)?.status, [404, 410].contains(status) else { return }
+                    }
+                }
             }
+            // Empty for artwork gone for good or off the allowlist, so it isn't asked again and `fetch` passes over it
+            file.save(data ?? Data(), log: Self.log)
         }
-        // shortcut: a song sharing the dead URL shows the picture too, key pictures by song should one differ
-        // Empty for a picture that won't do, so it isn't read again and `fetch` passes over it
-        let kept = data ?? picture().flatMap { Self.decode($0, edge: Self.playerEdge) }.flatMap { Self.jpeg($0) } ?? Data()
-        file.save(kept, log: Self.log)
+    }
+
+    /// True when offline artwork for `url` is already saved in `downloads`
+    package func hasKept(_ url: String, in downloads: URL) -> Bool {
+        let file = Self.keptFile(url, in: Self.artwork(in: downloads))
+        return FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
+    }
+
+    /// Decodes embedded audio tag artwork with the pixel-bomb guard and saves it in `downloads`'s artwork folder
+    @discardableResult
+    package func keepEmbedded(_ data: Data, for url: String, in downloads: URL) -> CGImage? {
+        let folder = Self.artwork(in: downloads)
+        guard let image = Self.decode(data, edge: Self.playerEdge),
+              let jpeg = Self.jpeg(image)
+        else { return nil }
+        let file = Self.hashedFile(Thumbnail.canonicalKey(url), in: folder)
+        return file.save(jpeg, log: Self.log) ? image : nil
     }
 
     /// For keeping on disk, or cut to its middle square and scaled while encoding to at most square pixels a side
@@ -118,45 +186,170 @@ public final class ImagePipeline: Sendable {
     @concurrent
     public func keepOnly(_ urls: Set<String>, in downloads: URL) async {
         let folder = Self.artwork(in: downloads)
-        let names = Set(urls.map { Self.keptFile($0, in: folder).lastPathComponent })
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where !names.contains(file.lastPathComponent) {
-            try? FileManager.default.removeItem(at: file)
+        let files = FileManager.default
+        guard let entries = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil), !entries.isEmpty else {
+            return
         }
+        var onDisk = Set(entries.map(\.lastPathComponent))
+        var kept = Set<String>()
+        for url in urls {
+            let canonicalName = Self.hashedName(Thumbnail.canonicalKey(url))
+            let legacyName = Self.hashedName(url)
+            if legacyName != canonicalName, onDisk.contains(legacyName), !onDisk.contains(canonicalName) {
+                let legacy = folder.appending(path: legacyName)
+                let canonical = folder.appending(path: canonicalName)
+                if (try? files.moveItem(at: legacy, to: canonical)) != nil {
+                    onDisk.remove(legacyName)
+                    onDisk.insert(canonicalName)
+                } else {
+                    kept.insert(legacyName)
+                }
+            }
+            kept.insert(canonicalName)
+        }
+        for name in onDisk where !kept.contains(name) {
+            try? files.removeItem(at: folder.appending(path: name))
+        }
+    }
+
+    private static func resolve(_ pixelEdge: Int, maxWidth: Int?) -> (edge: Int, maxWidth: Int?) {
+        if let maxWidth, maxWidth > 0 { return (pixelEdge, maxWidth) }
+        return (canonicalEdge(for: pixelEdge), nil)
+    }
+
+    private static func largerTiers(than edge: Int) -> [Int] {
+        canonicalTiers.filter { $0 > edge }
+    }
+
+    private func hasMemoryVariant(_ url: String, edge: Int) -> Bool {
+        if memory[Self.key(url, edge)] != nil { return true }
+        return Self.largerTiers(than: edge).contains { memory[Self.key(url, $0)] != nil }
     }
 
     private static func artwork(in downloads: URL) -> URL {
         downloads.appending(path: "Artwork", directoryHint: .isDirectory)
     }
 
-    private static func keptFile(_ url: String, in folder: URL = kept) -> URL {
-        folder.appending(path: SHA256.hash(data: Data(url.utf8)).hex)
+    /// Canonical filename first, falling back to the legacy raw-URL hash so existing offline downloads stay readable
+    static func keptFile(_ url: String, in folder: URL = kept) -> URL {
+        let canonical = hashedFile(Thumbnail.canonicalKey(url), in: folder)
+        if FileManager.default.fileExists(atPath: canonical.path(percentEncoded: false)) {
+            return canonical
+        }
+        let legacy = hashedFile(url, in: folder)
+        if legacy != canonical, FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)) {
+            return legacy
+        }
+        return canonical
     }
 
-    /// By what is requested, so artwork stored at different sizes shares one decode and download; a cut one by width.
+    private static func hashedName(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).hex
+    }
+
+    private static func hashedFile(_ key: String, in folder: URL) -> URL {
+        folder.appending(path: hashedName(key))
+    }
+
+    /// By what is requested, so artwork stored at different sizes shares one decode and download, a cut one quantised
     static func key(_ url: String, _ edge: Int, maxWidth: Int? = nil) -> String {
-        let whole = "\(edge):\(requested(url, edge: edge))"
-        return maxWidth.map { "\(whole):w\($0)" } ?? whole
+        if let maxWidth, maxWidth > 0 {
+            let h = quantised(edge), w = quantised(maxWidth)
+            return "\(h):\(requested(url, edge: edge, maxWidth: maxWidth)):w\(w)"
+        }
+        return "\(edge):\(requested(url, edge: edge))"
+    }
+
+    private enum LocalVariant {
+        case image(CGImage)
+        case miss(requestURL: URL?, lookup: CacheLookup, failedFreshDecode: Bool)
+    }
+
+    /// Reuses a larger memory decode, offline cover, or fresh disk tier locally before going over the wire
+    private func localVariant(_ url: String, edge: Int) -> LocalVariant {
+        for tier in Self.largerTiers(than: edge) {
+            if let larger = memory[Self.key(url, tier)] {
+                return .image(Self.scaleDown(larger, edge: edge) ?? larger)
+            }
+        }
+        if let data = try? Data(contentsOf: Self.keptFile(url, in: keptFolder)),
+           let image = Self.decode(data, edge: edge) {
+            return .image(image)
+        }
+        guard let exactURL = Self.requestURL(url, edge: edge) else {
+            return .miss(requestURL: nil, lookup: .miss, failedFreshDecode: false)
+        }
+        let exactRequest = URLRequest(url: exactURL)
+        let exactLookup = Self.cacheLookup(for: exactRequest, in: cache)
+        var failedFreshDecode = false
+        if case .fresh(let data) = exactLookup {
+            if let image = Self.decode(data, edge: edge) { return .image(image) }
+            cache.removeCachedResponse(for: exactRequest)
+            failedFreshDecode = true
+        }
+        for tier in Self.largerTiers(than: edge) {
+            guard let tierURL = Self.requestURL(url, edge: tier), tierURL != exactURL else { continue }
+            let tierRequest = URLRequest(url: tierURL)
+            if case .fresh(let data) = Self.cacheLookup(for: tierRequest, in: cache) {
+                if let image = Self.decode(data, edge: edge) { return .image(image) }
+                cache.removeCachedResponse(for: tierRequest)
+            }
+        }
+        return .miss(requestURL: exactURL, lookup: exactLookup, failedFreshDecode: failedFreshDecode)
     }
 
     @concurrent
-    private static func fetch(_ url: String, edge: Int, maxWidth: Int?) async -> CGImage? {
-        if let data = try? Data(contentsOf: keptFile(url)), let image = decode(data, edge: edge, maxWidth: maxWidth) {
-            return image
+    private func fetch(_ url: String, edge: Int, maxWidth: Int?) async -> CGImage? {
+        let decodeEdge = maxWidth.map { _ in Self.quantised(edge) } ?? edge
+        let decodeMaxWidth = maxWidth.map { Self.quantised($0) }
+        let requestURL: URL
+        let lookup: CacheLookup
+        var failedFreshDecode = false
+        if maxWidth == nil {
+            switch localVariant(url, edge: edge) {
+            case .image(let image):
+                return image
+            case .miss(let exactURL, let exactLookup, let exactFailed):
+                guard let exactURL else {
+                    Self.log.debug("Skipped artwork from a host the app doesn't use.")
+                    return nil
+                }
+                requestURL = exactURL
+                lookup = exactLookup
+                failedFreshDecode = exactFailed
+            }
+        } else {
+            if let data = try? Data(contentsOf: Self.keptFile(url, in: keptFolder)),
+               let image = Self.decode(data, edge: decodeEdge, maxWidth: decodeMaxWidth) {
+                return image
+            }
+            guard let bannerURL = Self.requestURL(url, edge: edge, maxWidth: maxWidth) else {
+                Self.log.debug("Skipped artwork from a host the app doesn't use.")
+                return nil
+            }
+            requestURL = bannerURL
+            let cacheRequest = URLRequest(url: requestURL)
+            lookup = Self.cacheLookup(for: cacheRequest, in: cache)
+            if case .fresh(let cached) = lookup {
+                if let image = Self.decode(cached, edge: decodeEdge, maxWidth: decodeMaxWidth) {
+                    return image
+                }
+                cache.removeCachedResponse(for: cacheRequest)
+                failedFreshDecode = true
+            }
         }
-        guard let url = requestURL(url, edge: edge) else {
-            log.debug("Skipped artwork from a host the app doesn't use.")
-            return nil
+        var baseRequest = Self.request(for: requestURL)
+        if failedFreshDecode {
+            // Bypass URLCache so corrupt cached bytes recover over the network on the first load
+            baseRequest.cachePolicy = .reloadIgnoringLocalCacheData
         }
-        var request = URLRequest(url: url)
-        if let kept = inDateCopy(of: &request), let image = decode(kept, edge: edge, maxWidth: maxWidth) { return image }
         do {
-            let data = try await mediaData(for: request, delegate: .onDemand)
+            let data = try await loader(baseRequest, lookup.stale, .onDemand, cache)
             try Task.checkCancellation()
-            guard let image = decode(data, edge: edge, maxWidth: maxWidth) else {
-                log.debug("Undecodable artwork.")
+            guard let image = Self.decode(data, edge: decodeEdge, maxWidth: decodeMaxWidth) else {
+                Self.log.debug("Undecodable artwork.")
                 // Only artwork that decodes is kept.
-                HTTP.artworkCache.removeCachedResponse(for: request)
+                cache.removeCachedResponse(for: URLRequest(url: requestURL))
                 return nil
             }
             return image
@@ -165,68 +358,87 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    /// For the URL cache to keep, unless it holds it already. The bytes are dropped: `fetch` reads them back from it.
+    /// For the URL cache to keep, unless it or a larger tier is cached already. The bytes are dropped: `fetch` reads
+    /// them back from it.
     @concurrent
-    private static func download(_ url: String, edge: Int) async {
-        guard !FileManager.default.fileExists(atPath: keptFile(url).path(percentEncoded: false)),
-              var request = requestURL(url, edge: edge).map({ URLRequest(url: $0) }),
-              inDateCopy(of: &request) == nil
+    private func download(_ url: String, edge: Int) async {
+        guard !FileManager.default.fileExists(atPath: Self.keptFile(url, in: keptFolder).path(percentEncoded: false)),
+              let requestURL = Self.requestURL(url, edge: edge)
         else { return }
-        _ = try? await mediaData(for: request, delegate: .prefetch)
+        let cacheRequest = URLRequest(url: requestURL)
+        let lookup = Self.cacheLookup(for: cacheRequest, in: cache)
+        if case .fresh = lookup { return }
+        for tier in Self.largerTiers(than: edge) {
+            guard let tierURL = Self.requestURL(url, edge: tier), tierURL != requestURL else { continue }
+            if case .fresh = Self.cacheLookup(for: URLRequest(url: tierURL), in: cache) { return }
+        }
+        let wireRequest = Self.request(for: requestURL, prefetch: true)
+        _ = try? await loader(wireRequest, lookup.stale, .prefetch, cache)
     }
 
-    private static func mediaData(for request: URLRequest, delegate: ArtworkDelegate) async throws -> Data {
+    static func request(for url: URL, prefetch: Bool = false) -> URLRequest {
+        var request = URLRequest(url: url)
+        if prefetch { request.allowsConstrainedNetworkAccess = false }
+        return request
+    }
+
+    static func mediaData(
+        for request: URLRequest, stale: StaleCopy?, delegate: ArtworkDelegate, cache: URLCache
+    ) async throws -> Data {
         guard let url = request.url, HTTP.isAllowed(url) else { throw YTMError.blocked }
+        let cacheRequest = URLRequest(url: url)
+        var wireRequest = request
+        if let stale {
+            wireRequest.cachePolicy = .reloadIgnoringLocalCacheData
+            if let etag = stale.etag, ETagStore.isValid(etag) {
+                wireRequest.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
+        }
         do {
-            let (data, response) = try await HTTP.media.data(for: request, delegate: delegate)
+            let (data, response) = try await HTTP.media.data(for: wireRequest, delegate: delegate)
             guard let http = response as? HTTPURLResponse else {
                 throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
             }
+            if http.statusCode == 304, let stale {
+                if let refreshed = refreshedResponse(from: stale, notModified: http) {
+                    cache.storeCachedResponse(refreshed, for: cacheRequest)
+                }
+                return stale.data
+            }
             guard (200..<300).contains(http.statusCode) else { throw YTMError(status: http.statusCode) }
+            if stale != nil || wireRequest.cachePolicy == .reloadIgnoringLocalCacheData {
+                cache.storeCachedResponse(CachedURLResponse(response: http, data: data), for: cacheRequest)
+            }
             return data
         } catch let error as URLError {
             throw HTTP.surfaced(error)
         }
     }
 
-    /// The cached copy if under `maxAge` old; an older one is dropped and `request` set to skip the cache.
-    private static func inDateCopy(of request: inout URLRequest) -> Data? {
-        guard let cached = HTTP.artworkCache.cachedResponse(for: request) else { return nil }
-        guard isStale(cached.response, now: .now) else { return cached.data }
-        // Removed too, so no other request reads the old copy before the fresh one is stored.
-        HTTP.artworkCache.removeCachedResponse(for: request)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        return nil
+    /// `requested(url, edge:maxWidth:)`, or nil if its host isn't on the allowlist.
+    static func requestURL(_ url: String, edge: Int, maxWidth: Int? = nil) -> URL? {
+        URL(string: requested(url, edge: edge, maxWidth: maxWidth)).flatMap { HTTP.isAllowed($0) ? $0 : nil }
     }
 
-    /// By the date the server sent it; one without a date it can read counts as in date.
-    static func isStale(_ response: URLResponse, now: Date) -> Bool {
-        guard let sent = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date"),
-              let date = try? Date(sent, strategy: HTTP.date)
-        else { return false }
-        return now.timeIntervalSince(date) > maxAge
+    /// Google FIFE renders any size: banners with a width use server-side face-aware crop at quantised dimensions,
+    /// wide URLs without a width ask by height alone, and squares use `Thumbnail.resized`
+    static func requested(_ url: String, edge: Int, maxWidth: Int? = nil) -> String {
+        let normalised = Thumbnail.normalised(url)
+        guard let eq = Thumbnail.fifeIndex(in: normalised) else { return normalised }
+        if let maxWidth, maxWidth > 0 {
+            return Thumbnail.cropped(normalised: normalised, eq: eq, width: quantised(maxWidth), height: quantised(edge))
+        }
+        if Thumbnail.isWide(normalised: normalised, eq: eq) {
+            return "\(normalised[..<eq])=h\(edge)-l\(Thumbnail.quality)-rj"
+        }
+        return Thumbnail.resized(normalised: normalised, eq: eq, edge: edge)
     }
 
-    /// `requested(url, edge:)`, or nil if its host isn't on the allowlist.
-    static func requestURL(_ url: String, edge: Int) -> URL? {
-        URL(string: requested(url, edge: edge)).flatMap { HTTP.isAllowed($0) ? $0 : nil }
-    }
-
-    /// googleusercontent renders any size, so ask for the pixels drawn. A wide banner is asked for by height alone,
-    /// keeping the photograph's shape: YouTube's 2.4:1 crop, filling a phone's taller header, would be cut to a sliver.
-    static func requested(_ url: String, edge: Int) -> String {
-        guard isWide(url), let eq = url.lastIndex(of: "=") else { return Thumbnail.resized(url, edge: edge) }
-        return "\(url[..<eq])=h\(edge)-l90-rj"
-    }
-
-    /// A googleusercontent URL's size, as `=w1440-h600-p-l90-rj`, names a width and height that differ.
+    /// A Google FIFE URL's size, as `=w1440-h600-p-l90-rj`, names a width and height that differ.
     static func isWide(_ url: String) -> Bool {
-        guard url.contains("googleusercontent.com"), let eq = url.lastIndex(of: "=") else { return false }
-        let size = url[url.index(after: eq)...].split(separator: "-", maxSplits: 2)
-        guard size.count >= 2, size[0].first == "w", size[1].first == "h",
-              let width = Int(size[0].dropFirst()), let height = Int(size[1].dropFirst())
-        else { return false }
-        return width != height
+        let normalised = Thumbnail.normalised(url)
+        guard let eq = Thumbnail.fifeIndex(in: normalised) else { return false }
+        return Thumbnail.isWide(normalised: normalised, eq: eq)
     }
 
     /// Shorter side at most `edge`, orientation applied, decoded now rather than on first draw; then cut to
@@ -256,42 +468,46 @@ public final class ImagePipeline: Sendable {
         return middle(of: image, width: maxWidth) ?? image
     }
 
+    /// Downscales a larger in-memory image so its shorter side matches `edge` without touching the network
+    static func scaleDown(_ image: CGImage, edge: Int) -> CGImage? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let shorter = min(width, height)
+        guard shorter > edge else { return image }
+        let targetW = max(1, (width * edge + shorter / 2) / shorter)
+        let targetH = max(1, (height * edge + shorter / 2) / shorter)
+        let maxSide = edge * 4
+        let (outW, outH): (Int, Int)
+        if max(targetW, targetH) > maxSide {
+            let longer = max(width, height)
+            outW = max(1, (width * maxSide + longer / 2) / longer)
+            outH = max(1, (height * maxSide + longer / 2) / longer)
+        } else {
+            (outW, outH) = (targetW, targetH)
+        }
+        guard let context = bitmapContext(like: image, width: outW, height: outH) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+        return context.makeImage()
+    }
+
     /// Drawn into a bitmap of its own, as `cropping(to:)` would keep the whole decode alive behind the cut.
     private static func middle(of image: CGImage, width: Int) -> CGImage? {
-        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
-        // An opaque photograph stays opaque, so it is drawn without blending.
-        let alpha: CGImageAlphaInfo = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) ? .noneSkipFirst : .premultipliedFirst
-        guard let space,
-              let context = CGContext(
-                  data: nil, width: width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                  bitmapInfo: alpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-              )
-        else { return nil }
+        guard let context = bitmapContext(like: image, width: width, height: image.height) else { return nil }
         let left = (image.width - width) / 2
         context.draw(image, in: CGRect(x: -left, y: 0, width: image.width, height: image.height))
         return context.makeImage()
     }
-}
 
-/// Sets task priority so visible artwork beats prefetches, while keeping the host allowlist on redirects
-final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    static let onDemand = ArtworkDelegate(priority: URLSessionTask.highPriority)
-    static let prefetch = ArtworkDelegate(priority: URLSessionTask.lowPriority)
-
-    let priority: Float
-
-    private init(priority: Float) {
-        self.priority = priority
-    }
-
-    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        task.priority = priority
-    }
-
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        request.url.map { HTTP.isAllowed($0) } == true ? request : nil
+    private static func bitmapContext(like image: CGImage, width: Int, height: Int) -> CGContext? {
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
+        // An opaque photograph stays opaque, so it is drawn without blending.
+        let alpha: CGImageAlphaInfo = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+            ? .noneSkipFirst : .premultipliedFirst
+        guard let space else { return nil }
+        return CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: alpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        )
     }
 }

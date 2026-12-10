@@ -11,22 +11,34 @@ actor AppleMusicCatalogue {
         var fetched: ContinuousClock.Instant?
     }
 
-    /// How long Apple is left alone after its script held no token, as each try costs the 3.3 MB script; also how
-    /// long a token counts as fresh, so a refusal of it is final.
+    /// How long Apple is left alone after its script held no token, as each try costs the player script, also how
+    /// long a token counts as fresh, so a refusal of it is final
     private static let backoff: Duration = .seconds(10 * 60)
+    /// Safety caps when streaming Apple's page and player script
+    private static let pageLimit = 4 << 20
+    private static let scriptLimit = 8 << 20
+    private static let scriptPathOverlap = 256
+    private static let tokenOverlap = 2 << 10
+    private static let scriptPrefix = Array("\"/assets/index".utf8)
+    private static let jsSuffix = Array(".js".utf8)
+    private static let legacyMarker = Array("legacy".utf8)
+    private static let jwtMarker = Array("eyJ".utf8)
 
     private let storefront: String
-    /// Kept across launches, so a launch needn't fetch the script.
+    /// Kept in durable storage across launches so Caches purging doesn't force a 3.3 MB script re-download
     private let tokenFile: URL
+    /// Legacy Caches path migrated once if present
+    private let legacyTokenFile: URL?
     private var token: Token?
     private var fetching: Task<Token, any Error>?
     private var failed: ContinuousClock.Instant?
     /// Apple refused a token fresh from its own script, so it isn't asked again this launch.
     private var withdrawn = false
 
-    init(storefront: String, tokenFile: URL) {
+    init(storefront: String, tokenFile: URL, legacyTokenFile: URL? = nil) {
         self.storefront = storefront
         self.tokenFile = tokenFile
+        self.legacyTokenFile = legacyTokenFile
     }
 
     /// The album's moving covers by shape: empty when Apple has none that surely match, nil when it couldn't be asked.
@@ -82,7 +94,7 @@ actor AppleMusicCatalogue {
         guard let url = MotionLookup.url("amp-api.music.apple.com", "/v1/catalog/\(storefront)/search", [
             URLQueryItem(name: "term", value: term),
             URLQueryItem(name: "types", value: "albums"),
-            URLQueryItem(name: "limit", value: "10"),
+            URLQueryItem(name: "limit", value: "5"),
             URLQueryItem(name: "extend", value: "editorialVideo"),
             // Only what the match reads: a quarter of the answer.
             URLQueryItem(name: "fields[albums]", value: "name,artistName,editorialVideo"),
@@ -101,22 +113,32 @@ actor AppleMusicCatalogue {
         if let token, token.expires > .now { return token }
         if withdrawn { return nil }
         if let failed, ContinuousClock.now - failed < Self.backoff { return nil }
-        let task = fetching ?? Task { [storefront, tokenFile] in
-            try await Self.fetchToken(storefront: storefront, savedAt: tokenFile, cellular: cellular)
+        let task = fetching ?? Task { [storefront, tokenFile, legacyTokenFile] in
+            try await Self.fetchToken(
+                storefront: storefront, savedAt: tokenFile, legacyFile: legacyTokenFile, cellular: cellular
+            )
         }
         fetching = task
         let result = await task.result
         if fetching == task {
             fetching = nil
-            token = try? result.get()
-            if case .failure(let error) = result {
+            switch result {
+            case .success(let fresh):
+                token = fresh
+                failed = nil
+            case .failure(let error):
+                token = nil
                 Logger.motion.error("Apple Music's token couldn't be had: \(sentence(for: error), privacy: .public)")
-                // Only a script without one is waited out; a network that failed, or wasn't allowed, may be back
-                // by the next song, and the script's slow download has no deadline but silence.
-                if (error as? YTMError)?.kind == .parse { failed = .now }
+                if Self.shouldBackOff(after: error) { failed = .now }
             }
         }
         return try? result.get()
+    }
+
+    /// Back off on parse, mid-request and non-429 server errors, never local offline or rate-limit holds
+    static func shouldBackOff(after error: any Error) -> Bool {
+        if let error = error as? YTMError, error.kind == .parse { return true }
+        return MotionLookup.shouldBackOffNetwork(after: error)
     }
 
     /// Unless a fresher token has replaced it since.
@@ -124,56 +146,102 @@ actor AppleMusicCatalogue {
         guard token?.jwt == jwt else { return }
         token = nil
         try? FileManager.default.removeItem(at: tokenFile)
+        if let legacyTokenFile { try? FileManager.default.removeItem(at: legacyTokenFile) }
     }
 
-    /// The saved token while it lasts, else the one in the web player's script, which its page names.
+    /// The saved token while it lasts, else the one in the web player's script, which its page names
     @concurrent
-    private static func fetchToken(storefront: String, savedAt file: URL, cellular: Bool) async throws -> Token {
-        if let saved = try? String(contentsOf: file, encoding: .utf8), let expires = webPlayExpiry(saved),
-           expires > .now {
-            return Token(jwt: saved, expires: expires)
-        }
+    private static func fetchToken(
+        storefront: String, savedAt file: URL, legacyFile: URL?, cellular: Bool
+    ) async throws -> Token {
+        if let saved = loadSavedToken(from: file, legacyFile: legacyFile) { return saved }
         guard let page = URL(string: "https://music.apple.com/\(storefront)/new") else {
             throw YTMError(.parse, "Apple Music's address couldn't be made.")
         }
-        let html = String(decoding: try await MotionLookup.fetch(page, cellular: cellular), as: UTF8.self)
-        guard let path = scriptPath(inPage: html), let script = URL(string: "https://music.apple.com" + path) else {
+        let path = try await scriptPath(in: try await MotionLookup.chunks(page, cellular: cellular, session: HTTP.clips))
+        guard let path, let script = URL(string: "https://music.apple.com" + path), HTTP.isAllowed(script) else {
             throw YTMError(.parse, "Apple Music's player script wasn't found.")
         }
-        guard var token = webPlayToken(in: try await MotionLookup.fetch(script, cellular: cellular)) else {
+        guard var token = try await webPlayToken(in: try await MotionLookup.chunks(script, cellular: cellular, session: HTTP.clips)) else {
             throw YTMError(.parse, "Apple Music's player script held no token.")
         }
-        file.save(Data(token.jwt.utf8), log: .motion)
+        if file.save(Data(token.jwt.utf8), log: .motion) { file.excludeFromBackups() }
+        if let legacyFile { try? FileManager.default.removeItem(at: legacyFile) }
         token.fetched = .now
         return token
     }
 
-    /// The player's module script; the legacy one for old browsers is passed over.
+    /// Reads the durable token file, migrating a valid legacy copy from Caches once if found
+    static func loadSavedToken(from file: URL, legacyFile: URL?, now: Date = .now) -> Token? {
+        MotionLookup.loadMigrating(from: file, legacyFile: legacyFile) { data in
+            guard let jwt = String(data: data, encoding: .utf8),
+                  let expires = webPlayExpiry(jwt), expires > now
+            else { return nil }
+            return Token(jwt: jwt, expires: expires)
+        }
+    }
+
+    /// The player's module script, the legacy one for old browsers is passed over
     static func scriptPath(inPage html: String) -> String? {
-        var rest = html[...]
-        while let quote = rest.range(of: "\"/assets/index")?.lowerBound {
-            let path = rest[rest.index(after: quote)...].prefix { $0 != "\"" }
-            if path.hasSuffix(".js"), !path.contains("legacy") { return String(path) }
+        scriptPath(in: Data(html.utf8)[...], isFinal: true)
+    }
+
+    /// Streams the page and stops as soon as the module script's path appears
+    static func scriptPath<Chunks: AsyncSequence>(
+        in chunks: Chunks, limit: Int = pageLimit
+    ) async throws -> String? where Chunks.Element == Data {
+        try await MotionLookup.scan(chunks, overlap: scriptPathOverlap, limit: limit) { window, isFinal in
+            scriptPath(in: window[...], isFinal: isFinal)
+        }
+    }
+
+    private static func scriptPath<Bytes: RandomAccessCollection<UInt8>>(in html: Bytes, isFinal: Bool) -> String?
+    where Bytes.SubSequence == Bytes {
+        var rest = html
+        let quote = UInt8(ascii: "\"")
+        while let prefix = rest.firstRange(of: scriptPrefix) {
+            let path = rest[rest.index(after: prefix.lowerBound)...].prefix { $0 != quote }
+            // Wait for the closing quote while streaming so a chunk cut after `.js` can't match `.js.map`
+            let closed = path.endIndex < rest.endIndex
+            if closed || isFinal, path.suffix(jsSuffix.count).elementsEqual(jsSuffix), path.firstRange(of: legacyMarker) == nil {
+                return String(decoding: path, as: UTF8.self)
+            }
             rest = rest[path.endIndex...]
         }
         return nil
     }
 
-    /// The script holds several tokens, as `eyJ…` header.payload.signature; Apple's catalogue takes only the web
-    /// player's.
+    /// The script holds several tokens, as `eyJ…` header.payload.signature, Apple's catalogue takes only the web
+    /// player's
     static func webPlayToken(in script: Data) -> Token? {
-        let marker = Array("eyJ".utf8)
-        var rest = script[...]
-        while let start = rest.firstRange(of: marker)?.lowerBound {
+        webPlayToken(in: script[...], isFinal: true)
+    }
+
+    /// Streams the player script and stops on the first `AMPWebPlay` token
+    static func webPlayToken<Chunks: AsyncSequence>(
+        in chunks: Chunks, limit: Int = scriptLimit
+    ) async throws -> Token? where Chunks.Element == Data {
+        try await MotionLookup.scan(chunks, overlap: tokenOverlap, limit: limit) { window, isFinal in
+            webPlayToken(in: window[...], isFinal: isFinal)
+        }
+    }
+
+    private static func webPlayToken<Bytes: RandomAccessCollection<UInt8>>(in script: Bytes, isFinal: Bool) -> Token?
+    where Bytes.SubSequence == Bytes {
+        var rest = script
+        while let start = rest.firstRange(of: jwtMarker)?.lowerBound {
             let jwt = rest[start...].prefix(while: isTokenByte)
-            let text = String(decoding: jwt, as: UTF8.self)
-            if let expires = webPlayExpiry(text) { return Token(jwt: text, expires: expires) }
+            // Require a terminating byte while streaming so a signature split across chunks isn't accepted early
+            if jwt.endIndex < rest.endIndex || isFinal {
+                let text = String(decoding: jwt, as: UTF8.self)
+                if let expires = webPlayExpiry(text) { return Token(jwt: text, expires: expires) }
+            }
             rest = rest[jwt.endIndex...]
         }
         return nil
     }
 
-    /// When the web player's token lapses, from its payload; nil for any other token.
+    /// When the web player's token lapses, from its payload, nil for any other token
     static func webPlayExpiry(_ jwt: String) -> Date? {
         let parts = jwt.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, let data = Data(base64URLEncoded: parts[1]), let claims = try? JSON(data: data),
@@ -183,8 +251,10 @@ actor AppleMusicCatalogue {
     }
 
     private static func isTokenByte(_ byte: UInt8) -> Bool {
-        let character = Character(Unicode.Scalar(byte))
-        return (character.isASCII && (character.isLetter || character.isNumber)) || "-_.".contains(character)
+        (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+            || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+            || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+            || byte == UInt8(ascii: "-") || byte == UInt8(ascii: "_") || byte == UInt8(ascii: ".")
     }
 }
 
@@ -197,9 +267,9 @@ extension MotionShape {
         }
     }
 
-    /// Apple's still from its address template, at the size Now Playing and the lock screen draw it.
+    /// Apple's still from its address template, compact while keeping exact 3:4 or 1:1 aspect ratio
     func still(_ template: String) -> URL? {
-        let size = self == .tall ? "720x960" : "720x720"
+        let size = self == .tall ? "480x640" : "480x480"
         let address = template.replacingOccurrences(of: "{w}x{h}", with: size)
             .replacingOccurrences(of: "{c}", with: "bb").replacingOccurrences(of: "{f}", with: "jpg")
         return URL(string: address).flatMap { HTTP.isAllowed($0) ? $0 : nil }

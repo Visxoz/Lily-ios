@@ -206,16 +206,49 @@ import Testing
         #expect(Thumbnail.pick(JSON([Any]()), edge: 120) == nil)
     }
 
-    @Test func resizesGoogleusercontentThumbnails() {
+    @Test func resizesGoogleusercontentAndGgphtThumbnails() {
         #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 360)
             == "https://lh3.googleusercontent.com/abc=w360-h360-l80-rj")
         #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 544)
-            == "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj")
-        #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 1080)
-            == "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj")
+            == "https://lh3.googleusercontent.com/abc=w544-h544-l80-rj")
+        #expect(Thumbnail.resized("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", edge: 800)
+            == "https://lh3.googleusercontent.com/abc=w800-h800-l80-rj")
+        #expect(Thumbnail.resized("https://yt3.ggpht.com/xyz=w60-h60-l90-rj", edge: 384)
+            == "https://yt3.ggpht.com/xyz=w384-h384-l80-rj")
+        // Square `=s` avatars preserve `-c` across initial and repeated resizes
+        let avatar = Thumbnail.resized("https://yt3.ggpht.com/xyz=s800-c-k-c0x00ffffff-no-rj", edge: 128)
+        #expect(avatar == "https://yt3.ggpht.com/xyz=w128-h128-c-l80-rj")
+        #expect(Thumbnail.resized(avatar, edge: 384) == "https://yt3.ggpht.com/xyz=w384-h384-c-l80-rj")
+        #expect(Thumbnail.resized("https://lh3.googleusercontent.com/a/avatar=s800", edge: 128)
+            == "https://lh3.googleusercontent.com/a/avatar=w128-h128-c-l80-rj")
         let ytimg = "https://i.ytimg.com/vi/x/hqdefault.jpg"
         #expect(Thumbnail.resized(ytimg, edge: 360) == ytimg)
         #expect(Thumbnail.resized("//lh3.googleusercontent.com/abc=w60-h60", edge: 90)
             == "https://lh3.googleusercontent.com/abc=w90-h90-l80-rj")
+        #expect(Thumbnail.resized("https://example.com/googleusercontent.com/abc=w60-h60", edge: 128)
+            == "https://example.com/googleusercontent.com/abc=w60-h60")
+    }
+
+    @Test func cropsBannersAndBuildsCanonicalKeys() {
+        #expect(Thumbnail.cropped("https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj", width: 1152, height: 896)
+            == "https://lh3.googleusercontent.com/abc=w1152-h896-p-l80-rj")
+        #expect(Thumbnail.cropped("https://yt3.ggpht.com/xyz=s800-c-k-no-rj", width: 768, height: 512)
+            == "https://yt3.ggpht.com/xyz=w768-h512-p-l80-rj")
+        #expect(Thumbnail.cropped("https://i.ytimg.com/vi/x/hqdefault.jpg", width: 768, height: 512)
+            == "https://i.ytimg.com/vi/x/hqdefault.jpg")
+
+        let expected = "https://lh3.googleusercontent.com/abc"
+        for variant in [
+            "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj",
+            "https://lh3.googleusercontent.com/abc=w240-h240-l80-rj",
+            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj",
+            "//lh3.googleusercontent.com/abc=s800-c-k-c0x00ffffff-no-rj",
+        ] {
+            #expect(Thumbnail.canonicalKey(variant) == expected)
+        }
+        #expect(Thumbnail.canonicalKey("https://yt3.ggpht.com/xyz=s88-c-k-no-rj") == "https://yt3.ggpht.com/xyz")
+        #expect(Thumbnail.canonicalKey("//i.ytimg.com/vi/x/hqdefault.jpg") == "https://i.ytimg.com/vi/x/hqdefault.jpg")
+        #expect(Thumbnail.canonicalKey("https://lh3.googleusercontent.com/upload?id=1")
+            == "https://lh3.googleusercontent.com/upload?id=1")
     }
 }

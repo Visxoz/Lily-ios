@@ -9,8 +9,6 @@ public enum MotionShape: String, Sendable, CaseIterable {
 struct MotionCover: Sendable {
     let video: URL
     let still: URL?
-    /// Tried first where no metered network carries it, as Tidal offers
-    var sharper: URL?
 }
 
 /// Where a song's clip in one shape comes from, named as its file, so songs sharing their album's cover play it on.

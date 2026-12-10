@@ -81,8 +81,9 @@ extension Findings {
             return
         }
         if let edge, url.contains("googleusercontent.com"), url.contains("=w") {
-            let suffix = "=w\(edge)-h\(edge)-l\(Thumbnail.quality(for: edge))-rj"
-            expect(url.hasSuffix(suffix), "\(label): artwork not at \(edge) px (\(Inspect.artwork(url)))")
+            let quality = Thumbnail.quality
+            let ok = url.hasSuffix("=w\(edge)-h\(edge)-l\(quality)-rj") || url.hasSuffix("=w\(edge)-h\(edge)-c-l\(quality)-rj")
+            expect(ok, "\(label): artwork not at \(edge) px (\(Inspect.artwork(url)))")
         }
     }
 

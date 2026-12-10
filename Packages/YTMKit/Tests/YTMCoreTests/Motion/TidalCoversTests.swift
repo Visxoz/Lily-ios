@@ -92,12 +92,16 @@ import Testing
         #expect(try isrc(untimed, title: "A", artist: "B", album: "LP") == "X1", "none to check")
     }
 
-    @Test func asksForEveryEdition() throws {
+    @Test func asksForBoundedEditionsAndDeezerResults() throws {
         let url = try #require(TidalCovers.editions(of: "USSM11603186"))
         let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(url.host() == "api.tidal.com" && url.path() == "/v1/tracks")
         #expect(query.contains(URLQueryItem(name: "isrc", value: "USSM11603186")), "the song")
-        #expect(query.contains(URLQueryItem(name: "limit", value: "100")), "Tidal gives 10 unless asked")
+        #expect(query.contains(URLQueryItem(name: "limit", value: "25")))
+        let deezer = try #require(TidalCovers.search(title: "Formation", artist: "Beyoncé"))
+        let deezerQuery = try #require(URLComponents(url: deezer, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(deezer.host() == "api.deezer.com" && deezer.path() == "/search/track")
+        #expect(deezerQuery.contains(URLQueryItem(name: "limit", value: "5")))
     }
 
     @Test func takesTheAlbumsMovingCover() throws {
@@ -127,10 +131,9 @@ import Testing
         #expect(try !named(editions, album: "+"), "another album of only symbols isn't this one")
     }
 
-    @Test func makesBothClipsFromTheCoverID() throws {
+    @Test func makesCompactClipFromTheCoverID() throws {
         let cover = try #require(TidalCovers.clip("07942bd5-bddc-4301-95bf-dc4cd2c593fa"))
         #expect(cover.video.absoluteString == "https://resources.tidal.com/videos/07942bd5/bddc/4301/95bf/dc4cd2c593fa/640x640.mp4")
-        #expect(cover.sharper?.absoluteString == "https://resources.tidal.com/videos/07942bd5/bddc/4301/95bf/dc4cd2c593fa/1280x1280.mp4")
         #expect(cover.still == nil)
         let malformed = [
             "", "07942bd5-bddc-4301-95bf", "07942bd5-bddc-4301-95bf-dc4cd2c593fa-00", "07942bd5-bddc--95bf-dc4cd2c593fa",

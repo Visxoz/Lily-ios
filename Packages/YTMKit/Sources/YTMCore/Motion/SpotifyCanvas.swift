@@ -51,21 +51,26 @@ actor SpotifyCanvas {
     private static let moved = YTMError(.parse, String(localized: "Spotify's web player has changed."))
     private static let unread = YTMError(.parse, String(localized: "Spotify's player script held no key."))
 
-    /// Kept across launches, so a launch needn't fetch the script.
+    /// Kept in durable storage across launches so Caches purging doesn't force a 4.6 MB script re-download
     private let configFile: URL
+    /// Legacy Caches path migrated once if present
+    private let legacyConfigFile: URL?
     /// Read lazily, on this actor rather than whichever thread made the instance.
     private lazy var cookie: String? = Keychain.data(for: Self.keychainKey).map { String(decoding: $0, as: UTF8.self) }
     private var config: Config?
     private var scraped: ContinuousClock.Instant?
     /// When the script last held no key, kept apart as the key then in use isn't fresh.
     private var failed: ContinuousClock.Instant?
+    /// Backoff for network or server errors during script scrapes, separate from `failed` so it never marks withdrawn
+    private var networkFailed: (at: ContinuousClock.Instant, error: YTMError)?
     private var token: Token?
     private var minting: Task<Session, any Error>?
     /// Spotify refused what was fresh from its script, so it isn't asked again until sign-in or relaunch.
     private var withdrawn = false
 
-    init(configFile: URL) {
+    init(configFile: URL, legacyConfigFile: URL? = nil) {
         self.configFile = configFile
+        self.legacyConfigFile = legacyConfigFile
     }
 
     var isSignedIn: Bool { cookie != nil }
@@ -82,6 +87,8 @@ actor SpotifyCanvas {
         token = session.token
         minting = nil
         withdrawn = false
+        failed = nil
+        networkFailed = nil
         Keychain.set(Data(cookie.utf8), for: Self.keychainKey)
     }
 
@@ -188,38 +195,61 @@ actor SpotifyCanvas {
     /// The config in use unless `stale`, else last launch's, else the script's; nil when the script was just read.
     private func config(_ networks: Networks, replacing stale: Config?) async throws -> Config? {
         if let config, config != stale { return config }
-        if config == nil, let saved = await Self.load(configFile), saved != stale {
+        if config == nil, let saved = await Self.load(configFile, legacyFile: legacyConfigFile), saved != stale {
             config = saved
             return saved
         }
         if let scraped, .now - scraped < Self.backoff { return nil }
         if let failed, .now - failed < Self.backoff { throw Self.unread }
+        if networks != .asked, let networkFailed, .now - networkFailed.at < Self.backoff { throw networkFailed.error }
         do {
-            let fresh = try await Self.scrape(savingTo: configFile, networks: networks)
+            let fresh = try await Self.scrape(savingTo: configFile, legacyFile: legacyConfigFile, networks: networks)
             scraped = .now
+            failed = nil
+            networkFailed = nil
             config = fresh
             return fresh
-        } catch {
-            // Only a script without one is waited out; a network that failed may be back by the next song.
-            if (error as? YTMError)?.kind == .parse { failed = .now }
+        } catch let error as YTMError {
+            // Back off on parse, mid-request and non-429 server errors so a flaky link won't keep pulling the 4.6 MB script
+            if error.kind == .parse {
+                failed = .now
+            } else if Self.shouldBackOffNetwork(after: error) {
+                networkFailed = (at: .now, error: error)
+            }
             throw error
         }
     }
 
+    /// Back off on mid-request and non-429 server errors, never local offline or rate-limit holds
+    static func shouldBackOffNetwork(after error: any Error) -> Bool {
+        MotionLookup.shouldBackOffNetwork(after: error)
+    }
+
+    /// Reads the durable config file, migrating a valid legacy copy from Caches once if found
     @concurrent
-    private static func load(_ file: URL) async -> Config? {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Config.self, from: $0) }
+    static func load(_ file: URL, legacyFile: URL? = nil) async -> Config? {
+        MotionLookup.loadMigrating(from: file, legacyFile: legacyFile) { data in
+            try? JSONDecoder().decode(Config.self, from: data)
+        }
     }
 
     @concurrent
-    private static func scrape(savingTo file: URL, networks: Networks) async throws -> Config {
-        let page = try await ThirdParty.shared.data(for: request("https://open.spotify.com/", networks))
-        guard let script = scriptURL(inPage: String(decoding: page, as: UTF8.self)) else {
+    private static func scrape(savingTo file: URL, legacyFile: URL?, networks: Networks) async throws -> Config {
+        let pageRequest = try request("https://open.spotify.com/", networks)
+        // Reuses `HTTP.api`'s TLS connection to `open.spotify.com` with `/api/token`
+        let script = try await scriptURL(in: try await ThirdParty.shared.chunks(for: pageRequest, session: HTTP.api))
+        guard let script else {
             throw YTMError(.parse, String(localized: "Spotify's player script wasn't found."))
         }
-        let source = try await MotionLookup.fetch(script, cellular: networks.cellular, constrained: networks.constrained)
+        // Download the full player script since config needs the highest version and all query hashes
+        let source = try await MotionLookup.fetch(
+            script, cellular: networks.cellular, constrained: networks.constrained, session: HTTP.clips
+        )
         guard let config = config(inScript: source) else { throw unread }
-        if let data = try? JSONEncoder().encode(config) { file.save(data, log: .motion) }
+        if let data = try? JSONEncoder().encode(config), file.save(data, log: .motion) {
+            file.excludeFromBackups()
+            if let legacyFile { try? FileManager.default.removeItem(at: legacyFile) }
+        }
         return config
     }
 
@@ -245,7 +275,7 @@ actor SpotifyCanvas {
     @concurrent
     private static func search(_ query: String, session: Session, networks: Networks) async throws -> [Candidate] {
         let variables: [String: Any] = [
-            "query": query, "limit": 10, "numberOfTopResults": 10, "offset": 0, "includeAuthors": false,
+            "query": query, "limit": 5, "numberOfTopResults": 6, "offset": 0, "includeAuthors": false,
             "includeEpisodeContentRatingsV2": false,
         ]
         let answer = try await pathfinder("searchSuggestions", hash: session.config.search, variables, session: session, networks: networks)

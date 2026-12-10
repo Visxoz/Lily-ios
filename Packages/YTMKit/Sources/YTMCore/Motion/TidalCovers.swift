@@ -15,9 +15,9 @@ actor TidalCovers {
     ) async -> (covers: [MotionShape: MotionCover], forAlbum: Bool)? {
         guard !withdrawn else { return nil }
         do {
-            guard let search = MotionLookup.url("api.deezer.com", "/search/track", [
-                URLQueryItem(name: "q", value: "\(artist) \(title)"), URLQueryItem(name: "limit", value: "10"),
-            ]) else { throw YTMError(.parse, "Deezer's search address couldn't be made.") }
+            guard let search = Self.search(title: title, artist: artist) else {
+                throw YTMError(.parse, "Deezer's search address couldn't be made.")
+            }
             let found = try JSON(data: try await ThirdParty.shared.data(for: MotionLookup.request(search, cellular: cellular)))["data"]
             // A refusal, as a spent quota, comes with 200 and an error in place of results
             guard found.isArray else { throw YTMError(.parse, "Deezer's search answer couldn't be read.") }
@@ -80,11 +80,18 @@ actor TidalCovers {
         return isrcs
     }
 
-    /// Every edition of the song, as Tidal gives only 10 unless asked
+    /// Top few Deezer matches for ISRC lookup
+    static func search(title: String, artist: String) -> URL? {
+        MotionLookup.url("api.deezer.com", "/search/track", [
+            URLQueryItem(name: "q", value: "\(artist) \(title)"), URLQueryItem(name: "limit", value: "5"),
+        ])
+    }
+
+    /// Enough editions of the song to find the album's cover without pulling a huge list
     static func editions(of isrc: String) -> URL? {
         MotionLookup.url("api.tidal.com", "/v1/tracks", [
             URLQueryItem(name: "isrc", value: isrc), URLQueryItem(name: "countryCode", value: "US"),
-            URLQueryItem(name: "limit", value: "100"),
+            URLQueryItem(name: "limit", value: "25"),
         ])
     }
 
@@ -105,8 +112,7 @@ actor TidalCovers {
         let parts = id.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 5, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isHexDigit } }) else { return nil }
         let folder = "https://resources.tidal.com/videos/" + parts.joined(separator: "/")
-        // Now Playing draws the square wider than 640 pixels
-        guard let video = URL(string: folder + "/640x640.mp4"), let sharper = URL(string: folder + "/1280x1280.mp4") else { return nil }
-        return MotionCover(video: video, still: nil, sharper: sharper)
+        guard let video = URL(string: folder + "/640x640.mp4"), HTTP.isAllowed(video) else { return nil }
+        return MotionCover(video: video, still: nil)
     }
 }
