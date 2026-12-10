@@ -8,6 +8,8 @@ public enum StoreFile: String, Sendable {
     case scrobbles, listens
     /// The Premium path's trimmed player script.
     case player
+    /// Player versions this build can't read, so broken base.js files aren't refetched
+    case playerUnreadable = "player-unreadable"
     case downloads
     /// Library as it last loaded, for the account signed in.
     case library
@@ -32,7 +34,7 @@ public enum StoreFile: String, Sendable {
 
     /// Left out of backups as the copies it lists are, so a restore never brings it back without them, and caches
     /// made again on play
-    var leftOutOfBackups: Bool { self == .files || self == .automix }
+    var leftOutOfBackups: Bool { self == .files || self == .automix || self == .playerUnreadable }
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken
@@ -46,6 +48,8 @@ public final class FileStore: Sendable {
     private let queue = DispatchQueue(label: "Lily.FileStore", qos: .utility)
     /// The newest save ticket per file, so older ones queued behind it are skipped.
     private let latest = Mutex<[StoreFile: UInt64]>([:])
+    /// Unreadable player versions cached per store, populated and mutated under `queue`
+    private let unreadablePlayers = Mutex<[String]?>(nil)
     private static let log = Logger(subsystem: "Lily", category: "FileStore")
 
     /// `directory` is created on the first save.
@@ -76,6 +80,10 @@ public final class FileStore: Sendable {
     public func load<T: Decodable>(_ type: T.Type, from file: StoreFile) -> T? {
         let url = url(file)
         guard let data = queue.sync(execute: { try? Data(contentsOf: url) }) else { return nil }
+        return decode(type, from: data, file: file)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data, file: StoreFile) -> T? {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
@@ -107,7 +115,39 @@ public final class FileStore: Sendable {
         _ = nextTicket(for: file)
         let url = url(file)
         queue.async {
+            if file == .playerUnreadable { self.unreadablePlayers.withLock { $0 = nil } }
             for url in [url, Self.aside(url)] { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    /// Reads the cached unreadable player list, loading lazily from disk on `queue`
+    func isUnreadablePlayer(_ id: String) -> Bool {
+        if let cached = unreadablePlayers.withLock({ $0 }) {
+            return cached.contains(id)
+        }
+        return queue.sync {
+            if let cached = unreadablePlayers.withLock({ $0 }) {
+                return cached.contains(id)
+            }
+            let loaded = (try? Data(contentsOf: url(.playerUnreadable)))
+                .flatMap { decode([String].self, from: $0, file: .playerUnreadable) } ?? []
+            unreadablePlayers.withLock { $0 = loaded }
+            return loaded.contains(id)
+        }
+    }
+
+    /// Serialises unreadable player updates with disk persistence so concurrent marks never race
+    func markUnreadablePlayer(_ id: String, cap: Int) {
+        queue.sync {
+            var ids = unreadablePlayers.withLock { $0 }
+                ?? (try? Data(contentsOf: url(.playerUnreadable)))
+                .flatMap { decode([String].self, from: $0, file: .playerUnreadable) }
+                ?? []
+            ids.removeAll { $0 == id }
+            ids.append(id)
+            if ids.count > cap { ids.removeFirst(ids.count - cap) }
+            unreadablePlayers.withLock { $0 = ids }
+            save(ids, to: .playerUnreadable)
         }
     }
 
@@ -143,6 +183,27 @@ public final class FileStore: Sendable {
     /// Waits for saves already queued, so call it off the main actor
     package func exists(_ file: StoreFile) -> Bool {
         isThere(url(file))
+    }
+
+    /// Modification time after queued saves, nil when absent, call off the main actor
+    public func modifiedAt(_ file: StoreFile) -> Date? {
+        let url = url(file)
+        return queue.sync {
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+    }
+
+    /// Removes the oldest files by modification date once `folder` grows past `limit`
+    package static func trimDirectory(_ folder: URL, keeping limit: Int) {
+        let keep = max(0, limit)
+        let key = URLResourceKey.contentModificationDateKey
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [key]),
+              files.count > keep
+        else { return }
+        let dated = files.map { (file: $0, at: (try? $0.resourceValues(forKeys: [key]))?.contentModificationDate ?? .distantPast) }
+        for entry in dated.sorted(by: { $0.at < $1.at }).prefix(files.count - keep) {
+            try? FileManager.default.removeItem(at: entry.file)
+        }
     }
 
     /// For an undecodable file, one locked before first unlock stays
@@ -209,8 +270,8 @@ extension URL {
 
     /// Marks the file as just used, for a trim's order, false when there is none
     @discardableResult
-    func touch() -> Bool {
-        (try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: path(percentEncoded: false))) != nil
+    package func touch(at date: Date = .now) -> Bool {
+        (try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path(percentEncoded: false))) != nil
     }
 
     /// Failures only logged, as a copy is fetched or saved again

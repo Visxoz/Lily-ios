@@ -293,13 +293,8 @@ public actor ScrobbleService {
     /// Not through `HTTP.data`, which fails on the status alone: the services' 4xx errors say whether to retry. The
     /// host check and the guarded `HTTP.api` session still apply. Returns the body and status.
     @concurrent
-    static func fetch(_ request: URLRequest) async throws -> (Data, Int) {
-        guard let url = request.url, HTTP.isAllowed(url) else {
-            throw Failure.failed("The app blocked a request to a site it doesn't use.")
-        }
-        var request = request
-        request.timeoutInterval = 20
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+    static func fetch(_ request: URLRequest, allowsConstrained: Bool = true) async throws -> (Data, Int) {
+        let request = try prepared(request, allowsConstrained: allowsConstrained)
         do {
             let (data, response) = try await HTTP.api.data(for: request, delegate: NoRedirects.shared)
             guard let status = (response as? HTTPURLResponse)?.statusCode else {
@@ -310,6 +305,17 @@ public actor ScrobbleService {
             if error.code == .cancelled { throw CancellationError() }
             throw Failure.failed(YTMError(error).message)
         }
+    }
+
+    static func prepared(_ request: URLRequest, allowsConstrained: Bool = true) throws -> URLRequest {
+        guard let url = request.url, HTTP.isAllowed(url) else {
+            throw Failure.failed("The app blocked a request to a site it doesn't use.")
+        }
+        var request = request
+        request.timeoutInterval = 20
+        request.allowsConstrainedNetworkAccess = allowsConstrained
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        return request
     }
 }
 

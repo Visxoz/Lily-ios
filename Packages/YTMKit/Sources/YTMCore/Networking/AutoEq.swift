@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Synchronization
 
 /// AutoEq's headphone corrections, each model's top-ranked measurement
 public enum AutoEq {
@@ -17,10 +18,13 @@ public enum AutoEq {
     /// A correction is under 500 bytes
     private static let profileLimit = 16 << 10
     /// Fewer means a cut-off answer
-    private static let minModels = 1_000
+    static let minModels = 1_000
     /// Few enough to lay out at once
     private static let shown = 50
     private static var file: URL { URL.cachesDirectory.appending(path: "autoeq.md", directoryHint: .notDirectory) }
+    private static let listCalls = Joined<URL, [Model]>()
+    private static let gainCalls = Joined<String, [Float]>()
+    private static let gainCache = Mutex(LRUCache<String, [Float]>(limit: 64))
     private static let unreadList = YTMError(.parse, String(localized: "AutoEq's list of headphones couldn't be read."))
     private static let unreadProfile = YTMError(.parse, String(localized: "AutoEq's correction for these headphones couldn't be read."))
     private static let log = Logger(subsystem: "Lily", category: "AutoEq")
@@ -28,26 +32,51 @@ public enum AutoEq {
     /// A copy under a week old, else a fresh one, else any copy
     @concurrent
     public static func models() async throws -> [Model] {
-        if file.timeLeft(under: freshFor) > .zero, let kept = kept() { return kept }
-        do {
-            let list = try await fetch(results + "README.md", limit: listLimit, unread: unreadList)
-            let fetched = models(in: list)
-            guard fetched.count >= minModels else { throw unreadList }
-            file.save(list, log: log)
-            return fetched
-        } catch {
-            if let kept = kept() { return kept }
-            throw error
+        try await models(file: file, session: HTTP.api)
+    }
+
+    @concurrent
+    static func models(file: URL, session: URLSession) async throws -> [Model] {
+        try await listCalls.value(for: file) {
+            let existing = kept(in: file)
+            if let existing, file.timeLeft(under: freshFor) > .zero { return existing }
+            do {
+                let url = try validatedURL(for: results + "README.md")
+                return try await HTTP.conditionalFile(
+                    at: file, from: url, existing: existing, session: session,
+                    allowing: HTTP.githubFiles, limit: listLimit, log: log, unread: unreadList
+                ) { list in
+                    let fetched = models(in: list)
+                    return fetched.count >= minModels ? fetched : nil
+                }
+            } catch {
+                if let existing { return existing }
+                throw error
+            }
         }
     }
 
     /// Ten gains in dB, one per band
     @concurrent
     public static func gains(of model: Model) async throws -> [Float] {
+        try await gains(of: model, session: HTTP.api)
+    }
+
+    @concurrent
+    static func gains(of model: Model, session: URLSession) async throws -> [Float] {
         let folder = model.path.split(separator: "/").last ?? ""
-        let text = try await fetch("\(results)\(model.path)/\(folder)%20FixedBandEQ.txt", limit: profileLimit, unread: unreadProfile)
-        guard let gains = gains(in: String(decoding: text, as: UTF8.self)) else { throw unreadProfile }
-        return gains
+        let url = try validatedURL(for: "\(results)\(model.path)/\(folder)%20FixedBandEQ.txt")
+        if let cached = gainCache.withLock({ $0.value(for: model.path) }) { return cached }
+        return try await gainCalls.value(for: model.path) {
+            if let cached = gainCache.withLock({ $0.value(for: model.path) }) { return cached }
+            var request = URLRequest(url: url)
+            request.assumesHTTP3Capable = true
+            guard let text = try await HTTP.body(of: request, session: session, allowing: HTTP.githubFiles, limit: profileLimit),
+                  let parsed = gains(in: String(decoding: text, as: UTF8.self))
+            else { throw unreadProfile }
+            gainCache.withLock { _ = $0.set(parsed, for: model.path) }
+            return parsed
+        }
     }
 
     @concurrent
@@ -57,19 +86,18 @@ public enum AutoEq {
         return Array(models.lazy.filter { $0.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }.prefix(shown))
     }
 
-    private static func kept() -> [Model]? {
+    private static func kept(in file: URL) -> [Model]? {
         guard let list = try? Data(contentsOf: file) else { return nil }
         let kept = models(in: list)
         return kept.count >= minModels ? kept : nil
     }
 
     /// Only under `results`, as the path comes from the list
-    private static func fetch(_ path: String, limit: Int, unread: YTMError) async throws -> Data {
+    private static func validatedURL(for path: String) throws -> URL {
         guard let url = URL(string: "https://\(HTTP.githubFiles)\(path)"), url.standardized.path(percentEncoded: true).hasPrefix(results) else {
             throw YTMError.blocked
         }
-        guard let body = try await HTTP.body(of: URLRequest(url: url), allowing: HTTP.githubFiles, limit: limit) else { throw unread }
-        return body
+        return url
     }
 
     /// Paths may hold round brackets

@@ -105,24 +105,29 @@ import Testing
     }
 
     @Test func fieldMasksKeepRequiredPathsAndRespectSchema() {
-        #expect(FieldMasks.browse.contains("responseContext(visitorData,serviceTrackingParams)"))
-        #expect(FieldMasks.browse.contains("sectionListContinuation"))
+        let browse = FieldMasks.browse(authenticated: true)
+        #expect(browse.contains("responseContext(visitorData,serviceTrackingParams)"))
+        #expect(browse.contains("sectionListContinuation"))
         // Keep buttons and continuation items out of plain music shelves
-        let shelfRange = FieldMasks.browse.range(of: "musicShelfRenderer(")
-        let gridRange = FieldMasks.browse.range(of: "gridRenderer(")
+        let shelfRange = browse.range(of: "musicShelfRenderer(")
+        let gridRange = browse.range(of: "gridRenderer(")
         if let shelfStart = shelfRange?.lowerBound, let gridStart = gridRange?.lowerBound {
-            let shelfSlice = FieldMasks.browse[shelfStart..<gridStart]
+            let shelfSlice = browse[shelfStart..<gridStart]
             #expect(!shelfSlice.contains("musicNavigationButtonRenderer"))
             #expect(!shelfSlice.contains("continuationItemRenderer"))
         } else {
             Issue.record("expected musicShelfRenderer and gridRenderer in browse mask")
         }
-        #expect(FieldMasks.playlistTracks.contains("musicPlaylistShelfRenderer"))
-        #expect(FieldMasks.playlistTracks.contains("continuationItemRenderer.continuationEndpoint"))
-        #expect(FieldMasks.playlistTracks.contains("appendContinuationItemsAction.continuationItems"))
-        #expect(FieldMasks.rating == "playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer.likeStatus,responseContext.serviceTrackingParams")
-        #expect(FieldMasks.radio.contains("responseContext(visitorData,serviceTrackingParams)"))
-        #expect(FieldMasks.radio.contains("playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer"))
+        let playlistTracks = FieldMasks.playlistTracks(authenticated: true)
+        #expect(playlistTracks.contains("musicPlaylistShelfRenderer"))
+        #expect(playlistTracks.contains("continuationItemRenderer.continuationEndpoint"))
+        #expect(playlistTracks.contains("appendContinuationItemsAction.continuationItems"))
+        #expect(FieldMasks.rating.contains("playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer.likeStatus"))
+        #expect(FieldMasks.rating.contains("responseContext.serviceTrackingParams"))
+        #expect(FieldMasks.rating.contains("watchNextTabbedResultsRenderer.tabs.tabRenderer.endpoint.browseEndpoint"))
+        let radio = FieldMasks.radio(authenticated: true)
+        #expect(radio.contains("responseContext(visitorData,serviceTrackingParams)"))
+        #expect(radio.contains("playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer"))
     }
 
     @Test func apiSessionKeepsNoCacheOrCookies() {

@@ -45,9 +45,15 @@ final class ThirdParty: Sendable {
     }
 
     /// Not joined as each reader stops at its own point
-    func bytes(for request: URLRequest) async throws -> URLSession.AsyncBytes {
+    func bytes(for request: URLRequest, session: URLSession = HTTP.api) async throws -> URLSession.AsyncBytes {
         let host = try admitted(request)
-        return try await HTTP.bytes(for: request, answered: { note($0, from: host) })
+        return try await HTTP.bytes(for: request, session: session, answered: { note($0, from: host) })
+    }
+
+    /// Not joined as each reader stops at its own point, yielding chunks directly
+    func chunks(for request: URLRequest, session: URLSession = HTTP.api) async throws -> AsyncThrowingStream<Data, any Error> {
+        let host = try admitted(request)
+        return try await HTTP.chunks(for: request, session: session, answered: { [self] in note($0, from: host) })
     }
 
     /// Not joined as each caller moves its own file

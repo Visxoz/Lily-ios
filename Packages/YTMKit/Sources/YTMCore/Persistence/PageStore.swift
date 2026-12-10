@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import os
 
@@ -5,6 +6,11 @@ import os
 public final class PageStore: Sendable {
     public static let shared = PageStore(directory: URL.cachesDirectory.appending(path: "pages", directoryHint: .isDirectory))
     static let limit = 200
+
+    private struct SavedPage: Codable, Sendable {
+        let fetchedAt: Date
+        let page: Page
+    }
 
     private let directory: URL
     private let limit: Int
@@ -17,9 +23,9 @@ public final class PageStore: Sendable {
         self.limit = limit
     }
 
-    /// Marks the page as opened, for the limit's order
+    /// Marks the page as opened, returning the page and when it was saved (`.distantPast` for legacy files)
     @concurrent
-    public func load(_ route: Route) async -> Page? {
+    public func loadTimed(_ route: Route) async -> (page: Page, fetchedAt: Date)? {
         guard let url = url(route) else { return nil }
         let data = await withCheckedContinuation { (read: CheckedContinuation<Data?, Never>) in
             queue.async {
@@ -29,8 +35,12 @@ public final class PageStore: Sendable {
             }
         }
         guard let data else { return nil }
+        let decoder = JSONDecoder()
+        if let saved = try? decoder.decode(SavedPage.self, from: data) {
+            return (saved.page, saved.fetchedAt)
+        }
         do {
-            return try JSONDecoder().decode(Page.self, from: data)
+            return (try decoder.decode(Page.self, from: data), .distantPast)
         } catch {
             Self.log.error("A saved page could not be read: \(error.localizedDescription, privacy: .public)")
             remove(route)
@@ -40,19 +50,24 @@ public final class PageStore: Sendable {
 
     /// Whole pages only, a long playlist's first batch would stand in as a shorter one
     public func save(_ page: Page, for route: Route) {
+        save(page, for: route, fetchedAt: .now)
+    }
+
+    func save(_ page: Page, for route: Route, fetchedAt: Date) {
         guard page.more == nil, let url = url(route) else { return }
+        let envelope = SavedPage(fetchedAt: fetchedAt, page: page.kept)
         queue.async { [directory, limit] in
             // Only a new file can take the folder past the limit
             let added = !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
             let data: Data
             do {
-                data = try JSONEncoder().encode(page.kept)
+                data = try JSONEncoder().encode(envelope)
             } catch {
                 Self.log.error("A page could not be saved: \(error.localizedDescription, privacy: .public)")
                 return
             }
             guard url.save(data, log: Self.log) else { return }
-            if added { Self.trim(directory, to: limit) }
+            if added { FileStore.trimDirectory(directory, keeping: limit) }
         }
     }
 
@@ -72,19 +87,29 @@ public final class PageStore: Sendable {
 
     /// Nil for other pages or a non-YouTube ID, so none reaches outside the folder
     func url(_ route: Route) -> URL? {
-        guard let (kind, id) = route.cardID, !id.isEmpty, id.isYouTubeIDText else { return nil }
-        return directory.appending(path: "\(kind.rawValue)-\(id).json", directoryHint: .notDirectory)
+        guard let name = Self.fileName(for: route) else { return nil }
+        return directory.appending(path: name, directoryHint: .notDirectory)
     }
 
-    /// Opened longest ago go first
-    private static func trim(_ directory: URL, to limit: Int) {
-        let key = URLResourceKey.contentModificationDateKey
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [key]),
-              files.count > limit
-        else { return }
-        let opened = files.map { (file: $0, at: (try? $0.resourceValues(forKeys: [key]))?.contentModificationDate ?? .distantPast) }
-        for page in opened.sorted(by: { $0.at < $1.at }).prefix(files.count - limit) {
-            try? FileManager.default.removeItem(at: page.file)
+    private static func fileName(for route: Route) -> String? {
+        if let (kind, id) = route.cardID {
+            guard !id.isEmpty, id.isYouTubeIDText else { return nil }
+            return "\(kind.rawValue)-\(id).json"
+        }
+        switch route {
+        case .explore: return "explore.json"
+        case .charts: return "charts.json"
+        case .newReleases: return "new-releases.json"
+        case .moodsAndGenres: return "moods-and-genres.json"
+        case .genre(let params):
+            guard !params.isEmpty else { return nil }
+            return "genre-\(SHA256.hash(data: Data(params.utf8)).hex.prefix(32)).json"
+        case .libraryPlaylists: return "library-playlists.json"
+        case .libraryAlbums: return "library-albums.json"
+        case .libraryArtists: return "library-artists.json"
+        case .librarySongs: return "library-songs.json"
+        case .libraryPodcasts: return "library-podcasts.json"
+        default: return nil
         }
     }
 }

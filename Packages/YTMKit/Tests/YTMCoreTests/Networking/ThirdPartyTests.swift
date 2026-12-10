@@ -72,6 +72,27 @@ private final class BusyServer: URLProtocol {
         #expect(BusyServer.requests.withLock(\.self) == 1, "on hold, so not asked")
     }
 
+    @Test func chunksStreamsDataAndHonoursBusyHolds() async throws {
+        BusyServer.reset([(200, [:]), (429, ["Retry-After": "90"])])
+        let thirdParty = ThirdParty()
+        let request = URLRequest(url: try #require(URL(string: "https://lyrics.api.dacubeking.com/v2/lyrics")))
+
+        var received = Data()
+        for try await chunk in try await thirdParty.chunks(for: request, session: session) {
+            received += chunk
+        }
+        #expect(received == Data("{}".utf8))
+
+        await #expect(throws: YTMError(status: 429)) {
+            _ = try await thirdParty.chunks(for: request, session: session)
+        }
+        #expect(thirdParty.isHeld("lyrics.api.dacubeking.com"))
+        await #expect(throws: YTMError(status: 429)) {
+            _ = try await thirdParty.chunks(for: request, session: session)
+        }
+        #expect(BusyServer.requests.withLock(\.self) == 2, "third call blocked by hold")
+    }
+
     @Test func aHoldOnlyLengthens() throws {
         let thirdParty = ThirdParty()
         let start = ContinuousClock.now

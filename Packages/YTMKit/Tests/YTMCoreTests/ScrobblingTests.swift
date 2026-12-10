@@ -131,4 +131,12 @@ import Testing
         let loaded = try JSONDecoder().decode(ScrobbleService.Pending.self, from: JSONEncoder().encode(pending))
         #expect(loaded.plays == pending.plays && loaded.account == "a")
     }
+
+    @Test func nowPlayingOptOutOfConstrainedNetworksWhileScrobbleStaysAllowed() throws {
+        let url = try #require(URL(string: "https://ws.audioscrobbler.com/2.0/"))
+        let scrobble = try ScrobbleService.prepared(URLRequest(url: url))
+        let nowPlaying = try ScrobbleService.prepared(URLRequest(url: url), allowsConstrained: false)
+        #expect(scrobble.allowsConstrainedNetworkAccess)
+        #expect(!nowPlaying.allowsConstrainedNetworkAccess)
+    }
 }

@@ -11,11 +11,20 @@ public actor GoogleAuth {
     static let log = Logger(subsystem: "Lily", category: "GoogleAuth")
     /// The cookies the Authorization hashes are made from.
     private static let sessionCookies = ["SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"]
+    /// Essential YouTube and Google auth and consent cookies, dropping tracking and preference bloat
+    static let essentialCookies: Set<String> = [
+        "SID", "HSID", "SSID", "APISID", "SAPISID",
+        "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
+        "__Secure-1PSIDTS", "__Secure-3PSIDTS", "__Secure-1PSIDCC", "__Secure-3PSIDCC",
+        "LOGIN_INFO", "SOCS", "CONSENT", "SIDCC",
+    ]
     /// What tells a login apart, first found first; sign-in waits for one, as Windows's google_sign_in.rs.
     public static let loginCookies = ["SAPISID", "__Secure-3PAPISID"]
 
     /// Read lazily, on this actor rather than whichever thread made the instance.
-    private lazy var cookie: String? = Keychain.data(for: Self.keychainKey).map { String(decoding: $0, as: UTF8.self) }
+    private lazy var cookie: String? = Keychain.data(for: Self.keychainKey)
+        .map { String(decoding: $0, as: UTF8.self) }
+        .map(Self.pruned)
     /// When the cookies were last sent for renewing, kept so the gap between renewals holds across launches.
     private lazy var renewed: Date? = Keychain.data(for: Self.renewedKey)
         .flatMap { Double(String(decoding: $0, as: UTF8.self)) }
@@ -90,7 +99,7 @@ public actor GoogleAuth {
         lost.yield()
     }
 
-    /// Unexpired youtube.com and google.com cookies, each name once with YouTube's first; nil without a session cookie.
+    /// Unexpired essential youtube.com and google.com cookies, each name once with YouTube's first, nil without a session cookie
     static func cookieHeader(_ cookies: [HTTPCookie]) -> String? {
         let now = Date.now
         func domain(_ cookie: HTTPCookie) -> String? {
@@ -98,7 +107,10 @@ public actor GoogleAuth {
             return ["youtube.com", "google.com"].first { HostAllowlist.isHost(host, within: $0) }
         }
         let kept = cookies
-            .filter { cookie in cookie.expiresDate.map { $0 > now } ?? true }
+            .filter { cookie in
+                Self.essentialCookies.contains(cookie.name)
+                    && (cookie.expiresDate.map { $0 > now } ?? true)
+            }
             .compactMap { cookie in domain(cookie).map { (cookie, $0) } }
             .sorted { $0.1 == "youtube.com" && $1.1 != "youtube.com" }
         var names = Set<String>()
@@ -109,16 +121,32 @@ public actor GoogleAuth {
         return pairs.joined(separator: "; ")
     }
 
-    /// `cookie` with the youtube.com-wide ones of `cookies` put in by name, or nil when that changes nothing.
-    /// Deletions are left out, so a session is only ever ended by signing out.
+    /// Strips non-essential cookies from an existing header while never emptying a valid session
+    static func pruned(_ cookie: String) -> String {
+        let kept = pairs(cookie).filter { essentialCookies.contains(String($0.name)) }
+        guard kept.contains(where: { sessionCookies.contains(String($0.name)) }) else { return cookie }
+        return kept.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    /// `cookie` pruned to essential names with youtube.com-wide updates and deletions applied, or nil when unchanged
     static func merge(_ cookie: String, setting cookies: [HTTPCookie], now: Date) -> String? {
-        var jar = pairs(cookie).map { (name: String($0.name), value: String($0.value)) }
-        var changed = false
+        let existing = pairs(cookie).map { (name: String($0.name), value: String($0.value)) }
+        var jar = existing.filter { Self.essentialCookies.contains($0.name) }
+        var changed = jar.count != existing.count
         for new in cookies {
             // Host-only cookies carry the full host, such as music.youtube.com.
             let domainWide = new.domain.lowercased().trimmingPrefix(".") == "youtube.com"
+            guard domainWide, !new.name.isEmpty, Self.essentialCookies.contains(new.name) else { continue }
             let deleted = new.value.isEmpty || new.expiresDate.map { $0 <= now } == true
-            guard domainWide, !deleted, !new.name.isEmpty else { continue }
+            if deleted {
+                let remaining = jar.filter { $0.name != new.name }
+                // Never drop the last login cookie, so a session is only ended by sign-out
+                if remaining.count != jar.count, remaining.contains(where: { Self.loginCookies.contains($0.name) }) {
+                    jar = remaining
+                    changed = true
+                }
+                continue
+            }
             if let index = jar.firstIndex(where: { $0.name == new.name }) {
                 guard jar[index].value != new.value else { continue }
                 jar[index].value = new.value

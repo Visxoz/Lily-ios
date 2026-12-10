@@ -26,8 +26,8 @@ public struct SkipSegment: Codable, Equatable, Sendable {
 /// sponsor.ajay.app, its data shared under CC BY-NC-SA 4.0
 enum SponsorBlock {
     static let host = "sponsor.ajay.app"
-    /// The fewest the API takes, so the video hides among the others sharing it
-    static let prefixLength = 4
+    /// Five hex digits cut bucket size ~90% while still hiding the video across 1,048,576 buckets
+    static let prefixLength = 5
 
     /// Only the start of the ID's hash is sent, never the ID
     static func request(videoId: String, categories: Set<SegmentCategory>) -> URLRequest? {
@@ -41,6 +41,7 @@ enum SponsorBlock {
         var request = URLRequest(url: url)
         // Nobody asked for it, so Low Data Mode keeps it back
         request.allowsConstrainedNetworkAccess = false
+        request.assumesHTTP3Capable = true
         return request
     }
 

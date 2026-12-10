@@ -1,5 +1,8 @@
 import Foundation
+import os
+import Synchronization
 import Testing
+import zlib
 @testable import YTMCore
 
 @Suite struct AllowlistTests {
@@ -260,6 +263,491 @@ import Testing
         }
         #expect(value == "v1")
         #expect(await issuer.fetches == 1)
+    }
+}
+
+private final class ConditionalStub: URLProtocol {
+    struct Reply: Sendable {
+        let status: Int
+        let headers: [String: String]
+        let body: Data
+    }
+
+    static let replies = Mutex<[Reply]>([])
+    static let seenRequests = Mutex<[URLRequest]>([])
+
+    static func reset(_ replies: [Reply]) {
+        self.replies.withLock { $0 = replies }
+        seenRequests.withLock { $0 = [] }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        Self.seenRequests.withLock { $0.append(request) }
+        let reply = Self.replies.withLock { $0.isEmpty ? Reply(status: 500, headers: [:], body: Data()) : $0.removeFirst() }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !reply.body.isEmpty { client?.urlProtocol(self, didLoad: reply.body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private func gunzip(_ data: Data) -> Data? {
+    guard !data.isEmpty else { return nil }
+    var stream = z_stream()
+    let started = inflateInit2_(
+        &stream,
+        MAX_WBITS + 16,
+        ZLIB_VERSION,
+        Int32(MemoryLayout<z_stream>.size)
+    )
+    guard started == Z_OK else { return nil }
+    defer { _ = inflateEnd(&stream) }
+
+    var output = Data()
+    var chunk = [UInt8](repeating: 0, count: 4_096)
+    let status: Int32 = data.withUnsafeBytes { input in
+        guard let inBase = input.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return Z_DATA_ERROR }
+        stream.next_in = UnsafeMutablePointer(mutating: inBase)
+        stream.avail_in = uInt(data.count)
+        while true {
+            let step: Int32 = chunk.withUnsafeMutableBufferPointer { buffer in
+                guard let outBase = buffer.baseAddress else { return Z_BUF_ERROR }
+                stream.next_out = outBase
+                stream.avail_out = uInt(buffer.count)
+                return inflate(&stream, Z_NO_FLUSH)
+            }
+            let produced = chunk.count - Int(stream.avail_out)
+            if produced > 0 { output.append(chunk, count: produced) }
+            if step == Z_STREAM_END { return step }
+            guard step == Z_OK else { return step }
+        }
+    }
+    return status == Z_STREAM_END ? output : nil
+}
+
+@Suite(.serialized) struct ConditionalHTTPAndReleaseTests {
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ConditionalStub.self]
+        return URLSession(configuration: config)
+    }()
+
+    @Test func conditionalDataHandles200And304WithAndWithoutLimit() async throws {
+        let url = try #require(URL(string: "https://api.github.com/repos/Visxoz/Lily-ios/releases/latest"))
+        ConditionalStub.reset([
+            .init(status: 200, headers: ["ETag": "\"tag-1\""], body: Data("hello".utf8)),
+            .init(status: 304, headers: ["ETag": "\"tag-1\""], body: Data()),
+            .init(status: 304, headers: ["ETag": "\"tag-1\""], body: Data()),
+            .init(status: 200, headers: [:], body: Data("12345".utf8)),
+        ])
+
+        let modified = try await HTTP.conditionalData(for: URLRequest(url: url), etag: nil, session: session)
+        guard case .modified(let body, let response) = modified else {
+            Issue.record("expected modified response")
+            return
+        }
+        #expect(body == Data("hello".utf8))
+        #expect(response.value(forHTTPHeaderField: "ETag") == "\"tag-1\"")
+
+        let notModified = try await HTTP.conditionalData(for: URLRequest(url: url), etag: "\"tag-1\"", session: session)
+        guard case .notModified(let r304) = notModified else {
+            Issue.record("expected 304 response")
+            return
+        }
+        #expect(r304.statusCode == 304)
+
+        let limited304 = try await HTTP.conditionalData(for: URLRequest(url: url), etag: "\"tag-1\"", session: session, limit: 16)
+        guard case .notModified = limited304 else {
+            Issue.record("expected 304 on limited stream")
+            return
+        }
+
+        await #expect(throws: YTMError(status: 413)) {
+            _ = try await HTTP.conditionalData(for: URLRequest(url: url), etag: nil, session: session, limit: 4)
+        }
+
+        let blocked = try #require(URL(string: "https://example.com/file"))
+        await #expect(throws: YTMError.blocked) {
+            _ = try await HTTP.conditionalData(for: URLRequest(url: blocked), etag: nil, session: session)
+        }
+
+        let seen = ConditionalStub.seenRequests.withLock(\.self)
+        try #require(seen.count == 4)
+        #expect(seen[0].value(forHTTPHeaderField: "If-None-Match") == nil)
+        #expect(seen[1].value(forHTTPHeaderField: "If-None-Match") == "\"tag-1\"")
+        #expect(seen[2].value(forHTTPHeaderField: "If-None-Match") == "\"tag-1\"")
+    }
+
+    @Test func etagStorePersistsAndValidatesExtendedAttributes() throws {
+        let file = URL.temporaryDirectory.appending(path: "ytm-etag-\(UUID().uuidString).txt")
+        try Data("x".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(ETagStore.load(for: file) == nil)
+        ETagStore.save("\"abc\"", for: file)
+        #expect(ETagStore.load(for: file) == "\"abc\"")
+
+        // Rejects empty strings and ASCII control bytes while allowing HTAB
+        #expect(!ETagStore.isValid(""))
+        #expect(ETagStore.isValid("W/\"a\tb\""))
+        for bad in ["bad\r\nheader", "bad\0nul", "bad\u{07}bel", "bad\u{1F}us", "bad\u{7F}del"] {
+            #expect(!ETagStore.isValid(bad))
+        }
+        ETagStore.save("bad\r\nheader", for: file)
+        #expect(ETagStore.load(for: file) == nil, "invalid header clears stored ETag")
+
+        // Oversized ETags clear any stale xattr instead of leaving the old one behind
+        ETagStore.save("\"kept\"", for: file)
+        #expect(ETagStore.load(for: file) == "\"kept\"")
+        ETagStore.save(String(repeating: "a", count: ETagStore.maxLength + 1), for: file)
+        #expect(ETagStore.load(for: file) == nil, "oversized ETag removes existing xattr")
+    }
+
+    @Test func appReleaseCachesFor24HoursAndRevalidatesWith304() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-release-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = dir.appending(path: "app-release.json", directoryHint: .notDirectory)
+        let start = Date(timeIntervalSince1970: 1_750_000_000)
+
+        // Corrupt cache is ignored and refetched cleanly
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("not-json".utf8).write(to: cache)
+
+        ConditionalStub.reset([
+            .init(status: 200, headers: ["ETag": "\"rel-1\""], body: Data(#"{"tag_name":"v1.2.0"}"#.utf8)),
+            .init(status: 304, headers: ["ETag": "\"rel-1\""], body: Data()),
+        ])
+
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: start))
+        // Within 24 hours: zero network calls
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: start.addingTimeInterval(3_600)))
+        #expect(await !AppRelease.hasUpdate(current: "1.2.0", cacheFile: cache, session: session, now: start.addingTimeInterval(3_600)))
+        #expect(ConditionalStub.seenRequests.withLock(\.self).count == 1)
+
+        // Past 24 hours: sends If-None-Match and refreshes timestamp on 304
+        let nextDay = start.addingTimeInterval(25 * 3_600)
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay))
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay.addingTimeInterval(600)))
+
+        let seen = ConditionalStub.seenRequests.withLock(\.self)
+        try #require(seen.count == 2)
+        #expect(!seen[0].allowsConstrainedNetworkAccess)
+        #expect(seen[1].value(forHTTPHeaderField: "If-None-Match") == "\"rel-1\"")
+        #expect(!seen[1].allowsConstrainedNetworkAccess)
+
+        // An invalid ETag on 304 preserves the cached ETag rather than replacing it
+        ConditionalStub.reset([
+            .init(status: 304, headers: ["ETag": ""], body: Data()),
+            .init(status: 304, headers: ["ETag": "\"rel-2\""], body: Data()),
+        ])
+        let dayThree = nextDay.addingTimeInterval(25 * 3_600)
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: dayThree))
+        let afterInvalid = try JSONDecoder().decode(AppRelease.CachedCheck.self, from: Data(contentsOf: cache))
+        #expect(afterInvalid.etag == "\"rel-1\"", "empty ETag on 304 keeps previous valid ETag")
+
+        let dayFour = dayThree.addingTimeInterval(25 * 3_600)
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: dayFour))
+        let afterValid = try JSONDecoder().decode(AppRelease.CachedCheck.self, from: Data(contentsOf: cache))
+        #expect(afterValid.etag == "\"rel-2\"", "valid updated ETag on 304 replaces previous ETag")
+    }
+
+    @Test func conditionalFilePreservesETagOnInvalidOrUnchanged304AndUpdatesWhenValid() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-condfile-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "list.txt", directoryHint: .notDirectory)
+        let url = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/file.txt"))
+        let log = Logger(subsystem: "Lily", category: "Tests")
+        let unread = YTMError(.parse, "unread")
+
+        ConditionalStub.reset([
+            .init(status: 200, headers: ["ETag": "\"v1\""], body: Data("ok".utf8)),
+            .init(status: 304, headers: ["ETag": ""], body: Data()),
+            .init(status: 304, headers: ["ETag": "bad\u{07}etag"], body: Data()),
+            .init(status: 304, headers: ["ETag": "\"v1\""], body: Data()),
+            .init(status: 304, headers: ["ETag": "\"v2\""], body: Data()),
+        ])
+
+        let first = try await HTTP.conditionalFile(
+            at: file, from: url, existing: nil, session: session,
+            allowing: HTTP.githubFiles, limit: 128, log: log, unread: unread
+        ) { String(decoding: $0, as: UTF8.self) }
+        #expect(first == "ok" && ETagStore.load(for: file) == "\"v1\"")
+
+        for expected in ["\"v1\"", "\"v1\"", "\"v1\"", "\"v2\""] {
+            let value = try await HTTP.conditionalFile(
+                at: file, from: url, existing: first, session: session,
+                allowing: HTTP.githubFiles, limit: 128, log: log, unread: unread
+            ) { String(decoding: $0, as: UTF8.self) }
+            #expect(value == "ok")
+            #expect(ETagStore.load(for: file) == expected)
+        }
+    }
+
+    @Test func httpBodyRespectsSessionAllowingAndLimit() async throws {
+        let url = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/eq.txt"))
+        ConditionalStub.reset([
+            .init(status: 200, headers: [:], body: Data("abcd".utf8)),
+            .init(status: 200, headers: [:], body: Data("abcde".utf8)),
+        ])
+        let within = try await HTTP.body(of: URLRequest(url: url), session: session, allowing: HTTP.githubFiles, limit: 4)
+        #expect(within == Data("abcd".utf8))
+        let over = try await HTTP.body(of: URLRequest(url: url), session: session, allowing: HTTP.githubFiles, limit: 4)
+        #expect(over == nil)
+    }
+
+    @Test func innerTubePostTakesCookiesIndependentlyOfWatchesSession() async throws {
+        let auth = GoogleAuth()
+        let cookie = try #require(HTTPCookie(properties: [
+            .name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/",
+        ]))
+        try await auth.signIn(cookies: [cookie])
+        let dir = URL.temporaryDirectory.appending(path: "ytm-cookies-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        let tube = InnerTube(auth: auth, store: store, session: session)
+
+        // watchesSession: false with default takesCookies: true rotates Set-Cookie without firing signInLost
+        let signedOutPayload = Data(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]}}"#.utf8)
+        ConditionalStub.reset([
+            .init(status: 200, headers: ["Set-Cookie": "SIDCC=rot1; Domain=.youtube.com; Path=/"], body: signedOutPayload),
+            .init(status: 200, headers: ["Set-Cookie": "SIDCC=rot2; Domain=.youtube.com; Path=/"], body: Data("{}".utf8)),
+        ])
+        _ = try await tube.post("account/account_menu", watchesSession: false)
+        #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=rot1")
+
+        // takesCookies: false ignores Set-Cookie rotation
+        _ = try await tube.post("account/account_menu", watchesSession: false, takesCookies: false)
+        #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=rot1")
+        await auth.signOut()
+    }
+}
+
+private struct HeldChunkError: @unchecked Sendable {
+    let stub: ChunkStub
+    let error: URLError
+}
+
+private final class ChunkStub: URLProtocol {
+    enum Mode: Sendable {
+        case chunks(status: Int, headers: [String: String], parts: [Data], errorAfter: URLError? = nil)
+        case holdAfterFirst(Data)
+        case failImmediately(URLError)
+    }
+
+    static let modes = Mutex<[Mode]>([])
+    static let stopped = Mutex(0)
+    static let pendingError = Mutex<HeldChunkError?>(nil)
+
+    static func reset(_ modes: [Mode]) {
+        self.modes.withLock { $0 = modes }
+        stopped.withLock { $0 = 0 }
+        pendingError.withLock { $0 = nil }
+    }
+
+    static func triggerError() {
+        let held = pendingError.withLock { current -> HeldChunkError? in
+            let copy = current
+            current = nil
+            return copy
+        }
+        if let held {
+            held.stub.client?.urlProtocol(held.stub, didFailWithError: held.error)
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func stopLoading() {
+        Self.stopped.withLock { $0 += 1 }
+    }
+
+    override func startLoading() {
+        let mode = Self.modes.withLock { $0.isEmpty ? Mode.chunks(status: 500, headers: [:], parts: []) : $0.removeFirst() }
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        switch mode {
+        case .failImmediately(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case .holdAfterFirst(let first):
+            guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/octet-stream"]) else { return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: first)
+        case .chunks(let status, let headers, let parts, let errorAfter):
+            var allHeaders = headers
+            if allHeaders["Content-Type"] == nil { allHeaders["Content-Type"] = "application/octet-stream" }
+            guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: allHeaders) else { return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            for part in parts {
+                client?.urlProtocol(self, didLoad: part)
+            }
+            if let errorAfter {
+                Self.pendingError.withLock { $0 = HeldChunkError(stub: self, error: errorAfter) }
+            } else {
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+    }
+}
+
+@Suite(.serialized, .timeLimit(.minutes(1))) struct HTTPChunkStreamTests {
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChunkStub.self]
+        return URLSession(configuration: config)
+    }()
+
+    @Test func streamsChunksValidatesStatusAndCancelsOnEarlyStop() async throws {
+        let url = try #require(URL(string: "https://lyrics.api.dacubeking.com/v2/lyrics"))
+        ChunkStub.reset([
+            .chunks(status: 200, headers: [:], parts: [Data("first-".utf8), Data("second".utf8)]),
+            .chunks(status: 429, headers: ["Retry-After": "60"], parts: []),
+            .failImmediately(URLError(.timedOut)),
+            .chunks(status: 200, headers: [:], parts: [Data("partial".utf8)], errorAfter: URLError(.networkConnectionLost)),
+            .holdAfterFirst(Data("hello".utf8)),
+        ])
+
+        var parts: [Data] = []
+        for try await chunk in try await HTTP.chunks(for: URLRequest(url: url), session: session) {
+            parts.append(chunk)
+        }
+        #expect(!parts.isEmpty && parts.reduce(Data(), +) == Data("first-second".utf8))
+
+        let seenStatus = Mutex(0)
+        await #expect(throws: YTMError(status: 429)) {
+            _ = try await HTTP.chunks(for: URLRequest(url: url), session: session) { response in
+                seenStatus.withLock { $0 = response.statusCode }
+            }
+        }
+        #expect(seenStatus.withLock(\.self) == 429)
+
+        await #expect(throws: YTMError.self) {
+            _ = try await HTTP.chunks(for: URLRequest(url: url), session: session)
+        }
+
+        let midStream = try await HTTP.chunks(for: URLRequest(url: url), session: session)
+        var gotPartial = Data()
+        await #expect(throws: YTMError.self) {
+            for try await chunk in midStream {
+                gotPartial += chunk
+                ChunkStub.triggerError()
+            }
+        }
+        #expect(gotPartial == Data("partial".utf8))
+
+        // Breaking out of the stream early cancels the underlying URLSessionDataTask
+        let beforeStops = ChunkStub.stopped.withLock(\.self)
+        do {
+            let stream = try await HTTP.chunks(for: URLRequest(url: url), session: session)
+            for try await chunk in stream {
+                #expect(chunk == Data("hello".utf8))
+                break
+            }
+        }
+        for _ in 0..<50 where ChunkStub.stopped.withLock(\.self) == beforeStops {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(ChunkStub.stopped.withLock(\.self) > beforeStops)
+
+        let blocked = try #require(URL(string: "https://example.com/stream"))
+        await #expect(throws: YTMError.blocked) {
+            _ = try await HTTP.chunks(for: URLRequest(url: blocked), session: session)
+        }
+
+        let extraURL = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/a.txt"))
+        await #expect(throws: YTMError.blocked) {
+            _ = try await HTTP.chunks(for: URLRequest(url: extraURL), session: session)
+        }
+        ChunkStub.reset([.chunks(status: 200, headers: [:], parts: [Data("ok".utf8)])])
+        var extraData = Data()
+        for try await chunk in try await HTTP.chunks(for: URLRequest(url: extraURL), session: session, allowing: HTTP.githubFiles) {
+            extraData += chunk
+        }
+        #expect(extraData == Data("ok".utf8))
+    }
+}
+
+@Suite struct WireOptimisationTests {
+    @Test func innerTubeGzipRoundTripsAndRespectsThreshold() throws {
+        let small = Data(repeating: UInt8(ascii: "a"), count: InnerTube.gzipMinimumBytes - 1)
+        let smallEncoded = InnerTube.encodedBody(small)
+        #expect(smallEncoded.contentEncoding == nil)
+        #expect(smallEncoded.data == small)
+
+        let payload = Data(String(repeating: #"{"context":{"client":"WEB_REMIX"},"browseId":"FEmusic_home"}"#, count: 20).utf8)
+        #expect(payload.count >= InnerTube.gzipMinimumBytes)
+        let encoded = InnerTube.encodedBody(payload)
+        #expect(encoded.contentEncoding == "gzip")
+        #expect(encoded.data.count + InnerTube.gzipOverheadBytes < payload.count)
+        #expect(Array(encoded.data.prefix(3)) == [0x1f, 0x8b, 0x08], "RFC 1952 gzip header")
+        #expect(gunzip(encoded.data) == payload)
+        #expect(InnerTube.gzip(Data()) == nil)
+
+        // High-entropy data that cannot beat header overhead is sent uncompressed
+        var state: UInt64 = 0x1234_5678_9abc_def0
+        let randomBytes = Data((0..<InnerTube.gzipMinimumBytes).map { _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return UInt8(truncatingIfNeeded: state >> 56)
+        })
+        let incompressible = InnerTube.encodedBody(randomBytes)
+        #expect(incompressible.contentEncoding == nil)
+        #expect(incompressible.data == randomBytes)
+    }
+
+    @Test func visitorRequestIsMaskedAndUsesHTTP3() throws {
+        let request = try VisitorData.visitorRequest()
+        #expect(request.value(forHTTPHeaderField: "X-Goog-FieldMask") == "responseContext.visitorData")
+        #expect(request.assumesHTTP3Capable)
+    }
+
+    @Test func preconnectAndArtworkCacheRespectWireBudgets() throws {
+        let url = try #require(URL(string: "https://lh3.googleusercontent.com/generate_204"))
+        let request = YTMusic.preconnectRequest(url)
+        #expect(request.httpMethod == "GET")
+        #expect(!request.allowsConstrainedNetworkAccess)
+        #expect(request.assumesHTTP3Capable)
+        #expect(HTTP.artworkCache.diskCapacity == 128 << 20)
+    }
+
+    @Test func accountMenuSessionCheckReadsSignedInState() throws {
+        let signedIn = try JSON(data: Data(#"""
+            {"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":
+              {"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}
+            """#.utf8))
+        #expect(Account.isSignedIn(menu: signedIn))
+
+        let signedOutFlag = try JSON(data: Data(#"""
+            {"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]},
+             "actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":
+              {"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}
+            """#.utf8))
+        #expect(!Account.isSignedIn(menu: signedOutFlag))
+        #expect(!Account.isSignedIn(menu: try JSON(data: Data(#"{"actions":[]}"#.utf8))))
+    }
+
+    @Test func playTrackingsReusesWithinHourWithoutSingleUseEviction() throws {
+        #expect(PlayTrackings.freshFor == .seconds(60 * 60))
+        var kept = PlayTrackings()
+        let now = ContinuousClock.now
+        let player = try JSON(data: Data(#"{"streamingData":{},"playbackTracking":{"videostatsPlaybackUrl":{"baseUrl":"https://s.youtube.com/api/stats/playback?ns=yt"}}}"#.utf8))
+        kept.keep(player, videoId: "v1", login: 42, at: now)
+
+        let first = kept.take(videoId: "v1", login: 42, at: now + .seconds(5))
+        let replay = kept.take(videoId: "v1", login: 42, at: now + .seconds(30 * 60))
+        #expect(first?["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string == "https://s.youtube.com/api/stats/playback?ns=yt")
+        #expect(replay?["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string == "https://s.youtube.com/api/stats/playback?ns=yt")
+        #expect(kept.take(videoId: "v1", login: 99, at: now + .seconds(30 * 60)) == nil, "wrong login refused")
+        #expect(kept.take(videoId: "v1", login: 42, at: now + PlayTrackings.freshFor) == nil, "expired at 60 minutes")
     }
 }
 

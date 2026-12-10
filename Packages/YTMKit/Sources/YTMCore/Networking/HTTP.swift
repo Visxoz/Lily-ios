@@ -4,7 +4,7 @@ import Synchronization
 
 /// Every URL taken from a response, and every redirect, is checked with `isAllowed`, so a hostile or broken response
 /// can never send the app elsewhere.
-enum HTTP {
+package enum HTTP {
     /// Allowed with their subdomains.
     private static let domains = [
         "youtube.com",
@@ -32,10 +32,17 @@ enum HTTP {
     /// Fetched only by callers naming it, never from a response
     static let githubFiles = "raw.githubusercontent.com"
 
+    private static let rfc7231: Date.FormatString =
+        "\(weekday: .abbreviated), \(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) GMT"
+
     /// As the `Date` and `Retry-After` headers send them
     static let date = Date.ParseStrategy(
-        format: "\(weekday: .abbreviated), \(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) GMT",
-        locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt
+        format: rfc7231, locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt
+    )
+
+    /// Formats a timestamp as an RFC 7231 HTTP-date header
+    package static let httpDateFormat = Date.VerbatimFormatStyle(
+        format: rfc7231, locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt, calendar: Calendar(identifier: .gregorian)
     )
 
     /// `extra` is one more exact host, for this request alone
@@ -110,7 +117,7 @@ enum HTTP {
     /// `configuration` is a copy. Little in memory, as the image cache already holds the art decoded.
     static let artworkCache = URLCache(
         memoryCapacity: 1 << 20,
-        diskCapacity: 64 << 20,
+        diskCapacity: 128 << 20,
         directory: URL.cachesDirectory.appending(path: "artwork", directoryHint: .isDirectory)
     )
 
@@ -118,7 +125,7 @@ enum HTTP {
         let config = URLSessionConfiguration.default
         config.urlCache = artworkCache
         // Artwork URLs name their image and size, so a stored copy is right for a long while; revalidating after the
-        // short max-age only delays the image. `ImagePipeline` fetches one older than 30 days again.
+        // short max-age only delays the image. `ImagePipeline` revalidates one older than 90 days.
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpMaximumConnectionsPerHost = 8
         config.timeoutIntervalForRequest = 20
@@ -160,13 +167,63 @@ enum HTTP {
         }
     }
 
+    /// Result of a conditional GET, either a fresh body or an unchanged 304
+    enum ConditionalData: Sendable {
+        case modified(Data, HTTPURLResponse)
+        case notModified(HTTPURLResponse)
+    }
+
+    /// Checks the host and sends `If-None-Match` when given a valid ETag, failing with 413 past `limit`
+    static func conditionalData(
+        for request: URLRequest, etag: String?, session: URLSession = api,
+        allowing extra: String? = nil, limit: Int? = nil
+    ) async throws -> ConditionalData {
+        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
+        var request = request
+        if let etag, ETagStore.isValid(etag) {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        do {
+            if let limit {
+                let (bytes, response) = try await session.bytes(for: request)
+                var finished = false
+                // Ends the download only on error or early stop, preserving keep-alive on 304 and EOF
+                defer { if !finished { bytes.task.cancel() } }
+                let (http, notModified) = try checkedConditional(response)
+                if notModified {
+                    finished = true
+                    return .notModified(http)
+                }
+                guard let data = try await body(of: bytes, limit: limit) else { throw YTMError(status: 413) }
+                finished = true
+                return .modified(data, http)
+            }
+            let (data, response) = try await session.data(for: request)
+            let (http, notModified) = try checkedConditional(response)
+            if notModified { return .notModified(http) }
+            return .modified(data, http)
+        } catch let error as URLError {
+            throw surfaced(error)
+        }
+    }
+
+    private static func checkedConditional(_ response: URLResponse) throws -> (http: HTTPURLResponse, notModified: Bool) {
+        guard let http = response as? HTTPURLResponse else {
+            throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
+        }
+        if http.statusCode == 304 { return (http, true) }
+        guard (200..<300).contains(http.statusCode) else { throw YTMError(status: http.statusCode) }
+        return (http, false)
+    }
+
     /// Not retried, `allowing` admits one more host but not its redirects
     static func bytes(
-        for request: URLRequest, allowing extra: String? = nil, answered: (HTTPURLResponse) -> Void = { _ in }
+        for request: URLRequest, session: URLSession = api, allowing extra: String? = nil,
+        answered: (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> URLSession.AsyncBytes {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
         do {
-            let (bytes, response) = try await api.bytes(for: request)
+            let (bytes, response) = try await session.bytes(for: request)
             let http = response as? HTTPURLResponse
             if let http { answered(http) }
             let status = http?.statusCode ?? 0
@@ -178,6 +235,38 @@ enum HTTP {
         } catch let error as URLError {
             throw surfaced(error)
         }
+    }
+
+    /// Streams response chunks directly after validating status, `allowing` admitting one more host but not its redirects
+    package static func chunks(
+        for request: URLRequest, session: URLSession = api, allowing extra: String? = nil,
+        answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
+    ) async throws -> AsyncThrowingStream<Data, any Error> {
+        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
+        let task = session.dataTask(with: request)
+        let delegate = ChunkStreamDelegate(stream: continuation, extra: extra, answered: answered)
+        task.delegate = delegate
+        continuation.onTermination = { termination in
+            if case .cancelled = termination { task.cancel() }
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<Void, any Error>) in
+                if delegate.start(waiting) {
+                    task.cancel()
+                } else {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            delegate.cancel()
+            task.cancel()
+        }
+        if Task.isCancelled {
+            task.cancel()
+            throw CancellationError()
+        }
+        return stream
     }
 
     /// `bytes` whole or nil past `limit`, a failed read surfaced like a failed request
@@ -197,11 +286,15 @@ enum HTTP {
     }
 
     /// Nil past `limit`, `extra` admitting one more host
-    static func body(of request: URLRequest, allowing extra: String, limit: Int) async throws -> Data? {
-        let stream = try await bytes(for: request, allowing: extra)
-        // Ends the download if reading stops early
-        defer { stream.task.cancel() }
-        return try await body(of: stream, limit: limit)
+    static func body(
+        of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, limit: Int
+    ) async throws -> Data? {
+        let stream = try await bytes(for: request, session: session, allowing: extra)
+        var finished = false
+        defer { if !finished { stream.task.cancel() } }
+        let data = try await body(of: stream, limit: limit)
+        if data != nil { finished = true }
+        return data
     }
 
     /// To a temporary file the caller moves, so a large body never sits in memory; checked as `data` is, without retries.
@@ -295,6 +388,152 @@ public enum HostAllowlist {
     public static func isHost(_ host: some StringProtocol, within domain: String) -> Bool {
         let (host, domain) = (host.lowercased(), domain.lowercased())
         return host == domain || host.hasSuffix("." + domain)
+    }
+}
+
+/// Passes response chunks directly on a task delegate so callers avoid byte-by-byte reads without making a new session
+private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Sendable {
+    private enum State {
+        case initial
+        case cancelledBeforeStart
+        case waiting(CheckedContinuation<Void, any Error>)
+        case streaming
+        case ended
+    }
+
+    private let state = Mutex<State>(.initial)
+    private let stream: AsyncThrowingStream<Data, any Error>.Continuation
+    private let extra: String?
+    private let answered: @Sendable (HTTPURLResponse) -> Void
+
+    init(
+        stream: AsyncThrowingStream<Data, any Error>.Continuation,
+        extra: String?,
+        answered: @escaping @Sendable (HTTPURLResponse) -> Void
+    ) {
+        self.stream = stream
+        self.extra = extra
+        self.answered = answered
+    }
+
+    /// Registers the header continuation, returning true if cancellation arrived first
+    func start(_ continuation: CheckedContinuation<Void, any Error>) -> Bool {
+        let cancelled = state.withLock { state -> Bool in
+            switch state {
+            case .initial:
+                state = .waiting(continuation)
+                return false
+            case .cancelledBeforeStart, .waiting, .streaming, .ended:
+                state = .ended
+                return true
+            }
+        }
+        if cancelled {
+            continuation.resume(throwing: CancellationError())
+            stream.finish(throwing: CancellationError())
+        }
+        return cancelled
+    }
+
+    func cancel() {
+        let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+            switch state {
+            case .initial:
+                state = .cancelledBeforeStart
+                return nil
+            case .waiting(let continuation):
+                state = .ended
+                return continuation
+            case .cancelledBeforeStart, .streaming, .ended:
+                return nil
+            }
+        }
+        if let waiting {
+            waiting.resume(throwing: CancellationError())
+            stream.finish(throwing: CancellationError())
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(request.url.map { HTTP.isAllowed($0) } == true ? request : nil)
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let url = response.url, !HTTP.isAllowed(url, allowing: extra) {
+            failWaiting(YTMError.blocked)
+            completionHandler(.cancel)
+            return
+        }
+        let http = response as? HTTPURLResponse
+        if let http { answered(http) }
+        let status = http?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            failWaiting(YTMError(status: status))
+            completionHandler(.cancel)
+            return
+        }
+        let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+            guard case .waiting(let continuation) = state else { return nil }
+            state = .streaming
+            return continuation
+        }
+        guard let waiting else {
+            completionHandler(.cancel)
+            return
+        }
+        waiting.resume()
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let active = state.withLock { state in
+            if case .streaming = state { true } else { false }
+        }
+        if active, !data.isEmpty { stream.yield(data) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let mapped: (any Error)? = error.map { ($0 as? URLError).map(HTTP.surfaced) ?? $0 }
+        let outcome = state.withLock { state -> (waiting: CheckedContinuation<Void, any Error>?, streaming: Bool) in
+            switch state {
+            case .waiting(let continuation):
+                state = .ended
+                return (continuation, false)
+            case .streaming:
+                state = .ended
+                return (nil, true)
+            case .initial, .cancelledBeforeStart, .ended:
+                state = .ended
+                return (nil, false)
+            }
+        }
+        if let waiting = outcome.waiting {
+            let failure = mapped ?? YTMError(.network, String(localized: "The server's answer couldn't be read."))
+            waiting.resume(throwing: failure)
+            stream.finish(throwing: failure)
+        } else if outcome.streaming {
+            if let mapped {
+                stream.finish(throwing: mapped)
+            } else {
+                stream.finish()
+            }
+        }
+    }
+
+    private func failWaiting(_ error: any Error) {
+        let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+            guard case .waiting(let continuation) = state else { return nil }
+            state = .ended
+            return continuation
+        }
+        waiting?.resume(throwing: error)
+        stream.finish(throwing: error)
     }
 }
 

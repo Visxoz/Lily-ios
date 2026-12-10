@@ -62,7 +62,11 @@ enum ListenBrainzAPI {
     }
 
     static func nowPlaying(_ play: Play, session: Session) async throws {
-        try await submit(Submission(listenType: "playing_now", payload: [Listen(play, listenedAt: nil)]), session: session)
+        // Ephemeral status pings stay off Low Data Mode links
+        try await submit(
+            Submission(listenType: "playing_now", payload: [Listen(play, listenedAt: nil)]),
+            session: session, allowsConstrained: false
+        )
     }
 
     static func scrobble(_ plays: [Play], session: Session) async throws {
@@ -76,16 +80,16 @@ enum ListenBrainzAPI {
         return try encoder.encode(submission)
     }
 
-    private static func submit(_ submission: Submission, session: Session) async throws {
+    private static func submit(_ submission: Submission, session: Session, allowsConstrained: Bool = true) async throws {
         // Something other than ListenBrainz answering, as a captive portal's page, would otherwise pass for a listen.
-        guard try await call(submitURL, body: body(submission), token: session.key)?["status"].string == "ok" else {
+        guard try await call(submitURL, body: body(submission), token: session.key, allowsConstrained: allowsConstrained)?["status"].string == "ok" else {
             throw Failure.failed("ListenBrainz's answer couldn't be read.")
         }
     }
 
     /// The body of a success, as JSON when it reads as such.
     @concurrent
-    private static func call(_ url: URL?, body: Data? = nil, token: String) async throws -> JSON? {
+    private static func call(_ url: URL?, body: Data? = nil, token: String, allowsConstrained: Bool = true) async throws -> JSON? {
         guard let url else { throw Failure.failed("ListenBrainz's address couldn't be read.") }
         var request = URLRequest(url: url)
         if let body {
@@ -94,7 +98,7 @@ enum ListenBrainzAPI {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         request.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
-        let (data, status) = try await ScrobbleService.fetch(request)
+        let (data, status) = try await ScrobbleService.fetch(request, allowsConstrained: allowsConstrained)
         let json = try? JSON(data: data)
         if (200..<300).contains(status) { return json }
         throw failure(status: status, error: json?["error"].string ?? "")

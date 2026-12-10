@@ -20,16 +20,24 @@ import Testing
         return try #require(HTTPCookie(properties: properties))
     }
 
-    @Test func keepsOnlyGoogleAndYouTubeCookiesOnce() throws {
+    @Test func keepsOnlyEssentialGoogleAndYouTubeCookiesOnce() throws {
         let header = try #require(GoogleAuth.cookieHeader([
             try cookie("SAPISID", "g", ".google.com"),
             try cookie("SAPISID", "y", ".youtube.com"),
             try cookie("HSID", "h", "accounts.google.com"),
+            try cookie("__Secure-1PSIDTS", "ts1", ".youtube.com"),
+            try cookie("SOCS", "consent", ".youtube.com"),
             try cookie("TRACK", "t", ".example.com"),
             try cookie("OLD", "o", ".youtube.com", expires: .distantPast),
+            try cookie("NID", "bloat", ".google.com"),
+            try cookie("AEC", "bloat", ".google.com"),
+            try cookie("YSC", "bloat", ".youtube.com"),
+            try cookie("PREF", "bloat", ".youtube.com"),
+            try cookie("GPS", "1", ".youtube.com"),
+            try cookie("VISITOR_PRIVACY_METADATA", "bloat", ".youtube.com"),
         ]))
         let pairs = Set(header.components(separatedBy: "; "))
-        #expect(pairs == ["SAPISID=y", "HSID=h"])
+        #expect(pairs == ["SAPISID=y", "HSID=h", "__Secure-1PSIDTS=ts1", "SOCS=consent"])
         #expect(try GoogleAuth.cookieHeader([cookie("SID", "s", ".youtube.com")]) == nil, "no session cookie to sign with")
     }
 
@@ -62,19 +70,33 @@ import Testing
         return HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": lines.joined(separator: ", ")], for: url)
     }
 
-    @Test func takesRenewedCookiesButNotDeletions() throws {
-        let cookie = "SID=a; __Secure-1PSIDTS=old; SAPISID=s"
+    @Test func takesRenewedCookiesDeletesExpiredAndPrunesBloat() throws {
+        let cookie = "SID=a; __Secure-1PSIDTS=old; SAPISID=s; SOCS=keep; PREF=bloat; VISITOR_PRIVACY_METADATA=bloat"
         let cookies = try setCookies([
             "__Secure-1PSIDTS=new; Domain=.youtube.com; Path=/; Secure; HttpOnly",
             "SIDCC=c; expires=Fri, 19-Nov-2099 10:00:00 GMT; path=/; domain=youtube.com",
             "SID=EXPIRED; Domain=.youtube.com; Expires=Thu, 01-Jan-1970 00:00:10 GMT",
+            "SOCS=gone; Domain=.youtube.com; Max-Age=0",
             "SAPISID=gone; Domain=.youtube.com; Max-Age=0",
             "YSC=host-only; Path=/",
-            "NID=z; Domain=.google.com",
+            "NID=z; Domain=.youtube.com",
+            "AEC=z; Domain=.youtube.com",
+            "GPS=1; Domain=.youtube.com",
         ])
-        #expect(GoogleAuth.merge(cookie, setting: cookies, now: .now) == "SID=a; __Secure-1PSIDTS=new; SAPISID=s; SIDCC=c")
-        #expect(try GoogleAuth.merge(cookie, setting: setCookies(["SID=a; Domain=.youtube.com"]), now: .now) == nil, "nothing changed")
-        #expect(try GoogleAuth.merge(cookie, setting: setCookies(["SID=; Domain=.youtube.com"]), now: .now) == nil)
+        // SID and SOCS are removed when expired, bloat is stripped, and the sole signing cookie stays
+        #expect(GoogleAuth.merge(cookie, setting: cookies, now: .now) == "__Secure-1PSIDTS=new; SAPISID=s; SIDCC=c")
+        let clean = "SID=a; SAPISID=s"
+        #expect(try GoogleAuth.merge(clean, setting: setCookies(["SID=a; Domain=.youtube.com"]), now: .now) == nil, "nothing changed")
+        #expect(try GoogleAuth.merge(clean, setting: setCookies(["SID=; Domain=.youtube.com"]), now: .now) == "SAPISID=s", "empty value deletes non-signing cookie")
+        #expect(
+            try GoogleAuth.merge("SAPISID=s; __Secure-3PAPISID=p3", setting: setCookies(["SAPISID=gone; Domain=.youtube.com; Max-Age=0"]), now: .now) == "__Secure-3PAPISID=p3",
+            "expired signing cookie is dropped when another login cookie remains"
+        )
+        #expect(
+            try GoogleAuth.merge("SAPISID=s; __Secure-1PAPISID=p1", setting: setCookies(["SAPISID=gone; Domain=.youtube.com; Max-Age=0"]), now: .now) == nil,
+            "sole login cookie stays even when __Secure-1PAPISID remains"
+        )
+        #expect(GoogleAuth.pruned("SAPISID=s; NID=big; PREF=x; YSC=y; GPS=1") == "SAPISID=s")
     }
 
     @Test func renewsAnIntervalAfterTheLast() {

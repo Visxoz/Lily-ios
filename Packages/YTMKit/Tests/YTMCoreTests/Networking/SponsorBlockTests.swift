@@ -34,11 +34,15 @@ import Testing
     }
 
     @Test func sendsOnlyTheHashsStart() throws {
-        let url = try #require(SponsorBlock.request(videoId: "dQw4w9WgXcQ", categories: [.sponsor, .musicOfftopic])?.url)
+        let request = try #require(SponsorBlock.request(videoId: "dQw4w9WgXcQ", categories: [.sponsor, .musicOfftopic]))
+        let url = try #require(request.url)
+        #expect(SponsorBlock.prefixLength == 5)
         #expect(url.host() == SponsorBlock.host)
         #expect(!url.absoluteString.contains("dQw4w9WgXcQ"))
-        #expect(url.lastPathComponent.count == SponsorBlock.prefixLength)
+        #expect(url.lastPathComponent.count == 5)
         #expect(url.query() == "category=music_offtopic&category=sponsor&actionType=skip")
+        #expect(!request.allowsConstrainedNetworkAccess)
+        #expect(request.assumesHTTP3Capable)
         #expect(HTTP.isAllowed(url))
     }
 }

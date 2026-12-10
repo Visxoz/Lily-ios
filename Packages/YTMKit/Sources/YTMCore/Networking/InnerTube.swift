@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import zlib
 
 struct ContentLocale: Equatable, Sendable {
     var language: String?
@@ -26,6 +27,7 @@ final class InnerTube: Sendable {
 
     let auth: GoogleAuth
     private let store: FileStore
+    private let session: URLSession
     private let visitor: VisitorData
     private let refusals = Refusals()
     private let localeState = Mutex<ContentLocale?>(nil)
@@ -42,12 +44,15 @@ final class InnerTube: Sendable {
     }
 
     static let retries = 2
+    static let gzipMinimumBytes = 512
+    static let gzipOverheadBytes = 24
 
     static let consentCookie = "SOCS=CAISAiAD"
 
-    init(auth: GoogleAuth, store: FileStore) {
+    init(auth: GoogleAuth, store: FileStore, session: URLSession = HTTP.api) {
         self.auth = auth
         self.store = store
+        self.session = session
         visitor = VisitorData(store: store, request: VisitorData.request)
     }
 
@@ -78,21 +83,26 @@ final class InnerTube: Sendable {
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, needsVisitorData: Bool = true,
-        retries: Int = InnerTube.retries, watchesSession: Bool = true, fieldMask: String? = nil,
-        locale: ContentLocale? = nil
+        retries: Int = InnerTube.retries, watchesSession: Bool = true, takesCookies: Bool = true,
+        fieldMask: String? = nil, locale: ContentLocale? = nil
     ) async throws -> JSON {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
+        let accountWeb = client.isWeb && authenticated && client.origin != nil
+        let watched = watchesSession && accountWeb
+        let rotatesCookies = takesCookies && accountWeb
+        let signedIn = authenticated && client.isWeb ? await auth.isSignedIn : false
         let resolvedVisitor: String?
         let visitorGeneration: Int?
         if let visitorData {
             resolvedVisitor = visitorData
             visitorGeneration = nil
-        } else if needsVisitorData {
+        } else if needsVisitorData && !signedIn {
             resolvedVisitor = try await visitor.value()
             visitorGeneration = nil
         } else {
+            // Signed-in calls authenticate with cookies, skipping a serial visitor_id round-trip
             let state = await visitor.cached()
             resolvedVisitor = state.value
             visitorGeneration = state.generation
@@ -111,16 +121,19 @@ final class InnerTube: Sendable {
         request.httpMethod = "POST"
         // Skips the 2-RTT TCP and TLS handshake on cold connections to YouTube
         request.assumesHTTP3Capable = true
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let encoded = Self.encodedBody(try JSONSerialization.data(withJSONObject: body))
+        request.httpBody = encoded.data
         var headers = client.headers(visitorData: resolvedVisitor)
         headers["X-Goog-FieldMask"] = fieldMask
+        if let encoding = encoded.contentEncoding {
+            headers["Content-Encoding"] = encoding
+        }
         request.allHTTPHeaderFields = headers
-        let watched = watchesSession && client.isWeb && authenticated && client.origin != nil
-        let counted = watched ? await auth.isSignedIn : false
+        let counted = watched && signedIn
         // The account's cookie the latest attempt sent: only those answers are taken in.
         var sent: String?
         let (data, _) = try await HTTP.data(
-            for: request, retries: retries, refusals: counted ? refusals : nil,
+            for: request, session: session, retries: retries, refusals: counted ? refusals : nil,
             // Signed per attempt: the hash carries the time, and a pause may see the cookie renewed or removed.
             sign: { request in
                 sent = nil
@@ -134,7 +147,7 @@ final class InnerTube: Sendable {
             },
             // Whatever the status, as a browser takes them in.
             answered: { response in
-                if watched, let sent { await auth.take(response, sent: sent) }
+                if rotatesCookies, let sent { await auth.take(response, sent: sent) }
             }
         )
         let json = try JSON(data: data)
@@ -184,6 +197,52 @@ final class InnerTube: Sendable {
 
     func forgetVisitorData() async {
         await visitor.forget()
+    }
+
+    /// Compresses larger request bodies as RFC 1952 gzip when it beats the header overhead
+    static func encodedBody(_ body: Data) -> (data: Data, contentEncoding: String?) {
+        guard body.count >= gzipMinimumBytes,
+              let compressed = gzip(body),
+              compressed.count + gzipOverheadBytes < body.count
+        else { return (body, nil) }
+        return (compressed, "gzip")
+    }
+
+    /// RFC 1952 gzip via Darwin zlib, returning nil if compression cannot finish cleanly
+    static func gzip(_ data: Data) -> Data? {
+        guard !data.isEmpty, data.count <= 64 << 20 else { return nil }
+        var stream = z_stream()
+        let started = deflateInit2_(
+            &stream,
+            Z_DEFAULT_COMPRESSION,
+            Z_DEFLATED,
+            MAX_WBITS + 16,
+            8,
+            Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        guard started == Z_OK else { return nil }
+        defer { _ = deflateEnd(&stream) }
+
+        let bound = deflateBound(&stream, uLong(data.count))
+        guard bound > 0, bound <= uLong(Int.max), bound <= uLong(uInt.max) else { return nil }
+        var output = Data(count: max(Int(bound), 64))
+        let status: Int32 = data.withUnsafeBytes { input in
+            guard let inBase = input.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return Z_DATA_ERROR }
+            stream.next_in = UnsafeMutablePointer(mutating: inBase)
+            stream.avail_in = uInt(data.count)
+            return output.withUnsafeMutableBytes { out in
+                guard let outBase = out.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return Z_BUF_ERROR }
+                stream.next_out = outBase
+                stream.avail_out = uInt(out.count)
+                return deflate(&stream, Z_FINISH)
+            }
+        }
+        let written = Int(stream.total_out)
+        guard status == Z_STREAM_END, written <= output.count else { return nil }
+        output.count = written
+        return output
     }
 }
 
@@ -292,11 +351,10 @@ actor VisitorData {
         -saved.fetched.timeIntervalSinceNow < maxAge
     }
 
-    /// Falls back to the home page when the endpoint answers in another shape. A refusal fails at once: the page, on
-    /// the same host, would be refused too.
-    static func request() async throws -> String {
+    /// Builds the masked `visitor_id` POST so YouTube only returns `responseContext.visitorData`
+    static func visitorRequest() throws -> URLRequest {
         let client = ClientProfile.webRemix
-        guard let url = client.url("visitor_id"), let home = URL(string: "https://music.youtube.com/") else {
+        guard let url = client.url("visitor_id") else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
         var request = URLRequest(url: url)
@@ -305,7 +363,21 @@ actor VisitorData {
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "context": ["client": ["clientName": client.name, "clientVersion": client.version]],
         ])
-        request.allHTTPHeaderFields = client.headers(visitorData: nil).merging(["Cookie": InnerTube.consentCookie]) { $1 }
+        request.allHTTPHeaderFields = client.headers(visitorData: nil).merging([
+            "Cookie": InnerTube.consentCookie,
+            "X-Goog-FieldMask": "responseContext.visitorData",
+        ]) { $1 }
+        return request
+    }
+
+    /// Falls back to the home page when the endpoint answers in another shape. A refusal fails at once: the page, on
+    /// the same host, would be refused too.
+    static func request() async throws -> String {
+        let client = ClientProfile.webRemix
+        guard let home = URL(string: "https://music.youtube.com/") else {
+            throw YTMError(.parse, String(localized: "The request couldn't be made."))
+        }
+        let request = try visitorRequest()
         let (data, _) = try await HTTP.data(for: request)
         if let value = try? JSON(data: data)["responseContext", "visitorData"].string, isUsable(value) {
             return value

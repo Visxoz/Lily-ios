@@ -19,6 +19,13 @@ public enum AIArtists {
     public static func load(
         held: Bool, store: FileStore, after ready: @Sendable () async -> Void
     ) async throws -> (listed: ListedArtists, due: Duration) {
+        try await load(held: held, store: store, session: HTTP.api, after: ready)
+    }
+
+    @concurrent
+    static func load(
+        held: Bool, store: FileStore, session: URLSession, after ready: @Sendable () async -> Void
+    ) async throws -> (listed: ListedArtists, due: Duration) {
         let file = store.aiArtists
         let due = dueAfter(file.timeLeft(under: freshFor))
         if due != nil || !held, let csv = try? Data(contentsOf: file), let listed = parse(csv) {
@@ -28,8 +35,11 @@ public enum AIArtists {
         await ready()
         // A load replaced or switched off while waiting never fetches
         try Task.checkCancellation()
-        guard let csv = try await HTTP.body(of: URLRequest(url: url), allowing: HTTP.githubFiles, limit: limit), let listed = parse(csv) else { throw unread }
-        file.save(csv, log: log)
+        let existing = (try? Data(contentsOf: file)).flatMap(parse)
+        let listed = try await HTTP.conditionalFile(
+            at: file, from: url, existing: existing, session: session,
+            allowing: HTTP.githubFiles, limit: limit, log: log, unread: unread, parse: parse
+        )
         return (listed, freshFor)
     }
 
