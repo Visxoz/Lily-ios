@@ -160,10 +160,12 @@ struct Stretch {
         private(set) var available = 0
         private static let capacity = 4_096
 
-        /// Nil if the transforms can't be set up or the rate is outside 16 to 384 kHz
+        /// Rates where the vocoder's settle back to dry outlasts Automix's shortest bar
+        static let rates = 16_000.0...384_000.0
+
+        /// Nil if the transforms can't be set up or the rate is outside `rates`
         init?(curve: Stretch, from origin: Int64, rate: Double) {
-            // The settle back to dry takes up to 8,703 frames, which Automix's shortest bar outlasts from 16 kHz up
-            guard (16_000...384_000).contains(rate) else { return nil }
+            guard Self.rates.contains(rate) else { return nil }
             // Plus a decoder's longest append, so it never grows as a track feeds it
             let input = Input(capacity: Vocoder.held(rate: rate) + 8_192)
             guard let vocoder = Vocoder(curve: curve, input: input, rate: rate) else { return nil }

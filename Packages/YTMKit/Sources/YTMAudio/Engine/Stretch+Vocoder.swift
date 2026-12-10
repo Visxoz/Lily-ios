@@ -15,11 +15,25 @@ extension Stretch {
         private static let reach = half + hop * (1 + ease)
         /// Power rise across an onset that marks a peak region as part of the attack
         private static let transientRise: Float = 4
+        /// Steeper power rise needed below `resetBin`, so kick attacks reset while sustained bass stays continuous
+        private static let bassTransientRise: Float = 16
 
         /// Packed spectra of both channels
         private struct Spectra {
             let leftReal, leftImag, rightReal, rightImag: UnsafeMutablePointer<Float>
         }
+
+        /// Immutable DFT setups shared across decks so blends never recreate them
+        private struct SharedDFT: @unchecked Sendable {
+            let forward: vDSP_DFT_Setup
+            let inverse: vDSP_DFT_Setup
+        }
+
+        private static let sharedDFT: SharedDFT? = {
+            guard let forward = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(size), .FORWARD),
+                  let inverse = vDSP_DFT_zrop_CreateSetup(forward, vDSP_Length(size), .INVERSE) else { return nil }
+            return SharedDFT(forward: forward, inverse: inverse)
+        }()
 
         private let curve: Stretch
         private let input: Input
@@ -65,13 +79,8 @@ extension Stretch {
 
         init?(curve: Stretch, input: Input, rate: Double) {
             let (n, half) = (Self.size, Self.half)
-            let forward = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(n), .FORWARD)
-            let inverse = forward.flatMap { vDSP_DFT_zrop_CreateSetup($0, vDSP_Length(n), .INVERSE) }
-            guard let forward, let inverse, let onsets = Onsets(input: input, rate: rate) else {
-                if let inverse { vDSP_DFT_DestroySetup(inverse) }
-                if let forward { vDSP_DFT_DestroySetup(forward) }
-                return nil
-            }
+            guard let dft = Self.sharedDFT, let onsets = Onsets(input: input, rate: rate) else { return nil }
+            let (forward, inverse) = (dft.forward, dft.inverse)
             arena = Arena([n, n, n, n] + Array(repeating: half, count: 19) + [n, n])
             let s = arena.slices
             (window, synthesis, frameLeft, frameRight, packedReal, packedImag) = (s[0], s[1], s[2], s[3], s[4], s[5])
@@ -90,8 +99,6 @@ extension Stretch {
         }
 
         deinit {
-            vDSP_DFT_DestroySetup(inverse)
-            vDSP_DFT_DestroySetup(forward)
             peaks.deallocate()
         }
 
@@ -184,7 +191,7 @@ extension Stretch {
                     if !phasesClear { settle() }
                 } else {
                     settleLeft = 0
-                    if let lock, lock != lastLock { resetTransientRegions(onset: lock) }
+                    if !phasesClear, let lock, lock != lastLock { resetTransientRegions(onset: lock) }
                 }
             }
             primed = true
@@ -244,18 +251,28 @@ extension Stretch {
             stereoPower(other, into: power, scratch: sine)
             load(other, from: x - 3 * n / 8)
             stereoPower(other, into: cosine, scratch: sine)
+            func resetIfTransient(from low: Int, to end: Int, rise: Float) {
+                guard end > low else { return }
+                // Inline sum avoids per-region C calls and Float32 prefix-sum cancellation across steep spectra
+                var (before, after): (Float, Float) = (0, 0)
+                for k in low..<end {
+                    before += power[k]
+                    after += cosine[k]
+                }
+                if after > rise * before {
+                    for k in low..<end { theta[k] = 0 }
+                }
+            }
+            // Reset bass phase only on a sharp low-end attack out of quiet, leaving sustained bass continuous
+            resetIfTransient(from: 1, to: resetBin, rise: Self.bassTransientRise)
             stereoPower(current, into: sine, scratch: peakTheta)
             let count = findPeaks(sine)
             var start = 1
             // After digital silence there are no peaks, so the whole band above the floor is one region
             for i in 0..<max(count, 1) {
                 let end = regionEnd(i, count, sine)
-                let low = count == 0 ? resetBin : start
-                if count == 0 || peaks[i] >= resetBin, end > low {
-                    var (before, after): (Float, Float) = (0, 0)
-                    vDSP_sve(power + low, 1, &before, vDSP_Length(end - low))
-                    vDSP_sve(cosine + low, 1, &after, vDSP_Length(end - low))
-                    if after > Self.transientRise * before { vDSP_vclr(theta + low, 1, vDSP_Length(end - low)) }
+                if count == 0 || peaks[i] >= resetBin {
+                    resetIfTransient(from: max(start, resetBin), to: end, rise: Self.transientRise)
                 }
                 start = end
             }
@@ -281,8 +298,8 @@ extension Stretch {
         /// Identity phase locking, each peak turns by its frequency times the output hop less the analysis advance
         private func propagate(advance: Int, analysis: Int) {
             let (n, hop) = (Self.size, Self.hop)
-            // A tiny, backward or window long advance gives no safe frequency, so the turn is read from the frame a hop back
-            let direct = abs(advance) >= hop / 4 && abs(advance) <= n
+            // Only a forward advance up to half a window avoids phase aliasing, else read from a hop back
+            let direct = advance >= hop / 4 && advance <= Self.half
             stereoPower(current, into: power, scratch: cosine)
             let count = findPeaks(power)
             if direct {
@@ -301,7 +318,8 @@ extension Stretch {
             var start = 1
             for i in 0..<count {
                 let end = regionEnd(i, count, power)
-                vDSP_vfill(peakTheta + i, theta + start, 1, vDSP_Length(end - start))
+                let turn = peakTheta[i]
+                for b in start..<end { theta[b] = turn }
                 start = end
             }
         }

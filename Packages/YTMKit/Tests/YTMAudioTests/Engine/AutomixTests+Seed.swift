@@ -236,4 +236,43 @@ extension AutomixTests {
         let kept = try #require(analysed(accented(124, 20, 1), seed: barless).beats)
         #expect(analysed(accented(124, 20, 1)).beats?.downbeat != nil && kept.period == period && kept.downbeat == nil, "\(kept)")
     }
+
+    @Test func mergesThreeFrameFlatLogitPlateausIntoOnePeak() {
+        var flat = [Float](repeating: -5, count: 30)
+        flat.replaceSubrange(10...12, with: [2, 2, 2])
+        let found = Automix.peaks(flat)
+        #expect(found.count == 1 && abs(found[0] - 11) < 1e-9, "\(found)")
+    }
+
+    @Test func keepsDownbeatsWhenHalvingFastTempos() throws {
+        // 184 BPM in bars of four halves to 92 BPM, keeping its bar phase on the halved beats
+        let step = 60 / 184.0 * BeatMel.framesPerSecond
+        let beatFrames = (0..<90).map { Int((7 + Double($0) * step).rounded()) }.filter { $0 < BeatMel.windowFrames }
+        let downbeats = stride(from: 0, to: beatFrames.count, by: 4).map { beatFrames[$0] }
+        let grid = try #require(whole(Automix.seed(beats: logits(beatFrames), downbeats: logits(downbeats))))
+        #expect(abs(60 / grid.period - 92) < 0.2, "\(grid)")
+        let downbeat = try #require(grid.downbeat, "\(grid)")
+        #expect(abs(downbeat - grid.first) < 1e-6, "\(grid)")
+    }
+
+    @Test func ignoresDownbeatsOutsideTheMetersSpan() throws {
+        // Conflicting downbeats in an earlier 100 BPM section never spoil a later 120 BPM span's bar phase
+        let change = beats(every: 30, from: 7, numbers: 0..<24) + beats(every: 25, from: 750, numbers: 0..<30)
+        let outside = beats(every: 30, from: 7, numbers: stride(from: 0, to: 24, by: 3))
+        let inside = beats(every: 25, from: 750, numbers: stride(from: 1, to: 30, by: 4))
+        let seed = try #require(Automix.seed(beats: logits(change), downbeats: logits((outside + inside).sorted())))
+        let tail = try #require(seed.beats(rate: 1, from: -15, within: 15))
+        #expect(abs(tail.period - 0.5) < 1e-9 && abs((tail.downbeat ?? .nan) - 0.5) < 1e-9, "\(tail)")
+    }
+
+    @Test func acceptsFourUnanimousDownbeats() throws {
+        // A slow 75 BPM span with four clean downbeats and zero dissenters gets a bar, one dissenter still rejects it
+        let slow = beats(every: 40, from: 7, numbers: 0..<20)
+        let clean = beats(every: 40, from: 7, numbers: [1, 5, 9, 13])
+        let barred = try #require(Automix.seed(beats: logits(slow), downbeats: logits(clean))?.beats(rate: 1, from: 0, within: 16))
+        #expect(abs(barred.period - 0.8) < 1e-9 && abs((barred.downbeat ?? .nan) - 0.94) < 1e-9, "\(barred)")
+        let split = beats(every: 40, from: 7, numbers: [1, 3, 5, 9, 13])
+        let unbarred = try #require(Automix.seed(beats: logits(slow), downbeats: logits(split))?.beats(rate: 1, from: 0, within: 16))
+        #expect(unbarred.downbeat == nil, "\(unbarred)")
+    }
 }

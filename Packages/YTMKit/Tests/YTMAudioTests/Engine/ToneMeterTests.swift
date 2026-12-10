@@ -94,4 +94,48 @@ struct ToneMeterTests {
         #expect(harmony(keyTone(0), nil) == .unknown)
         #expect(harmony(Fixtures.flatTone, keyTone(0)) == .unknown)
     }
+
+    @Test func staysConfidentThroughAQuietFadeOutAndNoiseTail() throws {
+        // 15 s of quiet out-of-key wash and hiss 30 dB below the cadence, still above the silence gate
+        let wash = [61.0, 63, 66, 68, 70].map { 440 * pow(2, ($0 - 69) / 12) }
+        let draw = Fixtures.white(1)
+        let tail = (0..<15 * Int(Fixtures.rate)).map { n in
+            Float(wash.reduce(0) { $0 + 0.006 * sin(2 * .pi * $1 * Double(n) / Fixtures.rate) }) + 0.02 * draw()
+        }
+        let key = try #require(try measured(cadence(cents: 0) + tail)?.key)
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
+    }
+
+    @Test func readsAPureDiatonicScaleConfidently() throws {
+        let scale = Automix.Tone(chroma: [1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1], cents: 0)
+        let key = try #require(scale.key)
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
+    }
+
+    @Test func treatsDiagonalCamelotKeysAsApart() {
+        let c = keyTone(0)
+        #expect(harmony(c, keyTone(2, minor: true)) == .apart)
+        #expect(harmony(c, keyTone(4, minor: true)) == .apart)
+        #expect(harmony(c, keyTone(9, minor: true)) == .agree)
+        #expect(harmony(c, keyTone(7)) == .agree)
+        #expect(harmony(c, keyTone(5)) == .agree)
+    }
+
+    @Test func ignoresNonFiniteSamples() throws {
+        var samples = cadence(cents: 0)
+        samples[samples.count / 2] = .infinity
+        let key = try #require(try measured(samples)?.key)
+        #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
+        #expect(try measured([Float](repeating: .infinity, count: 48_000)) == nil)
+    }
+
+    @Test func staysSafeOnExtremeFiniteSamples() throws {
+        // Extreme finite peaks below Float32 square overflow must normalise cleanly without NaN
+        let huge = cadence(cents: 0).map { $0 * 1e17 }
+        let tone = try #require(try measured(huge))
+        #expect(tone.cents.isFinite && tone.chroma.allSatisfy(\.isFinite))
+        #expect(tone.key?.tonic == 0 && tone.key?.minor == false && tone.key?.confident == true)
+        // Samples that overflow Float32 inside the FFT magnitude must be ignored safely rather than returning NaN
+        #expect(try measured(cadence(cents: 0).map { $0 * 1e35 }) == nil)
+    }
 }

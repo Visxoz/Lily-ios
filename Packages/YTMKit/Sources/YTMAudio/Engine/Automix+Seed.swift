@@ -1,5 +1,3 @@
-import Foundation
-
 /// The grid the beat model's beats and downbeats seed, picked from its logits as Beat This! picks them
 extension Automix {
     /// The beats and downbeats the beat model heard, in seconds from its window's start, the beats off the whole
@@ -12,6 +10,7 @@ extension Automix {
         /// The grid of its beats in the meter's `frames`, in frames at `rate`, its window starting `start` frames into
         /// the meter's, as the tempo can change over the window, nil unless they keep to one over enough of the span
         func beats(rate: Double, from start: Double, within frames: Int) -> Beats? {
+            guard frames > 0 else { return nil }
             let span = 0..<Double(frames)
             guard let grid = Automix.grid(times.filter { span.contains(start + $0 * rate) }, downbeats, gap: gap),
                   grid.offset <= Automix.maxOffset, let first = grid.times.first, let last = grid.times.last,
@@ -53,7 +52,7 @@ extension Automix {
 
     /// The grid `found` keeps to in seconds, its bar should `downbeats` agree, the beats on it before off beats go and
     /// their `gap`, their stray in beats on average and furthest in seconds, nil unless enough keep a steady gap
-    static func grid(_ found: [Double], _ downbeats: [Double], gap: Double? = nil)
+    static func grid(_ found: [Double], _ downbeats: [Double], gap: Double? = nil, halvedFromFast: Bool = false)
         -> (period: Double, beat: Double, downbeat: Double?, times: [Double], gap: Double, drift: Double, offset: Double)? {
         guard found.count >= minBeats else { return nil }
         let gaps = zip(found.dropFirst(), found).map { $0 - $1 }
@@ -86,10 +85,11 @@ extension Automix {
         let beat = fitted.anchor
         // Off beats heard about as often as not, or a tempo past the onsets' fastest, keep every other beat, those the
         // downbeats fall on else those heard most
-        if Double(spans.count { $0 == 1 }) < singleGaps * Double(steady) || period < 60 / maxBPM {
+        let fast = period < 60 / maxBPM
+        if Double(spans.count { $0 == 1 }) < singleGaps * Double(steady) || fast {
             var parity = [0, 0]
             // Only its own, as a bar of another length elsewhere in the window moves the parity
-            let near = (times[0] - period)...(times[times.count - 1] + period)
+            let near = (times[0] - period / 2)...(times[times.count - 1] + period / 2)
             for downbeat in downbeats where near.contains(downbeat) {
                 parity[Int(((downbeat - beat) / period).rounded()) & 1] += 1
             }
@@ -97,7 +97,7 @@ extension Automix {
                 for number in numbers { parity[Int(number) & 1] += 1 }
             }
             let kept = parity[1] > parity[0] ? 1 : 0
-            var halved = grid(zip(times, numbers).filter { Int($0.1) & 1 == kept }.map(\.0), downbeats)
+            var halved = grid(zip(times, numbers).filter { Int($0.1) & 1 == kept }.map(\.0), downbeats, halvedFromFast: fast)
             // Every beat heard, so a span can vote for itself
             halved?.times = times
             halved?.gap = median
@@ -112,16 +112,30 @@ extension Automix {
         // A tempo under the onsets' slowest doubled, every beat still on it
         while period > 60 / minBPM { period /= 2 }
         let drift = (squares / Double(times.count)).squareRoot() / period
-        // Each downbeat on its nearest beat of the grid, once, so one where a beat was missed still counts right
-        let bars = Set(downbeats.map { Int((($0 - beat) / period).rounded()) })
+        // Each downbeat in this span on its nearest beat of the grid, once, so outside metre changes never sway it
+        let near = (times[0] - period / 2)...(times[times.count - 1] + period / 2)
+        let bars = Set(downbeats.lazy.filter { near.contains($0) }.map { Int((($0 - beat) / period).rounded()) })
         var onBeat = [0, 0, 0, 0]
         for bar in bars {
             onBeat[(bar % 4 + 4) % 4] += 1
         }
+        func enough(_ count: Int, against next: Int) -> Bool {
+            let unanimous = count == minDownbeats - 1 && count == bars.count
+            return (count >= minDownbeats || unanimous) && Double(count) >= barShare * Double(bars.count) && count >= barLead * next
+        }
         let phase = onBeat.indices.max { onBeat[$0] < onBeat[$1] } ?? 0
-        let agree = onBeat[phase] >= minDownbeats && Double(onBeat[phase]) >= barShare * Double(bars.count)
-            && onBeat[phase] >= barLead * onBeat.sorted()[2]
-        let downbeat = agree ? beat + Double(phase) * period : nil
+        var downbeat: Double?
+        if enough(onBeat[phase], against: onBeat.sorted()[2]) {
+            downbeat = beat + Double(phase) * period
+        } else if halvedFromFast {
+            // Fast 4/4 tracks halved into half time put downbeats every two beats, splitting across a parity pair
+            let (even, odd) = (onBeat[0] + onBeat[2], onBeat[1] + onBeat[3])
+            let (strong, weak) = even >= odd ? (even, odd) : (odd, even)
+            if enough(strong, against: weak) {
+                let picked = even >= odd ? (onBeat[0] >= onBeat[2] ? 0 : 2) : (onBeat[1] >= onBeat[3] ? 1 : 3)
+                downbeat = beat + Double(picked) * period
+            }
+        }
         return (period, beat, downbeat, times, median, drift, offset)
     }
 
@@ -129,19 +143,20 @@ extension Automix {
     /// Beat This! merges them, each lone one then placed between frames by a parabola through its logits
     static func peaks(_ logits: [Float]) -> [Double] {
         let n = logits.count
-        var merged: [(mean: Double, count: Double)] = []
+        var merged: [(start: Int, end: Int)] = []
         for i in 0..<n where logits[i] > 0 && logits[i] == logits[max(i - peakFrames, 0)...min(i + peakFrames, n - 1)].max() {
-            if let last = merged.last, Double(i) - last.mean <= 1 {
-                let count = last.count + 1
-                merged[merged.count - 1] = (last.mean + (Double(i) - last.mean) / count, count)
+            if let last = merged.last, i - last.end <= 1 {
+                merged[merged.count - 1].end = i
             } else {
-                merged.append((Double(i), 1))
+                merged.append((i, i))
             }
         }
         return merged.map { peak in
-            let i = Int(peak.mean)
-            // A merged run already sits between its frames
-            guard peak.count == 1, i > 0, i < n - 1 else { return peak.mean }
+            // A merged plateau already sits at its midpoint
+            guard peak.start == peak.end, peak.start > 0, peak.start < n - 1 else {
+                return Double(peak.start + peak.end) / 2
+            }
+            let i = peak.start
             return Double(i) + vertex(Double(logits[i - 1]), Double(logits[i]), Double(logits[i + 1]))
         }
     }

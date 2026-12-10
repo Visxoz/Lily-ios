@@ -59,12 +59,12 @@ private func stretch(
 private func bits(_ x: Stereo) -> [UInt32] { (x.left + x.right).map(\.bitPattern) }
 
 /// Each click, a song frame, heard once and within 1 ms of where `curve` plays it
-private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch) throws {
+private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch, radius: Int = 2_400) throws {
     // High passed, so the bed doesn't count
     let edges = zip(out, out.dropFirst()).map { abs($1 - $0) }
     for click in clicks {
         let at = curve.playedFrames(Double(click))
-        let near = (Int(at) - 2_400)..<(Int(at) + 2_400)
+        let near = (Int(at) - radius)..<(Int(at) + radius)
         let peak = try #require(near.max { edges[$0] < edges[$1] })
         #expect(abs(Double(peak) - at) <= 48, "within 1 ms at \(click)")
         let echo = near.filter { abs($0 - peak) > 48 }.map { edges[$0] }.max() ?? 0
@@ -196,6 +196,39 @@ struct StretchTests {
         for click in clicks { left[click] += 0.8 }
         let curve = try #require(Stretch(ramp: ramp, speed: speed))
         try expectSingleAndOnTime(try stretch((left, left), curve).left, clicks: clicks, curve: curve)
+    }
+
+    @Test(arguments: [0.8, 1.25])
+    func handlesCloseOnsetLocksWithoutAliasing(speed: Double) throws {
+        // 16th-note drum roll at 2,800 frames over a harmonic bed, forcing forward past half-window and backward lock jumps
+        var left = zip(sine(55, 96_000, amplitude: 0.1), sine(440, 96_000, amplitude: 0.15)).map(+)
+        let clicks = Array(stride(from: 12_000, to: 84_000, by: 2_800))
+        for click in clicks { left[click] += 0.8 }
+        let curve = try #require(Stretch(ramp: 6_000, speed: speed))
+        let out = try stretch((left, left), curve)
+        #expect(out.left.allSatisfy(\.isFinite) && out.right.allSatisfy(\.isFinite))
+        #expect((out.left.map(abs).max() ?? .infinity) < 2, "no blowup from phase unwrapping")
+        try expectSingleAndOnTime(out.left, clicks: clicks, curve: curve, radius: 1_000)
+    }
+
+    @Test func keepsLowEndAttacksInPhaseAcrossARamp() throws {
+        // 5 ms rectangular pulses concentrate energy below 150 Hz and must not invert into pre-ringing mid ramp
+        let period = 24_000
+        let length = 360_000
+        var left = [Float](repeating: 0, count: length)
+        let beats = Array(stride(from: 6_000, to: length - 6_000, by: period))
+        for beat in beats {
+            for offset in 0..<240 { left[beat + offset] = 0.4 }
+        }
+        let curve = try #require(Stretch([(0, 1), (48_000, 1), (240_000, 1.05), (360_000, 1.05)]))
+        let out = try stretch((left, left), curve).left
+        for beat in beats {
+            let at = Int(curve.playedFrames(Double(beat)).rounded())
+            guard at >= 2_400, at + 2_400 < out.count else { continue }
+            let preRing = out[(at - 120)..<(at - 16)].map(abs).max() ?? 0
+            let peak = out[(at - 16)..<(at + 260)].max() ?? 0
+            #expect(peak > 0.25 && preRing < peak / 3, "in phase at \(beat) (peak \(peak), preRing \(preRing))")
+        }
     }
 
     @Test(arguments: [0.94, 1.06, 1.12])
@@ -377,9 +410,7 @@ struct StretchTests {
         #expect((out.prefix(2_400).map(abs).max() ?? 0) > 0.45, "at its level from the start")
     }
 
-    // Debug builds allocate hundreds of thousands of times here and optimised ones not once, so only an optimised build can tell
-    // Fed as a track feeds it, so the input never grows either, at the rates where it holds least and most
-    // Serialised, as its cases share the hook's count
+    // Only optimised builds render with zero allocations, serialised as cases share the hook's counter
     @Test(.serialized, .enabled(if: optimised), arguments: [16_000.0, 48_000.0, 192_000.0])
     func rendersWithoutAllocating(rate: Double) throws {
         let input = noise(96_000, seed: 12)

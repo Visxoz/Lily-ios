@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import YTMAudio
 
@@ -36,5 +35,11 @@ struct SungMeterTests {
         #expect(meter.voice(within: noise.count) == .unsung)
         // Each 1 s window half a second on, all in before the voice is read
         #expect(abs(meter.windows.count - 19) <= 1, "\(meter.windows.count) windows")
+    }
+
+    @Test func ignoresWindowsPastTheFramesFed() {
+        let end = Double(frames)
+        let windows: [SungMeter.Window] = [(0, 48_000, 0.02), (end, end + 48_000, 0.9), (end + 24_000, end + 72_000, 0.8)]
+        #expect(SungMeter.voice(windows, frames: frames) == .unsung)
     }
 }

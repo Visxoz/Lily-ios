@@ -13,6 +13,13 @@ extension Stretch {
         /// Flux a peak must pass to count
         private static let threshold: Float = 2
 
+        /// Immutable DFT setup shared across onset trackers so blends never recreate it
+        private struct SharedDFT: @unchecked Sendable {
+            let setup: vDSP_DFT_Setup
+        }
+
+        private static let sharedDFT = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(size), .FORWARD).map(SharedDFT.init)
+
         /// A peak must be the largest flux within this many hops either side
         private let reach: Int
         /// About 1500 Hz
@@ -27,8 +34,8 @@ extension Stretch {
         private let packedImag: UnsafeMutablePointer<Float>
         private let real: UnsafeMutablePointer<Float>
         private let imag: UnsafeMutablePointer<Float>
-        private let level: UnsafeMutablePointer<Float>
-        private let previous: UnsafeMutablePointer<Float>
+        private var level: UnsafeMutablePointer<Float>
+        private var previous: UnsafeMutablePointer<Float>
         private let flux: UnsafeMutablePointer<Float>
         private let energy: UnsafeMutablePointer<Float>
         private let sums: UnsafeMutablePointer<Float>
@@ -41,9 +48,9 @@ extension Stretch {
 
         /// Idle until restarted
         init?(input: Input, rate: Double) {
-            guard let setup = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(Self.size), .FORWARD) else { return nil }
+            guard let setup = Self.sharedDFT?.setup else { return nil }
             reach = Self.reach(rate: rate)
-            lowestBin = Int((1_500 * Double(Self.size) / rate).rounded())
+            lowestBin = min(max(Int((1_500 * Double(Self.size) / rate).rounded()), 1), Self.size / 2 - 1)
             let (n, half, span) = (Self.size, Self.size / 2, Self.size + 2 * Self.step + 1)
             arena = Arena([n, span, span, half, half, half, half, half, half, Self.ring, span, span])
             let s = arena.slices
@@ -56,7 +63,6 @@ extension Stretch {
         }
 
         deinit {
-            vDSP_DFT_DestroySetup(setup)
             found.deallocate()
         }
 
@@ -104,42 +110,44 @@ extension Stretch {
         }
 
         private func analyse(_ t: Int) {
-            let half = vDSP_Length(Self.size / 2)
+            let band = vDSP_Length(Self.size / 2 - lowestBin)
             input.read(at: t * Self.hop - Self.size / 2, count: Self.size, into: (left, right))
             magnitude(left, into: level)
             magnitude(right, into: packedReal)
-            vDSP_vadd(level, 1, packedReal, 1, level, 1, half)
+            let levelBand = level + lowestBin
+            let rightBand = packedReal + lowestBin
+            vDSP_vadd(levelBand, 1, rightBand, 1, levelBand, 1, band)
             var scale = Float(100) / Float(Self.size)
-            vDSP_vsmul(level, 1, &scale, level, 1, half)
-            var length = Int32(half)
-            vvlog1pf(level, level, &length)
+            vDSP_vsmul(levelBand, 1, &scale, levelBand, 1, band)
+            var length = Int32(band)
+            vvlog1pf(levelBand, levelBand, &length)
             var rise: Float = 0
             if t > first {
                 // Only bins above about 1500 Hz, where steady low tones and beating chords cannot fake an attack
-                let band = half - vDSP_Length(lowestBin)
-                vDSP_vsub(previous + lowestBin, 1, level + lowestBin, 1, packedReal, 1, band)
+                vDSP_vsub(previous + lowestBin, 1, levelBand, 1, packedReal, 1, band)
                 var zero: Float = 0
                 vDSP_vthr(packedReal, 1, &zero, packedReal, 1, band)
                 vDSP_sve(packedReal, 1, &rise, band)
             }
-            previous.update(from: level, count: Int(half))
+            swap(&previous, &level)
             flux[t & (Self.ring - 1)] = rise
         }
 
         private func magnitude(_ signal: UnsafeMutablePointer<Float>, into output: UnsafeMutablePointer<Float>) {
             Stretch.transform(setup, signal, window: window, count: Self.size, packed: (packedReal, packedImag), into: (real, imag))
-            var spectrum = DSPSplitComplex(realp: real, imagp: imag)
-            vDSP_zvabs(&spectrum, 1, output, 1, vDSP_Length(Self.size / 2))
+            // Only transform magnitudes above `lowestBin`, as lower bins are ignored by onset flux
+            var spectrum = DSPSplitComplex(realp: real + lowestBin, imagp: imag + lowestBin)
+            vDSP_zvabs(&spectrum, 1, output + lowestBin, 1, vDSP_Length(Self.size / 2 - lowestBin))
         }
 
         private func decide(_ t: Int) {
             let mask = Self.ring - 1
             let value = flux[t & mask]
             guard value > Self.threshold else { return }
+            for j in 1...reach where flux[(t - j) & mask] >= value || flux[(t + j) & mask] > value { return }
             var total: Float = 0
             for j in -reach...reach { total += flux[(t + j) & mask] }
             guard value * Float(2 * reach + 1) > 1.5 * total else { return }
-            for j in 1...reach where flux[(t - j) & mask] >= value || flux[(t + j) & mask] > value { return }
             append(attack(near: t * Self.hop))
         }
 
@@ -164,12 +172,10 @@ extension Stretch {
             var total: Float = 0
             vDSP_sve(energy, 1, &total, vDSP_Length(span))
             let floor = 0.01 * total * Float(f) / Float(span) + .leastNormalMagnitude
+            vDSP_vswsum(energy, 1, sums, 1, vDSP_Length(span - f + 1), vDSP_Length(f))
             var (fine, fineScore) = (best, -Float.infinity)
             for i in max(f, best - s)...min(span - f, best + s) {
-                var (after, before): (Float, Float) = (0, 0)
-                vDSP_sve(energy + i, 1, &after, vDSP_Length(f))
-                vDSP_sve(energy + i - f, 1, &before, vDSP_Length(f))
-                let score = (after + floor) / (before + floor)
+                let score = (sums[i] + floor) / (sums[i - f] + floor)
                 if score > fineScore {
                     fineScore = score
                     fine = i

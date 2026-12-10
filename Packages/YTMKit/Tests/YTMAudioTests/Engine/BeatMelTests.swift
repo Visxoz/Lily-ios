@@ -77,4 +77,26 @@ struct BeatMelTests {
         let loudest = loudness.indices.sorted { loudness[$0] > loudness[$1] }.prefix(2).sorted()
         #expect(loudest == [25, 51], "\(loudest)")
     }
+
+    @Test func resamplesLargeChunksFromLowRatesWithoutDroppingFrames() throws {
+        // 8,192-frame decoder chunks at 16 kHz expand past the resampler's 4,096-frame output buffer
+        let rate = 16_000.0
+        let resampler = try #require(Resampler(from: rate, to: 22_050))
+        var input = [Float](repeating: 0, count: 16_384)
+        input[12_000] = 1
+        var output: [Float] = []
+        let keep = { (run: UnsafePointer<Float>, count: Int) in output += UnsafeBufferPointer(start: run, count: count) }
+        input.withUnsafeMutableBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            for start in stride(from: 0, to: buffer.count, by: 8_192) {
+                resampler.add(base + start, count: min(8_192, buffer.count - start), keep)
+            }
+        }
+        resampler.finish(keep)
+        let expected = Int((Double(input.count) * 22_050 / rate).rounded())
+        #expect(abs(output.count - expected) <= 64, "got \(output.count) frames, expected \(expected)")
+        let at = Int((12_000 * 22_050 / rate).rounded())
+        let peak = (at - 20...at + 20).max { abs(output[$0]) < abs(output[$1]) } ?? 0
+        #expect(abs(peak - at) <= 2, "click peaked at \(peak), not \(at)")
+    }
 }

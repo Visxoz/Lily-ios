@@ -22,7 +22,7 @@ final class SungMeter: NSObject, SNResultsObserving {
     private static let voices = ["singing", "rapping", "choir_singing"]
     private static let capacity = 8_192
 
-    private var analyzer: SNAudioStreamAnalyzer?
+    private var analyser: SNAudioStreamAnalyzer?
     private let buffer: AVAudioPCMBuffer
     private let mono: UnsafeMutablePointer<Float>
     private let rate: Double
@@ -40,39 +40,54 @@ final class SungMeter: NSObject, SNResultsObserving {
         else { return nil }
         request.windowDuration = CMTime(seconds: 1, preferredTimescale: 1_000)
         request.overlapFactor = 0.5
-        let analyzer = SNAudioStreamAnalyzer(format: format)
-        self.analyzer = analyzer
+        let analyser = SNAudioStreamAnalyzer(format: format)
+        self.analyser = analyser
         self.buffer = buffer
         self.mono = mono
         self.rate = rate
         super.init()
-        do { try analyzer.add(request, withObserver: self) } catch { return nil }
+        do { try analyser.add(request, withObserver: self) } catch { return nil }
     }
 
     func add(_ channels: Crossfade.Channels, count: Int) {
-        guard let analyzer else { return }
+        guard let analyser else { return }
         for start in stride(from: 0, to: count, by: Self.capacity) {
             let run = min(count - start, Self.capacity)
             Crossfade.mono((channels.left + start, channels.right + start), count: run, into: mono)
             buffer.frameLength = AVAudioFrameCount(run)
-            analyzer.analyze(buffer, atAudioFramePosition: fed)
+            analyser.analyze(buffer, atAudioFramePosition: fed)
+            fed += AVAudioFramePosition(run)
+        }
+    }
+
+    /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
+    func add(mono source: UnsafePointer<Float>, count: Int) {
+        guard let analyser else { return }
+        for start in stride(from: 0, to: count, by: Self.capacity) {
+            let run = min(count - start, Self.capacity)
+            mono.update(from: source + start, count: run)
+            buffer.frameLength = AVAudioFrameCount(run)
+            analyser.analyze(buffer, atAudioFramePosition: fed)
             fed += AVAudioFramePosition(run)
         }
     }
 
     /// Nil when unknown, the analyser freed at once
     func voice(within frames: Int) -> Automix.Voice? {
-        analyzer?.completeAnalysis()
-        analyzer = nil
+        analyser?.completeAnalysis()
+        analyser = nil
         return failed ? nil : Self.voice(windows, frames: frames)
     }
 
     /// Windows in time order, nil when there are none or they are neither sure nor clear of a voice
     static func voice(_ windows: [Window], frames: Int) -> Automix.Voice? {
-        guard let peak = windows.lazy.map(\.score).max() else { return nil }
+        guard frames > 0 else { return nil }
+        // Tail scans feed past the sound end, so windows outside the frames kept never count
+        let inside = windows.filter { $0.start < Double(frames) && $0.end > 0 }
+        guard let peak = inside.lazy.map(\.score).max() else { return nil }
         if peak < likely { return .unsung }
-        guard peak >= sure, let first = windows.first(where: { $0.score >= likely }),
-              let last = windows.last(where: { $0.score >= likely })
+        guard peak >= sure, let first = inside.first(where: { $0.score >= likely }),
+              let last = inside.last(where: { $0.score >= likely })
         else { return nil }
         let clip = { (frame: Double) in min(max(frame, 0), Double(frames)) }
         return .sung(first: clip(first.start), last: clip(last.end))

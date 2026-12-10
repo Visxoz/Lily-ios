@@ -1,4 +1,5 @@
 import Accelerate
+import os
 
 extension Automix {
     /// Tonal evidence of a window rather than its key, so profiles and thresholds can change without old analyses going stale
@@ -13,7 +14,9 @@ extension Automix {
         static let minor: [Float] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
         private static let shapes = [unit(major), unit(minor)]
         /// The best key must beat the best on another wheel number by this much correlation
-        private static let margin: Float = 0.08
+        private static let margin: Float = 0.05
+        /// The least correlation a key must reach, so weak profiles never pass on a lucky margin
+        private static let minCorrelation: Float = 0.45
         /// The least spread of the chroma over its mean, as noise and applause reach 0.2 and keyed music starts at 0.24
         private static let flatness: Float = 0.22
 
@@ -35,7 +38,8 @@ extension Automix {
             let wheel = Self.camelot(found % 12, minor: found >= 12)
             // A relative major or minor shares the notes, so it says nothing against the key
             let second = r.indices.lazy.filter { Self.camelot($0 % 12, minor: $0 >= 12) != wheel }.map { r[$0] }.max() ?? -.infinity
-            return (found % 12, found >= 12, r[found] - second >= Self.margin && spread > Self.flatness * mean, cents)
+            let confident = r[found] >= Self.minCorrelation && r[found] - second >= Self.margin && spread > Self.flatness * mean
+            return (found % 12, found >= 12, confident, cents)
         }
 
         /// The key as the log names it, an unsure one marked
@@ -78,22 +82,35 @@ extension Automix {
         let semitones = shift.rounded()
         guard abs(shift - semitones) * 100 <= maxDetune else { return .detuned }
         let steps = abs(Tone.camelot(out.tonic + Int(semitones), minor: out.minor) - Tone.camelot(next.tonic, minor: next.minor))
-        return min(steps, 12 - steps) <= 1 ? .agree : .apart
+        let agrees = out.minor == next.minor ? min(steps, 12 - steps) <= 1 : steps == 0
+        return agrees ? .agree : .apart
     }
 }
 
 /// Spectral peaks from 50 Hz to 3 kHz folded into pitch classes a cent wide, at the decode rate
 final class ToneMeter {
+    /// Immutable FFT setup and Hann window cached lazily per size so repeated windows never rebuild them
+    private struct SharedPlan: @unchecked Sendable {
+        let fft: FFTSetup
+        let window: [Float]
+    }
+
     private static let bins = 1_200
+    private static let plans = OSAllocatedUnfairLock<[vDSP_Length: SharedPlan]>(initialState: [:])
+    private static let centTurns: [(cos: Float, sin: Float)] = (0..<100).map { c in
+        let turn = 2 * Float.pi * Float(c) / 100
+        return (cos(turn), sin(turn))
+    }
+
     private let length: Int
     private let log2n: vDSP_Length
     private let fft: FFTSetup
+    private let window: [Float]
     private let low: Int
     private let high: Int
     /// A peak at FFT bin k falls in pitch bin 1200 log2 k plus this
     private let offset: Float
     private let storage: UnsafeMutablePointer<Float>
-    private let window: UnsafeMutablePointer<Float>
     /// Mono, the second half of the last frame then what has come since
     private let samples: UnsafeMutablePointer<Float>
     private let real: UnsafeMutablePointer<Float>
@@ -103,27 +120,37 @@ final class ToneMeter {
     private var filled = 0
 
     init?(rate: Double) {
-        guard rate > 0 else { return nil }
+        guard rate.isFinite, rate >= 1_000 else { return nil }
         // Bins at most 3 Hz apart as the key estimate was tuned at, 6 Hz lost confidence, capped against a bogus rate
         let log2n = vDSP_Length(min(max(14, log2(rate / 3).rounded(.up)), 17))
         let length = 1 << Int(log2n)
         let (low, high) = (max(Int(50 * Double(length) / rate), 2), min(Int(3_000 * Double(length) / rate), length / 2 - 2))
-        guard low < high, let fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return nil }
-        (self.log2n, self.length, self.fft, self.low, self.high) = (log2n, length, fft, low, high)
+        guard low < high, let plan = Self.sharedPlan(log2n: log2n, length: length) else { return nil }
+        (self.log2n, self.length, self.fft, self.window, self.low, self.high) = (log2n, length, plan.fft, plan.window, low, high)
         offset = Float(6_900 + 1_200 * log2(rate / Double(length) / 440))
-        storage = .allocate(capacity: 3 * length + 2 * Self.bins)
-        storage.initialize(repeating: 0, count: 3 * length + 2 * Self.bins)
-        (window, samples, real) = (storage, storage + length, storage + 2 * length)
+        storage = .allocate(capacity: 2 * length + 2 * Self.bins)
+        storage.initialize(repeating: 0, count: 2 * length + 2 * Self.bins)
+        (samples, real) = (storage, storage + length)
         (imaginary, frameBins, total) = (real + length / 2, real + length, real + length + Self.bins)
-        // Hann over the length, so a full scale sine in both channels peaks at 1
-        for n in 0..<length {
-            window[n] = Float((1 - cos(2 * Double.pi * Double(n) / Double(length))) / Double(length))
-        }
     }
 
     deinit {
-        vDSP_destroy_fftsetup(fft)
         storage.deallocate()
+    }
+
+    private static func sharedPlan(log2n: vDSP_Length, length: Int) -> SharedPlan? {
+        plans.withLock { cache in
+            if let existing = cache[log2n] { return existing }
+            guard let fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return nil }
+            // Hann over the length, so a full scale sine in both channels peaks at 1
+            var window = [Float](repeating: 0, count: length)
+            vDSP_hann_window(&window, vDSP_Length(length), Int32(vDSP_HANN_DENORM))
+            var scale = Float(2) / Float(length)
+            vDSP_vsmul(window, 1, &scale, &window, 1, vDSP_Length(length))
+            let made = SharedPlan(fft: fft, window: window)
+            cache[log2n] = made
+            return made
+        }
     }
 
     func add(_ channels: Crossfade.Channels, count: Int) {
@@ -139,41 +166,68 @@ final class ToneMeter {
         }
     }
 
+    /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
+    func add(mono: UnsafePointer<Float>, count: Int) {
+        var done = 0
+        while done < count {
+            let run = min(count - done, length - filled)
+            (samples + filled).update(from: mono + done, count: run)
+            (done, filled) = (done + run, filled + run)
+            guard filled == length else { continue }
+            transform()
+            samples.update(from: samples + length / 2, count: length / 2)
+            filled = length / 2
+        }
+    }
+
     /// Nil when no frame had a peak
     func tone() -> Automix.Tone? {
-        var (x, y, loudest): (Float, Float, Float) = (0, 0, 0)
-        for b in 0..<Self.bins {
-            let turn = 2 * Float.pi * Float(b % 100) / 100
-            (x, y) = (x + total[b] * cos(turn), y + total[b] * sin(turn))
-        }
+        var loudest: Float = 0
         vDSP_maxv(total, 1, &loudest, vDSP_Length(Self.bins))
-        guard loudest > 0 else { return nil }
+        guard loudest > 0, loudest.isFinite else { return nil }
+        // Normalise by `loudest` up front so large finite peaks can never overflow `x`, `y` or `chroma` to NaN
+        let invLoudest = 1 / loudest
+        var (x, y): (Float, Float) = (0, 0)
+        for c in 0..<100 {
+            var folded: Float = 0
+            for octave in 0..<12 { folded += total[octave * 100 + c] * invLoudest }
+            let trig = Self.centTurns[c]
+            (x, y) = (x + folded * trig.cos, y + folded * trig.sin)
+        }
         let turn = atan2(y, x) / (2 * Float.pi)
+        guard turn.isFinite else { return nil }
         let shift = turn >= 0.5 ? turn - 1 : turn
         var chroma = [Float](repeating: 0, count: 12)
         for b in 0..<Self.bins {
             let semitones = Float(b) / 100 - shift
             let nearest = semitones.rounded()
             let weight = cos(Float.pi * (semitones - nearest))
-            chroma[(Int(nearest) + 12) % 12] += weight * weight * total[b]
+            chroma[(Int(nearest) + 12) % 12] += weight * weight * total[b] * invLoudest
         }
         let strongest = chroma.max() ?? 0
+        guard strongest.isFinite else { return nil }
         return Automix.Tone(chroma: strongest > 0 ? chroma.map { $0 / strongest } : chroma, cents: shift * 100)
     }
 
-    /// The full frame onto the histogram, every frame weighing the same
+    /// The full frame onto the histogram, weighted by its peak so quiet tails barely sway the key
     private func transform() {
         let half = vDSP_Length(length / 2)
         // Windowed straight into split form, even samples real and odd imaginary
-        vDSP_vmul(samples, 2, window, 2, real, 1, half)
-        vDSP_vmul(samples + 1, 2, window + 1, 2, imaginary, 1, half)
+        window.withUnsafeBufferPointer { window in
+            guard let base = window.baseAddress else { return }
+            vDSP_vmul(samples, 2, base, 2, real, 1, half)
+            vDSP_vmul(samples + 1, 2, base + 1, 2, imaginary, 1, half)
+        }
         var split = DSPSplitComplex(realp: real, imagp: imaginary)
         vDSP_fft_zrip(fft, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
-        vDSP_zvabs(&split, 1, real, 1, half)
+        // Only transform magnitudes across the 50 Hz to 3 kHz band read below
+        var band = DSPSplitComplex(realp: real + low - 1, imagp: imaginary + low - 1)
+        vDSP_zvabs(&band, 1, real + low - 1, 1, vDSP_Length(high - low + 3))
         var top: Float = 0
         vDSP_maxv(real + low, 1, &top, vDSP_Length(high - low + 1))
         // Silent as the sound end counts it, so what follows the end of a tail never votes
-        guard top > Crossfade.silence else { return }
+        guard top > Crossfade.silence, top.isFinite else { return }
+        defer { vDSP_vclr(frameBins, 1, vDSP_Length(Self.bins)) }
         let quiet = top / 100
         for k in low...high {
             let m = real[k]
@@ -183,9 +237,8 @@ final class ToneMeter {
         }
         var sum: Float = 0
         vDSP_sve(frameBins, 1, &sum, vDSP_Length(Self.bins))
-        guard sum > 0 else { return }
-        var scale = 1 / sum
+        guard sum > 0, sum.isFinite else { return }
+        var scale = top / sum
         vDSP_vsma(frameBins, 1, &scale, total, 1, total, 1, vDSP_Length(Self.bins))
-        vDSP_vclr(frameBins, 1, vDSP_Length(Self.bins))
     }
 }
