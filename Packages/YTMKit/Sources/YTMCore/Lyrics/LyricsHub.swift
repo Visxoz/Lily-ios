@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Better Lyrics' hub: Apple Music's, Spicy Lyrics', lrc.red's, QQ Music's, KuGou's and LRCLIB's lyrics in one
 /// answer, behind a day's pass got only by passing Cloudflare's check in a browser, which the app runs.
@@ -13,8 +14,8 @@ public enum LyricsHub {
         case skipped
     }
 
-    public static func useCheck(_ check: @escaping @Sendable () async -> Check) async {
-        await HubPass.shared.use(check)
+    public static func useCheck(_ check: @escaping @Sendable () async -> Check) {
+        HubPass.shared.use(check)
     }
 
     struct Found: Equatable {
@@ -182,13 +183,14 @@ actor HubPass {
     /// After a check that didn't pass, or a pass refused at once, so a failing check isn't run song after song.
     private static let backOff = Duration.seconds(15 * 60)
 
-    private var check: (@Sendable () async -> LyricsHub.Check)?
+    /// Stored in a lock so launch registers the check right away with no actor hop
+    private nonisolated let checkState = Mutex<(@Sendable () async -> LyricsHub.Check)?>(nil)
     private lazy var saved: Saved? = Keychain.data(for: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
     private var renewal: Task<Void, Never>?
     private var retryAfter = ContinuousClock.now
 
-    func use(_ check: @escaping @Sendable () async -> LyricsHub.Check) {
-        self.check = check
+    nonisolated func use(_ check: @escaping @Sendable () async -> LyricsHub.Check) {
+        checkState.withLock { $0 = check }
     }
 
     /// A pass good for another minute, else nil while a new one is fetched.
@@ -219,7 +221,8 @@ actor HubPass {
 
     private func renew() {
         // Not while the hub is on hold, no pass could be had
-        guard renewal == nil, ContinuousClock.now >= retryAfter, let check, !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
+        guard renewal == nil, ContinuousClock.now >= retryAfter,
+              let check = checkState.withLock({ $0 }), !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
         renewal = Task {
             let outcome = await check()
             let fresh: Saved? = if case .passed(let token) = outcome { await Self.pass(token) } else { nil }

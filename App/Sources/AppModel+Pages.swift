@@ -1,5 +1,6 @@
 import Foundation
 import os
+import UIKit
 import YTMCore
 
 struct CachedPage {
@@ -48,6 +49,7 @@ extension AppModel {
             if edits != self.pageEdits[route] { return self.pageCache[route]?.page ?? page }
             if generation == self.pageGeneration, route != .history {
                 self.cache(page, for: route)
+                if route == .home { self.prefetchHomeArt(page) }
             }
             return page
         }
@@ -225,5 +227,45 @@ extension AppModel {
             pageCache[oldest] = nil
         }
         pageCache[route] = CachedPage(page: page, at: at)
+    }
+
+    /// Active window's scale, or any connected window's, nil before a scene connects
+    private var displayScale: CGFloat? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let scale = scene?.screen.scale, scale > 0 else { return nil }
+        return scale
+    }
+
+    /// Prefetches the first screen's art off the main actor, cards then tracks so one burst runs at a time
+    private func prefetchHomeArt(_ page: Page) {
+        homeArtPrefetch?.cancel()
+        let cardEdge = displayScale.map { CardView.artPixels(scale: $0) }
+        homeArtPrefetch = Task.detached(priority: .userInitiated) {
+            var cards: [String] = []
+            var tracks: [String] = []
+            var sawCarousel = false
+            var sawTracks = false
+            for section in page.sections {
+                switch section {
+                case .cards(let section) where section.layout == .speedDial:
+                    if cardEdge != nil { cards += section.cards.prefix(9).compactMap(\.thumbnail) }
+                case .cards(let section) where section.layout == .carousel && !sawCarousel:
+                    sawCarousel = true
+                    if cardEdge != nil { cards += section.cards.prefix(6).compactMap(\.thumbnail) }
+                case .tracks(let section) where !sawTracks:
+                    sawTracks = true
+                    tracks += section.tracks.prefix(10).compactMap(\.thumbnail)
+                default:
+                    break
+                }
+            }
+            if let cardEdge, !cards.isEmpty, !Task.isCancelled {
+                await ImagePipeline.shared.prefetch(cards, pixelEdge: cardEdge)
+            }
+            if !tracks.isEmpty, !Task.isCancelled {
+                await ImagePipeline.shared.prefetch(tracks, pixelEdge: ImagePipeline.smallEdge)
+            }
+        }
     }
 }

@@ -1,5 +1,6 @@
 import AVFoundation
 import os
+import Synchronization
 #if os(iOS)
 import UIKit
 #endif
@@ -8,10 +9,19 @@ import UIKit
 /// engine follows the new output itself.
 @MainActor final class AudioSessionController {
     #if os(iOS)
+    /// Serialises session calls off the main actor so mediaserverd IPC never stalls a tap
+    private nonisolated static let queue = DispatchQueue(label: "Lily.audioSession", qos: .userInitiated)
     /// iOS may not report the volume while inactive, so it's read afresh on start
     private var isActive = false {
         didSet { if isActive { readVolume() } }
     }
+    /// In-flight activation, so back-to-back calls join it rather than racing
+    private var activating: Task<Bool, Never>?
+    /// Bumped on activation, deactivation or reset, mirrored so queued work can bail early
+    private var activationGeneration: UInt64 = 0
+    private nonisolated let generationState = Mutex<UInt64>(0)
+    /// Bumped on route changes and resets so a slow activation never overwrites a newer route
+    private var routeGeneration: UInt64 = 0
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
     /// iOS said to resume, waiting for the route to settle
@@ -21,7 +31,7 @@ import UIKit
     private var awake = UIBackgroundTaskIdentifier.invalid
     private static let settleTime = Duration.milliseconds(1500)
     /// iOS's refusals of a session asked for from the background
-    private static let backgroundRefusals: [AVAudioSession.ErrorCode] = [.cannotInterruptOthers, .cannotStartPlaying]
+    private nonisolated static let backgroundRefusals: [AVAudioSession.ErrorCode] = [.cannotInterruptOthers, .cannotStartPlaying]
     private var observers: [NotificationCenter.ObservationToken] = []
     /// The media services reset and route changes have no typed messages, so they are observed by name.
     private var resetObserver: (any NSObjectProtocol)?
@@ -41,7 +51,7 @@ import UIKit
                     guard let self else { return }
                     // However the system took the session, the next play must ask for it again; only an
                     // interruption pauses the player.
-                    isActive = false
+                    deactivate()
                     guard let player, case .systemInterruption = message.deactivationResult else { return }
                     interrupted(player)
                 },
@@ -61,7 +71,7 @@ import UIKit
                 MainActor.assumeIsolated {
                     switch type {
                     case .began:
-                        isActive = false
+                        deactivate()
                         interrupted(player)
                     case .ended:
                         resume(player, recommended: options.contains(.shouldResume))
@@ -84,6 +94,7 @@ import UIKit
                 .flatMap(AVAudioSession.RouteChangeReason.init)
             guard let self, let player else { return }
             MainActor.assumeIsolated {
+                self.routeGeneration += 1
                 self.readVolume()
                 player.outputChanged(to: Self.output())
                 // Apple's reason for headphones unplugged or Bluetooth, AirPlay, CarPlay or USB going away
@@ -110,33 +121,72 @@ import UIKit
         }
     }
 
-    /// Must run before the engine plays; a no-op once active, until the system takes the session away.
-    func activate(player: PlayerController) {
-        // A route change while suspended may go unreported
-        defer { player.outputChanged(to: Self.output()) }
-        guard !isActive else { return }
+    /// Wakes the session in the background, returning nil when it's already active
+    @discardableResult
+    func activate(player: PlayerController) -> Task<Bool, Never>? {
+        if isActive { return nil }
+        if let activating { return activating }
+        let generation = bumpGeneration()
+        let route = routeGeneration
+        let task = Task<Bool, Never> { [weak self, weak player] in
+            let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<(active: Bool, output: OutputDevice?)?, Never>) in
+                Self.queue.async { [weak self] in
+                    guard let self, self.generationState.withLock({ $0 }) == generation else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: (Self.activateSession(), Self.output()))
+                }
+            }
+            guard let self, let outcome, activationGeneration == generation else { return false }
+            activating = nil
+            if outcome.active { isActive = true }
+            if routeGeneration == route { player?.outputChanged(to: outcome.output) }
+            return outcome.active
+        }
+        activating = task
+        return task
+    }
+
+    private func bumpGeneration() -> UInt64 {
+        activationGeneration += 1
+        let next = activationGeneration
+        generationState.withLock { $0 = next }
+        return next
+    }
+
+    private func deactivate() {
+        _ = bumpGeneration()
+        activating = nil
+        isActive = false
+    }
+
+    private nonisolated static func activateSession() -> Bool {
+        let session = AVAudioSession.sharedInstance()
         do {
             // Long-form audio routes as Music does, so AirPods can take the sound over from the car.
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
-            try AVAudioSession.sharedInstance().setActive(true)
-            isActive = true
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try session.setActive(true)
+            return true
         } catch {
             Logger.playback.error("The audio session couldn't start: \(error.localizedDescription, privacy: .public)")
-            if Self.backgroundRefusals.contains(where: { $0.rawValue == (error as NSError).code }) { activateMixing() }
+            if backgroundRefusals.contains(where: { $0.rawValue == (error as NSError).code }) { return activateMixing() }
+            return false
         }
     }
 
     /// iOS admits a mixing session where it refuses a silencing one, which then takes over
-    private func activateMixing() {
+    private nonisolated static func activateMixing() -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, options: .mixWithOthers)
             try session.setActive(true)
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
             // Only now, so a session left mixing is asked for again by the next play
-            isActive = true
+            return true
         } catch {
             Logger.playback.error("Nor could one that mixes: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -153,7 +203,8 @@ import UIKit
 
     /// The reset took the session with it, so the next `activate` sets it up again, as Apple asks.
     private func servicesReset(_ player: PlayerController) {
-        isActive = false
+        deactivate()
+        routeGeneration += 1
         forgetResume()
         player.mediaServicesReset()
         player.outputChanged(to: Self.output())
@@ -238,11 +289,11 @@ import UIKit
         AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
     }
 
-    private static let wiredPorts: [AVAudioSession.Port] = [.headphones, .usbAudio]
-    private static let headphonePorts: [AVAudioSession.Port] = wiredPorts + [.bluetoothA2DP, .bluetoothLE]
+    private nonisolated static let wiredPorts: [AVAudioSession.Port] = [.headphones, .usbAudio]
+    private nonisolated static let headphonePorts: [AVAudioSession.Port] = wiredPorts + [.bluetoothA2DP, .bluetoothLE]
 
     /// Headphones take the whole route
-    private static func output() -> OutputDevice? {
+    private nonisolated static func output() -> OutputDevice? {
         AVAudioSession.sharedInstance().currentRoute.outputs.first.map {
             OutputDevice(
                 uid: $0.uid, name: $0.portName, isHeadphones: headphonePorts.contains($0.portType), isWired: wiredPorts.contains($0.portType)
@@ -252,7 +303,8 @@ import UIKit
     #else
     init(player _: PlayerController) {}
 
-    func activate(player _: PlayerController) {}
+    @discardableResult
+    func activate(player _: PlayerController) -> Task<Bool, Never>? { nil }
 
     func forgetResume() {}
 

@@ -11,9 +11,11 @@ extension PlayerController {
         for videoId: String, quality: AudioQuality, premiumPath: Bool, _ resolve: @escaping @Sendable () async throws -> ResolvedStream
     ) -> @Sendable () async throws -> ResolvedStream {
         let usesCopy = playback.forceFree != videoId
-        return { [weak self] in
-            let copies = usesCopy ? await self?.cachedStreams(videoId) ?? [] : []
-            if await self?.downloads.online == false {
+        // Captured here so the closure never hops back to the main actor before resolving
+        let (audio, downloads) = (audio, downloads)
+        return { [weak audio, weak downloads] in
+            let copies = usesCopy ? await Self.cachedStreams(videoId, in: audio) : []
+            if downloads?.isOnline == false {
                 guard let stream = copies.first else { throw YTMError.offline }
                 return stream
             }
@@ -47,8 +49,9 @@ extension PlayerController {
     }
 
     /// The song's copies best first, decoded off the main actor
-    @concurrent private func cachedStreams(_ videoId: String) async -> [ResolvedStream] {
-        await audio.cachedRecords(prefix: "\(videoId)-")
+    @concurrent private static func cachedStreams(_ videoId: String, in audio: (any AudioOutput)?) async -> [ResolvedStream] {
+        guard let audio else { return [] }
+        return await audio.cachedRecords(prefix: "\(videoId)-")
             .compactMap { try? JSONDecoder().decode(ResolvedStream.self, from: $0) }
             .sorted { $0.bitrate > $1.bitrate }
     }

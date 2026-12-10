@@ -134,7 +134,25 @@ extension PlayerController {
         // Autoplay would otherwise ask for the same radio once this starts.
         playback.extending = true
         startCurrent(blending: true)
-        queueRadio(of: track.id, forAutoplay: false)
+        deferRadio(of: track.id)
+    }
+
+    /// Holds a song's radio until first sound so its /next call doesn't race the stream resolve
+    private func deferRadio(of seed: String) {
+        if deferredStart?.generation == playback.generation {
+            deferredStart?.radioSeed = seed
+        } else if !isStopped {
+            queueRadio(of: seed, forAutoplay: false)
+        } else {
+            playback.extending = false
+        }
+    }
+
+    /// Starts a deferred radio at once, as when the user skips or dislikes before first sound
+    func flushPendingRadio() {
+        guard let seed = deferredStart?.radioSeed else { return }
+        deferredStart?.radioSeed = nil
+        queueRadio(of: seed, forAutoplay: false)
     }
 
     /// Into an empty queue, they start playing.
@@ -175,7 +193,7 @@ extension PlayerController {
 
     /// A song's radio that fails falls back on autoplay's. Another queue, or clearing what is up next, cancels it,
     /// so the radio joins only the queue it is for.
-    private func queueRadio(of seed: String, forAutoplay: Bool) {
+    func queueRadio(of seed: String, forAutoplay: Bool) {
         playback.extending = true
         autoplayed = forAutoplay ? (seed, nil) : nil
         let music = music

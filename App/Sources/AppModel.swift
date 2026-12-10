@@ -139,6 +139,8 @@ final class AppModel {
     var libraryEdits: Set<String> = []
     /// The launch's Home request, which the first load of Home takes over.
     @ObservationIgnored var homeAhead: Task<Page, any Error>?
+    /// First-screen Home artwork prefetch, cancelled on background or page drop
+    @ObservationIgnored var homeArtPrefetch: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     /// YouTube history removals waiting out their Undo, each sending itself
     @ObservationIgnored var historyRemovals: [UUID: () async -> Void] = [:]
@@ -190,7 +192,8 @@ final class AppModel {
 
     /// Signed in, Home's feed is asked for at once and the launch's other requests wait for it (two seconds at most).
     func start() async {
-        await LyricsHub.useCheck { await LyricsPassCheck.run() }
+        // Registered synchronously at launch so early song taps never miss pass renewal
+        LyricsHub.useCheck { await LyricsPassCheck.run() }
         isSignedIn = await api.auth.isSignedIn
         Task { [locals] in await locals.load() }
         // Before the load, which belongs to the generation it starts in.
@@ -202,6 +205,15 @@ final class AppModel {
         }
         renewSignInWhenDue(after: Self.renewSignInAfter)
         let home = isSignedIn ? Task { try await fetchPage(.home) } : nil
+        if let home {
+            // Wait for Home to succeed and check quality, so offline launches don't trip backoff
+            Task { [weak self, api, generation = accountGeneration] in
+                guard (try? await home.value) != nil, let self else { return }
+                await settings.load()
+                guard generation == accountGeneration, isSignedIn, player.wantsHighQuality else { return }
+                await api.preparePremium()
+            }
+        }
         if isSignedIn { Task { await showLastRun() } }
         Task { await YTMusic.preconnect() }
         let homeSettled = Task { await Self.settled(home, within: .seconds(2)) }
@@ -439,6 +451,7 @@ final class AppModel {
         pageRefreshes.values.forEach { $0.cancel() }
         pageRefreshes.removeAll()
         homeAhead.take()?.cancel()
+        homeArtPrefetch.take()?.cancel()
         pageGeneration += 1
     }
 
@@ -530,8 +543,13 @@ final class AppModel {
         artworkTrim = nil
         if !hidden {
             ImagePipeline.shared.setHidden(false)
-        } else if !player.isPlaying {
+            return
+        }
+        homeArtPrefetch.take()?.cancel()
+        if !player.isPlaying {
             ImagePipeline.shared.setHidden(true, keeping: player.current?.thumbnail)
+            // Free the warmed JS solver when backgrounded while paused
+            YTMusic.evictSolver()
         } else {
             artworkTrim = Task { [weak self] in
                 try? await Task.sleep(for: Self.trimArtworkAfter)

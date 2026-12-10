@@ -20,11 +20,17 @@ import AppKit
     /// The song shown, so artwork arriving for an earlier one is dropped.
     private var trackID: String?
     private var artwork: Task<Void, Never>?
+    /// True once full-size art is already in metadata for this song
+    private var artworkLoaded = false
     private var motion: Task<Void, Never>?
+    /// Drops stale clips after a second if the new song's clips are still loading
+    private var motionLapse: Task<Void, Never>?
     /// The song and setting whose moving art `metadata` holds or is finding.
     private var motionFor: String?
     /// Whether `motionFor`'s clips were fetched, not only looked for on the phone, as for a restored song.
     private var motionFetched = false
+    /// True once the local-only pass finished for `motionFor`, so upgrading skips repeating it
+    private var motionLocalDone = false
     /// Counts runs of `showMotion`, so a lapse left from an earlier one does nothing.
     private var motionRun: UInt64 = 0
     /// Each lock-screen key's clip by name, shown and wanted for the song, so a clip both share plays on.
@@ -59,8 +65,16 @@ import AppKit
         setLike(isLiked: false, enabled: false)
     }
 
-    func show(_ track: Track, duration: Double, animatedArt: AnimatedArt, fetching: Bool = true) {
+    isolated deinit {
         artwork?.cancel()
+        motion?.cancel()
+        motionLapse?.cancel()
+    }
+
+    func show(_ track: Track, duration: Double, animatedArt: AnimatedArt, fetching: Bool = true, deferring: Bool = false) {
+        artwork?.cancel()
+        artwork = nil
+        artworkLoaded = false
         trackID = track.id
         published = nil
         metadata = metadata.filter { key, _ in Self.motionKeys.contains { $0.key == key } }
@@ -70,21 +84,42 @@ import AppKit
         metadata[MPMediaItemPropertyAlbumTitle] = track.album?.name
         showSkips(track.isEpisode)
         setDuration(duration)
-        showMotion(of: track, animatedArt, fetching: fetching)
+        showMotion(of: track, animatedArt, fetching: fetching, deferring: deferring)
         guard let url = track.thumbnail else { return }
         if let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
             metadata[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            artworkLoaded = true
             return
         }
         // The row's small copy, scaled up by the system, so the lock screen has artwork while the large one loads.
         if let small = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.smallEdge) {
             metadata[MPMediaItemPropertyArtwork] = Self.artwork(small)
         }
+        if fetching { fetchArtwork(for: track, checkCache: false) }
+    }
+
+    /// Network passes held back until first sound, so 1080px lock-screen art and clips don't race the stream
+    func fetchArtworkAndMotion(for track: Track, animatedArt: AnimatedArt) {
+        guard trackID == track.id else { return }
+        showMotion(of: track, animatedArt, fetching: true)
+        fetchArtwork(for: track)
+    }
+
+    private func fetchArtwork(for track: Track, checkCache: Bool = true) {
+        guard !artworkLoaded, let url = track.thumbnail else { return }
+        if checkCache, let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
+            metadata[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            artworkLoaded = true
+            republish()
+            return
+        }
         let id = track.id
+        artwork?.cancel()
         artwork = Task { [weak self] in
             guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.playerEdge),
-                  let self, trackID == id else { return }
+                  let self, !Task.isCancelled, trackID == id else { return }
             metadata[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            artworkLoaded = true
             republish()
         }
     }
@@ -153,49 +188,67 @@ import AppKit
     /// Offered only once on the phone, so the lock screen plays them at once; a clip the last song shares plays on, the
     /// rest go as this one starts, with their downloads. Without `fetching`, only clips on the phone, kept while playing
     /// runs again for the rest; `again` runs even for the same song, as its sources changed.
-    func showMotion(of track: Track, _ setting: AnimatedArt, fetching: Bool = true, again: Bool = false) {
+    func showMotion(of track: Track, _ setting: AnimatedArt, fetching: Bool = true, again: Bool = false, deferring: Bool = false) {
         let wanted = setting == .off ? nil : "\(track.id) \(setting)"
         // Nothing wanted always runs, so a cover left up is cleared.
         let same = !again && wanted != nil && wanted == motionFor
         guard !same || (fetching && !motionFetched) else { return }
+        let upgrading = same && motionLocalDone
         motion?.cancel()
+        motionLapse?.cancel()
+        motionLapse = nil
         motionFor = wanted
         motionFetched = fetching
+        if !upgrading {
+            motionLocalDone = false
+            motionWanted = [:]
+        }
         motionRun += 1
-        motionWanted = [:]
         #if canImport(UIKit)
         guard wanted != nil else { return keepMotion() }
         let run = motionRun
         let cellular = setting == .on
+        let willFetch = fetching || deferring
         let supported = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
         // The tall one also where the lock screen can't show it, as Now Playing does.
         let shapes = Self.motionKeys.filter { $0.shape == .tall || supported.contains($0.key) }
         // Old clips stay a second at most while this song's are found, so none lingers under the wrong song.
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, motionRun == run else { return }
-            keepMotion()
+        if !upgrading {
+            motionLapse = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, motionRun == run else { return }
+                motionLapse = nil
+                keepMotion()
+            }
         }
+        let passes = if !fetching { [false] } else if upgrading { [true] } else { [false, true] }
         motion = Task { [weak self] in
             var shown = false
             // What's on the phone first, shown at once, so the last song's clip goes as this one starts, not once
             // Spotify answers; one this song shares plays on.
-            for pass in fetching ? [false, true] : [false] {
+            for pass in passes {
                 var sources = await Self.motionSources(shapes, of: track, fetching: pass, cellular: cellular)
                 var unsure = false
-                if !pass, fetching, sources[Self.tallKey]?.canvas == false { unsure = await MotionArtwork.shared.isSignedInToSpotify }
+                if !pass, willFetch, sources[Self.tallKey]?.canvas == false { unsure = await MotionArtwork.shared.isSignedInToSpotify }
                 guard let self, !Task.isCancelled else { return }
                 // A Canvas may yet be found, so an Apple cover isn't put up only to be swapped; one already up plays on.
                 if unsure, player?.motionClip?.id != sources[Self.tallKey]?.name { sources[Self.tallKey] = nil }
                 motionWanted = sources.mapValues(\.name)
                 // Now Playing's goes once replaced, or at the lapse, so one clip goes straight to the next.
                 keepMotion(clip: sources[Self.tallKey] == nil)
-                shown = await show(sources, shapes, supported: supported, fetching: pass, followed: fetching && !pass, cellular: cellular)
+                shown = await show(sources, shapes, supported: supported, fetching: pass, followed: willFetch && !pass, cellular: cellular)
                 guard !Task.isCancelled else { return }
+                if !pass, motionRun == run { motionLocalDone = true }
+            }
+            guard let self, !Task.isCancelled else { return }
+            if motionRun == run {
+                motionLapse?.cancel()
+                motionLapse = nil
             }
             // None to be had now, as off Wi-Fi, so asking again runs; misses are remembered for the launch.
-            guard let self, !shown, motionFor == wanted else { return }
+            guard fetching, !shown, motionFor == wanted else { return }
             motionFor = nil
+            motionLocalDone = false
         }
         #endif
     }

@@ -143,4 +143,28 @@ struct CachedStreamsTests {
         #expect(rig.playing?.cacheKey == "a-251")
         #expect(rig.music.calls.filter { $0.hasPrefix("premium") || $0.hasPrefix("stream") } == ["premium a"], "nor the free clients asked")
     }
+
+    @Test func downloadsMirrorsOnlineStateOffTheMainActor() async {
+        let rig = Rig()
+        let downloads = rig.player.downloads
+        #expect(await Task.detached { downloads.isOnline }.value == nil)
+        downloads.follow(online: true, metered: false)
+        #expect(await Task.detached { downloads.isOnline }.value == true)
+        downloads.follow(online: false, metered: false)
+        #expect(await Task.detached { downloads.isOnline }.value == false)
+    }
+
+    @Test func cachedFallbackReadsCacheAndOfflineOffTheMainActor() async throws {
+        let rig = await started()
+        try cache("a", in: rig)
+        rig.player.downloads.follow(online: false, metered: false)
+        let cached = rig.player.resolver(for: song("a"))
+        let missing = rig.player.resolver(for: song("b"))
+        let resolved = try await Task.detached { try await cached() }.value
+        #expect(resolved.itag == 251)
+        await #expect(throws: YTMError.self) {
+            _ = try await Task.detached { try await missing() }.value
+        }
+        #expect(rig.music.calls.isEmpty)
+    }
 }

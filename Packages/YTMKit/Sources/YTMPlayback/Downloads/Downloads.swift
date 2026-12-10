@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Observation
 import os
+import Synchronization
 import YTMAudio
 import YTMCore
 
@@ -38,7 +39,14 @@ import YTMCore
         didSet { if !isActive { saveIfPending() } }
     }
     /// Nil until the system first reports, so nothing downloads before then.
-    public private(set) var online: Bool?
+    public private(set) var online: Bool? {
+        didSet {
+            let value = online
+            onlineState.withLock { $0 = value }
+        }
+    }
+    /// Off the main actor, so stream resolution never waits behind main-actor work
+    nonisolated var isOnline: Bool? { onlineState.withLock { $0 } }
     /// Cellular or a hotspot, for Wi-Fi only, quality and work ahead
     private(set) var metered = false
     /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
@@ -85,6 +93,7 @@ import YTMCore
     @ObservationIgnored let lyrics: DownloadedLyrics
     /// A song held as the user's file is had, so never fetched while it is
     @ObservationIgnored lazy var files = YourFiles(music: music, store: store, toasts: toasts, downloads: self)
+    @ObservationIgnored private nonisolated let onlineState = Mutex<Bool?>(nil)
     @ObservationIgnored private let monitor = NWPathMonitor()
 
     init(

@@ -65,6 +65,7 @@ extension PlayerController {
         updateBuffering()
         publishPlayback()
         syncPremiumStatus()
+        runAfterStart()
         extendWithRadioIfEnding()
         prefetchNext()
         // Only for a video never warmed, and once it sounds, so the start never waits on it

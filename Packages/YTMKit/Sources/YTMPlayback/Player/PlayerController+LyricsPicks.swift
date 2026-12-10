@@ -34,6 +34,7 @@ extension PlayerController {
         // A downloaded song's old copy goes, `remember` saves the new pick's
         downloads.lyrics.remove([id])
         lyricsLoad?.cancel()
+        lyricsLoad = nil
         if pick.source != nil, let found {
             lyricsFor = id
             remember(found, for: id, picked: pick)

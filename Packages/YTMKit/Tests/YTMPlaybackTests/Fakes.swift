@@ -247,7 +247,8 @@ final class FakeMusic: MusicService {
     }
 
     func rating(videoId: String) async throws -> Rating {
-        state.withLock { $0.ratings[videoId] } ?? .none
+        log("rating \(videoId)")
+        return state.withLock { $0.ratings[videoId] } ?? .none
     }
 
     func rate(videoId: String, _ rating: Rating) async throws {
@@ -303,15 +304,20 @@ final class FakeMusic: MusicService {
     /// Items that blended out of the one before
     private(set) var blended: [String] = []
     /// Records of whole files in the play cache, by cache key
-    var cached: [String: Data] = [:]
+    private nonisolated let cachedState = Mutex<[String: Data]>([:])
+    var cached: [String: Data] {
+        get { cachedState.withLock { $0 } }
+        set { cachedState.withLock { $0 = newValue } }
+    }
     private(set) var removedCopies: [String] = []
+    private(set) var prepares = 0
 
     init() {
         events = AsyncStream { _ in }
     }
 
-    func cachedRecords(prefix: String) async -> [Data] {
-        cached.filter { $0.key.hasPrefix(prefix) }.map(\.value)
+    nonisolated func cachedRecords(prefix: String) async -> [Data] {
+        cachedState.withLock { $0.filter { $0.key.hasPrefix(prefix) }.map(\.value) }
     }
 
     func removeCachedCopy(_ key: String) {
@@ -355,6 +361,10 @@ final class FakeMusic: MusicService {
     func seek(to seconds: Double, blending: Bool) {
         seeks.append(seconds)
         currentTime = seconds
+    }
+
+    func prepare() {
+        prepares += 1
     }
 
     func rebuild() {

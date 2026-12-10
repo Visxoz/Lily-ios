@@ -47,11 +47,13 @@ extension PlayerController {
     }
 
     /// Only a new song, not one shown again as on repeat or a retry, reloads its rating and lyrics.
-    func present(_ track: Track, at position: Double) {
+    func present(_ track: Track, at position: Double, resolving: Bool = false) {
         let newSong = current?.id != track.id
+        let carried = newSong ? nil : deferredStart
         current = track
         presentations += 1
         forgetSegments()
+        cancelAfterStart(keepingExtending: !newSong)
         // Shown now, the engine takes it as the item loads
         updateShowSpeed()
         // Now not next tick, so the new song gets the network
@@ -63,11 +65,22 @@ extension PlayerController {
         duration = playback.duration
         playback.heldPosition = position
         isPlaying = true
-        nowPlaying?.show(track, duration: duration, animatedArt: animatedArt)
+        let immediate = playback.started
+        nowPlaying?.show(track, duration: duration, animatedArt: animatedArt, fetching: immediate, deferring: !immediate)
         persistSoon()
+        var deferredRating: UInt64? = signedIn && carried?.rating == ratingGeneration ? carried?.rating : nil
         if newSong {
-            loadRating(of: track.id)
+            if immediate {
+                loadRating(of: track.id)
+            } else {
+                // Clear the old song's rating now, then fetch the new one once sound starts
+                ratingGeneration += 1
+                if rating != .none { rating = .none }
+                ratingLoad?.cancel()
+                deferredRating = signedIn ? ratingGeneration : nil
+            }
             lyricsLoad?.cancel()
+            lyricsLoad = nil
             lyricsFor = nil
             lyrics = .idle
             markersLoad?.cancel()
@@ -75,7 +88,96 @@ extension PlayerController {
             markers = nil
             markersError = nil
         }
-        if showsLyrics || feedsLyrics { loadLyrics() }
+        var deferLyrics = false
+        if showsLyrics || feedsLyrics {
+            if immediate {
+                loadLyrics()
+            } else if !showCachedLyrics(for: track) {
+                if showsLyrics { lyrics = .loading }
+                deferLyrics = true
+            }
+        }
+        if !immediate {
+            deferredStart = DeferredStart(
+                generation: playback.generation, track: track, rating: deferredRating,
+                wantsLyrics: deferLyrics, radioSeed: carried?.radioSeed
+            )
+            armAfterStart(delay: resolving ? initialAfterStartDelay : afterStartDelay)
+        }
+    }
+
+    /// Shows lyrics already in memory or marks an episode unavailable without waiting on sound
+    private func showCachedLyrics(for track: Track) -> Bool {
+        let id = track.id
+        if lyricsFor == id { return true }
+        if track.isEpisode {
+            lyricsFor = id
+            lyrics = .unavailable
+            return true
+        }
+        if let cached = lyricsCache[id] {
+            lyricsFor = id
+            lyrics = cached.map(LyricsState.loaded) ?? .unavailable
+            return true
+        }
+        return false
+    }
+
+    /// Longer wait while the stream resolves so slow cellular fetches aren't crowded
+    var initialAfterStartDelay: Duration { afterStartDelay * 8 / 3 }
+
+    func armAfterStart(delay: Duration? = nil) {
+        guard let deferred = deferredStart, deferred.generation == playback.generation else { return }
+        let generation = deferred.generation
+        let wait = delay ?? afterStartDelay
+        afterStart?.cancel()
+        afterStart = Task { [weak self] in
+            if wait > .zero { try? await Task.sleep(for: wait) }
+            guard let self, !Task.isCancelled, playback.generation == generation else { return }
+            runAfterStart()
+        }
+    }
+
+    func cancelAfterStart(keepingExtending: Bool = false) {
+        afterStart?.cancel()
+        afterStart = nil
+        if !keepingExtending, deferredStart?.radioSeed != nil { playback.extending = false }
+        deferredStart = nil
+        if lyrics == .loading, lyricsFor == nil { lyrics = .idle }
+    }
+
+    /// Runs tap-time network work held back until first sound or its fallback, once per song start
+    func runAfterStart() {
+        afterStart?.cancel()
+        afterStart = nil
+        guard let deferred = deferredStart, deferred.generation == playback.generation else {
+            cancelAfterStart()
+            return
+        }
+        guard isPlaying, playback.reopen == nil else {
+            // Keep deferred work for resume, though open lyrics shouldn't stay stuck loading while paused
+            if !isPlaying, deferred.wantsLyrics {
+                if showsLyrics {
+                    deferredStart?.wantsLyrics = false
+                    loadLyrics()
+                } else if !feedsLyrics, lyrics == .loading, lyricsFor == nil {
+                    deferredStart?.wantsLyrics = false
+                    lyrics = .idle
+                }
+            }
+            return
+        }
+        deferredStart = nil
+        if let seed = deferred.radioSeed { queueRadio(of: seed, forAutoplay: false) }
+        if let rating = deferred.rating, ratingGeneration == rating { loadRating(of: deferred.track.id) }
+        nowPlaying?.fetchArtworkAndMotion(for: deferred.track, animatedArt: animatedArt)
+        if deferred.wantsLyrics {
+            if showsLyrics || feedsLyrics {
+                loadLyrics()
+            } else if lyrics == .loading, lyricsFor == nil {
+                lyrics = .idle
+            }
+        }
     }
 
     /// Shows the stream's quality, and fills in a length the song lacked.
@@ -100,6 +202,7 @@ extension PlayerController {
         guard lyricsFor != id else { return }
         lyricsFor = id
         lyricsLoad?.cancel()
+        lyricsLoad = nil
         if current.isEpisode {
             lyrics = .unavailable
             return
@@ -120,6 +223,7 @@ extension PlayerController {
             // Kept even when the song has changed meanwhile, for when it plays again.
             if case .success(let found) = fetched { remember(found.lyrics, for: id, picked: picked, provisional: found.provisional) }
             guard !Task.isCancelled, lyricsFor == id else { return }
+            lyricsLoad = nil
             switch result {
             case .success(let found):
                 lyrics = found.map(LyricsState.loaded) ?? (offline ? .idle : .unavailable)
@@ -161,7 +265,7 @@ extension PlayerController {
 
     func loadRating(of id: String) {
         ratingGeneration += 1
-        rating = .none
+        if rating != .none { rating = .none }
         ratingLoad?.cancel()
         guard signedIn else { return }
         let generation = ratingGeneration
@@ -170,7 +274,7 @@ extension PlayerController {
             let result = await Result { try await music.rating(videoId: id) }
             guard let self, ratingGeneration == generation else { return }
             switch result {
-            case .success(let found): rating = found
+            case .success(let found): if rating != found { rating = found }
             case .failure(let error): Logger.playback.debug("could not load the song's rating: \(sentence(for: error), privacy: .public)")
             }
         }

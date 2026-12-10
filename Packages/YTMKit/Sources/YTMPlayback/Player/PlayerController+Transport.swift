@@ -40,6 +40,7 @@ extension PlayerController {
         dropAutoplayRadio(of: id)
         guard let upcoming = queue.peekNext(user: true, repeat: repeatMode), upcoming.id != id else {
             autoplay?.cancel()
+            flushPendingRadio()
             playback.skipWaits = playback.extending ? playback.generation : nil
             stop()
             return
@@ -50,6 +51,7 @@ extension PlayerController {
     /// The radio cancelled never gets to say it is done, so the end of the queue may ask for one again.
     func cancelExtending() {
         extending?.cancel()
+        deferredStart?.radioSeed = nil
         playback.extending = false
         playback.skipWaits = nil
     }
@@ -62,6 +64,7 @@ extension PlayerController {
             return
         }
         if queue.back(repeat: repeatMode) != nil {
+            flushPendingRadio()
             playback.failures = 0
             startCurrent(blending: true)
         }
@@ -69,6 +72,7 @@ extension PlayerController {
 
     public func jump(to index: Int) {
         if queue.jump(to: index) != nil {
+            flushPendingRadio()
             forgetCurrentRefusal()
             playback.failures = 0
             startCurrent(blending: true)
@@ -130,18 +134,40 @@ extension PlayerController {
             return
         }
         if paused {
+            sessionResume?.cancel()
+            sessionResume = nil
             forgetCarryOn()
             // What was heard since the last tick, up to a second
             if isPlaying { countHeard() }
             audio.pause()
         } else {
-            activateAudioSession()
-            audio.resume()
+            sessionResume?.cancel()
+            sessionResume = nil
+            if playback.itemID != nil {
+                if let activating = activateAudioSession() {
+                    let generation = playback.generation
+                    sessionResume = Task { [weak self] in
+                        _ = await activating.value
+                        guard let self, !Task.isCancelled, playback.generation == generation, isPlaying else { return }
+                        sessionResume = nil
+                        audio.resume()
+                    }
+                } else {
+                    audio.resume()
+                }
+            }
         }
         isPlaying = !paused
         if paused {
+            // Open lyrics shouldn't stay stuck loading if paused before first sound
+            if deferredStart?.wantsLyrics == true, showsLyrics {
+                deferredStart?.wantsLyrics = false
+                loadLyrics()
+            }
             recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
             keepEpisodePosition()
+        } else if deferredStart != nil, afterStart == nil, playback.reopen == nil {
+            armAfterStart(delay: playback.itemID != nil ? afterStartDelay : initialAfterStartDelay)
         }
         updateBuffering()
         publishPlayback()
@@ -151,6 +177,7 @@ extension PlayerController {
     func next(user: Bool, blending: Bool = false) {
         if !user { playback.failures = 0 }
         if queue.advance(user: user, repeat: repeatMode) != nil {
+            flushPendingRadio()
             startCurrent(blending: blending)
             return
         }
@@ -161,6 +188,7 @@ extension PlayerController {
         let seed = current.id
         let generation = playback.generation
         let music = music
+        flushPendingRadio()
         let pending = playback.extending ? extending : nil
         autoplay?.cancel()
         autoplay = Task { [weak self] in
@@ -222,7 +250,8 @@ extension PlayerController {
         } else {
             gapless.forget()
         }
-        for task in [resolving, queueing, autoplay, reopenWait] { task?.cancel() }
+        for task in [resolving, queueing, autoplay, reopenWait, sessionResume] { task?.cancel() }
+        sessionResume = nil
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
         let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
@@ -231,7 +260,7 @@ extension PlayerController {
         if !blends || prefetched == nil { audio.stop(keepingOutput: true) }
         playback.itemID = nil
         resumeEpisode(track)
-        present(track, at: resumePosition())
+        present(track, at: resumePosition(), resolving: prefetched == nil)
         updateBuffering()
         publishPlayback()
         // A stream resolved ahead needs no await, so the song loads on this turn and the quality badge never shows
@@ -246,13 +275,21 @@ extension PlayerController {
         let generation = playback.generation
         resolving = Task { [weak self] in
             async let resolved = Result { try await source() }
-            // The session starts while the stream resolves off the main actor, not after it. Not offline, where a
-            // song with no copy on the phone fails and would only silence other apps.
-            if let self, isPlaying, downloads.online != false { activateAudioSession() }
+            // Wake the session and engine while the stream resolves, skipped offline so a failing song won't silence other apps
+            if let self, isPlaying, downloads.online != false {
+                let active: Bool
+                if let activating = activateAudioSession() {
+                    active = await activating.value
+                } else {
+                    active = true
+                }
+                guard !Task.isCancelled, playback.generation == generation else { return }
+                if active, isPlaying { audio.prepare() }
+            }
             let result = await resolved
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
             switch result {
-            case .success(let prefetched): load(track, prefetched)
+            case .success(let prefetched): load(track, prefetched, tightenFallback: true)
             // Still offline.
             case .failure where playback.reopening(track.id): connectionLost()
             case .failure(let error): playbackFailed(track.title, sentence(for: error))
@@ -260,18 +297,27 @@ extension PlayerController {
         }
     }
 
-    private func load(_ track: Track, _ prefetched: StreamPrefetcher.Prefetched, blending: Bool = false) {
+    private func load(_ track: Track, _ prefetched: StreamPrefetcher.Prefetched, blending: Bool = false, tightenFallback: Bool = false) {
         show(prefetched.stream)
-        let start = resumePosition()
         do {
             let item = try audioItem(for: track, stream: prefetched.stream)
             // Only now, a rewire to or from 1x stops the output kept on while the stream resolves
             applySpeed()
-            playback.itemID = item.id
-            activateAudioSession()
-            audio.play(item, from: start, paused: !isPlaying, blending: blending)
             // Kept with when it was resolved, so previous, a jump back or repeat one plays it again without asking.
             prefetcher.storePlaying(track.id, prefetched)
+            if tightenFallback, isPlaying, playback.reopen == nil { armAfterStart() }
+            if isPlaying, let activating = activateAudioSession() {
+                let generation = playback.generation
+                resolving = Task { [weak self] in
+                    _ = await activating.value
+                    guard let self, !Task.isCancelled, playback.generation == generation else { return }
+                    playback.itemID = item.id
+                    audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending)
+                }
+            } else {
+                playback.itemID = item.id
+                audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending)
+            }
         } catch {
             // The old song was left sounding for the blend
             if blending { audio.stop(keepingOutput: true) }
@@ -408,6 +454,9 @@ extension PlayerController {
         playback.itemID = nil
         resolving?.cancel()
         reopenWait?.cancel()
+        sessionResume?.cancel()
+        sessionResume = nil
+        cancelAfterStart()
         gapless.unqueue(into: &prefetcher)
         audio.stop(keepingOutput: false)
         isPlaying = false

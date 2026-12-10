@@ -139,7 +139,9 @@ public struct MotionClip: Sendable {
     /// Nil until `start` reads them, and while their file is locked
     @ObservationIgnored var versionPicks: VersionPicks?
     @ObservationIgnored var heard = HeardSongs()
-    @ObservationIgnored var signedIn = false
+    @ObservationIgnored var signedIn = false {
+        didSet { if signedIn != oldValue { nowPlaying?.setLike(isLiked: rating == .like, enabled: signedIn) } }
+    }
     /// The settings last put into effect, to tell what a change changed.
     @ObservationIgnored var applied: Settings?
     /// Quality of streams kept ahead, which the network changes as well as settings
@@ -197,6 +199,22 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var sleepWait: Task<Void, Never>?
     /// Block AI music's list being read or fetched
     @ObservationIgnored var aiArtistsLoad: Task<Void, Never>?
+    /// Tap-time network work held until first sound or its fallback so the stream gets the wire
+    struct DeferredStart {
+        let generation: UInt64
+        let track: Track
+        /// Rating generation captured at present, nil when no rating load is owed
+        let rating: UInt64?
+        var wantsLyrics: Bool
+        var radioSeed: String?
+    }
+
+    @ObservationIgnored var deferredStart: DeferredStart?
+    @ObservationIgnored var afterStartDelay = Duration.milliseconds(300)
+    /// Fallback timer for `deferredStart` when a stream takes a while to sound
+    @ObservationIgnored var afterStart: Task<Void, Never>?
+    /// Waiting on off-main audio session activation before resuming playback
+    @ObservationIgnored var sessionResume: Task<Void, Never>?
     /// The beat model's launch check, download or removal, here so it outlives Settings
     @ObservationIgnored var beatModelWork: Task<Void, Never>?
 
@@ -247,7 +265,7 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, skipping.timer] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, afterStart, sessionResume, skipping.timer] {
             task?.cancel()
         }
         toastSink.finish()
@@ -341,6 +359,9 @@ public struct MotionClip: Sendable {
 
     // MARK: Shared helpers
 
+    /// True when the current network and settings ask for High quality streams
+    public var wantsHighQuality: Bool { streamQuality == .high }
+
     var repeatMode: RepeatMode { settings.value.repeatMode }
 
     /// Nothing is loaded for the song shown.
@@ -363,7 +384,8 @@ public struct MotionClip: Sendable {
         toastSink.yield(message)
     }
 
-    func activateAudioSession() {
+    @discardableResult
+    func activateAudioSession() -> Task<Bool, Never>? {
         audioSession?.activate(player: self)
     }
 
@@ -466,6 +488,7 @@ public struct MotionClip: Sendable {
         smart.reset()
         autoplayed = nil
         for task in [extending, autoplay, pendingPlay, continuing] { task?.cancel() }
+        cancelAfterStart()
         playback.extending = false
     }
 

@@ -538,6 +538,7 @@ struct PlayerControllerTests {
         await rig.player.lyricsLoad?.value
         #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])))
         rig.player.next()
+        await rig.settle()
         await rig.player.lyricsLoad?.value
         #expect(rig.player.lyrics == .unavailable)
     }
@@ -582,6 +583,217 @@ struct PlayerControllerTests {
         await rig.yieldToTasks()
         let asked = rig.music.calls.filter { $0.hasPrefix("lyrics") }
         #expect(asked.contains("lyrics v") && !asked.contains("lyrics s"))
+    }
+
+    @Test func preparesTheAudioEngineWhileOnlineStreamResolves() async {
+        let rig = await started()
+        rig.music.set { $0.held = ["a"] }
+        rig.player.play(songs("a"))
+        await rig.yieldToTasks()
+        #expect(rig.audio.prepares == 1, "engine wakes while the stream resolves")
+        rig.music.release("a")
+        await rig.settle()
+
+        rig.player.downloads.follow(online: false, metered: false)
+        rig.player.play(songs("b"))
+        await rig.settle()
+        #expect(rig.audio.prepares == 1, "skipped offline where uncached songs fail")
+    }
+
+    @Test func defersRadioRatingAndLyricsUntilFirstSound() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .like
+            $0.lyrics["a"] = Lyrics(lines: ["la"])
+            $0.radios["a"] = songs("b", "c")
+        }
+        _ = await started(rig)
+        rig.player.afterStartDelay = .seconds(10)
+        rig.player.showsLyrics = true
+        rig.player.startRadio(from: song("a"))
+        await rig.player.resolving?.value
+        await rig.yieldToTasks()
+        #expect(rig.playing?.id.hasPrefix("a#") == true)
+        #expect(rig.player.playback.extending)
+        #expect(rig.player.lyrics == .loading)
+        #expect(!rig.music.calls.contains("radio a"))
+        #expect(!rig.music.calls.contains("rating a"))
+        #expect(!rig.music.calls.contains("lyrics a"))
+
+        await rig.soundStarts()
+        await rig.player.ratingLoad?.value
+        await rig.player.lyricsLoad?.value
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "rating a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "lyrics a" }.count == 1)
+        #expect(rig.player.rating == .like)
+        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])))
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"])
+    }
+
+    @Test func runsDeferredWorkAfterFallbackOnceWhenSoundIsSlow() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .like
+            $0.lyrics["a"] = Lyrics(lines: ["la"])
+            $0.radios["a"] = songs("b")
+        }
+        _ = await started(rig)
+        rig.player.afterStartDelay = .milliseconds(20)
+        rig.player.showsLyrics = true
+        rig.player.startRadio(from: song("a"))
+        await rig.settle()
+        await rig.player.ratingLoad?.value
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.rating == .like)
+        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])))
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
+
+        await rig.soundStarts()
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "rating a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "lyrics a" }.count == 1)
+    }
+
+    @Test func changingSongsBeforeFirstSoundCancelsStaleDeferredWork() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .like
+            $0.ratings["b"] = .dislike
+            $0.lyrics["b"] = Lyrics(lines: ["lb"])
+        }
+        _ = await started(rig)
+        rig.player.afterStartDelay = .milliseconds(40)
+        rig.player.showsLyrics = true
+        rig.player.play(songs("a", "b"))
+        rig.player.next()
+        await rig.player.resolving?.value
+        await rig.soundStarts()
+        await rig.player.ratingLoad?.value
+        await rig.player.lyricsLoad?.value
+        #expect(!rig.music.calls.contains("rating a") && !rig.music.calls.contains("lyrics a"))
+        #expect(rig.player.rating == .dislike)
+        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["lb"])))
+    }
+
+    @Test func cachedLyricsShowImmediatelyWithoutWaitingForSound() async {
+        let rig = await started()
+        rig.player.afterStartDelay = .seconds(10)
+        let cached = Lyrics(lines: ["cached"])
+        rig.player.lyricsCache["a"] = cached
+        rig.player.showsLyrics = true
+        rig.player.play(songs("a"))
+        #expect(rig.player.lyrics == .loaded(cached))
+        #expect(!rig.music.calls.contains("lyrics a"))
+        rig.player.stop()
+    }
+
+    @Test func skippingBeforeFirstSoundFlushesTheDeferredRadioOnce() async {
+        let rig = await started()
+        rig.music.set { $0.radios["a"] = songs("b", "c") }
+        rig.player.afterStartDelay = .seconds(10)
+        rig.player.startRadio(from: song("a"))
+        rig.player.next()
+        await rig.player.autoplay?.value
+        await rig.player.resolving?.value
+        #expect(rig.player.current?.id == "b")
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+        rig.player.stop()
+    }
+
+    @Test func retryingBeforeFirstSoundKeepsTheDeferredRadio() async throws {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.premium["a"] = true
+            $0.radios["a"] = songs("b", "c")
+        }
+        _ = await started(rig)
+        rig.player.afterStartDelay = .seconds(10)
+        rig.player.startRadio(from: song("a"))
+        await rig.player.resolving?.value
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        await rig.player.resolving?.value
+        #expect(!rig.music.calls.contains("radio a"))
+        await rig.soundStarts()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"])
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+    }
+
+    @Test func stoppingOrHidingLyricsBeforeFirstSoundResetsLoadingAfterPriorSong() async {
+        let rig = await started()
+        rig.music.set {
+            $0.lyrics["a"] = Lyrics(lines: ["la"])
+            $0.lyrics["b"] = Lyrics(lines: ["lb"])
+            $0.lyrics["c"] = Lyrics(lines: ["lc"])
+        }
+        rig.player.showsLyrics = true
+        await rig.play(songs("a"))
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])))
+        #expect(rig.player.lyricsLoad == nil)
+
+        rig.player.afterStartDelay = .seconds(10)
+        rig.player.play(songs("b"))
+        #expect(rig.player.lyrics == .loading)
+        rig.player.stop()
+        #expect(rig.player.lyrics == .idle)
+
+        rig.player.play(songs("c"))
+        await rig.player.resolving?.value
+        #expect(rig.player.lyrics == .loading)
+        rig.player.showsLyrics = false
+        await rig.soundStarts()
+        #expect(rig.player.lyrics == .idle)
+        #expect(!rig.music.calls.contains("lyrics c"))
+    }
+
+    @Test func intraQueueSkipBeforeFirstSoundFlushesDeferredRadio() async {
+        let rig = await started()
+        rig.music.set { $0.radios["a"] = songs("b", "c") }
+        rig.player.afterStartDelay = .seconds(10)
+        rig.player.startRadio(from: song("a"))
+        rig.player.playNext(songs("x"))
+        rig.player.next()
+        await rig.player.extending?.value
+        await rig.player.resolving?.value
+        #expect(rig.player.current?.id == "x")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "x", "b", "c"])
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+        rig.player.stop()
+    }
+
+    @Test func pausingBeforeFirstSoundHoldsDeferredWorkUntilResume() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .like
+            $0.lyrics["a"] = Lyrics(lines: ["la"])
+            $0.radios["a"] = songs("b")
+        }
+        _ = await started(rig)
+        rig.player.afterStartDelay = .milliseconds(20)
+        rig.player.showsLyrics = true
+        rig.player.startRadio(from: song("a"))
+        rig.player.setPaused(true)
+        await rig.settle()
+        await rig.player.lyricsLoad?.value
+        #expect(!rig.player.isPlaying)
+        #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["la"])), "open lyrics still load while paused")
+        #expect(!rig.music.calls.contains("radio a"))
+        #expect(!rig.music.calls.contains("rating a"))
+
+        rig.player.setPaused(false)
+        await rig.settle()
+        await rig.player.ratingLoad?.value
+        #expect(rig.player.rating == .like)
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "rating a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "lyrics a" }.count == 1)
     }
 }
 
