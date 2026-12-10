@@ -10,12 +10,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         configuration.delegateClass = SceneDelegate.self
         return configuration
     }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        AppModel.shared.endLyricActivityOnTerminate()
+    }
 }
 
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     /// A cold launch's action comes with the connection, a kept session's reconnecting too
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         if let item = connectionOptions.shortcutItem { Task { await Self.perform(item) } }
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        AppModel.shared.endLyricActivityIfPaused()
     }
 
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {

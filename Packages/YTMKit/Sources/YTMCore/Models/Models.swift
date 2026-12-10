@@ -317,6 +317,60 @@ public struct Lyrics: Codable, Hashable, Sendable {
         lineIndex(at: time - offset + 0.001)
     }
 
+    /// The line active at a moment and the song time of the next change
+    public struct Cue: Equatable, Sendable {
+        public var line: String?
+        public var next: Double?
+
+        public init(line: String?, next: Double?) {
+            self.line = line
+            self.next = next
+        }
+    }
+
+    /// Shortest instrumental gap after a line's end that clears it to a note
+    private static let breakGap = 4.0
+    /// Brief hold after a line's end so the last word doesn't vanish abruptly
+    private static let breakLag = 0.5
+
+    /// Active line and next transition in song time, handling duplicates, out-of-order duets and long breaks
+    public func cue(at time: Double, offset: Double = 0) -> Cue? {
+        guard isSynced, time.isFinite, offset.isFinite else { return nil }
+        let songTime = time - offset + 0.001
+        var activeIndex: Int?
+        var activeStart = -Double.infinity
+        var nextAny = Double.infinity
+        var nextSung = Double.infinity
+        for i in starts.indices {
+            let start = starts[i]
+            guard start.isFinite else { continue }
+            if start <= songTime {
+                if start >= activeStart {
+                    activeStart = start
+                    activeIndex = i
+                }
+            } else {
+                if start < nextAny { nextAny = start }
+                if start < nextSung, !Self.isBreak(lines[i]) { nextSung = start }
+            }
+        }
+        var line = activeIndex.map { lines[$0] }.flatMap { Self.isBreak($0) ? nil : $0 }
+        if line != nil, let index = activeIndex {
+            // Word-synced sources without line ends (KuGou, QQ Music) carry the last word's end
+            let end = ends.count == lines.count ? ends[index] : (words.count == lines.count ? words[index].last?.end : nil)
+            if let end, end.isFinite, end > activeStart, nextAny - end >= Self.breakGap {
+                let clearAt = end + Self.breakLag
+                if songTime >= clearAt {
+                    line = nil
+                } else {
+                    return Cue(line: line, next: clearAt + offset)
+                }
+            }
+        }
+        let next = line == nil ? nextSung : nextAny
+        return Cue(line: line, next: next.isFinite ? next + offset : nil)
+    }
+
     /// A blank or ♪ line, a break in the singing
     public static func isBreak(_ line: String) -> Bool {
         !line.unicodeScalars.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil }

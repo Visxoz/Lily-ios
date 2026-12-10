@@ -31,7 +31,9 @@ private struct SungLine: View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.title).font(.subheadline.weight(.semibold))
-                Text(state.artist).font(.caption).foregroundStyle(.secondary)
+                if !state.artist.isEmpty {
+                    Text(state.artist).font(.caption).foregroundStyle(.secondary)
+                }
             }
             .lineLimit(1)
             let line = stale ? nil : state.line

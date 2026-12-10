@@ -22,6 +22,7 @@ struct LilyApp: App {
         }
         // Initial, so a background launch by Siri isn't counted as on screen
         .onChange(of: scenePhase != .background, initial: true) { app.player.downloads.setOnScreen($1) }
+        .onChange(of: scenePhase, initial: true) { app.lyricActivitySceneChanged($1) }
         .onChange(of: scenePhase) { _, phase in
             app.hideArtwork(phase == .background)
             switch phase {
@@ -33,8 +34,6 @@ struct LilyApp: App {
             case .active:
                 app.player.downloads.resume()
                 app.player.refreshAIArtistsIfDue()
-                // Only here can a play begun from a widget or Siri start the lock screen's line
-                app.showLyricActivity()
                 // Read again if the phone was locked at launch
                 Task { await app.player.replay.load() }
                 Task { await app.player.files.load() }

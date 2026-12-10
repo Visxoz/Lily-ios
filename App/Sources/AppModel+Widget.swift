@@ -7,7 +7,8 @@ import YTMCore
 extension AppModel {
     /// Keeps the widget on the playing song, its play state and place, for the app's life
     func feedWidget() async {
-        takeOverLyricActivity()
+        showInWidget()
+        prepareLyricActivity()
         let changes = Observations {
             let player = self.player
             // Presentations so a song shown again, as on repeat, starts its bar again
@@ -22,8 +23,8 @@ extension AppModel {
         }
     }
 
-    /// Writes the player's state for the widget, returning the write unless nothing changed
-    @discardableResult func showInWidget() -> Task<Void, Never>? {
+    /// Current playback time in seconds, holding a recent seek briefly until the engine's clock catches up
+    func currentPlaybackTime() -> Double {
         let seek = player.lastSeek
         let shown = player.presentations
         if shown != widgetSong {
@@ -38,7 +39,12 @@ extension AppModel {
         if let pending = widgetSeek, abs(time - pending.to) < 0.5 || ContinuousClock.now - pending.at > .seconds(1) {
             widgetSeek = nil
         }
-        let elapsed = widgetSeek?.to ?? time
+        return widgetSeek?.to ?? time
+    }
+
+    /// Writes the player's state for the widget, returning the write unless nothing changed
+    @discardableResult func showInWidget() -> Task<Void, Never>? {
+        let elapsed = currentPlaybackTime()
         let (playing, length) = (player.isPlaying, player.duration)
         let song = player.current.map {
             NowPlayingSnapshot(
