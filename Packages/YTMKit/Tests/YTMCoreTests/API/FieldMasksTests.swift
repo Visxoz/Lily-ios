@@ -103,6 +103,9 @@ import Testing
             for body in Self.bodies(after: "musicResponsiveHeaderRenderer(", in: mask) {
                 #expect(!body.contains(",menu") && !body.hasPrefix("menu"), "\(name) puts menu directly on musicResponsiveHeaderRenderer")
             }
+            for body in Self.bodies(after: "playlistAddToOptionRenderer(", in: mask) {
+                #expect(!body.contains("thumbnail."), "\(name) puts invalid thumbnail on playlistAddToOptionRenderer")
+            }
         }
     }
 

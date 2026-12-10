@@ -493,11 +493,11 @@ enum FieldMasks {
         "onResponseReceivedActions.openPopupAction.popup.dismissableDialogRenderer.sections"
         + ".dismissableDialogContentSectionRenderer(title\(textPlain),subtitle\(textPlain))"
 
-    /// Account playlists list for "Save to playlist"
+    /// Account playlists list for "Save to playlist" (playlistAddToOptionRenderer has no `thumbnail` field)
     static let getAddToPlaylist =
         "responseContext.serviceTrackingParams,"
         + "contents.addToPlaylistRenderer.playlists.playlistAddToOptionRenderer("
-        + "playlistId,title\(textPlain),\(thumbs),containsSelectedVideos)"
+        + "playlistId,title\(textPlain),containsSelectedVideos)"
 
     /// Signed-in write calls whose response body isn't read (like/dislike/removelike)
     static let signedInOnly = "responseContext.serviceTrackingParams"

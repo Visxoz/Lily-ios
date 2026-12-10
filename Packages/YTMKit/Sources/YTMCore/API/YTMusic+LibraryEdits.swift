@@ -131,7 +131,8 @@ extension YTMusic {
 
     @concurrent
     public func deletePlaylist(_ playlistId: String) async throws {
-        try Self.performed(try await edit("playlist/delete", ["playlistId": try Self.youtubeId(playlistId)], fieldMask: FieldMasks.editResponse))
+        // DeletePlaylistResponse has no `actions` field, only responseContext/command
+        _ = try await edit("playlist/delete", ["playlistId": try Self.youtubeId(playlistId)], fieldMask: FieldMasks.signedInOnly)
     }
 
     /// An upload's song by `Track.uploadEntity` or album by `Route.uploadEntity`, YouTube keeps no copy
