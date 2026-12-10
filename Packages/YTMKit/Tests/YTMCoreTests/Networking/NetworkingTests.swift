@@ -103,12 +103,15 @@ import Testing
         #expect(headers["X-Goog-Visitor-Id"] == "V")
         let android = ClientProfile.androidMusic.headers(visitorData: nil)
         #expect(android["Origin"] == nil && android["X-Goog-Visitor-Id"] == nil)
-        #expect(ClientProfile.visionOS.headers(visitorData: nil)["Origin"] == "https://www.youtube.com")
+        #expect(ClientProfile.visionOS.headers(visitorData: nil)["Origin"] == "https://music.youtube.com")
+        #expect(ClientProfile.iOSProducer.headers(visitorData: nil)["Origin"] == "https://www.youtube.com")
     }
 
     @Test func buildsEndpointURLs() {
         let url = ClientProfile.webRemix.url("browse")
         #expect(url?.absoluteString == "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+        #expect(ClientProfile.visionOS.url("player")?.absoluteString == "https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
+        #expect(ClientProfile.iOSProducer.url("player")?.absoluteString == "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
         #expect(ClientProfile.plainStreamClients.map(\.name) == ["VISIONOS", "IOS_PRODUCER"])
     }
 

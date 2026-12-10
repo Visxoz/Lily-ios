@@ -38,6 +38,11 @@ extension YTMusic {
     public func preparePremium() async {
         _ = try? await PlayerScripts.shared.player(store: store)
     }
+
+    /// Drops the warmed player solver context when we don't need it, safe to call from the main actor
+    public static func evictSolver() {
+        Solver.evict()
+    }
 }
 
 extension YTMError {

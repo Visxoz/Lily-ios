@@ -158,9 +158,121 @@ private func trimmed(_ player: String) throws -> String {
 }
 
 @Suite struct SolverTests {
+    /// Counts calls in one context so tests can tell reuse from a fresh run
+    private static let countingScript = #"""
+        var calls = 0;
+        _result.n = function(x) {
+            calls += 1;
+            if (x === "throw") throw new Error("boom");
+            if (x === "bad") return 42;
+            if (x === "hang") { while (true) {} }
+            if (x === "slow") { var end = Date.now() + 250; while (Date.now() < end) {} }
+            return calls + ":" + x;
+        };
+        _result.sig = function(x) { return calls + ":" + x; };
+        """#
+
     @Test func solvesWithATrimmedPlayer() async throws {
         let solution = try await Solver.solve(trimmed(testPlayer), n: "abc", signature: "x/y")
         #expect(solution == Solver.Solution(n: "cba", signature: "y/x"))
+    }
+
+    @Test func reusesTheWarmedContextAndReplacesItForANewScript() async throws {
+        let runner = Solver.Runner(idleTimeout: .seconds(60))
+        let first = try await runner.solve(Self.countingScript, n: "a", signature: "x")
+        let second = try await runner.solve(Self.countingScript, n: "b", signature: "y")
+        #expect(first == Solver.Solution(n: "1:a", signature: "1:x"))
+        #expect(second == Solver.Solution(n: "2:b", signature: "2:y"), "same script reuses the warmed context")
+
+        let replaced = try await runner.solve(Self.countingScript + "\n// v2", n: "c", signature: nil)
+        #expect(replaced == Solver.Solution(n: "1:c", signature: nil), "a new script starts a fresh context")
+
+        await runner.evict()
+        let afterEvict = try await runner.solve(Self.countingScript + "\n// v2", n: "d", signature: nil)
+        #expect(afterEvict == Solver.Solution(n: "1:d", signature: nil), "eviction drops the cached context")
+    }
+
+    @Test func discardsTheContextAfterAnErrorOrTimeout() async throws {
+        let runner = Solver.Runner(idleTimeout: .seconds(60), timeLimit: .milliseconds(200))
+        #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
+        #expect(try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil))
+
+        await #expect(throws: YTMError.self) { try await runner.solve(Self.countingScript, n: "throw", signature: nil) }
+        #expect(
+            try await runner.solve(Self.countingScript, n: "c", signature: nil) == Solver.Solution(n: "1:c", signature: nil),
+            "an exception discards the context"
+        )
+
+        await #expect(throws: YTMError.self) { try await runner.solve(Self.countingScript, n: "bad", signature: nil) }
+        #expect(
+            try await runner.solve(Self.countingScript, n: "d", signature: nil) == Solver.Solution(n: "1:d", signature: nil),
+            "a bad answer discards the context"
+        )
+
+        let started = ContinuousClock.now
+        await #expect(throws: YTMError.self) { try await runner.solve(Self.countingScript, n: "hang", signature: nil) }
+        #expect(ContinuousClock.now - started < .seconds(2), "re-armed watchdog stops a runaway warm solve")
+        #expect(
+            try await runner.solve(Self.countingScript, n: "e", signature: nil) == Solver.Solution(n: "1:e", signature: nil),
+            "a timed-out context is never reused"
+        )
+    }
+
+    @Test func evictsTheWarmedContextAfterGoingIdle() async throws {
+        let runner = Solver.Runner(idleTimeout: .milliseconds(250))
+        #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
+        #expect(try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(
+            try await runner.solve(Self.countingScript, n: "c", signature: nil) == Solver.Solution(n: "1:c", signature: nil),
+            "idle timeout drops the context"
+        )
+    }
+
+    @Test func skipsJavaScriptWhenBothInputsAreNil() async throws {
+        let runner = Solver.Runner(idleTimeout: .seconds(Int64.max))
+        #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
+        #expect(try await runner.solve("while (true) {}", n: nil, signature: nil) == Solver.Solution(n: nil, signature: nil))
+        #expect(
+            try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil),
+            "empty solve returns early without touching the warmed context"
+        )
+        YTMusic.evictSolver()
+    }
+
+    @Test func cancelsAQueuedSolveWithoutRunningOrEvicting() async throws {
+        let runner = Solver.Runner(idleTimeout: .seconds(60), timeLimit: .seconds(5))
+        #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
+
+        let slow = Task { try await runner.solve(Self.countingScript, n: "slow", signature: nil) }
+        try await Task.sleep(for: .milliseconds(40))
+        let queued = Task { try await runner.solve(Self.countingScript, n: "b", signature: nil) }
+        try await Task.sleep(for: .milliseconds(40))
+        queued.cancel()
+
+        #expect(try await slow.value == Solver.Solution(n: "2:slow", signature: nil))
+        await #expect(throws: CancellationError.self) { try await queued.value }
+        #expect(
+            try await runner.solve(Self.countingScript, n: "c", signature: nil) == Solver.Solution(n: "3:c", signature: nil),
+            "cancelled queued solve neither ran nor evicted the warmed context"
+        )
+    }
+
+    @Test func cancelsAnInFlightSolveAtTheNextWatchdogTick() async throws {
+        let runner = Solver.Runner(idleTimeout: .seconds(60), timeLimit: .seconds(5))
+        #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
+
+        let started = ContinuousClock.now
+        let hanging = Task { try await runner.solve(Self.countingScript, n: "hang", signature: nil) }
+        try await Task.sleep(for: .milliseconds(50))
+        hanging.cancel()
+
+        await #expect(throws: CancellationError.self) { try await hanging.value }
+        #expect(ContinuousClock.now - started < .seconds(1), "aborts at the next watchdog tick instead of waiting out the limit")
+        #expect(
+            try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "1:b", signature: nil),
+            "a terminated context is evicted"
+        )
     }
 
     @Test func stopsAPlayerThatNeverFinishes() async {

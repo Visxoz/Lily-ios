@@ -81,7 +81,7 @@ struct PremiumResolver: Sendable {
             "contentCheckOk": true,
             "racyCheckOk": true,
         ], client: client, authenticated: authenticated, visitorData: visitorData, retries: 0, watchesSession: false,
-           fieldMask: authenticated ? nil : PlayerResponse.fieldMask, locale: .english)
+           fieldMask: authenticated && client == .webRemix ? PlayerResponse.premiumFieldMask : PlayerResponse.fieldMask, locale: .english)
     }
 
     /// Premium formats come first, so a song with AAC 141 but no Opus 774 doesn't fall to the free Opus beside them;

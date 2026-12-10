@@ -31,10 +31,15 @@ struct PlayerResponse: Sendable {
         sabrConfig = json["playerConfig", "mediaCommonConfig", "mediaUstreamerRequestConfig", "videoPlaybackUstreamerConfig"].string
     }
 
-    /// Every field read above, so a signed-out answer comes without the rest
-    static let fieldMask = "playabilityStatus,streamingData.adaptiveFormats,streamingData.serverAbrStreamingUrl,"
-        + "playerConfig.audioConfig.loudnessDb,playerConfig.audioConfig.loudnessTargetLkfs,"
-        + "playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig"
+    /// Only the fields read above, so plain player answers come back small
+    static let fieldMask = "playabilityStatus(status,reason,errorScreen.playerErrorMessageRenderer.subreason),"
+        + "streamingData(serverAbrStreamingUrl,adaptiveFormats(itag,url,signatureCipher,bitrate,mimeType,contentLength,approxDurationMs,loudnessDb,isDrc,audioChannels,audioTrack,lastModified,xtags)),"
+        + "playerConfig(audioConfig(loudnessDb,loudnessTargetLkfs),mediaCommonConfig.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig)"
+
+    /// Signed-in answers also carry play-report URLs and the session check
+    static let premiumFieldMask = fieldMask
+        + ",playbackTracking(videostatsPlaybackUrl.baseUrl,videostatsWatchtimeUrl.baseUrl,videostatsScheduledFlushWalltimeSeconds,videostatsDefaultFlushIntervalSeconds)"
+        + ",responseContext.serviceTrackingParams"
 
     /// English words tell an age gate from the bot check sharing its status,
     /// and try again later or content isn't available mean throttling, or a client YouTube stopped serving

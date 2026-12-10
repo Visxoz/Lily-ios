@@ -10,7 +10,9 @@ extension YTMusic {
         let client = ClientProfile.webRemix
         let cookie = try await statsCookie()
         let kept = PlayTrackings.shared.withLock { $0.take(videoId: videoId, login: PlayReport.login(cookie), at: .now) }
-        let player = if let kept { kept } else { try await innerTube.post("player", body: ["videoId": videoId], client: client, locale: .english) }
+        let player = if let kept { kept } else {
+            try await innerTube.post("player", body: ["videoId": videoId], client: client, fieldMask: PlayReport.fieldMask, locale: .english)
+        }
         // Both pings carry the same nonce, which ties the watch time to the play.
         let cpn = PlayReport.cpn()
         guard let url = PlayReport.statsURL(player["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string, client: client.name, cpn: cpn)
@@ -109,6 +111,9 @@ public struct Watched: Sendable {
 }
 
 enum PlayReport {
+    /// Only the tracking URLs, schedule and session flag, so a cold play report skips stream formats
+    static let fieldMask = "playbackTracking(videostatsPlaybackUrl.baseUrl,videostatsWatchtimeUrl.baseUrl,videostatsScheduledFlushWalltimeSeconds,videostatsDefaultFlushIntervalSeconds),responseContext.serviceTrackingParams"
+
     /// A stats URL from the player response, for the play `cpn`. Nil without one, or when it is anywhere but
     /// youtube.com: it is sent the account's cookie.
     static func statsURL(_ base: String?, client: String, cpn: String) -> URL? {

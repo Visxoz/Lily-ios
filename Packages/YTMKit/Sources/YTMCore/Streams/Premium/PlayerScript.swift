@@ -11,7 +11,7 @@ struct PlayerScript: Codable, Sendable {
     /// `PlayerTrimmer`'s script.
     let code: String
 
-    /// In a throwaway context.
+    /// Runs in the solver's warmed context for this script, reused across songs
     func solve(n: String?, signature: String?) async throws -> Solver.Solution {
         try await Solver.solve(code, n: n, signature: signature)
     }

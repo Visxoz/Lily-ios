@@ -98,16 +98,17 @@ extension ClientProfile {
         origin: nil, device: nil, androidSdkVersion: 34, isWeb: false
     )
 
-    /// The free stream path's first choice: YouTube hands it plain stream URLs.
+    /// The free stream path's first choice, YouTube hands it plain URLs and music.youtube.com reuses browse's connection
     static let visionOS = ClientProfile(
-        name: "VISIONOS", id: "101", version: "1.02", host: "www.youtube.com",
+        name: "VISIONOS", id: "101", version: "1.02", host: "music.youtube.com",
         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-        origin: "https://www.youtube.com",
+        origin: "https://music.youtube.com",
         device: Device(make: "Apple", model: "RealityDevice17,1", osName: "visionOS", osVersion: "26.5.23O471"),
         androidSdkVersion: nil, isWeb: false
     )
 
-    /// YouTube's producer app for iPhone, the free path's fallback, AAC only but whole songs without a PO token
+    /// YouTube's producer app for iPhone, AAC only but whole songs without a PO token, kept on www.youtube.com so
+    /// the fallback has its own host
     static let iOSProducer = ClientProfile(
         name: "IOS_PRODUCER", id: "92", version: "0.147.945", host: "www.youtube.com",
         userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",

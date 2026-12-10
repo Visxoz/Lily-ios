@@ -220,4 +220,61 @@ import Testing
         let elsewhere = #"{"itag":251,"url":"https://example.com/251","mimeType":"audio/webm; codecs=\"opus\"","bitrate":146460}"#
         #expect(throws: StreamResolver.noAudio) { try stream(response(elsewhere)) }
     }
+
+    @Test func fieldMasksIncludeEveryReadField() {
+        func balanced(_ mask: String) -> Bool {
+            var depth = 0
+            for character in mask {
+                if character == "(" {
+                    depth += 1
+                } else if character == ")" {
+                    depth -= 1
+                    if depth < 0 { return false }
+                }
+            }
+            return depth == 0
+        }
+
+        let plain = PlayerResponse.fieldMask
+        let premium = PlayerResponse.premiumFieldMask
+        let tracking = PlayReport.fieldMask
+        #expect(balanced(plain))
+        #expect(balanced(premium))
+        #expect(balanced(tracking))
+        for field in [
+            "status",
+            "reason",
+            "errorScreen.playerErrorMessageRenderer.subreason",
+            "serverAbrStreamingUrl",
+            "itag",
+            "url",
+            "signatureCipher",
+            "bitrate",
+            "mimeType",
+            "contentLength",
+            "approxDurationMs",
+            "loudnessDb",
+            "isDrc",
+            "audioChannels",
+            "audioTrack",
+            "lastModified",
+            "xtags",
+            "loudnessTargetLkfs",
+            "videoPlaybackUstreamerConfig",
+        ] {
+            #expect(plain.contains(field))
+        }
+        #expect(!plain.contains("playbackTracking"))
+        #expect(!plain.contains("serviceTrackingParams"))
+        #expect(premium == plain + "," + tracking)
+        for field in [
+            "videostatsPlaybackUrl.baseUrl",
+            "videostatsWatchtimeUrl.baseUrl",
+            "videostatsScheduledFlushWalltimeSeconds",
+            "videostatsDefaultFlushIntervalSeconds",
+            "responseContext.serviceTrackingParams",
+        ] {
+            #expect(tracking.contains(field))
+        }
+    }
 }
