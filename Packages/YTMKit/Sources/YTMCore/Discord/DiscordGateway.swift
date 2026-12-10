@@ -27,7 +27,7 @@ struct DiscordResumeState: Equatable, Sendable {
     var sequence: Int
 }
 
-/// Gateway frames use custom encoding so null fields stay explicit for Discord's parser
+/// Gateway frames match Discord Social SDK's v10 schema
 enum DiscordGateway {
     static let defaultURL = URL(string: "wss://gateway.discord.gg/?v=10&encoding=json")
     static let ackGrace: Duration = .seconds(15)
@@ -106,24 +106,10 @@ enum DiscordGateway {
     }
 
     private struct PresencePayload: Encodable {
+        let since = 0
         let activities: [DiscordActivity.WirePayload]
         let status: String
         let afk: Bool
-
-        private enum CodingKeys: String, CodingKey {
-            case since
-            case activities
-            case status
-            case afk
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encodeNil(forKey: .since)
-            try container.encode(activities, forKey: .activities)
-            try container.encode(status, forKey: .status)
-            try container.encode(afk, forKey: .afk)
-        }
     }
 
     private struct PresenceFrame: Encodable {
@@ -131,12 +117,18 @@ enum DiscordGateway {
         let d: PresencePayload
     }
 
+    /// Minimal client identity matching Discord Social SDK gateway Identify
+    private struct IdentifyProperties: Encodable {
+        let os: String
+        let browser: String
+        let device: String
+    }
+
     private struct IdentifyPayload: Encodable {
         let token: String
         let intents = 0
         let compress = false
-        let properties: DiscordFingerprint.Properties
-        let presence: PresencePayload
+        let properties: IdentifyProperties
     }
 
     private struct IdentifyFrame: Encodable {
@@ -232,18 +224,16 @@ enum DiscordGateway {
 
     static func identify(
         accessToken: String,
-        status: DiscordStatus,
-        activity: DiscordActivity?,
         fingerprint: DiscordFingerprint,
         encoder: JSONEncoder = JSONEncoder()
     ) -> String? {
-        let presence = PresencePayload(
-            activities: activity.map { [$0.wirePayload] } ?? [],
-            status: status.rawValue,
-            afk: false
+        let properties = IdentifyProperties(
+            os: fingerprint.properties.os,
+            browser: fingerprint.properties.browser,
+            device: fingerprint.properties.device
         )
         return encode(
-            IdentifyFrame(d: IdentifyPayload(token: "Bearer \(accessToken)", properties: fingerprint.properties, presence: presence)),
+            IdentifyFrame(d: IdentifyPayload(token: "Bearer \(accessToken)", properties: properties)),
             using: encoder
         )
     }

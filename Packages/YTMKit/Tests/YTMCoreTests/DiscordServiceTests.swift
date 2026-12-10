@@ -306,12 +306,12 @@ enum DiscordTestHarness {
         )
         let socket = try #require(await factory.nextSocket())
 
-        // Hello triggers Identify (with empty activities) + heartbeat loop
+        // Hello triggers minimal Identify + heartbeat loop
         socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         let identify = try #require(await socket.nextSent(op: 2))
         #expect(identify["d", "token"].string == "Bearer valid.access.value")
         #expect(identify["d", "intents"].int == 0)
-        #expect(identify["d", "presence", "activities"].array.isEmpty)
+        #expect(!identify["d", "presence"].exists)
 
         // Server-requested heartbeat op 1
         socket.push(#"{"op":1}"#)

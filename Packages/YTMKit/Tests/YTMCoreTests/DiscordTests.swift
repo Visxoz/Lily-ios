@@ -561,13 +561,16 @@ private final class FakeDiscordURLProtocol: URLProtocol {
         )
         #expect(DiscordGateway.parse(.text(#"{"op":0,"s":4,"t":"SESSIONS_REPLACE","d":[{"status":"online"}]}"#)) == .dispatch(seq: 4))
         let identifyRaw = try #require(
-            DiscordGateway.identify(accessToken: "oauth.tok", status: .online, activity: nil, fingerprint: DiscordFingerprint.current)
+            DiscordGateway.identify(accessToken: "oauth.tok", fingerprint: DiscordFingerprint.current)
         )
         let parsedIdentify = try JSON(data: Data(identifyRaw.utf8))
         #expect(parsedIdentify["d", "token"].string == "Bearer oauth.tok")
         #expect(parsedIdentify["d", "intents"].int == 0)
         #expect(parsedIdentify["d", "compress"].bool == false)
-        #expect(parsedIdentify["d", "presence", "activities"].array.isEmpty)
+        #expect(parsedIdentify["d", "properties", "os"].string == "iOS")
+        #expect(parsedIdentify["d", "properties", "browser"].string == "Discord iOS")
+        #expect(parsedIdentify["d", "properties", "device"].string == "iPhone")
+        #expect(!parsedIdentify["d", "presence"].exists)
 
         let resumeRaw = try #require(DiscordGateway.resume(accessToken: "oauth.tok", sessionID: "s1", seq: 7))
         let parsedResume = try JSON(data: Data(resumeRaw.utf8))

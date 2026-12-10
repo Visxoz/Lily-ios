@@ -14,6 +14,7 @@ public struct DiscordActivity: Equatable, Sendable {
     let applicationID: String
     let name: String
     let type: Int
+    let createdAt: Int64
     let statusDisplayType: Int
     let details: String
     let detailsURL: String?
@@ -123,6 +124,7 @@ public struct DiscordActivity: Equatable, Sendable {
             applicationID: DiscordPresenceService.applicationID,
             name: formatted.name,
             type: 2,
+            createdAt: Int64((now.timeIntervalSince1970 * 1000).rounded()),
             statusDisplayType: formatted.statusDisplayType,
             details: formatted.details,
             detailsURL: formatted.detailsURL,
@@ -300,6 +302,7 @@ extension DiscordActivity {
         let applicationID: String
         let name: String
         let type: Int
+        let createdAt: Int64
         let statusDisplayType: Int
         let details: String
         let detailsURL: String?
@@ -313,6 +316,7 @@ extension DiscordActivity {
             case applicationID = "application_id"
             case name
             case type
+            case createdAt = "created_at"
             case statusDisplayType = "status_display_type"
             case details
             case detailsURL = "details_url"
@@ -330,7 +334,8 @@ extension DiscordActivity {
         } else {
             nil
         }
-        let assets: WirePayload.Assets? = if largeImage != nil || largeText != nil {
+        // Only emit assets once a resolved image exists so Discord never sees an imageless assets object
+        let assets: WirePayload.Assets? = if let largeImage {
             WirePayload.Assets(largeImage: largeImage, largeText: largeText)
         } else {
             nil
@@ -340,6 +345,7 @@ extension DiscordActivity {
             applicationID: applicationID,
             name: name,
             type: type,
+            createdAt: createdAt,
             statusDisplayType: statusDisplayType,
             details: details,
             detailsURL: detailsURL,

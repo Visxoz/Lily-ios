@@ -27,7 +27,7 @@ protocol DiscordNetworkWatching: Sendable {
 }
 
 final class LiveDiscordSocket: DiscordSocket {
-    private static let maxMessageSize = 2 << 20
+    private static let maxMessageSize = 8 << 20
     private let task: URLSessionWebSocketTask
 
     init(task: URLSessionWebSocketTask) {
@@ -78,7 +78,9 @@ final class LiveDiscordSocket: DiscordSocket {
 struct LiveDiscordSocketFactory: DiscordSocketFactory {
     func connect(to url: URL) throws -> any DiscordSocket {
         guard HTTP.isAllowedSocket(url) else { throw YTMError.blocked }
-        return LiveDiscordSocket(task: HTTP.socket.webSocketTask(with: url))
+        var request = URLRequest(url: url)
+        request.setValue(DiscordFingerprint.userAgent, forHTTPHeaderField: "User-Agent")
+        return LiveDiscordSocket(task: HTTP.socket.webSocketTask(with: request))
     }
 }
 

@@ -308,8 +308,10 @@ import Testing
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
 
         let frame = try #require(await socket.nextSent(op: 3))
+        #expect(frame["d", "since"].int == 0)
         #expect(frame["d", "activities"][0]["details"].string == "Borderline")
-        #expect(frame["d", "activities"][0]["assets", "large_text"].string == "The Slow Rush")
+        #expect(frame["d", "activities"][0]["created_at"].int != nil)
+        #expect(!frame["d", "activities"][0]["assets"].exists)
         #expect(frame["d", "activities"][0]["timestamps", "start"].int == nil)
 
         // Backgrounding while buffering must not tear down the gateway as paused
