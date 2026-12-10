@@ -88,7 +88,6 @@ private struct SpeedDialTile: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var displayScale
 
     private static let shade = LinearGradient(
         stops: [.init(color: .clear, location: 0), .init(color: Theme.titleShade, location: 0.6)],
@@ -97,11 +96,11 @@ private struct SpeedDialTile: View {
     )
 
     var body: some View {
-        Button { app.activate(card, displayScale: displayScale) } label: {
+        Button { app.activate(card) } label: {
             ZStack(alignment: .bottom) {
                 ArtworkView(
                     url: card.thumbnail, size: size, round: card.kind == .artist, radius: 0,
-                    pixelEdge: CardView.artPixels(scale: displayScale)
+                    pixelEdge: ImagePipeline.cardEdge
                 )
                 HStack(spacing: 2) {
                     Text(card.title)

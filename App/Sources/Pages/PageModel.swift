@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import os
 import YTMCore
@@ -34,9 +35,10 @@ final class PageModel {
     /// Whether the page stands in for Home's feed until the next visit: the saved feed or the charts, or a feed cut
     /// short by a step that failed.
     @ObservationIgnored private var showsSaved = false
-    /// When the cache took the page shown (or it was shown, uncached), so Home loads afresh once no longer fresh, and
-    /// a newer copy cached since shows on the next visit.
-    @ObservationIgnored private var shownAt: ContinuousClock.Instant?
+    /// Cache version of the page shown, so a newer copy cached or edited since shows on the next visit
+    @ObservationIgnored private var shownVersion: UInt64?
+    /// Wall-clock time when the shown page was fetched, so Home ages out after its TTL
+    @ObservationIgnored private var shownAt: Date?
     @ObservationIgnored private var loadingMore = false
     /// The entry of the account's own playlist being dragged, which the rows it passes over mark the side of.
     @ObservationIgnored var dragged: String?
@@ -75,18 +77,33 @@ final class PageModel {
         guard app.pageGeneration > 0 else { return }
         if shownFor == app.pageGeneration {
             rearrange(in: app)
-            let newer = app.keptPage(route).map { $0.at != shownAt } ?? false
-            if route != .history, !showsSaved, !newer, !isStale(in: app, returning: returning) { return }
+            let newer = app.keptPage(route).map { $0.version != shownVersion } ?? false
+            if route != .history, !showsSaved, !newer, !isStale(in: app, returning: returning) {
+                drainIfNeeded(in: app)
+                return
+            }
         } else {
             clear()
         }
         await load(in: app, cached: true)
     }
 
+    /// True when remaining batches should drain automatically rather than waiting for the user to scroll
+    func loadsWhole(in app: AppModel) -> Bool {
+        guard let source, source.more != nil else { return false }
+        return !route.pagesOnScroll || app.needsFullPage(for: route, page: source)
+    }
+
+    /// Kicks the page's step task when a sort change asks for batches not yet loaded
+    func drainIfNeeded(in app: AppModel) {
+        guard loadsWhole(in: app), !loadingMore else { return }
+        step += 1
+    }
+
     /// Shows a newer copy the cache holds, as one a playlist was put in, without loading: an expired copy's
     /// refresh now would bring back YouTube's list from before the edit.
     func adoptCached(in app: AppModel) {
-        guard shownFor == app.pageGeneration, let kept = app.keptPage(route), kept.at != shownAt else { return }
+        guard shownFor == app.pageGeneration, let kept = app.keptPage(route), kept.version != shownVersion else { return }
         // A step of the page from before the edit, landing after, would show YouTube's list over it.
         generation += 1
         loadingMore = false
@@ -121,12 +138,15 @@ final class PageModel {
         show(step.page.keepingLibraryState(of: self.source), for: app, saved: !step.whole)
     }
 
-    /// Shows an edit to the page where the reader is, answering what `change` gave. `cachedAt` is when the cache took
-    /// its copy, edited alike, which is then no newer to adopt on a return.
-    func edit<R>(in app: AppModel, cachedAt: ContinuousClock.Instant? = nil, _ change: (inout Page) -> R?) -> R? {
+    /// Shows an edit to the page where the reader is, answering what `change` gave. `cachedVersion` and `cachedAt`
+    /// match the cache's copy, edited alike, so it is no newer to adopt on a return.
+    func edit<R>(
+        in app: AppModel, cachedVersion: UInt64? = nil, cachedAt: Date? = nil, _ change: (inout Page) -> R?
+    ) -> R? {
         guard var page = source, let result = change(&page) else { return nil }
         source = page
         phase = .loaded(onScreen(page, in: app))
+        if let cachedVersion { shownVersion = cachedVersion }
         if let cachedAt { shownAt = cachedAt }
         return result
     }
@@ -149,15 +169,15 @@ final class PageModel {
             }
             show(page, for: app, saved: saved)
         }
-        // A saved page stands in, expired, when memory has none
+        // A saved page stands in when memory has none, serving directly if still within its TTL
         if cached, source == nil, app.keptPage(route) == nil {
             await app.seedSaved(route)
             guard isCurrent(generation, pageGeneration, in: app) else { return }
         }
         if cached, let kept = app.keptPage(route) {
-            if kept.at != shownAt { present(kept.page) }
+            if kept.version != shownVersion { present(kept.page) }
             // A kind's whole search list would take every step again, for results that barely age.
-            guard !kept.isFresh, !route.pagesOnScroll, let fresh = await app.refreshPage(route, since: kept.at) else { return }
+            guard !kept.isFresh(for: route), !route.isSearchKind, let fresh = await app.refreshPage(route, since: kept.version) else { return }
             // Home's shelves differ on every load and Home never moves what is shown, so its fresh feed waits.
             let onScreen = isCurrent(generation, pageGeneration, in: app)
             let current = onScreen && (route != .home || !app.isSignedIn)
@@ -172,8 +192,9 @@ final class PageModel {
             if swap {
                 // Where the reader has got to stays.
                 show(fresh, for: app)
-            } else {
-                shownAt = app.pageCache[route]?.at ?? shownAt
+            } else if let entry = app.pageCache[route] {
+                shownVersion = entry.version
+                shownAt = entry.fetchedAt
             }
             return
         }
@@ -223,13 +244,14 @@ final class PageModel {
         generation == self.generation && pageGeneration == app.pageGeneration
     }
 
-    /// Home ages out, as the app stays alive for days; other pages once the cache's copy isn't fresh, unless
-    /// `returning`. A search kind never, as a reload loses the place.
+    /// Home ages out after its TTL, other pages once the cache's copy isn't fresh unless `returning`.
+    /// A search kind never reloads, as that would lose the reader's place.
     private func isStale(in app: AppModel, returning: Bool) -> Bool {
-        if route.pagesOnScroll { return false }
-        guard route == .home else { return !returning && app.keptPage(route)?.isFresh != true }
+        if route.isSearchKind { return false }
+        guard route == .home else { return !returning && app.keptPage(route)?.isFresh(for: route) != true }
         guard let shownAt else { return false }
-        return shownAt.duration(to: .now) >= AppModel.pageFreshFor
+        let age = Date.now.timeIntervalSince(shownAt)
+        return age < 0 || age >= AppModel.freshFor(.home)
     }
 
     private func clear() {
@@ -237,6 +259,7 @@ final class PageModel {
         source = nil
         arranged = nil
         pinned = nil
+        shownVersion = nil
         shownAt = nil
         showsSaved = false
     }
@@ -293,7 +316,13 @@ final class PageModel {
         source = page
         phase = .loaded(onScreen(page, in: app))
         shownFor = app.pageGeneration
-        shownAt = app.pageCache[route]?.at ?? .now
+        if let entry = app.pageCache[route] {
+            shownVersion = entry.version
+            shownAt = entry.fetchedAt
+        } else {
+            shownVersion = nil
+            shownAt = .now
+        }
         showsSaved = saved
         step += 1
     }
@@ -312,8 +341,14 @@ extension Route {
         default: false
         }
     }
-    /// One kind's search results run to hundreds of rows, so each step waits for the reader to near the end.
+    /// Long track lists and one kind's search results load further batches only as the reader nears the end
     var pagesOnScroll: Bool {
+        switch self {
+        case .search(_, _?), .playlist, .librarySongs, .podcast: true
+        default: false
+        }
+    }
+    var isSearchKind: Bool {
         if case .search(_, _?) = self { true } else { false }
     }
     var isSearch: Bool {

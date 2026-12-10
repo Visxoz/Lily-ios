@@ -16,6 +16,16 @@ final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     private static let page = URL(string: "https://\(LyricsHub.host)/challenge")
     private static let handler = "lily"
+    /// Isolated store so Turnstile scripts hit disk cache without touching default or sign-in WebKit state
+    private static let storeID = UUID(uuid: (
+        0x7c, 0x3b, 0x91, 0x4e, 0x52, 0x0a, 0x4d, 0x8b,
+        0x9f, 0x62, 0x31, 0x08, 0xe4, 0x75, 0xc3, 0x19
+    ))
+    /// Cleared around each check so cookies and site storage never accumulate while HTTP caches stay warm
+    private static let clearedTypes = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([
+        WKWebsiteDataTypeDiskCache,
+        WKWebsiteDataTypeMemoryCache,
+    ])
     /// Time for the widget to retry an error of its own once or twice.
     private static let limit = Duration.seconds(20)
 
@@ -23,9 +33,17 @@ final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     private func run(in window: UIWindow, proxies: [ProxyConfiguration]) async -> String? {
         guard let page = Self.page else { return nil }
-        let configuration = WKWebViewConfiguration()
-        let store = WKWebsiteDataStore.nonPersistent()
+        let store = WKWebsiteDataStore(forIdentifier: Self.storeID)
+        await store.removeData(ofTypes: Self.clearedTypes, modifiedSince: .distantPast)
         store.proxyConfigurations = proxies
+        let token = await loadToken(page: page, in: window, store: store)
+        await store.removeData(ofTypes: Self.clearedTypes, modifiedSince: .distantPast)
+        return token
+    }
+
+    /// Runs the check in its own scope so the web view is torn down and released before `store.removeData` runs
+    private func loadToken(page: URL, in window: UIWindow, store: WKWebsiteDataStore) async -> String? {
+        let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         // The page posts its answer to its parent, which for a page alone is itself.
         configuration.userContentController.addUserScript(WKUserScript(
@@ -51,6 +69,7 @@ final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         let token = await withCheckedContinuation { answer = $0 }
         timeout.cancel()
         view.stopLoading()
+        view.navigationDelegate = nil
         view.removeFromSuperview()
         // The controller holds its handler, which would otherwise keep this alive.
         configuration.userContentController.removeScriptMessageHandler(forName: Self.handler)

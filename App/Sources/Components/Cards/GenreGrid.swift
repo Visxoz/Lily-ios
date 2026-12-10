@@ -44,11 +44,10 @@ struct GenreTile: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius)
-        Button { app.activate(card, displayScale: displayScale) } label: {
+        Button { app.activate(card) } label: {
             Text(card.title)
                 .scaledFont(20, weight: .bold)
                 .foregroundStyle(theme.onColour)

@@ -51,10 +51,10 @@ struct LyricCard: View {
         }
     }
 
-    /// Small, as a card draws it, any copy already in memory first
+    /// Small, as a card draws it, reusing memory or disk cache at any tier before touching the wire
     static func artwork(_ url: String?) async -> CGImage? {
         guard let url else { return nil }
-        if let image = ArtworkImage.cachedAnySize(url, preferring: ImagePipeline.smallEdge, scale: exportScale) { return image }
+        if let image = ArtworkImage.cachedAnySize(url, preferring: ImagePipeline.smallEdge) { return image }
         return await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.smallEdge)
     }
 

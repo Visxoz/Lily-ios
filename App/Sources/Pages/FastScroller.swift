@@ -16,9 +16,9 @@ extension Page {
     /// Rows past which a list wants the thumb
     private static let longList = 60
 
-    /// Holds a long song list or grid, never on Library itself as its whole lists have pages of their own
+    /// Holds a long song list or grid once loaded whole, never on Library itself as its whole lists have pages of their own
     func wantsFastScroller(on route: Route) -> Bool {
-        guard route != .library, !route.pagesOnScroll else { return false }
+        guard route != .library, more == nil else { return false }
         return sections.contains { section in
             switch section {
             case .tracks(let shown): shown.tracks.count > Self.longList

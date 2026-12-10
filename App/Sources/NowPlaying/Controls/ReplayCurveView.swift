@@ -32,7 +32,10 @@ private struct MarkersLoad: ViewModifier {
 
     func body(content: Content) -> some View {
         let player = app.player
-        content.onChange(of: offPage || scenePhase == .background ? nil : player.current?.id, initial: true) {
+        let track = player.current
+        // Uploads and local user files have no YouTube heatmap or chapters
+        let eligible = track.map { !$0.isUpload && !player.files.holds($0.id) } ?? false
+        content.onChange(of: offPage || scenePhase == .background || !eligible ? nil : track?.id, initial: true) {
             if $1 != nil { player.loadMarkers() }
         }
     }

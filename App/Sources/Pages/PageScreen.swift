@@ -57,7 +57,14 @@ private struct PageBody: View {
         loaded
             .onChange(of: app.hidesExplicit) { model.rearrange(in: app) }
             .onChange(of: route.losesPodcasts && app.hidesPodcasts) { model.rearrange(in: app) }
-            .onChange(of: oldestFirst) { model.rearrange(in: app) }
+            // Turning podcasts back on refreshes Library so its Podcasts shelf loads
+            .onChange(of: route == .library ? app.hidesPodcasts : false) { wasHidden, nowHidden in
+                if wasHidden, !nowHidden { Task { await model.refresh(in: app) } }
+            }
+            .onChange(of: oldestFirst) {
+                model.rearrange(in: app)
+                model.drainIfNeeded(in: app)
+            }
             // Marks read only while hiding, as they change each minute an episode plays
             .onChange(of: hiddenListened) { model.rearrange(in: app) }
             .onChange(of: startedEpisodes) { model.rearrange(in: app) }
@@ -105,9 +112,9 @@ private struct PageBody: View {
             backgrounded = false
             await model.appear(in: app, returning: returning)
         }
-        // Completes the page while it is on screen, so Home is saved whole.
+        // Completes the page while it is on screen, so Home, own playlists and locally sorted lists load whole.
         .task(id: model.step) {
-            if !route.pagesOnScroll { await model.loadMore(in: app) }
+            if model.loadsWhole(in: app) { await model.loadMore(in: app) }
         }
         // After a pause, so flicking through pages warms nothing
         .task(id: likelyTap?.id) {
@@ -124,7 +131,11 @@ private struct PageBody: View {
         .onChange(of: route.sortsLibrary ? app.librarySorts : [:]) { old, new in
             model.rearrange(in: app)
             // YouTube's order changed too, so its preview or later batches would be the old one's
-            if app.refetched(from: old, to: new).contains(route) { Task { await model.refresh(in: app) } }
+            if app.refetched(from: old, to: new).contains(route) {
+                Task { await model.refresh(in: app) }
+            } else {
+                model.drainIfNeeded(in: app)
+            }
         }
         // Library's artists once a session, and Release Radar's due artists on each visit
         .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.accountGeneration, app.artistsAsked] : nil) {

@@ -43,13 +43,78 @@ extension AppModel {
                 showToast(failed(sentence(for: failure)))
                 return
             }
-            // The Library pages list what was saved, so they load afresh.
-            forget(.library)
+            // Only forget the affected list and patch Library in place where possible
             let list = Self.libraryList(of: route)
             if let list { forget(list) }
+            updateLibraryShelf(for: route, header: header, list: list, id: id, added: on)
             if subscribe || list == .libraryAlbums { libraryArtistsChanged(songs: !subscribe) }
             showToast(done)
         }
+    }
+
+    /// Updates the matching shelf in the cached Library page in place where possible, avoiding a 5-shelf wipe
+    private func updateLibraryShelf(for route: Route, header: PageHeader, list: Route?, id: String, added: Bool) {
+        guard let list, let libraryList = LibraryList(list) else {
+            forget(.library)
+            return
+        }
+        // Hidden podcasts aren't shown on Library at all
+        if libraryList == .podcasts, hidesPodcasts { return }
+        guard pageCache[.library] != nil, var card = Card(pinning: route, header) else {
+            forget(.library)
+            return
+        }
+        if added {
+            if librarySorts[libraryList, default: .added] != .added {
+                forget(.library)
+                return
+            }
+            if case .album = route {
+                // Match YouTube's album card subtitle so local artist and year sorts stay accurate
+                guard !header.label.isEmpty, !header.subtitle.isEmpty, let year = Self.albumYear(in: header.meta) else {
+                    forget(.library)
+                    return
+                }
+                card.subtitle = "\(header.label) • \(header.subtitle) • \(year)"
+            }
+        }
+        var needsForget = false
+        let updated: Void? = editPage(.library, shown: nil, renewing: false) { page -> Void? in
+            for index in page.sections.indices {
+                guard case .cards(var section) = page.sections[index],
+                      LibraryList(page.sections[index], on: .library) == libraryList
+                else { continue }
+                if added {
+                    if !section.cards.contains(where: { $0.id == card.id || $0.id == id }) {
+                        section.cards.insert(card, at: 0)
+                    }
+                    page.sections[index] = .cards(section)
+                    return ()
+                }
+                section.cards.removeAll { $0.id == card.id || $0.id == id }
+                if section.cards.isEmpty {
+                    if section.more == nil {
+                        page.sections.remove(at: index)
+                        return ()
+                    }
+                    needsForget = true
+                    return nil
+                }
+                page.sections[index] = .cards(section)
+                return ()
+            }
+            return nil
+        }
+        if needsForget || updated == nil && added {
+            forget(.library)
+        }
+    }
+
+    private static func albumYear(in meta: String) -> String? {
+        guard let first = meta.components(separatedBy: " • ").first?.trimmingCharacters(in: .whitespaces),
+              first.utf8.count == 4, first.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 })
+        else { return nil }
+        return first
     }
 
     /// The cached copy keeps when it was fetched, so it reloads when it would have.

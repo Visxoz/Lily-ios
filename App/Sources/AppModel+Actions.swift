@@ -10,15 +10,14 @@ enum HeaderAction {
 
 extension AppModel {
     /// A card opens its page; a song card plays, with a radio after it.
-    func activate(_ card: Card, displayScale: CGFloat) {
+    func activate(_ card: Card) {
         guard let route = card.route else { return play(card) }
         switch route {
         case .album, .playlist:
             // The header's cover is the card's, so its fetch overlaps the page's rather than following it.
             // An artist's header is a wide banner, never the card's square, so it isn't fetched ahead.
-            if let url = card.thumbnail {
-                let pixels = ArtworkImage.pixels(edge: Metrics.headerArt, scale: displayScale)
-                Task { _ = await ImagePipeline.shared.image(for: url, pixelEdge: pixels) }
+            if !skipsPrefetch, let url = card.thumbnail {
+                Task { _ = await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.playerEdge) }
             }
         default:
             break
@@ -38,6 +37,7 @@ extension AppModel {
                       edits == pageEdits[route]
                 else { return }
                 pageCache[route]?.page = whole.keepingLibraryState(of: kept.page)
+                pageCache[route]?.version = nextPageVersion()
                 resave(route)
             })
         }
@@ -53,7 +53,7 @@ extension AppModel {
         guard let route = card.route, [.album, .playlist, .podcast].contains(card.kind) || route.isUpload else { return nil }
         return { [self] in
             // An expired copy may be missing songs added since.
-            if let kept = pageCache[route], kept.isFresh { return kept.page }
+            if let kept = pageCache[route], kept.isFresh(for: route) { return kept.page }
             return try await fetchPage(route)
         }
     }

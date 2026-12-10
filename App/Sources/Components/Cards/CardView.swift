@@ -9,24 +9,16 @@ extension EnvironmentValues {
 struct CardView: View {
     let card: Card
     let width: CGFloat
-    /// Small cells decode at their own size rather than the shared one
-    var compact = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var displayScale
-
-    /// Carousel and grid cards share one decode, so art already seen in a carousel draws at once.
-    static func artPixels(scale: CGFloat) -> Int {
-        ArtworkImage.pixels(edge: Metrics.cardWidth, scale: scale)
-    }
 
     var body: some View {
-        Button { app.activate(card, displayScale: displayScale) } label: {
+        Button { app.activate(card) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 ArtworkView(
                     url: card.thumbnail, size: width, round: card.kind == .artist, radius: Metrics.cardArtRadius,
-                    pixelEdge: compact ? nil : Self.artPixels(scale: displayScale), shadow: (theme.shadowSoft, 8, 6)
+                    pixelEdge: ImagePipeline.cardEdge, shadow: (theme.shadowSoft, 8, 6)
                 )
                     .padding(.bottom, 4)
                 CardText(card: card, weight: .semibold, spacing: 4)
@@ -44,10 +36,9 @@ struct CardRow: View {
     let card: Card
 
     @Environment(AppModel.self) private var app
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        Button { app.activate(card, displayScale: displayScale) } label: {
+        Button { app.activate(card) } label: {
             HStack(spacing: Metrics.rowSpacing) {
                 ArtworkView(url: card.thumbnail, size: Metrics.rowArt, round: card.kind == .artist)
                 CardText(card: card, weight: .medium, spacing: 2)
@@ -142,7 +133,7 @@ struct CardGrid: View {
             spacing: Metrics.cardGap * 2
         ) {
             ForEach(cards.indices, id: \.self) { index in
-                CardView(card: cards[index], width: cell, compact: compact)
+                CardView(card: cards[index], width: cell)
             }
         }
         .padding(.horizontal, Metrics.pagePadding)

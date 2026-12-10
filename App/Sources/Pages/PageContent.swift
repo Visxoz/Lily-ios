@@ -56,6 +56,12 @@ struct PageContent: View {
         var key: String { width.map { "\(url):w\($0)" } ?? url }
     }
 
+    private nonisolated struct PrefetchKey: Hashable {
+        let route: Route
+        let cards: Int
+        let replacements: Int
+    }
+
     var body: some View {
         // Read once, as a top artist's header is built afresh each time
         let header = shownHeader
@@ -114,8 +120,8 @@ struct PageContent: View {
                 Self.backdrops[source.key] = found
             }
         }
-        // The cards' art is fetched as the page is built, rather than as each scrolls in, and stops once it is left.
-        .task(id: [cardCount, model?.replacements ?? 0]) { await prefetchArt() }
+        // First-viewport cards prefetch off-main, cancelled when the view disappears or its route changes
+        .task(id: PrefetchKey(route: route, cards: cardCount, replacements: model?.replacements ?? 0)) { await prefetchArt() }
         .task {
             try? await Task.sleep(for: .seconds(Self.arrival))
             arrived = true
@@ -264,7 +270,7 @@ struct PageContent: View {
                     }
                     .skeleton()
                     .task(id: model?.step) {
-                        guard route.pagesOnScroll else { return }
+                        guard route.pagesOnScroll, model?.loadsWhole(in: app) != true else { return }
                         // A step that pushes these off screen cancels this before it asks for the next.
                         await Task.yield()
                         guard !Task.isCancelled else { return }
@@ -338,32 +344,23 @@ struct PageContent: View {
         }
     }
 
-    /// Song rows load their own art as they come on screen, so a long playlist's isn't all downloaded at once. The
-    /// chips and the top result draw none of this art, or their own, so they are left out.
+    /// Prefetches only first-viewport cards on unmetered power-normal Wi-Fi, skipping search and scroll-paged lists
     private func prefetchArt() async {
-        // Each step would ask again for every card so far; these cards load their own as they scroll in.
-        guard !route.pagesOnScroll else { return }
+        guard !route.pagesOnScroll, !route.isSearch, !app.skipsPrefetch else { return }
         // The first screen's own loads go first, so none is asked for twice.
         try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !app.skipsPrefetch else { return }
         let layout = libraryLayout
         let width = frame.width - 2 * Metrics.pagePadding
-        // At the size each section draws, as the art URL names it
-        let cardEdge = CardView.artPixels(scale: displayScale)
-        let gridEdge = layout?.artPixels(width: width, scale: displayScale) ?? cardEdge
-        var cards: [String] = []
-        var grids: [String] = []
-        for section in page.sections {
-            guard case .cards(let s) = section, [.carousel, .grid, .speedDial].contains(s.layout) else { continue }
-            let grid = s.layout == .grid
-            // Only what a cut preview shows, cut as SectionRows does
-            let cut = layout?.preview(section, list: sortedList(section), width: width)
-            let urls = (cut ?? s.cards).compactMap(\.thumbnail)
-            if grid && gridEdge != cardEdge { grids += urls } else { cards += urls }
-        }
-        // Page order when one size, else Library's pinned carousel on top first
-        await ImagePipeline.shared.prefetch(cards, pixelEdge: cardEdge)
-        await ImagePipeline.shared.prefetch(grids, pixelEdge: gridEdge)
+        let sections = shownSections.map { page.sections[$0] }
+        let firstGrid = sections.first { if case .cards(let s) = $0 { s.layout == .grid } else { false } }
+        let cutCount = firstGrid.flatMap { layout?.preview($0, list: sortedList($0), width: width)?.count }
+        let options = ArtworkPrefetch.Options(
+            carousels: 2,
+            gridLimit: min(cutCount ?? 6, 6),
+            gridIsSmall: layout == .list
+        )
+        await ArtworkPrefetch.prefetch(sections, options: options)
     }
 
     /// Layout of the Library lists this page shows, nil for any other page
@@ -377,18 +374,21 @@ struct PageContent: View {
     }
 
     private func tintSource(_ header: PageHeader?, bannerWidth: Int?) -> TintSource? {
-        guard let header, let url = header.thumbnail, !header.banner || bannerWidth != nil else { return nil }
-        let artPixels = ArtworkImage.pixels(edge: PageHeaderView.artEdge(header, topInset: frame.top), scale: displayScale)
-        // A square photo fills a banner's width, so wide screens don't stretch it
-        // shortcut: the open Duo decodes the unseen height too, about 13 MB, cut it in ImagePipeline if memory tells
-        let pixels = topArtist == nil ? artPixels : max(artPixels, bannerWidth ?? 0)
-        return TintSource(url: url, pixels: pixels, width: bannerWidth)
+        guard let header, let url = header.thumbnail else { return nil }
+        if header.banner {
+            // Wait for the measured width so ImagePipeline asks Google FIFE for a server-side smart crop
+            guard let bannerWidth else { return nil }
+            let rawHeight = max(Int((PageHeaderView.artEdge(header, topInset: frame.top) * displayScale).rounded(.up)), ImagePipeline.smallEdge)
+            let heightPixels = ImagePipeline.quantised(rawHeight)
+            return TintSource(url: url, pixels: heightPixels, width: bannerWidth)
+        }
+        return TintSource(url: url, pixels: ImagePipeline.playerEdge, width: nil)
     }
 
-    /// A banner's width in pixels, which its decode and the tint's are cut to so they share it; none until measured.
+    /// A banner's quantised width in pixels, shared by its decode and tint, none until measured
     private func bannerPixelWidth(_ header: PageHeader?) -> Int? {
         guard header?.banner == true, frame.width > 0 else { return nil }
-        return Int((frame.width * displayScale).rounded(.up))
+        return ImagePipeline.quantised(Int((frame.width * displayScale).rounded(.up)))
     }
 }
 

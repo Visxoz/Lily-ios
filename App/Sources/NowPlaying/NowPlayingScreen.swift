@@ -84,7 +84,10 @@ struct NowPlayingScreen: View {
         .onDisappear {
             app.nowPlayingShown = false
             app.player.showsLyrics = false
+            app.player.setNowPlayingVisible(false)
         }
+        // Only the pager layout shows tall motion, keeping Duo side-by-side and stand from fetching both shapes
+        .onChange(of: showsTallMotion && scenePhase != .background, initial: true) { app.player.setNowPlayingVisible($1) }
         // Here, as folding swaps lyrics views in no set order, off once locked as the screen stays up
         .onChange(of: lyricsShown && scenePhase != .background, initial: true) { app.player.showsLyrics = $1 }
         .modifier(FoldToScrub(isSideBySide: layout == .sideBySide))
@@ -95,10 +98,14 @@ struct NowPlayingScreen: View {
         return sizeClass == .regular && shape.isStood ? .stand : .pager
     }
 
-    /// The player's, from its first frame, so the screen opens laid out for it; on a regular width only once measured,
-    /// or the pager guessed at first would start it only to fade it out.
+    private var showsTallMotion: Bool {
+        layout == .pager && (shape.measured || sizeClass == .compact) && !reduceMotion
+    }
+
+    /// The player's, from its first frame, so the screen opens laid out for it, on a regular width only once measured,
+    /// or the pager guessed at first would start it only to fade it out
     private var tallClip: MotionClip? {
-        layout == .pager && (shape.measured || sizeClass == .compact) && !reduceMotion ? app.player.motionClip : nil
+        showsTallMotion ? app.player.motionClip : nil
     }
 
     private var tallMotionShown: Bool {

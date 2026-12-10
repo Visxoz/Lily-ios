@@ -67,15 +67,6 @@ extension LibraryLayout {
         let count = 2 * Metrics.cardColumns(width: width, compact: true).count
         return shown.cards.count > count ? Array(shown.cards.prefix(count)) : nil
     }
-
-    /// The decode its grid sections draw, so a prefetch asks for the same
-    func artPixels(width: CGFloat, scale: CGFloat) -> Int {
-        switch self {
-        case .grid: CardView.artPixels(scale: scale)
-        case .compact: ArtworkImage.pixels(edge: Metrics.cardColumns(width: width, compact: true).cell, scale: scale)
-        case .list: ArtworkImage.pixels(edge: Metrics.rowArt, scale: scale)
-        }
-    }
 }
 
 private struct SectionTrack: View {

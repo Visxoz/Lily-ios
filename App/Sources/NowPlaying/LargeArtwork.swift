@@ -19,9 +19,21 @@ struct LargeArtwork: View {
     var body: some View {
         GeometryReader { space in
             let edge = min(space.size.width, space.size.height)
-            ArtworkView(url: track.thumbnail, size: edge, radius: Self.radius, pixelEdge: ImagePipeline.playerEdge, shadow: (theme.shadowSoft, 16, 8))
+            let hidden = stillHidden && shift == 0
+            // Skip fetching player-size still art while tall motion covers it, keeping RAM hits so fade-out stays smooth
+            let artURL: String? = if hidden {
+                track.thumbnail.flatMap {
+                    ImagePipeline.shared.cachedImage(for: $0, pixelEdge: ImagePipeline.playerEdge) != nil ? $0 : nil
+                }
+            } else {
+                track.thumbnail
+            }
+            ArtworkView(
+                url: artURL, size: edge, radius: Self.radius, pixelEdge: ImagePipeline.playerEdge,
+                shadow: (theme.shadowSoft, 16, 8), cachedOnly: stillHidden
+            )
                 // Shown while dragged, so the swipe has something to follow over the tall clip.
-                .opacity(stillHidden && shift == 0 ? 0 : 1)
+                .opacity(hidden ? 0 : 1)
                 .animation(MotionArtworkView.fade, value: stillHidden)
                 .overlay {
                     if moves {

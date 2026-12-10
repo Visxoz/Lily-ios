@@ -12,9 +12,9 @@ struct PageHeaderView: View {
     let backdrop: PageBackdrop?
     /// The navigation bar's height, which a banner reaches up under.
     let topInset: CGFloat
-    /// The banner's width in pixels, which its decode is cut to; nil until measured.
+    /// The banner's quantised width in pixels, which its decode is cut to, nil until measured
     let bannerPixelWidth: Int?
-    /// The banner's decode, which the page's backdrop shares, nil until known
+    /// The banner's quantised height in pixels, which the page's backdrop shares, nil until known
     let bannerPixels: Int?
     /// Under iPhone Duo's column of tabs only; elsewhere it would mirror the banner into the pull to refresh's space.
     let extendsBanner: Bool
@@ -33,7 +33,6 @@ struct PageHeaderView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var displayScale
     @State private var fit = ActionsFit()
 
     private nonisolated static let actionsSpace = "actions"
@@ -48,7 +47,7 @@ struct PageHeaderView: View {
             if header.banner {
                 if let topResult {
                     // Shaped to its frame, so a touch on the bar above doesn't open it
-                    Button { app.activate(topResult, displayScale: displayScale) } label: { banner.contentShape(Rectangle()) }
+                    Button { app.activate(topResult) } label: { banner.contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .contextMenu { CardMenu(card: topResult) }
                 } else {
@@ -61,7 +60,7 @@ struct PageHeaderView: View {
                     } else if hasArt {
                         ArtworkView(
                             url: header.thumbnail, size: Self.artEdge(header, topInset: topInset), radius: 10,
-                            shadow: (theme.shadowDeep, 28, 14)
+                            pixelEdge: ImagePipeline.playerEdge, shadow: (theme.shadowDeep, 28, 14)
                         )
                     }
                     HeaderText(header: header, foreground: theme.text, secondary: theme.textSecondary, centred: hasArt) {}

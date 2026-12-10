@@ -2,7 +2,7 @@ import SwiftUI
 import YTMCore
 
 struct SearchScreen: View {
-    private static let suggestDelay: Duration = .milliseconds(150)
+    private static let suggestDelay: Duration = .milliseconds(280)
     private static let suggestFrom = 2
     private static let suggestionLimit = 8
 

@@ -133,6 +133,8 @@ final class AppModel {
     @ObservationIgnored private let played = TabNavigation()
     @ObservationIgnored private let search = TabNavigation()
     @ObservationIgnored var pageCache: [Route: CachedPage] = [:]
+    /// Monotonic counter stamped on every cache insert or edit
+    @ObservationIgnored var pageVersion: UInt64 = 0
     /// Shared by every screen asking for the same route.
     @ObservationIgnored var pageLoads: [Route: Task<Page, any Error>] = [:]
     /// Expired pages being fetched whole, shared by every screen showing the copy.
@@ -144,8 +146,8 @@ final class AppModel {
     /// What a save, subscribe or delete under way changes, so a second press is ignored, observed as Delete playlist
     /// and Delete from uploads hide meanwhile
     var libraryEdits: Set<String> = []
-    /// The launch's Home request, which the first load of Home takes over.
-    @ObservationIgnored var homeAhead: Task<Page, any Error>?
+    /// The launch's Home load (from fresh disk cache or network), which the first load of Home takes over.
+    @ObservationIgnored var homeAhead: Task<HomeAhead, any Error>?
     /// First-screen Home artwork prefetch, cancelled on background or page drop
     @ObservationIgnored var homeArtPrefetch: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -167,6 +169,8 @@ final class AppModel {
     /// The widget's last song, its writes so far, and the seeks and song showings it has taken in
     @ObservationIgnored var widgetShown: NowPlayingSnapshot?
     @ObservationIgnored var widgetWrites = 0
+    @ObservationIgnored var widgetArtworkAllowed = false
+    @ObservationIgnored var widgetNeedsRefresh = false
     @ObservationIgnored var widgetSeeks = 0
     @ObservationIgnored var widgetSong = 0
     /// A seek the engine's clock may not show yet, and when it was seen
@@ -184,9 +188,14 @@ final class AppModel {
 
     init() {
         let api = YTMusic.shared
-        // Detached, as the main actor builds the first frame before any task of its own runs, and first, so setting
-        // up the audio session and remote commands below doesn't hold the request back.
-        homeAhead = Task.detached(priority: .userInitiated) { [api] in try await api.page(.home) }
+        // Detached, as the main actor builds the first frame before any task of its own runs, serving fresh disk Home
+        // with zero wire bytes when valid, else starting the network request immediately.
+        homeAhead = Task.detached(priority: .userInitiated) { [api] in
+            if await api.auth.isSignedIn, let cached = await Self.freshSavedHome() {
+                return HomeAhead(page: cached.page, fetchedAt: cached.fetchedAt, fromDisk: true)
+            }
+            return HomeAhead(page: try await api.page(.home), fetchedAt: .now, fromDisk: false)
+        }
         self.api = api
         settings = .shared
         history = .shared
@@ -206,6 +215,12 @@ final class AppModel {
         }
     }
 
+    /// True when speculative artwork prefetching should stand down to save data or battery
+    var skipsPrefetch: Bool {
+        player.downloads.online != true || player.downloads.metered || player.downloads.constrained
+            || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
     /// Signed in, Home's feed is asked for at once and the launch's other requests wait for it (two seconds at most).
     func start() async {
         // Registered synchronously at launch so early song taps never miss pass renewal
@@ -222,11 +237,13 @@ final class AppModel {
         renewSignInWhenDue(after: Self.renewSignInAfter)
         let home = isSignedIn ? Task { try await fetchPage(.home) } : nil
         if let home {
-            // Wait for Home to succeed and check quality, so offline launches don't trip backoff
+            // Wait for Home to succeed and check quality, so offline launches and non-Premium accounts skip player prep
             Task { [weak self, api, generation = accountGeneration] in
                 guard (try? await home.value) != nil, let self else { return }
                 await settings.load()
-                guard generation == accountGeneration, isSignedIn, player.wantsHighQuality else { return }
+                guard generation == accountGeneration, isSignedIn, player.wantsHighQuality,
+                      !settings.value.noPremium, player.downloads.online == true
+                else { return }
                 await api.preparePremium()
             }
         }
@@ -303,15 +320,22 @@ final class AppModel {
         var sortsRead = false
         for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases, contentLocale, discordPreferences) in changes {
             if library.read { contentLocaleChanged(language: contentLocale.language, region: contentLocale.region) }
+            let wasRead = sortsRead
             if library.sorts != librarySorts {
-                if sortsRead { reorder(from: librarySorts, to: library.sorts) }
+                if wasRead { reorder(from: librarySorts, to: library.sorts) }
                 librarySorts = library.sorts
             }
             sortsRead = library.read
             if library.oldestFirst != oldestFirstShows { oldestFirstShows = library.oldestFirst }
             if library.layout != libraryLayout { libraryLayout = library.layout }
             if library.hidesListened != hidesListened { hidesListened = library.hidesListened }
-            if library.hidesPodcasts != hidesPodcasts { hidesPodcasts = library.hidesPodcasts }
+            if library.hidesPodcasts != hidesPodcasts {
+                // Turning podcasts back on drops a Library cached without them
+                if wasRead, hidesPodcasts, !library.hidesPodcasts {
+                    forget(.library)
+                }
+                hidesPodcasts = library.hidesPodcasts
+            }
             if pinned != self.pinned { self.pinned = pinned }
             if folders != self.folders {
                 self.folders = folders
@@ -370,14 +394,24 @@ final class AppModel {
 
     private static let radarReplaySongs = 300
 
-    /// One read shared by the pages asking, a failure keeping the last set so the next visit asks again
+    /// One read shared by the pages asking, serving a fresh disk copy before hitting the network
     func readLibraryArtists() async {
         guard isSignedIn, newReleases == .yourArtists, artistsReadFor != artistsAsked else { return }
         let last = songsReadFor == songsAsked ? libraryArtists : nil
+        let canUseDisk = libraryArtists == nil && artistsAsked == 0 && songsAsked == 0
         let read = artistsRead ?? Task { [api, generation = accountGeneration, asked = artistsAsked, songs = songsAsked] in
+            if canUseDisk, let saved = await LibraryArtistsCache.shared.load() {
+                guard generation == accountGeneration, !Task.isCancelled else { return }
+                (libraryArtists, artistsReadFor, songsReadFor) = (saved, asked, songs)
+                artistsRead = nil
+                return
+            }
             let artists = try? await api.libraryArtists(keeping: last)
             guard generation == accountGeneration, !Task.isCancelled else { return }
-            if let artists { (libraryArtists, artistsReadFor, songsReadFor) = (artists, asked, songs) }
+            if let artists {
+                (libraryArtists, artistsReadFor, songsReadFor) = (artists, asked, songs)
+                LibraryArtistsCache.shared.save(artists)
+            }
             artistsRead = nil
         }
         artistsRead = read
@@ -389,6 +423,7 @@ final class AppModel {
         artistsRead.take()?.cancel()
         artistsAsked += 1
         if songs { songsAsked += 1 }
+        LibraryArtistsCache.shared.clear()
     }
 
     /// Replaces `theme` only when it changes, so views reading it redraw only then.
@@ -414,11 +449,23 @@ final class AppModel {
         artwork = colours
     }
 
+    private static let accountCheckedAtKey = "Lily.accountCheckedAt"
+    private static let accountRefreshEvery: TimeInterval = 24 * 60 * 60
+
     /// A signed-out menu leaves the sign-in to `checkSignIn`, which its answer sets off.
-    func refreshAccount() async {
+    func refreshAccount(force: Bool = false) async {
         guard isSignedIn else {
             account = nil
             return
+        }
+        await settings.load()
+        if !force, let saved = settings.value.account,
+           let checked = UserDefaults.standard.object(forKey: Self.accountCheckedAtKey) as? Date {
+            let age = Date.now.timeIntervalSince(checked)
+            if age >= 0, age < Self.accountRefreshEvery {
+                if account == nil { account = saved }
+                return
+            }
         }
         let generation = accountGeneration
         let found: Account?
@@ -435,6 +482,7 @@ final class AppModel {
             kept.account = found
             kept.keepPins(for: found)
             if kept != settings.value { settings.value = kept }
+            UserDefaults.standard.set(Date.now, forKey: Self.accountCheckedAtKey)
         }
         account = found
     }
@@ -458,7 +506,7 @@ final class AppModel {
             return
         }
         // A renewed session has its name and picture back.
-        if account == nil { await refreshAccount() }
+        if account == nil { await refreshAccount(force: true) }
         // Answers arriving meanwhile wait, so the cookie isn't checked at each.
         try? await Task.sleep(for: Self.signInRecheckAfter)
     }
@@ -477,6 +525,7 @@ final class AppModel {
     private func contentLocaleChanged(language: String?, region: String?) {
         let changed = api.setContentLocale(language: language, region: region)
         guard changed.language || changed.region else { return }
+        Self.clearHomeCacheLocale()
         api.forgetSavedContentPages()
         dropPages()
         if changed.language { libraryArtistsChanged(songs: true) }
@@ -486,6 +535,8 @@ final class AppModel {
     func accountChanged(quietly: Bool = false) async {
         // First, so the last account's pins are gone before anything waits.
         account = nil
+        UserDefaults.standard.removeObject(forKey: Self.accountCheckedAtKey)
+        Self.clearHomeCacheLocale()
         cancelUpload()
         await api.forgetVisitorData()
         isSignedIn = await api.auth.isSignedIn
@@ -506,7 +557,7 @@ final class AppModel {
             navigation(for: tab).routes.removeAll()
         }
         await player.accountDidChange()
-        await refreshAccount()
+        await refreshAccount(force: true)
     }
 
     func signOut(quietly: Bool = false) async {
@@ -562,8 +613,13 @@ final class AppModel {
         artworkTrim = nil
         if !hidden {
             ImagePipeline.shared.setHidden(false)
+            if widgetNeedsRefresh {
+                widgetNeedsRefresh = false
+                Task { await refreshWidgetConfiguration() }
+            }
             return
         }
+        widgetNeedsRefresh = true
         homeArtPrefetch.take()?.cancel()
         if !player.isPlaying {
             ImagePipeline.shared.setHidden(true, keeping: player.current?.thumbnail)
