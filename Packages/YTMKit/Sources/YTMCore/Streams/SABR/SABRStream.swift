@@ -19,11 +19,39 @@ final class SABRStream: Sendable {
     static let maxStalls = 3
     static let maxRestarts = 6
     static let maxBackoff = Duration.seconds(10)
+    /// Cap on leftover bytes kept from the segment a short range stopped inside
+    static let maxBuffered: Int64 = 512 << 10
 
     private struct Segment {
         let start: Int64
         let length: Int64
         let startMs: Int64
+    }
+
+    private struct Leftover {
+        var start: Int64
+        var data: Data
+        var cursor = 0
+
+        var available: Int { data.count - cursor }
+        var end: Int64 { start + Int64(available) }
+        var isEmpty: Bool { cursor >= data.count }
+
+        mutating func take(from at: Int64, to end: Int64) -> Data? {
+            guard at >= start, at < self.end, at < end else { return nil }
+            let offset = cursor + Int(at - start)
+            let count = Int(min(end, self.end) - at)
+            let slice = data.subdata(in: offset..<(offset + count))
+            cursor = offset + count
+            start = at + Int64(count)
+            return slice
+        }
+    }
+
+    private struct Continuation {
+        var run: SABRRequest.Run
+        /// Byte offset immediately after `run`'s last segment
+        var byteEnd: Int64
     }
 
     private struct State {
@@ -37,6 +65,12 @@ final class SABRStream: Sendable {
         /// Once seen, so a request past it says the file's start is held; until then it comes with every answer
         var initLength: Int64?
         var token: Data?
+        /// Unread remainder of the segment a short range stopped inside
+        var leftover: Leftover?
+        /// Completed run kept across consecutive range calls so the first segment isn't downloaded twice
+        var continuation: Continuation?
+        /// Monotonic ID per `deliver` so a cancelled seek never overwrites a newer delivery's state
+        var deliveryID: UInt64 = 0
     }
 
     private let state: Mutex<State>
@@ -78,23 +112,49 @@ final class SABRStream: Sendable {
     private func deliver(_ range: Range<Int64>, to output: AsyncThrowingStream<Data, any Error>.Continuation) async throws {
         var at = range.lowerBound
         let end = min(range.upperBound, length)
-        var run: SABRRequest.Run?
-        var playerMs = startMs(for: at)
+        guard at < end else { return }
+        // Serve any already-downloaded remainder from the previous range call first
+        let (myID, carried): (UInt64, Data?) = state.withLock { state in
+            state.deliveryID &+= 1
+            let id = state.deliveryID
+            guard var leftover = state.leftover, let slice = leftover.take(from: at, to: end) else {
+                return (id, nil)
+            }
+            state.leftover = leftover.isEmpty ? nil : leftover
+            return (id, slice)
+        }
+        if let carried, !carried.isEmpty {
+            output.yield(carried)
+            at += Int64(carried.count)
+        }
+        if at >= end { return }
+        var (run, runByteEnd): (SABRRequest.Run?, Int64?) = state.withLock { state in
+            guard state.deliveryID == myID else { return (nil, nil) }
+            guard let continuation = state.continuation, continuation.byteEnd == at else {
+                state.continuation = nil
+                state.leftover = nil
+                return (nil, nil)
+            }
+            return (continuation.run, continuation.byteEnd)
+        }
+        var playerMs = run?.endMs ?? startMs(for: at)
         var (stalls, restarts, rejections, reloads) = (0, 0, 0, 0)
         if state.withLock({ $0.token == nil }) { await takeToken() }
         while at < end {
             try Task.checkCancellation()
-            let (request, videoId) = state.withLock { state in
+            let request = state.withLock { state in
                 state.requests += 1
                 let body = SABRRequest(
                     playerMs: playerMs, initialised: state.initLength.map { at >= $0 } ?? false, run: run, token: state.token, cookie: state.cookie,
                     contexts: state.contexts.sent, unsent: state.contexts.unsent
                 ).body(itag: itag, details: state.details)
-                return (makeRequest(state.url, number: state.requests, body: body), state.details.videoId)
+                return makeRequest(state.url, number: state.requests, body: body)
             }
             var answer = Answer()
             do {
-                try await read(request, videoId: videoId, from: &at, to: end, run: &run, answer: &answer, output: output)
+                try await read(
+                    request, deliveryID: myID, from: &at, to: end, run: &run, runByteEnd: &runByteEnd, answer: &answer, output: output
+                )
             } catch SABRFailure.status(403) where reloads == 0 {
                 // A lapsed address, which a fresh player answer replaces
                 answer.reload = true
@@ -112,6 +172,10 @@ final class SABRStream: Sendable {
                     state.details = details
                     state.cookie = nil
                     state.contexts = SABRContexts()
+                    if state.deliveryID == myID {
+                        state.continuation = nil
+                        state.leftover = nil
+                    }
                 }
                 continue
             }
@@ -120,6 +184,12 @@ final class SABRStream: Sendable {
                 guard restarts <= Self.maxRestarts else { throw SABRFailure.stalled }
                 playerMs = earlier
                 run = nil
+                runByteEnd = nil
+                state.withLock { state in
+                    guard state.deliveryID == myID else { return }
+                    state.continuation = nil
+                    state.leftover = nil
+                }
                 continue
             }
             if answer.rejected {
@@ -151,19 +221,26 @@ final class SABRStream: Sendable {
         var reload = false
     }
 
-    /// Passes on the bytes from `at` as they arrive, stopping early at `end` or once the answer started too late
+    /// Passes on the bytes from `at` as they arrive, finishing the boundary segment so its remainder and `run` carry over
     private func read(
-        _ request: URLRequest, videoId: String, from at: inout Int64, to end: Int64, run: inout SABRRequest.Run?,
-        answer: inout Answer, output: AsyncThrowingStream<Data, any Error>.Continuation
+        _ request: URLRequest, deliveryID: UInt64, from at: inout Int64, to end: Int64,
+        run: inout SABRRequest.Run?, runByteEnd: inout Int64?, answer: inout Answer,
+        output: AsyncThrowingStream<Data, any Error>.Continuation
     ) async throws {
         var reader = UMPReader()
         var segments: [Int: (header: MediaHeader, received: Int64)] = [:]
+        var leftover: Leftover?
+        var finishingId: Int?
         for try await chunk in transport(request) {
             reader.append(chunk)
             while let part = try reader.next() {
                 switch part.type {
                 case SABRPart.mediaHeader:
                     guard let header = MediaHeader(part.payload), header.itag == itag else { continue }
+                    if at >= end {
+                        saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                        return
+                    }
                     state.withLock { state in
                         if header.isInitialisation {
                             state.initLength = header.length
@@ -184,31 +261,62 @@ final class SABRStream: Sendable {
                     let position = segment.header.start + segment.received
                     segment.received += Int64(media.count)
                     segments[id] = segment
-                    guard position <= at else { throw SABRFailure.malformed }
-                    let skip = at - position
-                    if skip < Int64(media.count) {
-                        let take = min(Int64(media.count), end - position)
-                        output.yield(Data(media.dropFirst(Int(skip)).prefix(Int(take - skip))))
-                        at = position + take
-                        answer.progressed = true
+                    if at < end {
+                        guard position <= at else { throw SABRFailure.malformed }
+                        let skip = at - position
+                        if skip < Int64(media.count) {
+                            let take = min(Int64(media.count), end - position)
+                            output.yield(Data(media.dropFirst(Int(skip)).prefix(Int(take - skip))))
+                            at = position + take
+                            answer.progressed = true
+                            if at >= end {
+                                finishingId = id
+                                if take < Int64(media.count) {
+                                    let extra = media.dropFirst(Int(take))
+                                    let keep = Int(min(Int64(extra.count), Self.maxBuffered))
+                                    if keep > 0 { leftover = Leftover(start: end, data: Data(extra.prefix(keep))) }
+                                }
+                                if Int64(leftover?.available ?? 0) >= Self.maxBuffered {
+                                    saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                                    return
+                                }
+                            }
+                        }
+                    } else if id == finishingId {
+                        let expected = leftover?.end ?? end
+                        guard position == expected, Int64(leftover?.available ?? 0) + Int64(media.count) <= Self.maxBuffered else {
+                            saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                            return
+                        }
+                        if leftover == nil {
+                            leftover = Leftover(start: end, data: Data(media))
+                        } else {
+                            leftover?.data.append(contentsOf: media)
+                        }
                     }
-                    if at >= end { return }
                 case SABRPart.mediaEnd:
                     var index = part.payload.startIndex
                     guard let id = UMPReader.varint(part.payload, &index), let segment = segments.removeValue(forKey: id) else { continue }
                     guard segment.received == segment.header.length else { throw SABRFailure.malformed }
                     if let sequence = segment.header.sequence {
                         let finish = segment.header.startMs + segment.header.durationMs
+                        let segmentEnd = segment.header.start + segment.header.length
                         // Only a segment past the run counts, so one sent again can't hold off a stall
                         if var held = run, sequence == held.last + 1 {
                             held.last = sequence
                             held.endMs = finish
                             run = held
+                            runByteEnd = segmentEnd
                             answer.progressed = true
                         } else if run.map({ sequence > $0.last }) ?? true {
                             run = SABRRequest.Run(first: sequence, last: sequence, startMs: segment.header.startMs, endMs: finish)
+                            runByteEnd = segmentEnd
                             answer.progressed = true
                         }
+                    }
+                    if at >= end, finishingId == nil || id == finishingId {
+                        saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                        return
                     }
                 case SABRPart.nextRequestPolicy:
                     let fields = Protobuf.fields(of: ArraySlice(part.payload)) ?? []
@@ -238,8 +346,23 @@ final class SABRStream: Sendable {
                 }
             }
         }
+        if at >= end {
+            saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+            return
+        }
         // An answer ending part way through a part was cut off, which the loader rides out as a lost connection
         guard reader.isAtPartBoundary else { throw URLError(.networkConnectionLost) }
+    }
+
+    private func saveContinuation(run: SABRRequest.Run?, byteEnd: Int64?, leftover: Leftover?, deliveryID: UInt64) {
+        guard !Task.isCancelled else { return }
+        state.withLock { state in
+            guard state.deliveryID == deliveryID else { return }
+            state.leftover = leftover
+            if let run, let byteEnd {
+                state.continuation = Continuation(run: run, byteEnd: byteEnd)
+            }
+        }
     }
 
     /// The time `offset` plays at exactly when a known segment holds it, else a little before a guess at the file's

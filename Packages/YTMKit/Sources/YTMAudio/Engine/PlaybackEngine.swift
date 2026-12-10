@@ -39,9 +39,20 @@ actor PlaybackEngine {
     private var observers: [any NSObjectProtocol] = []
 
     var session: UInt64 = 0
-    var heard: Track?
+    var heard: Track? {
+        didSet {
+            heard?.promoteFromUpcoming(paused: paused)
+            retire(oldValue)
+        }
+    }
+
     /// The one heard, or the next once it follows on the same player.
-    var producing: Track?
+    var producing: Track? {
+        didSet {
+            producing?.promoteFromUpcoming(paused: paused)
+            retire(oldValue)
+        }
+    }
     var next: Track?
     var warmed: Warmed?
     var guessed: Warmed?
@@ -59,7 +70,9 @@ actor PlaybackEngine {
     /// Background Core ML warm-up task, cancelled on model change or shutdown
     var beatPrepareTask: Task<Void, Never>?
     var plan: FadePlan?
-    var fade: Fade?
+    var fade: Fade? {
+        didSet { retire(oldValue?.from) }
+    }
     /// Still sounding while the item skipped to opens
     var skippedFrom: Track?
     /// The item heard has ended, and the next is still opening.
@@ -75,7 +88,15 @@ actor PlaybackEngine {
     var playerRunning = false
     /// The next buffer's fade-in seconds
     var fadeInNext: Double? = PlaybackEngine.fadeInSeconds
-    var paused = false
+    var paused = false {
+        didSet {
+            heard?.loader.setPaused(paused)
+            if let producing, producing !== heard {
+                producing.loader.setPaused(paused)
+            }
+            next?.loader.setPaused(paused)
+        }
+    }
     var buffering = false
     /// Bumped by every pause and resume, so a stale delayed stop does nothing.
     var pauseToken = 0
@@ -112,6 +133,13 @@ actor PlaybackEngine {
         queue.async { self.assumeIsolated(operation) }
     }
 
+    /// Cancels a track once no active slot holds it, so a parked paced loader never leaks
+    private func retire(_ track: Track?) {
+        guard let track, track !== heard, track !== producing, track !== next,
+              track !== skippedFrom, track !== fade?.from else { return }
+        track.cancel()
+    }
+
     func emit(_ event: AudioEvent) {
         events.yield(Stamped(session: session, event: event))
     }
@@ -133,7 +161,7 @@ actor PlaybackEngine {
         self.session = session
         if blending, !paused, blend(into: item, from: seconds) { return }
         observeOutputChanges()
-        clear()
+        clear(keeping: item)
         self.paused = paused
         pauseToken += 1
         graph.setSilenced(paused)
@@ -164,8 +192,8 @@ actor PlaybackEngine {
 
     func setNext(_ item: AudioItem?, _ transition: Transition, sung: Sung = Sung(), session: UInt64) {
         guard session == self.session, heard != nil else { return }
-        dropNext()
-        next = item.flatMap { open($0, at: 0, announcingStart: false) }
+        dropNext(keeping: item)
+        next = item.flatMap { open($0, at: 0, announcingStart: false, upcoming: true) }
         nextTransition = transition
         nextSung = sung
         // The item heard ended waiting for the next, which is gone.
@@ -280,6 +308,7 @@ actor PlaybackEngine {
         cache.clear()
     }
 
+    @concurrent
     nonisolated func cachedRecords(prefix: String) async -> [Data] {
         if let records = cacheIndex.records(prefix: prefix) {
             return records

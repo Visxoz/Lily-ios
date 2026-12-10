@@ -264,9 +264,29 @@ struct StreamResolver: Sendable {
             authenticated: false,
             visitorData: visitorData,
             retries: 0,
-            fieldMask: PlayerResponse.fieldMask,
+            fieldMask: PlayerResponse.plainFieldMask,
             locale: .english
         )
+    }
+
+    /// Fetches loudness alone without the format list, for local files missing ReplayGain tags
+    func loudness(videoId: String) async throws -> Double? {
+        let visitor = try await innerTube.visitorData()
+        let client = Self.clients(cut: [], failed: Self.failedClients.withLock { $0 }).first ?? .visionOS
+        let json = try await innerTube.post(
+            "player",
+            body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],
+            client: client,
+            authenticated: false,
+            visitorData: visitor,
+            retries: 0,
+            fieldMask: PlayerResponse.loudnessFieldMask,
+            locale: .english
+        )
+        let audio = json["playerConfig", "audioConfig"]
+        guard let db = audio["loudnessDb"].double else { return nil }
+        let shift = audio["loudnessTargetLkfs"].double.map { $0 + 14 } ?? 0
+        return db + shift
     }
 
     /// The best plain-URL stream, or with `itag`, that one. A client that answers with scrambled URLs only has none.
@@ -284,4 +304,12 @@ struct StreamResolver: Sendable {
     }
 
     static let noAudio = YTMError(.unplayable, String(localized: "YouTube offered no audio the app can play."))
+}
+
+extension YTMusic {
+    /// Loudness alone, without fetching stream formats, for local files missing ReplayGain tags
+    @concurrent
+    package func loudness(videoId: String) async throws -> Double? {
+        try await StreamResolver(innerTube: innerTube, store: store).loudness(videoId: videoId)
+    }
 }

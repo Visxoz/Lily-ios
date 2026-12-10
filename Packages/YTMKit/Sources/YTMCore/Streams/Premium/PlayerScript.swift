@@ -1,6 +1,5 @@
 import Foundation
 import os
-import Synchronization
 
 /// YouTube's web player for one version, cut down to the code that unscrambles stream URLs.
 struct PlayerScript: Codable, Sendable {
@@ -10,6 +9,10 @@ struct PlayerScript: Codable, Sendable {
     let signatureTimestamp: Int
     /// `PlayerTrimmer`'s script.
     let code: String
+    /// Wall time `iframe_api` last confirmed this version, nil for files saved by older builds
+    var checkedAt: Date? = nil
+    /// ETag returned by `iframe_api` so later checks can take a 304
+    var iframeEtag: String? = nil
 
     /// Runs in the solver's warmed context for this script, reused across songs
     func solve(n: String?, signature: String?) async throws -> Solver.Solution {
@@ -17,8 +20,7 @@ struct PlayerScript: Codable, Sendable {
     }
 
     private static let iframeAPI = "https://www.youtube.com/iframe_api"
-    /// A version this build can't read, not refetched until relaunch
-    private static let unreadable = Mutex<String?>(nil)
+    private static let unreadableCap = 16
 
     /// Inputs the player must change before a new version is trusted, as it is cached until YouTube's next one.
     /// Premium formats always need the signature.
@@ -34,32 +36,60 @@ struct PlayerScript: Codable, Sendable {
 
     /// `known` or the saved script if still current, else fetched and checked
     @concurrent
-    static func load(store: FileStore, known: PlayerScript? = nil) async throws -> PlayerScript {
-        let iframe = try await fetch(iframeAPI)
+    static func load(
+        store: FileStore, known: PlayerScript? = nil, speculative: Bool = false, session: URLSession = HTTP.api
+    ) async throws -> PlayerScript {
+        let cached = known ?? store.load(PlayerScript.self, from: .player)
+        let iframeRequest = try makeRequest(iframeAPI, speculative: speculative)
+        let iframe: Data
+        let etag: String?
+        switch try await HTTP.conditionalData(for: iframeRequest, etag: cached?.iframeEtag, session: session) {
+        case .notModified(let response):
+            guard var kept = cached else {
+                throw YTMError(.parse, String(localized: "The version of YouTube's player wasn't found."))
+            }
+            kept.checkedAt = .now
+            if let freshEtag = response.value(forHTTPHeaderField: "ETag"), ETagStore.isValid(freshEtag) {
+                kept.iframeEtag = freshEtag
+            }
+            store.save(kept, to: .player)
+            return kept
+        case .modified(let data, let response):
+            iframe = data
+            etag = response.value(forHTTPHeaderField: "ETag").flatMap { ETagStore.isValid($0) ? $0 : nil }
+        }
         guard let id = playerId(inIframeAPI: String(decoding: iframe, as: UTF8.self)) else {
             throw YTMError(.parse, String(localized: "The version of YouTube's player wasn't found."))
         }
-        if let cached = known ?? store.load(PlayerScript.self, from: .player), cached.id == id { return cached }
-        if unreadable.withLock({ $0 == id }) { throw YTMError(.parse, String(localized: "This version of YouTube's player can't be read.")) }
+        if var kept = cached, kept.id == id {
+            kept.checkedAt = .now
+            kept.iframeEtag = etag
+            store.save(kept, to: .player)
+            return kept
+        }
+        if isUnreadable(id, in: store) { throw YTMError(.parse, String(localized: "This version of YouTube's player can't be read.")) }
 
         let clock = ContinuousClock()
         let started = clock.now
-        let source = try await [UInt8](fetch("https://www.youtube.com/s/player/\(id)/player_ias.vflset/en_US/base.js"))
+        let source = try await [UInt8](fetch("https://www.youtube.com/s/player/\(id)/player_ias.vflset/en_US/base.js", speculative: speculative, session: session))
         let fetched = clock.now
         let player: PlayerScript
         do {
             guard let timestamp = signatureTimestamp(in: source) else {
                 throw YTMError(.parse, String(localized: "The signature timestamp wasn't found in YouTube's player."))
             }
-            player = PlayerScript(id: id, signatureTimestamp: timestamp, code: try PlayerTrimmer.trim(source))
+            player = PlayerScript(
+                id: id, signatureTimestamp: timestamp, code: try PlayerTrimmer.trim(source),
+                checkedAt: .now, iframeEtag: etag
+            )
         } catch {
-            unreadable.withLock { $0 = id }
+            markUnreadable(id, in: store)
             throw error
         }
         let trimmed = clock.now
         // A throw may be time or memory, so only a wrong answer marks the version
         guard try await player.unscrambles() else {
-            unreadable.withLock { $0 = id }
+            markUnreadable(id, in: store)
             throw wrongAnswer
         }
         Logger.premium.info("""
@@ -68,6 +98,14 @@ struct PlayerScript: Codable, Sendable {
             """)
         store.save(player, to: .player)
         return player
+    }
+
+    static func isUnreadable(_ id: String, in store: FileStore) -> Bool {
+        store.isUnreadablePlayer(id)
+    }
+
+    static func markUnreadable(_ id: String, in store: FileStore) {
+        store.markUnreadablePlayer(id, cap: unreadableCap)
     }
 
     static func playerId(inIframeAPI text: String) -> String? {
@@ -88,75 +126,95 @@ struct PlayerScript: Codable, Sendable {
         return nil
     }
 
-    private static func fetch(_ address: String) async throws -> Data {
+    static func makeRequest(_ address: String, speculative: Bool = false) throws -> URLRequest {
         guard let url = URL(string: address) else { throw YTMError(.parse, String(localized: "The player's address couldn't be made.")) }
         var request = URLRequest(url: url)
         request.setValue(ClientProfile.browserUserAgent, forHTTPHeaderField: "User-Agent")
-        return try await HTTP.data(for: request).0
+        request.assumesHTTP3Capable = true
+        if speculative {
+            request.allowsConstrainedNetworkAccess = false
+        }
+        return request
+    }
+
+    private static func fetch(_ address: String, speculative: Bool, session: URLSession) async throws -> Data {
+        try await HTTP.data(for: try makeRequest(address, speculative: speculative), session: session).0
     }
 }
 
 /// Shared by every song, paused after a failure so a broken player isn't fetched for each
-/// Checked hourly, or once a Premium stream fails, as an old player fails once YouTube moves on
+/// Checked daily, or once a Premium stream fails, as an old player fails once YouTube moves on
 actor PlayerScripts {
     static let shared = PlayerScripts()
 
     /// Also the floor before a failing Premium stream has the player checked again.
     static let backoff: Duration = .seconds(10 * 60)
-    static let recheck: Duration = .seconds(60 * 60)
+    static let recheck: Duration = .seconds(24 * 60 * 60)
 
     private var current: (script: PlayerScript, check: Check)?
     /// Callers await it only while no player is known.
     private var loading: Task<PlayerScript, any Error>?
     private var failed: ContinuousClock.Instant?
     /// A stand-in for `PlayerScript.load` in tests.
-    private let fetch: @Sendable (FileStore, PlayerScript?) async throws -> PlayerScript
+    private let fetch: @Sendable (FileStore, PlayerScript?, Bool) async throws -> PlayerScript
 
-    init(
-        fetch: @escaping @Sendable (FileStore, PlayerScript?) async throws -> PlayerScript = {
-            try await PlayerScript.load(store: $0, known: $1)
-        }
-    ) {
+    init() {
+        fetch = { try await PlayerScript.load(store: $0, known: $1, speculative: $2) }
+    }
+
+    init(fetch: @escaping @Sendable (FileStore, PlayerScript?, Bool) async throws -> PlayerScript) {
         self.fetch = fetch
     }
 
-    func player(store: FileStore) async throws -> PlayerScript {
+    /// Speculative warm-up ahead of playback, staying off constrained networks unless the held script is suspect
+    func prepare(store: FileStore) async {
+        _ = try? await player(store: store, speculative: true)
+    }
+
+    func player(store: FileStore, speculative: Bool = false) async throws -> PlayerScript {
         let now = ContinuousClock.now
         let backingOff = failed.map { now - $0 < Self.backoff } ?? false
         if let script = current?.script {
-            // A known script keeps solving while a newer one is fetched, so no song waits for the recheck.
-            if loading == nil, !backingOff, current?.check.take(at: now) == true { refresh(store: store) }
+            let wasSuspect = current?.check.suspect == true
+            // A known script keeps solving while a newer one is fetched, so no song waits for the recheck
+            if loading == nil, !backingOff, current?.check.take(at: now) == true {
+                refresh(store: store, speculative: speculative && !wasSuspect)
+            }
             return script
         }
-        // At launch the saved script plays the first song while YouTube's version is checked, a stale one costs that
-        // song Premium at worst as its failure retries free, a failed check is due again after the back-off not an hour
+        // At launch a fresh saved script skips checking iframe_api until its 24 h TTL expires or a stream fails
         if loading == nil, let saved = store.load(PlayerScript.self, from: .player) {
-            current = (saved, Check(checked: now - Self.recheck + Self.backoff, fromDisk: true))
-            if !backingOff { refresh(store: store) }
+            let remaining = Duration.left(of: Self.recheck, since: saved.checkedAt, now: .now)
+            if remaining > .zero {
+                current = (saved, Check(checked: now - (Self.recheck - remaining), fromDisk: true))
+            } else {
+                current = (saved, Check(checked: now - Self.recheck + Self.backoff, fromDisk: true))
+                if !backingOff { refresh(store: store, speculative: speculative) }
+            }
             return saved
         }
         if backingOff {
             throw YTMError.playerUnprepared
         }
-        return try await (loading ?? refresh(store: store)).value
+        return try await (loading ?? refresh(store: store, speculative: speculative)).value
     }
 
     /// The task can't run before `loading` is set, as the actor is busy until this returns.
     @discardableResult
-    private func refresh(store: FileStore) -> Task<PlayerScript, any Error> {
+    private func refresh(store: FileStore, speculative: Bool) -> Task<PlayerScript, any Error> {
         let known = current?.script
         let task = Task {
             defer { loading = nil }
             do {
                 // Passing `known` spares decoding it from disk
-                let script = try await fetch(store, known)
+                let script = try await fetch(store, known, speculative)
                 if let old = current?.script.id, old != script.id {
                     Logger.premium.info("player \(script.id, privacy: .public) replaces \(old, privacy: .public)")
                 } else if current != nil {
                     Logger.premium.debug("the Premium player \(script.id, privacy: .public) is still current")
                 }
                 // A recheck keeps its claim's time and any failure since, which asks for the next one sooner.
-                // The saved script's back-dated check starts the hour afresh once YouTube's version is known.
+                // The saved script's check starts the 24 h clock afresh once YouTube's version is confirmed.
                 current = (script, current.flatMap { $0.check.fromDisk ? nil : $0.check } ?? Check(checked: .now))
                 failed = nil
                 return script
@@ -181,16 +239,16 @@ actor PlayerScripts {
         var checked: ContinuousClock.Instant
         /// A Premium stream failed since.
         var suspect = false
-        /// The script saved last launch, not yet checked against YouTube's.
+        /// The script saved last launch, not yet checked against YouTube's this session.
         var fromDisk = false
 
-        /// Due hourly, or after the floor once suspect, claiming it so only one runs and a failed check waits for the
-        /// next.
+        /// Due daily, immediately on suspect for a script loaded from disk, or after the floor once suspect.
         mutating func take(at now: ContinuousClock.Instant) -> Bool {
             let age = now - checked
-            guard age >= PlayerScripts.recheck || (suspect && age >= PlayerScripts.backoff) else { return false }
+            guard age >= PlayerScripts.recheck || (suspect && (fromDisk || age >= PlayerScripts.backoff)) else { return false }
             checked = now
             suspect = false
+            fromDisk = false
             return true
         }
     }

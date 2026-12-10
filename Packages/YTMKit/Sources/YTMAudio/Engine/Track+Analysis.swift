@@ -117,8 +117,16 @@ extension Track {
         // on disk and another listed after it, as the last listed waits for its padding
         if !state.complete {
             let packets = source.packets
-            guard let (last, _) = packets.packet(holding: startFrame + scanned + format.leadingFrames), last + 1 < packets.count,
-                  Int64(packets[last].offset) + Int64(packets[last].size) <= loader.available else { return nil }
+            if let (last, _) = packets.packet(holding: startFrame + scanned + format.leadingFrames), last + 1 < packets.count {
+                let needed = Int64(packets[last].offset) + Int64(packets[last].size)
+                if needed > loader.available {
+                    loader.demand(upTo: needed)
+                    return nil
+                }
+            } else {
+                demandNextRange()
+                return nil
+            }
         }
         let (wanted, total) = (Int(frames), Int(scanned))
         var meters = Meters(rate: rate, frames: wanted)
@@ -130,8 +138,17 @@ extension Track {
             mel?.add(channels, count: taken)
             fed += taken
             return fed < total
-        }) else { return nil }
+        }) else {
+            if !state.complete { demandNextRange() }
+            return nil
+        }
         return analyse(.intro, meters, frames: meters.meter.frames, mel: mel)
+    }
+
+    /// Wakes an upcoming-capped or paced loader to fetch another range for analysis
+    private func demandNextRange() {
+        let target = loader.available + StreamLoader.rangeLength
+        loader.demand(upTo: loader.total > 0 ? min(loader.total, target) : target)
     }
 
     /// The frames decoded for a window of `frames`, the model's 30 s at least while `modelling`

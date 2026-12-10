@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -152,8 +153,189 @@ private func trimmed(_ player: String) throws -> String {
 
         let cleared = check.take(at: first + PlayerScripts.backoff)
         #expect(!cleared, "the check cleared the failure")
-        let hourly = check.take(at: first + PlayerScripts.recheck)
-        #expect(hourly, "due hourly regardless")
+        let daily = check.take(at: first + PlayerScripts.recheck)
+        #expect(daily, "due daily regardless")
+        #expect(PlayerScripts.recheck == .seconds(24 * 60 * 60))
+    }
+
+    @Test func decodesOlderPlayerScriptWithoutCheckMetadata() throws {
+        let legacy = Data(#"{"id":"1234abcd","signatureTimestamp":20744,"code":"x"}"#.utf8)
+        let decoded = try JSONDecoder().decode(PlayerScript.self, from: legacy)
+        #expect(decoded.id == "1234abcd" && decoded.checkedAt == nil && decoded.iframeEtag == nil)
+
+        let fresh = PlayerScript(id: "1234abcd", signatureTimestamp: 20744, code: "x", checkedAt: Date(timeIntervalSince1970: 1_700_000_000), iframeEtag: "\"abc\"")
+        let roundTrip = try JSONDecoder().decode(PlayerScript.self, from: JSONEncoder().encode(fresh))
+        #expect(roundTrip.checkedAt == fresh.checkedAt && roundTrip.iframeEtag == "\"abc\"")
+    }
+
+    @Test func skipsIframeRecheckWithin24HoursAndRefreshesOnSuspectOrExpiry() async throws {
+        let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-ttl-\(UUID().uuidString)"))
+        let saved = PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-3600), iframeEtag: "\"e1\"")
+        store.save(saved, to: .player)
+        let fetchCount = Mutex(0)
+        let (checks, markCheck) = AsyncStream.makeStream(of: String.self)
+        let scripts = PlayerScripts { _, known, _ in
+            fetchCount.withLock { $0 += 1 }
+            markCheck.yield(known?.id ?? "none")
+            return PlayerScript(id: "1111beef", signatureTimestamp: 20_001, code: "", checkedAt: .now, iframeEtag: "\"e2\"")
+        }
+        #expect(try await scripts.player(store: store).id == "0000abcd")
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(fetchCount.withLock { $0 } == 0, "fresh within 24 h skips launch iframe_api recheck")
+        // Suspect triggers an immediate refresh on the next player lookup even though checkedAt was < 24 h ago
+        await scripts.suspect()
+        #expect(try await scripts.player(store: store).id == "0000abcd")
+        var iterator = checks.makeAsyncIterator()
+        #expect(await iterator.next() == "0000abcd", "refreshed only after suspect")
+        #expect(fetchCount.withLock { $0 } == 1)
+
+        // A stale script (>= 24 h old) refreshes immediately on cold launch
+        let staleStore = FileStore(directory: .temporaryDirectory.appending(path: "ytm-stale-\(UUID().uuidString)"))
+        let stale = PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-25 * 3600))
+        staleStore.save(stale, to: .player)
+        let (staleChecks, markStale) = AsyncStream.makeStream(of: String.self)
+        let staleScripts = PlayerScripts { _, known, _ in
+            markStale.yield(known?.id ?? "none")
+            return PlayerScript(id: "2222new2", signatureTimestamp: 20_002, code: "", checkedAt: .now)
+        }
+        #expect(try await staleScripts.player(store: staleStore).id == "0000old1")
+        var staleIterator = staleChecks.makeAsyncIterator()
+        #expect(await staleIterator.next() == "0000old1", "stale script triggers background recheck on launch")
+    }
+
+    @Test func persistsUnreadablePlayerIdsAcrossLaunchesWithCap() {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-unreadable-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory)
+        for index in 0..<20 {
+            PlayerScript.markUnreadable(String(format: "%08x", index), in: store)
+        }
+        // Flush queued writes before simulating a fresh launch with a new FileStore
+        #expect(store.exists(.playerUnreadable))
+        let relaunched = FileStore(directory: directory)
+        #expect(!PlayerScript.isUnreadable("00000000", in: relaunched), "oldest entries evicted past cap 16")
+        #expect(!PlayerScript.isUnreadable("00000003", in: relaunched))
+        #expect(PlayerScript.isUnreadable("00000004", in: relaunched), "most recent 16 entries persisted")
+        #expect(PlayerScript.isUnreadable("00000013", in: relaunched))
+    }
+
+    @Test func requestsAlwaysHintHTTP3AndOnlySpeculativePreparesOptOutOfConstrainedLinks() async throws {
+        let onDemand = try PlayerScript.makeRequest("https://www.youtube.com/iframe_api", speculative: false)
+        let speculative = try PlayerScript.makeRequest("https://www.youtube.com/iframe_api", speculative: true)
+        #expect(onDemand.assumesHTTP3Capable && onDemand.allowsConstrainedNetworkAccess)
+        #expect(speculative.assumesHTTP3Capable && !speculative.allowsConstrainedNetworkAccess)
+
+        // Suspect-triggered refresh during playback never marks the refresh speculative
+        let dir = URL.temporaryDirectory.appending(path: "ytm-ldm-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        store.save(PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "", checkedAt: .now), to: .player)
+        let (flags, markFlag) = AsyncStream.makeStream(of: Bool.self)
+        let scripts = PlayerScripts { _, _, isSpeculative in
+            markFlag.yield(isSpeculative)
+            return PlayerScript(id: "1111beef", signatureTimestamp: 20_001, code: "", checkedAt: .now)
+        }
+        #expect(try await scripts.player(store: store).id == "0000abcd")
+        await scripts.suspect()
+        #expect(try await scripts.player(store: store).id == "0000abcd")
+        var flagIter = flags.makeAsyncIterator()
+        #expect(await flagIter.next() == false, "suspect refresh stays allowed on Low Data Mode")
+
+        // Stale saved copy on launch: speculative prepare opts out, on-demand playback stays allowed
+        let staleDir = URL.temporaryDirectory.appending(path: "ytm-ldm-stale-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staleDir) }
+        let staleStore = FileStore(directory: staleDir)
+        staleStore.save(
+            PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-25 * 3600)),
+            to: .player
+        )
+        let (prepFlags, markPrep) = AsyncStream.makeStream(of: Bool.self)
+        let prepScripts = PlayerScripts { _, _, isSpeculative in
+            markPrep.yield(isSpeculative)
+            return PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now)
+        }
+        await prepScripts.prepare(store: staleStore)
+        var prepIter = prepFlags.makeAsyncIterator()
+        #expect(await prepIter.next() == true, "speculative prepare opts out of constrained networks")
+
+        let (playFlags, markPlay) = AsyncStream.makeStream(of: Bool.self)
+        let playScripts = PlayerScripts { _, _, isSpeculative in
+            markPlay.yield(isSpeculative)
+            return PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now)
+        }
+        _ = try await playScripts.player(store: staleStore)
+        var playIter = playFlags.makeAsyncIterator()
+        #expect(await playIter.next() == false, "on-demand playback refresh stays allowed on constrained networks")
+    }
+}
+
+private final class PlayerStub: URLProtocol {
+    struct Reply: Sendable {
+        let status: Int
+        let headers: [String: String]
+        let body: Data
+    }
+
+    static let replies = Mutex<[Reply]>([])
+
+    static func reset(_ replies: [Reply]) {
+        self.replies.withLock { $0 = replies }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let reply = Self.replies.withLock { $0.isEmpty ? Reply(status: 500, headers: [:], body: Data()) : $0.removeFirst() }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !reply.body.isEmpty { client?.urlProtocol(self, didLoad: reply.body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@Suite(.serialized) struct PlayerScriptLoadTests {
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PlayerStub.self]
+        return URLSession(configuration: config)
+    }()
+
+    @Test func validatesAndClearsIframeETagAcross200And304() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-player-etag-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        let iframeBody = Data(#"trustedScriptURL("https:\/\/www.youtube.com\/s\/player\/1234abcd\/www-widgetapi.vflset")"#.utf8)
+        let kept = PlayerScript(id: "1234abcd", signatureTimestamp: 20_000, code: "ok", checkedAt: .now, iframeEtag: "\"e1\"")
+
+        PlayerStub.reset([
+            // 304 with invalid ETag preserves previous ETag
+            .init(status: 304, headers: ["ETag": ""], body: Data()),
+            // 304 with valid new ETag updates it
+            .init(status: 304, headers: ["ETag": "\"e2\""], body: Data()),
+            // 200 with matching id and omitted ETag clears stale ETag
+            .init(status: 200, headers: [:], body: iframeBody),
+            // 200 with matching id and valid ETag sets it
+            .init(status: 200, headers: ["ETag": "\"e3\""], body: iframeBody),
+        ])
+
+        let after304Invalid = try await PlayerScript.load(store: store, known: kept, session: session)
+        #expect(after304Invalid.iframeEtag == "\"e1\"")
+
+        let after304Valid = try await PlayerScript.load(store: store, known: after304Invalid, session: session)
+        #expect(after304Valid.iframeEtag == "\"e2\"")
+
+        let after200Omitted = try await PlayerScript.load(store: store, known: after304Valid, session: session)
+        #expect(after200Omitted.iframeEtag == nil, "stale ETag cleared when 200 omits ETag")
+
+        let after200Valid = try await PlayerScript.load(store: store, known: after200Omitted, session: session)
+        #expect(after200Valid.iframeEtag == "\"e3\"")
     }
 }
 

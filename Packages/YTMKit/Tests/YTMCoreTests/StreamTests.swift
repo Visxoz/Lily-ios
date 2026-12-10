@@ -23,6 +23,7 @@ import Testing
     private let video = #"{"itag":248,"url":"https://r1.googlevideo.com/248","mimeType":"video/webm; codecs=\"vp9\"","bitrate":2000000}"#
     private let premium = #"{"itag":774,"signatureCipher":"s=abc&sp=sig&url=https%3A%2F%2Fr1.googlevideo.com%2F774","mimeType":"audio/webm; codecs=\"opus\"","bitrate":260000}"#
     private let heAAC = #"{"itag":139,"url":"https://r1.googlevideo.com/139","mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":50000}"#
+    private let heAACv2 = #"{"itag":139,"url":"https://r1.googlevideo.com/139v2","mimeType":"audio/mp4; codecs=\"mp4a.40.29\"","bitrate":32000}"#
     private let surround = #"{"itag":258,"url":"https://r1.googlevideo.com/258","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":384000,"audioChannels":6}"#
 
     @Test func prefersOpus() throws {
@@ -46,10 +47,12 @@ import Testing
         #expect(try stream(response(aac, opus), maxKbps: 64).itag == 251, "nothing within the cap, so the lowest Opus")
     }
 
-    @Test func skipsAACAndSurroundTheEngineRefuses() throws {
+    @Test func usesHEAACForLowQualityAndSkipsUnsupportedCodecsAndSurround() throws {
         let all = try response(heAAC, aac, surround)
-        #expect(try stream(all, maxKbps: 64).itag == 140)
-        #expect(try stream(all).itag == 140)
+        let low = try stream(all, maxKbps: AudioQuality.low.maxKbps)
+        #expect(low.itag == 139 && low.codec == .aac, "HE-AAC itag 139 picked for low quality")
+        #expect(try stream(all).itag == 140, "higher bitrate AAC-LC wins without a cap, surround skipped")
+        #expect(try stream(response(heAACv2, aac), maxKbps: 64).itag == 140, "mp4a.40.29 stays excluded")
     }
 
     @Test func fallsBackToAAC() throws {
@@ -91,8 +94,9 @@ import Testing
 
     @Test func skipsDubbedTracks() throws {
         let dubbed = #"{"itag":251,"url":"https://r1.googlevideo.com/dub","mimeType":"audio/webm; codecs=\"opus\"","bitrate":160000,"audioTrack":{"audioIsDefault":false}}"#
+        let dubbedOmittedDefault = #"{"itag":251,"url":"https://r1.googlevideo.com/dub2","mimeType":"audio/webm; codecs=\"opus\"","bitrate":165000,"audioTrack":{"id":"es.4"}}"#
         let original = #"{"itag":250,"url":"https://r1.googlevideo.com/250","mimeType":"audio/webm; codecs=\"opus\"","bitrate":70000,"audioTrack":{"audioIsDefault":true}}"#
-        #expect(try stream(response(dubbed, original)).itag == 250)
+        #expect(try stream(response(dubbed, dubbedOmittedDefault, original)).itag == 250)
     }
 
     @Test func carriesOnWithTheSameFormatOnly() throws {
@@ -235,20 +239,21 @@ import Testing
             return depth == 0
         }
 
-        let plain = PlayerResponse.fieldMask
+        let plain = PlayerResponse.plainFieldMask
+        let sabr = PlayerResponse.sabrFieldMask
+        let premiumFormat = PlayerResponse.premiumFormatMask
         let premium = PlayerResponse.premiumFieldMask
+        let loudness = PlayerResponse.loudnessFieldMask
         let tracking = PlayReport.fieldMask
-        #expect(balanced(plain))
-        #expect(balanced(premium))
-        #expect(balanced(tracking))
-        for field in [
+        for mask in [plain, sabr, premiumFormat, premium, loudness, tracking] {
+            #expect(balanced(mask))
+        }
+        let shared = [
             "status",
             "reason",
-            "errorScreen.playerErrorMessageRenderer.subreason",
-            "serverAbrStreamingUrl",
+            "errorScreen.playerErrorMessageRenderer.subreason(simpleText,runs.text)",
             "itag",
             "url",
-            "signatureCipher",
             "bitrate",
             "mimeType",
             "contentLength",
@@ -256,17 +261,28 @@ import Testing
             "loudnessDb",
             "isDrc",
             "audioChannels",
-            "audioTrack",
-            "lastModified",
-            "xtags",
+            "audioTrack(audioIsDefault,id)",
             "loudnessTargetLkfs",
-            "videoPlaybackUstreamerConfig",
-        ] {
+        ]
+        for field in shared {
             #expect(plain.contains(field))
+            #expect(sabr.contains(field))
+            #expect(premium.contains(field))
         }
-        #expect(!plain.contains("playbackTracking"))
-        #expect(!plain.contains("serviceTrackingParams"))
-        #expect(premium == plain + "," + tracking)
+        for omittedFromPlain in ["serverAbrStreamingUrl", "signatureCipher", "videoPlaybackUstreamerConfig", "lastModified", "xtags", "playbackTracking", "serviceTrackingParams"] {
+            #expect(!plain.contains(omittedFromPlain))
+        }
+        for sabrField in ["serverAbrStreamingUrl", "signatureCipher", "lastModified", "xtags", "videoPlaybackUstreamerConfig"] {
+            #expect(sabr.contains(sabrField))
+        }
+        #expect(!sabr.contains("playbackTracking"))
+        #expect(!sabr.contains("serviceTrackingParams"))
+        #expect(premium.contains("signatureCipher"))
+        for omittedFromPremium in ["serverAbrStreamingUrl", "videoPlaybackUstreamerConfig", "lastModified", "xtags"] {
+            #expect(!premium.contains(omittedFromPremium))
+        }
+        #expect(premium == premiumFormat + "," + tracking)
+        #expect(loudness == "playerConfig.audioConfig(loudnessDb,loudnessTargetLkfs)")
         for field in [
             "videostatsPlaybackUrl.baseUrl",
             "videostatsWatchtimeUrl.baseUrl",
@@ -276,5 +292,65 @@ import Testing
         ] {
             #expect(tracking.contains(field))
         }
+    }
+
+    @Test func poTokenInterpreterDiskCacheReusesAndCapsAtFourFiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "potokens-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let urls = try (0..<6).map { try #require(URL(string: "https://www.google.com/js/th/hash\($0).js")) }
+        for (index, url) in urls.prefix(4).enumerated() {
+            POTokens.cacheInterpreter("script-\(index)", for: url, in: directory)
+            // Space mtimes clearly so eviction order is deterministic
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            for file in files where (try? String(contentsOf: file, encoding: .utf8)) == "script-\(index)" {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(1_000 + index * 10))], ofItemAtPath: file.path(percentEncoded: false))
+            }
+        }
+        // Reading url[0] touches its mtime so url[1] becomes oldest
+        #expect(POTokens.cachedInterpreter(for: urls[0], in: directory) == "script-0")
+        POTokens.cacheInterpreter("script-4", for: urls[4], in: directory)
+        #expect(POTokens.cachedInterpreter(for: urls[0], in: directory) == "script-0", "touched entry kept")
+        #expect(POTokens.cachedInterpreter(for: urls[1], in: directory) == nil, "oldest untouched entry evicted")
+        #expect(POTokens.cachedInterpreter(for: urls[4], in: directory) == "script-4")
+        let kept = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "js" }
+        #expect(kept.count == POTokens.maxCachedInterpreters)
+    }
+
+    @Test func poTokenSnapshotCachesFreshScriptOnlyOnSuccessAndEvictsPoisonedDiskCopy() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "potokens-validate-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try #require(URL(string: "https://www.google.com/js/th/fresh12345678901234567890.js"))
+
+        // Fresh network script failing snapshot must not be persisted
+        await #expect(throws: BotGuardFailure.vm) {
+            _ = try await POTokens.validatedSnapshot(script: "bad-js", url: url, source: .network, in: directory) {
+                throw BotGuardFailure.vm
+            }
+        }
+        #expect(POTokens.cachedInterpreter(for: url, in: directory) == nil)
+
+        // Fresh network script succeeding snapshot is persisted
+        let attestation = try await POTokens.validatedSnapshot(script: "good-js", url: url, source: .network, in: directory) {
+            "ok-attestation"
+        }
+        #expect(attestation == "ok-attestation")
+        #expect(POTokens.cachedInterpreter(for: url, in: directory) == "good-js")
+
+        // Cancellation does not evict a healthy disk copy
+        await #expect(throws: CancellationError.self) {
+            _ = try await POTokens.validatedSnapshot(script: "good-js", url: url, source: .disk, in: directory) {
+                throw CancellationError()
+            }
+        }
+        #expect(POTokens.cachedInterpreter(for: url, in: directory) == "good-js")
+
+        // A disk-loaded script failing snapshot is evicted from disk
+        await #expect(throws: BotGuardFailure.vm) {
+            _ = try await POTokens.validatedSnapshot(script: "good-js", url: url, source: .disk, in: directory) {
+                throw BotGuardFailure.vm
+            }
+        }
+        #expect(POTokens.cachedInterpreter(for: url, in: directory) == nil, "poisoned cached script removed")
     }
 }

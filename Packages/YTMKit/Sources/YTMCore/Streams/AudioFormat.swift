@@ -31,15 +31,30 @@ struct PlayerResponse: Sendable {
         sabrConfig = json["playerConfig", "mediaCommonConfig", "mediaUstreamerRequestConfig", "videoPlaybackUstreamerConfig"].string
     }
 
-    /// Only the fields read above, so plain player answers come back small
-    static let fieldMask = "playabilityStatus(status,reason,errorScreen.playerErrorMessageRenderer.subreason),"
-        + "streamingData(serverAbrStreamingUrl,adaptiveFormats(itag,url,signatureCipher,bitrate,mimeType,contentLength,approxDurationMs,loudnessDb,isDrc,audioChannels,audioTrack,lastModified,xtags)),"
-        + "playerConfig(audioConfig(loudnessDb,loudnessTargetLkfs),mediaCommonConfig.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig)"
+    private static let playabilityMask =
+        "playabilityStatus(status,reason,errorScreen.playerErrorMessageRenderer.subreason\(FieldMasks.textPlain))"
+    private static let plainFormatFields =
+        "itag,url,bitrate,mimeType,contentLength,approxDurationMs,loudnessDb,isDrc,audioChannels,audioTrack(audioIsDefault,id)"
+    private static let audioConfigFields = "audioConfig(loudnessDb,loudnessTargetLkfs)"
 
-    /// Signed-in answers also carry play-report URLs and the session check
-    static let premiumFieldMask = fieldMask
-        + ",playbackTracking(videostatsPlaybackUrl.baseUrl,videostatsWatchtimeUrl.baseUrl,videostatsScheduledFlushWalltimeSeconds,videostatsDefaultFlushIntervalSeconds)"
-        + ",responseContext.serviceTrackingParams"
+    /// Loudness alone, without streaming formats
+    static let loudnessFieldMask = "playerConfig.\(audioConfigFields)"
+
+    /// Plain client answers, omitting SABR and cipher fields
+    static let plainFieldMask =
+        "\(playabilityMask),streamingData.adaptiveFormats(\(plainFormatFields)),\(loudnessFieldMask)"
+
+    /// Signed-out web client answers that may serve scrambled URLs or SABR
+    static let sabrFieldMask =
+        "\(playabilityMask),streamingData(serverAbrStreamingUrl,adaptiveFormats(\(plainFormatFields),signatureCipher,lastModified,xtags)),"
+        + "playerConfig(\(audioConfigFields),mediaCommonConfig.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig)"
+
+    /// Signed-in web answers without SABR fields or play-report URLs
+    static let premiumFormatMask =
+        "\(playabilityMask),streamingData.adaptiveFormats(\(plainFormatFields),signatureCipher),\(loudnessFieldMask)"
+
+    /// Signed-in webRemix answers also carry play-report URLs and the session check, without SABR fields
+    static let premiumFieldMask = "\(premiumFormatMask),\(PlayReport.fieldMask)"
 
     /// English words tell an age gate from the bot check sharing its status,
     /// and try again later or content isn't available mean throttling, or a client YouTube stopped serving
@@ -61,7 +76,7 @@ struct Format: Sendable, Hashable {
     let signatureCipher: String?
     /// In bits per second.
     let bitrate: Int
-    /// Nil for audio the engine doesn't decode, such as HE-AAC.
+    /// Nil for audio the engine doesn't decode, such as HE-AAC v2.
     let codec: AudioCodec?
     let contentLength: Int64?
     let durationSeconds: Double?
@@ -100,11 +115,10 @@ struct Format: Sendable, Hashable {
         !isDrc && channels.map { $0 <= 2 } ?? true && isDefaultAudio
     }
 
-    /// Opus in WebM, or AAC-LC in MP4: the quotes keep out `mp4a.40.29`, and HE-AAC (`mp4a.40.5`, itag 139) is left
-    /// out.
+    /// Opus in WebM, or AAC-LC and HE-AAC in MP4, quotes keeping out `mp4a.40.29`
     private static func codec(mime: String) -> AudioCodec? {
         if mime.hasPrefix("audio/webm"), mime.contains("opus") { return .opus }
-        if mime.hasPrefix("audio/mp4"), mime.contains("\"mp4a.40.2\"") { return .aac }
+        if mime.hasPrefix("audio/mp4"), mime.contains("\"mp4a.40.2\"") || mime.contains("\"mp4a.40.5\"") { return .aac }
         return nil
     }
 }

@@ -5,20 +5,18 @@ extension PlaybackEngine {
         let item: AudioItem
         let loader: StreamLoader
         let task: Task<Void, Never>
-        /// A read to the end is under way
-        var whole = false
 
         func serves(_ other: AudioItem) -> Bool {
-            item.url == other.url && item.cacheKey == other.cacheKey
+            !other.url.isFileURL && item.cacheKey == other.cacheKey && item.contentLength == other.contentLength
         }
     }
 
-    /// Replaces the last of its kind, never a whole read under way, whose part file would go
+    /// Replaces the last of its kind
     func warm(_ item: AudioItem, guess: Bool = false) {
-        if !guess, let warmed, warmed.whole, !warmed.task.isCancelled, !warmed.loader.isComplete { return }
         // The guess became next
         if !guess, let guessed, guessed.serves(item) {
-            Self.replace(&warmed, with: guessed)
+            guessed.loader.update(with: item)
+            Self.replace(&warmed, with: Warmed(item: item, loader: guessed.loader, task: guessed.task))
             self.guessed = nil
             return
         }
@@ -30,39 +28,28 @@ extension PlaybackEngine {
         if guess { Self.replace(&guessed, with: warming) } else { Self.replace(&warmed, with: warming) }
     }
 
-    /// True once whole, a cancel keeps what it read
-    func warmWhole(_ item: AudioItem) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        warm(item)
-        guard let warmed, warmed.serves(item), !warmed.loader.isComplete else {
-            return cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil
-        }
-        let (loader, before) = (warmed.loader, warmed.task)
-        let task = Task { [self] in
-            await before.value
-            guard !Task.isCancelled, !loader.isComplete else { return }
-            _ = await loader.run(source: source, delivering: false)
-        }
-        self.warmed = Warmed(item: warmed.item, loader: loader, task: task, whole: true)
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        // Done, so a later warm may replace it
-        if self.warmed?.task == task { self.warmed?.whole = false }
-        return loader.isComplete
-    }
-
-    /// Keeps a dropped next item's download as the warm-up, so reopening it carries on from disk. An existing
-    /// warm-up, for the item now likely next, wins.
-    func keepWarm(_ track: Track) {
+    /// Keeps a dropped next item's download as the warm-up, so reopening it carries on from disk. Replaces a tiny
+    /// warm-up when this partial download already holds more bytes, unless it serves `incoming`.
+    func keepWarm(_ track: Track, keeping incoming: AudioItem? = nil) {
         let task = track.download
         track.cancel()
-        guard warmed == nil, let task, !track.loader.isComplete, track.failure == nil, track.item.contentLength > 0 else { return }
-        warmed = Warmed(item: track.item, loader: track.loader, task: task)
+        guard let task, !track.loader.isComplete, track.failure == nil, track.item.contentLength > 0, !track.item.url.isFileURL else {
+            return
+        }
+        if let existing = warmed {
+            if let incoming, existing.serves(incoming) { return }
+            guard existing.loader.available <= StreamLoader.warmLength, track.loader.available > existing.loader.available else {
+                return
+            }
+            Self.replace(&warmed, with: Warmed(item: track.item, loader: track.loader, task: task))
+        } else {
+            warmed = Warmed(item: track.item, loader: track.loader, task: task)
+        }
     }
 
-    /// Stops a whole read, so the download carries on from it
     func takeWarmed(_ item: AudioItem) -> Warmed? {
         guard let taken = Self.take(item, from: &warmed) ?? Self.take(item, from: &guessed) else { return nil }
-        if taken.whole { taken.task.cancel() }
+        taken.loader.update(with: item)
         return taken
     }
 

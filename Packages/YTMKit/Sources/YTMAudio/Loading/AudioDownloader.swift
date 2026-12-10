@@ -38,17 +38,34 @@ public actor AudioDownloader {
         AudioCache.recordedKeys(in: playCache)
     }
 
+    /// Adopts a whole copy from the play cache with no network request, dropping duplicate cached formats
+    package func adoptPlayCache(cacheKey: String, contentLength: Int64? = nil) -> Bool {
+        if cache.hasComplete(cacheKey: cacheKey, contentLength: contentLength) {
+            removePlayCacheCopies(of: cacheKey)
+            return true
+        }
+        let played = playCache.appending(path: AudioCache.safeName(cacheKey))
+        guard AudioCache.isWhole(played, length: contentLength ?? 0), cache.adopt(played, as: cacheKey) else {
+            return false
+        }
+        removePlayCacheCopies(of: cacheKey)
+        return true
+    }
+
     /// Throws `CancellationError` when cancelled and `AudioFailure` otherwise.
     public func download(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
         if cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil { return }
         // A song played lately may already be whole in the play cache
-        let played = playCache.appending(path: AudioCache.safeName(item.cacheKey))
-        if !(AudioCache.isWhole(played, length: item.contentLength) && cache.adopt(played, as: item.cacheKey)) {
+        if !adoptPlayCache(cacheKey: item.cacheKey, contentLength: item.contentLength) {
             try await fetch(item, progress: progress)
+            removePlayCacheCopies(of: item.cacheKey)
         }
-        // The download plays in place of the song in any format, so those would only take room under the cap
-        guard let dash = item.cacheKey.lastIndex(of: "-") else { return }
-        for copy in AudioCache.cachedFiles(in: playCache, prefix: String(item.cacheKey[...dash])) {
+    }
+
+    /// The download plays in place of the song in any format, so play-cache copies only take room under the cap
+    private func removePlayCacheCopies(of cacheKey: String) {
+        guard let dash = cacheKey.lastIndex(of: "-") else { return }
+        for copy in AudioCache.cachedFiles(in: playCache, prefix: String(cacheKey[...dash])) {
             try? FileManager.default.removeItem(at: copy)
         }
     }

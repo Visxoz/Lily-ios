@@ -46,6 +46,10 @@ final class Track {
     private var seekRun: (source: any PacketSource, start: Int64, parsed: Int64)?
     /// A seek run failed to parse, so later seeks wait for the bytes from the start
     private var runsFail = false
+    /// Cached packet cursor so playback byte lookups stay O(1) while playing forward
+    private var byteCursor: (firstFrame: Int64, index: Int, startFrame: Int64) = (0, 0, 0)
+    /// Last playback byte reported to the loader, avoiding redundant lock wakes on the same packet
+    private var lastPlaybackByte: Int64?
     private static let pullLength = 256 << 10
 
     /// `modelling` with a beat model, so analyses kept from before it are made afresh
@@ -145,6 +149,12 @@ final class Track {
         for task in beatTasks { task.cancel() }
     }
 
+    /// Lifts the upcoming download cap once the track takes the floor so playback never stalls on it
+    func promoteFromUpcoming(paused: Bool) {
+        loader.setUpcomingCap(nil)
+        loader.setPaused(paused)
+    }
+
     /// With no decoder yet nothing more can play, with one it plays what it has and ends
     func fail(_ failure: AudioFailure) {
         if self.failure == nil {
@@ -178,6 +188,10 @@ final class Track {
                 bufferFormat = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 2)
                 self.decoder = decoder
             }
+            // Containers with moov at the end or large tags need bytes past the default cushion before decoding starts
+            if decoder == nil {
+                loader.demand(upTo: parsed + 1)
+            }
         } catch {
             fail(error as? AudioFailure ?? .damaged)
         }
@@ -195,6 +209,12 @@ final class Track {
         let target = Int64((seconds * decoder.sampleRate).rounded())
         decoder.seek(to: target)
         resampler?.reset(origin: outputFrames(target))
+        let codecFrame = target + (source?.format?.leadingFrames ?? 0)
+        let offset = seekRun.flatMap { byteOffset(for: codecFrame, in: $0.source.packets) }
+            ?? source.flatMap { byteOffset(for: codecFrame, in: $0.packets) }
+            ?? 0
+        lastPlaybackByte = offset
+        loader.setPlaybackByte(offset)
     }
 
     /// Through any deck, fed until it has its look-ahead, then dropped once drained or played out
@@ -224,6 +244,7 @@ final class Track {
 
     func consume(_ count: Int) {
         if let deck { deck.consume(count) } else { consumeSource(count) }
+        updatePlaybackByte()
     }
 
     private func consumeSource(_ count: Int) {
@@ -273,6 +294,12 @@ final class Track {
             if supply == .ended || (supply == .waiting && failure != nil) {
                 finished = true
                 return .ended
+            }
+            if supply == .waiting {
+                let held = seekRun.map { loader.runEnd(from: $0.start) } ?? max(parsed, loader.available)
+                loader.demand(upTo: held + 1)
+            } else if case .frames = supply {
+                updatePlaybackByte()
             }
             return supply
         } catch {
@@ -341,6 +368,8 @@ final class Track {
                 if seekRun?.start != point.offset {
                     seekRun = (source.resumed(at: point), point.offset, point.offset)
                     loader.readPosition = point.offset
+                    lastPlaybackByte = point.offset
+                    loader.setPlaybackByte(point.offset)
                 }
             } else {
                 leaveRun()
@@ -374,12 +403,45 @@ final class Track {
         }
     }
 
-    /// A seek run's packets lie in the bytes held from its start, and its padding is never known
+    /// A seek run's packets lie in the bytes held from its start, long files that skip the prefix finish on the run
     private var decodingState: PacketDecoder.SourceState {
         guard let run = seekRun else { return state }
+        let available = loader.runEnd(from: run.start)
+        let complete = loader.skipsPrefix && loader.total > 0 && run.parsed >= loader.total && available >= loader.total
         return PacketDecoder.SourceState(
-            packets: run.source.packets, available: loader.runEnd(from: run.start), complete: false, trailingFrames: 0
+            packets: run.source.packets, available: available, complete: complete,
+            trailingFrames: complete ? run.source.trailingFrames : 0
         )
+    }
+
+    private func updatePlaybackByte() {
+        guard let source, let format = source.format else { return }
+        let packets = seekRun?.source.packets ?? source.packets
+        let codecFrame = nativeFrames(position) + format.leadingFrames
+        if let offset = byteOffset(for: codecFrame, in: packets), offset != lastPlaybackByte {
+            lastPlaybackByte = offset
+            loader.setPlaybackByte(offset)
+        }
+    }
+
+    private func byteOffset(for codecFrame: Int64, in packets: PacketIndex) -> Int64? {
+        guard codecFrame >= packets.firstFrame, codecFrame < packets.firstFrame + packets.frames, packets.count > 0 else { return nil }
+        if byteCursor.firstFrame != packets.firstFrame || byteCursor.index >= packets.count || codecFrame < byteCursor.startFrame {
+            byteCursor = (packets.firstFrame, 0, packets.firstFrame)
+        }
+        var index = byteCursor.index
+        var frame = byteCursor.startFrame
+        while index < packets.count {
+            let entry = packets[index]
+            let end = frame + Int64(entry.frames)
+            if codecFrame < end {
+                byteCursor = (packets.firstFrame, index, frame)
+                return Int64(entry.offset) + Int64(entry.size)
+            }
+            frame = end
+            index += 1
+        }
+        return nil
     }
 
     /// Complete once every byte has been both downloaded and read by the container

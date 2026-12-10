@@ -171,9 +171,9 @@ final class PacketDecoder {
         outputFrame = start
     }
 
-    /// In frames; nil until every packet is listed.
+    /// In frames, nil until every packet is listed
     func length(of state: SourceState) -> Int64? {
-        state.complete ? max(state.packets.frames - leadingFrames - state.trailingFrames, 0) : nil
+        state.complete ? max(state.packets.firstFrame + state.packets.frames - leadingFrames - state.trailingFrames, 0) : nil
     }
 
     /// Exact to the item frame: decodes from before it with a pre-roll and drops the frames ahead of it.

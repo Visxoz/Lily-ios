@@ -93,7 +93,7 @@ final class AudioCache {
             }
         }
 
-        /// Nil until the cache has scanned its folder once; drops names whose files are gone on disk
+        /// Nil until the cache has scanned its folder once, drops names whose files are gone on disk
         func records(prefix: String) -> [Data]? {
             let prefix = AudioCache.safeName(prefix)
             guard let matches = names.withLock({ names -> Set<String>? in
@@ -154,6 +154,11 @@ final class AudioCache {
     static func isWhole(_ url: URL, length: Int64) -> Bool {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
         return size > 0 && (length <= 0 || Int64(size) == length)
+    }
+
+    /// Whether a complete copy is on disk without updating its modification time
+    func hasComplete(cacheKey: String, contentLength: Int64? = nil) -> Bool {
+        Self.isWhole(file(for: cacheKey), length: contentLength ?? 0)
     }
 
     /// The complete file for `key`, marked as just played.

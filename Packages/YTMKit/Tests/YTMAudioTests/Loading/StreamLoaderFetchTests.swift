@@ -127,4 +127,181 @@ struct StreamLoaderFetchTests {
         #expect(try Data(contentsOf: cached) == file)
         #expect(source.noted.isEmpty)
     }
+
+    @Test func finishesConsumingFetchStreamAtRangeEndInsteadOfCancelling() async throws {
+        let file = file(megabytes: 2)
+        let probe = DrainProbe()
+        let base = try AudioItem.fixture("song", length: file.count)
+        let item = AudioItem(
+            id: base.id, url: base.url, headers: [:], contentLength: base.contentLength, cacheKey: base.cacheKey, loudnessDB: 0,
+            refresh: base.refresh,
+            fetch: { range in
+                let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
+                let task = Task {
+                    let end = min(range.upperBound, Int64(file.count))
+                    var offset = range.lowerBound
+                    while offset < end {
+                        let next = min(offset + Fetches.piece, end)
+                        continuation.yield(file.subdata(in: Int(offset)..<Int(next)))
+                        offset = next
+                    }
+                    // Simulate SABR finishing its boundary segment and saving continuation after yielding `end`
+                    try? await Task.sleep(for: .milliseconds(20))
+                    if !Task.isCancelled {
+                        probe.recordSaved()
+                    }
+                    continuation.finish()
+                }
+                continuation.onTermination = { termination in
+                    if case .cancelled = termination {
+                        probe.recordCancelled()
+                    }
+                    task.cancel()
+                }
+                return stream
+            }
+        )
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let driver = try FetchDriver(item: item, directory: directory, paced: true)
+        await driver.setPaused(true)
+        await driver.start(source: source)
+        for _ in 0..<200 where probe.counts.saved == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await driver.available() == StreamLoader.initialRangeLength)
+        let counts = probe.counts
+        #expect(counts.saved == 1 && counts.cancelled == 0, "drains fetch stream cleanly so SABR saves its continuation")
+        await driver.cancel()
+        _ = await driver.finish()
+    }
+
+    @Test func demandFloorsFetchRangeInsteadOfThrashingSingleBytes() async throws {
+        let file = file(megabytes: 4)
+        let fetches = Fetches(file)
+        let item = try item(fetches, length: file.count)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let driver = try FetchDriver(item: item, directory: directory, paced: true)
+        await driver.setPaused(true)
+        await driver.start(source: source)
+        for _ in 0..<200 where await driver.available() < StreamLoader.initialRangeLength {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(fetches.asked == [0..<StreamLoader.initialRangeLength])
+
+        // Demanding 1 byte past available must floor the fetch to the next paced range, never 1 byte
+        await driver.demand(upTo: StreamLoader.initialRangeLength + 1)
+        for _ in 0..<200 where await driver.available() < StreamLoader.secondRangeLength {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(
+            fetches.asked == [
+                0..<StreamLoader.initialRangeLength,
+                StreamLoader.initialRangeLength..<StreamLoader.secondRangeLength,
+            ]
+        )
+
+        // Past 1 MiB under upcomingCap, demanding 1 byte still fetches a full 1 MiB range
+        await driver.setUpcomingCap(StreamLoader.upcomingLimit)
+        await driver.setPaused(false)
+        for _ in 0..<200 where await driver.available() < megabyte {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        await driver.demand(upTo: megabyte + 1)
+        for _ in 0..<200 where await driver.available() < 2 * megabyte {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(fetches.asked.last == megabyte..<2 * megabyte)
+        await driver.cancel()
+        _ = await driver.finish()
+    }
+
+    @Test func updatePreservesWarmedFetchWhenFreshAlsoHasFetch() async throws {
+        let file = file(megabytes: 1)
+        let warmedFetch = Fetches(file)
+        let replacementFetch = Fetches(file)
+        let first = try item(warmedFetch, length: file.count)
+        let freshWithFetch = AudioItem(
+            id: first.id, url: first.url, headers: [:], contentLength: first.contentLength, cacheKey: first.cacheKey, loudnessDB: 0,
+            refresh: first.refresh, fetch: replacementFetch.bytes
+        )
+        let loader = try StreamLoader(item: first, cache: cache)
+        await loader.warm(source: source)
+        loader.update(with: freshWithFetch)
+        var received = Data()
+        let failure = await loader.run(source: source) { received.append($0) }
+        #expect(failure == nil && received == file && loader.isComplete)
+        #expect(warmedFetch.asked == [0..<StreamLoader.warmLength, StreamLoader.warmLength..<Int64(file.count)])
+        #expect(replacementFetch.asked.isEmpty, "warmed fetch is kept when fresh also carries a fetch")
+        #expect(source.noted.isEmpty)
+    }
+
+    @Test func updateReplacesFetchWhenSwitchingBetweenFetchAndPlainSource() async throws {
+        let file = file(megabytes: 1)
+        let plainSource = RecordingByteSource(MemoryByteSource(files: ["song": file])) { $2 }
+        let warmedFetch = Fetches(file)
+        let fetchItem = try item(warmedFetch, length: file.count)
+        let plainItem = AudioItem(
+            id: fetchItem.id, url: fetchItem.url, headers: [:], contentLength: fetchItem.contentLength, cacheKey: fetchItem.cacheKey,
+            loudnessDB: 0, refresh: fetchItem.refresh
+        )
+        let loader = try StreamLoader(item: fetchItem, cache: cache)
+        await loader.warm(source: plainSource)
+        loader.update(with: plainItem)
+        var received = Data()
+        let failure = await loader.run(source: plainSource) { received.append($0) }
+        #expect(failure == nil && received == file && loader.isComplete)
+        #expect(warmedFetch.asked == [0..<StreamLoader.warmLength])
+        #expect(!plainSource.noted.isEmpty, "drops fetch when fresh resolves to a plain URL")
+
+        let upgradedFetch = Fetches(file)
+        let plainFirst = try AudioItem.fixture("song", length: file.count)
+        let fetchFresh = AudioItem(
+            id: plainFirst.id, url: plainFirst.url, headers: [:], contentLength: plainFirst.contentLength, cacheKey: plainFirst.cacheKey,
+            loudnessDB: 0, refresh: plainFirst.refresh, fetch: upgradedFetch.bytes
+        )
+        let secondLoader = try StreamLoader(item: plainFirst, cache: cache)
+        await secondLoader.warm(source: plainSource)
+        secondLoader.update(with: fetchFresh)
+        var secondReceived = Data()
+        let secondFailure = await secondLoader.run(source: source) { secondReceived.append($0) }
+        #expect(secondFailure == nil && secondReceived == file && secondLoader.isComplete)
+        #expect(upgradedFetch.asked == [StreamLoader.warmLength..<Int64(file.count)], "adopts fresh fetch when none was warmed")
+    }
+}
+
+private final class DrainProbe: Sendable {
+    private let state = Mutex<(saved: Int, cancelled: Int)>((0, 0))
+
+    var counts: (saved: Int, cancelled: Int) { state.withLock { $0 } }
+
+    func recordSaved() { state.withLock { $0.saved += 1 } }
+    func recordCancelled() { state.withLock { $0.cancelled += 1 } }
+}
+
+private actor FetchDriver {
+    private let cache: AudioCache
+    private let loader: StreamLoader
+    private var task: Task<AudioFailure?, Never>?
+
+    init(item: AudioItem, directory: URL, paced: Bool = true) throws {
+        cache = AudioCache(.init(directory: directory, limit: 16 << 20))
+        loader = try StreamLoader(item: item, cache: cache, paced: paced)
+    }
+
+    func start(source: any ByteSource, onBytes: @escaping @Sendable (Data) -> Void = { _ in }) {
+        task = Task {
+            await loader.run(source: source, onBytes: onBytes)
+        }
+    }
+
+    func setPaused(_ paused: Bool) { loader.setPaused(paused) }
+    func setUpcomingCap(_ cap: Int64?) { loader.setUpcomingCap(cap) }
+    func demand(upTo byte: Int64) { loader.demand(upTo: byte) }
+    func available() -> Int64 { loader.available }
+    func cancel() { task?.cancel() }
+    func finish() async -> AudioFailure? { await task?.value }
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import os
 
@@ -24,7 +25,17 @@ actor POTokens {
     /// A suspended or hung web view never answers, so songs move on to the other clients after these
     static let buildLimit: Duration = .seconds(30)
     static let mintLimit: Duration = .seconds(10)
-    private static let kept = 256
+    static let kept = 256
+    static let maxCachedInterpreters = 4
+
+    static var interpreterCacheDirectory: URL {
+        URL.cachesDirectory.appending(path: "potokens", directoryHint: .isDirectory)
+    }
+
+    private struct Token: Sendable {
+        let value: String
+        let expires: ContinuousClock.Instant
+    }
 
     private struct Minter: Sendable {
         let runtime: BotGuardRuntime
@@ -38,7 +49,7 @@ actor POTokens {
         let script: String
     }
 
-    private var tokens: [String: (value: String, expires: ContinuousClock.Instant)] = [:]
+    private var tokens = LRUCache<String, Token>(limit: POTokens.kept)
     private var minter: Minter?
     private var interpreter: Interpreter?
     private var building: Task<Minter, any Error>?
@@ -50,7 +61,10 @@ actor POTokens {
 
     /// `retrying` once after the system ended the web view's process, which is only seen when it mints nothing
     func token(for videoId: String, retrying: Bool = false) async throws -> String {
-        if let token = tokens[videoId], token.expires > .now { return token.value }
+        if let cached = tokens.value(for: videoId) {
+            if cached.expires > .now { return cached.value }
+            tokens.remove(videoId)
+        }
         let minter = try await liveMinter()
         let generation = generation
         let runtime = minter.runtime
@@ -70,10 +84,12 @@ actor POTokens {
             return try await token(for: videoId, retrying: true)
         }
         guard generation == self.generation else { throw BotGuardFailure.refused }
-        if ContinuousClock.now - minter.built > Self.trial { failures = 0 }
-        // Every token lapses with its run, so a full cache starts afresh rather than being searched
-        if tokens.count >= Self.kept { tokens.removeAll(keepingCapacity: true) }
-        tokens[videoId] = (value, minter.expires)
+        let now = ContinuousClock.now
+        if now - minter.built > Self.trial { failures = 0 }
+        if tokens.count >= tokens.limit {
+            tokens.removeAll { _, token in token.expires <= now }
+        }
+        tokens.set(Token(value: value, expires: minter.expires), for: videoId)
         closeWhenIdle()
         return value
     }
@@ -85,7 +101,7 @@ actor POTokens {
 
     /// Throws while the token path cools off and `videoId` has no token, so a song skips it before asking the player
     func available(for videoId: String? = nil) throws {
-        if let videoId, let token = tokens[videoId], token.expires > .now { return }
+        if let videoId, let cached = tokens.peek(videoId), cached.expires > .now { return }
         guard let failed, ContinuousClock.now - failed.at < coolingOff else { return }
         throw failed.error
     }
@@ -177,6 +193,13 @@ actor POTokens {
         }
     }
 
+    /// Where an interpreter script came from, so only validated fresh copies persist and poisoned disk copies are dropped
+    enum InterpreterSource: Sendable, Equatable {
+        case memory
+        case disk
+        case network
+    }
+
     /// The page and the web view load together; the page's challenge then runs, and GenerateIT trusts the result
     private static func build(reusing cached: Interpreter?) async throws -> (Minter, Interpreter) {
         let clock = ContinuousClock()
@@ -184,15 +207,41 @@ actor POTokens {
         async let page = challenge(reusing: cached)
         let runtime = await BotGuardRuntime()
         try await runtime.load()
-        let (challenge, interpreter) = try await page
-        let attestation = try await runtime.snapshot(challenge, interpreter: interpreter.script)
+        let (challenge, interpreter, source) = try await page
+        let attestation = try await validatedSnapshot(
+            script: interpreter.script, url: interpreter.url, source: source
+        ) {
+            try await runtime.snapshot(challenge, interpreter: interpreter.script)
+        }
         let (integrity, lifetime) = try await integrityToken(for: attestation)
         try await runtime.startMinter(integrityToken: integrity)
         log.info("BotGuard ready in \(clock.now - started, privacy: .public), minting for \(lifetime, privacy: .public)")
         return (Minter(runtime: runtime, built: started, expires: started + max(lifetime - margin, .seconds(60))), interpreter)
     }
 
-    private static func challenge(reusing cached: Interpreter?) async throws -> (BotGuardChallenge, Interpreter) {
+    /// Runs `snapshot` and persists a freshly fetched script only on success, evicting a disk copy if it fails
+    static func validatedSnapshot(
+        script: String, url: URL, source: InterpreterSource,
+        in directory: URL = interpreterCacheDirectory,
+        snapshot: () async throws -> String
+    ) async throws -> String {
+        do {
+            let attestation = try await snapshot()
+            if source == .network {
+                cacheInterpreter(script, for: url, in: directory)
+            }
+            return attestation
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if source == .disk {
+                removeCachedInterpreter(for: url, in: directory)
+            }
+            throw error
+        }
+    }
+
+    private static func challenge(reusing cached: Interpreter?) async throws -> (BotGuardChallenge, Interpreter, InterpreterSource) {
         // A long-standing video's embed page, as any video's challenge serves every other
         guard let address = BotGuardChallenge.page(videoId: "jNQXAC9IVRw") else { throw BotGuardFailure.page }
         var request = URLRequest(url: address)
@@ -201,13 +250,42 @@ actor POTokens {
         request.setValue(InnerTube.consentCookie, forHTTPHeaderField: "Cookie")
         let (html, _) = try await HTTP.data(for: request)
         guard let challenge = BotGuardChallenge(page: String(decoding: html, as: UTF8.self)) else { throw BotGuardFailure.page }
-        if let cached, cached.url == challenge.interpreter { return (challenge, cached) }
+        if let cached, cached.url == challenge.interpreter { return (challenge, cached, .memory) }
+        if let disk = cachedInterpreter(for: challenge.interpreter) {
+            return (challenge, Interpreter(url: challenge.interpreter, script: disk), .disk)
+        }
         var script = URLRequest(url: challenge.interpreter)
         script.setValue(Browser.safari, forHTTPHeaderField: "User-Agent")
         guard let host = challenge.interpreter.host(),
               let body = try await HTTP.body(of: script, allowing: host, limit: 1 << 20)
         else { throw BotGuardFailure.page }
-        return (challenge, Interpreter(url: challenge.interpreter, script: String(decoding: body, as: UTF8.self)))
+        let text = String(decoding: body, as: UTF8.self)
+        return (challenge, Interpreter(url: challenge.interpreter, script: text), .network)
+    }
+
+    /// Reads a cached content-addressed interpreter script from disk, updating its mtime for LRU order
+    static func cachedInterpreter(for url: URL, in directory: URL = interpreterCacheDirectory) -> String? {
+        let file = interpreterFile(for: url, in: directory)
+        guard let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
+        file.touch()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Persists a content-addressed interpreter script, keeping at most `maxCachedInterpreters` newest files
+    static func cacheInterpreter(_ script: String, for url: URL, in directory: URL = interpreterCacheDirectory) {
+        let file = interpreterFile(for: url, in: directory)
+        guard file.save(Data(script.utf8), log: log) else { return }
+        FileStore.trimDirectory(directory, keeping: maxCachedInterpreters)
+    }
+
+    /// Evicts a cached interpreter script that failed snapshot validation
+    static func removeCachedInterpreter(for url: URL, in directory: URL = interpreterCacheDirectory) {
+        try? FileManager.default.removeItem(at: interpreterFile(for: url, in: directory))
+    }
+
+    private static func interpreterFile(for url: URL, in directory: URL) -> URL {
+        let hash = SHA256.hash(data: Data(url.absoluteString.utf8)).hex
+        return directory.appending(path: "\(hash).js", directoryHint: .notDirectory)
     }
 
     /// The integrity token in standard base64, and how long YouTube says minting with it lasts

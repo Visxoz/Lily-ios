@@ -14,13 +14,16 @@ extension PlaybackEngine {
         guard !paused, graph.speed == 1, playerRunning, skippedFrom == nil, let from = heard, producing === from,
               from.deck == nil, fade == nil, !scheduled.isEmpty else { return false }
         // A planned fade was from the old copy
-        if within { plan = nil } else { dropNext() }
+        if within { plan = nil } else { dropNext(keeping: item) }
         guard let track = open(item, at: seconds, announcingStart: !within) else {
             clear()
             return true
         }
         // The same file, so what this play found of it carries over rather than being analysed again and read differently
         if within { (track.analyses, track.unsaved, track.foundEnd) = (from.analyses, from.unsaved, from.foundEnd) }
+        // Stop downloading the outgoing track straight away so it never competes over the wire, its fade renders from disk
+        from.download?.cancel()
+        from.download = nil
         skippedFrom = from
         hear(track, from: seconds)
         // Offline has no clock, so the caller cuts the wait

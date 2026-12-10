@@ -5,6 +5,15 @@ import os
 /// for the same file. The ranges follow `readPosition`, so a seek ahead is fetched next and the gaps after.
 final class StreamLoader {
     static let rangeLength: Int64 = 1 << 20
+    /// Cold-start paced ranges step 256 KiB, 512 KiB, 1 MiB so quick skips fetch less while keeping the 1 MiB boundary
+    static let initialRangeLength: Int64 = 256 << 10
+    static let secondRangeLength: Int64 = 512 << 10
+    /// Playback byte past which read-ahead widens from 512 KiB to 1.5 MiB
+    static let startThreshold: Int64 = 256 << 10
+    static let playCushion: Int64 = 1_536 << 10
+    static let pauseCushion: Int64 = 256 << 10
+    /// Bytes pre-fetched for a queued next track until it starts decoding or playing
+    static let upcomingLimit: Int64 = 1 << 20
     private static let maxRetries = 4
     static let retryDelay = Duration.milliseconds(500)
     static let maxRetryDelay = Duration.seconds(5)
@@ -21,10 +30,12 @@ final class StreamLoader {
     /// Its descriptor follows the file as a finished part becomes the cached file.
     let reader: FileHandle
     /// Where the reader wants bytes from, which the download fetches first: 0, or a seek point past the bytes held.
-    var readPosition: Int64 = 0
+    var readPosition: Int64 = 0 {
+        didSet { pace.setReadPosition(readPosition) }
+    }
     private var held: HeldBlocks
     private(set) var isComplete: Bool
-    private let item: AudioItem
+    private var item: AudioItem
     private let cache: AudioCache
     private var url: URL
     /// The headers of the client that gave `url`, as googlevideo checks them.
@@ -33,13 +44,15 @@ final class StreamLoader {
     private var fetch: AudioItem.Fetch?
     private var writer: FileHandle?
     private var part: URL?
+    let pace: Pace
 
-    init(item: AudioItem, cache: AudioCache) throws(AudioFailure) {
+    init(item: AudioItem, cache: AudioCache, paced: Bool = false) throws(AudioFailure) {
         self.item = item
         self.cache = cache
         url = item.url
         headers = item.headers
         fetch = item.fetch
+        pace = Pace(paced: paced)
         do {
             // A downloaded song plays from its own file, which the cache never holds.
             if let file = item.url.isFileURL ? item.url : cache.completeFile(for: item.cacheKey, length: item.contentLength) {
@@ -77,27 +90,58 @@ final class StreamLoader {
     var total: Int64 { held.total }
     /// Bytes on disk from the start of the file.
     var available: Int64 { held.runEnd(from: 0) }
+    /// Long files sought past their start skip wrapping back to download the prefix
+    var skipsPrefix: Bool { !held.wrapsBefore(readingAt: readPosition) }
 
     func runEnd(from offset: Int64) -> Int64 {
         held.runEnd(from: offset)
+    }
+
+    func setPaced(_ paced: Bool) {
+        pace.setPaced(paced)
+    }
+
+    func setPlaybackByte(_ byte: Int64) {
+        pace.setPlaybackByte(byte)
+    }
+
+    func setPaused(_ paused: Bool) {
+        pace.setPaused(paused)
+    }
+
+    func setUpcomingCap(_ cap: Int64?) {
+        pace.setUpcomingCap(cap)
+    }
+
+    /// Raises the pacing floor so decoders needing headers, moov-at-end or unindexed seeks never starve
+    func demand(upTo byte: Int64) {
+        pace.demand(upTo: byte)
+    }
+
+    /// Updates stream address and headers when a warmed partial download is reopened with a fresh resolve
+    func update(with fresh: AudioItem) {
+        item = fresh
+        url = fresh.url
+        headers = fresh.headers
+        // Keep a warmed fetch so its buffered segment remainder, continuation and cookie carry on
+        if fetch == nil || fresh.fetch == nil {
+            fetch = fresh.fetch
+        }
     }
 
     /// Nil once complete or cancelled, `onBytes` in order, `onElsewhere` for the rest
     func run(
         isolation: isolated (any Actor)? = #isolation,
         source: any ByteSource,
-        delivering: Bool = true,
         onBytes: (Data) -> Void = { _ in },
         onElsewhere: () -> Void = {}
     ) async -> AudioFailure? {
         if isComplete {
-            guard delivering else { return nil }
             return await replay(from: 0, upTo: total, onBytes)
         }
         // The start `warm` fetched, and any blocks a run cut short left, are on disk already.
-        // Nothing is passed on, so nothing is read back
-        var delivered = delivering ? available : .max
-        if delivering, delivered > 0, let failure = await replay(from: 0, upTo: delivered, onBytes) {
+        var delivered = available
+        if delivered > 0, let failure = await replay(from: 0, upTo: delivered, onBytes) {
             return failure
         }
         var retries = 0
@@ -108,13 +152,35 @@ final class StreamLoader {
         var failingSince: ContinuousClock.Instant?
         // The range after the one arriving, asked for already so it follows with no round trip.
         var ahead: (start: Int64, bytes: AsyncThrowingStream<Data, any Error>)?
-        // Only the very first cold range waits to prefetch the next one; later gap fills fire right away
+        // Only the very first cold range waits to prefetch the next one, later gap fills fire right away
         var cold = available == 0
         while total <= 0 || available < total {
             guard !Task.isCancelled else { return nil }
-            guard let start = held.nextRange(readingAt: readPosition) else { break }
-            // A fetch isn't throttled, so it asks for the whole gap at once and saves a request a megabyte
-            let end = fetch != nil && total > 0 ? held.gapEnd(from: start) : Self.rangeEnd(from: start, total: total)
+            let currentRead = readPosition
+            let wrap = held.wrapsBefore(readingAt: currentRead)
+            guard let start = held.nextRange(readingAt: currentRead, wrapBefore: wrap) else {
+                // Every byte from the seek point to the end is held on a long file, wait only in case the user seeks back
+                ahead = nil
+                if pace.isPaced {
+                    await pace.wait { $0.paced && $0.readPosition == currentRead }
+                    continue
+                }
+                return nil
+            }
+            let (allowed, shouldWait) = pace.decision(for: start)
+            if shouldWait {
+                ahead = nil
+                await pace.wait { $0.readPosition == currentRead && $0.shouldWait(for: start) }
+                continue
+            }
+            let paced = allowed < .max
+            let isFetch = fetch != nil
+            // A fetch isn't throttled, so it asks for the whole gap up to the pacing ceiling, floored to a normal range
+            let end: Int64 = if isFetch, total > 0 {
+                min(held.gapEnd(from: start), max(allowed, Self.rangeEnd(from: start, total: total, paced: paced)))
+            } else {
+                Self.rangeEnd(from: start, total: total, paced: paced)
+            }
             let bytes = if let ahead, ahead.start == start {
                 ahead.bytes
             } else {
@@ -123,7 +189,7 @@ final class StreamLoader {
             ahead = nil
             var deferAhead = false
             // A fetch's gap ends only at bytes held, so nothing follows it with no round trip
-            if fetch == nil, end < total {
+            if !isFetch, end < total, end < allowed {
                 if cold {
                     deferAhead = true
                 } else {
@@ -134,36 +200,44 @@ final class StreamLoader {
                 var at = start
                 for try await data in bytes {
                     guard !Task.isCancelled else { return nil }
-                    // Never past the range, as the block after it may be held already.
-                    let piece = Int64(data.count) > end - at ? data.prefix(Int(end - at)) : data
-                    try write(piece, at: at)
-                    if !piece.isEmpty { cold = false }
-                    if at == delivered {
-                        onBytes(piece)
-                        delivered += Int64(piece.count)
-                    } else {
-                        onElsewhere()
-                    }
-                    at += Int64(piece.count)
-                    // A range that reaches blocks held already joins them to the bytes from the start.
-                    if available > delivered {
-                        if let failure = await replay(from: delivered, upTo: available, onBytes) {
-                            return failure
+                    if at < end {
+                        // Never past the range, as the block after it may be held already.
+                        let piece = Int64(data.count) > end - at ? data.prefix(Int(end - at)) : data
+                        try write(piece, at: at)
+                        if !piece.isEmpty { cold = false }
+                        if at == delivered {
+                            onBytes(piece)
+                            delivered += Int64(piece.count)
+                        } else {
+                            onElsewhere()
                         }
-                        delivered = available
+                        at += Int64(piece.count)
+                        // A range that reaches blocks held already joins them to the bytes from the start.
+                        if available > delivered {
+                            if let failure = await replay(from: delivered, upTo: available, onBytes) {
+                                return failure
+                            }
+                            delivered = available
+                        }
                     }
-                    if at == end {
+                    // A fetch drains to EOF so SABR can finish its boundary segment and save its continuation
+                    if !isFetch, at == end {
                         break
                     }
-                    // A seek out of the range is fetched now, not once the range ends; the block keeps what it has.
-                    // A fetch's gap counts as a megabyte on from where it is
-                    let range = fetch == nil ? start..<end : at..<min(at + Self.rangeLength, end)
-                    if total > 0, let next = held.nextRange(readingAt: readPosition), !range.contains(next) {
-                        break
-                    }
-                    if deferAhead, at - start >= Self.aheadAfter {
-                        deferAhead = false
-                        ahead = nextAhead(from: at, upTo: end, source: source)
+                    if at < end {
+                        // A seek out of the range is fetched now, not once the range ends, the block keeps what it has.
+                        // A fetch's gap counts as a megabyte on from where it is
+                        let range = !isFetch ? start..<end : at..<min(at + Self.rangeLength, end)
+                        let nextWrap = held.wrapsBefore(readingAt: readPosition)
+                        if total > 0, held.nextRange(readingAt: readPosition, wrapBefore: nextWrap).map({ !range.contains($0) }) ?? true {
+                            break
+                        }
+                        if deferAhead, at - start >= Self.aheadAfter {
+                            deferAhead = false
+                            if !pace.isPaced || end < pace.allowedEnd() {
+                                ahead = nextAhead(from: at, upTo: end, source: source)
+                            }
+                        }
                     }
                 }
                 guard !Task.isCancelled else { return nil }
@@ -189,8 +263,7 @@ final class StreamLoader {
                     failingSince = nil
                 }
                 if error as? ByteSourceError == .refused {
-                    // A fresh URL can change how later songs resolve
-                    guard delivering, refreshes < Self.maxRefreshes, let fresh = await refreshed(again: refreshes > 0) else { return .refused }
+                    guard refreshes < Self.maxRefreshes, let fresh = await refreshed(again: refreshes > 0) else { return .refused }
                     refreshes += 1
                     url = fresh.url
                     headers = fresh.headers
@@ -235,20 +308,36 @@ final class StreamLoader {
     }
 
     /// Ends on a megabyte, as a cut-off URL serves the first and refuses the rest, so the range after a warm-up's
-    /// start must not run past it. A file of unknown length is asked for to its end.
-    static func rangeEnd(from start: Int64, total: Int64) -> Int64 {
-        total > 0 ? min((start / rangeLength + 1) * rangeLength, total) : .max
+    /// start must not run past it. Paced streams step 256 KiB, 512 KiB, 1 MiB first, unknown length asks to the end.
+    static func rangeEnd(from start: Int64, total: Int64, paced: Bool = false) -> Int64 {
+        guard total > 0 else { return .max }
+        if paced, start < rangeLength {
+            let boundary: Int64 = if start < initialRangeLength {
+                initialRangeLength
+            } else if start < secondRangeLength {
+                secondRangeLength
+            } else {
+                rangeLength
+            }
+            return min(boundary, total)
+        }
+        return min((start / rangeLength + 1) * rangeLength, total)
     }
 
     /// Only a head start for `run`, so it never retries.
     func warm(isolation: isolated (any Actor)? = #isolation, source: any ByteSource) async {
         guard available == 0, total > 0 else { return }
+        let isFetch = fetch != nil
         do {
             for try await data in request(0..<min(Self.warmLength, total), from: source) {
                 guard !Task.isCancelled else { return }
-                try write(data, at: available)
-                // A whole file answered in place of the range is too much for a warm-up.
-                guard available < Self.warmLength else { return }
+                let room = Self.warmLength - available
+                if room > 0 {
+                    let piece = Int64(data.count) > room ? data.prefix(Int(room)) : data
+                    try write(piece, at: available)
+                }
+                // A whole file answered in place of the range is too much for a warm-up, while a fetch finishes its segment
+                if !isFetch, available >= Self.warmLength { return }
             }
         } catch {
             Logger.audio.debug("Could not warm a stream")
@@ -261,9 +350,11 @@ final class StreamLoader {
         // Dropped next time round should the reader have moved by then
         var after = held
         after.put(at: at, count: end - at)
-        return after.nextRange(readingAt: readPosition).map { next in
-            (next, request(next..<Self.rangeEnd(from: next, total: total), from: source))
-        }
+        let wrap = after.wrapsBefore(readingAt: readPosition)
+        guard let next = after.nextRange(readingAt: readPosition, wrapBefore: wrap) else { return nil }
+        let paced = pace.isPaced
+        if paced, pace.shouldWait(for: next) { return nil }
+        return (next, request(next..<Self.rangeEnd(from: next, total: total, paced: paced), from: source))
     }
 
     private func request(_ range: Range<Int64>, from source: any ByteSource) -> AsyncThrowingStream<Data, any Error> {

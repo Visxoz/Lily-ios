@@ -20,7 +20,7 @@ final class MP4Demuxer: PacketSource {
 
     var trailingFrames: Int64 {
         guard let format, let editedFrames else { return 0 }
-        return max(packets.frames - format.leadingFrames - editedFrames, 0)
+        return max(packets.firstFrame + packets.frames - format.leadingFrames - editedFrames, 0)
     }
 
     func parse(_ bytes: UnsafeRawBufferPointer) throws {

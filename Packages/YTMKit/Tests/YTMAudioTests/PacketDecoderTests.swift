@@ -187,4 +187,57 @@ struct PacketDecoderTests {
         let decoded = try DecodableFile(Fixtures.opusWebM(samples)).decode()
         #expect(decoded.count == samples.count)
     }
+
+    @Test func resumedSourceLengthAndTrailingFramesIncludeFirstFrame() throws {
+        // Edited MP4 resumed at the second fragment keeps exact trailingFrames and plays to the real end
+        let aacSamples = Fixtures.signal(frames: 95_500)
+        let mp4 = try Fixtures.aacMP4(aacSamples, rate: Fixtures.rate, edited: true, indexed: true)
+        let mp4File = try DecodableFile(mp4)
+        #expect(mp4File.source.trailingFrames > 0, "fixture has non-zero trailing padding to trim")
+        let half = mp4File.source.packets.count / 2
+        let mp4Point = try #require(mp4File.source.seekPoints.dropFirst().first)
+        let exactFrame = mp4File.source.packets.start(of: half)
+        let resumedMP4 = mp4File.source.resumed(at: SeekPoint(frame: exactFrame, offset: mp4Point.offset))
+        try mp4.withUnsafeBytes { try resumedMP4.parse(UnsafeRawBufferPointer(rebasing: $0[Int(mp4Point.offset)...])) }
+        #expect(resumedMP4.trailingFrames == mp4File.source.trailingFrames)
+        let mp4Decoder = try PacketDecoder(source: try #require(mp4File.source.format), file: mp4File.file)
+        let mp4State = PacketDecoder.SourceState(
+            packets: resumedMP4.packets, available: Int64(mp4.count), complete: true, trailingFrames: resumedMP4.trailingFrames
+        )
+        #expect(mp4Decoder.length(of: mp4State) == Int64(aacSamples.count))
+        let mp4Start = exactFrame + 4_096
+        mp4Decoder.seek(to: mp4Start)
+        var mp4Out: [Float] = []
+        while case .frames(let count) = try mp4Decoder.supply(mp4State) {
+            mp4Out += UnsafeBufferPointer(start: mp4Decoder.samples(0), count: count)
+            mp4Decoder.consume(count)
+        }
+        let mp4Whole = try mp4File.decode(from: mp4Start)
+        #expect(mp4Out.count == mp4Whole.count && mp4Start + Int64(mp4Out.count) == Int64(aacSamples.count))
+        #expect(largestError(mp4Out, mp4Whole) < 1e-5)
+
+        // Opus WebM resumed past halfway plays to EOF rather than truncating at the seek run's frame count
+        let opusSamples = Fixtures.signal(frames: 192_000)
+        let webm = try Fixtures.opusWebM(opusSamples, cues: true)
+        let webmFile = try DecodableFile(webm)
+        let webmPoint = try #require(webmFile.source.seekPoints.dropLast().last)
+        #expect(webmPoint.frame > Int64(opusSamples.count / 2))
+        let resumedWebM = webmFile.source.resumed(at: webmPoint)
+        try webm.withUnsafeBytes { try resumedWebM.parse(UnsafeRawBufferPointer(rebasing: $0[Int(webmPoint.offset)...])) }
+        let webmDecoder = try PacketDecoder(source: try #require(webmFile.source.format), file: webmFile.file)
+        let webmState = PacketDecoder.SourceState(
+            packets: resumedWebM.packets, available: Int64(webm.count), complete: true, trailingFrames: resumedWebM.trailingFrames
+        )
+        let expectedWebMLength = try #require(webmDecoder.length(of: webmState))
+        // Cues are 1 ms (48 frames) late in Fixtures.opusWebM
+        #expect(expectedWebMLength == Int64(opusSamples.count) + 48)
+        let webmStart = webmPoint.frame + 4_800
+        webmDecoder.seek(to: webmStart)
+        var webmOut: [Float] = []
+        while case .frames(let count) = try webmDecoder.supply(webmState) {
+            webmOut += UnsafeBufferPointer(start: webmDecoder.samples(0), count: count)
+            webmDecoder.consume(count)
+        }
+        #expect(webmStart + Int64(webmOut.count) == expectedWebMLength && !webmOut.isEmpty)
+    }
 }

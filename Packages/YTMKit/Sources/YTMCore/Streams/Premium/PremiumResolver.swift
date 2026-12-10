@@ -70,7 +70,14 @@ struct PremiumResolver: Sendable {
     func request(videoId: String, as client: ClientProfile, authenticated: Bool = true, visitorData: String? = nil) async throws -> JSON {
         // Not retried: the next client is the retry, so a broken one costs a request rather than the song.
         // Nor paused by a run of refusals or watched for a sign-out: a song never waits 40 s.
-        try await innerTube.post("player", body: [
+        let mask = if !authenticated {
+            PlayerResponse.sabrFieldMask
+        } else if client == .webRemix {
+            PlayerResponse.premiumFieldMask
+        } else {
+            PlayerResponse.premiumFormatMask
+        }
+        return try await innerTube.post("player", body: [
             "playbackContext": [
                 "contentPlaybackContext": [
                     "html5Preference": "HTML5_PREF_WANTS",
@@ -81,7 +88,7 @@ struct PremiumResolver: Sendable {
             "contentCheckOk": true,
             "racyCheckOk": true,
         ], client: client, authenticated: authenticated, visitorData: visitorData, retries: 0, watchesSession: false,
-           fieldMask: authenticated && client == .webRemix ? PlayerResponse.premiumFieldMask : PlayerResponse.fieldMask, locale: .english)
+           fieldMask: mask, locale: .english)
     }
 
     /// Premium formats come first, so a song with AAC 141 but no Opus 774 doesn't fall to the free Opus beside them;

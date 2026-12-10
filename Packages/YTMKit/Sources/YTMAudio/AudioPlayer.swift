@@ -172,11 +172,6 @@ import Network
         engine.send { $0.warm(item, guess: guess) }
     }
 
-    /// True once cached whole, a cancel keeps what it read
-    public func warmWhole(_ item: AudioItem) async -> Bool {
-        await engine.warmWhole(item)
-    }
-
     public func pause() {
         isPlaying = false
         engine.send { $0.pause() }
@@ -228,6 +223,7 @@ import Network
     }
 
     /// Records of whole cached files whose keys start with `prefix`
+    @concurrent
     public nonisolated func cachedRecords(prefix: String) async -> [Data] {
         await engine.cachedRecords(prefix: prefix)
     }

@@ -7,7 +7,7 @@ extension Findings {
     static let probeLength = 64 << 10
 
     mutating func audit(_ stream: ResolvedStream, _ label: String, seconds: Int?, maxKbps: Int?) {
-        let itags: Set<Int> = stream.codec == .opus ? [249, 250, 251, 774] : [140, 141]
+        let itags: Set<Int> = stream.codec == .opus ? [249, 250, 251, 774] : [139, 140, 141]
         expect(itags.contains(stream.itag), "\(label): itag \(stream.itag) isn't \(stream.codec)")
         expect(HTTP.isAllowed(stream.url), "\(label): a URL the app refuses")
         expect(stream.headers["User-Agent"]?.isEmpty == false, "\(label): no User-Agent to download with")

@@ -2,9 +2,13 @@ import AVFoundation
 
 extension PlaybackEngine {
     /// Carries on from any warm-up; nil once the failure is reported.
-    func open(_ item: AudioItem, at seconds: Double, announcingStart: Bool) -> Track? {
+    func open(_ item: AudioItem, at seconds: Double, announcingStart: Bool, upcoming: Bool = false) -> Track? {
         let warmUp = takeWarmed(item)
         guard let loader = warmUp?.loader ?? makeLoader(item) else { return nil }
+        loader.setPaced(true)
+        loader.setPaused(paused)
+        loader.setUpcomingCap(upcoming ? StreamLoader.upcomingLimit : nil)
+        loader.setPlaybackByte(0)
         let track = Track(item: item, loader: loader, startAt: seconds, announcesStart: announcingStart, modelling: beatTracker != nil)
         track.download = Task { [self] in
             if let warming = warmUp?.task {
@@ -30,7 +34,7 @@ extension PlaybackEngine {
     /// Nil once the failure is reported.
     private func makeLoader(_ item: AudioItem) -> StreamLoader? {
         do {
-            return try StreamLoader(item: item, cache: cache)
+            return try StreamLoader(item: item, cache: cache, paced: true)
         } catch {
             // A copy that won't open is refused and streamed as one that won't play
             let fromCopy = !item.url.isFileURL && cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil
@@ -105,27 +109,27 @@ extension PlaybackEngine {
     }
 
     /// Keeps what it downloaded. Reports nothing: the controller asked for it.
-    func dropNext() {
+    func dropNext(keeping incoming: AudioItem? = nil) {
         if let switched = producing, let heard, switched !== heard {
-            keepWarm(switched)
+            keepWarm(switched, keeping: incoming)
             producing = heard
             fade = nil
             heard.seek(to: clock.position())
             restartPlayer(dropping: true)
         }
-        if let next { keepWarm(next) }
+        if let next { keepWarm(next, keeping: incoming) }
         next = nil
         plan = nil
     }
 
     /// Next keeps its download, often skipped to, and a played out item keeps its tail
-    func clear() {
+    func clear(keeping incoming: AudioItem? = nil) {
         let dropping = heard != nil
         for track in [heard, fade?.from].compactMap(\.self) {
             track.cancel()
         }
-        if let producing, producing !== heard { keepWarm(producing) }
-        if let next { keepWarm(next) }
+        if let producing, producing !== heard { keepWarm(producing, keeping: incoming) }
+        if let next { keepWarm(next, keeping: incoming) }
         heard = nil
         producing = nil
         next = nil

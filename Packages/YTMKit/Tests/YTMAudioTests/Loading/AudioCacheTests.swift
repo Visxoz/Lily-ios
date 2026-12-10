@@ -120,4 +120,19 @@ struct AudioCacheTests {
         let part = try cache.makePart(for: "../escape")
         #expect(part.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL)
     }
+
+    @Test func adoptsCompletePlayCacheCopiesWithoutNetwork() async throws {
+        let playCache = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: playCache, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: playCache) }
+        try Data(count: 64).write(to: playCache.appending(path: "vid-251"))
+        try Data(count: 32).write(to: playCache.appending(path: "vid-249"))
+        let downloader = AudioDownloader(directory: directory, playCache: playCache, proxies: { [] })
+        #expect(await !downloader.adoptPlayCache(cacheKey: "vid-251", contentLength: 65), "mismatched length is not adopted")
+        #expect(!AudioCache.isWhole(downloader.file(for: "vid-251"), length: 64))
+        #expect(await downloader.adoptPlayCache(cacheKey: "vid-251", contentLength: 64))
+        #expect(AudioCache.isWhole(downloader.file(for: "vid-251"), length: 64))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: playCache.path(percentEncoded: false)).isEmpty)
+        #expect(await downloader.adoptPlayCache(cacheKey: "vid-251", contentLength: 64), "already downloaded stays adopted")
+    }
 }

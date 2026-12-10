@@ -2,6 +2,9 @@
 /// reader, so a seek ahead is fetched next and the gaps after.
 struct HeldBlocks {
     static let length = StreamLoader.rangeLength
+    /// Long files sought past their start skip wrapping back to download the prefix
+    static let skipPrefixOver: Int64 = 12 << 20
+    static let skipPrefixAfter: Int64 = 2 << 20
 
     /// The file's length, or 0 until a download of unknown length ends.
     var total: Int64
@@ -25,14 +28,23 @@ struct HeldBlocks {
         return max(Int64(block) * Self.length + held(block), position)
     }
 
-    /// Where the next range starts: in the block read from and on from it, then any gap from the start.
-    /// Nil once every byte is held; with no length known, always on from the bytes held from the start.
-    func nextRange(readingAt position: Int64) -> Int64? {
+    /// Whether a download finishing past `position` should wrap around to fill gaps before it
+    func wrapsBefore(readingAt position: Int64) -> Bool {
+        !(total > Self.skipPrefixOver && position > Self.skipPrefixAfter)
+    }
+
+    /// Where the next range starts: in the block read from and on from it, then any gap from the start unless
+    /// `wrapBefore` is false. Nil once every byte needed is held, with no length known, always on from the start.
+    func nextRange(readingAt position: Int64, wrapBefore: Bool = true) -> Int64? {
         guard total > 0 else { return runEnd(from: 0) }
         let count = Int((total + Self.length - 1) / Self.length)
         let from = min(Int(max(position, 0) / Self.length), count - 1)
         let missing = { (block: Int) in held(block) < min(total - Int64(block) * Self.length, Self.length) }
-        let block = (from..<count).first(where: missing) ?? (0..<from).first(where: missing)
+        if let block = (from..<count).first(where: missing) {
+            return Int64(block) * Self.length + held(block)
+        }
+        guard wrapBefore else { return nil }
+        let block = (0..<from).first(where: missing)
         return block.map { Int64($0) * Self.length + held($0) }
     }
 

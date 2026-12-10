@@ -176,4 +176,12 @@ struct SkipBlendTests {
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the third alone from its start")
         #expect(!playback.events.contains(.started(id: "two")))
     }
+
+    @Test func cancelsSkippedFromDownloadImmediatelyWhileBlending() async throws {
+        let files = try self.files()
+        let source = StallingByteSource(files: files, stalling: "two", after: 1)
+        let (playback, _) = try await skipping(to: "two", files, source: source)
+        let (hasSkipped, downloadCleared) = await playback.state { ($0.skippedFrom != nil, $0.skippedFrom?.download == nil) }
+        #expect(hasSkipped && downloadCleared, "outgoing download stopped straight away while waiting for incoming")
+    }
 }

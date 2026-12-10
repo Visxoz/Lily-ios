@@ -303,4 +303,181 @@ private final class FakeGooglevideo: Sendable {
         #expect(asked.map(\.sent) == [[], [7], [], []])
         #expect(asked.map(\.unsent) == [[], [], [], [7]], "held again but no longer active")
     }
+
+    @Test func warmFollowedByRunServesSegmentRemainderWithoutRedownloadingSegmentZero() async throws {
+        let fake = FakeGooglevideo()
+        let stream = try fake.stream()
+        // Warm stops part way through segment 0 (init 100 + seg0 4,000 = 4,100)
+        let (warmed, warmError) = await read(stream, 0..<2_000)
+        #expect(warmError == nil && warmed == file.prefix(2_000))
+        #expect(fake.asked.count == 1)
+
+        // Continuing from 2_000 serves 2_000..<4_100 from memory and resumes from segment 1 via saved run
+        let (rest, restError) = await read(stream, 2_000..<total)
+        #expect(restError == nil && warmed + rest == file)
+        let asked = fake.asked
+        #expect(asked.count == 4, "no extra request to re-download segment 0")
+        #expect(asked[0].run == [] && !asked[0].initialised)
+        #expect(asked[1].run == [0, 0] && asked[1].initialised && asked[1].playerMs == 1_000, "resumes straight at segment 1")
+        #expect(asked.map(\.run) == [[], [0, 0], [0, 3], [0, 6]])
+    }
+
+    @Test func consecutiveReadsInsideBufferedSegmentMakeNoExtraRequest() async throws {
+        let fake = FakeGooglevideo()
+        let stream = try fake.stream()
+        let (first, e1) = await read(stream, 0..<1_000)
+        let (second, e2) = await read(stream, 1_000..<2_500)
+        let (third, e3) = await read(stream, 2_500..<4_100)
+        #expect(e1 == nil && e2 == nil && e3 == nil)
+        #expect(first + second + third == file.prefix(4_100))
+        #expect(fake.asked.count == 1, "all three reads served from the single initial segment response")
+    }
+
+    @Test func emptyAndOutOfBoundsRangesReturnEmptyWithoutCorruptingLeftover() async throws {
+        let fake = FakeGooglevideo()
+        let stream = try fake.stream()
+        let (warmed, warmError) = await read(stream, 0..<2_000)
+        #expect(warmError == nil && warmed == file.prefix(2_000))
+        #expect(fake.asked.count == 1)
+
+        // Empty range inside buffered leftover and ranges at or past EOF neither trap nor drop leftover
+        let (empty, e1) = await read(stream, 2_500..<2_500)
+        let (atEOF, e2) = await read(stream, total..<(total + 500))
+        let (pastEOF, e3) = await read(stream, (total + 100)..<(total + 200))
+        #expect(e1 == nil && empty.isEmpty)
+        #expect(e2 == nil && atEOF.isEmpty)
+        #expect(e3 == nil && pastEOF.isEmpty)
+        #expect(fake.asked.count == 1)
+
+        // Buffered remainder is still intact after empty and out-of-bounds calls
+        let (rest, restError) = await read(stream, 2_000..<4_100)
+        #expect(restError == nil && rest == file[2_000..<4_100])
+        #expect(fake.asked.count == 1)
+    }
+
+    @Test func leftoverCursorServesForwardSkipsAndMultipleSlicesWithoutReallocation() async throws {
+        let fake = FakeGooglevideo()
+        let stream = try fake.stream()
+        let (part1, e1) = await read(stream, 0..<500)
+        let (part2, e2) = await read(stream, 500..<1_200)
+        // Skip forward inside the same buffered segment
+        let (part3, e3) = await read(stream, 1_800..<2_500)
+        let (part4, e4) = await read(stream, 2_500..<4_100)
+        #expect(e1 == nil && part1 == file[0..<500])
+        #expect(e2 == nil && part2 == file[500..<1_200])
+        #expect(e3 == nil && part3 == file[1_800..<2_500])
+        #expect(e4 == nil && part4 == file[2_500..<4_100])
+        #expect(fake.asked.count == 1)
+    }
+
+    @Test func supersededDeliveryNeverOverwritesNewerDeliverysLeftoverOrContinuation() async throws {
+        let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251"))
+        let details = SABRDetails(
+            videoId: "vid", lastModified: 1, xtags: nil, config: Data([1]), durationMs: Int64(FakeGooglevideo.segments * 1000)
+        )
+        let resolved = ResolvedStream(
+            url: url, headers: [:], itag: FakeGooglevideo.itag, codec: .opus, contentLength: Int64(file.count), bitrate: 1,
+            duration: nil, loudnessDb: nil
+        )
+        let tokens = SABRStream.Tokens(token: { _ in Data([1]).base64EncodedString() }, discard: {})
+        let calls = Mutex(0)
+        let (firstFilled, markFirstFilled) = AsyncStream.makeStream(of: Void.self)
+        let (releaseFirst, doReleaseFirst) = AsyncStream.makeStream(of: Void.self)
+
+        // Split inside segment 0's second media part (~2,500 B in), delivery 1 yields 0..<2_000 then pauses before mediaEnd
+        let firstAnswer = FakeGooglevideo.segments(from: 0, withInit: true)
+        let splitPoint = 2_500
+        let stream = SABRStream(stream: resolved, details: details, transport: { _ in
+            let index = calls.withLock { count -> Int in
+                let current = count
+                count += 1
+                return current
+            }
+            return AsyncThrowingStream { continuation in
+                if index == 0 {
+                    let task = Task {
+                        continuation.yield(Data(firstAnswer[..<splitPoint]))
+                        for await _ in releaseFirst { break }
+                        continuation.yield(Data(firstAnswer[splitPoint...]))
+                        continuation.finish()
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                } else {
+                    continuation.yield(Data(FakeGooglevideo.segments(from: 3, withInit: false)))
+                    continuation.finish()
+                }
+            }
+        }, tokens: tokens) { (url, details) }
+
+        let firstTask = Task { () -> (Data, (any Error)?) in
+            var received = Data()
+            var signalled = false
+            do {
+                for try await chunk in stream.bytes(0..<2_000) {
+                    received += chunk
+                    if !signalled, received.count >= 2_000 {
+                        signalled = true
+                        markFirstFilled.yield()
+                    }
+                }
+            } catch {
+                return (received, error)
+            }
+            return (received, nil)
+        }
+        for await _ in firstFilled { break }
+
+        // Seek to segment 3 (bytes 12_100..<16_100), bumping deliveryID and populating delivery 2's leftover 13_000..<16_100
+        let (seeked, seekError) = await read(stream, 12_100..<13_000)
+        #expect(seekError == nil && seeked == file[12_100..<13_000])
+        #expect(calls.withLock(\.self) == 2)
+
+        // Let delivery 1 finish segment 0 and reach saveContinuation, deliveryID must block it from clobbering delivery 2
+        doReleaseFirst.yield()
+        let (firstData, firstError) = await firstTask.value
+        #expect(firstError == nil && firstData == file[0..<2_000])
+
+        // Delivery 2's leftover must still serve 13_000..<16_100 with zero extra requests
+        let (afterSeek, afterError) = await read(stream, 13_000..<16_100)
+        #expect(afterError == nil && afterSeek == file[13_000..<16_100])
+        #expect(calls.withLock(\.self) == 2, "superseded delivery 1 did not overwrite delivery 2's leftover")
+    }
+
+    @Test func unrelatedMediaHeaderAndEarlierMediaEndDoNotCutOffBoundaryDrain() async throws {
+        // Build a response where init and segment 0 interleave an unrelated video itag header and init's mediaEnd
+        // after segment 0 crosses byte 2_000 (end), before segment 0's second half and mediaEnd arrive
+        let initTag = W.varint(200)
+        let seg0Tag = W.varint(201)
+        let initBytes = [UInt8](file[0..<FakeGooglevideo.initLength])
+        let seg0Bytes = [UInt8](file[FakeGooglevideo.initLength..<(FakeGooglevideo.initLength + FakeGooglevideo.segmentLength)])
+        let half = seg0Bytes.count / 2 // 2,000 B -> crosses end = 2_000 at byte 2_100
+        let otherItagHeader = W.part(
+            SABRPart.mediaHeader,
+            P.field(1, 999) + P.field(3, 248) + P.field(6, 0) + P.field(14, 1_000) + P.field(9, 0) + P.field(11, 0) + P.field(12, 1_000)
+        )
+        let interleaved: [UInt8] =
+            FakeGooglevideo.header(sequence: nil)
+            + W.part(SABRPart.media, initTag + initBytes)
+            + FakeGooglevideo.header(sequence: 0)
+            + W.part(SABRPart.media, seg0Tag + seg0Bytes[..<half])
+            // Both arrive while at >= end (2_000) and finishingId == 201: neither should return early
+            + otherItagHeader
+            + W.part(SABRPart.mediaEnd, initTag)
+            + W.part(SABRPart.media, seg0Tag + seg0Bytes[half...])
+            + W.part(SABRPart.mediaEnd, seg0Tag)
+
+        let fake = FakeGooglevideo { number, _ in
+            number == 0 ? .success(interleaved) : nil
+        }
+        let stream = try fake.stream()
+        let (first, e1) = await read(stream, 0..<2_000)
+        #expect(e1 == nil && first == file.prefix(2_000))
+        #expect(fake.asked.count == 1)
+
+        // All of 2_000..<4_100 must be served from buffered leftover and continuation resumes at segment 1
+        let (rest, e2) = await read(stream, 2_000..<total)
+        #expect(e2 == nil && first + rest == file)
+        #expect(fake.asked.count == 4)
+        #expect(fake.asked[1].run == [0, 0] && fake.asked[1].playerMs == 1_000)
+    }
 }
