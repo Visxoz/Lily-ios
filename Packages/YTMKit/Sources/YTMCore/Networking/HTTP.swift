@@ -66,7 +66,8 @@ enum HTTP {
     }()
 
     private static func uncached() -> URLSessionConfiguration {
-        let config = URLSessionConfiguration.ephemeral
+        // Default keeps TLS session tickets and Alt-Svc across launches while caching no bodies or cookies
+        let config = URLSessionConfiguration.default
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return config

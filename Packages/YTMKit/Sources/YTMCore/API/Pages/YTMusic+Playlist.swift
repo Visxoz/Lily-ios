@@ -10,12 +10,16 @@ extension YTMusic {
 
     func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> [Track] {
         let locale = locale ?? innerTube.currentLocale()
-        let shelf = Renderers.trackShelf(in: try await playlistResponse(id, asOwner: asOwner, locale: locale))
+        let shelf = Renderers.trackShelf(in: try await playlistResponse(
+            id, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks, locale: locale
+        ))
         var seen = Set<String>()
         var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].array, language: locale.hl, seen: &seen)
         var token = Renderers.continuation(shelf)
         while let current = token, fetched < limit {
-            guard let batch = try await playlistBatch(after: current, asOwner: asOwner, locale: locale, seen: &seen) else {
+            guard let batch = try await playlistBatch(
+                after: current, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks, locale: locale, seen: &seen
+            ) else {
                 if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
             }
@@ -28,11 +32,13 @@ extension YTMusic {
     }
 
     func playlistBatch(
-        after token: String, asOwner: Bool, entries: Bool = false, locale: ContentLocale? = nil, seen: inout Set<String>
+        after token: String, asOwner: Bool, entries: Bool = false, fieldMask: String? = nil, locale: ContentLocale? = nil, seen: inout Set<String>
     ) async throws -> (tracks: [Track], fetched: Int, next: String?)? {
         do {
             let locale = locale ?? innerTube.currentLocale()
-            let response = try await asAccount(asOwner) { try await self.innerTube.continuation(token, authenticated: $0, locale: locale) }.response
+            let response = try await asAccount(asOwner) {
+                try await self.innerTube.continuation(token, authenticated: $0, fieldMask: fieldMask, locale: locale)
+            }.response
             let (items, next) = Renderers.continuationItems(in: response)
             let batch = Renderers.playlistRows(items, entries: entries, language: locale.hl, seen: &seen)
             return (batch.tracks, batch.fetched, next)
@@ -42,8 +48,10 @@ extension YTMusic {
         }
     }
 
-    private func playlistResponse(_ id: String, asOwner: Bool, locale: ContentLocale) async throws -> JSON {
-        try await asAccount(asOwner) { try await self.innerTube.browse("VL" + id, authenticated: $0, locale: locale) }.response
+    private func playlistResponse(_ id: String, asOwner: Bool, fieldMask: String? = nil, locale: ContentLocale) async throws -> JSON {
+        try await asAccount(asOwner) {
+            try await self.innerTube.browse("VL" + id, authenticated: $0, fieldMask: fieldMask, locale: locale)
+        }.response
     }
 
     /// With `asOwner`, asks as the account, then signed out should that fail, so a stale cookie still opens public

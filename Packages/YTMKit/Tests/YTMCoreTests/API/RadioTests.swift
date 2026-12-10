@@ -42,7 +42,7 @@ private let next = #"""
         #expect(song.artists == [ArtistRef(id: "UCl", name: "Lewis Capaldi")])
         #expect(song.album == AlbumRef(id: "MPREb_d", name: "Divinely Uninspired"))
         #expect(song.duration == 183)
-        #expect(song.thumbnail == "https://lh3.googleusercontent.com/s=w120-h120-l90-rj")
+        #expect(song.thumbnail == "https://lh3.googleusercontent.com/s=w120-h120-l80-rj")
         #expect(!song.isVideo)
 
         let video = tracks[1]

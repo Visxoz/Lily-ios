@@ -77,17 +77,30 @@ final class InnerTube: Sendable {
     @concurrent
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
-        authenticated: Bool = true, visitorData: String? = nil, retries: Int = InnerTube.retries,
-        watchesSession: Bool = true, fieldMask: String? = nil, locale: ContentLocale? = nil
+        authenticated: Bool = true, visitorData: String? = nil, needsVisitorData: Bool = true,
+        retries: Int = InnerTube.retries, watchesSession: Bool = true, fieldMask: String? = nil,
+        locale: ContentLocale? = nil
     ) async throws -> JSON {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
-        let visitorData = if let visitorData { visitorData } else { try await visitor.value() }
+        let resolvedVisitor: String?
+        let visitorGeneration: Int?
+        if let visitorData {
+            resolvedVisitor = visitorData
+            visitorGeneration = nil
+        } else if needsVisitorData {
+            resolvedVisitor = try await visitor.value()
+            visitorGeneration = nil
+        } else {
+            let state = await visitor.cached()
+            resolvedVisitor = state.value
+            visitorGeneration = state.generation
+        }
         let locale = locale ?? currentLocale()
         var body = body
         var context = body["context"] as? [String: Any] ?? [:]
-        context["client"] = client.context(hl: locale.hl, gl: locale.gl, visitorData: visitorData)
+        context["client"] = client.context(hl: locale.hl, gl: locale.gl, visitorData: resolvedVisitor)
             .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
         body["context"] = context
         guard JSONSerialization.isValidJSONObject(body) else {
@@ -96,8 +109,10 @@ final class InnerTube: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        // Skips the 2-RTT TCP and TLS handshake on cold connections to YouTube
+        request.assumesHTTP3Capable = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        var headers = client.headers(visitorData: visitorData)
+        var headers = client.headers(visitorData: resolvedVisitor)
         headers["X-Goog-FieldMask"] = fieldMask
         request.allHTTPHeaderFields = headers
         let watched = watchesSession && client.isWeb && authenticated && client.origin != nil
@@ -123,24 +138,35 @@ final class InnerTube: Sendable {
             }
         )
         let json = try JSON(data: data)
-        if watched, sent != nil, Renderers.answeredSignedOut(json) { auth.lostSignIn() }
+        if watched, sent != nil, Renderers.answeredSignedOut(json) {
+            auth.lostSignIn()
+        } else if resolvedVisitor == nil {
+            await visitor.adoptIfMissing(json["responseContext", "visitorData"].string, generation: visitorGeneration)
+        }
         return json
     }
 
     func browse(
         _ browseId: String, params: String? = nil, formData: [String: Any]? = nil,
-        authenticated: Bool = true, locale: ContentLocale? = nil
+        authenticated: Bool = true, fieldMask: String? = nil, locale: ContentLocale? = nil
     ) async throws -> JSON {
         var body: [String: Any] = ["browseId": browseId]
         if let params { body["params"] = params }
         if let formData { body["formData"] = formData }
-        return try await post("browse", body: body, authenticated: authenticated, locale: locale)
+        return try await post(
+            "browse", body: body, authenticated: authenticated,
+            needsVisitorData: false, fieldMask: fieldMask, locale: locale
+        )
     }
 
     func continuation(
-        _ token: String, endpoint: String = "browse", authenticated: Bool = true, locale: ContentLocale? = nil
+        _ token: String, endpoint: String = "browse", authenticated: Bool = true,
+        fieldMask: String? = nil, locale: ContentLocale? = nil
     ) async throws -> JSON {
-        try await post(endpoint, body: ["continuation": token], authenticated: authenticated, locale: locale)
+        try await post(
+            endpoint, body: ["continuation": token], authenticated: authenticated,
+            needsVisitorData: false, fieldMask: fieldMask, locale: locale
+        )
     }
 
     func visitorData() async throws -> String {
@@ -186,18 +212,34 @@ actor VisitorData {
 
     /// A day-old saved ID is still sent while a new one is fetched behind it, so no request waits on the refresh.
     func value() async throws -> String {
-        guard let saved else { return try await fetchAndKeep() }
+        if let value = cachedValue() { return value }
+        return try await fetchAndKeep()
+    }
+
+    /// The saved ID if one is held, refreshing a day-old one behind it, or nil without fetching
+    func cachedValue() -> String? {
+        cached().value
+    }
+
+    func cached() -> (value: String?, generation: Int) {
+        guard let saved else { return (nil, generation) }
         if !Self.isFresh(saved), fetching == nil {
-            Task { try? await refresh() }
+            let expected = generation
+            Task { try? await refresh(generation: expected) }
         }
-        return saved.value
+        return (saved.value, generation)
+    }
+
+    /// Keeps a visitor ID harvested from a response when none is held yet
+    func adoptIfMissing(_ value: String?, generation expected: Int? = nil) {
+        guard saved == nil, expected == nil || expected == generation, let value, Self.isUsable(value) else { return }
+        keep(value)
     }
 
     /// Replaces a day-old ID; a failed fetch leaves it in use.
-    private func refresh() async throws {
-        // Requests arriving before the first refresh starts each queue one; those behind a finished one have nothing
-        // to do.
-        guard saved.map(Self.isFresh) != true else { return }
+    private func refresh(generation expected: Int) async throws {
+        // Skip if sign-out or an earlier refresh already handled this ID
+        guard generation == expected, let saved, !Self.isFresh(saved) else { return }
         _ = try await fetchAndKeep()
     }
 
@@ -225,6 +267,7 @@ actor VisitorData {
     func forget() {
         generation += 1
         saved = nil
+        fetching?.cancel()
         fetching = nil
         store.remove(.visitor)
     }
@@ -258,6 +301,7 @@ actor VisitorData {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.assumesHTTP3Capable = true
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "context": ["client": ["clientName": client.name, "clientVersion": client.version]],
         ])
@@ -268,6 +312,7 @@ actor VisitorData {
         }
 
         var page = URLRequest(url: home)
+        page.assumesHTTP3Capable = true
         page.allHTTPHeaderFields = ["User-Agent": client.userAgent, "Cookie": InnerTube.consentCookie]
         let (html, _) = try await HTTP.data(for: page)
         guard let value = visitorData(inPage: String(decoding: html, as: UTF8.self)) else {

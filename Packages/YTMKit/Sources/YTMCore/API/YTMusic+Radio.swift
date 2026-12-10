@@ -5,7 +5,10 @@ extension YTMusic {
     @concurrent
     public func radio(playlistId: String) async throws -> [Track] {
         let locale = innerTube.currentLocale()
-        let next = try await innerTube.next(["playlistId": playlistId, "params": Self.radioParams], authenticated: true, locale: locale)
+        let next = try await innerTube.next(
+            ["playlistId": playlistId, "params": Self.radioParams],
+            authenticated: true, fieldMask: FieldMasks.radio, locale: locale
+        )
         return try Renderers.queue(in: next, language: locale.hl)
     }
 
@@ -13,7 +16,10 @@ extension YTMusic {
     @concurrent
     public func radio(videoId: String) async throws -> [Track] {
         let locale = innerTube.currentLocale()
-        let next = try await innerTube.next(["playlistId": "RDAMVM" + videoId, "params": Self.radioParams], authenticated: false, locale: locale)
+        let next = try await innerTube.next(
+            ["playlistId": "RDAMVM" + videoId, "params": Self.radioParams],
+            authenticated: false, fieldMask: FieldMasks.radio, locale: locale
+        )
         return try Renderers.queue(in: next, language: locale.hl)
     }
 
@@ -24,14 +30,16 @@ extension YTMusic {
 }
 
 extension InnerTube {
-    func next(_ target: [String: String], authenticated: Bool, locale: ContentLocale? = nil) async throws -> JSON {
+    func next(
+        _ target: [String: String], authenticated: Bool, fieldMask: String? = nil, locale: ContentLocale? = nil
+    ) async throws -> JSON {
         var body: [String: Any] = [
             "enablePersistentPlaylistPanel": true,
             "isAudioOnly": true,
             "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
         ]
         body.merge(target) { $1 }
-        return try await post("next", body: body, authenticated: authenticated, locale: locale)
+        return try await post("next", body: body, authenticated: authenticated, fieldMask: fieldMask, locale: locale)
     }
 }
 
