@@ -6,8 +6,8 @@ import Testing
 private let tau = Float(2 * Double.pi)
 
 /// Interleaved stereo `length` seconds long, as the Windows tests write their signals, each sample `at(frame)`
-func stereo(_ length: Double, _ at: (Int) -> Float) -> [Float] {
-    (0..<Int(length * Fixtures.rate) * 2).map { at($0 / 2) }
+func stereo(_ length: Double, rate: Double = Fixtures.rate, _ at: (Int) -> Float) -> [Float] {
+    (0..<Int(length * rate) * 2).map { at($0 / 2) }
 }
 
 /// Interleaved stereo a channel each
@@ -19,10 +19,11 @@ private func split(_ samples: [Float]) -> (left: [Float], right: [Float]) {
 /// Interleaved stereo measured `piece` frames at a time, as the engine feeds it, and analysed up to `frames`, the
 /// beat model's `seed` taken as it is
 func analysed(
-    _ samples: [Float], piece: Int = .max, frames: Int? = nil, seed: Automix.Beats? = nil, voice: Automix.Voice? = nil, tone: Automix.Tone? = nil
+    _ samples: [Float], rate: Double = Fixtures.rate, piece: Int = .max, frames: Int? = nil, seed: Automix.Beats? = nil,
+    voice: Automix.Voice? = nil, tone: Automix.Tone? = nil
 ) -> Automix.Analysis {
     let (left, right) = split(samples)
-    var meter = Automix.Meter(rate: Fixtures.rate, frames: left.count)
+    var meter = Automix.Meter(rate: rate, frames: left.count)
     for at in stride(from: 0, to: left.count, by: piece) {
         let range = at..<(at + min(piece, left.count - at))
         let held = StereoBuffer(Array(left[range]), Array(right[range]))
@@ -260,17 +261,89 @@ struct AutomixTests {
         #expect(clear.last == 3 * Fixtures.rate && clear.first == 3 * Fixtures.rate, "no voice heard in either window")
     }
 
-    @Test func tradesTheBassRatherThanSummingIt() {
-        let sine = { (phase: Float) in
-            StereoBuffer((0..<48_000).map { i -> Float in
-                let angle: Float = tau * 50 * Float(i) / 48_000 + phase
-                return sin(angle)
-            })
+    /// Mono sine wave at `hz` over `frames`, shifted by `phase` radians and scaled by `amplitude`
+    private func tone(_ hz: Float, frames: Int, rate: Double = Fixtures.rate, phase: Float = 0, amplitude: Float = 1) -> [Float] {
+        (0..<frames).map { i -> Float in
+            sin(tau * hz * Float(i) / Float(rate) + phase) * amplitude
         }
-        let mixer = Automix.Mixer(frames: 48_000, style: .blend(trade: (24_000, 4_800)), rate: Fixtures.rate)
-        let peak = mixer.mixed(sine(0.3), sine(0)).left.map(abs).max() ?? 0
+    }
+
+    /// RMS amplitude scaled to sine peak over one cycle centred on `centre`, divided by the fade curve
+    private func envelope(_ samples: [Float], hz: Float, at centre: Int, gain: (Int) -> Float) -> Float {
+        let width = max(Int(Fixtures.rate / Double(hz)), 48)
+        let start = max(centre - width / 2, 0)
+        let end = min(start + width, samples.count)
+        var sum = 0.0
+        for i in start..<end {
+            let scaled = Double(samples[i]) / Double(gain(i))
+            sum += scaled * scaled
+        }
+        return Float((2 * sum / Double(end - start)).squareRoot())
+    }
+
+    /// Left channel mixed from mono `incoming` and `outgoing` under `style`
+    private func mixedLeft(_ incoming: [Float], _ outgoing: [Float], style: Automix.Style, rate: Double = Fixtures.rate) -> [Float] {
+        Automix.Mixer(frames: incoming.count, style: style, rate: rate)
+            .mixed(StereoBuffer(incoming), StereoBuffer(outgoing)).left
+    }
+
+    @Test func tradesTheBassRatherThanSummingIt() {
+        let peak = mixedLeft(
+            tone(50, frames: 48_000, phase: 0.3), tone(50, frames: 48_000), style: .blend(trade: (24_000, 4_800))
+        ).map(abs).max() ?? 0
         // Equal-power curves alone would sum the two near 1.4
         #expect(peak < 1.05, "peaked at \(peak)")
+    }
+
+    @Test func keepsSubBassAndUpperBassBalancedThroughTrade() {
+        // Fixed-160 Hz cascaded Butterworth low-shelf avoids both the 30 Hz sub-bass hole and 100 Hz upper-bass doubling
+        let (frames, tradeAt, tradeLength) = (48_000, 16_000, 16_000)
+        let silence = [Float](repeating: 0, count: frames)
+        let style = Automix.Style.blend(trade: (tradeAt, tradeLength))
+        for hz: Float in [30, 50, 100] {
+            let signal = tone(hz, frames: frames)
+            let incoming = mixedLeft(signal, silence, style: style)
+            let outgoing = mixedLeft(silence, signal, style: style)
+            let mid = tradeAt + tradeLength / 2
+            let inMid = envelope(incoming, hz: hz, at: mid) { Automix.equalPower(Float($0) / Float(frames)).rise }
+            let outMid = envelope(outgoing, hz: hz, at: mid) { Automix.equalPower(Float($0) / Float(frames)).fall }
+            let uncorrelated = (0.5 * (inMid * inMid + outMid * outMid)).squareRoot()
+            #expect(uncorrelated > 0.65 && uncorrelated < 0.80, "\(hz) Hz mid balance: in=\(inMid), out=\(outMid)")
+            // Verify monotonic completion past 90 percent with no dry-tail dip at 30 Hz
+            let nearEnd = envelope(incoming, hz: hz, at: tradeAt + tradeLength * 19 / 20) {
+                Automix.equalPower(Float($0) / Float(frames)).rise
+            }
+            #expect(nearEnd > inMid && nearEnd > 0.90, "\(hz) Hz near-end dip: \(nearEnd) vs \(inMid)")
+        }
+    }
+
+    @Test func tradesBassWithoutAPhaseCancellationNotch() {
+        let (frames, tradeAt, tradeLength) = (48_000, 16_000, 16_000)
+        let silence = [Float](repeating: 0, count: frames)
+        let style = Automix.Style.blend(trade: (tradeAt, tradeLength))
+        // Covers raw and eased 1/3, 1/2, 2/3 where LR4 dry-wet mixes cancel to zero
+        let probes: [Double] = [1.0 / 3, 0.387, 0.5, 0.613, 2.0 / 3]
+        for hz: Float in [80, 120, 160, 200, 250] {
+            let signal = tone(hz, frames: frames)
+            let incoming = mixedLeft(signal, silence, style: style)
+            let outgoing = mixedLeft(silence, signal, style: style)
+            let inLevels = probes.map { u in
+                envelope(incoming, hz: hz, at: tradeAt + Int(Double(tradeLength) * u)) {
+                    Automix.equalPower(Float($0) / Float(frames)).rise
+                }
+            }
+            let outLevels = probes.map { u in
+                envelope(outgoing, hz: hz, at: tradeAt + Int(Double(tradeLength) * u)) {
+                    Automix.equalPower(Float($0) / Float(frames)).fall
+                }
+            }
+            // Corner and above must stay well above zero, where LR4 dry-wet hit zero at 160 Hz, and move monotonically
+            let floor: Float = hz >= 160 ? 0.65 : hz >= 120 ? 0.30 : 0.05
+            #expect(inLevels.allSatisfy { $0 > floor }, "incoming \(hz) Hz notched: \(inLevels)")
+            #expect(outLevels.allSatisfy { $0 > floor }, "outgoing \(hz) Hz notched: \(outLevels)")
+            #expect(zip(inLevels, inLevels.dropFirst()).allSatisfy { $1 >= $0 - 0.02 }, "incoming \(hz) Hz dipped: \(inLevels)")
+            #expect(zip(outLevels, outLevels.dropFirst()).allSatisfy { $1 <= $0 + 0.02 }, "outgoing \(hz) Hz bumped: \(outLevels)")
+        }
     }
 
     @Test func endsEveryStyleOnTheIncomingWhole() {
@@ -306,15 +379,12 @@ struct AutomixTests {
 
     @Test func sweepsTheOutgoingDownAsTheIncomingOpens() {
         // 4 kHz, which the outgoing's low-pass ends far under and the incoming's high-pass lets through from the start
-        let tone = (0..<48_000).map { i -> Float in
-            let phase: Float = tau * 4_000 * Float(i) / Float(Fixtures.rate)
-            return sin(phase)
-        }
+        let signal = tone(4_000, frames: 48_000)
         let silence = [Float](repeating: 0, count: 48_000)
-        let sweep = { (new: [Float], old: [Float]) in
-            Automix.Mixer(frames: 48_000, style: .sweep(skew: false), rate: Fixtures.rate).mixed(StereoBuffer(new), StereoBuffer(old)).left
-        }
-        let (old, new) = (sweep(silence, tone), sweep(tone, silence))
+        let (old, new) = (
+            mixedLeft(silence, signal, style: .sweep(skew: false)),
+            mixedLeft(signal, silence, style: .sweep(skew: false))
+        )
         var (oldLate, newLate): (Float, Float) = (0, 0)
         for i in 0..<48_000 {
             // As the mixer places the frame
@@ -324,22 +394,90 @@ struct AutomixTests {
                 oldLate = max(oldLate, abs(old[i]) / fall)
             }
             if t >= Automix.openBy {
-                newLate = max(newLate, abs(new[i] - tone[i] * rise))
+                newLate = max(newLate, abs(new[i] - signal[i] * rise))
             }
         }
         #expect(oldLate < 0.01, "the outgoing at \(oldLate)")
         #expect(newLate == 0, "the incoming whole once open")
     }
 
+    @Test(arguments: [48_000.0, 96_000.0])
+    func sweepsWithoutAStartupClickAtHighRates(rate: Double) {
+        let frames = Int(rate)
+        // Cosine starts at full scale on frame 0 where a cold low-pass otherwise drops sharply
+        let signal = tone(100, frames: frames, rate: rate, phase: Float.pi / 2)
+        let silence = [Float](repeating: 0, count: frames)
+        let out = mixedLeft(silence, signal, style: .sweep(skew: false), rate: rate)
+        #expect(abs(out[0] - signal[0]) < 1e-6, "frame 0 starts dry at \(rate) Hz")
+        let maxStep = zip(out.prefix(256), out.prefix(256).dropFirst()).map { abs($1 - $0) }.max() ?? 1
+        #expect(maxStep < 0.05, "smooth entry ramp at \(rate) Hz, max step \(maxStep)")
+    }
+
+    @Test func sweepsWithoutAPhaseCancellationNotch() {
+        let frames = 48_000
+        let silence = [Float](repeating: 0, count: frames)
+        let inPoints: [Double] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.56, 0.65]
+        let outPoints: [Double] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+        for hz: Float in [80, 160, 400, 1_000, 4_000] {
+            let signal = tone(hz, frames: frames)
+            let incoming = mixedLeft(signal, silence, style: .sweep(skew: false))
+            let outgoing = mixedLeft(silence, signal, style: .sweep(skew: false))
+            let inLevels = inPoints.map { p in
+                envelope(incoming, hz: hz, at: Int(Double(frames) * p)) { Automix.equalPower(Float($0) / Float(frames)).rise }
+            }
+            let outLevels = outPoints.map { p in
+                envelope(outgoing, hz: hz, at: Int(Double(frames) * p)) { Automix.equalPower(Float($0) / Float(frames)).fall }
+            }
+            #expect(zip(inLevels, inLevels.dropFirst()).allSatisfy { $1 >= $0 - 0.03 }, "incoming \(hz) Hz dipped: \(inLevels)")
+            #expect(zip(outLevels, outLevels.dropFirst()).allSatisfy { $1 <= $0 + 0.03 }, "outgoing \(hz) Hz bumped: \(outLevels)")
+            #expect((inLevels.last ?? 0) > 0.99 && (outLevels.first ?? 0) > 0.95, "\(hz) Hz endpoints")
+        }
+    }
+
+    @Test func skewedSweepFiltersDuringAudibleOverlap() {
+        let frames = 48_000
+        let silence = [Float](repeating: 0, count: frames)
+        let skewFade = { (i: Int) in Automix.equalPower((Float(i) / Float(frames) - 0.4) / 0.2) }
+        let lowTone = tone(100, frames: frames)
+        let incoming = mixedLeft(lowTone, silence, style: .sweep(skew: true))
+        // Silent before the overlap starts at 0.4, high-pass filtered across 0.4 to 0.6, dry once open
+        #expect(incoming.prefix(19_190).allSatisfy { $0 == 0 }, "muted before overlap")
+        let earlyIn = envelope(incoming, hz: 100, at: Int(Double(frames) * 0.45)) { skewFade($0).rise }
+        let lateIn = envelope(incoming, hz: 100, at: Int(Double(frames) * 0.55)) { skewFade($0).rise }
+        let openIn = envelope(incoming, hz: 100, at: Int(Double(frames) * 0.80)) { skewFade($0).rise }
+        #expect(earlyIn < 0.15 && lateIn > earlyIn && lateIn < 0.5, "attenuated during overlap: \(earlyIn), \(lateIn)")
+        #expect(openIn > 0.99, "open past 0.76: \(openIn)")
+        let midTone = tone(600, frames: frames)
+        let highTone = tone(4_000, frames: frames)
+        let outgoingMid = mixedLeft(silence, midTone, style: .sweep(skew: true))
+        let outgoingHigh = mixedLeft(silence, highTone, style: .sweep(skew: true))
+        let midAtEnd = envelope(outgoingMid, hz: 600, at: Int(Double(frames) * 0.55)) { skewFade($0).fall }
+        let highMid = envelope(outgoingHigh, hz: 4_000, at: Int(Double(frames) * 0.50)) { skewFade($0).fall }
+        #expect(midAtEnd < 0.4, "low-pass swept near 300 Hz by 0.6, 600 Hz at \(midAtEnd)")
+        #expect(highMid < 0.01, "4 kHz rolled off by 0.5, at \(highMid)")
+        #expect(outgoingMid.dropFirst(28_810).allSatisfy { $0 == 0 }, "silent past 0.6")
+    }
+
+    @Test func ducksIncomingBassDuringTheFirstEchoBeat() {
+        let beat = 12_000
+        let frames = 4 * beat
+        let kick = tone(60, frames: frames)
+        let silence = [Float](repeating: 0, count: frames)
+        let incoming = mixedLeft(kick, silence, style: .echo(beat: beat))
+        let duringBeat = envelope(incoming, hz: 60, at: beat * 3 / 4) {
+            Automix.equalPower(Float($0) / Float(beat)).rise
+        }
+        let afterOpen = envelope(incoming, hz: 60, at: beat * 2) { _ in 1 }
+        #expect(duringBeat < 0.25, "bass ducked during beat 1 at \(duringBeat)")
+        #expect(afterOpen > 0.99, "bass open after beat 1.5 at \(afterOpen)")
+    }
+
     @Test func echoesTheFirstBeatAndRingsOutByTheEnd() {
         let beat = 4_800
         // A tone throughout, which only the first beat should carry on
-        let tone = (0..<4 * beat).map { i -> Float in
-            let phase: Float = tau * 440 * Float(i) / Float(Fixtures.rate)
-            return sin(phase) * 0.5
-        }
+        let signal = tone(440, frames: 4 * beat, amplitude: 0.5)
         let mixer = Automix.Mixer(frames: 4 * beat, style: .echo(beat: beat), rate: Fixtures.rate)
-        let heard = mixer.mixed(StereoBuffer(Array(repeating: 0, count: 4 * beat)), StereoBuffer(tone)).left
+        let heard = mixer.mixed(StereoBuffer(Array(repeating: 0, count: 4 * beat)), StereoBuffer(signal)).left
         let peak = { (beats: Range<Int>) in heard[(beats.lowerBound * beat)..<(beats.upperBound * beat)].map(abs).max() ?? 0 }
         // Past the seam, where the beat's tail still fades under the repeat
         let (second, third) = (heard[(beat + 960)..<(2 * beat)].map(abs).max() ?? 0, peak(2..<3))
@@ -355,10 +493,10 @@ struct AutomixTests {
 
     @Test func ringsTheEchoOnOnceTheOutgoingEnds() {
         let beat = 4_800
-        let tone = (0..<beat).map { sin(tau * 440 * Float($0) / Float(Fixtures.rate)) * 0.5 }
+        let signal = tone(440, frames: beat, amplitude: 0.5)
         let mixer = Automix.Mixer(frames: 4 * beat, style: .echo(beat: beat), rate: Fixtures.rate)
         let silence = { StereoBuffer(Array(repeating: 0, count: beat)) }
-        _ = mixer.mixed(silence(), StereoBuffer(tone))
+        _ = mixer.mixed(silence(), StereoBuffer(signal))
         let after = mixer.mixed(silence(), nil, at: beat).left.map(abs).max() ?? 0
         #expect(after > 0.15, "the first echo at \(after)")
     }

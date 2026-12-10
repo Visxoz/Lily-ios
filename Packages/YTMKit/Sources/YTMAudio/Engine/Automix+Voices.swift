@@ -17,11 +17,11 @@ extension Automix {
             return first + last + slack(rate)
         }
 
-        /// The incoming's first word starts no earlier than the outgoing's last ends, less the slack, in output
-        /// frames, `out` and `into` mapping tail and intro frames to them, true where either is unknown
-        func apart(tail: Double, out: (Double) -> Double, into: (Double) -> Double, rate: Double) -> Bool {
+        /// The incoming's first word starts no earlier than the outgoing's last ends within `frames`, less the slack,
+        /// in output frames, `out` and `into` mapping tail and intro frames to them, true where either is unknown
+        func apart(tail: Double, frames: Double = .infinity, out: (Double) -> Double, into: (Double) -> Double, rate: Double) -> Bool {
             guard let first, let last else { return true }
-            return into(first) >= out(tail - last) - slack(rate)
+            return into(first) >= min(out(tail - last) - slack(rate), frames)
         }
 
         private func slack(_ rate: Double) -> Double {
@@ -37,8 +37,8 @@ extension Automix.Voices {
     init(_ sung: Sung, tail: Automix.Analysis, intro: Automix.Analysis, tailEnd: Double, introStart: Double, rate: Double) {
         let lyric = sung.current?.map(\.upperBound).max().map { max((tailEnd - $0) * rate, 0) }
         timed = lyric != nil
-        last = lyric ?? tail.voice.map { if case .sung(_, let last) = $0 { Double(tail.frames) - last } else { Double(tail.frames) } }
+        last = lyric ?? tail.voice.map { if case .sung(_, let last) = $0 { max(Double(tail.frames) - last, 0) } else { Double(tail.frames) } }
         first = sung.next?.filter { $0.upperBound > introStart }.map(\.lowerBound).min().map { max(($0 - introStart) * rate, 0) }
-            ?? intro.voice.map { if case .sung(let first, _) = $0 { first } else { Double(intro.frames) } }
+            ?? intro.voice.map { if case .sung(let first, _) = $0 { max(first, 0) } else { Double(intro.frames) } }
     }
 }

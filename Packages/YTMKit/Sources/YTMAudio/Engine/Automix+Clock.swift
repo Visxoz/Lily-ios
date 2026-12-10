@@ -40,14 +40,18 @@ extension Automix {
         /// The outgoing as it is to the ramp, the incoming as it is after it, nil should the stretch refuse a speed
         var decks: Decks? {
             let (out, into) = (outPeriod / inPeriod, inPeriod / outPeriod)
-            guard let outgoing = Stretch([(0, 1), (rampStart, 1), (rampEnd, out)]),
-                  let incoming = Stretch([(0, into), (rampStart, into), (rampEnd, 1)]) else { return nil }
+            let (t1, t2) = (rampStart, rampEnd)
+            guard t2 > max(t1, 0) else { return nil }
+            // Zero-lead blends with no pickup start ramping at frame 0, skipping a zero-width lead segment
+            let outPoints: [Stretch.Point] = t1 > 1e-6 ? [(0, 1), (t1, 1), (t2, out)] : [(0, 1), (t2, out)]
+            let inPoints: [Stretch.Point] = t1 > 1e-6 ? [(0, into), (t1, into), (t2, 1)] : [(0, into), (t2, 1)]
+            guard let outgoing = Stretch(outPoints), let incoming = Stretch(inPoints) else { return nil }
             return Decks(outgoing: outgoing, incoming: incoming)
         }
     }
 
     /// A stretched blend's two decks from its first output frame, on one clock
-    struct Decks {
+    struct Decks: Sendable {
         let outgoing: Stretch
         let incoming: Stretch
     }

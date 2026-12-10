@@ -14,37 +14,63 @@ extension Automix {
     private static let openHz = 20_000.0
     /// Where the incoming item's high-pass starts, and where it is open by, in Hz
     private static let sweepFromHz = 1_200.0
-    private static let openedHz = 30.0
-    /// How far into the blend the incoming item is open, and how long each side's filter takes to come in or go out,
-    /// as shares of it
+    private static let openedHz = 15.0
+    /// Precomputed log ratio for the sweep high-pass glide so retunes use exp instead of pow
+    private static let sweepHighLogRatio = log(openedHz / sweepFromHz)
+    /// How far into an unskewed sweep the incoming item is open, and the share of its opening blended to exact dry
     static let openBy: Float = 0.6
-    private static let filteredBy: Float = 0.25
-    /// How often a sweep's filters are retuned, in frames
+    private static let dryTail: Float = 0.1
+    /// How often sweep filters are retuned, in frames
     private static let retuneFrames = 32
     /// Where skewed curves have the outgoing item out and the incoming in from, as a share of the blend, so two voices
     /// barely overlap, equal power between 0.4 and 0.6
     private static let skew: Float = 0.6
-    /// How long before the trade the outgoing item's cut starts, so it has settled
-    private static let warmSeconds = 0.02
     /// Filter memory below this is flushed, as denormal floats are slow
     private static let denormal: Float = 1e-20
+    /// Damping factor `1 / Q` for a 2nd-order Butterworth stage, cascaded for 24 dB an octave without resonant ringing
+    private static let butterworthK = 2.0.squareRoot()
+    /// A frame's two channels, so each sum and gain is one expression for both
+    private typealias Pair = SIMD2<Float>
+    private typealias DoublePair = SIMD2<Double>
 
-    /// Two one-pole low-passes in series, the bass's loudness, for kicks, what the highs are split from, and an
-    /// echo's damping
+    /// Two one-pole low-passes in series over two lanes, vectorising stereo echo damping and meter bass/high bands
     struct Lows {
-        let coefficient: Float
-        var a: Float = 0
-        var b: Float = 0
+        let coefficient: SIMD2<Float>
+        var a: SIMD2<Float> = .zero
+        var b: SIMD2<Float> = .zero
 
-        init(hz: Double, rate: Double) {
-            coefficient = 1 - exp(-4 * quarterTurn * Float(hz) / Float(rate))
+        private static func pole(hz: Double, rate: Double) -> Float {
+            1 - exp(-4 * quarterTurn * Float(hz) / Float(rate))
         }
 
-        mutating func run(_ x: Float) -> Float {
+        init(hz: Double, rate: Double) {
+            coefficient = SIMD2<Float>(repeating: Self.pole(hz: hz, rate: rate))
+        }
+
+        init(hz: (Double, Double), rate: Double) {
+            coefficient = SIMD2<Float>(Self.pole(hz: hz.0, rate: rate), Self.pole(hz: hz.1, rate: rate))
+        }
+
+        @inline(__always)
+        mutating func step(_ x: SIMD2<Float>) -> SIMD2<Float> {
             a += coefficient * (x - a)
             b += coefficient * (a - b)
-            if abs(a) < denormal, abs(b) < denormal { (a, b) = (0, 0) }
             return b
+        }
+
+        @inline(__always)
+        mutating func flush() {
+            let limit = Pair(repeating: denormal)
+            let zero = (pointwiseMax(a, -a) .< limit) .& (pointwiseMax(b, -b) .< limit)
+            a.replace(with: 0, where: zero)
+            b.replace(with: 0, where: zero)
+        }
+
+        @inline(__always)
+        mutating func run(_ x: SIMD2<Float>) -> SIMD2<Float> {
+            let out = step(x)
+            flush()
+            return out
         }
     }
 
@@ -54,67 +80,112 @@ extension Automix {
     /// Equal-power curves in and out at `t` through a blend, keeping the loudness steady where linear ones dip
     /// midway
     static func equalPower(_ t: Float) -> (rise: Float, fall: Float) {
-        let angle = t * quarterTurn
-        return (sin(angle), cos(angle))
+        let angle = min(max(t, 0), 1) * quarterTurn
+        return (sin(angle), max(cos(angle), 0))
     }
 
     /// Eased from 0 to 1, so a change neither clicks nor lingers
+    @inline(__always)
     private static func ease(_ s: Float) -> Float {
         let s = min(max(s, 0), 1)
         return s * s * (3 - 2 * s)
     }
 
-    /// A biquad's coefficients from RBJ's cookbook, Butterworth, b2 is b0 either way
-    private struct Coefficients {
-        enum Pass {
-            case low
-            case high
-        }
+    /// Blends a high-passed signal back to exact dry over the final `dryTail` of its opening, avoiding corner notches
+    @inline(__always)
+    private static func blendDryTail(_ filtered: Pair, dry: Pair, progress: Float) -> Pair {
+        guard progress > 1 - dryTail else { return filtered }
+        return filtered + (dry - filtered) * ease((progress - (1 - dryTail)) / dryTail)
+    }
 
-        let b0: Double
-        let b1: Double
+    /// Stereo TPT state-variable stage in SIMD2<Double>, unconditionally stable through fast cutoff sweeps
+    private struct Stage {
         let a1: Double
         let a2: Double
+        let a3: Double
 
-        init(_ pass: Pass, hz: Double, rate: Double) {
-            let angle = 2 * .pi * hz / rate
-            let (sine, cosine) = (sin(angle), cos(angle))
-            let alpha = sine * 0.5.squareRoot()
-            let a0 = 1 + alpha
-            // b1 is twice b0, negated for a high-pass
-            let gain = pass == .low ? 1 - cosine : 1 + cosine
-            b0 = gain / 2 / a0
-            b1 = (pass == .low ? gain : -gain) / a0
-            a1 = -2 * cosine / a0
-            a2 = (1 - alpha) / a0
+        init(hz: Double, rate: Double) {
+            let g = tan(.pi * min(hz, 0.49 * rate) / rate)
+            a1 = 1 / (1 + g * (g + butterworthK))
+            a2 = g * a1
+            a3 = g * a2
+        }
+
+        @inline(__always)
+        private func advance(_ x: DoublePair, _ z0: inout DoublePair, _ z1: inout DoublePair) -> (v1: DoublePair, v2: DoublePair) {
+            let v3 = x - z1
+            let v1 = a1 * z0 + a2 * v3
+            let v2 = z1 + a2 * z0 + a3 * v3
+            z0 = 2 * v1 - z0
+            z1 = 2 * v2 - z1
+            let limit = DoublePair(repeating: Double(denormal))
+            let flush = (pointwiseMax(z0, -z0) .< limit) .& (pointwiseMax(z1, -z1) .< limit)
+            z0.replace(with: 0, where: flush)
+            z1.replace(with: 0, where: flush)
+            return (v1, v2)
+        }
+
+        @inline(__always)
+        func stepLow(_ x: DoublePair, _ z0: inout DoublePair, _ z1: inout DoublePair) -> DoublePair {
+            advance(x, &z0, &z1).v2
+        }
+
+        @inline(__always)
+        func stepHigh(_ x: DoublePair, _ z0: inout DoublePair, _ z1: inout DoublePair) -> DoublePair {
+            let (v1, v2) = advance(x, &z0, &z1)
+            return x - butterworthK * v1 - v2
+        }
+
+        /// Exact Butterworth low-shelf stage: `y == x` at `gain == 1`, 12 dB/oct HPF at `gain == 0`, zero notches
+        @inline(__always)
+        func stepShelf(_ x: DoublePair, gain: Double, bandGain: Double, _ z0: inout DoublePair, _ z1: inout DoublePair) -> DoublePair {
+            let (v1, v2) = advance(x, &z0, &z1)
+            return x + (bandGain - butterworthK) * v1 + (gain - 1) * v2
         }
     }
 
-    /// Two biquads in series, 24 dB an octave, so as a high-pass at `bassHz` a kick an octave down is 24 dB under, in
-    /// Double as so low a corner is unsteady in Float, retuning keeps the memory so a sweep runs smoothly
-    private struct Cut {
-        var coefficients: Coefficients
-        /// Each stage's transposed direct form II memory
-        private var first = (0.0, 0.0)
-        private var second = (0.0, 0.0)
+    /// Stereo 2nd-order Butterworth high-pass, 12 dB an octave, stays at 90 degrees at corner so dry blending never cancels
+    private struct SweepHigh {
+        private var stage: Stage
+        private var z0: DoublePair = .zero
+        private var z1: DoublePair = .zero
 
-        init(_ pass: Coefficients.Pass, hz: Double, rate: Double) {
-            coefficients = Coefficients(pass, hz: hz, rate: rate)
+        init(hz: Double, rate: Double) { stage = Stage(hz: hz, rate: rate) }
+        mutating func tune(hz: Double, rate: Double) { stage = Stage(hz: hz, rate: rate) }
+
+        @inline(__always)
+        mutating func run(_ x: Pair) -> Pair {
+            let out = stage.stepHigh(DoublePair(Double(x.x), Double(x.y)), &z0, &z1)
+            return Pair(Float(out.x), Float(out.y))
+        }
+    }
+
+    /// Stereo 4th-order Linkwitz-Riley TPT-SVF, 24 dB an octave with flat Butterworth low-shelf bass trading
+    private struct Filter4 {
+        private var stage: Stage
+        private var z0a: DoublePair = .zero
+        private var z1a: DoublePair = .zero
+        private var z0b: DoublePair = .zero
+        private var z1b: DoublePair = .zero
+
+        init(hz: Double, rate: Double) { stage = Stage(hz: hz, rate: rate) }
+        mutating func tune(hz: Double, rate: Double) { stage = Stage(hz: hz, rate: rate) }
+
+        @inline(__always)
+        mutating func low(_ x: Pair) -> Pair {
+            let s1 = stage.stepLow(DoublePair(Double(x.x), Double(x.y)), &z0a, &z1a)
+            let s2 = stage.stepLow(s1, &z0b, &z1b)
+            return Pair(Float(s2.x), Float(s2.y))
         }
 
-        mutating func run(_ input: Float) -> Float {
-            let c = coefficients
-            func stage(_ x: Double, _ z: inout (Double, Double)) -> Double {
-                let y = c.b0 * x + z.0
-                z = (c.b1 * x - c.a1 * y + z.1, c.b0 * x - c.a2 * y)
-                return y
-            }
-            let output = stage(stage(Double(input), &first), &second)
-            // On the memory, as a high-pass's output nears 0 under a steady input while its memory doesn't
-            if max(abs(first.0), abs(first.1), abs(second.0), abs(second.1)) < Double(denormal) {
-                (first, second) = ((0, 0), (0, 0))
-            }
-            return Float(output)
+        /// Cascaded Butterworth low-shelf, yielding exact `|H|^2 = (w^4 + bass^2 w0^4) / (w^4 + w0^4)` with zero retuning
+        @inline(__always)
+        mutating func shelf(_ x: Pair, bass: Double) -> Pair {
+            let gain = max(bass, 0).squareRoot()
+            let bandGain = gain.squareRoot() * butterworthK
+            let s1 = stage.stepShelf(DoublePair(Double(x.x), Double(x.y)), gain: gain, bandGain: bandGain, &z0a, &z1a)
+            let s2 = stage.stepShelf(s1, gain: gain, bandGain: bandGain, &z0b, &z1b)
+            return Pair(Float(s2.x), Float(s2.y))
         }
     }
 
@@ -124,9 +195,7 @@ extension Automix {
 
         init(frames: Int, style: Style, rate: Double) {
             let beat = if case .echo(let beat) = style { max(beat, 1) } else { 0 }
-            let line = UnsafeMutableBufferPointer<Float>.allocate(capacity: 2 * beat)
-            line.initialize(repeating: 0)
-            state = State(frames: frames, style: style, rate: rate, beat: beat, line: line)
+            state = State(frames: frames, style: style, rate: rate, beat: beat)
         }
 
         deinit {
@@ -144,151 +213,244 @@ extension Automix {
             into out: UnsafePointer<UnsafeMutablePointer<Float>>,
             offset: Int
         ) {
+            // Allocate echo delay storage on first mix so unused or replanned plans hold zero bytes
+            if state.beat > 0, state.line.isEmpty {
+                let line = UnsafeMutableBufferPointer<Float>.allocate(capacity: 2 * state.beat)
+                line.initialize(repeating: 0)
+                state.line = line
+            }
             // A local copy, so the loop's filter state needs no exclusivity checks
             var state = state
             defer { self.state = state }
-            for frame in 0..<count {
-                let new = incoming.map { Pair($0.left[frame], $0.right[frame]) } ?? .zero
-                let old = outgoing.map { Pair($0.left[frame], $0.right[frame]) } ?? .zero
-                let (heard, fading) = state.mix(new, old, at: position + frame)
-                let sum = heard * gains.incoming.at(offset + frame) + fading * gains.outgoing.at(offset + frame)
-                out[0][offset + frame] = sum.x
-                out[1][offset + frame] = sum.y
+            let outLeft = out[0] + offset
+            let outRight = out[1] + offset
+            switch state.style {
+            case .blend(let trade):
+                state.mixBlend(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight, trade: trade)
+            case .sweep(let skewed):
+                state.mixSweep(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight, skewed: skewed)
+            case .echo:
+                state.mixEcho(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight)
             }
         }
 
-        /// A frame's two channels, so each sum and gain is one expression for both
-        private typealias Pair = SIMD2<Float>
-
-        /// Each style's filters, a channel each, the incoming item's bass cut or high-pass, the outgoing's bass cut or
-        /// low-pass, and the echo's damping
+        /// Flat value-type filter and delay state so hot sample loops avoid class exclusivity checks
         private struct State {
             let frames: Int
             let style: Style
             let rate: Double
             /// `1 / frames`, so a frame's place in the blend is a multiply
             let step: Float
-            /// Where the outgoing item's bass cut starts, so it has settled by the trade
-            let warm: Int
             /// Frames the beat's tail crossfades into its own start over, so its repeats don't click
             let edge: Float
             /// The echo's beat, which `line` holds interleaved
             let beat: Int
-            /// The echo's delay line, a beat long, empty for other styles, the mixer frees it
-            let line: UnsafeMutableBufferPointer<Float>
-            var incoming: (Cut, Cut)
-            var outgoing: (Cut, Cut)
-            var damp: ((Lows, Lows), (Lows, Lows))
+            /// Precomputed sweep low-pass open corner and log ratio so retunes avoid pow
+            let sweepOpenHz: Double
+            let sweepLowLogRatio: Double
+            /// The echo's delay line, lazily allocated on first mix and freed by the mixer
+            var line = UnsafeMutableBufferPointer<Float>(start: nil, count: 0)
+            var incomingBass: Filter4
+            var outgoingFilter: Filter4
+            var incomingSweep: SweepHigh
+            var dampLow: Lows
+            var dampHigh: Lows
 
-            init(frames: Int, style: Style, rate: Double, beat: Int, line: UnsafeMutableBufferPointer<Float>) {
+            init(frames: Int, style: Style, rate: Double, beat: Int) {
                 self.frames = frames
                 self.style = style
                 self.rate = rate
                 self.beat = beat
-                self.line = line
                 step = 1 / Float(max(frames, 1))
-                let (newPass, newHz, oldPass, oldHz): (Coefficients.Pass, Double, Coefficients.Pass, Double)
-                switch style {
-                case .sweep: (newPass, newHz, oldPass, oldHz) = (.high, sweepFromHz, .low, Automix.open(rate))
-                case .blend, .echo: (newPass, newHz, oldPass, oldHz) = (.high, bassHz, .high, bassHz)
-                }
-                let (new, old) = (Cut(newPass, hz: newHz, rate: rate), Cut(oldPass, hz: oldHz, rate: rate))
-                (incoming, outgoing) = ((new, new), (old, old))
-                warm = if case .blend(let trade?) = style { max(trade.at - Int(warmSeconds * rate), 0) } else { 0 }
+                sweepOpenHz = Automix.open(rate)
+                sweepLowLogRatio = log(sweepToHz / sweepOpenHz)
+                let outgoingHz = if case .sweep = style { sweepOpenHz } else { bassHz }
+                incomingBass = Filter4(hz: bassHz, rate: rate)
+                outgoingFilter = Filter4(hz: outgoingHz, rate: rate)
+                incomingSweep = SweepHigh(hz: sweepFromHz, rate: rate)
                 edge = max(Float(edgeSeconds * rate), 1)
-                let echo = (Lows(hz: echoLowHz, rate: rate), Lows(hz: echoHighHz, rate: rate))
-                damp = (echo, echo)
+                dampLow = Lows(hz: echoLowHz, rate: rate)
+                dampHigh = Lows(hz: echoHighHz, rate: rate)
             }
 
-            /// The incoming item's sample faded in and the outgoing's faded out, at the blend's frame `frame`
-            mutating func mix(_ new: Pair, _ old: Pair, at frame: Int) -> (Pair, Pair) {
-                let t = Float(frame) * step
-                switch style {
-                case .blend(let trade):
-                    let fade = equalPower(t)
-                    var (new, old) = (new, old)
-                    if let trade {
-                        let s = ease(Float(max(frame - trade.at, 0)) / Float(trade.length))
-                        // Once traded, the incoming's cut is never heard again, nor the outgoing's before the trade
-                        if frame < trade.at + trade.length {
-                            let cut = Self.run(&incoming, new)
-                            new = cut + (new - cut) * s
+            @inline(__always)
+            private static func sample(_ channels: Crossfade.Channels?, _ frame: Int) -> Pair {
+                channels.map { Pair($0.left[frame], $0.right[frame]) } ?? .zero
+            }
+
+            /// Equal-power crossfade with a fixed-160 Hz 24 dB/oct Butterworth low-shelf bass trade
+            mutating func mixBlend(
+                incoming: Crossfade.Channels?,
+                outgoing: Crossfade.Channels?,
+                gains: (incoming: Crossfade.Ramp, outgoing: Crossfade.Ramp),
+                count: Int,
+                at position: Int,
+                offset: Int,
+                outLeft: UnsafeMutablePointer<Float>,
+                outRight: UnsafeMutablePointer<Float>,
+                trade: (at: Int, length: Int)?
+            ) {
+                if let trade {
+                    let length = max(trade.length, 1)
+                    let invLength = 1 / Float(length)
+                    let end = trade.at + length
+                    for i in 0..<count {
+                        let frame = position + i
+                        let fade = equalPower(Float(frame) * step)
+                        var new = Self.sample(incoming, i)
+                        var old = Self.sample(outgoing, i)
+                        if frame < trade.at {
+                            new = incomingBass.shelf(new, bass: 0)
+                        } else if frame < end {
+                            let s = ease(Float(frame - trade.at) * invLength)
+                            let tradeFade = equalPower(s)
+                            new = incomingBass.shelf(new, bass: Double(tradeFade.rise))
+                            old = outgoingFilter.shelf(old, bass: Double(tradeFade.fall))
+                        } else {
+                            old = outgoingFilter.shelf(old, bass: 0)
                         }
-                        if frame >= warm {
-                            let cut = Self.run(&outgoing, old)
-                            old = old + (cut - old) * s
-                        }
+                        let sum = new * (fade.rise * gains.incoming.at(offset + i)) + old * (fade.fall * gains.outgoing.at(offset + i))
+                        outLeft[i] = sum.x
+                        outRight[i] = sum.y
                     }
-                    return (new * fade.rise, old * fade.fall)
-                case .sweep(let skewed):
-                    return sweep(new, old, at: frame, t, skewed: skewed)
-                case .echo:
-                    return echo(new, old, at: frame)
+                } else {
+                    for i in 0..<count {
+                        let fade = equalPower(Float(position + i) * step)
+                        let new = Self.sample(incoming, i)
+                        let old = Self.sample(outgoing, i)
+                        let sum = new * (fade.rise * gains.incoming.at(offset + i)) + old * (fade.fall * gains.outgoing.at(offset + i))
+                        outLeft[i] = sum.x
+                        outRight[i] = sum.y
+                    }
                 }
             }
 
-            /// The outgoing item's low-pass falls from open as the incoming's high-pass opens, each starts or ends
-            /// dry, where its filter is open, so nothing steps, and the incoming ends whole
-            private mutating func sweep(_ new: Pair, _ old: Pair, at frame: Int, _ t: Float, skewed: Bool) -> (Pair, Pair) {
-                // Once open, the incoming's high-pass is never run again, nor the outgoing's low-pass once a skewed
-                // fade has it out
-                let opening = t < openBy
-                let fading = !skewed || t < skew
-                // By the blend's frame, so a split buffer tunes as a whole one
-                if frame.isMultiple(of: retuneFrames) {
-                    let glide = { (from: Double, to: Double, t: Float) in from * pow(to / from, Double(t)) }
+            /// The outgoing item's low-pass falls from open as the incoming's high-pass opens, skewed sweeps shift both
+            /// onto the audible overlap
+            mutating func mixSweep(
+                incoming: Crossfade.Channels?,
+                outgoing: Crossfade.Channels?,
+                gains: (incoming: Crossfade.Ramp, outgoing: Crossfade.Ramp),
+                count: Int,
+                at position: Int,
+                offset: Int,
+                outLeft: UnsafeMutablePointer<Float>,
+                outRight: UnsafeMutablePointer<Float>,
+                skewed: Bool
+            ) {
+                let inStart: Float = skewed ? 1 - skew : 0
+                let inSpan: Float = skewed ? skew * openBy : openBy
+                let inEnd = inStart + inSpan
+                let invInSpan = 1 / inSpan
+                let invSkew = 1 / skew
+                let invOverlap = 1 / (2 * skew - 1)
+                let entry = min(edge, Float(frames) * dryTail)
+                let invEntry = 1 / max(entry, 1)
+                for i in 0..<count {
+                    let frame = position + i
+                    let t = Float(frame) * step
+                    let opening = t >= inStart && t < inEnd
+                    let fading = !skewed || t < skew
+                    // By the blend's frame, so a split buffer tunes as a whole one
+                    if frame.isMultiple(of: retuneFrames) {
+                        if fading {
+                            let outProgress = skewed ? min(t * invSkew, 1) : t
+                            outgoingFilter.tune(hz: sweepOpenHz * exp(sweepLowLogRatio * Double(outProgress)), rate: rate)
+                        }
+                        if opening {
+                            let u = (t - inStart) * invInSpan
+                            incomingSweep.tune(hz: sweepFromHz * exp(sweepHighLogRatio * Double(u)), rate: rate)
+                        }
+                    }
+                    // Skewed curves only move across 0.4..<0.6, skipping trig outside the overlap
+                    let fade: (rise: Float, fall: Float)
+                    if !skewed {
+                        fade = equalPower(t)
+                    } else if t <= 1 - skew {
+                        fade = (0, 1)
+                    } else if t >= skew {
+                        fade = (1, 0)
+                    } else {
+                        fade = equalPower((t - (1 - skew)) * invOverlap)
+                    }
+                    let heard: Pair
+                    if t < inStart {
+                        heard = .zero
+                    } else if opening {
+                        let new = Self.sample(incoming, i)
+                        let u = (t - inStart) * invInSpan
+                        heard = blendDryTail(incomingSweep.run(new), dry: new, progress: u) * fade.rise
+                    } else {
+                        heard = Self.sample(incoming, i) * fade.rise
+                    }
+                    let fadingOut: Pair
                     if fading {
-                        let low = Coefficients(.low, hz: glide(Automix.open(rate), sweepToHz, t), rate: rate)
-                        (outgoing.0.coefficients, outgoing.1.coefficients) = (low, low)
+                        let old = Self.sample(outgoing, i)
+                        let low = outgoingFilter.low(old)
+                        // Crossfade in from dry while the cold low-pass warms up at open cutoff so frame 0 never clicks
+                        let shaped = Float(frame) < entry ? old + (low - old) * ease(Float(frame) * invEntry) : low
+                        fadingOut = shaped * fade.fall
+                    } else {
+                        fadingOut = .zero
                     }
-                    if opening {
-                        let high = Coefficients(.high, hz: glide(sweepFromHz, openedHz, t / openBy), rate: rate)
-                        (incoming.0.coefficients, incoming.1.coefficients) = (high, high)
-                    }
+                    let sum = heard * gains.incoming.at(offset + i) + fadingOut * gains.outgoing.at(offset + i)
+                    outLeft[i] = sum.x
+                    outRight[i] = sum.y
                 }
-                // Skewed, both curves run over the overlap alone, so the power holds
-                let fade = equalPower(skewed ? min(max((t - (1 - skew)) / (2 * skew - 1), 0), 1) : t)
-                var new = new
-                if opening {
-                    let dry = ease((t - (openBy - filteredBy)) / filteredBy)
-                    let high = Self.run(&incoming, new)
-                    new = high + (new - high) * dry
-                }
-                let heard = new * fade.rise
-                guard fading else { return (heard, .zero) }
-                let filtered = ease(t / filteredBy)
-                let low = Self.run(&outgoing, old)
-                return (heard, (old + (low - old) * filtered) * fade.fall)
             }
 
-            /// The outgoing's first beat plays whole as the incoming comes in, then repeats a beat apart, each echo quieter,
-            /// darker and thinner, rung out by the end, its tail past the beat fades under each repeat's start
-            private mutating func echo(_ new: Pair, _ old: Pair, at frame: Int) -> (Pair, Pair) {
-                var (fadeIn, dry, send): (Float, Float, Float) = (1, 0, 0)
-                if frame < beat {
-                    fadeIn = equalPower(Float(frame) / Float(beat)).rise
-                    (dry, send) = (1, ease(Float(frame + 1) / edge))
-                } else if Float(frame - beat) < edge {
-                    // Sent a feedback down, as the repeat it joins is, so the line's own seam is a crossfade
-                    dry = ease(1 - Float(frame - beat) / edge)
-                    send = dry * feedback
+            /// The outgoing's first beat plays whole as the incoming comes in with ducked bass, then repeats a beat
+            /// apart, each echo quieter, darker and thinner, rung out by the end
+            mutating func mixEcho(
+                incoming: Crossfade.Channels?,
+                outgoing: Crossfade.Channels?,
+                gains: (incoming: Crossfade.Ramp, outgoing: Crossfade.Ramp),
+                count: Int,
+                at position: Int,
+                offset: Int,
+                outLeft: UnsafeMutablePointer<Float>,
+                outRight: UnsafeMutablePointer<Float>
+            ) {
+                let invBeat = 1 / Float(beat)
+                let invEdge = 1 / edge
+                let openStart = max(beat - Int(edge), 0)
+                let openLength = max(min(beat / 4, Int(0.15 * rate)), 1)
+                let openEnd = min(openStart + openLength, frames)
+                let invOpen = 1 / Float(max(openEnd - openStart, 1))
+                let lineCount = 2 * beat
+                var cursor = (position % beat) * 2
+                for i in 0..<count {
+                    let frame = position + i
+                    var (fadeIn, dry, send): (Float, Float, Float) = (1, 0, 0)
+                    if frame < beat {
+                        fadeIn = sin(min(max(Float(frame) * invBeat, 0), 1) * quarterTurn)
+                        (dry, send) = (1, ease(Float(frame + 1) * invEdge))
+                    } else if Float(frame - beat) < edge {
+                        // Sent a feedback down, as the repeat it joins is, so the line's own seam is a crossfade
+                        dry = ease(1 - Float(frame - beat) * invEdge)
+                        send = dry * feedback
+                    }
+                    var new = Self.sample(incoming, i)
+                    if frame < openStart {
+                        new = incomingBass.shelf(new, bass: 0)
+                    } else if frame < openEnd {
+                        let s = ease(Float(frame - openStart) * invOpen)
+                        new = incomingBass.shelf(new, bass: Double(sin(s * quarterTurn)))
+                    }
+                    let old = Self.sample(outgoing, i)
+                    let left = max(frames - frame, 0)
+                    // The line holds the beat at full, so the first repeat is already one feedback down
+                    let ring = feedback * (left < beat ? sin(Float(left) * invBeat * quarterTurn) : 1)
+                    let echoed = Pair(line[cursor], line[cursor + 1])
+                    let fed = dampLow.run(old * send + echoed * feedback)
+                    let nextEcho = fed - dampHigh.run(fed)
+                    (line[cursor], line[cursor + 1]) = (nextEcho.x, nextEcho.y)
+                    cursor += 2
+                    if cursor == lineCount { cursor = 0 }
+                    let sum = new * (fadeIn * gains.incoming.at(offset + i)) + (old * dry + echoed * ring) * gains.outgoing.at(offset + i)
+                    outLeft[i] = sum.x
+                    outRight[i] = sum.y
                 }
-                let left = max(frames - frame, 0)
-                // The line holds the beat at full, so the first repeat is already one feedback down
-                let ring = feedback * (left < beat ? sin(Float(left) / Float(beat) * quarterTurn) : 1)
-                let at = frame % beat * 2
-                let echoed = Pair(line[at], line[at + 1])
-                func repeated(_ old: Float, _ echo: Float, _ damp: inout (Lows, Lows)) -> Float {
-                    let fed = damp.0.run(old * send + feedback * echo)
-                    return fed - damp.1.run(fed)
-                }
-                (line[at], line[at + 1]) = (repeated(old.x, echoed.x, &damp.0), repeated(old.y, echoed.y, &damp.1))
-                return (new * fadeIn, old * dry + echoed * ring)
-            }
-
-            /// Each channel through its own filter
-            private static func run(_ cuts: inout (Cut, Cut), _ x: Pair) -> Pair {
-                Pair(cuts.0.run(x.x), cuts.1.run(x.y))
             }
         }
     }

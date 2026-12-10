@@ -345,8 +345,8 @@ extension AutomixTests {
     @Test func keepsTheBlendWithinTheRoomAndWindows() {
         let (tail, intro) = kicked(120, 124)
         let span = Automix.spanSeconds * Fixtures.rate
-        // 6 s holds no 4 bars, 14 s holds 4 and 24 s 8
-        let lengths = [6.0, 14, 24].map { limit in
+        // 3 s holds no synced blend, 6 s holds 2 bars, 14 s holds 4 and 24 s 8
+        let lengths = [3.0, 6.0, 14, 24].map { limit in
             let room = Int(limit * Fixtures.rate)
             let mix = Automix.plan(tail: tail, intro: intro, rate: Fixtures.rate, room: room, voices: voices(30, 30))
             #expect(mix.start >= tail.frames - room, "\(limit) s: \(mix)")
@@ -359,7 +359,7 @@ extension AutomixTests {
             // Bars of about 2 s
             return Int((Double(mix.frames) / (2 * Fixtures.rate)).rounded())
         }
-        #expect(lengths == [0, 4, 8])
+        #expect(lengths == [0, 2, 4, 8])
     }
 
     @Test func shortensForTheVoicesInTheStatedOrder() {
@@ -508,5 +508,276 @@ extension AutomixTests {
         let short = try #require(synced(tail, intro, voices: voices(6, 1)))
         #expect(barsRun(long) == 8 && barsRun(short) == 4, "\(long), \(short)")
         #expect(short.landing == .beat && offGrid(seconds(Double(short.start)) + 0.05, 0.21, 60 / 124.0) < 0.003, "\(short)")
+    }
+
+    @Test func mixesHalfAndDoubleTimeWithinTightVoices() throws {
+        // Exact half-to-double-time regression, 89 BPM into 180 BPM with 7.3 s vocal clearance
+        let signal = mixed([bass(60, 33, 0.8), noise(33) { _ in 0.2 }])
+        let introSignal = Array(signal.prefix(Int(30 * Fixtures.rate) * 2))
+        let inPeriod = 60 / 180.0 * Fixtures.rate
+        let first = 0.13 * Fixtures.rate
+        let intros = (0..<4).map { phase in
+            analysed(introSignal, seed: Automix.Beats(period: inPeriod, first: first, downbeat: first + Double(phase) * inPeriod))
+        }
+        let room = Int(53.9 * Fixtures.rate)
+        let tight = voices(2.8, 3.0)
+        for length in [30.0, 30.7, 31.4, 32.1] {
+            let tail = analysed(Array(signal.prefix(Int(length * Fixtures.rate) * 2)), seed: steadyBeats(89, bars: true))
+            let out = try #require(tail.beats)
+            for (phase, intro) in intros.enumerated() {
+                let next = try #require(intro.beats)
+                let heard = Automix.harmony(out: tail.tone?.key, next: intro.tone?.key)
+                let found = try #require(
+                    Automix.synced(tail: tail, intro: intro, rate: Fixtures.rate, room: room, voices: tight, heard: heard),
+                    "\(length) s, phase \(phase)"
+                )
+                let mix = Automix.plan(tail: tail, intro: intro, rate: Fixtures.rate, room: room, voices: tight)
+                guard case .blend(let trade?) = mix.style else {
+                    Issue.record("\(length) s, phase \(phase): \(mix)")
+                    continue
+                }
+                #expect(trade.length > 0 && abs(Automix.fold(next.period, to: out.period) - 60 * Fixtures.rate / 90) < 1e-6, "\(mix)")
+                let inAnchor = found.landing == .beat ? next.first : (next.downbeat ?? next.first)
+                let outAnchor = found.landing == .beat ? out.first : (out.downbeat ?? out.first)
+                let gridStep = found.landing == .beat ? out.period : 4 * out.period
+                let played = mix.decks?.incoming.playedFrames(inAnchor) ?? inAnchor
+                let landed = Double(mix.start) + (mix.decks?.outgoing.songFrames(played) ?? played)
+                #expect(offGrid(seconds(landed), seconds(outAnchor), seconds(gridStep)) < 0.002, "\(length) s, phase \(phase): \(mix)")
+                #expect(
+                    tight.apart(
+                        tail: Double(tail.frames), frames: Double(mix.frames),
+                        out: { mix.decks?.outgoing.playedFrames($0 - Double(mix.start)) ?? $0 - Double(mix.start) },
+                        into: { mix.decks?.incoming.playedFrames($0) ?? $0 }, rate: Fixtures.rate
+                    ),
+                    "\(length) s, phase \(phase): \(mix)"
+                )
+            }
+        }
+    }
+
+    @Test func alignsHalfTimeIncomingBarsAndBassTrade() throws {
+        // 180 BPM into 89 and 90 BPM folds the incoming to double speed, so bars and bass trade snap to whole incoming bars
+        let signal = mixed([bass(60, 34, 0.8), noise(34) { _ in 0.2 }])
+        let introSignal = Array(signal.prefix(Int(30 * Fixtures.rate) * 2))
+        let tail = analysed(signal, seed: steadyBeats(180, bars: true))
+        for (inBPM, budget) in [(89.0, voices(30, 30)), (89.0, voices(4, 2)), (89.0, voices(1.5, 1.5)), (90.0, voices(30, 30))] {
+            let intro = analysed(introSignal, seed: steadyBeats(inBPM, bars: true))
+            let next = try #require(intro.beats)
+            let inDownbeat = try #require(next.downbeat)
+            let inBar = 4 * seconds(next.period)
+            let found = try #require(synced(tail, intro, voices: budget), "\(inBPM), \(budget)")
+            #expect(found.landing != .beat && barsRun(found).isMultiple(of: 2), "\(inBPM): \(found)")
+            let decks = found.stretched?.decks
+            let endSong = decks?.incoming.songFrames(Double(found.frames)) ?? Double(found.frames)
+            let bars = barsRun(found)
+            // Stretched and exact-octave blends land within 2 ms, short as-is blends stay within maxDrift
+            let limit = decks != nil || inBPM == 90 ? 0.002 : 0.1 * 60 / 180.0 + 0.002
+            #expect(offGrid(seconds(endSong - inDownbeat), 0, inBar) < limit, "\(inBPM): end off incoming bar, \(found)")
+            let tradeEnd = Double(found.trade.at + found.trade.length)
+            let tradedSong = decks?.incoming.songFrames(tradeEnd) ?? tradeEnd
+            if bars > 2 {
+                #expect(offGrid(seconds(tradedSong - inDownbeat), 0, inBar) < limit, "\(inBPM): trade off incoming bar, \(found)")
+            } else {
+                #expect(tradeEnd < Double(found.frames), "\(inBPM): 1-bar half-time trades mid-blend, \(found)")
+            }
+            if inBPM == 89 {
+                let mix = plan(tail, intro, voices: budget)
+                guard case .blend = mix.style else {
+                    Issue.record("expected synced blend for 89 BPM: \(mix)")
+                    continue
+                }
+                let out = try #require(tail.beats)
+                #expect(abs(Automix.fold(next.period, to: out.period) - 60 * Fixtures.rate / 178) < 1e-6, "\(mix)")
+            }
+        }
+    }
+
+    @Test func ignoresOutgoingSingingPastTheBlendsCutEnd() throws {
+        // Outgoing's last word falls past the blend's cut end, so it is never heard and must not reject the blend
+        let cut = Automix.Voices(last: 0.2 * Fixtures.rate, first: 5.8 * Fixtures.rate, timed: false)
+        #expect(cut.apart(tail: 10 * Fixtures.rate, frames: 5.5 * Fixtures.rate, out: { $0 - 2 * Fixtures.rate }, into: { $0 }, rate: Fixtures.rate))
+        #expect(!cut.apart(tail: 10 * Fixtures.rate, out: { $0 - 2 * Fixtures.rate }, into: { $0 }, rate: Fixtures.rate))
+        let tail = analysed(noise(32.3) { _ in 1 }, seed: steadyBeats(89, bars: true))
+        let intro = analysed(loudIntro, seed: steadyBeats(90, bars: true))
+        let found = try #require(synced(tail, intro, voices: cut))
+        #expect(found.landing == .bar && barsRun(found) == 2, "\(found)")
+    }
+
+    @Test func fallsBackToBeatAlignmentWhenBarsMissVoices() throws {
+        // A late incoming downbeat and trailing bar gap push bar alignment past the voices, so synced lands on the beat
+        let tail = analysed(noise(33.8) { _ in 1 }, seed: steadyBeats(120, bars: true))
+        let inPeriod = 60 / 124.0 * Fixtures.rate
+        let first = 0.13 * Fixtures.rate
+        let intro = analysed(loudIntro, seed: Automix.Beats(period: inPeriod, first: first, downbeat: first + 3 * inPeriod))
+        let tight = Automix.Voices(last: 0.5 * Fixtures.rate, first: 4.5 * Fixtures.rate, timed: false)
+        let found = try #require(synced(tail, intro, voices: tight))
+        #expect(found.landing == .beat && found.stretched != nil && barsRun(found) == 2, "\(found)")
+        let (out, next) = (try #require(tail.beats), try #require(intro.beats))
+        let decks = try #require(found.stretched).decks
+        let landed = Double(found.start) + decks.outgoing.songFrames(decks.incoming.playedFrames(next.first))
+        #expect(offGrid(seconds(landed), seconds(out.first), seconds(out.period)) < 0.002, "\(found)")
+    }
+
+    @Test func echoRequiresAtLeastTwoBeats() {
+        // Fewer than two beats leaves no room for a repeat after the dry first beat
+        let short = analysed(noise(1.5) { _ in 1 }, seed: steadyBeats(75))
+        let intro = analysed(loudIntro, seed: steadyBeats(120))
+        let mix = plan(short, intro)
+        let echoed = if case .echo = mix.style { true } else { false }
+        #expect(!echoed, "\(mix)")
+        // A full hard-ending tail with beats past the tempo cap still echoes out
+        let full = analysed(clicks(120, from: 0.21, for: 20))
+        let normal = plan(full, analysed(clicks(95.2, from: 0.37, for: 20)))
+        let echoedFull = if case .echo = normal.style { true } else { false }
+        #expect(echoedFull, "\(normal)")
+    }
+
+    @Test func scalesAnalysisAcrossSampleRates() throws {
+        let (srcRate, dstRate) = (44_100.0, 48_000.0)
+        let ratio = dstRate / srcRate
+        func measure(
+            _ length: Double, seed: Automix.Beats? = nil, voice: Automix.Voice? = nil, tone: Automix.Tone? = nil, gain: (Double) -> Float
+        ) -> Automix.Analysis {
+            let frames = Int(length * srcRate)
+            let draw = Fixtures.white(1)
+            let left = (0..<frames).map { draw() * gain(Double($0) / srcRate) }
+            let right = (0..<frames).map { draw() * gain(Double($0) / srcRate) }
+            var meter = Automix.Meter(rate: srcRate, frames: frames)
+            let held = StereoBuffer(left, right)
+            withExtendedLifetime(held) { meter.add(held.channels, count: held.count) }
+            return meter.analysis(frames: meter.frames, seed: seed, voice: voice, tone: tone)
+        }
+        let seed = Automix.Beats(period: 60 / 120 * srcRate, first: 0.13 * srcRate, downbeat: 0.63 * srcRate)
+        let src = measure(20, seed: seed, voice: .sung(first: 1.5 * srcRate, last: 14 * srcRate), tone: inTune) { _ in 1 }
+        let dst = src.scaled(by: ratio)
+        #expect(dst.frames == Int((Double(src.frames) * ratio).rounded()))
+        #expect(dst.bass == src.bass && dst.tone == src.tone)
+        let (bSrc, bDst) = (try #require(src.beats), try #require(dst.beats))
+        #expect(abs(bDst.period - bSrc.period * ratio) < 1e-6)
+        #expect(abs(bDst.first - bSrc.first * ratio) < 1e-6)
+        #expect(abs((try #require(bDst.downbeat)) - (try #require(bSrc.downbeat)) * ratio) < 1e-6)
+        guard case .sung(let first, let last) = dst.voice else {
+            Issue.record("expected sung voice, got \(String(describing: dst.voice))")
+            return
+        }
+        #expect(abs(first - 1.5 * dstRate) < 1e-6 && abs(last - 14 * dstRate) < 1e-6)
+        #expect(measure(4, voice: .unsung) { _ in 1 }.scaled(by: ratio).voice == .unsung)
+        #expect(measure(4, voice: nil) { _ in 1 }.scaled(by: ratio).voice == nil)
+        // Outro and build durations stay unchanged in seconds once scaled to the destination rate
+        let loud = measure(12) { _ in 1 }
+        let faded = measure(20, gain: fadeOut)
+        let fade44 = Automix.plan(tail: faded, intro: loud, rate: srcRate, room: .max, voices: Automix.Voices())
+        let fade48 = Automix.plan(tail: faded.scaled(by: ratio), intro: loud.scaled(by: ratio), rate: dstRate, room: .max, voices: Automix.Voices())
+        #expect(Double(fade48.frames) / dstRate > 8 && abs(Double(fade48.frames) / dstRate - Double(fade44.frames) / srcRate) < 0.01)
+        let hard = measure(20) { _ in 1 }
+        let build = measure(12) { $0 < 7 ? 0.1 : 1 }
+        let build44 = Automix.plan(tail: hard, intro: build, rate: srcRate, room: .max, voices: Automix.Voices())
+        let build48 = Automix.plan(tail: hard.scaled(by: ratio), intro: build.scaled(by: ratio), rate: dstRate, room: .max, voices: Automix.Voices())
+        #expect(Double(build48.frames) / dstRate > 6 && abs(Double(build48.frames) / dstRate - Double(build44.frames) / srcRate) < 0.01)
+        // Hard ending stays eligible for echo out at the scaled beat period
+        let distant = Automix.plan(tail: dst, intro: analysed(loudIntro, seed: steadyBeats(95.2)), rate: dstRate, room: .max, voices: Automix.Voices())
+        guard case .echo(let beat) = distant.style else {
+            Issue.record("expected echo out, got \(distant)")
+            return
+        }
+        #expect(abs(beat - 24_000) < 50, "\(distant)")
+    }
+
+    @Test func tradesMidBarOnOneBarAsIsBlend() throws {
+        // 1-bar slow as-is fallback must trade bass around mid-bar, not in the final half-beat
+        let tail = analysed(loudTail, seed: steadyBeats(89, bars: true))
+        let intro = analysed(loudIntro, seed: steadyBeats(89, bars: true))
+        let found = try #require(synced(tail, intro, voices: voices(2.0, 2.0)))
+        #expect(barsRun(found) == 1 && found.stretched == nil, "\(found)")
+        let ratio = Double(found.trade.at + found.trade.length) / Double(found.frames)
+        #expect(ratio > 0.35 && ratio < 0.70, "expected mid-bar trade, ended at \(ratio)")
+    }
+
+    @Test func doesNotApplyTimedSlackPastTheBlendsCutEnd() {
+        // Timed slack only forgives a lyric ending inside the blend, never active singing continuing past it
+        let active = Automix.Voices(last: 0, first: 1.5 * Fixtures.rate, timed: true)
+        #expect(!active.apart(tail: 10 * Fixtures.rate, frames: 3 * Fixtures.rate, out: { $0 }, into: { $0 }, rate: Fixtures.rate))
+        let finishing = Automix.Voices(last: 7.2 * Fixtures.rate, first: 1.5 * Fixtures.rate, timed: true)
+        #expect(finishing.apart(tail: 10 * Fixtures.rate, frames: 3 * Fixtures.rate, out: { $0 }, into: { $0 }, rate: Fixtures.rate))
+    }
+
+    @Test func preservesStrongBeatParityWhenDoubleTimeFallsBackToBeatAlignment() throws {
+        // Incoming downbeat sits on an odd beat index, so double-time beat fallback must still land on strong beats
+        let tail = analysed(noise(33.8) { _ in 1 }, seed: steadyBeats(85, bars: true))
+        let inPeriod = 60 / 176.0 * Fixtures.rate
+        let first = 0.05 * Fixtures.rate
+        let intro = analysed(loudIntro, seed: Automix.Beats(period: inPeriod, first: first, downbeat: first + 3 * inPeriod))
+        let found = try #require(synced(tail, intro, voices: voices(2.0, 4.5)))
+        #expect(found.landing == .beat, "\(found)")
+        let (out, next) = (try #require(tail.beats), try #require(intro.beats))
+        let decks = try #require(found.stretched).decks
+        let inBar = try #require(next.downbeat)
+        let landed = Double(found.start) + decks.outgoing.songFrames(decks.incoming.playedFrames(inBar))
+        #expect(offGrid(seconds(landed), seconds(out.first), seconds(out.period)) < 0.002, "downbeat landed off-beat: \(found)")
+    }
+
+    @Test func echoesOverTwoToThreeBeatsWhenSungWindowIsShort() {
+        // 70 BPM has 0.857 s beats: 4 beats is 3.43 s, so a 2.5 s untimed voice window still fits a 2-beat echo
+        let tail = analysed(loudTail, seed: steadyBeats(70))
+        let intro = analysed(loudIntro, seed: steadyBeats(110))
+        let untimed = Automix.Voices(last: 1.2 * Fixtures.rate, first: 1.3 * Fixtures.rate, timed: false)
+        let mix = plan(tail, intro, voices: untimed)
+        guard case .echo(let beat) = mix.style else {
+            Issue.record("expected shorter echo out, got \(mix)")
+            return
+        }
+        #expect(mix.frames >= 2 * beat && Double(mix.frames) <= 2.5 * Fixtures.rate + 1, "\(mix)")
+    }
+
+    @Test func syncsDetunedHalfTimePairsOnWholeIncomingBars() throws {
+        // 180 -> 89 BPM detuned has barMultiple 2, so even zero-lead layout (0, 1, 1) syncs onto whole incoming bars
+        let (tail, intro) = seeded(180, 89, tones: (inTune, detuned))
+        let found = try #require(synced(tail, intro, voices: voices(30, 30)))
+        #expect(found.landing == .bar && barsRun(found) == 2, "\(found)")
+    }
+
+    @Test func skipsStretchedDecksOutsideStretchRateRange() {
+        // Rates under 16 kHz cannot instantiate `Stretch.Reader`, so `synced` must not plan stretched decks there
+        let rate = 12_000.0
+        let bed = stereo(30, rate: rate) { _ in 0.5 }
+        func make(_ bpm: Double) -> Automix.Analysis {
+            let period = 60 / bpm * rate
+            return analysed(bed, rate: rate, seed: Automix.Beats(period: period, first: 0.1 * rate, downbeat: 0.1 * rate), voice: .unsung)
+        }
+        #expect(Automix.synced(tail: make(120), intro: make(126), rate: rate, room: .max, voices: Automix.Voices(), heard: .unknown) == nil)
+    }
+
+    @Test func preservesStrongBeatParityWhenHalfTimeFallsBackToBeatAlignment() throws {
+        // Fast 180 BPM into 89 BPM without incoming downbeats must land slow incoming beats on strong outgoing beats
+        let outPeriod = 60 / 180.0 * Fixtures.rate
+        let tail = analysed(
+            noise(30.35) { _ in 1 },
+            seed: Automix.Beats(period: outPeriod, first: 0, downbeat: 0)
+        )
+        let intro = analysed(loudIntro, seed: Automix.Beats(period: 60 / 89.0 * Fixtures.rate, first: 0.1 * Fixtures.rate, downbeat: nil))
+        let found = try #require(synced(tail, intro, voices: voices(2.5, 2.5)))
+        #expect(found.landing == .beat, "\(found)")
+        let (out, next) = (try #require(tail.beats), try #require(intro.beats))
+        let outDownbeat = try #require(out.downbeat)
+        let decks = found.stretched?.decks
+        let played = decks?.incoming.playedFrames(next.first) ?? next.first
+        let landed = Double(found.start) + (decks?.outgoing.songFrames(played) ?? played)
+        // Must land on an even outgoing beat, beats 1 or 3, never an odd off-beat
+        #expect(offGrid(seconds(landed), seconds(outDownbeat), 2 * seconds(out.period)) < 0.002, "landed off strong beat: \(found)")
+    }
+
+    @Test func rejectsCorruptPersistedAnalysesWithoutTrapping() {
+        let bad = [
+            #"{"frames":-5,"bass":false,"outro":0,"build":0,"endsLoud":true}"#,
+            #"{"frames":999999999999,"bass":false,"outro":0,"build":0,"endsLoud":true}"#,
+            #"{"frames":48000,"bass":false,"outro":-1,"build":0,"endsLoud":true}"#,
+            #"{"frames":48000,"beats":{"period":1e30,"first":0},"bass":false,"outro":0,"build":0,"endsLoud":true}"#,
+            #"{"frames":48000,"beats":{"period":24000,"first":-100},"bass":false,"outro":0,"build":0,"endsLoud":true}"#,
+        ]
+        for json in bad {
+            #expect((try? JSONDecoder().decode(Automix.Analysis.self, from: Data(json.utf8))) == nil, "\(json)")
+        }
+        let badTail = #"{"end":-10,"analysis":{"frames":48000,"bass":false,"outro":0,"build":0,"endsLoud":true}}"#
+        #expect((try? JSONDecoder().decode(AutomixAnalyses.Tail.self, from: Data(badTail.utf8))) == nil)
     }
 }
