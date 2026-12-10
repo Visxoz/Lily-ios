@@ -133,7 +133,7 @@ import Testing
                 == "https://lh3.googleusercontent.com/abc=w512-h512-l80-rj"
         )
         #expect(DiscordActivity.artworkURL(from: "https://i.ytimg.com/vi/abc/hqdefault.jpg") == "https://i.ytimg.com/vi/abc/hqdefault.jpg")
-        #expect(DiscordActivity.artworkURL(from: "https://yt3.ggpht.com/abc=s88") == "https://yt3.ggpht.com/abc=w512-h512-c-l80-rj")
+        #expect(DiscordActivity.artworkURL(from: "https://yt3.ggpht.com/abc=s88") == Thumbnail.resized("https://yt3.ggpht.com/abc=s88", edge: 512))
         #expect(DiscordActivity.artworkURL(from: "http://i.ytimg.com/vi/abc/hqdefault.jpg") == nil)
         #expect(DiscordActivity.artworkURL(from: "https://example.com/art.jpg") == nil)
         let tooLong = "https://i.ytimg.com/" + String(repeating: "a", count: 250)
