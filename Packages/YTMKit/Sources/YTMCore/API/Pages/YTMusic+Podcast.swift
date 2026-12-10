@@ -3,7 +3,12 @@ import Foundation
 extension YTMusic {
     func podcastPage(_ id: String) async throws -> Page {
         let locale = innerTube.currentLocale()
-        async let show = try? asAccount(true) { try await self.innerTube.browse(Renderers.showPrefix + id, authenticated: $0, locale: locale) }
+        async let show = try? asAccount(true) {
+            try await self.innerTube.browse(
+                Renderers.showPrefix + id, authenticated: $0,
+                fieldMask: FieldMasks.podcastHeader(authenticated: $0), locale: locale
+            )
+        }
         var page = try await playlistPage(id, locale: locale)
         if let response = await show?.response, let header = Renderers.podcastHeader(response, id: id, episodes: page.header) {
             page.header = header

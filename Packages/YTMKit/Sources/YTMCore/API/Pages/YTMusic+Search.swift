@@ -5,24 +5,36 @@ extension YTMusic {
     /// left out, unretried, as the page waits for every kind and a retry waits seconds.
     func searchPage(_ query: String) async throws -> Page {
         async let top = try? topResult(query)
-        async let songs = search(query, .songs)
+        async let songs = searchShelf(query, .songs, cacheChip: true)
         // Uploads too: slowed and sped-up edits, mashups and live versions are videos, not songs, on YouTube Music.
-        async let videos = try? search(query, .videos, retries: 0)
-        async let artists = try? search(query, .artists, retries: 0)
-        async let albums = try? search(query, .albums, retries: 0)
-        async let playlists = try? search(query, .playlists, retries: 0)
+        async let videos = try? searchShelf(query, .videos, retries: 0, cacheChip: true)
+        async let artists = try? searchShelf(query, .artists, retries: 0, cacheChip: true)
+        async let albums = try? searchShelf(query, .albums, retries: 0, cacheChip: true)
+        async let playlists = try? searchShelf(query, .playlists, retries: 0, cacheChip: true)
         let sections = try await [top, songs, videos, artists, albums, playlists].compactMap(\.self)
         guard !sections.isEmpty else { throw YTMError(.notFound, String(localized: "No results for \u{201C}\(query)\u{201D}")) }
         return Page(sections: sections)
     }
 
     func search(_ query: String, _ kind: SearchKind, retries: Int = InnerTube.retries) async throws -> Section? {
-        try await shelf(query, kind, layout: .carousel, retries: retries)?.section.retitled(kind.title)
+        try await searchShelf(query, kind, retries: retries, cacheChip: false)
     }
 
-    /// One kind in full: the first batch now, the rest as `Page.more` steps.
+    private func searchShelf(
+        _ query: String, _ kind: SearchKind, retries: Int = InnerTube.retries, cacheChip: Bool
+    ) async throws -> Section? {
+        try await shelf(query, kind, layout: .carousel, retries: retries, cacheChip: cacheChip)?.section.retitled(kind.title)
+    }
+
+    /// One kind in full: reuses a fresh chip cached by "All" when available, else fetches the first batch now
     func searchPage(_ query: String, _ kind: SearchKind) async throws -> Page {
-        guard let (section, shelf) = try await shelf(query, kind, layout: .grid, retries: InnerTube.retries) else {
+        let locale = innerTube.currentLocale()
+        if let cached = apiCache.searchShelf(query: query, kind: kind, locale: locale) {
+            return cached
+        }
+        guard let (section, shelf) = try await shelf(
+            query, kind, layout: .grid, retries: InnerTube.retries, locale: locale, cacheChip: true
+        ) else {
             let message = switch kind {
             case .songs: String(localized: "No songs for \u{201C}\(query)\u{201D}")
             case .videos: String(localized: "No videos for \u{201C}\(query)\u{201D}")
@@ -34,8 +46,12 @@ extension YTMusic {
             }
             throw YTMError(.notFound, message)
         }
+        return Self.chipPage(for: section, shelf: shelf)
+    }
+
+    static func chipPage(for section: Section, shelf: JSON) -> Page {
         let more = Renderers.continuation(shelf).map { Continuation.search(token: $0, stepsLeft: Self.searchSteps) }
-        return Page(sections: [section.retitled("")], more: more)
+        return Page(sections: [section.asSearchChip], more: more)
     }
 
     static func addingSearchBatch(
@@ -56,15 +72,28 @@ extension YTMusic {
     private static let searchSteps = 50
 
     private func shelf(
-        _ query: String, _ kind: SearchKind, layout: CardLayout, retries: Int
+        _ query: String, _ kind: SearchKind, layout: CardLayout, retries: Int,
+        locale: ContentLocale? = nil, cacheChip: Bool = false
     ) async throws -> (section: Section, shelf: JSON)? {
-        let locale = innerTube.currentLocale()
+        let locale = locale ?? innerTube.currentLocale()
         let response = try await innerTube.post(
-            "search", body: ["query": query, "params": kind.params], authenticated: false, retries: retries, locale: locale
+            "search", body: ["query": query, "params": kind.params], authenticated: false,
+            retries: retries, fieldMask: FieldMasks.searchFiltered, locale: locale
         )
+        return parseSearchShelf(response, query: query, kind: kind, layout: layout, locale: locale, cacheChip: cacheChip)
+    }
+
+    func parseSearchShelf(
+        _ response: JSON, query: String, kind: SearchKind, layout: CardLayout,
+        locale: ContentLocale, cacheChip: Bool = false
+    ) -> (section: Section, shelf: JSON)? {
         let context = ItemContext(language: locale.hl)
         for wrapped in Renderers.sectionList(in: response)["contents"].array {
             if let (_, shelf) = wrapped.onlyValue, let section = Renderers.section(wrapped, context: context, mode: .radio, layout: layout) {
+                if cacheChip {
+                    // Keep the chip page with its continuation token so switching to a filter chip costs zero wire bytes
+                    apiCache.storeSearchShelf(Self.chipPage(for: section, shelf: shelf), query: query, kind: kind, locale: locale)
+                }
                 return (section, shelf)
             }
         }
@@ -73,7 +102,9 @@ extension YTMusic {
 
     private func topResult(_ query: String) async throws -> Section? {
         let locale = innerTube.currentLocale()
-        let response = try await innerTube.post("search", body: ["query": query], authenticated: false, locale: locale)
+        let response = try await innerTube.post(
+            "search", body: ["query": query], authenticated: false, fieldMask: FieldMasks.searchTopResult, locale: locale
+        )
         guard let lead = Renderers.section(Renderers.sectionList(in: response)["contents"][0], context: ItemContext(language: locale.hl)),
               case .cards(let cards) = lead, cards.layout == .top
         else { return nil }
@@ -122,6 +153,21 @@ extension Section {
         case .cards(var section):
             section.title = title
             section.more = nil
+            return .cards(section)
+        }
+    }
+
+    /// Grid layout without a section heading for a single-kind search chip page
+    var asSearchChip: Section {
+        switch self {
+        case .tracks(var section):
+            section.title = ""
+            section.more = nil
+            return .tracks(section)
+        case .cards(var section):
+            section.title = ""
+            section.more = nil
+            section.layout = .grid
             return .cards(section)
         }
     }

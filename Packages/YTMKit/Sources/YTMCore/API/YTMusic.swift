@@ -8,6 +8,7 @@ public final class YTMusic: Sendable {
     let innerTube: InnerTube
     let store: FileStore
     let homePrefetch = HomePrefetch()
+    let apiCache = APICache()
     /// The caller keeps them to the account signed in
     public let pages: PageStore
 
@@ -20,7 +21,10 @@ public final class YTMusic: Sendable {
 
     public func setContentLocale(language: String?, region: String?) -> (language: Bool, region: Bool) {
         let changed = innerTube.setLocale(ContentLocale(language: language, region: region))
-        if changed.language || changed.region { homePrefetch.clear() }
+        if changed.language || changed.region {
+            homePrefetch.clear()
+            apiCache.clearAccountState()
+        }
         return changed
     }
 
@@ -28,23 +32,27 @@ public final class YTMusic: Sendable {
     @concurrent
     public static func preconnect() async {
         let targets = [
-            ("https://yt3.googleusercontent.com/generate_204", HTTP.media, "GET"),
-            ("https://lh3.googleusercontent.com/generate_204", HTTP.media, "GET"),
-            ("https://i.ytimg.com/", HTTP.media, "HEAD"),
+            ("https://yt3.googleusercontent.com/generate_204", HTTP.media),
+            ("https://lh3.googleusercontent.com/generate_204", HTTP.media),
         ]
         await withTaskGroup(of: Void.self) { group in
-            for (address, session, method) in targets {
+            for (address, session) in targets {
                 guard let url = URL(string: address) else { continue }
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-                request.httpMethod = method
-                group.addTask { [request] in _ = try? await HTTP.data(for: request, session: session) }
+                let request = preconnectRequest(url)
+                group.addTask { _ = try? await HTTP.data(for: request, session: session) }
             }
             if await GoogleAuth.shared.isSignedIn, let url = URL(string: "https://www.youtube.com/generate_204") {
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-                request.httpMethod = "GET"
-                request.assumesHTTP3Capable = true
-                group.addTask { [request] in _ = try? await HTTP.data(for: request, session: HTTP.api) }
+                let request = preconnectRequest(url)
+                group.addTask { _ = try? await HTTP.data(for: request, session: HTTP.api) }
             }
         }
+    }
+
+    static func preconnectRequest(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "GET"
+        request.allowsConstrainedNetworkAccess = false
+        request.assumesHTTP3Capable = true
+        return request
     }
 }

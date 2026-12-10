@@ -7,8 +7,10 @@ extension YTMusic {
     @concurrent
     public func account() async throws -> Account? {
         guard await auth.isSignedIn else { return nil }
-        async let guide = try? innerTube.post("guide", client: .web)
-        let menu = try await innerTube.post("account/account_menu")
+        async let guide = try? innerTube.post(
+            "guide", client: .web, watchesSession: false, fieldMask: Account.guideFieldMask
+        )
+        let menu = try await innerTube.post("account/account_menu", fieldMask: Account.menuFieldMask)
         return Account(menu: menu, guidePhoto: Account.photo(await guide?["userProfile", "accountPhoto", "thumbnails"] ?? .missing))
     }
 
@@ -23,6 +25,7 @@ extension YTMusic {
         await auth.noteRenewal()
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.assumesHTTP3Capable = true
         // YouTube calls it from a frame on accounts.youtube.com.
         request.allHTTPHeaderFields = [
             "User-Agent": ClientProfile.browserUserAgent, "Origin": "https://accounts.youtube.com",
@@ -37,21 +40,26 @@ extension YTMusic {
         }
     }
 
-    /// Checks the stored cookie with YouTube, which costs a page load. Nil when signed out or YouTube couldn't be
-    /// asked.
+    /// Checks the stored cookie with YouTube via a masked account menu call, nil when signed out or unreachable
     @concurrent
     public func isSessionValid() async -> Bool? {
-        guard let cookie = await auth.sessionCookie, let url = URL(string: "https://www.youtube.com/results?search_query=") else {
-            return nil
+        guard await auth.isSignedIn else { return nil }
+        return await Self.sessionValidity {
+            try await innerTube.post(
+                "account/account_menu",
+                body: [:],
+                authenticated: true,
+                watchesSession: false,
+                fieldMask: Account.sessionFieldMask
+            )
         }
-        var request = URLRequest(url: url)
-        request.allHTTPHeaderFields = ["User-Agent": ClientProfile.browserUserAgent, "Cookie": cookie]
+    }
+
+    static func sessionValidity(fetch: () async throws -> JSON) async -> Bool? {
         do {
-            // Cookies taken in whatever the status, as a browser takes them.
-            let (html, _) = try await HTTP.data(for: request, retries: InnerTube.retries, answered: { response in
-                await auth.take(response, sent: cookie)
-            })
-            return Account.isSignedIn(page: String(decoding: html, as: UTF8.self))
+            return Account.isSignedIn(menu: try await fetch())
+        } catch let error as YTMError where error.status == 401 {
+            return false
         } catch {
             GoogleAuth.log.warning("Couldn't check the sign-in: \(sentence(for: error), privacy: .public)")
             return nil
@@ -60,9 +68,17 @@ extension YTMusic {
 }
 
 extension Account {
+    static let guideFieldMask = "userProfile.accountPhoto.thumbnails(url,width)"
+    private static let accountHeaderMask =
+        "actions.openPopupAction.popup.multiPageMenuRenderer.header.activeAccountHeaderRenderer"
+    static let menuFieldMask =
+        "\(accountHeaderMask)(accountName,channelHandle,accountPhoto.thumbnails(url,width)),\(FieldMasks.signedInOnly)"
+    static let sessionFieldMask =
+        "\(accountHeaderMask).accountName,\(FieldMasks.signedInOnly)"
+
     /// Nil when the menu is a signed-out one.
     init?(menu: JSON, guidePhoto: String?) {
-        let header = menu["actions"][0]["openPopupAction", "popup", "multiPageMenuRenderer", "header", "activeAccountHeaderRenderer"]
+        let header = Self.header(in: menu)
         guard let name = header["accountName"].text, !name.isEmpty else { return nil }
         self.init(
             name: name,
@@ -71,9 +87,19 @@ extension Account {
         )
     }
 
-    /// YouTube's page names the session only for a cookie it takes.
-    static func isSignedIn(page html: String) -> Bool {
-        html.contains(/"USER_SESSION_ID":"\d+"/)
+    /// True when the account menu answers signed in with a non-empty account name
+    static func isSignedIn(menu: JSON) -> Bool {
+        guard !Renderers.answeredSignedOut(menu) else { return false }
+        let name = header(in: menu)["accountName"].text
+        return name?.isEmpty == false
+    }
+
+    private static func header(in menu: JSON) -> JSON {
+        for action in menu["actions"].array {
+            let header = action["openPopupAction", "popup", "multiPageMenuRenderer", "header", "activeAccountHeaderRenderer"]
+            if header.exists { return header }
+        }
+        return .missing
     }
 
     /// As a JPEG: an animated picture otherwise comes as a GIF, which artwork isn't decoded from.

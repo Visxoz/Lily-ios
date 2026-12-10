@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // Explore's pages are the same for every account, so are asked signed out.
 
@@ -23,7 +24,10 @@ extension YTMusic {
     @concurrent
     func genrePage(params: String) async throws -> Page {
         let locale = innerTube.currentLocale()
-        let response = try await innerTube.browse("FEmusic_moods_and_genres_category", params: params, authenticated: false, locale: locale)
+        let response = try await innerTube.browse(
+            "FEmusic_moods_and_genres_category", params: params, authenticated: false,
+            fieldMask: FieldMasks.genrePage, locale: locale
+        )
         let sections = Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl)).compactMap { section -> Section? in
             guard case .cards(let shelf) = section else { return nil }
             return .cards(shelf.title, shelf.cards.filter { $0.kind == .playlist }, layout: .carousel, more: shelf.more)
@@ -60,9 +64,12 @@ extension YTMusic {
     func moodsAndGenres() async throws -> MoodsAndGenres {
         let locale = innerTube.currentLocale()
         return try await Self.moodsAndGenresCache.value(for: locale) { [innerTube] in
-            try MoodsAndGenres(try await innerTube.browse(
-                "FEmusic_moods_and_genres", authenticated: false, fieldMask: FieldMasks.browse, locale: locale
+            if let saved = MoodsCache.shared.load(for: locale) { return saved }
+            let fetched = try MoodsAndGenres(try await innerTube.browse(
+                "FEmusic_moods_and_genres", authenticated: false, fieldMask: FieldMasks.moodsAndGenres, locale: locale
             ))
+            MoodsCache.shared.save(fetched, for: locale)
+            return fetched
         }
     }
 
@@ -89,14 +96,16 @@ extension YTMusic {
         let locale = innerTube.currentLocale()
         let response = try await innerTube.browse(
             Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
-            authenticated: false, fieldMask: FieldMasks.browse, locale: locale
+            authenticated: false, fieldMask: FieldMasks.browse(authenticated: false), locale: locale
         )
         return Charts(Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl)))
     }
 
     private func browseSections(_ id: String) async -> [Section] {
         let locale = innerTube.currentLocale()
-        guard let response = try? await innerTube.browse(id, authenticated: false, fieldMask: FieldMasks.browse, locale: locale) else {
+        guard let response = try? await innerTube.browse(
+            id, authenticated: false, fieldMask: FieldMasks.browse(authenticated: false), locale: locale
+        ) else {
             return []
         }
         return Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl))
@@ -149,9 +158,14 @@ struct ExploreFeed: Sendable {
 }
 
 /// The last two grids of `FEmusic_moods_and_genres`, moods first.
-struct MoodsAndGenres: Sendable {
+struct MoodsAndGenres: Codable, Equatable, Sendable {
     var moods: [Card]
     var genres: [Card]
+
+    init(moods: [Card], genres: [Card]) {
+        self.moods = moods
+        self.genres = genres
+    }
 
     /// Throws for a reply with no chips, so it isn't kept for the session.
     init(_ response: JSON) throws {
@@ -167,6 +181,45 @@ struct MoodsAndGenres: Sendable {
     }
 
     var all: [Card] { moods + genres }
+}
+
+/// Persists `MoodsAndGenres` per locale in Caches for a week so Explore skips refetching static chips across launches
+struct MoodsCache: Sendable {
+    static let shared = MoodsCache(
+        directory: URL.cachesDirectory.appending(path: "moods", directoryHint: .isDirectory)
+    )
+    static let maxAge: TimeInterval = 7 * 24 * 60 * 60
+    static let limit = 4
+    private static let log = Logger(subsystem: "Lily", category: "MoodsCache")
+
+    private struct Saved: Codable, Sendable {
+        let fetchedAt: Date
+        let value: MoodsAndGenres
+    }
+
+    let directory: URL
+
+    func load(for locale: ContentLocale, now: Date = .now) -> MoodsAndGenres? {
+        guard let data = try? Data(contentsOf: url(for: locale)),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              !saved.value.moods.isEmpty || !saved.value.genres.isEmpty
+        else { return nil }
+        let age = now.timeIntervalSince(saved.fetchedAt)
+        guard age >= 0, age < Self.maxAge else { return nil }
+        return saved.value
+    }
+
+    func save(_ value: MoodsAndGenres, for locale: ContentLocale, fetchedAt: Date = .now) {
+        guard let data = try? JSONEncoder().encode(Saved(fetchedAt: fetchedAt, value: value)) else { return }
+        guard url(for: locale).save(data, log: Self.log) else { return }
+        FileStore.trimDirectory(directory, keeping: Self.limit)
+    }
+
+    func url(for locale: ContentLocale) -> URL {
+        let raw = locale.gl.map { "\(locale.hl)-\($0)" } ?? locale.hl
+        let safe = String(raw.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+        return directory.appending(path: "moods-\(safe.isEmpty ? InnerTube.english : safe).json", directoryHint: .notDirectory)
+    }
 }
 
 /// Shelves whose "More" opens a playlist are chart lists (top songs, then trending); the rest hold the chart
@@ -273,7 +326,7 @@ extension Page {
 
 /// The account's Library artists and those of its songs, by channel ID or else by name whatever its case, accents or
 /// width
-public struct LibraryArtists: Hashable, Sendable {
+public struct LibraryArtists: Hashable, Codable, Sendable {
     private let ids: Set<String>
     private let names: Set<String>
     /// The songs' artists alone, kept so an edit to Artists needn't read the songs again

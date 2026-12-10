@@ -3,7 +3,12 @@ import Foundation
 extension YTMusic {
     func albumPage(_ id: String) async throws -> Page {
         let locale = innerTube.currentLocale()
-        let response = try await asAccount(true) { try await self.innerTube.browse(id, authenticated: $0, locale: locale) }.response
+        let isUpload = Renderers.isUploadPage(id)
+        let response = try await asAccount(true) {
+            try await self.innerTube.browse(
+                id, authenticated: $0, fieldMask: FieldMasks.album(authenticated: $0, isUpload: isUpload), locale: locale
+            )
+        }.response
         var album = try Renderers.album(response, id: id, language: locale.hl)
         if let playlistId = album.playlistId, album.needsPlaylist,
            let songs = try? await playlistTracks(playlistId, limit: album.trackCount, asOwner: false, locale: locale) {

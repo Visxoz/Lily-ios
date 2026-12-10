@@ -86,6 +86,8 @@ extension YTMusic {
 
     public func forgetSavedContentPages() {
         homePrefetch.clear()
+        apiCache.clearAccountState()
+        PlayTrackings.shared.withLock { $0.clear() }
         store.remove(.home)
         store.remove(.library)
         pages.removeAll()
@@ -162,8 +164,8 @@ extension YTMusic {
         var attempt = 1
         while true {
             do {
-                if let token { return try await innerTube.continuation(token, fieldMask: FieldMasks.browse, locale: locale) }
-                return try await innerTube.browse("FEmusic_home", fieldMask: FieldMasks.browse, locale: locale)
+                if let token { return try await innerTube.continuation(token, fieldMask: FieldMasks.browse(authenticated: true), locale: locale) }
+                return try await innerTube.browse("FEmusic_home", fieldMask: FieldMasks.browse(authenticated: true), locale: locale)
             } catch where HomeFeed.isRefusal(error) && attempt < attempts {
                 try await Task.sleep(for: HomeFeed.retryDelay(after: attempt))
                 attempt += 1

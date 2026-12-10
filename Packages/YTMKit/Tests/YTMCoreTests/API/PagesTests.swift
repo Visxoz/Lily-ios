@@ -33,7 +33,7 @@ private let editablePlaylist = #"""
         #expect(header.meta == "1,204 songs • 3 min", "the whole list's count, the loaded tracks' length")
         #expect(header.description == "For the car")
         #expect(header.radioId == "RDAMPLPLroad" && header.playlistId == "PLroad")
-        #expect(header.thumbnail == "https://lh3.googleusercontent.com/p=w544-h544-l90-rj")
+        #expect(header.thumbnail == "https://lh3.googleusercontent.com/p=w544-h544-l80-rj")
         #expect(page.more == .tracks(token: "NEXT", seen: ["S1"], fetched: 1))
         let tracks = page.headerTracks
         #expect(tracks.count == 1 && tracks[0].artistNames == "Band")
@@ -342,11 +342,25 @@ private let artist = #"""
         #expect(!Renderers.answeredSignedOut(kept))
     }
 
-    @Test func asksAnAliasedArtistsOwnIDOnlyWhenItsDiscographyAddsNothing() {
-        #expect(!YTMusic.asksAgain(found: 12, shown: 8, alias: true), "the alias's adds releases")
-        #expect(YTMusic.asksAgain(found: nil, shown: 8, alias: true), "the alias's failed")
-        #expect(YTMusic.asksAgain(found: 8, shown: 8, alias: true), "the alias's adds nothing")
-        #expect(!YTMusic.asksAgain(found: nil, shown: 8, alias: false), "no alias")
+    @Test func asAccountSkipsAuthenticatedRequestWhenSignedOut() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-as-account-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        var flags: [Bool] = []
+        let ok = try await api.asAccount(true) { authenticated in
+            flags.append(authenticated)
+            return try json("{}")
+        }
+        #expect(flags == [false] && !ok.signedIn)
+
+        var failFlags: [Bool] = []
+        await #expect(throws: YTMError.self) {
+            _ = try await api.asAccount(true) { authenticated in
+                failFlags.append(authenticated)
+                throw YTMError(.network, "offline")
+            }
+        }
+        #expect(failFlags == [false], "signed-out error is not retried a second time")
     }
 
     @Test func readsALocalisedJapaneseArtist() throws {
@@ -378,6 +392,60 @@ private let artist = #"""
         #expect(singles.cards.map(\.title) == ["アイドル"])
         #expect(singles.cards.map(\.subtitle) == ["Single • YOASOBI • 2026"])
         #expect(singles.more == .browse(id: "MPADUCyoa", params: "ggMIegYIAhoCAQI%3D"))
+    }
+
+    @Test func artistPageMergesDiscographyWithoutDroppingShownAlbums() async throws {
+        func release(_ id: String, _ title: String, _ type: AlbumType) -> ArtistRelease {
+            ArtistRelease(card: Card(kind: .album, id: id, title: title), type: type)
+        }
+        let details = ArtistDetails(
+            id: "UCartist",
+            header: PageHeader(title: "Artist"),
+            releases: [
+                release("MPREb_alb1", "Debut Album", .album),
+                release("MPREb_alb2", "Second Album", .album),
+                release("MPREb_s1", "Recent Single", .single),
+            ],
+            albumsMore: nil,
+            singlesMore: .browse(id: "MPADUCartist", params: "S")
+        )
+        let page = try await YTMusic.artistPage(for: details) { id in
+            #expect(id == "UCartist")
+            // First MPAD batch holds only recent singles, none of the older studio albums
+            return [
+                release("MPREb_s3", "Newest Single", .single),
+                release("MPREb_s2", "Older Single", .ep),
+                release("MPREb_s1", "Recent Single", .single),
+            ]
+        }
+        #expect(page.sections.map(\.title) == ["Albums", "Singles & EPs"])
+        guard case .cards(let albums) = page.sections[0], case .cards(let singles) = page.sections[1] else {
+            Issue.record("expected albums and singles sections")
+            return
+        }
+        #expect(albums.cards.map(\.id) == ["MPREb_alb1", "MPREb_alb2"], "studio albums from the artist page are never dropped")
+        #expect(singles.cards.map(\.id) == ["MPREb_s3", "MPREb_s2", "MPREb_s1"], "discography leads newest-first without duplicates")
+        #expect(YTMusic.mergedReleases([], with: details.releases).map(\.card.id) == ["MPREb_alb1", "MPREb_alb2", "MPREb_s1"])
+    }
+
+    @Test func artistPageSkipsDiscographyWhenNoShelfHasMore() async throws {
+        let details = ArtistDetails(
+            id: "UCsmall",
+            header: PageHeader(title: "Small Artist"),
+            releases: [
+                ArtistRelease(card: Card(kind: .album, id: "MPREb_1", title: "Only Album"), type: .album),
+                ArtistRelease(card: Card(kind: .album, id: "MPREb_2", title: "Only Single"), type: .single),
+            ],
+            albumsMore: nil,
+            singlesMore: nil
+        )
+        var asked = false
+        let page = try await YTMusic.artistPage(for: details) { _ in
+            asked = true
+            return []
+        }
+        #expect(!asked, "MPAD is skipped when neither albumsMore nor singlesMore is set")
+        #expect(page.sections.map(\.title) == ["Albums", "Singles & EPs"])
     }
 }
 

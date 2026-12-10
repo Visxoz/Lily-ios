@@ -7,7 +7,7 @@ extension YTMusic {
         let locale = innerTube.currentLocale()
         let next = try await innerTube.next(
             ["playlistId": playlistId, "params": Self.radioParams],
-            authenticated: true, fieldMask: FieldMasks.radio, locale: locale
+            authenticated: true, fieldMask: FieldMasks.radio(authenticated: true), locale: locale
         )
         return try Renderers.queue(in: next, language: locale.hl)
     }
@@ -18,9 +18,14 @@ extension YTMusic {
         let locale = innerTube.currentLocale()
         let next = try await innerTube.next(
             ["playlistId": "RDAMVM" + videoId, "params": Self.radioParams],
-            authenticated: false, fieldMask: FieldMasks.radio, locale: locale
+            authenticated: false, fieldMask: FieldMasks.radio(authenticated: false), locale: locale
         )
-        return try Renderers.queue(in: next, language: locale.hl)
+        let tracks = try Renderers.queue(in: next, language: locale.hl)
+        // Harvest the Lyrics tab when the radio starts on the seed song so lyrics skip a second /next
+        if tracks.first?.id == videoId, let browseId = Lyrics.browseId(in: next) {
+            apiCache.storeLyricsBrowseId(browseId, for: videoId)
+        }
+        return tracks
     }
 
     public static func radioId(forPlaylist id: String) -> String { "RDAMPL" + id }

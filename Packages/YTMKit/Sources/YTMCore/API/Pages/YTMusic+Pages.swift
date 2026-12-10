@@ -4,10 +4,16 @@ extension YTMusic {
     /// Library's lists as YouTube sorts them for `sorts`, which the phone sorts further
     @concurrent
     public func page(_ route: Route, sorts: [LibraryList: LibrarySort] = [:]) async throws -> Page {
+        try await page(route, sorts: sorts, includePodcasts: true)
+    }
+
+    /// As `page(_:sorts:)`, skipping Library's podcasts shelf when hidden
+    @concurrent
+    public func page(_ route: Route, sorts: [LibraryList: LibrarySort] = [:], includePodcasts: Bool) async throws -> Page {
         switch route {
         case .home: try await homePage()
         case .explore: try await explorePage()
-        case .library: try await libraryPage(sorts)
+        case .library: try await libraryPage(sorts, includePodcasts: includePodcasts)
         case .history: try await historyPage()
         case .search(let query, nil): try await searchPage(query)
         case .search(let query, let kind?): try await searchPage(query, kind)
@@ -50,10 +56,14 @@ extension YTMusic {
             break
         case .tracks(let token, var seen, let fetched)?:
             page.more = nil
-            guard case .tracks? = page.sections.first else { return (page, whole) }
+            guard case .tracks(let list)? = page.sections.first else { return (page, whole) }
             let entries = page.header?.editable == true
+            let hasUploads = list.tracks.contains(where: \.isUpload)
             let locale = innerTube.currentLocale()
-            guard let batch = try await playlistBatch(after: token, asOwner: true, entries: entries, locale: locale, seen: &seen) else {
+            let mask: (Bool) -> String = { FieldMasks.playlistTracks(authenticated: $0, includeDeleteMenu: hasUploads) }
+            guard let batch = try await playlistBatch(
+                after: token, asOwner: true, entries: entries, fieldMask: mask, locale: locale, seen: &seen
+            ) else {
                 return (page, false)
             }
             page = Renderers.addingBatch(batch, to: page, seen: seen, fetched: fetched)
@@ -63,7 +73,9 @@ extension YTMusic {
                 return (page, whole)
             }
             let locale = innerTube.currentLocale()
-            let batch = try await nextBatch(token, endpoint: "search", authenticated: false, locale: locale)
+            let batch = try await nextBatch(
+                token, endpoint: "search", authenticated: false, fieldMask: FieldMasks.searchContinuation, locale: locale
+            )
             return Self.addingSearchBatch(batch, to: page, stepsLeft: stepsLeft, language: locale.hl)
         case .shelves(let token, let pagesLeft, var held)?:
             page.more = nil

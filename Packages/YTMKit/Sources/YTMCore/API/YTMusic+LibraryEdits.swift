@@ -6,7 +6,20 @@ extension YTMusic {
 
     @concurrent
     public func rating(videoId: String) async throws -> Rating {
-        Rating(next: try await edit("next", ["videoId": try Self.videoId(videoId)], fieldMask: FieldMasks.rating))
+        let id = try Self.videoId(videoId)
+        return try await apiCache.coalesceRating(for: id) {
+            let next = try await self.edit("next", ["videoId": id], fieldMask: FieldMasks.rating)
+            // Harvest the Lyrics tab browse ID from the same /next answer to save a separate lookup
+            let browseId: String??
+            if !Renderers.watchNextTabs(next).isEmpty {
+                let found = Lyrics.browseId(in: next)
+                self.apiCache.storeLyricsBrowseId(found, for: id)
+                browseId = .some(found)
+            } else {
+                browseId = nil
+            }
+            return (Rating(next: next), browseId)
+        }
     }
 
     @concurrent
@@ -16,13 +29,16 @@ extension YTMusic {
         case .dislike: "like/dislike"
         case .none: "like/removelike"
         }
-        _ = try await edit(endpoint, ["target": ["videoId": try Self.videoId(videoId)]])
+        _ = try await edit(endpoint, ["target": ["videoId": try Self.videoId(videoId)]], fieldMask: FieldMasks.signedInOnly)
     }
 
     /// Each marked as holding the songs only when it holds them all
     @concurrent
     public func playlists(adding videoIds: [String]) async throws -> [PlaylistOption] {
-        let reply = try await edit("playlist/get_add_to_playlist", ["videoIds": try videoIds.map(Self.videoId)])
+        let reply = try await edit(
+            "playlist/get_add_to_playlist", ["videoIds": try videoIds.map(Self.videoId)],
+            fieldMask: FieldMasks.getAddToPlaylist
+        )
         guard let options = PlaylistOption.list(in: reply) else {
             throw YTMError(.parse, String(localized: "YouTube didn't list your playlists."))
         }
@@ -42,16 +58,16 @@ extension YTMusic {
         do {
             try await addToPlaylist(playlistId, videoIds: videoIds)
         } catch let error as YTMError where error.kind == .refused && videoIds.count > 1 {
-            let missing = Self.missing(videoIds, from: try await wholePlaylistTracks(playlistId))
+            let held = try await playlistVideoIds(playlistId, limit: Self.playlistLimit, asOwner: true, whole: true)
+            let missing = Self.missing(videoIds, from: held)
             guard missing.count < videoIds.count else { throw error }
             guard !missing.isEmpty else { return }
             try await addToPlaylist(playlistId, videoIds: missing)
         }
     }
 
-    static func missing(_ videoIds: [String], from held: [Track]) -> [String] {
-        let held = Set(held.map(\.id))
-        return videoIds.filter { !held.contains($0) }
+    static func missing(_ videoIds: [String], from held: Set<String>) -> [String] {
+        videoIds.filter { !held.contains($0) }
     }
 
     /// The create call takes only so many songs, so the rest are added after.
@@ -59,7 +75,10 @@ extension YTMusic {
     public func createPlaylist(title: String, videoIds: [String] = []) async throws -> String {
         let videoIds = try videoIds.map(Self.videoId)
         let first = Array(videoIds.prefix(Self.perRequest))
-        let created = try await edit("playlist/create", try Self.createPlaylistBody(title: title, videoIds: first), retries: 0)
+        let created = try await edit(
+            "playlist/create", try Self.createPlaylistBody(title: title, videoIds: first),
+            retries: 0, fieldMask: FieldMasks.createPlaylistResponse
+        )
         guard let id = created["playlistId"].string, !id.isEmpty else {
             throw YTMError(.parse, String(localized: "YouTube didn't return the new playlist."))
         }
@@ -112,13 +131,15 @@ extension YTMusic {
 
     @concurrent
     public func deletePlaylist(_ playlistId: String) async throws {
-        try Self.performed(try await edit("playlist/delete", ["playlistId": try Self.youtubeId(playlistId)]))
+        try Self.performed(try await edit("playlist/delete", ["playlistId": try Self.youtubeId(playlistId)], fieldMask: FieldMasks.editResponse))
     }
 
     /// An upload's song by `Track.uploadEntity` or album by `Route.uploadEntity`, YouTube keeps no copy
     @concurrent
     public func deleteUpload(entity: String) async throws {
-        try Self.performed(try await edit("music/delete_privately_owned_entity", try Self.deleteUploadBody(entity)))
+        try Self.performed(try await edit(
+            "music/delete_privately_owned_entity", try Self.deleteUploadBody(entity), fieldMask: FieldMasks.editResponse
+        ))
     }
 
     /// As ytmusicapi's `delete_upload_entity`, an album's ID longer than other edits' as it grows with its names
@@ -130,14 +151,16 @@ extension YTMusic {
     @concurrent
     public func setSaved(_ saved: Bool, playlistId: String) async throws {
         let target = ["target": ["playlistId": try Self.youtubeId(playlistId)]]
-        try Self.performed(try await edit(saved ? "like/like" : "like/removelike", target))
+        try Self.performed(try await edit(saved ? "like/like" : "like/removelike", target, fieldMask: FieldMasks.editResponse))
     }
 
     /// Subscribes to an artist by the channel its header carries, or unsubscribes.
     @concurrent
     public func setSubscribed(_ subscribed: Bool, channelId: String) async throws {
         let channels = ["channelIds": [try Self.youtubeId(channelId)]]
-        try Self.performed(try await edit(subscribed ? "subscription/subscribe" : "subscription/unsubscribe", channels))
+        try Self.performed(try await edit(
+            subscribed ? "subscription/subscribe" : "subscription/unsubscribe", channels, fieldMask: FieldMasks.editResponse
+        ))
     }
 
     /// A refused edit, such as one to a full playlist, still answers 200, so each reply's status is checked.
@@ -145,7 +168,10 @@ extension YTMusic {
         let playlistId = try Self.youtubeId(playlistId)
         for start in stride(from: 0, to: actions.count, by: Self.perRequest) {
             let chunk = Array(actions[start..<min(start + Self.perRequest, actions.count)])
-            let reply = try await edit("browse/edit_playlist", ["playlistId": playlistId, "actions": chunk])
+            let reply = try await edit(
+                "browse/edit_playlist", ["playlistId": playlistId, "actions": chunk],
+                fieldMask: FieldMasks.editPlaylistResponse
+            )
             guard Self.succeeded(reply) else { throw Self.playlistRefusal(reply) }
         }
     }

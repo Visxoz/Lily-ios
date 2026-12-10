@@ -17,16 +17,28 @@ public struct Chapter: Equatable, Sendable {
 
 /// The heat map and chapters, one answer as they come without each other as often as with
 public struct Markers: Equatable, Sendable {
+    package static let empty = Markers(replays: nil, chapters: [])
     public let replays: ReplayCurve?
     /// In order, empty unless at least two
     public let chapters: [Chapter]
 }
 
 extension Markers {
-    /// Trims YouTube's 450 KB answer to the heat map's 10 KB and the chapters' few
-    static let fieldMask = "frameworkUpdates.entityBatchUpdate.mutations.payload.macroMarkersListEntity.markersList,"
-        + "playerOverlays.playerOverlayRenderer.decoratedPlayerBarRenderer.decoratedPlayerBarRenderer.playerBar"
-        + ".multiMarkersPlayerBarRenderer.markersMap(key,value.chapters.chapterRenderer(title,timeRangeStartMillis))"
+    /// Trims YouTube's 450 KB answer to the heat map's few KB
+    private static let heatmapFieldMask =
+        "frameworkUpdates.entityBatchUpdate.mutations.payload.macroMarkersListEntity.markersList("
+        + "markerType,markers(startMillis,durationMillis,intensityScoreNormalized))"
+
+    private static let chaptersFieldMask =
+        "playerOverlays.playerOverlayRenderer.decoratedPlayerBarRenderer.decoratedPlayerBarRenderer.playerBar"
+        + ".multiMarkersPlayerBarRenderer.markersMap(key,value.chapters.chapterRenderer(title\(FieldMasks.textPlain),timeRangeStartMillis))"
+
+    /// Heat map and chapters together
+    private static let fieldMask = "\(heatmapFieldMask),\(chaptersFieldMask)"
+
+    static func fieldMask(includeChapters: Bool) -> String {
+        includeChapters ? fieldMask : heatmapFieldMask
+    }
 
     init(next: JSON) {
         replays = ReplayCurve(next: next)
@@ -100,11 +112,12 @@ extension ReplayCurve {
 }
 
 extension YTMusic {
-    /// From the web client as YouTube Music has none, unretried as it's asked again when shown
+    /// From the web client as YouTube Music has none, omitting chapters on plain songs so YouTube sends only the heat map
     @concurrent
-    public func markers(videoId: String) async throws -> Markers {
+    package func markers(videoId: String, includeChapters: Bool = true) async throws -> Markers {
         let next = try await innerTube.post(
-            "next", body: ["videoId": videoId], client: .web, authenticated: false, retries: 0, fieldMask: Markers.fieldMask
+            "next", body: ["videoId": videoId], client: .web, authenticated: false, retries: 0,
+            fieldMask: Markers.fieldMask(includeChapters: includeChapters)
         )
         return Markers(next: next)
     }

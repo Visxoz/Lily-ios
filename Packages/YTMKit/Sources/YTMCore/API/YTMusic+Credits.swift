@@ -10,12 +10,22 @@ extension YTMusic {
     /// Empty when YouTube has none, as for every video
     @concurrent
     public func credits(videoId: String) async throws -> [Credit] {
+        let id = try Self.videoId(videoId)
+        let locale = innerTube.currentLocale()
+        if let cached = apiCache.credits(for: id, language: locale.hl) {
+            return cached
+        }
+        let list: [Credit]
         do {
-            return Credit.list(in: try await innerTube.browse("MPTC" + Self.videoId(videoId), authenticated: false))
+            list = Credit.list(in: try await innerTube.browse(
+                "MPTC" + id, authenticated: false, fieldMask: FieldMasks.credits, locale: locale
+            ))
         } catch let error as YTMError where error.status == 404 {
             // Plain channel videos have no credits page at all
-            return []
+            list = []
         }
+        apiCache.storeCredits(list, for: id, language: locale.hl)
+        return list
     }
 }
 

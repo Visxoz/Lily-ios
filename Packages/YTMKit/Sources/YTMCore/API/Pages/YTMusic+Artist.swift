@@ -3,22 +3,42 @@ import Foundation
 extension YTMusic {
     func artistPage(_ id: String) async throws -> Page {
         let locale = innerTube.currentLocale()
-        async let discography = try? releases(of: id, locale: locale)
-        var artist = try await self.artist(id, locale: locale)
-        let shown = artist.releases.count
-        var all = await discography
-        if Self.asksAgain(found: all?.count, shown: shown, alias: artist.id != id) {
-            all = try? await releases(of: artist.id, locale: locale)
+        // Resolve any alias first so the discography is asked once for the artist's own ID
+        let artist = try await self.artist(id, locale: locale)
+        return try await Self.artistPage(for: artist) {
+            try await self.releases(of: $0, locale: locale)
         }
-        try Task.checkCancellation()
-        if let all, all.count > shown {
-            artist.releases = all
+    }
+
+    static func artistPage(
+        for artist: ArtistDetails,
+        discography: (String) async throws -> [ArtistRelease]
+    ) async throws -> Page {
+        var artist = artist
+        // Skip the MPAD discography request when neither shelf advertises more releases
+        if artist.albumsMore != nil || artist.singlesMore != nil {
+            let all = try? await discography(artist.id)
+            try Task.checkCancellation()
+            if let all {
+                artist.releases = mergedReleases(all, with: artist.releases)
+            }
         }
         return artist.page
     }
 
-    static func asksAgain(found: Int?, shown: Int, alias: Bool) -> Bool {
-        alias && (found ?? 0) <= shown
+    /// Keeps newest-first discography releases leading while preserving older albums shown on the artist page
+    static func mergedReleases(_ discography: [ArtistRelease], with shown: [ArtistRelease]) -> [ArtistRelease] {
+        guard !discography.isEmpty else { return shown }
+        var seen = Set<String>()
+        var merged: [ArtistRelease] = []
+        merged.reserveCapacity(discography.count + shown.count)
+        for release in discography where seen.insert(release.card.id).inserted {
+            merged.append(release)
+        }
+        for release in shown where seen.insert(release.card.id).inserted {
+            merged.append(release)
+        }
+        return merged
     }
 
     func artist(_ id: String, locale: ContentLocale? = nil) async throws -> ArtistDetails {
@@ -30,31 +50,37 @@ extension YTMusic {
     func latestReleases(of id: String, locale: ContentLocale? = nil) async throws -> [ArtistRelease] {
         let locale = locale ?? innerTube.currentLocale()
         return try Renderers.artist(
-            try await innerTube.browse(id, authenticated: false, locale: locale),
+            try await innerTube.browse(id, authenticated: false, fieldMask: FieldMasks.artistReleases, locale: locale),
             id: id, signedIn: false, language: locale.hl
         ).releases
     }
 
     private func fetchArtist(_ id: String, locale: ContentLocale) async throws -> ArtistDetails {
         let (response, signedIn) = try await asAccount(true) {
-            try await self.innerTube.browse(id, authenticated: $0, locale: locale)
+            try await self.innerTube.browse(id, authenticated: $0, fieldMask: FieldMasks.artist(authenticated: $0), locale: locale)
         }
         return try Renderers.artist(response, id: id, signedIn: signedIn, language: locale.hl)
     }
 
     private func releases(of artistId: String, locale: ContentLocale) async throws -> [ArtistRelease] {
-        let response = try await innerTube.browse("MPAD" + artistId, params: Self.newestFirst, authenticated: false, locale: locale)
+        let response = try await innerTube.browse(
+            "MPAD" + artistId, params: Self.newestFirst, authenticated: false,
+            fieldMask: FieldMasks.artistDiscography, locale: locale
+        )
         let name = response["header", "musicHeaderRenderer", "title"].text ?? ""
         let context = ItemContext(artists: [ArtistRef(id: artistId, name: name)], language: locale.hl)
         var releases: [ArtistRelease] = []
         for grid in Renderers.sectionList(in: response)["contents"].array.map({ $0["gridRenderer"] }) where grid.exists {
             releases += grid["items"].array.compactMap { Renderers.release($0, context: context) }
-            try await following(grid, authenticated: false, locale: locale) { batch in
+            // Cap eager discography crawling to one continuation batch, "More" loads the rest
+            try await following(grid, authenticated: false, maxBatches: Self.discographyBatches, locale: locale) { batch in
                 releases += batch.compactMap { Renderers.release($0, context: context) }
             }
         }
         return releases
     }
+
+    static let discographyBatches = 1
 
     /// The discography's params: every kind of release, newest first, as rustypipe's
     /// `albums_param(None, Some(AlbumOrder::Recency))`.

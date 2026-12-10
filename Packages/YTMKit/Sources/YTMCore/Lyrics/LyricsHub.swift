@@ -29,7 +29,10 @@ public enum LyricsHub {
     }
 
     /// Nil without a pass, fetched for later songs, or on failure, `providers` read until they answer
-    static func lyrics(for track: Track, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = []) async -> Found? {
+    static func lyrics(
+        for track: Track, awaiting providers: Set<String>? = nil,
+        ignoring ignored: Set<String> = [], wordsPreferred: Bool = true
+    ) async -> Found? {
         guard let jwt = await HubPass.shared.current(), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -38,8 +41,9 @@ public enum LyricsHub {
             "videoId": track.id, "song": track.title, "artist": track.artistNames, "duration": track.duration.map(String.init), "token": jwt,
         ]).map { Data($0.utf8) }
         // A song loading while fetched ahead shares one answer
-        return try? await reads.value(for: Read(body: request.httpBody, providers: providers, ignored: ignored)) { [request] in
-            await read(request, jwt: jwt, awaiting: providers, ignoring: ignored)
+        let key = Read(body: request.httpBody, providers: providers, ignored: ignored, wordsPreferred: wordsPreferred)
+        return try? await reads.value(for: key) { [request] in
+            await read(request, jwt: jwt, awaiting: providers, ignoring: ignored, wordsPreferred: wordsPreferred)
         }
     }
 
@@ -47,11 +51,15 @@ public enum LyricsHub {
         let body: Data?
         let providers: Set<String>?
         let ignored: Set<String>
+        let wordsPreferred: Bool
     }
 
     private static let reads = Joined<Read, Found?>()
 
-    private static func read(_ request: URLRequest, jwt: String, awaiting providers: Set<String>?, ignoring ignored: Set<String>) async -> Found? {
+    private static func read(
+        _ request: URLRequest, jwt: String, awaiting providers: Set<String>?,
+        ignoring ignored: Set<String>, wordsPreferred: Bool
+    ) async -> Found? {
         let bytes: URLSession.AsyncBytes
         do {
             guard let answer = try await LyricsSite.stream(request) else { return nil }
@@ -64,16 +72,19 @@ public enum LyricsHub {
         }
         // Ends the request when reading stops early.
         defer { bytes.task.cancel() }
-        return await found(streaming: bytes, awaiting: providers, ignoring: ignored)
+        return await found(streaming: bytes, awaiting: providers, ignoring: ignored, wordsPreferred: wordsPreferred)
     }
 
     /// Each site's data event as it comes, not once the slowest answers, read until nothing still to come could be
     /// chosen over what has, on a stall or failure what came before it
-    static func found<Bytes: AsyncSequence>(streaming bytes: Bytes, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = []) async -> Found
-    where Bytes.Element == UInt8 {
+    static func found<Bytes: AsyncSequence>(
+        streaming bytes: Bytes, awaiting providers: Set<String>? = nil,
+        ignoring ignored: Set<String> = [], wordsPreferred: Bool = true
+    ) async -> Found where Bytes.Element == UInt8 {
         let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
         var events = Events()
         events.ignored = ignored
+        events.wordsPreferred = wordsPreferred
         var event: [UInt8] = []
         do {
             for try await byte in bytes where byte != carriageReturn {
@@ -104,6 +115,8 @@ public enum LyricsHub {
         private(set) var answered: Set<String> = []
         /// Sites reported wrong, read as answering with none so later ones are still waited for
         var ignored: Set<String> = []
+        /// False when synced lines are enough, letting the stream stop before slower word-synced providers answer
+        var wordsPreferred = true
 
         var found: Found {
             Found(
@@ -112,12 +125,11 @@ public enum LyricsHub {
             )
         }
 
-        /// Word timing from a site every higher one answered without, which Lyrics.chosen takes if it agrees with YouTube's
-        /// Not waiting for that check costs later sites when it doesn't, though lrc.red, KuGou and LRCLIB are still asked
+        /// Timing from a site every higher one answered without, which Lyrics.chosen takes if it agrees with YouTube's
         var isSettled: Bool {
             for provider in Self.ranked {
                 guard answered.contains(provider) else { return false }
-                if byProvider[provider]?.isWordSynced == true { return true }
+                if byProvider[provider].map({ wordsPreferred ? $0.isWordSynced : $0.isSynced }) == true { return true }
             }
             return false
         }

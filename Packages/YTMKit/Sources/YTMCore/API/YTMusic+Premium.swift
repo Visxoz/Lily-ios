@@ -36,7 +36,7 @@ extension YTMusic {
     /// script's own back-off.
     @concurrent
     public func preparePremium() async {
-        _ = try? await PlayerScripts.shared.player(store: store)
+        await PlayerScripts.shared.prepare(store: store)
     }
 
     /// Drops the warmed player solver context when we don't need it, safe to call from the main actor

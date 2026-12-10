@@ -29,7 +29,7 @@ extension YTMusic {
         guard client != TokenStreams.client else { return await POTokens.shared.discard() }
         let allCut = StreamResolver.cutOff(client: client)
         Task { [store] in
-            _ = try? await PlayerScripts.shared.player(store: store)
+            await PlayerScripts.shared.prepare(store: store)
             if allCut { await POTokens.shared.prepare() }
         }
     }

@@ -25,10 +25,23 @@ import Testing
         #expect(Account.photo(.missing) == nil)
     }
 
-    @Test func readsTheSessionFromTheResultsPage() {
-        #expect(Account.isSignedIn(page: #"ytcfg.set({"SESSION_INDEX":"0","USER_SESSION_ID":"1234567890"});"#))
-        #expect(!Account.isSignedIn(page: #"ytcfg.set({"LOGGED_IN":false});"#))
-        #expect(!Account.isSignedIn(page: #"{"USER_SESSION_ID":""}"#))
+    @Test func readsTheSessionFromTheAccountMenu() throws {
+        #expect(Account.isSignedIn(menu: try json(menu)))
+        #expect(!Account.isSignedIn(menu: try json(#"{"actions":[]}"#)))
+        #expect(!Account.isSignedIn(menu: try json(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]},"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Alex"}]}}}}}}}]}"#)))
+    }
+
+    @Test func sessionValidityTreats401AsSignedOutAndTransientErrorsAsUnreachable() async throws {
+        let validMenu = try json(menu)
+        let signedOutMenu = try json(#"{"actions":[]}"#)
+        #expect(await YTMusic.sessionValidity { validMenu } == true)
+        #expect(await YTMusic.sessionValidity { signedOutMenu } == false)
+        #expect(await YTMusic.sessionValidity { throw YTMError(status: 401) } == false)
+        #expect(await YTMusic.sessionValidity { throw YTMError(status: 403) } == nil)
+        #expect(await YTMusic.sessionValidity { throw YTMError(status: 429) } == nil)
+        #expect(await YTMusic.sessionValidity { throw YTMError(status: 500) } == nil)
+        #expect(await YTMusic.sessionValidity { throw YTMError.offline } == nil)
+        #expect(await YTMusic.sessionValidity { throw URLError(.notConnectedToInternet) } == nil)
     }
 
     @Test func readsTheStatsURLsAndSchedule() throws {

@@ -5,20 +5,23 @@ extension YTMusic {
 
     func playlistPage(_ id: String, locale: ContentLocale? = nil) async throws -> Page {
         let locale = locale ?? innerTube.currentLocale()
-        return try Renderers.playlistPage(try await playlistResponse(id, asOwner: true, locale: locale), id: id, language: locale.hl)
+        return try Renderers.playlistPage(
+            try await playlistResponse(id, asOwner: true, fieldMask: FieldMasks.playlistPage(authenticated:), locale: locale),
+            id: id, language: locale.hl
+        )
     }
 
     func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> [Track] {
         let locale = locale ?? innerTube.currentLocale()
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
-            id, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks, locale: locale
+            id, asOwner: asOwner, fieldMask: { FieldMasks.playlistTracks(authenticated: $0) }, locale: locale
         ))
         var seen = Set<String>()
         var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].array, language: locale.hl, seen: &seen)
         var token = Renderers.continuation(shelf)
         while let current = token, fetched < limit {
             guard let batch = try await playlistBatch(
-                after: current, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks, locale: locale, seen: &seen
+                after: current, asOwner: asOwner, fieldMask: { FieldMasks.playlistTracks(authenticated: $0) }, locale: locale, seen: &seen
             ) else {
                 if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
@@ -31,13 +34,48 @@ extension YTMusic {
         return tracks
     }
 
+    /// Reads only video IDs from a playlist so `addMissing` avoids pulling titles, thumbnails and artist runs
+    func playlistVideoIds(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> Set<String> {
+        let locale = locale ?? innerTube.currentLocale()
+        let shelf = Renderers.trackShelf(in: try await playlistResponse(
+            id, asOwner: asOwner, fieldMask: FieldMasks.videoIdsOnly(authenticated:), locale: locale
+        ))
+        var seen = Set<String>()
+        let first = Renderers.playlistVideoIds(shelf["contents"].array, seen: &seen)
+        var ids = Set(first.ids)
+        var fetched = first.fetched
+        var token = Renderers.continuation(shelf)
+        while let current = token, fetched < limit {
+            let response: JSON
+            do {
+                response = try await asAccount(asOwner) {
+                    try await self.innerTube.continuation(
+                        current, authenticated: $0, fieldMask: FieldMasks.videoIdsOnly(authenticated: $0), locale: locale
+                    )
+                }.response
+            } catch {
+                try Task.checkCancellation()
+                if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
+                break
+            }
+            let (items, next) = Renderers.continuationItems(in: response)
+            let batch = Renderers.playlistVideoIds(items, seen: &seen)
+            guard batch.fetched > 0 else { break }
+            ids.formUnion(batch.ids)
+            fetched += batch.fetched
+            token = next
+        }
+        return ids
+    }
+
     func playlistBatch(
-        after token: String, asOwner: Bool, entries: Bool = false, fieldMask: String? = nil, locale: ContentLocale? = nil, seen: inout Set<String>
+        after token: String, asOwner: Bool, entries: Bool = false, fieldMask: ((Bool) -> String)? = nil,
+        locale: ContentLocale? = nil, seen: inout Set<String>
     ) async throws -> (tracks: [Track], fetched: Int, next: String?)? {
         do {
             let locale = locale ?? innerTube.currentLocale()
             let response = try await asAccount(asOwner) {
-                try await self.innerTube.continuation(token, authenticated: $0, fieldMask: fieldMask, locale: locale)
+                try await self.innerTube.continuation(token, authenticated: $0, fieldMask: fieldMask?($0), locale: locale)
             }.response
             let (items, next) = Renderers.continuationItems(in: response)
             let batch = Renderers.playlistRows(items, entries: entries, language: locale.hl, seen: &seen)
@@ -48,9 +86,11 @@ extension YTMusic {
         }
     }
 
-    private func playlistResponse(_ id: String, asOwner: Bool, fieldMask: String? = nil, locale: ContentLocale) async throws -> JSON {
+    private func playlistResponse(
+        _ id: String, asOwner: Bool, fieldMask: ((Bool) -> String)? = nil, locale: ContentLocale
+    ) async throws -> JSON {
         try await asAccount(asOwner) {
-            try await self.innerTube.browse("VL" + id, authenticated: $0, fieldMask: fieldMask, locale: locale)
+            try await self.innerTube.browse("VL" + id, authenticated: $0, fieldMask: fieldMask?($0), locale: locale)
         }.response
     }
 
@@ -60,11 +100,11 @@ extension YTMusic {
         guard asOwner else { return (try await request(false), false) }
         let signedIn = await auth.isSignedIn
         do {
-            let response = try await request(true)
+            let response = try await request(signedIn)
             return (response, signedIn && !Renderers.answeredSignedOut(response))
         } catch {
             try Task.checkCancellation()
-            guard await auth.isSignedIn, let signedOut = try? await request(false) else { throw error }
+            guard signedIn, let signedOut = try? await request(false) else { throw error }
             return (signedOut, false)
         }
     }
@@ -121,6 +161,26 @@ extension Renderers {
         }
         let tracks = tracks(rows, context: ItemContext(entries: entries, language: language))
         return (tracks, tracks.count + items.count - rows.count)
+    }
+
+    static func playlistVideoIds(_ items: [JSON], seen: inout Set<String>) -> (ids: [String], fetched: Int) {
+        var ids: [String] = []
+        var fetched = 0
+        for item in items {
+            let row = item["musicResponsiveListItemRenderer"]
+            let multi = item["musicMultiRowListItemRenderer"]
+            let entry = row["playlistItemData", "playlistSetVideoId"].string
+                ?? multi["onTap", "watchEndpoint", "videoId"].string
+            let videoId = row["playlistItemData", "videoId"].string
+                ?? row["overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "watchEndpoint", "videoId"].string
+                ?? multi["onTap", "watchEndpoint", "videoId"].string
+            guard let videoId, !videoId.isEmpty else { continue }
+            fetched += 1
+            if entry.map({ seen.insert($0).inserted }) ?? true {
+                ids.append(videoId)
+            }
+        }
+        return (ids, fetched)
     }
 
     /// `page` with a later batch from `YTMusic.playlistBatch` and the next step, if one is due. A batch of only

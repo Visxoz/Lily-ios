@@ -83,4 +83,30 @@ import Testing
         #expect(LRCLIB.lyrics(searched: records, for: track) == Lyrics(lines: ["Timed"], starts: [1], source: "Source: LRCLIB"))
         #expect(LRCLIB.lyrics(searched: Data("[]".utf8), for: track) == nil)
     }
+
+    @Test func exactMatchInstrumentalSkipsSearchFallback() async throws {
+        var paths: [String] = []
+        let exactInstrumental = answer(#""instrumental":true,"plainLyrics":null,"syncedLyrics":null"#)
+        let result = try await LRCLIB.lyrics(for: track) { path, _ in
+            paths.append(path)
+            return path == "/api/get" ? exactInstrumental : Data("[]".utf8)
+        }
+        #expect(result == nil)
+        #expect(paths == ["/api/get"], "matching instrumental skips /api/search")
+
+        // An instrumental for a different song does not short-circuit /api/search
+        var fallbackPaths: [String] = []
+        let wrongInstrumental = Data(#"""
+            {"id":391,"trackName":"Other Song","artistName":"Other Artist","duration":200.0,"instrumental":true,"plainLyrics":null,"syncedLyrics":null}
+            """#.utf8)
+        let searchRecords = Data(#"""
+            [{"trackName":"Dummy Song","artistName":"Dummy Artist","duration":200.0,"instrumental":false,"plainLyrics":"Alpha","syncedLyrics":"[00:01.00]Alpha"}]
+            """#.utf8)
+        let recovered = try await LRCLIB.lyrics(for: track) { path, _ in
+            fallbackPaths.append(path)
+            return path == "/api/get" ? wrongInstrumental : searchRecords
+        }
+        #expect(fallbackPaths == ["/api/get", "/api/search"])
+        #expect(recovered == Lyrics(lines: ["Alpha"], starts: [1], source: "Source: LRCLIB"))
+    }
 }

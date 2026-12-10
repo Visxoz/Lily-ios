@@ -5,7 +5,7 @@ extension YTMusic {
     func historyPage() async throws -> Page {
         let locale = innerTube.currentLocale()
         let tracks = Self.historyTracks(in: try await accountRequest("Sign in to see your YouTube Music history.") {
-            try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D", locale: locale)
+            try await innerTube.browse("FEmusic_history", params: "oggECgIIAQ%3D%3D", fieldMask: FieldMasks.history, locale: locale)
         }, language: locale.hl)
         guard let section = Section.tracks("", tracks, mode: .section) else {
             throw YTMError(.notFound, String(localized: "Songs you play will show up here."))
@@ -19,7 +19,7 @@ extension YTMusic {
     @concurrent
     public func removeFromHistory(token: String) async throws {
         let reply = try await accountRequest("Sign in to change your history.") {
-            try await innerTube.post("feedback", body: ["feedbackTokens": [token]])
+            try await innerTube.post("feedback", body: ["feedbackTokens": [token]], fieldMask: FieldMasks.feedbackResponse)
         }
         guard Self.historyRemoved(reply) else { throw YTMError(.refused, String(localized: "YouTube kept the song in your history.")) }
     }

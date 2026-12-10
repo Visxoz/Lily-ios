@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -40,13 +41,13 @@ import Testing
         player?["playbackTracking", "videostatsPlaybackUrl", "baseUrl"].string
     }
 
-    @Test func trackingIsTakenOnceForTheSameAccount() throws {
+    @Test func trackingIsReusedWhileFreshForTheSameAccount() throws {
         var kept = PlayTrackings()
         kept.keep(try player(), videoId: "a", login: 1, at: now)
         let taken = kept.take(videoId: "a", login: 1, at: now + .seconds(5))
         #expect(base(taken) == "https://s.youtube.com/api/stats/playback?ns=yt")
         #expect(taken?["streamingData"].exists == false, "only the tracking is kept")
-        #expect(kept.take(videoId: "a", login: 1, at: now) == nil, "a repeat asks again")
+        #expect(base(kept.take(videoId: "a", login: 1, at: now + .seconds(30))) == "https://s.youtube.com/api/stats/playback?ns=yt", "replays reuse fresh tracking")
     }
 
     @Test func trackingIsRefusedForAnotherAccountOrOnceStale() throws {
@@ -75,6 +76,80 @@ import Testing
         #expect(kept.take(videoId: "\(PlayTrackings.limit)", login: 1, at: now) != nil)
     }
 
+    @Test func coldReportPlayPopulatesPlayTrackingsForReplayAndSkipsOnAccountChange() async throws {
+        final class TrackingBox: Sendable {
+            let store = Mutex(PlayTrackings())
+        }
+        let dir = URL.temporaryDirectory.appending(path: "ytm-play-report-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let response = try JSON(data: Data(#"""
+            {"playbackTracking":{
+              "videostatsPlaybackUrl":{"baseUrl":"https://s.youtube.com/api/stats/playback?ns=yt"},
+              "videostatsWatchtimeUrl":{"baseUrl":"https://s.youtube.com/api/stats/watchtime?ns=yt"}}}
+            """#.utf8))
+        let box = TrackingBox()
+        let take: (String, Int?) -> JSON? = { id, login in
+            box.store.withLock { $0.take(videoId: id, login: login, at: .now) }
+        }
+        let keep: (JSON, String, Int?) -> Void = { player, id, login in
+            box.store.withLock { $0.keep(player, videoId: id, login: login, at: .now) }
+        }
+        var fetches = 0
+        var pings = 0
+        let first = try await api.performPlayReport(
+            videoId: "vid12345678",
+            sessionCookie: { "SAPISID=acc1" },
+            takeTracking: take,
+            keepTracking: keep,
+            fetchPlayer: { _, _ in
+                fetches += 1
+                return response
+            },
+            ping: { _, _ in pings += 1 }
+        )
+        let replay = try await api.performPlayReport(
+            videoId: "vid12345678",
+            sessionCookie: { "SAPISID=acc1" },
+            takeTracking: take,
+            keepTracking: keep,
+            fetchPlayer: { _, _ in
+                fetches += 1
+                return response
+            },
+            ping: { _, _ in pings += 1 }
+        )
+        #expect(first != nil && replay != nil)
+        #expect(fetches == 1, "cold reportPlay caches tracking so replay skips a second /player")
+        #expect(pings == 2)
+
+        // If the account switches while cold /player is in flight, tracking is not stored
+        var activeCookie: String? = "SAPISID=acc1"
+        _ = try await api.performPlayReport(
+            videoId: "vidSwitched",
+            sessionCookie: { activeCookie },
+            takeTracking: take,
+            keepTracking: keep,
+            fetchPlayer: { _, _ in
+                activeCookie = "SAPISID=acc2"
+                return response
+            },
+            ping: { _, _ in }
+        )
+        #expect(box.store.withLock { $0.take(videoId: "vidSwitched", login: PlayReport.login("SAPISID=acc1"), at: .now) } == nil)
+    }
+
+    @Test func forgetSavedContentPagesClearsPlayTrackings() throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-forget-tracking-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let videoId = "forget-\(UUID().uuidString)"
+        let tracking = try player()
+        PlayTrackings.shared.withLock { $0.keep(tracking, videoId: videoId, login: 77, at: .now) }
+        api.forgetSavedContentPages()
+        #expect(PlayTrackings.shared.withLock { $0.take(videoId: videoId, login: 77, at: .now) } == nil)
+    }
+
     // MARK: - Player script
 
     private func store() -> FileStore {
@@ -85,7 +160,7 @@ import Testing
         let store = store()
         store.save(PlayerScript(id: "0000abcd", signatureTimestamp: 20000, code: ""), to: .player)
         let (asked, ask) = AsyncStream.makeStream(of: Void.self)
-        let scripts = PlayerScripts { _, _ in
+        let scripts = PlayerScripts { _, _, _ in
             ask.yield()
             throw YTMError(.parse, "offline")
         }
@@ -96,7 +171,7 @@ import Testing
     }
 
     @Test func withoutASavedScriptLaunchWaitsForYouTubes() async throws {
-        let scripts = PlayerScripts { _, _ in throw YTMError(.parse, "offline") }
+        let scripts = PlayerScripts { _, _, _ in throw YTMError(.parse, "offline") }
         let store = store()
         await #expect(throws: YTMError.self) { try await scripts.player(store: store) }
         await #expect(throws: YTMError.playerUnprepared) { try await scripts.player(store: store) }

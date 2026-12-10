@@ -1,8 +1,8 @@
 import Foundation
 
 extension HomeFeed {
-    /// Pages after the first asked for together, the feed's usual rest.
-    static let atOnce = 4
+    /// Pages after the first asked for together, kept small so a short feed never wastes extra continuations
+    static let atOnce = 2
     /// Low, as a batch waits for its slowest page; a failed one is read again later.
     static let madePageAttempts = 2
 

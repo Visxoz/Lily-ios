@@ -280,14 +280,14 @@ private func carousel(_ title: String, _ items: [String]) -> String {
     @Test func makesTheLaterPagesTokens() {
         let token = feedToken(shelf: 3)
         #expect(token.hasSuffix("%3D"), "padded, as YouTube's are")
-        #expect(HomeFeed.laterTokens(token) == [3, 6, 9, 12].map { feedToken(shelf: $0) })
+        #expect(HomeFeed.laterTokens(token) == [3, 6].map { feedToken(shelf: $0) })
         #expect(HomeFeed.laterTokens("not a token") == nil)
         // Short of the padding, which is optional.
         for length in 0..<token.count - "%3D".count {
             #expect(HomeFeed.laterTokens(String(token.prefix(length))) == nil, "cut at \(length)")
         }
         #expect(HomeFeed.laterTokens(feedToken(shelf: 0)) == nil, "no page length")
-        #expect(HomeFeed.laterTokens(feedToken(shelf: 40)) == nil, "past one byte")
+        #expect(HomeFeed.laterTokens(feedToken(shelf: 64)) == nil, "past one byte")
     }
 
     @Test(.timeLimit(.minutes(1))) func addsABatchUpToWhereItGoesWrong() async throws {

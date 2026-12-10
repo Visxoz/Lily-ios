@@ -13,7 +13,7 @@ extension YTMusic {
         }
         let locale = innerTube.currentLocale()
         let shelf = Renderers.uploadsShelf(in: try await accountRequest(Self.uploadsSignIn) {
-            try await innerTube.browse(browseId, locale: locale)
+            try await innerTube.browse(browseId, fieldMask: FieldMasks.uploads(includeDeleteMenu: songs), locale: locale)
         })
         let header = PageHeader(label: String(localized: "Library"), title: title)
         if songs { return Self.songsPage(header, shelf, language: locale.hl) }
@@ -24,7 +24,9 @@ extension YTMusic {
     func uploadedArtistPage(_ id: String) async throws -> Page {
         let locale = innerTube.currentLocale()
         return Self.uploadedArtist(
-            try await accountRequest(Self.uploadsSignIn) { try await innerTube.browse(id, locale: locale) },
+            try await accountRequest(Self.uploadsSignIn) {
+                try await innerTube.browse(id, fieldMask: FieldMasks.uploadedArtist, locale: locale)
+            },
             language: locale.hl
         )
     }

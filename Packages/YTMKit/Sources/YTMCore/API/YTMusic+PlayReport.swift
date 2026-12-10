@@ -4,14 +4,50 @@ import Synchronization
 extension YTMusic {
     /// Pings the account's player response's stats URL with its cookie, so the play shows in its history and shapes
     /// its recommendations. Returns where the play's watch time goes, should YouTube say. A play the Premium path
-    /// just resolved for this account reuses that answer's tracking rather than asking again.
+    /// or an earlier cold report just resolved for this account reuses that answer's tracking rather than asking again.
     @concurrent
     public func reportPlay(videoId: String) async throws -> WatchTime? {
+        try await performPlayReport(
+            videoId: videoId,
+            sessionCookie: { await self.auth.sessionCookie },
+            takeTracking: { id, login in
+                PlayTrackings.shared.withLock { $0.take(videoId: id, login: login, at: .now) }
+            },
+            keepTracking: { player, id, login in
+                PlayTrackings.shared.withLock { $0.keep(player, videoId: id, login: login, at: .now) }
+            },
+            fetchPlayer: { id, client in
+                try await self.innerTube.post(
+                    "player", body: ["videoId": id], client: client, fieldMask: PlayReport.fieldMask, locale: .english
+                )
+            },
+            ping: PlayReport.ping
+        )
+    }
+
+    func performPlayReport(
+        videoId: String,
+        sessionCookie: () async -> String?,
+        takeTracking: (String, Int?) -> JSON?,
+        keepTracking: (JSON, String, Int?) -> Void,
+        fetchPlayer: (String, ClientProfile) async throws -> JSON,
+        ping: (URL, String) async throws -> Void
+    ) async throws -> WatchTime? {
         let client = ClientProfile.webRemix
-        let cookie = try await statsCookie()
-        let kept = PlayTrackings.shared.withLock { $0.take(videoId: videoId, login: PlayReport.login(cookie), at: .now) }
-        let player = if let kept { kept } else {
-            try await innerTube.post("player", body: ["videoId": videoId], client: client, fieldMask: PlayReport.fieldMask, locale: .english)
+        guard let cookie = await sessionCookie() else {
+            throw YTMError(.notSignedIn, "Sign in to keep a YouTube history.")
+        }
+        let login = PlayReport.login(cookie)
+        let kept = takeTracking(videoId, login)
+        let player: JSON
+        if let kept {
+            player = kept
+        } else {
+            player = try await fetchPlayer(videoId, client)
+            // Keep tracking only if the same account is still signed in after `/player` returns
+            if let login, let current = await sessionCookie(), PlayReport.login(current) == login {
+                keepTracking(player, videoId, login)
+            }
         }
         // Both pings carry the same nonce, which ties the watch time to the play.
         let cpn = PlayReport.cpn()
@@ -19,8 +55,8 @@ extension YTMusic {
         else {
             throw YTMError(.parse, "YouTube didn't say where to report the play.")
         }
-        try await PlayReport.ping(url, cookie: cookie)
-        return WatchTime(player: player, client: client.name, cpn: cpn, login: PlayReport.login(cookie))
+        try await ping(url, cookie)
+        return WatchTime(player: player, client: client.name, cpn: cpn, login: login)
     }
 
     /// Tells YouTube what of the play was heard since the last ping, as the web player does.
@@ -131,6 +167,7 @@ enum PlayReport {
     static func ping(_ url: URL, cookie: String) async throws {
         guard HTTP.isYouTube(url.host()) else { throw YTMError.blocked }
         var request = URLRequest(url: url)
+        request.assumesHTTP3Capable = true
         request.allHTTPHeaderFields = ["User-Agent": ClientProfile.webRemix.userAgent, "Cookie": cookie]
         _ = try await HTTP.data(for: request)
     }
@@ -153,13 +190,12 @@ enum PlayReport {
 }
 
 /// The `playbackTracking` of signed-in WEB_REMIX player answers the Premium path had, by video, so `reportPlay`
-/// needn't ask again. In memory only, as a restored stream's answer is long gone, and each taken once, so a repeat
-/// play asks afresh as before.
+/// needn't ask again. Kept in memory for an hour so replays and reconnects reuse it without a cold `/player`.
 struct PlayTrackings: Sendable {
     static let shared = Mutex(PlayTrackings())
 
-    /// Prefetched streams can be an hour old; tracking that old is asked for again.
-    static let freshFor: Duration = .seconds(10 * 60)
+    /// Matches prefetched stream lifetimes so replays and reconnects reuse tracking without a cold `/player`
+    static let freshFor: Duration = .seconds(60 * 60)
     /// Downloads resolve many songs never played here.
     static let limit = 32
 
@@ -185,9 +221,18 @@ struct PlayTrackings: Sendable {
         kept[videoId] = Kept(player: JSON(NSDictionary(object: raw, forKey: "playbackTracking" as NSString)), login: login, at: now)
     }
 
-    /// A player answer holding only its tracking, when one for `login` is fresh.
+    /// A player answer holding only its tracking when fresh for `login`, kept until expiry so replays reuse it
     mutating func take(videoId: String, login: Int?, at now: ContinuousClock.Instant) -> JSON? {
-        guard let entry = kept.removeValue(forKey: videoId), entry.login == login, now - entry.at < Self.freshFor else { return nil }
+        guard let entry = kept[videoId] else { return nil }
+        guard now - entry.at < Self.freshFor else {
+            kept.removeValue(forKey: videoId)
+            return nil
+        }
+        guard entry.login == login else { return nil }
         return entry.player
+    }
+
+    mutating func clear() {
+        kept.removeAll()
     }
 }

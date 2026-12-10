@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func addsOnlyTheSongsAPlaylistLacks() {
-        let held = ["aaaaaaaaaaa", "ccccccccccc"].map { Track(id: $0, title: $0) }
+        let held: Set<String> = ["aaaaaaaaaaa", "ccccccccccc"]
         #expect(YTMusic.missing(["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"], from: held) == ["bbbbbbbbbbb", "ddddddddddd"])
         #expect(YTMusic.missing(["aaaaaaaaaaa"], from: held).isEmpty)
     }

@@ -51,10 +51,18 @@ extension YTMusic {
 
     @concurrent
     public func suggestions(for query: String) async -> [String] {
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty,
-              let response = try? await innerTube.post("music/get_search_suggestions", body: ["input": query], authenticated: false)
-        else { return [] }
-        return Renderers.suggestions(in: response)
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        let locale = innerTube.currentLocale()
+        if let cached = apiCache.suggestions(for: query, locale: locale) {
+            return cached
+        }
+        guard let response = try? await innerTube.post(
+            "music/get_search_suggestions", body: ["input": query], authenticated: false,
+            fieldMask: FieldMasks.searchSuggestions, locale: locale
+        ) else { return [] }
+        let result = Renderers.suggestions(in: response)
+        apiCache.storeSuggestions(result, for: query, locale: locale)
+        return result
     }
 
     /// Only the same title by one of the same artists counts, so an edit is never swapped for the original or a

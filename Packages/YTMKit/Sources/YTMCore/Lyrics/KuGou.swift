@@ -6,14 +6,16 @@ enum KuGou {
     private static let searchHost = "mobileservice.kugou.com"
     private static let lyricsHost = "krcs.kugou.com"
     static let hosts = [searchHost, lyricsHost]
+    static let pageSize = 5
+
+    static func searchQuery(for track: Track, artist: String) -> KeyValuePairs<String, String?> {
+        ["format": "json", "keyword": "\(LyricsMatch.title(track.title)) \(artist)", "page": "1", "pagesize": "\(pageSize)", "showtype": "1"]
+    }
 
     /// Three requests to China, one after another.
     static func lyrics(for track: Track) async throws -> Lyrics? {
         guard let artist = LyricsMatch.artist(track), let duration = track.duration,
-              let songs = try await LyricsSite.get(
-                  searchHost, "/api/v3/search/song",
-                  ["format": "json", "keyword": "\(LyricsMatch.title(track.title)) \(artist)", "page": "1", "pagesize": "20", "showtype": "1"]
-              ),
+              let songs = try await LyricsSite.get(searchHost, "/api/v3/search/song", searchQuery(for: track, artist: artist)),
               let hash = hash(in: songs, for: track),
               // The hash names the recording; a search by name alone often finds another version's lyrics.
               let found = try await LyricsSite.get(

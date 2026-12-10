@@ -105,7 +105,7 @@ import Testing
             return await LyricsSite.within(.seconds(5)) {
                 await YTMusic.otherSites(
                     for: track, hedgingAfter: .milliseconds(10),
-                    hub: { _, _ in
+                    hub: { _, _, _ in
                         for await _ in started { break }
                         if lrcRedFirst { try? await Task.sleep(for: .milliseconds(100)) }
                         return hubs
@@ -130,14 +130,14 @@ import Testing
         #expect(early?.answered == ["binimum"], "so it isn't asked again")
         // A hub with nothing asks lrc.red at once rather than waiting out the delay
         let quick = await LyricsSite.within(.seconds(5)) {
-            await YTMusic.otherSites(for: track, hedgingAfter: .seconds(60), hub: { _, _ in nil }, lrcRed: { _ in lines })
+            await YTMusic.otherSites(for: track, hedgingAfter: .seconds(60), hub: { _, _, _ in nil }, lrcRed: { _ in lines })
         }
         #expect(quick?.apple.map(\.source) == [LrcRed.source])
         // Reported wrong, lrc.red is never asked, even by a slow hub, and the hub is told to drop its copy
         let skipped = await LyricsSite.within(.seconds(5)) {
             await YTMusic.otherSites(
                 for: track, excluding: [.lrcRed], hedgingAfter: .milliseconds(10),
-                hub: { _, ignored in
+                hub: { _, ignored, _ in
                     #expect(ignored == ["binimum"])
                     try? await Task.sleep(for: .milliseconds(100))
                     return LyricsHub.Found()
@@ -160,5 +160,42 @@ import Testing
         continuation.finish()
         #expect(found?.apple.map(\.source) == ["Source: Spicy Lyrics"])
         #expect(found?.answered == ["golyrics", "spicy"])
+    }
+
+    @Test func settlesEarlyOnLineSyncedLyricsWhenWordsNotPreferred() async throws {
+        var events = LyricsHub.Events()
+        try events.read(data("golyrics", [:]))
+        try events.read(data("spicy", ["lyrics": lineTimed]))
+        #expect(!events.isSettled, "wordsPreferred defaults to true")
+        events.wordsPreferred = false
+        #expect(events.isSettled, "line-synced spicy settles once golyrics answered without")
+
+        // Streaming stops without waiting for slower providers when wordsPreferred is false
+        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
+        for byte in try event("golyrics", [:]) + event("spicy", ["lyrics": lineTimed]) {
+            continuation.yield(byte)
+        }
+        let found = await LyricsSite.within(.seconds(5)) {
+            await LyricsHub.found(streaming: stream, wordsPreferred: false)
+        }
+        continuation.finish()
+        #expect(found?.apple.map(\.source) == ["Source: Spicy Lyrics"])
+        #expect(found?.answered == ["golyrics", "spicy"])
+
+        // YTMusic.otherSites forwards wordsPreferred into the hub call
+        let track = Track(id: "v", title: "Alpha", artists: [ArtistRef(id: nil, name: "Beta")], duration: 200)
+        let lines = try #require(TTML.lyrics(Data(lineTimed.utf8), source: "Source: Spicy Lyrics"))
+        let result = await YTMusic.otherSites(
+            for: track, wordsPreferred: false, hedgingAfter: .seconds(60),
+            hub: { _, _, preferred in
+                #expect(!preferred)
+                return LyricsHub.Found(apple: [lines], answered: ["golyrics", "spicy"])
+            },
+            lrcRed: { _ in
+                Issue.record("lrc.red should not run when synced lines are already in hand")
+                return nil
+            }
+        )
+        #expect(result.apple == [lines])
     }
 }

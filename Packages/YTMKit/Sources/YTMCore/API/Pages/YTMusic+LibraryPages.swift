@@ -5,14 +5,14 @@ extension YTMusic {
     private static let librarySignIn: LocalizedStringResource = "Sign in to see your playlists, albums and artists."
 
     @concurrent
-    func libraryPage(_ sorts: [LibraryList: LibrarySort]) async throws -> Page {
+    func libraryPage(_ sorts: [LibraryList: LibrarySort] = [:], includePodcasts: Bool = true) async throws -> Page {
         try await requireSignIn(Self.librarySignIn)
         let locale = innerTube.currentLocale()
         let context = ItemContext(language: locale.hl)
         async let albums = try? libraryShelf(.albums, sorts, locale: locale)
         async let artists = try? libraryShelf(.artists, sorts, locale: locale)
         async let songs = try? libraryShelf(.songs, sorts, locale: locale)
-        async let podcasts = try? libraryShelf(.podcasts, sorts, locale: locale)
+        async let podcasts = try? (includePodcasts ? libraryShelf(.podcasts, sorts, locale: locale) : nil)
         let playlists = try await libraryPlaylists(all: false, locale: locale)
         let (albumShelf, artistShelf, songShelf) = await (albums ?? .missing, artists ?? .missing, songs ?? .missing)
         let podcastShelf = await podcasts ?? .missing
@@ -68,11 +68,14 @@ extension YTMusic {
         try await requireSignIn(Self.librarySignIn)
         let locale = innerTube.currentLocale()
         let context = ItemContext(language: locale.hl)
-        async let artists = libraryCards(libraryShelf(.artists, [:], locale: locale), all: true, whole: true, locale: locale)
+        async let artists = libraryCards(
+            libraryShelf(.artists, [:], fieldMask: FieldMasks.libraryArtists, locale: locale),
+            all: true, whole: true, fieldMask: FieldMasks.libraryArtists, locale: locale
+        )
         if let last { return LibraryArtists(try await artists, last.credited) }
-        let songs = try await libraryShelf(.songs, [:], locale: locale)
+        let songs = try await libraryShelf(.songs, [:], fieldMask: FieldMasks.libraryArtists, locale: locale)
         var credited = Set(Renderers.tracks(LibraryList.items(songs), context: context).flatMap(\.artists))
-        try await following(songs, authenticated: true, whole: true, locale: locale) {
+        try await following(songs, authenticated: true, whole: true, fieldMask: FieldMasks.libraryArtists, locale: locale) {
             credited.formUnion(Renderers.tracks($0, context: context).flatMap(\.artists))
         }
         return LibraryArtists(try await artists, credited)
@@ -122,19 +125,30 @@ extension YTMusic {
     }
 
     private func likedMusic(locale: ContentLocale) async -> Card? {
-        guard let response = try? await innerTube.browse("VL" + BuiltInPlaylist.likedMusic, locale: locale) else { return nil }
+        guard let response = try? await innerTube.browse(
+            "VL" + BuiltInPlaylist.likedMusic, fieldMask: FieldMasks.likedMusicCard, locale: locale
+        ) else { return nil }
         return LibraryList.likedMusicCard(response, language: locale.hl)
     }
 
-    func libraryShelf(_ list: LibraryList, _ sorts: [LibraryList: LibrarySort], locale: ContentLocale) async throws -> JSON {
-        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]), locale: locale)
+    func libraryShelf(
+        _ list: LibraryList, _ sorts: [LibraryList: LibrarySort],
+        fieldMask: String = FieldMasks.libraryShelf, locale: ContentLocale
+    ) async throws -> JSON {
+        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]), fieldMask: fieldMask, locale: locale)
         return LibraryList.shelf(in: try Self.ofAccount(response, Self.librarySignIn))
     }
 
-    func libraryCards(_ shelf: JSON, all: Bool, whole: Bool = false, locale: ContentLocale) async throws -> [Card] {
+    func libraryCards(
+        _ shelf: JSON, all: Bool, whole: Bool = false, fieldMask: String? = nil, locale: ContentLocale
+    ) async throws -> [Card] {
         let context = ItemContext(language: locale.hl)
         var cards = Renderers.cards(LibraryList.items(shelf), context: context)
-        if all { try await following(shelf, authenticated: true, whole: whole, locale: locale) { cards += Renderers.cards($0, context: context) } }
+        if all {
+            try await following(shelf, authenticated: true, whole: whole, fieldMask: fieldMask, locale: locale) {
+                cards += Renderers.cards($0, context: context)
+            }
+        }
         return cards
     }
 }
