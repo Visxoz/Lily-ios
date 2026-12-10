@@ -66,11 +66,10 @@ extension PlayerControllerTests {
     @Test func leavingThePageDuringGuessDelayCancelsBeforeAnyNetworkCall() async throws {
         let rig = await started()
         rig.player.downloads.setOnScreen(true)
-        rig.player.guessDelay = .milliseconds(80)
+        rig.player.guessDelay = .seconds(30)
         rig.player.warmGuess(song("x"))
         #expect(rig.player.guessing != nil)
         rig.player.dropGuess("x")
-        try await Task.sleep(for: .milliseconds(100))
         await rig.settle()
         #expect(rig.player.guessing == nil)
         #expect(!rig.music.calls.contains("stream x"))

@@ -284,7 +284,7 @@ struct PlayerSettingsTests {
         let delayed = await started()
         delayed.settings.value.automix = true
         delayed.player.apply(delayed.settings.value)
-        delayed.player.prefetchDelay = .milliseconds(80)
+        delayed.player.prefetchDelay = .seconds(30)
         delayed.music.set {
             $0.sung = ["a": [10..<20], "v": [1..<5], "s": [2..<6]]
             $0.songVersions["v"] = song("s")
@@ -295,8 +295,10 @@ struct PlayerSettingsTests {
         await delayed.yieldToTasks()
         #expect(sungAsked(delayed) == ["sung a"], "next skips network music.sung during prefetchDelay and before swap")
 
-        // Once delay settles, video swaps to song version s and asks sung s (never sung v)
-        try await Task.sleep(for: .milliseconds(120))
+        // Once prefetch runs, video swaps to song version s and asks sung s (never sung v)
+        delayed.player.setPaused(true)
+        delayed.player.prefetchDelay = .zero
+        delayed.player.setPaused(false)
         await delayed.settle()
         #expect(sungAsked(delayed) == ["sung a", "sung s"], "swapped song asked, video never asked")
     }

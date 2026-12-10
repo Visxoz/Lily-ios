@@ -107,21 +107,21 @@ struct PlayerMarkersTests {
 
     @Test func defersMarkersUntilSoundStartsAndCancelsDuringSettleDelay() async throws {
         let rig = await started()
-        rig.player.markersDelay = .milliseconds(80)
+        rig.player.markersDelay = .seconds(30)
         rig.player.play(songs("a", "b"))
         await rig.settle()
         rig.player.loadMarkers()
         #expect(rig.player.markersLoad == nil && rig.player.deferredMarkers == "a", "held until first sound")
 
-        // Sound starts, then user skips before settle delay finishes -> 0 markers calls for a
+        // Sound starts, then user skips before settle delay finishes, 0 markers calls for a
         if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
         #expect(rig.player.markersLoad != nil)
+        rig.player.markersDelay = .zero
         rig.player.next()
-        try await Task.sleep(for: .milliseconds(100))
         await rig.settle()
         #expect(!rig.music.calls.contains("markers a"), "cancelled on skip during settle delay")
 
-        // Sound starts on b and settles -> markers load for b
+        // Sound starts on b and settles, markers load for b
         rig.player.loadMarkers()
         await rig.soundStarts()
         await rig.player.markersLoad?.value

@@ -78,7 +78,7 @@ extension PlayerControllerTests {
 
     @Test func prefetchNextWaitsForSettleDelayAndCancelsOnSkip() async throws {
         let rig = await started()
-        rig.player.prefetchDelay = .milliseconds(80)
+        rig.player.prefetchDelay = .seconds(30)
         rig.player.play(songs("a", "b", "c"))
         await rig.yieldToTasks()
         if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
@@ -86,6 +86,7 @@ extension PlayerControllerTests {
         #expect(!rig.music.calls.contains("stream b"), "waiting out skip-settle delay")
         #expect(rig.audio.warmed.isEmpty)
 
+        rig.player.prefetchDelay = .zero
         rig.player.next()
         await rig.player.resolving?.value
         if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }

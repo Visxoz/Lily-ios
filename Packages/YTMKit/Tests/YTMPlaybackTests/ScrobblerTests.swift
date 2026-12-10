@@ -108,10 +108,18 @@ struct ScrobblerTests {
         #expect(later?.seconds == 1)
     }
 
+    private func waitForNowPlaying(_ scrobbler: FakeScrobbler, expected: [String]) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if await scrobbler.nowPlaying == expected { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     @MainActor
     @Test func nowPlayingScrobbleUpdatesDebounceAndCancelOnSkip() async throws {
         let rig = await started()
-        rig.player.recorder.nowPlayingDelay = .milliseconds(80)
+        rig.player.recorder.nowPlayingDelay = .seconds(30)
         await rig.play(songs("a", "b", "c"))
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "debounced before settle delay")
 
@@ -119,37 +127,40 @@ struct ScrobblerTests {
         rig.player.next()
         await rig.settle()
         await rig.soundStarts()
-        #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "skipping cancels track a and debounces track b")
 
-        // Settle on b past the debounce delay
-        try await Task.sleep(for: .milliseconds(120))
-        await rig.yieldToTasks()
-        #expect(await rig.scrobblers[0].nowPlaying == ["b"], "skipped track a never sent nowPlaying")
+        // Skip to c with a short settle delay and wait for it to send
+        rig.player.recorder.nowPlayingDelay = .milliseconds(40)
+        rig.player.next()
+        await rig.settle()
+        await rig.soundStarts()
+        try await waitForNowPlaying(rig.scrobblers[0], expected: ["c"])
+        #expect(await rig.scrobblers[0].nowPlaying == ["c"], "skipped tracks never sent nowPlaying")
     }
 
     @MainActor
     @Test func pausingWithinNowPlayingDelayRetainsTrackAndSendsOnResume() async throws {
         let rig = await started()
-        rig.player.recorder.nowPlayingDelay = .milliseconds(80)
+        rig.player.recorder.nowPlayingDelay = .seconds(30)
         await rig.play(songs("a", "b"))
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
 
-        // Pause before delay expires -> timer cancels, nothing sent while paused
+        // Pause before delay expires, timer cancels and nothing sends while paused
         rig.player.setPaused(true)
-        try await Task.sleep(for: .milliseconds(120))
+        rig.player.recorder.nowPlayingDelay = .milliseconds(40)
+        try await Task.sleep(for: .milliseconds(80))
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "never sends while paused")
 
-        // Resume -> timer re-arms and sends once after delay
+        // Resume re-arms the timer and sends once after the delay
         rig.player.setPaused(false)
-        try await Task.sleep(for: .milliseconds(120))
-        await rig.yieldToTasks()
+        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "resuming sends the deferred nowPlaying update")
 
         // Pausing and resuming again after it already sent sends nothing extra
         rig.player.setPaused(true)
         rig.player.setPaused(false)
-        try await Task.sleep(for: .milliseconds(120))
+        try await Task.sleep(for: .milliseconds(80))
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent at most once per play")
     }

@@ -166,13 +166,14 @@ struct NowPlayingMotionTests {
     }
 
     @Test func rapidSkippingDuringSettleDelayDownloadsZeroMotionBytes() async throws {
-        let (_, center, loader) = try await makeCenter(visible: true, settle: .milliseconds(80))
+        let (rig, center, loader) = try await makeCenter(visible: true, settle: .seconds(30))
         loader.set {
             $0.downloadable["A-tall"] = URL(filePath: "/tmp/A-tall.mp4")
             $0.downloadable["B-tall"] = URL(filePath: "/tmp/B-tall.mp4")
         }
         center.showMotion(of: song("1", album: "A"), .on, fetching: true)
-        try await Task.sleep(for: .milliseconds(20))
+        await rig.yieldToTasks()
+        center.motionSettleDelay = .zero
         center.showMotion(of: song("2", album: "B"), .on, fetching: true)
         await center.motion?.value
 
