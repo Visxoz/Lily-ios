@@ -43,7 +43,7 @@ enum LastFMAPI {
     }
 
     @concurrent
-    static func call(_ method: String, _ params: Params = [], keys: Keys, allowsConstrained: Bool = true) async throws -> JSON {
+    static func call(_ method: String, _ params: Params = [], keys: Keys) async throws -> JSON {
         var params = params
         params.append(("method", method))
         params.append(("api_key", keys.apiKey))
@@ -57,7 +57,7 @@ enum LastFMAPI {
         request.httpBody = form(params)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        let (data, status) = try await ScrobbleService.fetch(request, allowsConstrained: allowsConstrained)
+        let (data, status) = try await ScrobbleService.fetch(request)
         let json = try? JSON(data: data)
         if let json, let code = json["error"].int {
             throw failure(code: code, message: json["message"].string ?? "", method: method)
@@ -106,8 +106,7 @@ enum LastFMAPI {
     static func nowPlaying(_ play: Play, session: Session, keys: Keys) async throws {
         var params: Params = [("sk", session.key)]
         append(play, suffix: "", to: &params)
-        // Ephemeral status pings stay off Low Data Mode links
-        _ = try await call("track.updateNowPlaying", params, keys: keys, allowsConstrained: false)
+        _ = try await call("track.updateNowPlaying", params, keys: keys)
     }
 
     static func scrobble(_ plays: [Play], session: Session, keys: Keys) async throws -> [String] {
