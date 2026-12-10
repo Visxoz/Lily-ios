@@ -63,7 +63,7 @@ import Testing
     @Test func localeAndAccountInvalidationClearAPICacheSynchronously() {
         let dir = URL.temporaryDirectory.appending(path: "ytm-locale-clear-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         _ = api.setContentLocale(language: "en", region: "GB")
         api.apiCache.storeLyricsBrowseId("MPLYt_1", for: "v1")
 
@@ -83,7 +83,7 @@ import Testing
     @Test func searchChipPageHitsAPICacheWithoutNetwork() async throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-search-cache-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         let locale = api.innerTube.currentLocale()
         let shelf = try json(#"{"continuations":[{"nextContinuationData":{"continuation":"NEXT_TOKEN"}}]}"#)
         let carousel = Section.cards(CardSection(title: "Albums", cards: [Card(kind: .album, id: "MPREb1", title: "Discovery")], layout: .carousel, more: .search("x")))
@@ -103,7 +103,7 @@ import Testing
     @Test func lyricsCoalescesBrowseIdAndTimedLyricsAndSkipsWaveTwoWordsWhenUnwanted() async throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-lyrics-cache-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
 
         api.apiCache.storeLyricsBrowseId("MPLYt_cached", for: "song1234567")
         api.apiCache.storeLyricsBrowseId(nil, for: "none1234567")
@@ -229,7 +229,7 @@ import Testing
     @Test func youtubeLyricsCachesWebFallbackOnlyAfterCleanAndroidUnresolved() async throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-yt-lyrics-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         let plain = Lyrics(lines: ["Line one"], source: "Source: LyricFind")
 
         // Transient ANDROID_MUSIC failure falls back to WEB_REMIX without poisoning timedLyrics cache
@@ -440,7 +440,7 @@ import Testing
     @Test func bulkSearchDoesNotPopulateOrEvictInteractiveSearchChips() throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-bulk-search-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         let locale = ContentLocale(language: "en", region: "GB")
         let response = try json(#"""
         {"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[

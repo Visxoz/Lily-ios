@@ -42,7 +42,7 @@ import Testing
     }
 
     @Test func signsRequestsOnlyWhenSignedIn() async throws {
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         await auth.signOut()
         #expect(await auth.headers(origin: "https://music.youtube.com") == nil)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
@@ -56,7 +56,7 @@ import Testing
     }
 
     @Test func freshCookiesWaitAWholeIntervalToRenew() async throws {
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         let hour = Duration.seconds(3_600)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
         #expect(await auth.renewalDue(every: hour) > .seconds(3_590))
@@ -109,7 +109,7 @@ import Testing
     }
 
     @Test func takesOnlyTheSameLoginsCookies() async throws {
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
         let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
         let response = try #require(HTTPURLResponse(
@@ -129,7 +129,7 @@ import Testing
     }
 
     @Test func sendsNoWatchTimeWithAnotherLoginsCookie() async throws {
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
         #expect(await auth.sessionCookie == "SAPISID=abc", "signed in, so only the login can refuse it")
         let api = YTMusic(auth: auth, store: FileStore(directory: .temporaryDirectory.appending(path: "ytm-watch-\(UUID().uuidString)")))

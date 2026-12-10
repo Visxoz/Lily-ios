@@ -72,7 +72,7 @@ private final class UploadServer: URLProtocol {
     }
 
     private func client(signedIn: Bool) async throws -> (YTMusic, GoogleAuth) {
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         if signedIn {
             let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
             try await auth.signIn(cookies: [cookie])

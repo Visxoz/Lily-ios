@@ -82,7 +82,7 @@ import Testing
         }
         let dir = URL.temporaryDirectory.appending(path: "ytm-play-report-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         let response = try JSON(data: Data(#"""
             {"playbackTracking":{
               "videostatsPlaybackUrl":{"baseUrl":"https://s.youtube.com/api/stats/playback?ns=yt"},
@@ -142,7 +142,7 @@ import Testing
     @Test func forgetSavedContentPagesClearsPlayTrackings() throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-forget-tracking-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         let videoId = "forget-\(UUID().uuidString)"
         let tracking = try player()
         PlayTrackings.shared.withLock { $0.keep(tracking, videoId: videoId, login: 77, at: .now) }

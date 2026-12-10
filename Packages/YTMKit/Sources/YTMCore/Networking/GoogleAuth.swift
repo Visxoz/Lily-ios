@@ -21,14 +21,21 @@ public actor GoogleAuth {
     /// What tells a login apart, first found first; sign-in waits for one, as Windows's google_sign_in.rs.
     public static let loginCookies = ["SAPISID", "__Secure-3PAPISID"]
 
+    /// Whether session cookies and renewal timestamps are backed by the Keychain; false for isolated tests
+    private let persists: Bool
+
     /// Read lazily, on this actor rather than whichever thread made the instance.
-    private lazy var cookie: String? = Keychain.data(for: Self.keychainKey)
-        .map { String(decoding: $0, as: UTF8.self) }
-        .map(Self.pruned)
+    private lazy var cookie: String? = persists
+        ? Keychain.data(for: Self.keychainKey)
+            .map { String(decoding: $0, as: UTF8.self) }
+            .map(Self.pruned)
+        : nil
     /// When the cookies were last sent for renewing, kept so the gap between renewals holds across launches.
-    private lazy var renewed: Date? = Keychain.data(for: Self.renewedKey)
-        .flatMap { Double(String(decoding: $0, as: UTF8.self)) }
-        .map { Date(timeIntervalSince1970: $0) }
+    private lazy var renewed: Date? = persists
+        ? Keychain.data(for: Self.renewedKey)
+            .flatMap { Double(String(decoding: $0, as: UTF8.self)) }
+            .map { Date(timeIntervalSince1970: $0) }
+        : nil
 
     /// Yields when YouTube answers a signed-in request as signed out, as it does once the session has ended. Answers
     /// arriving while nothing waits wake the next wait. One reader, the app.
@@ -36,6 +43,14 @@ public actor GoogleAuth {
     private nonisolated let lost: AsyncStream<Void>.Continuation
 
     public init() {
+        persists = true
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        signInLost = stream
+        lost = continuation
+    }
+
+    init(persists: Bool) {
+        self.persists = persists
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         signInLost = stream
         lost = continuation
@@ -54,7 +69,7 @@ public actor GoogleAuth {
     func noteRenewal() {
         let now = Date.now
         renewed = now
-        Keychain.set(Data(String(now.timeIntervalSince1970).utf8), for: Self.renewedKey)
+        if persists { Keychain.set(Data(String(now.timeIntervalSince1970).utf8), for: Self.renewedKey) }
     }
 
     /// Keeps the session cookies of .youtube.com / .google.com read from the sign-in web view.
@@ -63,14 +78,14 @@ public actor GoogleAuth {
             throw YTMError(.notSignedIn, String(localized: "Signing in didn't finish: Google gave no session. Try again."))
         }
         cookie = header
-        Keychain.set(Data(header.utf8), for: Self.keychainKey)
+        if persists { Keychain.set(Data(header.utf8), for: Self.keychainKey) }
         // Fresh cookies need no renewal for the first interval
         noteRenewal()
     }
 
     public func signOut() {
         cookie = nil
-        Keychain.set(nil, for: Self.keychainKey)
+        if persists { Keychain.set(nil, for: Self.keychainKey) }
     }
 
     /// Nil when signed out.
@@ -91,7 +106,7 @@ public actor GoogleAuth {
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: url)
         guard let merged = Self.merge(stored, setting: cookies, now: .now) else { return }
         cookie = merged
-        Keychain.set(Data(merged.utf8), for: Self.keychainKey)
+        if persists { Keychain.set(Data(merged.utf8), for: Self.keychainKey) }
     }
 
     nonisolated func lostSignIn() {

@@ -644,7 +644,7 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         // Changing content locale clears held prefetches right away
         let dir = FileManager.default.temporaryDirectory.appending(path: "ytm-home-locale-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let music = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let music = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         _ = music.setContentLocale(language: "en", region: nil)
         let (sameLocaleBatch, _) = hangingBatch(token: "same")
         music.homePrefetch.store(sameLocaleBatch)

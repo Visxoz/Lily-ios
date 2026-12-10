@@ -160,7 +160,7 @@ import zlib
         #expect(invalid.hl == InnerTube.appLanguage && invalid.gl == nil)
 
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-locale-\(UUID().uuidString)"))
-        let tube = InnerTube(auth: GoogleAuth(), store: store)
+        let tube = InnerTube(auth: GoogleAuth(persists: false), store: store)
         let initial = tube.setLocale(ContentLocale(language: nil, region: nil))
         #expect(!initial.language && !initial.region)
         let sameEffective = tube.setLocale(ContentLocale(language: InnerTube.appLanguage, region: nil))
@@ -504,7 +504,7 @@ private func gunzip(_ data: Data) -> Data? {
     }
 
     @Test func innerTubePostTakesCookiesIndependentlyOfWatchesSession() async throws {
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         let cookie = try #require(HTTPCookie(properties: [
             .name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/",
         ]))

@@ -323,7 +323,7 @@ private let artist = #"""
         #expect(!Renderers.answeredSignedOut(try answer("1")))
         #expect(!Renderers.answeredSignedOut(try json("{}")))
 
-        let auth = GoogleAuth()
+        let auth = GoogleAuth(persists: false)
         let api = YTMusic(auth: auth, store: FileStore(directory: .temporaryDirectory.appending(path: "ytm-account-\(UUID().uuidString)")))
         await auth.signOut()
         let unsigned = await #expect(throws: YTMError.self) {
@@ -345,7 +345,7 @@ private let artist = #"""
     @Test func asAccountSkipsAuthenticatedRequestWhenSignedOut() async throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-as-account-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         var flags: [Bool] = []
         let ok = try await api.asAccount(true) { authenticated in
             flags.append(authenticated)
