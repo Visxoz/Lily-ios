@@ -313,18 +313,6 @@ public actor ScrobbleService {
     }
 }
 
-/// Keys and tokens go only to the host asked, never on through a redirect, which then fails as an error status.
-private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    static let shared = NoRedirects()
-
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        nil
-    }
-}
-
 extension ScrobbleService {
     /// Last.fm's session key or a ListenBrainz token. Neither expires, but either can be revoked (`Failure.signedOut`).
     struct Session: Codable, Sendable {
