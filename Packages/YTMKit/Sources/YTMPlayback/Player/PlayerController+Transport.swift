@@ -159,6 +159,12 @@ extension PlayerController {
         }
         isPlaying = !paused
         if paused {
+            recorder.pauseNowPlaying()
+            if prefetchPending != nil {
+                prefetchPending?.cancel()
+                prefetchPending = nil
+                prefetchDeferredOnPause = true
+            }
             // Open lyrics shouldn't stay stuck loading if paused before first sound
             if deferredStart?.wantsLyrics == true, showsLyrics {
                 deferredStart?.wantsLyrics = false
@@ -166,8 +172,17 @@ extension PlayerController {
             }
             recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
             keepEpisodePosition()
-        } else if deferredStart != nil, afterStart == nil, playback.reopen == nil {
-            armAfterStart(delay: playback.itemID != nil ? afterStartDelay : initialAfterStartDelay)
+        } else {
+            if playback.started { recorder.resumeNowPlaying() }
+            if prefetchDeferredOnPause {
+                prefetchDeferredOnPause = false
+                if playback.started { prefetchNext() }
+            } else if playback.started {
+                prefetchSung()
+            }
+            if deferredStart != nil, afterStart == nil, playback.reopen == nil {
+                armAfterStart(delay: playback.itemID != nil ? afterStartDelay : initialAfterStartDelay)
+            }
         }
         updateBuffering()
         publishPlayback()
@@ -202,12 +217,20 @@ extension PlayerController {
                     return
                 }
             }
+            // Avoid a duplicate radio fetch when autoplay just returned zero new tracks for this seed
+            if let self, exhaustedAutoplaySeed == seed {
+                stopAtQueueEnd()
+                return
+            }
             let result = await Result { try await music.radio(videoId: seed) }
             // The playback generation, not the queue's revision: the radio queued as the last song started may have
             // just extended it.
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
             switch result {
-            case .success(let tracks): appendUnique(tracks)
+            case .success(let tracks):
+                let before = queue.nextId
+                appendUnique(tracks)
+                if queue.nextId == before { exhaustedAutoplaySeed = seed }
             // Failed, it may still move on to what that radio added.
             case .failure(let error): Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
             }
@@ -252,6 +275,8 @@ extension PlayerController {
         }
         for task in [resolving, queueing, autoplay, reopenWait, sessionResume] { task?.cancel() }
         sessionResume = nil
+        cancelPrefetchNext()
+        recorder.cancelNowPlaying()
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
         let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
@@ -457,6 +482,14 @@ extension PlayerController {
         sessionResume?.cancel()
         sessionResume = nil
         cancelAfterStart()
+        cancelPrefetchNext()
+        cancelPrefetchLyrics()
+        markersLoad?.cancel()
+        markersLoad = nil
+        if markers == nil { markersFor = nil }
+        deferredMarkers = nil
+        nowPlaying?.cancelMotion()
+        recorder.cancelNowPlaying()
         gapless.unqueue(into: &prefetcher)
         audio.stop(keepingOutput: false)
         isPlaying = false

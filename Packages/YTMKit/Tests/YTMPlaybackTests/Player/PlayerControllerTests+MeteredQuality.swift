@@ -48,7 +48,10 @@ extension PlayerControllerTests {
             rig.store.save(snapshot, to: .session)
             await rig.player.start()
             await rig.settle()
-            #expect(rig.music.calls.contains("stream a"), "resolved ahead at launch")
+            #expect(!rig.music.calls.contains("stream a"), "paused launch does not resolve until Play")
+            rig.player.togglePlayPause()
+            await rig.settle()
+            #expect(rig.music.calls.contains("stream a"), "resolved at the quality in force once played")
         }
     }
 }

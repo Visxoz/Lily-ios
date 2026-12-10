@@ -4,20 +4,147 @@ import Testing
 @testable import YTMPlayback
 
 struct SongVersionTests {
-    @Test func remembersLookupsAndStartsOverPastTheLimit() {
+    @Test func evictsLeastRecentlyUsedFinishedEntryPastLimitWhileKeepingPending() {
         var versions = SongVersionSwapper()
-        let result16 = versions.beginLookup("v")
-        #expect(result16)
-        let result17 = versions.beginLookup("v")
-        #expect(!result17, "under way")
+        #expect(SongVersionSwapper.limit == 512)
+        let startedV = versions.beginLookup("v")
+        #expect(startedV)
+        let repeatedV = versions.beginLookup("v")
+        #expect(!repeatedV, "under way")
         versions.found(song("s"), for: "v")
         #expect(versions.knownSong(for: "v")?.id == "s")
         for index in 0..<SongVersionSwapper.limit { _ = versions.beginLookup("p\(index)") }
         versions.found(nil, for: "p0")
-        let result18 = versions.beginLookup("new")
-        #expect(result18, "past the limit, the finished ones go")
+        let startedNew = versions.beginLookup("new")
+        #expect(startedNew, "past the limit, the oldest finished entry goes")
         #expect(versions.knownSong(for: "v") == nil)
-        let result19 = versions.beginLookup("p1")
-        #expect(!result19, "pending ones stay")
+        let repeatedP1 = versions.beginLookup("p1")
+        #expect(!repeatedP1, "pending ones stay")
+    }
+
+    @Test func touchingAHotEntryKeepsItAheadOfLRUEviction() {
+        var versions = SongVersionSwapper()
+        versions.found(song("s0"), for: "v0")
+        versions.found(song("s1"), for: "v1")
+        versions.touch("v0")
+        for index in 2..<SongVersionSwapper.limit {
+            versions.found(song("s\(index)"), for: "v\(index)")
+        }
+        versions.found(song("sNew"), for: "vNew")
+        #expect(versions.knownSong(for: "v0")?.id == "s0", "touched entry survived")
+        #expect(versions.knownSong(for: "v1") == nil, "oldest untouched entry evicted")
+    }
+
+    @MainActor
+    @Test func persistsSwapsToDiskAcrossLaunches() async {
+        let first = await started()
+        first.music.set { $0.songVersions["v"] = song("s") }
+        await first.play([song("a"), song("v", video: true)])
+        #expect(first.music.calls.contains("version v"))
+        first.player.persistSession()
+
+        let second = await started(Rig(store: first.store))
+        await second.play([song("a"), song("v", video: true)])
+        #expect(!second.music.calls.contains("version v"), "restored from Caches/song-versions.json with zero searches")
+        #expect(second.player.queue.items.map(\.id) == ["a", "s"])
+    }
+
+    @MainActor
+    @Test func rapidQueueChangeCancelsPriorVersionLookupWithoutCachingNegative() async throws {
+        let rig = await started()
+        rig.music.set {
+            $0.held = ["version v1"]
+            $0.songVersions["v2"] = song("s2")
+        }
+        rig.player.play([song("a"), song("v1", video: true), song("v2", video: true)])
+        await rig.player.resolving?.value
+        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
+        await rig.yieldToTasks()
+        let firstLookup = try #require(rig.player.versionLookup)
+        #expect(rig.player.songVersions.isLooking(for: "v1"))
+
+        rig.player.moveQueue(fromOffsets: [2], toOffset: 1)
+        #expect(firstLookup.isCancelled, "prior lookup cancelled when next track changes")
+        #expect(!rig.player.songVersions.isLooking(for: "v1"))
+        rig.music.release("version v1")
+        await rig.settle()
+
+        #expect(!rig.player.songVersions.hasKnown(for: "v1"), "cancelled lookup never cached as negative")
+        #expect(rig.player.songVersions.knownSong(for: "v2")?.id == "s2")
+        #expect(rig.player.versionLookup == nil, "cleared once finished")
+    }
+
+    @MainActor
+    @Test func stopCancelsInFlightVersionLookup() async throws {
+        let rig = await started()
+        rig.music.set { $0.held = ["version v1"] }
+        rig.player.play([song("a"), song("v1", video: true)])
+        await rig.player.resolving?.value
+        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
+        await rig.yieldToTasks()
+        let lookup = try #require(rig.player.versionLookup)
+
+        rig.player.stop()
+        #expect(lookup.isCancelled)
+        #expect(rig.player.versionLookup == nil)
+        #expect(!rig.player.songVersions.isLooking(for: "v1"))
+        rig.music.release("version v1")
+        await rig.yieldToTasks()
+        #expect(!rig.player.songVersions.hasKnown(for: "v1"))
+    }
+
+    @MainActor
+    @Test func transientNetworkFailureIsNotCachedAsNegativeWhileCleanMissPersists() async {
+        let first = await started()
+        first.music.set { $0.failing = ["version vFail"] }
+        await first.play([song("a"), song("vFail", video: true)])
+        #expect(first.music.calls.contains("version vFail"))
+        #expect(!first.player.songVersions.hasKnown(for: "vFail"), "thrown network error is not cached as negative")
+        #expect(first.player.songVersions.persisted["vFail"] == nil)
+        #expect(first.music.calls.contains("stream vFail"), "falls back to video while search failed")
+
+        first.music.set {
+            $0.failing = []
+            $0.songVersions["vFail"] = song("sRecovered")
+        }
+        await first.play([song("b"), song("vFail", video: true)])
+        #expect(first.player.queue.items.map(\.id) == ["b", "sRecovered"])
+
+        await first.play([song("c"), song("vNone", video: true)])
+        #expect(first.player.songVersions.hasKnown(for: "vNone"))
+        #expect(first.player.songVersions.persisted["vNone"] != nil)
+        first.player.persistSession()
+
+        let second = await started(Rig(store: first.store))
+        await second.play([song("c"), song("vNone", video: true)])
+        #expect(!second.music.calls.contains("version vNone"), "confirmed clean miss persisted across relaunch")
+    }
+
+    @MainActor
+    @Test func prefetchSongVersionJoinsInFlightGuessAndFeedsResolvedDurationToLyrics() async {
+        let rig = await started()
+        let undatedSong = Track(id: "s", title: "Song s", duration: nil)
+        rig.music.set {
+            $0.songVersions["v"] = undatedSong
+            $0.held = ["s"]
+        }
+        rig.player.downloads.setOnScreen(true)
+        rig.player.showsLyrics = true
+        // Start warmGuess on s so prefetcher.pendingTask("s") is already in flight
+        rig.player.warmGuess(undatedSong)
+        await rig.yieldToTasks()
+        #expect(rig.player.prefetcher.isPending("s"))
+
+        // Play [a, v]: prefetchSongVersion joins the in-flight guess instead of bailing out
+        await rig.play([song("a"), song("v", video: true)])
+        #expect(rig.player.queue.items.map(\.id) == ["a", "v"], "still waiting on s to finish")
+        rig.music.release("s")
+        await rig.settle()
+        await rig.yieldToTasks()
+
+        #expect(rig.player.queue.items.map(\.id) == ["a", "s"], "swapped once joined pendingTask landed")
+        #expect(rig.music.calls.filter { $0 == "stream s" }.count == 1, "joined existing resolve without duplicate")
+        let lyricsCall = rig.music.state.withLock(\.lyricsCalls).first { $0.id == "s" }
+        #expect(lyricsCall?.duration == 200, "stream stored before putSongVersion so prefetchLyrics sees stream.duration")
     }
 }

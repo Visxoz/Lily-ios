@@ -88,6 +88,27 @@ struct PlayerReuseTests {
         #expect(!rig.music.calls.contains("playlist PLshuffle"))
     }
 
+    @Test func headerPlayAndShuffleOnAPartlyLoadedPageWithoutPlaylistIdQueuesEveryBatch() async {
+        let rig = await started()
+        rig.music.set { $0.playlistBatches["LIB"] = [songs("a", "b"), songs("c", "d"), songs("e")] }
+        let page = Page(
+            header: PageHeader(title: "Songs", playlistId: nil),
+            sections: [.tracks(TrackSection(title: "", tracks: songs("a", "b"), mode: .section))],
+            more: .tracks(token: "LIB#1")
+        )
+        await rig.player.play(page)
+        #expect(rig.player.current?.id == "a", "batch 1 starts immediately")
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c", "d", "e"])
+        #expect(rig.music.calls.filter { $0.hasPrefix("more") } == ["more LIB#1", "more LIB#2"])
+
+        await rig.player.play(page, shuffle: true)
+        #expect(rig.settings.value.shuffle == .on)
+        await rig.settle()
+        #expect(Set(rig.player.queue.items.map(\.id)) == Set(["a", "b", "c", "d", "e"]))
+        #expect(rig.player.queue.count == 5)
+    }
+
     @Test func aCardPlaysThePageItsLoaderGives() async {
         let rig = await started()
         let page = Page(
@@ -276,10 +297,10 @@ struct PlayerReuseTests {
     @Test func aWholeSongReplaysFromTheCacheHoweverOldItsStream() async throws {
         let rig = await started().play(songs("a"))
         let resolves = { rig.music.calls.filter { $0 == "stream a" }.count }
-        // Two hours on, too old to resolve ahead from.
+        // Four hours on, past the 3-hour freshness window.
         func age() {
             rig.player.prefetcher.storePlaying(
-                "a", .init(stream: FakeMusic.stream("a"), resolvedAt: .now - .seconds(2 * 60 * 60), epoch: rig.player.prefetcher.epoch)
+                "a", .init(stream: FakeMusic.stream("a"), resolvedAt: .now - .seconds(4 * 60 * 60), epoch: rig.player.prefetcher.epoch)
             )
         }
         age()

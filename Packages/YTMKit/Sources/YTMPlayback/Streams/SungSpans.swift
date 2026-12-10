@@ -1,4 +1,3 @@
-import Foundation
 import os
 import YTMAudio
 import YTMCore
@@ -12,10 +11,18 @@ struct SungSpans {
     private var known: [String: Found?] = [:]
     /// The lookups in flight, by song.
     private var fetching: [String: Task<Void, Never>] = [:]
+    /// Songs checked on disk without finding lyrics while network fallback was barred
+    private var localChecked: Set<String> = []
+    private var serial: UInt64 = 0
+    private var fetchingSerial: [String: UInt64] = [:]
 
     /// Found, or being asked.
     func isAsked(_ id: String) -> Bool {
         known[id] != nil
+    }
+
+    func isLocalChecked(_ id: String) -> Bool {
+        localChecked.contains(id)
     }
 
     /// Unmoved by the timing set, a guess if YouTube's rather than the lyrics'
@@ -32,27 +39,46 @@ struct SungSpans {
         for (id, task) in fetching where !wanted.contains(id) {
             task.cancel()
             fetching[id] = nil
+            fetchingSerial[id] = nil
             known[id] = nil
         }
+        localChecked = localChecked.intersection(wanted)
         if known.count >= Self.limit { known = known.filter { wanted.contains($0.key) } }
     }
 
-    mutating func begin(_ id: String, _ lookup: Task<Void, Never>) {
+    mutating func nextSerial() -> UInt64 {
+        serial += 1
+        return serial
+    }
+
+    mutating func begin(_ id: String, serial: UInt64, _ lookup: Task<Void, Never>) {
         // `.some`, as nil assigned through the subscript would remove the entry.
         known[id] = .some(nil)
         fetching[id] = lookup
+        fetchingSerial[id] = serial
     }
 
     mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, for id: String) {
         known[id] = .some(spans.map { ($0, guess) })
+        localChecked.remove(id)
+        fetchingSerial[id] = nil
         // Cancel any superseded in-flight fetch so its late result cannot overwrite newer spans
         fetching.removeValue(forKey: id)?.cancel()
+    }
+
+    /// Leaves `id` unasked when local storage missed while network fallback was barred
+    mutating func localMiss(for id: String, serial: UInt64) {
+        guard fetchingSerial[id] == serial else { return }
+        fetching[id] = nil
+        fetchingSerial[id] = nil
+        known[id] = nil
+        localChecked.insert(id)
     }
 }
 
 extension PlayerController {
     /// Looks up where the current and next songs are sung while the next would come in by Automix: by the lyrics
-    /// shown, where they have come, else by a download's saved lyrics, else by YouTube's.
+    /// shown, where they have come, else by a download's or cached lyrics, else by YouTube's when allowed.
     func prefetchSung() {
         let next = queue.peekNext(repeat: repeatMode)
         let playing = [queue.current, next].compactMap(\.self)
@@ -60,35 +86,53 @@ extension PlayerController {
         gapless.sung.keep(automix ? Set(playing.map(\.id)) : [])
         // Not before the first sound, which fetches the next song's lyrics ahead first.
         guard playback.started, automix else { return }
+        let networkAllowed = isPlaying && !downloads.constrained && !savingPower && downloads.online != false
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.
-        for track in playing where !track.isEpisode && !awaitsSongVersion(track) && !loadingLyrics(of: track.id) {
+        for track in playing where !track.isEpisode && !loadingLyrics(of: track.id) {
             let id = track.id
-            if let kept = lyricsCache[id] {
-                // Copied, as the lyrics cache may be emptied before the song is queued, upgrading any earlier failed lookup
-                if !gapless.sung.isAsked(id) || kept?.sung != nil {
-                    gapless.sung.found(kept?.sung, for: id)
+            let isNextOnly = id != queue.current?.id
+            let picked = lyricsPicks[id].untimed
+            if let kept = lyricsCache.value(for: id), kept.picked == picked {
+                // Copied, as the lyrics cache may be evicted before the song is queued, upgrading any earlier failed lookup
+                if !gapless.sung.isAsked(id) || kept.lyrics?.sung != nil {
+                    gapless.sung.found(kept.lyrics?.sung, for: id)
                 }
                 pushQueuedSung(for: id)
                 continue
             }
-            guard !gapless.sung.isAsked(id) else { continue }
-            let (music, saved) = (music, downloads.lyrics)
+            let allowNetwork = networkAllowed && (!isNextOnly || (prefetchPending == nil && !awaitsSongVersion(track)))
+            guard !gapless.sung.isAsked(id), allowNetwork || !gapless.sung.isLocalChecked(id) else { continue }
+            let (music, saved, disk) = (music, downloads.lyrics, lyricsDiskCache)
+            let serial = gapless.sung.nextSerial()
             let lookup = Task { [weak self] in
-                // A download's lyrics first, so it mixes offline too
-                let kept = await saved.read(id)
-                let result = await Result {
-                    if let kept { return kept?.sung }
-                    return try await music.sung(videoId: id)
+                // A download's lyrics or streamed disk cache first, so Automix mixes offline and avoids `/next` + `/browse`
+                let kept: Lyrics?? = if let local = await saved.read(id) {
+                    local
+                } else {
+                    await disk.read(id, picked: picked, wordsPreferred: false)
                 }
                 guard let self, !Task.isCancelled else { return }
+                if let kept {
+                    gapless.sung.found(kept?.sung, guess: false, for: id)
+                    pushQueuedSung(for: id)
+                    return
+                }
+                let stillAllowed = isPlaying && !downloads.constrained && !savingPower && downloads.online != false
+                    && (!isNextOnly || (prefetchPending == nil && !awaitsSongVersion(track)))
+                guard stillAllowed else {
+                    gapless.sung.localMiss(for: id, serial: serial)
+                    return
+                }
+                let result = await Result { try await music.sung(videoId: id) }
+                guard !Task.isCancelled else { return }
                 if case .failure(let error) = result {
                     Logger.playback.debug("\(id, privacy: .public): could not find where it is sung: \(sentence(for: error), privacy: .public)")
                 }
                 // A failure is kept as no spans, so queue edits offline don't ask again.
-                gapless.sung.found(try? result.get(), guess: kept == nil, for: id)
+                gapless.sung.found(try? result.get(), guess: true, for: id)
                 pushQueuedSung(for: id)
             }
-            gapless.sung.begin(id, lookup)
+            gapless.sung.begin(id, serial: serial, lookup)
         }
     }
 
@@ -110,7 +154,8 @@ extension PlayerController {
     func sung(for transition: Transition, next id: String) -> Sung {
         guard transition == .automix else { return Sung() }
         let spans = { (id: String) -> [Range<Double>]? in
-            guard let found = self.lyricsCache[id].flatMap({ $0?.sung }).map({ (spans: $0, guess: false) }) ?? self.gapless.sung.spans(of: id) else { return nil }
+            let cached = self.lyricsCache.peek(id).flatMap { $0.picked == self.lyricsPicks[id].untimed ? $0.lyrics?.sung : nil }
+            guard let found = cached.map({ (spans: $0, guess: false) }) ?? self.gapless.sung.spans(of: id) else { return nil }
             let pick = self.lyricsPicks[id]
             // Moved as the lyrics are, YouTube's guess not by timing set for another source's
             let by = found.guess && (pick.source ?? .youtube) != .youtube ? 0 : pick.seconds
@@ -119,13 +164,15 @@ extension PlayerController {
         return Sung(current: queue.current.flatMap { spans($0.id) }, next: spans(id))
     }
 
-    /// A video next while its song version, asked for in its place, is still being looked for or resolved.
+    /// A video next while its song version hasn't been checked yet, is being looked up or is resolving
     private func awaitsSongVersion(_ track: Track) -> Bool {
-        guard track.isVideo, track.id != queue.current?.id, localStream(track.id) == nil else { return false }
-        return songVersions.isLooking(for: track.id) || songVersion(for: track.id).map { prefetcher.isPending($0.id) } == true
+        guard track.isVideo, track.id != queue.current?.id, !isPickedVersion(track.id), localStream(track.id) == nil else { return false }
+        return !songVersions.hasKnown(for: track.id)
+            || songVersions.isLooking(for: track.id)
+            || songVersion(for: track.id).map { prefetcher.isPending($0.id) } == true
     }
 
     private func loadingLyrics(of id: String) -> Bool {
-        lyricsAhead.contains(id) || (lyricsFor == id && lyrics == .loading)
+        lyricsAhead[id] != nil || (lyricsFor == id && lyrics == .loading)
     }
 }

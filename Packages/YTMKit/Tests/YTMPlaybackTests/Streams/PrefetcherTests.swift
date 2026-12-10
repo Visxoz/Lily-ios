@@ -4,13 +4,13 @@ import Testing
 @testable import YTMPlayback
 
 struct PrefetcherTests {
-    @Test func keepsStreamsForAnHour() {
+    @Test func keepsStreamsForThreeHours() {
         var prefetcher = StreamPrefetcher()
         let now = ContinuousClock.now
         prefetcher.store("a", .init(stream: FakeMusic.stream("a"), resolvedAt: now, epoch: prefetcher.epoch), at: now)
-        #expect(prefetcher.has("a", at: now + .seconds(3599)))
-        #expect(!prefetcher.has("a", at: now + .seconds(3600)), "too old to trust")
-        let result13 = prefetcher.take("a", at: now + .seconds(3600))
+        #expect(prefetcher.has("a", at: now + .seconds(3 * 60 * 60 - 1)))
+        #expect(!prefetcher.has("a", at: now + .seconds(3 * 60 * 60)), "too old to trust")
+        let result13 = prefetcher.take("a", at: now + .seconds(3 * 60 * 60))
         #expect(result13 == nil)
         #expect(!prefetcher.has("a", at: now), "taken, even when stale")
     }
@@ -18,7 +18,7 @@ struct PrefetcherTests {
     @Test func holdsThePlayingSongsStreamHoweverOldWhileItIsWhole() {
         var prefetcher = StreamPrefetcher()
         let now = ContinuousClock.now
-        let later = now + .seconds(2 * 60 * 60)
+        let later = now + .seconds(4 * 60 * 60)
         prefetcher.storePlaying("a", .init(stream: FakeMusic.stream("a"), resolvedAt: now, epoch: prefetcher.epoch), at: now)
         #expect(prefetcher.held("a") != nil)
         #expect(prefetcher.held("b") == nil)

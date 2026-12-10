@@ -60,11 +60,126 @@ struct PlayerMarkersTests {
         #expect(rig.player.markersError == nil, "dropped with its song")
     }
 
-    @Test func keepingAKeyAlreadyHeldEmptiesNothing() {
-        var cache = ["a": 1, "b": 2]
-        cache.keep(3, for: "a", limit: 2)
-        #expect(cache == ["a": 3, "b": 2])
-        cache.keep(4, for: "c", limit: 2)
-        #expect(cache == ["c": 4], "full, so a new one starts over")
+    @Test func lruCacheEvictsOnlyLeastRecentlyUsedEntry() {
+        var cache = LRUCache<String, Int>(limit: 2)
+        cache.set(1, for: "a")
+        cache.set(2, for: "b")
+        // Touch `a` so `b` becomes least recently used
+        #expect(cache.value(for: "a") == 1)
+        cache.set(3, for: "c")
+        #expect(cache.peek("a") == 1 && cache.peek("c") == 3 && cache.peek("b") == nil)
+        cache.set(4, for: "a")
+        #expect(cache.peek("a") == 4 && cache.peek("c") == 3, "updating an existing key evicts nothing")
+    }
+
+    @Test func skipsUploadsLocalFilesAndLowDataModeAndPassesIncludeChapters() async throws {
+        let rig = await started()
+        // Upload skips network
+        rig.player.play([Track(id: "u", title: "Upload", isUpload: true)])
+        await rig.settle()
+        rig.player.loadMarkers()
+        #expect(rig.player.markers == Markers(replays: nil, chapters: []))
+        #expect(rig.music.calls.filter { $0.hasPrefix("markers") }.isEmpty)
+
+        // Low Data Mode skips network
+        rig.player.downloads.follow(online: true, metered: false, constrained: true)
+        rig.player.play(songs("s"))
+        await rig.settle()
+        rig.player.loadMarkers()
+        #expect(rig.player.markersLoad == nil)
+        #expect(rig.music.calls.filter { $0.hasPrefix("markers") }.isEmpty)
+
+        // Plain song asks without chapters, episode asks with chapters
+        rig.player.downloads.follow(online: true, metered: false, constrained: false)
+        rig.player.loadMarkers()
+        await rig.player.markersLoad?.value
+        var episode = song("e")
+        episode.episode = "May 1"
+        rig.player.play([episode])
+        await rig.settle()
+        rig.player.loadMarkers()
+        await rig.player.markersLoad?.value
+        let calls = rig.music.state.withLock(\.markersCalls)
+        #expect(calls.count == 2)
+        #expect(calls[0].videoId == "s" && calls[0].includeChapters == false)
+        #expect(calls[1].videoId == "e" && calls[1].includeChapters == true)
+    }
+
+    @Test func defersMarkersUntilSoundStartsAndCancelsDuringSettleDelay() async throws {
+        let rig = await started()
+        rig.player.markersDelay = .milliseconds(80)
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        rig.player.loadMarkers()
+        #expect(rig.player.markersLoad == nil && rig.player.deferredMarkers == "a", "held until first sound")
+
+        // Sound starts, then user skips before settle delay finishes -> 0 markers calls for a
+        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
+        #expect(rig.player.markersLoad != nil)
+        rig.player.next()
+        try await Task.sleep(for: .milliseconds(100))
+        await rig.settle()
+        #expect(!rig.music.calls.contains("markers a"), "cancelled on skip during settle delay")
+
+        // Sound starts on b and settles -> markers load for b
+        rig.player.loadMarkers()
+        await rig.soundStarts()
+        await rig.player.markersLoad?.value
+        #expect(rig.music.calls.contains("markers b"))
+    }
+
+    @Test func pausedEpisodeLoadsChaptersWithoutSoundAndLowDataModeRecoversWithoutInfiniteSkeleton() async throws {
+        let rig = await started()
+        rig.player.markersDelay = .milliseconds(80)
+        let chapters = Markers(replays: nil, chapters: [Chapter(title: "Intro", start: 0), Chapter(title: "Main", start: 60)])
+        rig.music.set { $0.markers["ep"] = chapters }
+        var episode = song("ep")
+        episode.episode = "May 1"
+
+        // Restored / paused episode loads chapters immediately even before sound starts
+        rig.player.current = episode
+        rig.player.loadMarkers()
+        await rig.player.markersLoad?.value
+        #expect(rig.player.markers == chapters, "paused episode does not wait for sound start")
+
+        // Low Data Mode sets markers to .empty (no infinite skeleton) and recovers once LDM turns off
+        let ldm = await started()
+        ldm.player.markersDelay = .milliseconds(80)
+        ldm.music.set { $0.markers["ep2"] = chapters }
+        var episode2 = song("ep2")
+        episode2.episode = "May 2"
+        ldm.player.downloads.follow(online: true, metered: false, constrained: true)
+        await ldm.yieldToTasks()
+        ldm.player.current = episode2
+        ldm.player.loadMarkers()
+        #expect(ldm.player.markers == .empty, "non-nil empty prevents infinite skeleton in ChaptersPanel")
+        #expect(ldm.player.deferredMarkers == "ep2")
+        #expect(ldm.music.calls.filter { $0.hasPrefix("markers") }.isEmpty)
+
+        ldm.player.downloads.follow(online: true, metered: false, constrained: false)
+        await ldm.settle()
+        await ldm.player.markersLoad?.value
+        #expect(ldm.player.markers == chapters, "deferred markers load automatically once Low Data Mode turns off")
+        #expect(ldm.player.deferredMarkers == nil)
+    }
+
+    @Test func retryingFailedMarkersLoadsImmediatelyEvenBeforeSoundStarts() async {
+        let rig = await started()
+        rig.player.markersDelay = .seconds(10)
+        rig.music.set { $0.failing = ["markers a"] }
+        rig.player.current = song("a")
+        rig.player.loadMarkers(force: true)
+        await rig.player.markersLoad?.value
+        #expect(rig.player.markersError != nil)
+
+        rig.music.set {
+            $0.failing = []
+            $0.markers["a"] = Markers(replays: ReplayCurve(intensities: [0.2, 1], peak: 40), chapters: [])
+        }
+        // Tapping Try again calls loadMarkers() with markersError != nil
+        rig.player.loadMarkers()
+        await rig.player.markersLoad?.value
+        #expect(rig.player.markers?.replays?.peak == 40)
+        #expect(rig.player.markersError == nil)
     }
 }

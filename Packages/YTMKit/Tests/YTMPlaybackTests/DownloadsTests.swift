@@ -166,4 +166,191 @@ struct DownloadsTests {
         }
         #expect(chooser.status == .unknown, "music videos without Premium formats don't mark the account as without it")
     }
+
+    @Test func adoptsCompletePlayCacheCopyWithZeroPlayerCalls() async throws {
+        let rig = await started()
+        var stream = FakeMusic.stream("a")
+        stream.asked = StreamAsk(quality: .normal, premiumPath: false)
+        rig.audio.cached["a-251"] = try JSONEncoder().encode(stream)
+        let adopted = ObservedChange()
+        rig.player.downloads.adoptCached = { key, length in
+            if key == "a-251", length == 1000 {
+                adopted.mark()
+                return true
+            }
+            return false
+        }
+        rig.player.downloads.download(song("a"))
+        for _ in 0..<200 where rig.player.downloads.isActive {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(adopted.happened)
+        #expect(rig.player.downloads.state(of: "a") == .downloaded)
+        #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") }, "adopted with 0 /player calls")
+    }
+
+    @Test func dailyRefreshSkipsImmutableAlbumsAndIsolatesBrokenPlaylists() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let album = Route.album("ALB1")
+        let healthy = Route.playlist("PLgood")
+        let broken = Route.playlist("PLbad")
+        downloads.index.collections = [
+            DownloadedCollection(route: album, title: "Album", subtitle: "", thumbnail: nil, tracks: songs("a")),
+            DownloadedCollection(route: healthy, title: "Good", subtitle: "", thumbnail: nil, tracks: songs("b")),
+            DownloadedCollection(route: broken, title: "Bad", subtitle: "", thumbnail: nil, tracks: songs("c")),
+        ]
+        rig.music.set { $0.radios["PLgood"] = songs("b", "b2") }
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+
+        #expect(!rig.music.calls.contains("page ALB1"), "immutable albums never re-sync")
+        #expect(rig.music.calls.filter { $0 == "playlist PLgood" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "playlist PLbad" }.count == 1)
+
+        // Simulate 2 hours passing: only the broken playlist is due, healthy stays fresh for 24h
+        downloads.collectionSynced[broken] = .now.addingTimeInterval(-Downloads.refreshEvery - 60)
+        rig.music.set { $0.calls = [] }
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+        let syncCalls = rig.music.calls.filter { !$0.hasPrefix("stream ") }
+        #expect(syncCalls == ["playlist PLbad"], "broken playlist retries alone without forcing healthy ones")
+    }
+
+    @Test func downloadingAPartlyLoadedPageContinuesWithoutRefetchingBatchOne() async {
+        let rig = await started()
+        rig.music.set { $0.playlistBatches["PL"] = [songs("a", "b"), songs("c", "d")] }
+        let page = Page(
+            header: PageHeader(title: "List", playlistId: "PL"),
+            sections: [.tracks(TrackSection(title: "", tracks: songs("a", "b"), mode: .section))],
+            more: .tracks(token: "PL#1")
+        )
+        await rig.player.downloads.download(page, from: .playlist("PL"))
+        #expect(rig.player.downloads.index.collections.first?.tracks.map(\.id) == ["a", "b", "c", "d"])
+        #expect(!rig.music.calls.contains("playlist PL"), "batch 1 not refetched")
+        #expect(rig.music.calls.filter { $0.hasPrefix("more") } == ["more PL#1"])
+    }
+
+    @Test func backgroundDownloadedLyricsSkipLowDataMode() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        rig.music.set { $0.lyrics["a"] = Lyrics(lines: ["la"]) }
+        downloads.index.singles = [song("a")]
+        downloads.index.songs = ["a": downloaded(song("a"))]
+        downloads.setOnScreen(true)
+        downloads.follow(online: true, metered: false, constrained: true)
+        downloads.reconcile()
+        await rig.yieldToTasks()
+        #expect(downloads.lyrics.loading == nil)
+        #expect(!rig.music.calls.contains("lyrics a"), "gated off in Low Data Mode")
+
+        downloads.follow(online: true, metered: false, constrained: false)
+        while let pass = downloads.lyrics.loading { await pass.value }
+        #expect(rig.music.calls.contains("lyrics a"), "resumes once Low Data Mode turns off")
+    }
+
+    @Test func keptArtworkPreservesExistingDownloadedSongThumbnails() {
+        let downloads = Rig().player.downloads
+        var older = song("a")
+        older.thumbnail = "https://lh3.googleusercontent.com/old-art=w544-h544"
+        var synced = song("a")
+        synced.thumbnail = "https://lh3.googleusercontent.com/new-art=w544-h544"
+        downloads.index.collections = [
+            DownloadedCollection(route: .playlist("PL"), title: "List", subtitle: "", thumbnail: nil, tracks: [synced]),
+        ]
+        downloads.index.songs = ["a": downloaded(older)]
+
+        #expect(downloads.keptArtwork.contains("https://lh3.googleusercontent.com/old-art=w544-h544"))
+        #expect(downloads.keptArtwork.contains("https://lh3.googleusercontent.com/new-art=w544-h544"))
+    }
+
+    @Test func collectionSyncToleratesACorruptEntry() async throws {
+        let downloads = Rig().player.downloads
+        let syncedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        downloads.index.collections = [
+            DownloadedCollection(route: .playlist("PLgood"), title: "Good", subtitle: "", thumbnail: nil, tracks: songs("a")),
+        ]
+        downloads.collectionSynced = [.playlist("PLgood"): syncedAt]
+        downloads.saveCollectionSync()
+        _ = await Downloads.readCollectionSync(from: downloads.collectionSyncFile)
+
+        let data = try Data(contentsOf: downloads.collectionSyncFile)
+        var entries = try #require(JSONSerialization.jsonObject(with: data) as? [Any])
+        entries.append(["route": 123, "syncedAt": "corrupt"])
+        try JSONSerialization.data(withJSONObject: entries).write(to: downloads.collectionSyncFile)
+
+        let read = await Downloads.readCollectionSync(from: downloads.collectionSyncFile)
+        #expect(read.count == 1)
+        let recovered = try #require(read[.playlist("PLgood")])
+        #expect(abs(recovered.timeIntervalSince(syncedAt)) < 0.01)
+    }
+
+    @Test func rapidLowDataModeToggleNeverClobbersNewerLyricsTask() async throws {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        rig.music.set {
+            $0.lyrics["a"] = Lyrics(lines: ["la"])
+            $0.held = ["lyrics a"]
+        }
+        downloads.index.singles = [song("a")]
+        downloads.index.songs = ["a": downloaded(song("a"))]
+        downloads.setOnScreen(true)
+        downloads.reconcile()
+        await rig.yieldToTasks()
+        let firstTask = try #require(downloads.lyrics.loading)
+
+        // LDM turns on then off before firstTask unwinds -> superseded cleanly
+        downloads.follow(online: true, metered: false, constrained: true)
+        #expect(firstTask.isCancelled)
+        downloads.follow(online: true, metered: false, constrained: false)
+        let secondTask = try #require(downloads.lyrics.loading)
+        #expect(secondTask != firstTask)
+
+        rig.music.release("lyrics a")
+        await firstTask.value
+        await secondTask.value
+        #expect(downloads.lyrics.saved == ["a"])
+    }
+
+    @Test func stoppingPartlyLoadedPlaylistDownloadHaltsPaginationAndEmitsNoErrorToast() async {
+        let rig = await started()
+        rig.music.set {
+            $0.playlistBatches["PL"] = [songs("a"), songs("b"), songs("c")]
+            $0.held = ["more PL#1"]
+            $0.failingBatches = ["PL#1"]
+        }
+        let page = Page(
+            header: PageHeader(title: "List", playlistId: "PL"),
+            sections: [.tracks(TrackSection(title: "", tracks: songs("a"), mode: .section))],
+            more: .tracks(token: "PL#1")
+        )
+        let downloading = Task { await rig.player.downloads.download(page, from: .playlist("PL")) }
+        for _ in 0..<200 where !rig.music.calls.contains("more PL#1") {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        // User stops downloading mid-batch
+        rig.player.downloads.remove(.playlist("PL"))
+        rig.music.release("more PL#1")
+        await downloading.value
+
+        #expect(!rig.music.calls.contains("more PL#2"), "stops paginating after removal")
+        #expect(rig.player.downloads.index.collections.isEmpty)
+        // Confirm no failure toast was yielded (send a sentinel toast and confirm it arrives first)
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        rig.player.say("sentinel")
+        #expect(await toasts.next() == "sentinel", "no spurious error toast after stopping download")
+    }
+
+    @Test func albumsDoNotWriteCollectionSyncEntries() async {
+        let rig = await started()
+        let album = Page(
+            header: PageHeader(title: "Album"),
+            sections: [.tracks(TrackSection(title: "", tracks: songs("a"), mode: .section))],
+            more: nil
+        )
+        await rig.player.downloads.download(album, from: .album("MPRE1"))
+        #expect(rig.player.downloads.collectionSynced[.album("MPRE1")] == nil, "immutable albums skip collectionSynced")
+        rig.player.downloads.remove(.album("MPRE1"))
+        #expect(rig.player.downloads.collectionSynced.isEmpty)
+    }
 }

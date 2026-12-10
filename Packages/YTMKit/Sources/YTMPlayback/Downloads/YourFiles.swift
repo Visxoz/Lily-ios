@@ -47,6 +47,8 @@ struct YourFile: Codable, Sendable {
     @ObservationIgnored private(set) var whole = false
     /// Songs whose artwork is still to keep, once songs may download
     @ObservationIgnored var artworkDue: Set<String> = []
+    /// Files already checked for embedded art so offline returns skip re-parsing tags
+    @ObservationIgnored var embeddedChecked: Set<String> = []
     /// Shared by every caller until it ends
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// Songs whose new copies are under way, once per add as adds may overlap, which a removal meanwhile leaves
@@ -137,6 +139,7 @@ struct YourFile: Codable, Sendable {
             }
             files[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now, codec: codec)
             failing.remove(id)
+            embeddedChecked.remove(id)
             if loudness == nil { unknown.append(id) }
             added.append(id)
             changed()
@@ -154,6 +157,8 @@ struct YourFile: Codable, Sendable {
 
     public func remove(_ videoId: String) {
         guard files.removeValue(forKey: videoId) != nil else { return }
+        artworkDue.remove(videoId)
+        embeddedChecked.remove(videoId)
         changed()
         downloads?.letGo([videoId])
         removeCopies([videoId])
@@ -164,6 +169,8 @@ struct YourFile: Codable, Sendable {
         guard !files.isEmpty else { return }
         let ids = Array(files.keys)
         files = [:]
+        artworkDue.removeAll()
+        embeddedChecked.removeAll()
         changed()
         downloads?.letGo(ids)
         removeCopies(ids)
@@ -179,20 +186,49 @@ struct YourFile: Codable, Sendable {
         }
     }
 
-    /// Kept for offline as a download's is, YouTube's else the file's own picture, one song at a time and only where
-    /// songs may download, so a phone merely offline never settles for the picture
+    /// Keeps embedded file artwork locally first at zero wire cost, falling back to YouTube only when missing and allowed
     func keepArtwork() async {
-        guard downloads?.canDownload == true, !artworkDue.isEmpty else { return }
-        let songs = artworkDue.compactMap { id in files[id]?.track.thumbnail.map { (art: $0, file: audio.file(for: id)) } }
-        artworkDue = []
-        await Self.keepArtwork(songs, in: store.downloads)
+        guard !artworkDue.isEmpty else { return }
+        let canFetch = downloads?.canDownload == true
+        // Offline or cellular, skip files already known to have no embedded artwork
+        let due = canFetch ? Array(artworkDue) : artworkDue.filter { !embeddedChecked.contains($0) }
+        guard !due.isEmpty else { return }
+        let checked = embeddedChecked
+        let songs = due.compactMap { id in
+            files[id]?.track.thumbnail.map { (id: id, art: $0, file: audio.file(for: id), checkEmbedded: !checked.contains(id)) }
+        }
+        artworkDue.subtract(due)
+        let result = await Self.keepArtwork(songs, in: store.downloads, fetching: canFetch)
+        if !result.checked.isEmpty {
+            embeddedChecked.formUnion(result.checked.filter { files[$0] != nil })
+        }
+        if !result.remaining.isEmpty {
+            artworkDue.formUnion(result.remaining.filter { files[$0] != nil })
+        }
     }
 
     @concurrent
-    private static func keepArtwork(_ songs: [(art: String, file: URL)], in downloads: URL) async {
+    private static func keepArtwork(
+        _ songs: [(id: String, art: String, file: URL, checkEmbedded: Bool)], in downloads: URL, fetching: Bool
+    ) async -> (remaining: [String], checked: [String]) {
+        var remaining: [String] = []
+        var checked: [String] = []
         for song in songs {
-            await ImagePipeline.shared.keep(song.art, in: downloads) { FileTags.picture(reading: song.file) }
+            if ImagePipeline.shared.hasKept(song.art, in: downloads) { continue }
+            if song.checkEmbedded {
+                checked.append(song.id)
+                if let picture = FileTags.picture(reading: song.file),
+                   ImagePipeline.shared.keepEmbedded(picture, for: song.art, in: downloads) != nil {
+                    continue
+                }
+            }
+            if fetching {
+                await ImagePipeline.shared.keep(song.art, in: downloads)
+            } else {
+                remaining.append(song.id)
+            }
         }
+        return (remaining, checked)
     }
 
     /// The lyrics tagged in the file, read off the main actor
@@ -215,13 +251,13 @@ struct YourFile: Codable, Sendable {
         if filled { store.save(files, to: .files, droppingSetAside: !whole) }
     }
 
-    /// A few at a time
+    /// A few at a time, fetching only loudness metadata without stream format lists
     @concurrent
     private static func loudness(of ids: [String], music: any MusicService) async -> [String: Double] {
         var found: [String: Double] = [:]
         await ids.concurrently(loudnessAtOnce) { id in
             // shortcut: no loudness plays as it is, measure the file if users find theirs too loud
-            (id: id, loudness: try? await music.stream(videoId: id, quality: .high, itag: nil).loudnessDb)
+            (id: id, loudness: try? await music.loudness(videoId: id))
         } take: { answer in
             found[answer.id] = answer.loudness
             return true

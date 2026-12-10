@@ -123,6 +123,7 @@ struct BlockedArtistsTests {
         block("b", in: rig)
         rig.music.set { $0.radios["a"] = songs("a", "b", "c") }
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         #expect(rig.player.queue.items.map(\.id) == ["a", "c"])
     }
 
@@ -161,6 +162,7 @@ struct BlockedArtistsTests {
         rig.settings.value.repeatMode = .all
         rig.player.apply(rig.settings.value)
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         let played = rig.audio.played.count
         block("a", in: rig)
         await rig.settle()
@@ -173,6 +175,7 @@ struct BlockedArtistsTests {
         // Its radio, queued as it started, brings nothing new.
         rig.music.set { $0.radios["a"] = songs("a") }
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         let played = rig.audio.played.count
         block("a", in: rig)
         await rig.settle()
@@ -185,6 +188,7 @@ struct BlockedArtistsTests {
         let rig = await started()
         rig.music.set { $0.radios["a"] = songs("x", "y") }
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y"])
         block("a", in: rig)
         await rig.settle()

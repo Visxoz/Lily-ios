@@ -9,6 +9,10 @@ import Foundation
         self.delay = delay
     }
 
+    isolated deinit {
+        pending?.cancel()
+    }
+
     var isPending: Bool { pending != nil }
 
     func schedule(_ action: @escaping @MainActor () -> Void) {

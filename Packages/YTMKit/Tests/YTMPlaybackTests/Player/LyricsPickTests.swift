@@ -61,7 +61,7 @@ struct LyricsPickTests {
         let rig = await showing(picks)
         #expect(rig.player.lyrics == .unavailable)
         #expect(asked(rig) == ["sources a lrclib"], "not the automatic choice's")
-        #expect(rig.player.lyricsCache["a"] == nil, "perhaps a timeout, so not kept")
+        #expect(rig.player.lyricsCache.peek("a") == nil, "perhaps a timeout, so not kept")
         rig.music.set { [kugou] in $0.lyricsSources["a"] = [.lrclib: kugou] }
         rig.player.showsLyrics = false
         rig.player.showsLyrics = true
@@ -76,7 +76,7 @@ struct LyricsPickTests {
         rig.player.prefetchLyrics(of: song("b"))
         await rig.yieldToTasks()
         #expect(asked(rig).contains("sources b lrclib"))
-        #expect(rig.player.lyricsCache["b"] == nil)
+        #expect(rig.player.lyricsCache.peek("b") == nil)
     }
 
     @Test func aPickShowsAtOnceAndTimingStaysWithinFiveSeconds() async {
@@ -98,10 +98,10 @@ struct LyricsPickTests {
         let rig = await showing()
         rig.player.lyricsPicks["b"] = LyricsPick(source: .kugou)
         rig.player.remember(own, for: "b", picked: LyricsPick())
-        #expect(rig.player.lyricsCache["b"] == nil)
+        #expect(rig.player.lyricsCache.peek("b") == nil)
         rig.player.lyricsPicks["b"] = LyricsPick(wrong: [.youtube])
         rig.player.remember(own, for: "b", picked: LyricsPick())
-        #expect(rig.player.lyricsCache["b"] == nil, "a report since made counts as a change")
+        #expect(rig.player.lyricsCache.peek("b") == nil, "a report since made counts as a change")
     }
 
     @Test func aReportSkipsTheSiteFromThenOnUntilPickedByHand() async {
@@ -127,9 +127,34 @@ struct LyricsPickTests {
             $0.lyricsSources["b"] = [.kugou: kugou]
         }
         #expect(rig.player.lyrics == .loaded(own), "shown all the same")
-        #expect(rig.player.lyricsCache["a"] == nil, "only what the other sites had, so asked again")
+        #expect(rig.player.lyricsCache.peek("a") == nil, "only what the other sites had, so asked again")
         rig.player.prefetchLyrics(of: song("b"))
         await rig.yieldToTasks()
-        #expect(rig.player.lyricsCache["b"] == kugou, "a picked source's answer is its own")
+        #expect(rig.player.lyricsCache.peek("b")?.lyrics == kugou, "a picked source's answer is its own")
+    }
+
+    @Test func pickingCachedLyricsPreservesTheNewDiskCacheEntry() async {
+        let rig = await showing()
+        for _ in 0..<200 {
+            if await rig.player.lyricsDiskCache.read("a", picked: LyricsPick()) != nil { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        rig.player.pickLyrics(.kugou, found: kugou, for: "a")
+        for _ in 0..<200 {
+            if await rig.player.lyricsDiskCache.read("a", picked: LyricsPick(source: .kugou)) == .some(kugou) { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        await rig.yieldToTasks()
+        #expect(
+            await rig.player.lyricsDiskCache.read("a", picked: LyricsPick(source: .kugou)) == .some(kugou),
+            "newly picked lyrics stay on disk without a racing remove"
+        )
+
+        let relaunched = await started(Rig(store: rig.store))
+        relaunched.player.showsLyrics = true
+        await relaunched.play(songs("a"))
+        await relaunched.player.lyricsLoad?.value
+        #expect(relaunched.player.lyrics == .loaded(kugou))
+        #expect(asked(relaunched).isEmpty, "relaunch reads the saved pick from disk with zero network calls")
     }
 }

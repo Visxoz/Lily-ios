@@ -1,25 +1,37 @@
 import Foundation
 import YTMCore
+#if os(iOS)
+import UIKit
+#endif
 
-/// Low Power Mode or a hot phone rests moving covers, warm-ups and read-ahead
+/// Low Power Mode, a hot phone or Reduce Motion rests moving covers, warm-ups and speculative prefetch
 extension PlayerController {
-    /// The moving art setting in force, off while saving power
-    public var animatedArt: AnimatedArt { savingPower ? .off : settings.value.animatedArt }
+    /// The moving art setting in force, off while saving power or with Reduce Motion enabled
+    public var animatedArt: AnimatedArt { savingPower || reduceMotion ? .off : settings.value.animatedArt }
 
-    /// Reads both now and again as either changes
+    /// Reads power, thermal and Reduce Motion state now and again as any changes
     func followPower() {
         readPower()
-        let names = [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]
-        listening += names.map { name in
+        readReduceMotion()
+        let powerNames = [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]
+        listening += powerNames.map { name in
             Task { [weak self] in
                 for await _ in NotificationCenter.default.notifications(named: name) { self?.readPower() }
             }
         }
+        #if os(iOS)
+        listening.append(Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UIAccessibility.reduceMotionStatusDidChangeNotification) {
+                self?.readReduceMotion()
+            }
+        })
+        #endif
     }
 
     func powerChanged() {
         if let current { nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped) }
         stopFetchingAheadIfBarred()
+        if !savingPower { prefetchSung() }
     }
 
     /// Set only on a change, as views observe it and heat steps often
@@ -27,5 +39,14 @@ extension PlayerController {
         let info = ProcessInfo.processInfo
         let saving = info.isLowPowerModeEnabled || [.serious, .critical].contains(info.thermalState)
         if saving != savingPower { savingPower = saving }
+    }
+
+    private func readReduceMotion() {
+        #if os(iOS)
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        #else
+        let reduced = false
+        #endif
+        if reduced != reduceMotion { reduceMotion = reduced }
     }
 }

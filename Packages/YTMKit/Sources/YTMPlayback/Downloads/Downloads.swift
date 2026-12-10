@@ -48,9 +48,9 @@ import YTMCore
     /// Off the main actor, so stream resolution never waits behind main-actor work
     nonisolated var isOnline: Bool? { onlineState.withLock { $0 } }
     /// Cellular or a hotspot, for Wi-Fi only, quality and work ahead
-    private(set) var metered = false
+    public private(set) var metered = false
     /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
-    private(set) var constrained = false
+    public private(set) var constrained = false
     /// Tried again when the app or the network comes back.
     var failed: Set<String> = [] {
         didSet { revision += 1 }
@@ -64,6 +64,8 @@ import YTMCore
     @ObservationIgnored private var collected: Set<String> = []
     /// Songs played whole and kept in the play cache, newest play first, as they play offline
     @ObservationIgnored private(set) var saved: [Track] = []
+    /// Per-collection sync timestamps, persisted at `Downloads/collection-sync.json` so a broken playlist retries alone
+    @ObservationIgnored var collectionSynced: [Route: Date] = [:]
     /// The serial stops a cancelled or replaced download from reporting.
     @ObservationIgnored private var active: [String: (serial: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var serial = 0
@@ -72,6 +74,10 @@ import YTMCore
     /// A pause after a network failure the system didn't report as offline.
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored var refreshing: Task<Void, Never>?
+    /// Collection covers still to save offline, avoiding re-statting every cover on foreground returns
+    @ObservationIgnored var collectionArtworkDue: Set<String> = []
+    @ObservationIgnored var collectionArtworkTask: Task<Void, Never>?
+    @ObservationIgnored var collectionArtworkGeneration: UInt64 = 0
     @ObservationIgnored private(set) var watching: Task<Void, Never>?
     /// Until the launch's own requests settle, so downloads don't slow Home or the first song.
     @ObservationIgnored private(set) var held = true
@@ -90,6 +96,9 @@ import YTMCore
     @ObservationIgnored private let chooser: StreamChooser
     @ObservationIgnored let store: FileStore
     @ObservationIgnored private let audio: AudioDownloader
+    @ObservationIgnored private weak var playAudio: (any AudioOutput)?
+    /// Optional test seam overriding `AudioDownloader.adoptPlayCache` so unit tests stay isolated from system Caches
+    @ObservationIgnored var adoptCached: (@Sendable (String, Int64) async -> Bool)?
     @ObservationIgnored let lyrics: DownloadedLyrics
     /// A song held as the user's file is had, so never fetched while it is
     @ObservationIgnored lazy var files = YourFiles(music: music, store: store, toasts: toasts, downloads: self)
@@ -98,7 +107,7 @@ import YTMCore
 
     init(
         music: any MusicService, chooser: StreamChooser, settings: SettingsStore, history: LocalHistory,
-        store: FileStore, toasts: AsyncStream<String>.Continuation
+        store: FileStore, toasts: AsyncStream<String>.Continuation, playAudio: (any AudioOutput)? = nil
     ) {
         self.music = music
         self.chooser = chooser
@@ -106,6 +115,7 @@ import YTMCore
         self.history = history
         self.store = store
         self.toasts = toasts
+        self.playAudio = playAudio
         lyrics = DownloadedLyrics(in: store.downloads)
         audio = AudioDownloader(directory: store.downloads.appending(path: "Audio", directoryHint: .isDirectory)) {
             Proxy.configurations
@@ -113,8 +123,9 @@ import YTMCore
     }
 
     isolated deinit {
+        indexSaving.cancel()
         monitor.cancel()
-        for task in [watching, refreshing, resting] { task?.cancel() }
+        for task in [watching, refreshing, resting, collectionArtworkTask] { task?.cancel() }
         for download in active.values { download.task.cancel() }
     }
 
@@ -176,6 +187,14 @@ import YTMCore
         index.singles = []
         index.collections = []
         index.smart = []
+        collectionArtworkDue.removeAll()
+        collectionArtworkGeneration += 1
+        collectionArtworkTask?.cancel()
+        collectionArtworkTask = nil
+        if !collectionSynced.isEmpty {
+            collectionSynced.removeAll()
+            saveCollectionSync()
+        }
         changed()
     }
 
@@ -228,7 +247,10 @@ import YTMCore
         reconcile()
         refreshIfDue()
         // Once the launch has settled
-        if !held, !files.artworkDue.isEmpty { Task { [files] in await files.keepArtwork() } }
+        if !held {
+            if !collectionArtworkDue.isEmpty { keepCollectionArtwork() }
+            if !files.artworkDue.isEmpty { Task { [files] in await files.keepArtwork() } }
+        }
     }
 
     func stream(for videoId: String) -> ResolvedStream? {
@@ -245,9 +267,13 @@ import YTMCore
 
     /// Must finish before the player restores its song, which may be downloaded or the user's file.
     func load() async {
-        let saved = await Self.read(store, audio)
+        async let savedRead = Self.read(store, audio)
+        async let syncedRead = Self.readCollectionSync(from: collectionSyncFile)
+        let saved = await savedRead
+        collectionSynced = await syncedRead
         if let saved {
             index = saved
+            collectionArtworkDue = Set(index.collections.compactMap(\.thumbnail))
             // Clears files left by downloads cut short. Only after a good read, as an unreadable
             // index's songs are still on the phone.
             let (audio, keys) = (audio, Set(index.songs.values.map(\.key)))
@@ -316,9 +342,12 @@ import YTMCore
         fetchLyrics()
     }
 
-    /// Wanted songs' artwork, downloaded or not yet, collections' covers, and the songs' of the user's files
+    /// Wanted and downloaded songs' artwork, collections' covers, and the songs' of the user's files
     var keptArtwork: Set<String> {
-        Set(wanted.compactMap(\.thumbnail) + index.collections.compactMap(\.thumbnail) + files.files.values.compactMap(\.track.thumbnail))
+        Set(
+            wanted.compactMap(\.thumbnail) + index.songs.values.compactMap(\.track.thumbnail)
+                + index.collections.compactMap(\.thumbnail) + files.files.values.compactMap(\.track.thumbnail)
+        )
     }
 
     /// Their kept lyrics and artwork go unless a download or the user's file still needs them
@@ -334,7 +363,9 @@ import YTMCore
         serial += 1
         let serial = serial
         progress[track.id] = DownloadProgress()
-        let (music, chooser, audio, quality, folder) = (music, chooser, audio, settings.value.downloadQuality, store.downloads)
+        let (music, chooser, audio, quality, folder, playAudio, adoptCached) = (
+            music, chooser, audio, settings.value.downloadQuality, store.downloads, playAudio, adoptCached
+        )
         let report: @Sendable (Double) -> Void = { [weak self] fraction in
             Task { @MainActor in self?.progressed(track.id, serial, fraction) }
         }
@@ -344,9 +375,30 @@ import YTMCore
                 let artwork = Task { if let art = track.thumbnail { await ImagePipeline.shared.keep(art, in: folder) } }
                 defer { artwork.cancel() }
                 let signedIn = await music.isSignedIn
+                let wantPremium = signedIn && quality == .high && !track.isVideo
+                let premiumCopy = wantPremium && (track.isUpload || chooser.status != .notPremium)
+                // Adopt a complete play-cache copy before calling `/player` so replays save both metadata and audio bytes
+                let copies = await PlayerController.cachedStreams(track.id, in: playAudio)
+                if var kept = copies.first(where: { $0.asked.map { PlayerController.serves($0, quality: quality, premiumPath: premiumCopy) } == true }) {
+                    try Task.checkCancellation()
+                    let key = DownloadedSong.key(videoId: track.id, itag: kept.itag)
+                    let adopted = if let adoptCached {
+                        await adoptCached(key, kept.contentLength)
+                    } else {
+                        await audio.adoptPlayCache(cacheKey: key, contentLength: kept.contentLength)
+                    }
+                    if adopted {
+                        await artwork.value
+                        try Task.checkCancellation()
+                        kept.url = audio.file(for: key)
+                        kept.headers = [:]
+                        kept.sabr = nil
+                        return kept
+                    }
+                }
                 var stream = try await chooser.resolve(
-                    videoId: track.id, wantPremium: signedIn && quality == .high, signedIn: signedIn, quality: quality,
-                    upload: track.isUpload, counting: false
+                    videoId: track.id, wantPremium: wantPremium, signedIn: signedIn, quality: quality,
+                    upload: track.isUpload, counting: false, video: track.isVideo, softSkip: true
                 )
                 let item = try PlayerController.audioItem(
                     id: track.id, videoId: track.id, upload: track.isUpload, stream: stream, chooser: chooser, quality: quality, signedIn: signedIn,
@@ -354,6 +406,7 @@ import YTMCore
                 )
                 try await audio.download(item, progress: report)
                 await artwork.value
+                try Task.checkCancellation()
                 // Saved without the signed URL, the client's headers or SABR's, which the file never needs.
                 stream.url = audio.file(for: item.cacheKey)
                 stream.headers = [:]
@@ -448,6 +501,7 @@ import YTMCore
 
     func follow(online: Bool, metered: Bool, constrained: Bool = false) {
         let could = canDownload
+        let wasConstrained = self.constrained
         if self.online != online {
             self.online = online
             // Offline is when the list matters
@@ -455,7 +509,15 @@ import YTMCore
         }
         if online, self.metered != metered { self.metered = metered }
         if online, self.constrained != constrained { self.constrained = constrained }
-        if canDownload != could { networkChanged() }
+        if canDownload != could {
+            networkChanged()
+        } else if self.constrained != wasConstrained {
+            if self.constrained {
+                lyrics.loading?.cancel()
+            } else {
+                reconcile()
+            }
+        }
     }
 
     /// Stops downloads and the refresh on a network they may not use; on one they may, resumes and
@@ -466,6 +528,9 @@ import YTMCore
             active.removeAll()
             progress.removeAll()
             lyrics.loading?.cancel()
+            collectionArtworkGeneration += 1
+            collectionArtworkTask?.cancel()
+            collectionArtworkTask = nil
             refreshing?.cancel()
             refreshing = nil
             return

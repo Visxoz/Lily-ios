@@ -258,4 +258,46 @@ struct PlayerSettingsTests {
         rig.player.apply(rig.settings.value)
         #expect(rig.audio.cacheLimitBytes == 1_000_000_000)
     }
+
+    @Test func prefetchSungHonoursLowDataModeLowPowerPauseAndDelayWhileKeepingLocalReads() async throws {
+        let rig = await started()
+        rig.settings.value.automix = true
+        rig.player.apply(rig.settings.value)
+        rig.music.set { $0.sung = ["a": [10..<20], "b": [1..<5]] }
+        // Save b's lyrics on disk so local reads work offline and in Low Data Mode
+        rig.player.downloads.lyrics.save(Lyrics(lines: ["hi"], starts: [2]), for: "b")
+        _ = await rig.player.downloads.lyrics.read("b")
+
+        // Low Data Mode: local lyrics for b still populate, network music.sung for a does not fire
+        rig.player.downloads.follow(online: true, metered: false, constrained: true)
+        await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
+        await rig.yieldToTasks()
+        #expect(sungAsked(rig).isEmpty, "network music.sung gated in Low Data Mode")
+        #expect(rig.player.sung(for: .automix, next: "b").next == [2..<7], "local download lyrics still feed Automix in LDM")
+
+        // Turning LDM off lets a fetch from YouTube, without re-asking b
+        rig.player.downloads.follow(online: true, metered: false, constrained: false)
+        await rig.settle()
+        #expect(sungAsked(rig) == ["sung a"], "resumes network sung fallback once LDM clears")
+
+        // Delay + unresolved swappable video gate next's network music.sung
+        let delayed = await started()
+        delayed.settings.value.automix = true
+        delayed.player.apply(delayed.settings.value)
+        delayed.player.prefetchDelay = .milliseconds(80)
+        delayed.music.set {
+            $0.sung = ["a": [10..<20], "v": [1..<5], "s": [2..<6]]
+            $0.songVersions["v"] = song("s")
+        }
+        delayed.player.play([song("a", album: "x", number: 1), song("v", album: "y", number: 1, video: true)])
+        await delayed.player.resolving?.value
+        if let id = delayed.playing?.id { delayed.player.handle(.started(id: id)) }
+        await delayed.yieldToTasks()
+        #expect(sungAsked(delayed) == ["sung a"], "next skips network music.sung during prefetchDelay and before swap")
+
+        // Once delay settles, video swaps to song version s and asks sung s (never sung v)
+        try await Task.sleep(for: .milliseconds(120))
+        await delayed.settle()
+        #expect(sungAsked(delayed) == ["sung a", "sung s"], "swapped song asked, video never asked")
+    }
 }

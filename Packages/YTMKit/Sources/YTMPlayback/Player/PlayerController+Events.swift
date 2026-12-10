@@ -66,7 +66,7 @@ extension PlayerController {
         publishPlayback()
         syncPremiumStatus()
         runAfterStart()
-        extendWithRadioIfEnding()
+        runDeferredMarkers()
         prefetchNext()
         // Only for a video never warmed, and once it sounds, so the start never waits on it
         if let current { fetchSegments(for: current) }

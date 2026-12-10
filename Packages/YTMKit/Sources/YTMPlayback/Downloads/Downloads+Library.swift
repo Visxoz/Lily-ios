@@ -40,10 +40,16 @@ extension Downloads {
         return tally
     }
 
-    /// A playlist page shows its songs a batch at a time, so the rest are asked for.
+    /// A playlist page shows its songs a batch at a time, so only the batches still to come are asked for.
     public func download(_ page: Page, from route: Route) async {
         guard let header = page.header, Self.isDownloadable(route), state(of: route) == .none else { return }
-        let tracks = page.more == nil ? page.headerTracks : await fetchTracks(of: route)
+        let tracks: [Track]? = if page.more == nil {
+            page.headerTracks
+        } else if case .tracks? = page.more, !page.headerTracks.isEmpty {
+            await fetchRemainingTracks(of: page, route: route)
+        } else {
+            await fetchTracks(of: route)
+        }
         add(route, title: header.title, subtitle: header.subtitle, thumbnail: header.thumbnail, tracks: tracks)
     }
 
@@ -55,6 +61,10 @@ extension Downloads {
     public func remove(_ route: Route) {
         fetching.remove(route)
         index.collections.removeAll { $0.route == route }
+        collectionArtworkDue.formIntersection(Set(index.collections.compactMap(\.thumbnail)))
+        if Self.isSyncable(route), collectionSynced.removeValue(forKey: route) != nil {
+            saveCollectionSync()
+        }
         changed()
     }
 
@@ -106,10 +116,25 @@ extension Downloads {
         return Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section, numbered: album))])
     }
 
-    /// Syncs albums and playlists with YouTube and picks smart downloads afresh, each when due.
+    /// Albums are immutable so only playlists re-sync daily
+    private static func isSyncable(_ route: Route) -> Bool {
+        if case .album = route { return false }
+        return true
+    }
+
+    /// Last sync time for `route`, falling back to the legacy whole-index timestamp from older builds
+    func syncDate(of route: Route) -> Date? {
+        collectionSynced[route] ?? index.collectionsSynced
+    }
+
+    private var dueCollections: [Route] {
+        index.collections.map(\.route).filter { Self.isSyncable($0) && Self.isDue(syncDate(of: $0)) }
+    }
+
+    /// Syncs playlists with YouTube and picks smart downloads afresh, each when due.
     func refreshIfDue() {
         guard canDownload, !held, refreshing == nil else { return }
-        let syncing = !index.collections.isEmpty && Self.isDue(index.collectionsSynced)
+        let syncing = !dueCollections.isEmpty
         let picking = settings.value.smartDownloads && Self.isDue(index.smartRefreshed)
         guard syncing || picking else { return }
         refreshing = Task { [weak self] in
@@ -124,19 +149,26 @@ extension Downloads {
     /// Returns true if the smart settings changed meanwhile, so the picks are due again.
     private func refresh(syncing: Bool) async -> Bool {
         if syncing {
-            var synced = true
-            for route in index.collections.map(\.route) {
+            let routes = dueCollections
+            var anySynced = false
+            for route in routes {
                 let tracks = try? await tracks(of: route)
                 guard !Task.isCancelled else { return false }
                 guard let tracks, !tracks.isEmpty, let at = index.collections.firstIndex(where: { $0.route == route }) else {
-                    synced = false
+                    // Only this playlist retries in an hour, sparing every healthy one from hourly re-syncs
+                    collectionSynced[route] = Self.dueInAnHour
                     continue
                 }
                 index.collections[at].tracks = tracks
+                collectionSynced[route] = .now
+                anySynced = true
             }
-            // Else one deleted or private playlist resyncs them all on every return
-            index.collectionsSynced = synced ? .now : Self.dueInAnHour
-            keepCollectionArtwork()
+            if dueCollections.isEmpty { index.collectionsSynced = .now }
+            saveCollectionSync()
+            if anySynced {
+                collectionArtworkDue.formUnion(index.collections.compactMap(\.thumbnail))
+                keepCollectionArtwork()
+            }
         }
         var again = false
         // Read afresh, as the setting may have changed while collections synced.
@@ -201,16 +233,106 @@ extension Downloads {
         }
         index.collections.removeAll { $0.route == route }
         index.collections.insert(DownloadedCollection(route: route, title: title, subtitle: subtitle, thumbnail: thumbnail, tracks: tracks), at: 0)
+        if Self.isSyncable(route) {
+            collectionSynced[route] = .now
+            saveCollectionSync()
+        }
+        if let thumbnail { collectionArtworkDue.insert(thumbnail) }
         changed()
         keepCollectionArtwork()
         announce(title)
     }
 
-    /// Albums' and playlists' own covers, which their songs' artwork doesn't include.
-    private func keepCollectionArtwork() {
-        let (covers, folder) = (index.collections.compactMap(\.thumbnail), store.downloads)
-        Task {
-            for cover in covers { await ImagePipeline.shared.keep(cover, in: folder) }
+    /// Albums' and playlists' own covers, respecting Wi-Fi-only settings and skipping already-saved covers
+    func keepCollectionArtwork() {
+        guard canDownload, collectionArtworkTask == nil, !collectionArtworkDue.isEmpty else { return }
+        let covers = Array(collectionArtworkDue)
+        let folder = store.downloads
+        collectionArtworkGeneration += 1
+        let generation = collectionArtworkGeneration
+        collectionArtworkTask = Task { [weak self] in
+            let kept = await Self.keepCovers(covers, in: folder)
+            guard let self, collectionArtworkGeneration == generation else { return }
+            collectionArtworkTask = nil
+            collectionArtworkDue.subtract(kept)
+            collectionArtworkDue.formIntersection(Set(index.collections.compactMap(\.thumbnail)))
+            guard !Task.isCancelled else { return }
+            let asked = Set(covers)
+            if collectionArtworkDue.contains(where: { !asked.contains($0) }) {
+                keepCollectionArtwork()
+            }
+        }
+    }
+
+    @concurrent
+    private static func keepCovers(_ covers: [String], in folder: URL) async -> [String] {
+        var kept: [String] = []
+        for cover in covers {
+            guard !Task.isCancelled else { break }
+            await ImagePipeline.shared.keep(cover, in: folder)
+            if !Task.isCancelled, ImagePipeline.shared.hasKept(cover, in: folder) {
+                kept.append(cover)
+            }
+        }
+        return kept
+    }
+
+    /// Continues a partly loaded playlist from `page.more` instead of refetching batch 1
+    private func fetchRemainingTracks(of first: Page, route: Route) async -> [Track]? {
+        fetching.insert(route)
+        let music = music
+        do {
+            var page = first
+            while fetching.contains(route), case .tracks? = page.more {
+                let step = try await music.loadStep(page)
+                guard fetching.contains(route) else { return nil }
+                guard step.whole else {
+                    throw YTMError(.network, String(localized: "Couldn't load the rest of this playlist"))
+                }
+                page = step.page
+            }
+            return fetching.remove(route) == nil ? nil : page.headerTracks
+        } catch {
+            if fetching.remove(route) != nil {
+                toasts.yield(String(localized: "Couldn't download: \(sentence(for: error))"))
+            }
+            return nil
+        }
+    }
+
+    private struct CollectionSyncEntry: Codable, Sendable {
+        let route: Route
+        let syncedAt: Date
+    }
+
+    private nonisolated static let collectionSyncQueue = DispatchQueue(label: "Lily.Downloads.collectionSync", qos: .utility)
+
+    var collectionSyncFile: URL {
+        store.downloads.appending(path: "collection-sync.json", directoryHint: .notDirectory)
+    }
+
+    func saveCollectionSync() {
+        let valid = Set(index.collections.map(\.route))
+        collectionSynced = collectionSynced.filter { valid.contains($0.key) }
+        let entries = collectionSynced.map { CollectionSyncEntry(route: $0.key, syncedAt: $0.value) }
+        let file = collectionSyncFile
+        Self.collectionSyncQueue.async {
+            if entries.isEmpty {
+                try? FileManager.default.removeItem(at: file)
+            } else if let data = try? JSONEncoder().encode(entries) {
+                file.save(data, log: .playback)
+            }
+        }
+    }
+
+    @concurrent
+    static func readCollectionSync(from file: URL) async -> [Route: Date] {
+        collectionSyncQueue.sync {
+            guard let data = try? Data(contentsOf: file),
+                  let decoded = try? JSONDecoder().decode([Readable<CollectionSyncEntry>].self, from: data)
+            else { return [:] }
+            let entries = decoded.compactMap(\.value)
+            return Dictionary(entries.map { ($0.route, $0.syncedAt) }, uniquingKeysWith: { _, latest in latest })
         }
     }
 
@@ -222,8 +344,9 @@ extension Downloads {
             // Nil if Stop downloading took it off meanwhile.
             return fetching.remove(route) == nil ? nil : tracks
         } catch {
-            fetching.remove(route)
-            toasts.yield(String(localized: "Couldn't download: \(sentence(for: error))"))
+            if fetching.remove(route) != nil {
+                toasts.yield(String(localized: "Couldn't download: \(sentence(for: error))"))
+            }
             return nil
         }
     }

@@ -39,10 +39,18 @@ final class FakeMusic: MusicService {
         /// The Premium path's player script can't be had.
         var playerUnprepared = false
         var lyrics: [String: Lyrics] = [:]
+        /// Returned when `wordsPreferred` is true, falling back to `lyrics`
+        var wordLyrics: [String: Lyrics] = [:]
         var lyricsFail = false
         var lyricsOnHold = false
         /// Each site's lyrics by video ID, for choosing by hand
         var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
+        /// Captured parameters for wire-byte tests
+        var lyricsCalls: [(id: String, wordsPreferred: Bool, duration: Int?)] = []
+        var lyricsSourcesCalls: [(id: String, existing: Lyrics?, duration: Int?)] = []
+        var markersCalls: [(videoId: String, includeChapters: Bool)] = []
+        var segmentCalls: [(videoId: String, categories: Set<SegmentCategory>)] = []
+        var loudness: [String: Double] = [:]
         var sung: [String: [Range<Double>]] = [:]
         var markers: [String: Markers] = [:]
         var segments: [String: [SkipSegment]] = [:]
@@ -133,6 +141,7 @@ final class FakeMusic: MusicService {
 
     func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
         log("premium \(videoId)")
+        await waitWhileHeld("premium \(videoId)")
         let (fails, unprepared, has) = state.withLock { ($0.premiumFails, $0.playerUnprepared, $0.premium[videoId]) }
         if unprepared { throw YTMError.playerUnprepared }
         if fails { throw YTMError(.http, "Premium failed.") }
@@ -201,6 +210,7 @@ final class FakeMusic: MusicService {
               let step = token.split(separator: "#").last.flatMap({ Int($0) }),
               case .tracks(var section)? = page.sections.first else { return (page, true) }
         log("more \(token)")
+        await waitWhileHeld("more \(token)")
         var page = page
         if state.withLock({ $0.failingBatches.contains(token) }) {
             page.more = nil
@@ -215,18 +225,31 @@ final class FakeMusic: MusicService {
 
     func songVersion(of video: Track) async throws -> Track? {
         log("version \(video.id)")
+        await waitWhileHeld("version \(video.id)")
+        if state.withLock({ $0.unreachable || $0.failing.contains("version \(video.id)") }) {
+            throw YTMError(.network, "No connection.")
+        }
         return state.withLock { $0.songVersions[video.id] }
     }
 
-    func lyrics(for track: Track, excluding wrong: Set<LyricsSource>) async throws -> Lyrics? {
-        log("lyrics \(track.id)" + (wrong.isEmpty ? "" : " without \(wrong.map(\.rawValue).sorted().joined(separator: ","))"))
+    func lyrics(for song: Track, excluding wrong: Set<LyricsSource>, wordsPreferred: Bool) async throws -> Lyrics? {
+        log("lyrics \(song.id)" + (wrong.isEmpty ? "" : " without \(wrong.map(\.rawValue).sorted().joined(separator: ","))"))
+        state.withLock { $0.lyricsCalls.append((song.id, wordsPreferred, song.duration)) }
+        await waitWhileHeld("lyrics \(song.id)")
         if state.withLock(\.lyricsFail) { throw YTMError(.network, "No connection.") }
-        return state.withLock { $0.lyrics[track.id] }
+        return state.withLock { wordsPreferred ? ($0.wordLyrics[song.id] ?? $0.lyrics[song.id]) : $0.lyrics[song.id] }
     }
 
     func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics] {
         log("sources \(song.id) \(sources.map(\.rawValue).sorted().joined(separator: ","))")
         return state.withLock { $0.lyricsSources[song.id] ?? [:] }.filter { sources.contains($0.key) }
+    }
+
+    func lyricsSources(for song: Track, existing: Lyrics?) async -> [LyricsSource: Lyrics] {
+        state.withLock { $0.lyricsSourcesCalls.append((song.id, existing, song.duration)) }
+        var found = await lyrics(for: song, from: Set(LyricsSource.allCases))
+        if let existing, let source = LyricsSource(of: existing) { found[source] = existing }
+        return found
     }
 
     func sung(videoId: String) async throws -> [Range<Double>]? {
@@ -236,14 +259,26 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.sung[videoId] }
     }
 
-    func markers(videoId: String) async throws -> Markers {
+    func markers(videoId: String, includeChapters: Bool) async throws -> Markers {
         log("markers \(videoId)")
+        state.withLock { $0.markersCalls.append((videoId, includeChapters)) }
+        await waitWhileHeld("markers \(videoId)")
         if state.withLock({ $0.failing.contains("markers \(videoId)") }) { throw YTMError(.network, "No connection.") }
         return state.withLock { $0.markers[videoId] } ?? Markers(replays: nil, chapters: [])
     }
 
+    func loudness(videoId: String) async throws -> Double? {
+        log("loudness \(videoId)")
+        await waitWhileHeld(videoId)
+        if state.withLock(\.unreachable) { throw YTMError(.network, "You're offline.") }
+        if state.withLock({ $0.failing.contains(videoId) }) { throw YTMError(.unplayable, "No audio.") }
+        return state.withLock { $0.loudness[videoId] } ?? Self.stream(videoId).loudnessDb
+    }
+
     func skipSegments(videoId: String, categories: Set<SegmentCategory>) async throws -> [SkipSegment] {
-        state.withLock { $0.segments[videoId] } ?? []
+        log("segments \(videoId)")
+        state.withLock { $0.segmentCalls.append((videoId, categories)) }
+        return state.withLock { $0.segments[videoId] ?? [] }.filter { categories.contains($0.category) }
     }
 
     func rating(videoId: String) async throws -> Rating {
@@ -294,9 +329,6 @@ final class FakeMusic: MusicService {
     private(set) var next: AudioItem?
     private(set) var warmed: [AudioItem] = []
     private(set) var guessed: [AudioItem] = []
-    /// Each answered with `wholeReads`
-    private(set) var readWhole: [AudioItem] = []
-    var wholeReads = true
     private(set) var nextTransition = Transition.gapless
     private(set) var nextSung = Sung()
     private(set) var seeks: [Double] = []
@@ -346,11 +378,6 @@ final class FakeMusic: MusicService {
 
     func warm(_ item: AudioItem, guess: Bool) {
         if guess { guessed.append(item) } else { warmed.append(item) }
-    }
-
-    func warmWhole(_ item: AudioItem) async -> Bool {
-        readWhole.append(item)
-        return wholeReads
     }
 
     func pause() { log.append("pause") }

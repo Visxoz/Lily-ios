@@ -32,9 +32,13 @@ final class ObservedChange: Sendable {
         player = PlayerController(
             music: music, settings: settings, history: history, scrobbling: scrobblers, audio: audio, store: store, system: false
         )
-        // No pause between songs, and no wait on deferred post-start work unless a test sets one
+        // No pauses or settle waits in tests unless a test explicitly sets one
         player.downloads.lyrics.pause = .zero
         player.afterStartDelay = .zero
+        player.prefetchDelay = .zero
+        player.guessDelay = .zero
+        player.markersDelay = .zero
+        player.recorder.nowPlayingDelay = .zero
     }
 
     /// Lets the tasks the player started run as far as they can, waiting on none.
@@ -48,6 +52,9 @@ final class ObservedChange: Sendable {
             await yieldToTasks()
             await player.resolving?.value
             await player.afterStart?.value
+            await player.prefetchPending?.value
+            await player.guessing?.value
+            await player.versionLookup?.value
             await player.queueing?.value
             await player.extending?.value
             await player.autoplay?.value

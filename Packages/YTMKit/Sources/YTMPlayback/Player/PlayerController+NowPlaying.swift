@@ -46,6 +46,17 @@ extension PlayerController {
         nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped, again: true)
     }
 
+    /// Tells the player when Now Playing is on screen so `.tall` motion clips download only while visible
+    public func setNowPlayingVisible(_ visible: Bool) {
+        guard nowPlayingVisible != visible else { return }
+        nowPlayingVisible = visible
+        let cancelled = nowPlaying?.setNowPlayingVisible(visible) == true
+        guard visible || cancelled else { return }
+        if let current, animatedArt != .off, !isStopped {
+            nowPlaying?.showMotion(of: current, animatedArt, fetching: playback.started || deferredStart == nil)
+        }
+    }
+
     /// Only a new song, not one shown again as on repeat or a retry, reloads its rating and lyrics.
     func present(_ track: Track, at position: Double, resolving: Bool = false) {
         let newSong = current?.id != track.id
@@ -56,8 +67,7 @@ extension PlayerController {
         cancelAfterStart(keepingExtending: !newSong)
         // Shown now, the engine takes it as the item loads
         updateShowSpeed()
-        // Now not next tick, so the new song gets the network
-        prefetcher.stopReadingAhead()
+        cancelPrefetchNext()
         // The autoplay radio goes with its seed until playback reaches it
         if let start = autoplayed?.entries?.lowerBound, let at = queue.currentIndex, queue.entries[at].id >= start {
             autoplayed = nil
@@ -70,6 +80,8 @@ extension PlayerController {
         persistSoon()
         var deferredRating: UInt64? = signedIn && carried?.rating == ratingGeneration ? carried?.rating : nil
         if newSong {
+            exhaustedAutoplaySeed = nil
+            cancelPrefetchLyrics(except: track.id)
             if immediate {
                 loadRating(of: track.id)
             } else {
@@ -82,8 +94,11 @@ extension PlayerController {
             lyricsLoad?.cancel()
             lyricsLoad = nil
             lyricsFor = nil
+            lyricsWordsChecked = false
             lyrics = .idle
             markersLoad?.cancel()
+            markersLoad = nil
+            deferredMarkers = nil
             markersFor = nil
             markers = nil
             markersError = nil
@@ -93,7 +108,7 @@ extension PlayerController {
             if immediate {
                 loadLyrics()
             } else if !showCachedLyrics(for: track) {
-                if showsLyrics { lyrics = .loading }
+                if showsLyrics, lyrics == .idle { lyrics = .loading }
                 deferLyrics = true
             }
         }
@@ -109,15 +124,26 @@ extension PlayerController {
     /// Shows lyrics already in memory or marks an episode unavailable without waiting on sound
     private func showCachedLyrics(for track: Track) -> Bool {
         let id = track.id
-        if lyricsFor == id { return true }
+        let picked = lyricsPicks[id].untimed
+        if lyricsFor == id {
+            let alreadyWordSynced: Bool = if case .loaded(let shown) = lyrics { shown.isWordSynced } else { false }
+            let needsUpgrade = showsLyrics && !lyricsWordsChecked && !alreadyWordSynced && !track.isEpisode && picked.source == nil
+            if !needsUpgrade { return true }
+        }
         if track.isEpisode {
             lyricsFor = id
+            lyricsWordsChecked = true
             lyrics = .unavailable
             return true
         }
-        if let cached = lyricsCache[id] {
+        if let cached = lyricsCache.value(for: id), cached.picked == picked {
+            if cached.needsWordUpgrade(wordsPreferred: showsLyrics) {
+                if let shown = cached.lyrics { lyrics = .loaded(shown) }
+                return false
+            }
             lyricsFor = id
-            lyrics = cached.map(LyricsState.loaded) ?? .unavailable
+            lyricsWordsChecked = cached.wordsChecked
+            lyrics = cached.lyrics.map(LyricsState.loaded) ?? .unavailable
             return true
         }
         return false
@@ -199,43 +225,97 @@ extension PlayerController {
             return
         }
         let id = current.id
-        guard lyricsFor != id else { return }
+        let wordsPreferred = showsLyrics
+        let picked = lyricsPicks[id].untimed
+        let alreadyWordSynced: Bool = if case .loaded(let shown) = lyrics { shown.isWordSynced } else { false }
+        let needsUpgrade = wordsPreferred && !lyricsWordsChecked && !alreadyWordSynced && !current.isEpisode && picked.source == nil
+        guard lyricsFor != id || needsUpgrade else { return }
         lyricsFor = id
+        lyricsWordsChecked = wordsPreferred || current.isEpisode || picked.source != nil
         lyricsLoad?.cancel()
         lyricsLoad = nil
         if current.isEpisode {
             lyrics = .unavailable
             return
         }
-        if let cached = lyricsCache[id] {
-            lyrics = cached.map(LyricsState.loaded) ?? .unavailable
+        let cached = lyricsCache.value(for: id)
+        if let cached, cached.picked == picked, !cached.needsWordUpgrade(wordsPreferred: wordsPreferred) {
+            lyricsWordsChecked = cached.wordsChecked
+            lyrics = cached.lyrics.map(LyricsState.loaded) ?? .unavailable
             return
         }
-        lyrics = .loading
+        let upgradingShown: Bool = if case .loaded = lyrics {
+            needsUpgrade || (cached?.picked == picked && cached?.needsWordUpgrade(wordsPreferred: wordsPreferred) == true && cached?.lyrics != nil)
+        } else {
+            false
+        }
+        if !upgradingShown { lyrics = .loading }
         let offline = !showsLyrics && downloads.constrained
-        let (picked, fetch) = lyricsFetch(for: current, offline: offline)
+        var joined: PrefetchedLyrics?
+        if let ahead = lyricsAhead.removeValue(forKey: id) {
+            if !offline, ahead.picked == picked, ahead.wordsPreferred || !wordsPreferred {
+                joined = ahead
+            } else {
+                ahead.task.cancel()
+            }
+        }
+        let fetchedPick: LyricsPick
+        let fetch: @Sendable () async -> Result<LyricsFetchOutcome, any Error>
+        if let joined {
+            let joinedTask = joined.task
+            fetchedPick = joined.picked
+            fetch = {
+                await withTaskCancellationHandler {
+                    await joinedTask.value
+                } onCancel: {
+                    joinedTask.cancel()
+                }
+            }
+        } else {
+            let planned = lyricsFetch(for: current, offline: offline, wordsPreferred: wordsPreferred)
+            fetchedPick = planned.picked
+            fetch = { await Result { try await planned.fetch() } }
+        }
         lyricsLoad = Task { [weak self] in
-            let fetched = await Result { try await fetch() }
-            let result = fetched.map { $0.lyrics }
+            let fetched = await fetch()
             guard let self else { return }
             // Once the state below settles: `prefetchSung` waited for these, or asks itself after a failure.
             defer { prefetchSung() }
             // Kept even when the song has changed meanwhile, for when it plays again.
-            if case .success(let found) = fetched { remember(found.lyrics, for: id, picked: picked, provisional: found.provisional) }
+            if case .success(let found) = fetched {
+                remember(
+                    found.lyrics, for: id, picked: fetchedPick, provisional: found.provisional,
+                    wordsChecked: found.wordsChecked, cacheToDisk: found.cacheToDisk
+                )
+            }
             guard !Task.isCancelled, lyricsFor == id else { return }
             lyricsLoad = nil
-            switch result {
+            switch fetched {
             case .success(let found):
-                lyrics = found.map(LyricsState.loaded) ?? (offline ? .idle : .unavailable)
+                lyricsWordsChecked = found.wordsChecked
+                lyrics = found.lyrics.map(LyricsState.loaded) ?? (offline ? .idle : .unavailable)
                 // A picked source's none may be a failure, so asked again when shown
-                if offline || found == nil && picked.source != nil { lyricsFor = nil }
+                if offline || found.lyrics == nil && fetchedPick.source != nil {
+                    lyricsFor = nil
+                    lyricsWordsChecked = false
+                }
                 // Shown or out of Low Data Mode while reading the phone, so asked of the network now
                 if offline, wantsLyrics { loadLyrics() }
             case .failure(let error):
                 // Asked again when next shown.
                 lyricsFor = nil
+                lyricsWordsChecked = false
+                if case .loaded = lyrics, upgradingShown { return }
                 lyrics = .failed(String(localized: "Couldn't load lyrics: \(sentence(for: error))"))
             }
+        }
+    }
+
+    /// Cancels in-flight next-song lyrics prefetches, optionally sparing `id`
+    func cancelPrefetchLyrics(except keepID: String? = nil) {
+        for (id, ahead) in lyricsAhead where id != keepID {
+            ahead.task.cancel()
+            lyricsAhead[id] = nil
         }
     }
 
@@ -245,22 +325,60 @@ extension PlayerController {
         guard wantsLyrics else { return }
         let song = localStream(track.id) == nil ? songVersion(for: track.id) ?? track : track
         let id = song.id
-        guard id != current?.id, lyricsCache[id] == nil, lyricsAhead.insert(id).inserted else { return }
-        let (picked, fetch) = lyricsFetch(for: song)
-        Task { [weak self] in
+        let wordsPreferred = showsLyrics
+        let picked = lyricsPicks[id].untimed
+        guard id != current?.id else { return }
+        if let cached = lyricsCache.peek(id), cached.picked == picked,
+           !cached.needsWordUpgrade(wordsPreferred: wordsPreferred) {
+            return
+        }
+        if let existing = lyricsAhead[id] {
+            if existing.picked == picked, existing.wordsPreferred || !wordsPreferred { return }
+            existing.task.cancel()
+            lyricsAhead[id] = nil
+        }
+        let (fetchedPick, fetch) = lyricsFetch(for: song, wordsPreferred: wordsPreferred)
+        lyricsAheadSerial += 1
+        let token = lyricsAheadSerial
+        let task = Task<Result<LyricsFetchOutcome, any Error>, Never> { [weak self] in
             // Not `try?`, which would fold a song without lyrics into a failure.
             let result = await Result { try await fetch() }
-            self?.lyricsAhead.remove(id)
-            if case .success(let found) = result { self?.remember(found.lyrics, for: id, picked: picked, provisional: found.provisional) }
-            self?.prefetchSung()
+            guard let self else { return result }
+            // Only populate when still owned as a prefetch, a joined `loadLyrics` handles its own result
+            guard lyricsAhead[id]?.token == token else { return result }
+            lyricsAhead[id] = nil
+            if !Task.isCancelled, case .success(let found) = result {
+                remember(
+                    found.lyrics, for: id, picked: fetchedPick, provisional: found.provisional,
+                    wordsChecked: found.wordsChecked, cacheToDisk: found.cacheToDisk
+                )
+            }
+            prefetchSung()
+            return result
         }
+        lyricsAhead[id] = PrefetchedLyrics(token: token, picked: fetchedPick, wordsPreferred: wordsPreferred, task: task)
+    }
+
+    func nextLyricsDiskGeneration() -> UInt64 {
+        lyricsDiskGeneration += 1
+        return lyricsDiskGeneration
     }
 
     /// A picked source's none isn't kept, as its fetch never throws so it may be a failure
-    func remember(_ found: Lyrics?, for id: String, picked: LyricsPick, provisional: Bool = false) {
+    func remember(
+        _ found: Lyrics?, for id: String, picked: LyricsPick, provisional: Bool = false,
+        wordsChecked: Bool = true, cacheToDisk: Bool = true
+    ) {
         guard lyricsPicks[id].untimed == picked, found != nil || picked.source == nil, !provisional else { return }
-        lyricsCache.keep(found, for: id, limit: Self.lyricsCacheLimit)
-        downloads.keepLyrics(found, for: id)
+        let checked = wordsChecked || found?.isWordSynced == true
+        lyricsCache.set(CachedLyrics(lyrics: found, picked: picked, wordsChecked: checked), for: id)
+        if cacheToDisk {
+            let generation = nextLyricsDiskGeneration()
+            let disk = lyricsDiskCache
+            Task { await disk.save(found, for: id, picked: picked, wordsChecked: checked, generation: generation) }
+        }
+        // Never persist a line-only Lock Screen fetch to downloads, which have no wordsChecked flag
+        if checked { downloads.keepLyrics(found, for: id) }
     }
 
     func loadRating(of id: String) {

@@ -64,6 +64,7 @@ extension PlayerController {
         episodeSaving.flush { saveEpisodes() }
         segmentSaving.flush { saveSegments() }
         automixSaving.flush { saveAutomix() }
+        songVersionsSaving.flush { saveSongVersions() }
         history.saveNow()
         recorder.addToReplay(plays: 0)
         settings.saveNow()
@@ -105,9 +106,10 @@ extension PlayerController {
         followQuality()
         if let saved = session.stream, saved.quality == qualityInForce {
             let age = Duration.seconds(Date.now.timeIntervalSince(saved.resolved))
-            // Only with half its hour left, so it still covers a play well after launch; not if the clock was set
-            // back, which would keep it fresh for ever.
-            if age >= .zero, age < StreamPrefetcher.freshFor / 2 { prefetcher.store(track.id, .init(stream: saved.stream, resolvedAt: .now - age, epoch: prefetcher.epoch)) }
+            // Reuse saved streams for up to 3 hours, skipping future-dated timestamps from a wound-back clock
+            if age >= .zero, age < StreamPrefetcher.freshFor {
+                prefetcher.store(track.id, .init(stream: saved.stream, resolvedAt: .now - age, epoch: prefetcher.epoch))
+            }
         }
         current = track
         applySpeed()
@@ -119,12 +121,10 @@ extension PlayerController {
     }
 
     /// The rating loads only if none has been set or loaded since `rating`, the rating generation at restore.
+    /// Leaves a paused restored track untouched on the wire until the user presses Play.
     func warmUp(_ restored: Track?, rating: UInt64) {
         preparePremium()
         guard let restored, current?.id == restored.id else { return }
         if ratingGeneration == rating { loadRating(of: restored.id) }
-        // So the first play needn't wait on YouTube, nor on googlevideo's first answer
-        guard isStopped else { return }
-        resolveAhead(restored)
     }
 }

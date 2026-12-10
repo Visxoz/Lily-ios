@@ -94,11 +94,11 @@ extension PlayerController {
         }
     }
 
-    /// A partly loaded playlist plays from the page, shuffled with Shuffle, and adds the rest as it arrives; a
-    /// whole page's Shuffle plays its shuffle playlist when it has one.
+    /// A partly loaded track page plays from the page, shuffled with Shuffle, and adds the rest as it arrives, a
+    /// whole page's Shuffle plays its shuffle playlist when it has one
     public func play(_ page: Page, shuffle: Bool = false) async {
         let tracks = page.headerTracks
-        if case .tracks? = page.more, page.header?.playlistId != nil {
+        if case .tracks? = page.more {
             await playPlaylist({ page }, shuffle: shuffle)
             return
         }
@@ -184,10 +184,20 @@ extension PlayerController {
         say(message)
     }
 
-    /// Queues a radio when the last song starts, so playback carries on.
-    func extendWithRadioIfEnding() {
+    /// Past half the track, within 45 s of its end, or 30 s heard when the length is unknown
+    func readyForAutoplayRadio(at position: Double) -> Bool {
+        let length = playback.duration
+        if length > 0 { return position >= length / 2 || length - position <= 45 }
+        return recorder.heardSeconds >= 30
+    }
+
+    /// Queues a radio once the last song has played past halfway or nears its end, so early skips cost nothing
+    func extendWithRadioIfEnding(at position: Double? = nil) {
         guard settings.value.autoplay, repeatMode == .off, queue.peekNext(repeat: repeatMode) == nil,
-              !playback.extending, let seed = queue.current, seed.seedsRadio else { return }
+              !playback.extending, autoplayTriedGeneration != playback.generation,
+              let seed = queue.current, seed.seedsRadio, exhaustedAutoplaySeed != seed.id,
+              readyForAutoplayRadio(at: position ?? currentTime) else { return }
+        autoplayTriedGeneration = playback.generation
         queueRadio(of: seed.id, forAutoplay: true)
     }
 
@@ -207,8 +217,11 @@ extension PlayerController {
             case .success(let tracks):
                 let first = queue.nextId
                 appendUnique(tracks)
-                // Should it still be the radio of this song
-                if forAutoplay, autoplayed?.seed == seed { autoplayed?.entries = first..<queue.nextId }
+                if forAutoplay {
+                    if queue.nextId == first { exhaustedAutoplaySeed = seed }
+                    // Should it still be the radio of this song
+                    if autoplayed?.seed == seed { autoplayed?.entries = first..<queue.nextId }
+                }
                 if skips, queue.nextId > first, let at = queue.currentIndex {
                     let skipped = queue.entries[at]
                     skip(past: skipped.item.id)

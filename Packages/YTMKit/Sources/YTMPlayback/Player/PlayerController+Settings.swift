@@ -43,6 +43,8 @@ extension PlayerController {
         chooser.reset()
         // Streams kept are the old account's, Premium ones too.
         prefetcher.clear()
+        autoplayTriedGeneration = nil
+        exhaustedAutoplaySeed = nil
         preparePremium()
         if let id = current?.id { loadRating(of: id) }
     }
@@ -64,6 +66,8 @@ extension PlayerController {
                 stopFetchingAheadIfBarred()
                 // A load that failed offline or waited out Low Data Mode is asked again
                 if wantsLyrics { loadLyrics() }
+                if !downloads.constrained { runDeferredMarkers() }
+                prefetchSung()
             }
         })
     }
@@ -112,9 +116,14 @@ extension PlayerController {
         }
         downloads.settingsChanged(from: old, to: new)
         // A song not yet played only shows what is on the phone, as at restore.
-        if old.animatedArt != new.animatedArt, !savingPower, let current { nowPlaying?.showMotion(of: current, new.animatedArt, fetching: !isStopped) }
+        if old.animatedArt != new.animatedArt, let current { nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped) }
+        if (old.quality != .high && new.quality == .high) || (old.meteredQuality != .high && new.meteredQuality == .high) {
+            chooser.resetRecheck()
+        }
         if old.shuffle != new.shuffle {
             if new.shuffle != .smart {
+                smartShuffleTask?.cancel()
+                smartShuffleTask = nil
                 queue.removeRecommended()
                 smart.reset()
             }
@@ -169,9 +178,9 @@ extension PlayerController {
         }
     }
 
-    /// Prepares the Premium player script ahead, so the first song doesn't wait for it.
+    /// Prepares the Premium player script ahead, skipped for accounts known to lack Premium
     func preparePremium() {
-        guard signedIn, streamQuality == .high else { return }
+        guard signedIn, streamQuality == .high, !settings.value.noPremium, chooser.status != .notPremium else { return }
         let music = music
         Task { await music.preparePremium() }
     }

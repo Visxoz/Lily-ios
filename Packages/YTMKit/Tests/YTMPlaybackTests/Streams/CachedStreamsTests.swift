@@ -59,7 +59,8 @@ struct CachedStreamsTests {
         await earlier.settle()
         let rig = await started()
         rig.audio.cached["a-251"] = try #require(earlier.playing?.record?())
-        try cache("c", "d", asked: StreamAsk(quality: .normal, premiumPath: false), in: rig)
+        try cache("c", asked: StreamAsk(quality: .low, premiumPath: false), in: rig)
+        try cache("d", asked: StreamAsk(quality: .normal, premiumPath: false), in: rig)
         rig.music.set { $0.failing = ["a"] }
         rig.player.play(songs("a", "b"))
         await rig.settle()
@@ -68,12 +69,30 @@ struct CachedStreamsTests {
 
         rig.player.play(songs("c"))
         await rig.settle()
-        #expect(rig.music.calls.contains("stream c"), "kept at a lower quality")
-        rig.settings.value.quality = .normal
+        #expect(rig.music.calls.contains("stream c"), "kept at low quality, re-asked for high")
         rig.player.play(songs("d"))
         await rig.settle()
         #expect(rig.playing?.cacheKey == "d-251")
-        #expect(!rig.music.calls.contains("stream d"), "as good as now asked")
+        #expect(!rig.music.calls.contains("stream d"), "normal and non-Premium high both pick itag 251")
+    }
+
+    @Test func cachedUploadAndVideoReplaysSkipPlayerRequests() async throws {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        _ = await started(rig)
+        let upload = Track(id: "u", title: "Upload", isUpload: true)
+        await rig.play([upload])
+        rig.audio.cached["u-251"] = try #require(rig.playing?.record?())
+        rig.music.set { $0.calls = [] }
+        await rig.play([upload])
+        #expect(rig.playing?.cacheKey == "u-251")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") }, "upload copy replays with no request")
+
+        try cache("v", asked: StreamAsk(quality: .normal, premiumPath: false), in: rig)
+        rig.music.set { $0.calls = [] }
+        await rig.play([song("v", video: true)])
+        #expect(rig.playing?.cacheKey == "v-251")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") }, "video normal copy serves high with no request")
     }
 
     @Test func signedInOnlyACopyFromThePremiumPathPlaysWithNoRequestAndThePlayStillReports() async throws {
@@ -166,5 +185,23 @@ struct CachedStreamsTests {
             _ = try await Task.detached { try await missing() }.value
         }
         #expect(rig.music.calls.isEmpty)
+    }
+
+    @Test func freeAccountUploadAtHighQualityIsNotDowngradedToNormalCachedCopy() async throws {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        _ = await started(rig)
+        rig.player.chooser.seed(known: false, none: true)
+        try cache("u", asked: StreamAsk(quality: .normal, premiumPath: true), in: rig)
+        let upload = Track(id: "u", title: "Upload", isUpload: true)
+
+        await rig.play([upload])
+        #expect(rig.music.calls.contains("premium u"), "free account upload at High resolves 256 kbps instead of reusing Normal copy")
+
+        // Once cached at High, replays serve from cache with zero requests
+        rig.audio.cached["u-251"] = try #require(rig.playing?.record?())
+        rig.music.set { $0.calls = [] }
+        await rig.play([upload])
+        #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") })
     }
 }

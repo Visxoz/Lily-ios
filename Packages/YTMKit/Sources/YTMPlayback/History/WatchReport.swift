@@ -60,8 +60,8 @@ struct WatchReport {
         let heard = !stretches.isEmpty
         let due = switch flush {
         case .due: heard && elapsed >= nextAt
-        case .now: heard
-        case .last: true
+        // Skip an empty final ping when pause or a scheduled ping already flushed every stretch
+        case .now, .last: heard
         }
         guard due, let ping else { return nil }
         let watched = Watched(stretches: stretches, position: position, elapsed: elapsed, paused: paused, last: flush == .last)

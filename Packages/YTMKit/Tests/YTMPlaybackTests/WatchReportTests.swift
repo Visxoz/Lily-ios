@@ -81,8 +81,16 @@ struct WatchReportTests {
         rig.player.next()
         await rig.settle()
         await rig.soundStarts()
+        #expect(rig.music.calls.filter { $0.hasPrefix("watchtime") }.count == 1, "skips empty final=1 ping when pause already flushed")
+
+        // Playing further without pausing still sends a final=1 ping with the new stretch
+        rig.player.onTick()
+        rig.audio.currentTime = 0.4
+        rig.player.onTick()
+        rig.player.stop()
+        await rig.settle()
         let last = try #require(rig.music.calls.last { $0.hasPrefix("watchtime") })
-        #expect(last.contains("final=1") && !last.contains("st="), "the next play's start ends this one")
+        #expect(last.contains("final=1") && last.contains("st=0.000&et=0.400"))
     }
 
     @Test func anOldPlaysWatchTimeNeverGoesOutAfterTheAccountChanges() async throws {

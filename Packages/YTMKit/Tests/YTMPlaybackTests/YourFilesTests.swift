@@ -1,4 +1,6 @@
 import AudioToolbox
+import CoreGraphics
+import CryptoKit
 import Foundation
 import Testing
 @testable import YTMAudio
@@ -115,7 +117,8 @@ struct YourFilesTests {
     @Test func withoutReplayGainYouTubesLoudnessIsAskedOnce() async throws {
         let rig = await started()
         try await add("a", to: rig, gain: nil)
-        #expect(rig.music.calls.filter { $0 == "stream a" }.count == 1)
+        #expect(rig.music.calls.filter { $0 == "loudness a" }.count == 1, "uses minimal loudness endpoint")
+        #expect(!rig.music.calls.contains("stream a"), "never fetches full stream formats for loudness")
         #expect(rig.player.files.stream(for: "a")?.loudnessDb == FakeMusic.stream("a").loudnessDb)
     }
 
@@ -123,7 +126,7 @@ struct YourFilesTests {
         let rig = await started()
         rig.music.set { $0.held.insert("a") }
         let adding = Task { try await add("a", to: rig, gain: nil) }
-        for _ in 0..<500 where !rig.music.calls.contains("stream a") {
+        for _ in 0..<500 where !rig.music.calls.contains("loudness a") {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(rig.store.load([String: YourFile].self, from: .files)?["a"].map { $0.loudness == nil } == true)
@@ -447,5 +450,58 @@ struct YourFilesTests {
         #expect(YourFiles.loudness(replayGain: -4) == 0)
         #expect(YourFiles.loudness(replayGain: -8) == 4)
         #expect(YourFiles.loudness(replayGain: 2) == -6, "a quiet file turned up")
+    }
+
+    /// Minimal FLAC with an embedded front-cover PICTURE block holding a valid JPEG
+    private func flac(jpeg: Data) -> Data {
+        let be = { (value: Int) in (0..<4).reversed().map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+        let mime = Array("image/jpeg".utf8)
+        let pictureBody = be(3) + be(mime.count) + mime + be(0) + [UInt8](repeating: 0, count: 16) + be(jpeg.count) + Array(jpeg)
+        let info: [UInt8] = [0, 0, 0, 34, 0x10, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x0A, 0xC4, 0x40, 0xF0, 0, 0, 0, 0] + [UInt8](repeating: 0, count: 16)
+        let size = pictureBody.count
+        let header: [UInt8] = [0x86, UInt8((size >> 16) & 0xFF), UInt8((size >> 8) & 0xFF), UInt8(size & 0xFF)]
+        return Data(Array("fLaC".utf8) + info + header + pictureBody)
+    }
+
+    @Test func embeddedFileArtworkIsKeptLocallyWithoutNetwork() async throws {
+        let rig = await started()
+        // Offline so any network artwork fetch would be disallowed
+        rig.player.downloads.follow(online: false, metered: false)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let jpeg = try #require(ImagePipeline.jpeg(image))
+        var track = song("a")
+        let artURL = "https://lh3.googleusercontent.com/embedded-cover=w544-h544"
+        track.thumbnail = artURL
+        try await add("a", to: rig, song: track, contents: flac(jpeg: jpeg))
+        await rig.player.files.keepArtwork()
+
+        let canonical = "https://lh3.googleusercontent.com/embedded-cover"
+        let hex = SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+        let saved = rig.store.downloads.appending(path: "Artwork/\(hex)")
+        #expect(saved.exists, "embedded picture saved directly into offline artwork folder at 0 wire bytes")
+        #expect(rig.player.files.artworkDue.isEmpty)
+    }
+
+    @Test func filesWithoutEmbeddedArtworkAreNotReparsedOnRepeatedOfflineReturns() async throws {
+        let rig = await started()
+        rig.player.downloads.follow(online: false, metered: false)
+        try await add("a", to: rig, song: pictured("a"))
+        for _ in 0..<200 where !rig.player.files.embeddedChecked.contains("a") {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(rig.player.files.embeddedChecked.contains("a"), "marked checked after finding no embedded picture")
+        #expect(rig.player.files.artworkDue.contains("a"), "still due for network fetch once online")
+
+        // Second offline return skips FileTags.picture because embeddedChecked already holds "a"
+        await rig.player.files.keepArtwork()
+        #expect(rig.player.files.artworkDue.contains("a"))
+
+        rig.player.files.remove("a")
+        #expect(!rig.player.files.embeddedChecked.contains("a") && !rig.player.files.artworkDue.contains("a"))
     }
 }

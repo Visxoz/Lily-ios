@@ -92,6 +92,7 @@ struct StreamChooserTests {
         let stream = try await chooser.resolve(videoId: "u", wantPremium: true, signedIn: true, quality: .high, upload: true)
         #expect(music.calls == ["premium u"], "never the plain-URL clients")
         #expect(!stream.isPremium && chooser.status == .unknown, "an upload's 256 kbps copy says nothing of Premium")
+        #expect(stream.asked == StreamAsk(quality: .high, premiumPath: true), "so cached uploads hit CachedStreams on replay")
         music.set { $0.calls = [] }
         _ = try await chooser.refresh(videoId: "u", wasPremium: false, itag: 251, cutOff: nil, signedIn: true, quality: .high, upload: true)
         #expect(music.calls == ["suspect", "premium u"], "a fresh URL comes the same way, the player script suspected")
@@ -106,5 +107,108 @@ struct StreamChooserTests {
             let stream = try await chooser.resolve(videoId: id, wantPremium: true, signedIn: true, quality: .high)
             #expect(!stream.isPremium && music.calls == ["premium \(id)", "stream \(id)"], "no cool-off after three")
         }
+    }
+
+    @Test func downloadBatchStopsDoubleResolvingUnknownAccountWithoutMovingStatus() async throws {
+        let music = FakeMusic()
+        let chooser = StreamChooser(music: music)
+        for id in ["a", "b", "c", "d", "e"] {
+            _ = try await chooser.resolve(
+                videoId: id, wantPremium: true, signedIn: true, quality: .high, counting: false, softSkip: true
+            )
+        }
+        #expect(chooser.status == .unknown, "download resolves never change account Premium status")
+        #expect(music.calls.filter { $0.hasPrefix("premium ") } == ["premium a", "premium b", "premium c"], "stops double-resolving after 3 misses")
+        #expect(music.calls.filter { $0.hasPrefix("stream ") } == ["stream a", "stream b", "stream c", "stream d", "stream e"])
+    }
+
+    @Test func musicVideosNeverTriggerNonPremiumRecheck() async throws {
+        let music = FakeMusic()
+        let chooser = StreamChooser(music: music)
+        chooser.seed(known: false, none: true)
+        _ = try await chooser.resolve(videoId: "v", wantPremium: true, signedIn: true, quality: .high, video: true)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(music.calls == ["stream v"], "no background Premium recheck on music videos")
+    }
+
+    @Test func persistedRecheckPreventsLaunchSpamForNonPremiumAccounts() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "premium-recheck-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let music = FakeMusic()
+        let first = StreamChooser(music: music, recheckFile: file)
+        for id in ["a", "b", "c"] {
+            _ = try await first.resolve(videoId: id, wantPremium: true, signedIn: true, quality: .high)
+        }
+        #expect(first.status == .notPremium)
+        let saved = await StreamChooser.readRecheck(from: file)
+        #expect(saved != nil)
+
+        music.set { $0.calls = [] }
+        let second = StreamChooser(music: music, recheckFile: file)
+        second.seed(known: false, none: true, recheckAt: saved)
+        _ = try await second.resolve(videoId: "d", wantPremium: true, signedIn: true, quality: .high)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(music.calls == ["stream d"], "no recheck on launch while persisted timestamp is still ahead")
+    }
+
+    @MainActor
+    @Test func knownNonPremiumAccountSkipsPreparePremium() async {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        var settings = Settings()
+        settings.noPremium = true
+        rig.store.save(settings, to: .settings)
+        _ = await started(rig)
+        await rig.settle()
+        #expect(!rig.music.calls.contains("prepare"))
+    }
+
+    @Test func staleRecheckCompletionIsIgnoredAfterReset() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "premium-recheck-epoch-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let music = FakeMusic()
+        music.set {
+            $0.premium["a"] = true
+            $0.held = ["premium a"]
+        }
+        let chooser = StreamChooser(music: music, recheckFile: file)
+        // Seed as non-Premium with due recheck, triggering background recheck on resolve
+        chooser.seed(known: false, none: true, recheckAt: .distantPast)
+        _ = try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high)
+        for _ in 0..<200 where !music.calls.contains("premium a") {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(music.calls.contains("premium a"))
+
+        // Account changes while recheck is still in flight
+        chooser.reset()
+        #expect(chooser.status == .unknown)
+        music.release("premium a")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(chooser.status == .unknown, "stale recheck from previous epoch does not overwrite status")
+    }
+
+    @MainActor
+    @Test func qualityDowngradeDoesNotResetPersistedPremiumRecheck() async throws {
+        let rig = await started()
+        let future = Date.now.addingTimeInterval(12 * 60 * 60)
+        rig.player.chooser.seed(known: false, none: true, recheckAt: future)
+        let data = try JSONEncoder().encode(future)
+        let file = try #require(rig.player.chooser.recheckFile)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file)
+
+        // Downgrading meteredQuality while quality stays High must keep premium-check.json intact
+        rig.settings.value.quality = .high
+        rig.settings.value.meteredQuality = .normal
+        rig.player.apply(rig.settings.value)
+        rig.settings.value.meteredQuality = .low
+        rig.player.apply(rig.settings.value)
+        #expect(await StreamChooser.readRecheck(from: file) != nil, "downgrade leaves persisted recheck intact")
+
+        // Upgrading meteredQuality to High resets persisted recheck
+        rig.settings.value.meteredQuality = .high
+        rig.player.apply(rig.settings.value)
+        #expect(await StreamChooser.readRecheck(from: file) == nil, "upgrade to High clears persisted recheck")
     }
 }

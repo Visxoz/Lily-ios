@@ -14,6 +14,11 @@ import YTMCore
     private var watch: WatchReport?
     /// In local history so it may reach Replay, cleared if history pauses as it counts
     private var kept = false
+    /// Debounce before sending `nowPlaying` scrobble updates so rapid skipping fires nothing
+    var nowPlayingDelay = Duration.seconds(4)
+    private var nowPlayingPending: Task<Void, Never>?
+    /// Kept across pause and resume so pausing before `nowPlayingDelay` doesn't drop the update for good
+    private var pendingNowPlayingTrack: Track?
 
     var heardSeconds: Double { scrobbler.heardSeconds }
 
@@ -25,6 +30,29 @@ import YTMCore
         self.scrobbling = scrobbling
     }
 
+    isolated deinit {
+        nowPlayingPending?.cancel()
+    }
+
+    /// Cancels a pending debounced `nowPlaying` update, as on skip, stop or new play
+    func cancelNowPlaying() {
+        nowPlayingPending?.cancel()
+        nowPlayingPending = nil
+        pendingNowPlayingTrack = nil
+    }
+
+    /// Stops the timer while paused, keeping the unsent track so resuming can send it
+    func pauseNowPlaying() {
+        nowPlayingPending?.cancel()
+        nowPlayingPending = nil
+    }
+
+    /// Re-arms an unsent `nowPlaying` update after resuming from pause
+    func resumeNowPlaying() {
+        guard nowPlayingPending == nil, let track = pendingNowPlayingTrack else { return }
+        armNowPlaying(track)
+    }
+
     /// `reportToYouTube` adds the song to the account's history so recommendations and Listen again follow, false while history is paused, so only scrobbling hears of it
     /// The last play's time goes first, as gapless, repeat and restart never stop
     func record(_ track: Track, reportToYouTube: Bool, paused: Bool, onScreen: Bool) {
@@ -32,12 +60,7 @@ import YTMCore
         kept = !settings.value.historyPaused
         if kept { history.record(track) }
         scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter))
-        // A task each, so one service's slow answer holds up no other.
-        if !track.isEpisode {
-            for service in scrobbling {
-                Task { await service.nowPlaying(track) }
-            }
-        }
+        scheduleNowPlaying(track, paused: paused)
         guard reportToYouTube else { return }
         let music = music
         let started = ContinuousClock.now
@@ -115,5 +138,35 @@ import YTMCore
     /// An old play's URL never goes out with another account's cookie.
     func forgetWatch() {
         watch = nil
+    }
+
+    private func scheduleNowPlaying(_ track: Track, paused: Bool) {
+        cancelNowPlaying()
+        guard !track.isEpisode, !scrobbling.isEmpty else { return }
+        if nowPlayingDelay <= .zero {
+            sendNowPlaying(track)
+            return
+        }
+        pendingNowPlayingTrack = track
+        guard !paused else { return }
+        armNowPlaying(track)
+    }
+
+    private func armNowPlaying(_ track: Track) {
+        let delay = nowPlayingDelay
+        nowPlayingPending = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, pendingNowPlayingTrack?.id == track.id else { return }
+            nowPlayingPending = nil
+            pendingNowPlayingTrack = nil
+            sendNowPlaying(track)
+        }
+    }
+
+    private func sendNowPlaying(_ track: Track) {
+        // A task each, so one service's slow answer holds up no other
+        for service in scrobbling {
+            Task { await service.nowPlaying(track) }
+        }
     }
 }

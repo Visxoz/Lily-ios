@@ -107,4 +107,50 @@ struct ScrobblerTests {
         let later = scrobbler.takeHeard()
         #expect(later?.seconds == 1)
     }
+
+    @MainActor
+    @Test func nowPlayingScrobbleUpdatesDebounceAndCancelOnSkip() async throws {
+        let rig = await started()
+        rig.player.recorder.nowPlayingDelay = .milliseconds(80)
+        await rig.play(songs("a", "b", "c"))
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "debounced before settle delay")
+
+        // Skip rapidly before the debounce expires
+        rig.player.next()
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
+
+        // Settle on b past the debounce delay
+        try await Task.sleep(for: .milliseconds(120))
+        await rig.yieldToTasks()
+        #expect(await rig.scrobblers[0].nowPlaying == ["b"], "skipped track a never sent nowPlaying")
+    }
+
+    @MainActor
+    @Test func pausingWithinNowPlayingDelayRetainsTrackAndSendsOnResume() async throws {
+        let rig = await started()
+        rig.player.recorder.nowPlayingDelay = .milliseconds(80)
+        await rig.play(songs("a", "b"))
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
+
+        // Pause before delay expires -> timer cancels, nothing sent while paused
+        rig.player.setPaused(true)
+        try await Task.sleep(for: .milliseconds(120))
+        await rig.yieldToTasks()
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "never sends while paused")
+
+        // Resume -> timer re-arms and sends once after delay
+        rig.player.setPaused(false)
+        try await Task.sleep(for: .milliseconds(120))
+        await rig.yieldToTasks()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "resuming sends the deferred nowPlaying update")
+
+        // Pausing and resuming again after it already sent sends nothing extra
+        rig.player.setPaused(true)
+        rig.player.setPaused(false)
+        try await Task.sleep(for: .milliseconds(120))
+        await rig.yieldToTasks()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent at most once per play")
+    }
 }

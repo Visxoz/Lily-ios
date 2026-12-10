@@ -17,10 +17,12 @@ struct SegmentMemory: Codable, Sendable {
 
     var entries: [String: Entry] = [:]
 
-    /// Missing, short of the kinds wanted or old, a clock put back counting as old
-    func needs(_ id: String, _ wanted: Set<SegmentCategory>, downloaded: Bool, now: Date = .now) -> Bool {
-        guard let entry = entries[id], entry.asked.isSuperset(of: wanted) else { return true }
-        return !downloaded && !(0..<Self.freshFor).contains(now.timeIntervalSince(entry.fetched))
+    /// Categories still to ask for, empty when the kept answer is fresh and covers every one wanted
+    func missing(for id: String, wanted: Set<SegmentCategory>, downloaded: Bool, now: Date = .now) -> Set<SegmentCategory> {
+        guard let entry = entries[id] else { return wanted }
+        let fresh = downloaded || (0..<Self.freshFor).contains(now.timeIntervalSince(entry.fetched))
+        guard fresh else { return wanted }
+        return wanted.subtracting(entry.asked)
     }
 
     /// Past the limit the oldest goes, never a download's
@@ -69,22 +71,33 @@ extension PlayerController {
         return settings.value.skipSegments.filter { $0.forEpisodes == track.isEpisode }
     }
 
-    /// Ahead of play, so it never holds a start back
+    /// Ahead of play, so it never holds a start back, asks only for categories missing from a fresh cached answer
     func fetchSegments(for track: Track) {
         let id = track.id
         let wanted = segmentCategories(for: track)
-        guard !wanted.isEmpty, downloads.online != false, !downloads.constrained, !files.holds(id), !skipping.asking.contains(id),
-              skipping.memory.needs(id, wanted, downloaded: downloads.index.songs[id] != nil) else { return }
+        let downloaded = downloads.index.songs[id] != nil
+        let toAsk = skipping.memory.missing(for: id, wanted: wanted, downloaded: downloaded)
+        guard !toAsk.isEmpty, downloads.online != false, !downloads.constrained, !files.holds(id), !skipping.asking.contains(id) else { return }
         skipping.asking.insert(id)
         let music = music
         Task { [weak self] in
-            let result = await Result { try await music.skipSegments(videoId: id, categories: wanted) }
+            let result = await Result { try await music.skipSegments(videoId: id, categories: toAsk) }
             guard let self else { return }
             skipping.asking.remove(id)
             switch result {
             case .success(let found):
                 let downloads = downloads
-                skipping.memory.keep(.init(fetched: .now, asked: wanted, segments: found), for: id) { downloads.index.songs[$0] != nil }
+                let now = Date.now
+                let existing = skipping.memory.entries[id].flatMap { entry in
+                    let fresh = downloads.index.songs[id] != nil || (0..<SegmentMemory.freshFor).contains(now.timeIntervalSince(entry.fetched))
+                    return fresh ? entry : nil
+                }
+                let asked = (existing?.asked ?? []).union(toAsk)
+                let merged = ((existing?.segments ?? []).filter { !toAsk.contains($0.category) } + found)
+                    .sorted { $0.start < $1.start }
+                // Keep the older timestamp so previously fetched categories still age out on schedule
+                let fetched = existing.map { min($0.fetched, now) } ?? now
+                skipping.memory.keep(.init(fetched: fetched, asked: asked, segments: merged), for: id) { downloads.index.songs[$0] != nil }
                 saveSegmentsSoon()
                 // Asks again should a kind have been turned on while this was out
                 if let current, current.id == id {
@@ -133,6 +146,7 @@ extension PlayerController {
             shown = entry.segments.filter { segment in
                 wanted.contains(segment.category) && (length <= 0 || segment.length.map { abs($0 - length) <= Self.segmentLengthSlack } ?? true)
             }
+            .sorted { $0.start < $1.start }
             .joined()
         }
         if segments != shown { segments = shown }

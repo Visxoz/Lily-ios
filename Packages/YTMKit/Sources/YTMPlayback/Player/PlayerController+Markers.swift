@@ -3,25 +3,73 @@ import os
 import YTMCore
 
 extension PlayerController {
-    private static let markersLimit = 32
-
-    /// Only while the scrubber or chapters show, so unseen songs are never asked about
-    public func loadMarkers() {
-        guard let id = current?.id, markersFor != id else { return }
-        markersFor = id
+    /// Only while the scrubber or chapters show, skipping uploads, local files and Low Data Mode, and deferring
+    /// songs until sound starts plus `markersDelay` so rapid skipping fetches nothing
+    public func loadMarkers(force: Bool = false) {
+        guard let track = current, markersFor != track.id else { return }
+        let id = track.id
+        let retrying = force || markersError != nil
         markersError = nil
         markersLoad?.cancel()
-        if let cached = markersCache[id] {
+        markersLoad = nil
+        if track.isUpload || files.holds(id) {
+            deferredMarkers = nil
+            markersFor = id
+            markers = .empty
+            return
+        }
+        if let cached = markersCache.value(for: id) {
+            deferredMarkers = nil
+            markersFor = id
             markers = cached
             return
         }
+        guard !downloads.constrained else {
+            deferredMarkers = id
+            if markers == nil { markers = .empty }
+            return
+        }
+        if !retrying, !track.isEpisode, markersDelay > .zero, !playback.started {
+            deferredMarkers = id
+            return
+        }
+        deferredMarkers = nil
+        let delay: Duration = retrying || (track.isEpisode && (isStopped || !isPlaying)) ? .zero : markersDelay
+        startMarkersLoad(for: track, delay: delay)
+    }
+
+    /// Runs a markers request deferred before first sound or during Low Data Mode once conditions clear
+    func runDeferredMarkers() {
+        guard let id = deferredMarkers, let track = current, track.id == id else { return }
+        guard markersFor != id, !downloads.constrained else { return }
+        if !track.isEpisode, markersDelay > .zero, !playback.started { return }
+        deferredMarkers = nil
+        let delay: Duration = track.isEpisode && (isStopped || !isPlaying) ? .zero : markersDelay
+        startMarkersLoad(for: track, delay: delay)
+    }
+
+    private func startMarkersLoad(for track: Track, delay: Duration) {
+        let id = track.id
+        markersFor = id
+        if markers == .empty { markers = nil }
+        let includeChapters = track.isEpisode
         let music = music
         markersLoad = Task { [weak self] in
-            let result = await Result { try await music.markers(videoId: id) }
-            guard let self else { return }
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard let self, !Task.isCancelled, markersFor == id else { return }
+            guard !downloads.constrained else {
+                markersFor = nil
+                markersLoad = nil
+                deferredMarkers = id
+                if markers == nil { markers = .empty }
+                return
+            }
+            let result = await Result { try await music.markers(videoId: id, includeChapters: includeChapters) }
+            guard !Task.isCancelled else { return }
             // Kept even if the song changed meanwhile, for when it plays again
-            if case .success(let found) = result { markersCache.keep(found, for: id, limit: Self.markersLimit) }
-            guard !Task.isCancelled, markersFor == id else { return }
+            if case .success(let found) = result { markersCache.set(found, for: id) }
+            guard markersFor == id else { return }
+            markersLoad = nil
             switch result {
             case .success(let found): markers = found
             case .failure(let error):
@@ -32,13 +80,5 @@ extension PlayerController {
                 Logger.playback.debug("could not load the song's markers: \(message, privacy: .public)")
             }
         }
-    }
-}
-
-extension Dictionary {
-    mutating func keep(_ value: Value, for key: Key, limit: Int) {
-        if count >= limit, index(forKey: key) == nil { removeAll() }
-        // Not the subscript, where a nil value removes the entry
-        updateValue(value, forKey: key)
     }
 }

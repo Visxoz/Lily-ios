@@ -16,7 +16,8 @@ extension PlayerControllerTests {
         #expect(!second.player.isPlaying)
         #expect(second.audio.played.isEmpty, "nothing loads until played")
         await second.settle()
-        #expect(second.audio.warmed.contains { $0.id.hasPrefix("b#") }, "only its start fetched ahead")
+        #expect(second.audio.warmed.isEmpty, "paused restore at launch warms nothing over the wire")
+        #expect(!second.music.calls.contains("stream b"))
         second.player.togglePlayPause()
         await second.settle()
         let resumed = try #require(second.audio.played.last)
@@ -24,17 +25,35 @@ extension PlayerControllerTests {
         #expect(!second.music.calls.contains("stream b"), "the last launch's stream plays without asking again")
     }
 
-    @Test func asksAgainForAStaleOrFutureDatedSavedStream() async throws {
+    @Test func reusesSavedStreamsUpToThreeHoursAndDefersStaleResolveUntilPlay() async throws {
         var queue = Queue<Track>(seed: 1)
         queue.set(items: songs("a"), start: 0, shuffle: false)
-        for resolved in [Date.now.addingTimeInterval(-2 * 60 * 60), .now.addingTimeInterval(60)] {
+
+        // Two hours old is still within the 3-hour window and replays with zero `/player` calls
+        let freshRig = Rig()
+        var fresh = try #require(SessionSnapshot(queue, position: 0, duration: 200))
+        fresh.stream = .init(stream: FakeMusic.stream("a"), resolved: .now.addingTimeInterval(-2 * 60 * 60), quality: .high)
+        freshRig.store.save(fresh, to: .session)
+        await freshRig.player.start()
+        await freshRig.settle()
+        #expect(freshRig.music.calls.isEmpty, "paused restore hits nothing on the wire")
+        freshRig.player.togglePlayPause()
+        await freshRig.settle()
+        #expect(!freshRig.music.calls.contains("stream a"), "2-hour-old saved stream still plays without asking")
+
+        // Past 3 hours or future-dated stays quiet while paused, then resolves on Play
+        for resolved in [Date.now.addingTimeInterval(-4 * 60 * 60), .now.addingTimeInterval(60)] {
             let rig = Rig()
             var snapshot = try #require(SessionSnapshot(queue, position: 0, duration: 200))
             snapshot.stream = .init(stream: FakeMusic.stream("a"), resolved: resolved, quality: .high)
             rig.store.save(snapshot, to: .session)
             await rig.player.start()
             await rig.settle()
-            #expect(rig.music.calls.contains("stream a"), "resolved ahead at launch")
+            #expect(!rig.music.calls.contains("stream a"), "paused launch does not resolve stale stream")
+            #expect(rig.audio.warmed.isEmpty)
+            rig.player.togglePlayPause()
+            await rig.settle()
+            #expect(rig.music.calls.contains("stream a"), "resolved once the user presses Play")
         }
     }
 

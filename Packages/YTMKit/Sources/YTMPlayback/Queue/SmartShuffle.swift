@@ -22,12 +22,17 @@ struct SmartShuffle {
     /// IDs in the queue or recently played; rebuilt only when the queue's revision changes.
     private var known: Set<String> = []
     private var knownRevision: Int?
+    /// Seeds YouTube already answered for, so exhausted seeds aren't re-fetched on every song start
+    private var triedSeeds: Set<String> = []
+    private var pendingSeed: String?
 
     mutating func reset() {
         generation += 1
         fetching = false
         pool.removeAll()
         gap = 0
+        triedSeeds.removeAll()
+        pendingSeed = nil
     }
 
     /// Returns the seed of a batch to ask for when the pool ran dry, and marks it as being fetched. `blocked` is
@@ -70,8 +75,9 @@ struct SmartShuffle {
             index += 1
         }
         knownRevision = queue.revision
-        guard dry, let seed = Self.seed(queue, blocked) else { return nil }
+        guard dry, let seed = Self.seed(queue, blocked, excluding: triedSeeds) else { return nil }
         fetching = true
+        pendingSeed = seed
         return seed
     }
 
@@ -80,6 +86,9 @@ struct SmartShuffle {
     mutating func receive(_ tracks: [Track]?, generation: UInt64, blocked: Blocked) -> Bool {
         guard generation == self.generation else { return false }
         fetching = false
+        let seed = pendingSeed
+        pendingSeed = nil
+        if tracks != nil, let seed { triedSeeds.insert(seed) }
         pool += (tracks ?? []).filter { !known.contains($0.id) && !blocked.has($0) }
         return !pool.isEmpty
     }
@@ -92,12 +101,16 @@ struct SmartShuffle {
         return nil
     }
 
-    /// Never a blocked artist's song, whose radio would be mostly theirs.
-    private static func seed(_ queue: Queue<Track>, _ blocked: Blocked) -> String? {
+    /// Never a blocked artist's song or one already tried in this queue
+    private static func seed(_ queue: Queue<Track>, _ blocked: Blocked, excluding tried: Set<String>) -> String? {
         let entries = queue.entries
         // Shuffled first, so the block check usually runs once rather than over a long queue.
         return entries.indices.filter { !entries[$0].isRecommended }.shuffled()
-            .first { entries[$0].item.seedsRadio && !blocked.has(entries[$0].item) }.map { entries[$0].item.id }
+            .first {
+                let track = entries[$0].item
+                return !tried.contains(track.id) && track.seedsRadio && !blocked.has(track)
+            }
+            .map { entries[$0].item.id }
     }
 }
 
@@ -113,9 +126,12 @@ extension PlayerController {
         guard let seed else { return }
         let generation = smart.generation
         let music = music
-        Task { [weak self] in
+        smartShuffleTask?.cancel()
+        smartShuffleTask = Task { [weak self] in
             let result = await Result { try await music.radio(videoId: seed) }
             guard let self else { return }
+            if smart.generation == generation { smartShuffleTask = nil }
+            guard !Task.isCancelled else { return }
             if case .failure(let error) = result {
                 Logger.playback.debug("smart shuffle could not fetch recommendations: \(sentence(for: error), privacy: .public)")
             }

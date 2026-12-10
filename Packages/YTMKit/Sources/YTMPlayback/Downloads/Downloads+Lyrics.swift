@@ -19,6 +19,8 @@ import YTMCore
     var pause = Duration.seconds(10)
     /// One song's at a time, once the audio is done
     var loading: Task<Void, Never>?
+    /// Monotonic generation so a cancelled or superseded fetch never clobbers a newer one
+    var loadingGeneration: UInt64 = 0
     /// Its fetch honours a source picked by hand
     weak var player: PlayerController?
     private let directory: URL
@@ -101,9 +103,10 @@ extension Downloads {
         if !onScreen { lyrics.loading?.cancel() }
     }
 
-    /// One song then the next, never while audio downloads, `reconcile` checks the network
+    /// One song then the next, never while audio downloads or in Low Data Mode, `reconcile` checks the network
     func fetchLyrics() {
-        guard lyrics.onScreen, !lyrics.halted, progress.isEmpty, lyrics.loading == nil, !music.lyricsHeld(since: .now), let player = lyrics.player
+        guard lyrics.onScreen, !constrained, !lyrics.halted, progress.isEmpty, lyrics.loading?.isCancelled != false,
+              !music.lyricsHeld(since: .now), let player = lyrics.player
         else { return }
         let due = { [lyrics] (id: String) in !lyrics.saved.contains(id) && !lyrics.asked.contains(id) }
         let pending = index.songs.keys.filter(due) + files.files.keys.filter(due)
@@ -111,35 +114,42 @@ extension Downloads {
         guard let id = pending.first(where: { !lyrics.failed.contains($0) }) ?? pending.first,
               let song = index.songs[id]?.track ?? files.files[id]?.track
         else { return }
-        // The player's cached lyrics need no request
-        if let held = player.lyricsCache[id] {
+        // The player's cached lyrics need no request when already word-checked for the current pick
+        if let held = player.lyricsCache.peek(id),
+           held.picked == player.lyricsPicks[id].untimed,
+           !held.needsWordUpgrade(wordsPreferred: true) {
             lyrics.asked.insert(id)
-            keepLyrics(held, for: id)
+            keepLyrics(held.lyrics, for: id)
             return fetchLyrics()
         }
+        lyrics.loadingGeneration += 1
+        let generation = lyrics.loadingGeneration
         let (picked, fetch) = player.lyricsFetch(for: song)
         lyrics.loading = Task { [weak self] in
             let result = await Result { try await fetch() }
-            guard let self else { return }
-            if !Task.isCancelled {
-                switch result {
-                case .success(let found) where found.provisional:
-                    // Held sites weren't asked, so it's asked again once downloads resume
-                    lyrics.failed.insert(id)
-                    lyrics.halted = true
-                case .success(let found):
-                    // A pick changed meanwhile is asked again
-                    guard lyrics.player?.lyricsPicks[id].untimed == picked else { break }
-                    lyrics.asked.insert(id)
-                    if found.lyrics != nil || picked.source == nil { keepLyrics(found.lyrics, for: id) }
-                case .failure:
-                    lyrics.failed.insert(id)
-                    lyrics.halted = true
-                }
-                try? await Task.sleep(for: lyrics.pause)
+            guard let self, lyrics.loadingGeneration == generation else { return }
+            guard !Task.isCancelled else {
+                lyrics.loading = nil
+                return
             }
+            switch result {
+            case .success(let found) where found.provisional:
+                // Held sites weren't asked, so it's asked again once downloads resume
+                lyrics.failed.insert(id)
+                lyrics.halted = true
+            case .success(let found):
+                // A pick changed meanwhile is asked again
+                guard lyrics.player?.lyricsPicks[id].untimed == picked else { break }
+                lyrics.asked.insert(id)
+                if found.lyrics != nil || picked.source == nil { keepLyrics(found.lyrics, for: id) }
+            case .failure:
+                lyrics.failed.insert(id)
+                lyrics.halted = true
+            }
+            try? await Task.sleep(for: lyrics.pause)
+            guard lyrics.loadingGeneration == generation else { return }
             lyrics.loading = nil
-            reconcile()
+            if !Task.isCancelled { reconcile() }
         }
     }
 

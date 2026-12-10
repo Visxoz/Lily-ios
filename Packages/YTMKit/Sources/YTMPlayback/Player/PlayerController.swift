@@ -5,6 +5,27 @@ import os
 import YTMAudio
 import YTMCore
 
+/// Cached in-memory lyrics alongside the pick and whether word-sync sites were checked
+struct CachedLyrics: Equatable, Sendable {
+    let lyrics: Lyrics?
+    let picked: LyricsPick
+    let wordsChecked: Bool
+
+    func needsWordUpgrade(wordsPreferred: Bool) -> Bool {
+        wordsPreferred && !wordsChecked && lyrics?.isWordSynced != true
+    }
+}
+
+/// In-flight next-song lyrics prefetch, joined by `loadLyrics` on skip when pick and word preference match
+struct PrefetchedLyrics: Sendable {
+    let token: UInt64
+    let picked: LyricsPick
+    let wordsPreferred: Bool
+    let task: Task<Result<LyricsFetchOutcome, any Error>, Never>
+
+    var isCancelled: Bool { task.isCancelled }
+}
+
 /// The playing song's 3:4 moving art, a Canvas or its album's cover: its first frame, shown until the clip draws, and
 /// the clip once on the phone. Named as its source, which another song may share.
 public struct MotionClip: Sendable {
@@ -44,11 +65,17 @@ public struct MotionClip: Sendable {
     public internal(set) var lyrics = LyricsState.idle
     /// Set while lyrics are on screen, so they load for each song.
     public var showsLyrics = false {
-        didSet { if showsLyrics, !oldValue { loadLyrics() } }
+        didSet {
+            if showsLyrics, !oldValue { loadLyrics() }
+            if !wantsLyrics { cancelPrefetchLyrics() }
+        }
     }
     /// Set while the lock screen shows the sung line, so they load off screen too, in Low Data Mode only from the phone
     public var feedsLyrics = false {
-        didSet { if feedsLyrics, !oldValue { loadLyrics() } }
+        didSet {
+            if feedsLyrics, !oldValue { loadLyrics() }
+            if !wantsLyrics { cancelPrefetchLyrics() }
+        }
     }
     var wantsLyrics: Bool { showsLyrics || feedsLyrics && !downloads.constrained }
     /// Lyrics sources and timing set by hand, for every song
@@ -95,6 +122,10 @@ public struct MotionClip: Sendable {
     var savingPower = false {
         didSet { powerChanged() }
     }
+    /// Reduce Motion enabled, turns off animated art so no motion clips are fetched
+    var reduceMotion = false {
+        didSet { if reduceMotion != oldValue { powerChanged() } }
+    }
 
     /// Messages for the user. One consumer, which must live as long as the player: cancelling the loop that reads
     /// it ends the stream for good.
@@ -122,6 +153,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let store: FileStore
     @ObservationIgnored let chooser: StreamChooser
     @ObservationIgnored let recorder: PlayRecorder
+    @ObservationIgnored let lyricsDiskCache: LyricsCache
+    @ObservationIgnored let songVersionsFile: URL
     public let downloads: Downloads
     public let replay: ReplayStore
     @ObservationIgnored var nowPlaying: NowPlayingCenter?
@@ -136,6 +169,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var prefetcher = StreamPrefetcher()
     @ObservationIgnored var smart = SmartShuffle()
     @ObservationIgnored var songVersions = SongVersionSwapper()
+    @ObservationIgnored let songVersionsSaving = Debounce(after: .seconds(5))
     /// Nil until `start` reads them, and while their file is locked
     @ObservationIgnored var versionPicks: VersionPicks?
     @ObservationIgnored var heard = HeardSongs()
@@ -149,15 +183,29 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let sessionSaving = Debounce()
     /// The song whose lyrics are shown or loading.
     @ObservationIgnored var lyricsFor: String?
-    /// Nil for songs without lyrics. Failures are never kept.
-    @ObservationIgnored var lyricsCache: [String: Lyrics?] = [:]
-    static let lyricsCacheLimit = 32
-    /// Songs whose lyrics are being fetched ahead, so each is asked for once.
-    @ObservationIgnored var lyricsAhead: Set<String> = []
+    /// True once the active or completed lyrics load for `lyricsFor` checked word-sync sites
+    @ObservationIgnored var lyricsWordsChecked = false
+    /// Monotonic generation passed into `LyricsCache` writes and removals so out-of-order tasks never clobber newer ones
+    @ObservationIgnored var lyricsDiskGeneration: UInt64 = 0
+    @ObservationIgnored var lyricsAheadSerial: UInt64 = 0
+    /// Nil lyrics for songs without any, failures are never kept
+    @ObservationIgnored var lyricsCache = LRUCache<String, CachedLyrics>(limit: lyricsCacheLimit)
+    static let lyricsCacheLimit = 64
+    /// Songs whose lyrics are being fetched ahead, tracked so stale prefetches cancel or join on skip
+    @ObservationIgnored var lyricsAhead: [String: PrefetchedLyrics] = [:]
     /// The song whose markers are shown or loading
     @ObservationIgnored var markersFor: String?
     /// Failures are never kept
-    @ObservationIgnored var markersCache: [String: Markers] = [:]
+    @ObservationIgnored var markersCache = LRUCache<String, Markers>(limit: markersCacheLimit)
+    static let markersCacheLimit = 64
+    /// Track waiting for first sound before its markers load
+    @ObservationIgnored var deferredMarkers: String?
+    /// Whether Now Playing is currently visible on screen
+    @ObservationIgnored var nowPlayingVisible = false
+    /// Generation that already fired its deferred autoplay radio, so `onTick` asks at most once per play
+    @ObservationIgnored var autoplayTriedGeneration: UInt64?
+    /// Seed whose autoplay radio returned zero new tracks, so Next tap doesn't ask again
+    @ObservationIgnored var exhaustedAutoplaySeed: String?
     @ObservationIgnored var skipping = SegmentSkipping()
     @ObservationIgnored let segmentSaving = Debounce()
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
@@ -183,6 +231,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var extending: Task<Void, Never>?
     /// A radio fetched once the queue has played out, to move on to.
     @ObservationIgnored var autoplay: Task<Void, Never>?
+    /// A Smart Shuffle recommendation radio, cancelled when the queue changes or Smart Shuffle turns off
+    @ObservationIgnored var smartShuffleTask: Task<Void, Never>?
     /// The autoplay radio seed and its entries once landed, dropped with them should the seed be disliked or blocked
     /// before playback reaches them
     @ObservationIgnored var autoplayed: (seed: String, entries: Range<Int>?)?
@@ -211,6 +261,22 @@ public struct MotionClip: Sendable {
 
     @ObservationIgnored var deferredStart: DeferredStart?
     @ObservationIgnored var afterStartDelay = Duration.milliseconds(300)
+    /// Settle delays before speculative prefetch, page-guess warming and markers loads, set to `.zero` in tests
+    @ObservationIgnored var prefetchDelay = Duration.seconds(4)
+    @ObservationIgnored var guessDelay = Duration.milliseconds(2500)
+    @ObservationIgnored var markersDelay = Duration.milliseconds(1500)
+    /// Pending next-track prefetch waiting out `prefetchDelay`
+    @ObservationIgnored var prefetchPending: Task<Void, Never>?
+    /// True when a pending prefetch was cancelled by a pause so resuming can arm it again
+    @ObservationIgnored var prefetchDeferredOnPause = false
+    /// Next-track artwork prefetch, cancelled on skip
+    @ObservationIgnored var artworkPrefetch: Task<Void, Never>?
+    /// Dwell timer before resolving a page's likely tap
+    @ObservationIgnored var guessing: Task<Void, Never>?
+    /// Pending video-to-song version lookup
+    @ObservationIgnored var versionLookup: Task<Void, Never>?
+    @ObservationIgnored var versionLookupID: String?
+    @ObservationIgnored var versionLookupGeneration: UInt64 = 0
     /// Fallback timer for `deferredStart` when a stream takes a while to sound
     @ObservationIgnored var afterStart: Task<Void, Never>?
     /// Waiting on off-main audio session activation before resuming playback
@@ -237,12 +303,21 @@ public struct MotionClip: Sendable {
         self.history = history
         self.audio = audio
         self.store = store
-        chooser = StreamChooser(music: music)
+        let cacheDirectory = system
+            ? URL.cachesDirectory
+            : store.downloads.deletingLastPathComponent().appending(path: "Caches", directoryHint: .isDirectory)
+        chooser = StreamChooser(
+            music: music, recheckFile: cacheDirectory.appending(path: "premium-check.json", directoryHint: .notDirectory)
+        )
+        lyricsDiskCache = LyricsCache(directory: cacheDirectory.appending(path: "lyrics", directoryHint: .isDirectory))
+        songVersionsFile = cacheDirectory.appending(path: "song-versions.json", directoryHint: .notDirectory)
         replay = ReplayStore(store: store)
         recorder = PlayRecorder(history: history, replay: replay, settings: settings, music: music, scrobbling: scrobbling)
         (toasts, toastSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
         (segmentSkips, segmentSkipSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-        downloads = Downloads(music: music, chooser: chooser, settings: settings, history: history, store: store, toasts: toastSink)
+        downloads = Downloads(
+            music: music, chooser: chooser, settings: settings, history: history, store: store, toasts: toastSink, playAudio: audio
+        )
         downloads.lyrics.player = self
         if system {
             nowPlaying = NowPlayingCenter(player: self)
@@ -265,9 +340,15 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, afterStart, sessionResume, skipping.timer] {
+        for timer in [automixSaving, episodeSaving, songVersionsSaving, sessionSaving, segmentSaving] {
+            timer.cancel()
+        }
+        gapless.sung.keep([])
+        prefetcher.clear()
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, afterStart, sessionResume, skipping.timer, prefetchPending, artworkPrefetch, guessing, versionLookup] {
             task?.cancel()
         }
+        for ahead in lyricsAhead.values { ahead.task.cancel() }
         toastSink.finish()
         segmentSkipSink.finish()
     }
@@ -287,6 +368,8 @@ public struct MotionClip: Sendable {
         async let episodesRead = Self.readEpisodes(store)
         async let segmentsRead: Void = loadSegments()
         async let versionsRead: Void = loadVersionPicks()
+        async let songVersionsRead: Void = loadSongVersions()
+        async let recheckAt = StreamChooser.readRecheck(from: chooser.recheckFile)
         async let historyRead: Void = history.load()
         // Megabytes nothing at launch waits on
         Task { await replay.load() }
@@ -295,7 +378,7 @@ public struct MotionClip: Sendable {
         await downloads.load()
         await historyRead
         signedIn = await music.isSignedIn
-        chooser.seed(known: settings.value.premiumAccount, none: settings.value.noPremium)
+        chooser.seed(known: settings.value.premiumAccount, none: settings.value.noPremium, recheckAt: await recheckAt)
         premiumStatus = chooser.status
         apply(settings.value)
         followSettings()
@@ -309,6 +392,7 @@ public struct MotionClip: Sendable {
         }
         await segmentsRead
         await versionsRead
+        await songVersionsRead
         let restored = restoreSession(await session)
         let rating = ratingGeneration
         Task { [weak self] in
@@ -324,7 +408,7 @@ public struct MotionClip: Sendable {
     private func updateTicking() {
         ticking?.cancel()
         ticking = nil
-        guard isPlaying else { return prefetcher.stopReadingAhead() }
+        guard isPlaying else { return }
         ticking = Task { [weak self] in
             while true {
                 do {
@@ -342,7 +426,7 @@ public struct MotionClip: Sendable {
         guard let position = countHeard() else { return }
         if current?.isEpisode == true { keepEpisodeEachMinute() }
         updateGapless(at: position)
-        readAhead()
+        extendWithRadioIfEnding(at: position)
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)
         // Last, as a skip moves the position the rest went by
         armSegmentSkip(at: position)
@@ -402,15 +486,15 @@ public struct MotionClip: Sendable {
     /// Captures the settings and account now, so the work can run, and run again, off the main actor.
     func resolver(for track: Track, counting: Bool = true) -> @Sendable () async throws -> ResolvedStream {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
-        let (videoId, upload) = (track.id, track.isUpload)
-        let wantPremium = signedIn && quality == .high && playback.forceFree != videoId
+        let (videoId, upload, video) = (track.id, track.isUpload, track.isVideo)
+        let wantPremium = signedIn && quality == .high && !video && playback.forceFree != videoId
         let reopening = playback.reopening(videoId)
-        // An account taken as without Premium plays any copy, one found to have it after all asks again for those kept meanwhile
-        let premiumCopy = wantPremium && chooser.status != .notPremium
+        // Uploads still get 256 kbps without Premium, while regular songs on a free account reuse any copy
+        let premiumCopy = wantPremium && (upload || chooser.status != .notPremium)
         return cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy) {
             try await chooser.resolve(
                 videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, upload: upload, counting: counting,
-                reopening: reopening
+                reopening: reopening, video: video
             )
         }
     }
@@ -487,8 +571,13 @@ public struct MotionClip: Sendable {
         forgetCurrentRefusal()
         smart.reset()
         autoplayed = nil
-        for task in [extending, autoplay, pendingPlay, continuing] { task?.cancel() }
+        autoplayTriedGeneration = nil
+        exhaustedAutoplaySeed = nil
+        for task in [extending, autoplay, smartShuffleTask, pendingPlay, continuing] { task?.cancel() }
+        smartShuffleTask = nil
         cancelAfterStart()
+        cancelPrefetchNext()
+        cancelPrefetchLyrics()
         playback.extending = false
     }
 

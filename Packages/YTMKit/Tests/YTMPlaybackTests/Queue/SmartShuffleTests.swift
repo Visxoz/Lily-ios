@@ -70,4 +70,23 @@ struct SmartShuffleTests {
         #expect(!result15)
         #expect(!smart.fetching)
     }
+
+    @Test func tracksTriedSeedsSoExhaustedSeedsAreNotRefetched() {
+        var smart = SmartShuffle()
+        var queue = queue(5)
+        var seen: Set<String> = []
+        for _ in 0..<5 {
+            guard let seed = smart.topUp(&queue, recent: [], blocked: Blocked()) else {
+                Issue.record("expected an untried seed")
+                return
+            }
+            #expect(seen.insert(seed).inserted, "each seed tried at most once")
+            // Server answered with nothing new
+            _ = smart.receive([], generation: smart.generation, blocked: Blocked())
+        }
+        #expect(smart.topUp(&queue, recent: [], blocked: Blocked()) == nil, "all seeds exhausted, zero further radio requests")
+
+        smart.reset()
+        #expect(smart.topUp(&queue, recent: [], blocked: Blocked()) != nil, "reset clears tried seeds")
+    }
 }

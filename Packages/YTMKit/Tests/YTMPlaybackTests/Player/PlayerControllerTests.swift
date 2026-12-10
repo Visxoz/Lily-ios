@@ -104,7 +104,9 @@ struct PlayerControllerTests {
         let rig = await started()
         rig.music.set { $0.radios["a"] = songs("a", "b", "c") }
         await rig.play(songs("a"))
-        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"], "queued as the last song starts, once each")
+        #expect(rig.player.queue.items.map(\.id) == ["a"], "not fetched at t=0 before halfway")
+        await rig.tick(at: 100)
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"], "queued once past halfway, once each")
 
         rig.player.jump(to: 2)
         await rig.settle()
@@ -250,6 +252,7 @@ struct PlayerControllerTests {
         }
         await rig.player.start()
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         rig.player.addToQueue(songs("z"))
         #expect(rig.player.queue.items.map(\.id) == ["a", "z", "x", "y"], "ahead of autoplay")
         rig.player.rate(.dislike)
@@ -268,6 +271,9 @@ struct PlayerControllerTests {
         await rig.player.start()
         rig.player.play(songs("a"))
         await rig.soundStartsUnsettled()
+        rig.audio.currentTime = 100
+        rig.player.onTick()
+        await rig.yieldToTasks()
         rig.player.addToQueue(songs("z"))
         rig.player.rate(.dislike)
         rig.music.release("radio a")
@@ -288,6 +294,7 @@ struct PlayerControllerTests {
         rig.settings.value.shuffle = .smart
         rig.player.apply(rig.settings.value)
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         #expect(!rig.player.queue.recommendedIndices.isEmpty, "picks mixed into the radio")
         rig.player.rate(.dislike)
         await rig.settle()
@@ -303,6 +310,7 @@ struct PlayerControllerTests {
         }
         await rig.player.start()
         await rig.play(songs("a"))
+        await rig.tick(at: 100)
         rig.player.next()
         await rig.settle()
         rig.player.previous()
@@ -391,7 +399,9 @@ struct PlayerControllerTests {
         }
         await rig.player.start()
         await rig.play(songs("p", "a"), startAt: 1)
+        await rig.tick(at: 100)
         #expect(rig.player.queue.items.map(\.id) == ["p", "a", "x", "y"])
+        rig.audio.currentTime = 0
         rig.player.previous()
         await rig.settle()
         rig.player.next()
@@ -412,6 +422,9 @@ struct PlayerControllerTests {
         await rig.player.start()
         rig.player.play(songs("p", "a"), startAt: 1)
         await rig.soundStartsUnsettled()
+        rig.audio.currentTime = 100
+        rig.player.onTick()
+        await rig.yieldToTasks()
         rig.player.previous()
         await rig.soundStartsUnsettled()
         rig.player.next()
@@ -683,7 +696,7 @@ struct PlayerControllerTests {
         let rig = await started()
         rig.player.afterStartDelay = .seconds(10)
         let cached = Lyrics(lines: ["cached"])
-        rig.player.lyricsCache["a"] = cached
+        rig.player.lyricsCache.set(CachedLyrics(lyrics: cached, picked: LyricsPick(), wordsChecked: true), for: "a")
         rig.player.showsLyrics = true
         rig.player.play(songs("a"))
         #expect(rig.player.lyrics == .loaded(cached))
@@ -794,6 +807,147 @@ struct PlayerControllerTests {
         #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
         #expect(rig.music.calls.filter { $0 == "rating a" }.count == 1)
         #expect(rig.music.calls.filter { $0 == "lyrics a" }.count == 1)
+    }
+
+    @Test func nextTapDoesNotRefetchRadioWhenAutoplayReturnedNothingNew() async {
+        let rig = await started()
+        rig.music.set { $0.radios["a"] = songs("a") }
+        await rig.play(songs("a"))
+        await rig.tick(at: 100)
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1)
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.music.calls.filter { $0 == "radio a" }.count == 1, "no duplicate radio on Next tap for exhausted seed")
+        #expect(!rig.player.isPlaying)
+    }
+
+    @Test func lyricsPassDurationWordsPreferredAndExistingSource() async {
+        let rig = await started()
+        let lineSynced = Lyrics(lines: ["la"], starts: [1], source: "Source: YouTube")
+        rig.music.set {
+            $0.lyrics["a"] = lineSynced
+            $0.lyricsSources["a"] = [.youtube: lineSynced]
+        }
+        // Track without duration (as on Home tiles) inherits stream duration (200s) before lyrics fetch
+        rig.player.afterStartDelay = .seconds(5)
+        let undated = Track(id: "a", title: "Undated", duration: nil)
+        rig.player.feedsLyrics = true
+        await rig.play([undated])
+        await rig.player.lyricsLoad?.value
+        let call = rig.music.state.withLock(\.lyricsCalls).first
+        #expect(call?.id == "a")
+        #expect(call?.wordsPreferred == false, "Lock-Screen-only feed skips word-sync upgrades")
+        #expect(call?.duration == 200, "stream duration supplied to avoid `/next` length lookup")
+
+        _ = await rig.player.lyricsSources()
+        let sourcesCall = rig.music.state.withLock(\.lyricsSourcesCalls).first
+        #expect(sourcesCall?.id == "a" && sourcesCall?.existing == lineSynced && sourcesCall?.duration == 200)
+    }
+
+    @Test func staleLyricsPrefetchesCancelWhenTrackChangesOrLyricsClose() async {
+        let rig = await started()
+        rig.music.set { $0.held = ["lyrics b"] }
+        rig.player.showsLyrics = true
+        await rig.play(songs("a", "b", "c"))
+        await rig.yieldToTasks()
+        let prefetched = rig.player.lyricsAhead["b"]
+        #expect(prefetched != nil)
+
+        rig.player.showsLyrics = false
+        #expect(prefetched?.isCancelled == true, "closing lyrics cancels stale prefetch")
+        #expect(rig.player.lyricsAhead.isEmpty)
+        rig.music.release("lyrics b")
+        await rig.settle()
+        #expect(rig.player.lyricsCache.peek("b") == nil, "cancelled prefetch does not populate cache")
+    }
+
+    @Test func loadLyricsJoinsMatchingInFlightPrefetchAndCancelsMismatchedOne() async {
+        let rig = await started()
+        let lyricsB = Lyrics(lines: ["from prefetch"], starts: [1])
+        let wordC = Lyrics(lines: ["word"], starts: [1], words: [[Lyrics.Word(text: "word", start: 1, end: 2)]])
+        rig.music.set {
+            $0.lyrics["b"] = lyricsB
+            $0.lyrics["c"] = Lyrics(lines: ["line"], starts: [1])
+            $0.wordLyrics["c"] = wordC
+            $0.held = ["lyrics b", "lyrics c"]
+        }
+        rig.player.showsLyrics = true
+        await rig.play(songs("a", "b", "c"))
+        await rig.yieldToTasks()
+        #expect(rig.player.lyricsAhead["b"] != nil)
+
+        // Skip to b while prefetch is still in flight -> joins it with zero duplicate fetch
+        rig.player.next()
+        await rig.player.resolving?.value
+        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
+        await rig.yieldToTasks()
+        #expect(rig.player.lyricsAhead["b"] == nil, "consumed by loadLyrics")
+        #expect(rig.music.calls.filter { $0 == "lyrics b" }.count == 1, "joined in-flight prefetch without duplicate request")
+        rig.music.release("lyrics b")
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(lyricsB))
+
+        // Prefetch c with feedsLyrics only (wordsPreferred false), then open Lyrics and skip -> cancels & refetches with wordsPreferred true
+        rig.player.showsLyrics = false
+        rig.player.feedsLyrics = true
+        rig.player.prefetchLyrics(of: song("c"))
+        await rig.yieldToTasks()
+        let lowAhead = rig.player.lyricsAhead["c"]
+        #expect(lowAhead?.wordsPreferred == false)
+
+        rig.player.showsLyrics = true
+        rig.player.next()
+        await rig.player.resolving?.value
+        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
+        await rig.yieldToTasks()
+        #expect(lowAhead?.isCancelled == true, "mismatched wordsPreferred prefetch cancelled")
+        rig.music.release("lyrics c")
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .loaded(wordC))
+    }
+
+    @Test func stopCancelsMarkersLoadAndSmartShuffleTaskCancelsOnQueueChangeAndDisable() async throws {
+        let rig = await started()
+        rig.music.set {
+            $0.held = ["markers a", "radio a"]
+            $0.anyRadio = songs("r1", "r2")
+        }
+        await rig.play(songs("a", "b", "c", "d", "e"))
+        rig.player.loadMarkers()
+        await rig.yieldToTasks()
+        let markersTask = try #require(rig.player.markersLoad)
+        #expect(rig.player.markersFor == "a")
+
+        rig.player.stop()
+        #expect(markersTask.isCancelled, "stop cancels in-flight markers load")
+        #expect(rig.player.markersLoad == nil && rig.player.markersFor == nil, "cleared when markers had not loaded")
+        rig.music.release("markers a")
+
+        // Smart Shuffle radio task cancels when Smart Shuffle turns off or queue is replaced
+        rig.music.set { $0.held = ["radio a", "radio b", "radio c", "radio d", "radio e"] }
+        rig.settings.value.shuffle = .smart
+        rig.player.apply(rig.settings.value)
+        let firstTask = try #require(rig.player.smartShuffleTask)
+        rig.settings.value.shuffle = .off
+        rig.player.apply(rig.settings.value)
+        #expect(firstTask.isCancelled && rig.player.smartShuffleTask == nil, "turning off Smart Shuffle cancels radio task")
+
+        rig.settings.value.shuffle = .smart
+        rig.player.apply(rig.settings.value)
+        let secondTask = try #require(rig.player.smartShuffleTask)
+        rig.player.play(songs("z"))
+        #expect(secondTask.isCancelled, "replacing the queue cancels Smart Shuffle radio task")
+        for id in ["a", "b", "c", "d", "e"] { rig.music.release("radio \(id)") }
+    }
+
+    @Test func withKnownDurationFallsThroughToDownloadsForCurrentWhenStreamUnknown() async {
+        let rig = await started()
+        let undated = Track(id: "a", title: "Undated", duration: nil)
+        rig.player.downloads.index.songs["a"] = DownloadedSong(track: undated, stream: FakeMusic.stream("a"), added: .now)
+        rig.player.current = undated
+        rig.player.stream = nil
+        rig.player.duration = 0
+        #expect(rig.player.withKnownDuration(undated).duration == 200)
     }
 }
 

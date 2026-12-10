@@ -19,7 +19,9 @@ extension PlayerController {
                 guard let stream = copies.first else { throw YTMError.offline }
                 return stream
             }
-            if let stream = copies.first(where: { $0.asked?.serves(quality, premiumPath: premiumPath) == true }) { return stream }
+            if let stream = copies.first(where: { $0.asked.map { Self.serves($0, quality: quality, premiumPath: premiumPath) } == true }) {
+                return stream
+            }
             do {
                 return try await resolve()
             } catch let error where Downloads.isNetwork(error) {
@@ -48,8 +50,14 @@ extension PlayerController {
         audio.removeCachedCopy(DownloadedSong.key(videoId: videoId, itag: stream.itag))
     }
 
+    /// Non-Premium High and Normal both pick itag 251, so a Normal copy serves free High too
+    nonisolated static func serves(_ asked: StreamAsk, quality: AudioQuality, premiumPath: Bool) -> Bool {
+        let effective: AudioQuality = !premiumPath && quality == .high ? .normal : quality
+        return asked.serves(effective, premiumPath: premiumPath)
+    }
+
     /// The song's copies best first, decoded off the main actor
-    @concurrent private static func cachedStreams(_ videoId: String, in audio: (any AudioOutput)?) async -> [ResolvedStream] {
+    @concurrent static func cachedStreams(_ videoId: String, in audio: (any AudioOutput)?) async -> [ResolvedStream] {
         guard let audio else { return [] }
         return await audio.cachedRecords(prefix: "\(videoId)-")
             .compactMap { try? JSONDecoder().decode(ResolvedStream.self, from: $0) }

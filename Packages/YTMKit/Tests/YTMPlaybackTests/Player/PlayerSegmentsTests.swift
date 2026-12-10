@@ -68,12 +68,70 @@ struct PlayerSegmentsTests {
         #expect(memory.entries.count == 2 * SegmentMemory.limit)
     }
 
-    @Test func needsAnswersMissingKindsAndAge() {
+    @Test func missingAnswersUnaskedKindsAndAge() {
         var memory = SegmentMemory()
         memory.keep(.init(fetched: .distantPast, asked: [.musicOfftopic], segments: []), for: "v") { _ in false }
-        #expect(memory.needs("v", [.musicOfftopic], downloaded: false), "old")
-        #expect(!memory.needs("v", [.musicOfftopic], downloaded: true), "a download's never ages")
-        #expect(memory.needs("v", [.musicOfftopic, .intro], downloaded: true), "a kind never asked")
-        #expect(memory.needs("w", [.musicOfftopic], downloaded: true), "missing")
+        #expect(memory.missing(for: "v", wanted: [.musicOfftopic], downloaded: false) == [.musicOfftopic], "old")
+        #expect(memory.missing(for: "v", wanted: [.musicOfftopic], downloaded: true).isEmpty, "a download's never ages")
+        #expect(memory.missing(for: "v", wanted: [.musicOfftopic, .intro], downloaded: true) == [.intro], "only the kind never asked")
+        #expect(memory.missing(for: "w", wanted: [.musicOfftopic], downloaded: true) == [.musicOfftopic], "missing")
+    }
+
+    @Test func enablingExtraCategoriesFetchesOnlyMissingOnesAndMerges() async {
+        let rig = await started()
+        rig.settings.value.skipSegments = [.sponsor]
+        rig.player.apply(rig.settings.value)
+        rig.music.set {
+            $0.segments["e"] = [
+                SkipSegment(category: .sponsor, start: 0, end: 15, length: nil),
+                SkipSegment(category: .intro, start: 40, end: 50, length: nil),
+            ]
+        }
+        await rig.play([Track(id: "e", title: "Episode", duration: 300, episode: "show")])
+        await rig.settle()
+        #expect(rig.music.state.withLock(\.segmentCalls).map(\.categories) == [[.sponsor]])
+        #expect(rig.player.segments.map(\.category) == [.sponsor])
+
+        rig.settings.value.skipSegments.insert(.intro)
+        rig.player.apply(rig.settings.value)
+        await rig.settle()
+        let asked = rig.music.state.withLock(\.segmentCalls).map(\.categories)
+        #expect(asked == [[.sponsor], [.intro]], "only the newly enabled category is requested")
+        #expect(rig.player.segments.map(\.category) == [.sponsor, .intro], "merged with cached segments")
+    }
+
+    @Test func incrementalMergeAndPersistedUnsortedSegmentsStaySortedBeforeJoining() async {
+        let rig = await started()
+        rig.settings.value.skipSegments = [.outro]
+        rig.player.apply(rig.settings.value)
+        rig.music.set {
+            $0.segments["e"] = [
+                SkipSegment(category: .intro, start: 5, end: 15, length: nil),
+                SkipSegment(category: .outro, start: 180, end: 200, length: nil),
+            ]
+        }
+        await rig.play([Track(id: "e", title: "Episode", duration: 300, episode: "show")])
+        await rig.settle()
+        #expect(rig.player.segments.map(\.start) == [180])
+
+        // Earlier category fetched second must sort before the later cached one
+        rig.settings.value.skipSegments.insert(.intro)
+        rig.player.apply(rig.settings.value)
+        await rig.settle()
+        #expect(rig.player.skipping.memory.entries["e"]?.segments.map(\.start) == [5, 180])
+        #expect(rig.player.segments.map(\.start) == [5, 180])
+        #expect(rig.player.segments.map(\.end) == [15, 200], "earlier segment not collapsed into later one")
+
+        // Already-persisted unsorted entries recover cleanly when displayed
+        rig.player.skipping.memory.entries["e"] = SegmentMemory.Entry(
+            fetched: .now, asked: [.intro, .outro],
+            segments: [
+                SkipSegment(category: .outro, start: 180, end: 200, length: nil),
+                SkipSegment(category: .intro, start: 5, end: 15, length: nil),
+            ]
+        )
+        rig.player.showSegments()
+        #expect(rig.player.segments.map(\.start) == [5, 180])
+        #expect(rig.player.segments.map(\.end) == [15, 200])
     }
 }
