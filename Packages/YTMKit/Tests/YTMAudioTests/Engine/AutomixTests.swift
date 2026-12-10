@@ -317,6 +317,31 @@ struct AutomixTests {
         }
     }
 
+    @Test func keepsTheBassWholeOnTheDeckHoldingIt() {
+        // The outgoing's lows hold full up to the swap and the incoming's after it, while the mids just fade
+        let (frames, tradeAt, tradeLength) = (48_000, 26_000, 2_400)
+        let silence = [Float](repeating: 0, count: frames)
+        let style = Automix.Style.blend(trade: (tradeAt, tradeLength))
+        let fade = { (i: Int) in Automix.equalPower(Float(i) / Float(frames)) }
+        let outLow = mixedLeft(silence, tone(40, frames: frames), style: style)
+        let inLow = mixedLeft(tone(40, frames: frames), silence, style: style)
+        let outMid = mixedLeft(silence, tone(2_000, frames: frames), style: style)
+        for at in [6_000, 16_000, 24_000] {
+            let level = envelope(outLow, hz: 40, at: at) { _ in 1 }
+            #expect(abs(level - 1) < 0.05, "outgoing lows at \(at): \(level)")
+            let mid = envelope(outMid, hz: 2_000, at: at) { fade($0).fall }
+            #expect(abs(mid - 1) < 0.02, "outgoing mids at \(at) left alone: \(mid)")
+        }
+        for at in [30_000, 40_000, 47_000] {
+            let level = envelope(inLow, hz: 40, at: at) { _ in 1 }
+            #expect(abs(level - 1) < 0.05, "incoming lows at \(at): \(level)")
+        }
+        // In-phase lows on both decks hold at one through the swap itself
+        let both = mixedLeft(tone(40, frames: frames), tone(40, frames: frames), style: style)
+        let swap = envelope(both, hz: 40, at: tradeAt + tradeLength / 4) { _ in 1 }
+        #expect(abs(swap - 1) < 0.05, "in-phase lows mid-swap: \(swap)")
+    }
+
     @Test func tradesBassWithoutAPhaseCancellationNotch() {
         let (frames, tradeAt, tradeLength) = (48_000, 16_000, 16_000)
         let silence = [Float](repeating: 0, count: frames)

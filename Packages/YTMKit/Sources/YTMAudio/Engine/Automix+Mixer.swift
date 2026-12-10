@@ -25,6 +25,8 @@ extension Automix {
     /// Where skewed curves have the outgoing item out and the incoming in from, as a share of the blend, so two voices
     /// barely overlap, equal power between 0.4 and 0.6
     private static let skew: Float = 0.6
+    /// Most the shelf lifts a deck's lows to undo its fade, +12 dB, so a fade near silence doesn't blow up
+    private static let maxBassLift: Float = 4
     /// Filter memory below this is flushed, as denormal floats are slow
     private static let denormal: Float = 1e-20
     /// Damping factor `1 / Q` for a 2nd-order Butterworth stage, cascaded for 24 dB an octave without resonant ringing
@@ -178,7 +180,7 @@ extension Automix {
             return Pair(Float(s2.x), Float(s2.y))
         }
 
-        /// Cascaded Butterworth low-shelf, yielding exact `|H|^2 = (w^4 + bass^2 w0^4) / (w^4 + w0^4)` with zero retuning
+        /// Cascaded Butterworth low-shelf, yielding exact `|H| = (w^4 + bass w0^4) / (w^4 + w0^4)` with zero retuning
         @inline(__always)
         mutating func shelf(_ x: Pair, bass: Double) -> Pair {
             let gain = max(bass, 0).squareRoot()
@@ -273,12 +275,19 @@ extension Automix {
                 dampHigh = Lows(hz: echoHighHz, rate: rate)
             }
 
+            /// Divides a deck's fade back out of its lows, so bass doesn't sag mid-blend
+            @inline(__always)
+            private static func lift(_ fade: Float) -> Float {
+                min(1 / fade, maxBassLift)
+            }
+
             @inline(__always)
             private static func sample(_ channels: Crossfade.Channels?, _ frame: Int) -> Pair {
                 channels.map { Pair($0.left[frame], $0.right[frame]) } ?? .zero
             }
 
-            /// Equal-power crossfade with a fixed-160 Hz 24 dB/oct Butterworth low-shelf bass trade
+            /// Equal-power crossfade with a fixed-160 Hz 24 dB/oct Butterworth low-shelf bass trade, the deck holding the
+            /// bass keeping it whole like a DJ with both faders up
             mutating func mixBlend(
                 incoming: Crossfade.Channels?,
                 outgoing: Crossfade.Channels?,
@@ -301,12 +310,14 @@ extension Automix {
                         var old = Self.sample(outgoing, i)
                         if frame < trade.at {
                             new = incomingBass.shelf(new, bass: 0)
+                            old = outgoingFilter.shelf(old, bass: Double(Self.lift(fade.fall)))
                         } else if frame < end {
+                            // Linear, so in-phase kicks still sum to one through the swap
                             let s = ease(Float(frame - trade.at) * invLength)
-                            let tradeFade = equalPower(s)
-                            new = incomingBass.shelf(new, bass: Double(tradeFade.rise))
-                            old = outgoingFilter.shelf(old, bass: Double(tradeFade.fall))
+                            new = incomingBass.shelf(new, bass: Double(s * Self.lift(fade.rise)))
+                            old = outgoingFilter.shelf(old, bass: Double((1 - s) * Self.lift(fade.fall)))
                         } else {
+                            new = incomingBass.shelf(new, bass: Double(Self.lift(fade.rise)))
                             old = outgoingFilter.shelf(old, bass: 0)
                         }
                         let sum = new * (fade.rise * gains.incoming.at(offset + i)) + old * (fade.fall * gains.outgoing.at(offset + i))
