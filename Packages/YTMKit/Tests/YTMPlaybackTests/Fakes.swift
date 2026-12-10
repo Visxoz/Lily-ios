@@ -340,6 +340,10 @@ final class FakeMusic: MusicService {
         log.append("next \(item?.id ?? "nil")")
     }
 
+    func updateNextSung(_ sung: Sung) {
+        nextSung = sung
+    }
+
     func warm(_ item: AudioItem, guess: Bool) {
         if guess { guessed.append(item) } else { warmed.append(item) }
     }

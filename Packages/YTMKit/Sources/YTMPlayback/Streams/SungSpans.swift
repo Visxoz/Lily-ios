@@ -45,7 +45,8 @@ struct SungSpans {
 
     mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, for id: String) {
         known[id] = .some(spans.map { ($0, guess) })
-        fetching[id] = nil
+        // Cancel any superseded in-flight fetch so its late result cannot overwrite newer spans
+        fetching.removeValue(forKey: id)?.cancel()
     }
 }
 
@@ -55,20 +56,22 @@ extension PlayerController {
     func prefetchSung() {
         let next = queue.peekNext(repeat: repeatMode)
         let playing = [queue.current, next].compactMap(\.self)
-        // "End of song" never plays the next.
-        let automix = sleepTimer != .endOfSong
-            && GaplessScheduler.transition(settings.value.transition, from: queue.current, to: next) == .automix
+        let automix = isAutomixing(to: next)
         gapless.sung.keep(automix ? Set(playing.map(\.id)) : [])
         // Not before the first sound, which fetches the next song's lyrics ahead first.
         guard playback.started, automix else { return }
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.
-        for track in playing where !track.isEpisode && !awaitsSongVersion(track) && !gapless.sung.isAsked(track.id) && !loadingLyrics(of: track.id) {
+        for track in playing where !track.isEpisode && !awaitsSongVersion(track) && !loadingLyrics(of: track.id) {
             let id = track.id
             if let kept = lyricsCache[id] {
-                // Copied, as the lyrics cache may be emptied before the song is queued.
-                gapless.sung.found(kept?.sung, for: id)
+                // Copied, as the lyrics cache may be emptied before the song is queued, upgrading any earlier failed lookup
+                if !gapless.sung.isAsked(id) || kept?.sung != nil {
+                    gapless.sung.found(kept?.sung, for: id)
+                }
+                pushQueuedSung(for: id)
                 continue
             }
+            guard !gapless.sung.isAsked(id) else { continue }
             let (music, saved) = (music, downloads.lyrics)
             let lookup = Task { [weak self] in
                 // A download's lyrics first, so it mixes offline too
@@ -83,9 +86,23 @@ extension PlayerController {
                 }
                 // A failure is kept as no spans, so queue edits offline don't ask again.
                 gapless.sung.found(try? result.get(), guess: kept == nil, for: id)
+                pushQueuedSung(for: id)
             }
             gapless.sung.begin(id, lookup)
         }
+    }
+
+    /// Replans a queued Automix transition once late-arriving lyrics reveal where either song is sung
+    private func pushQueuedSung(for id: String) {
+        guard let queued = gapless.queued, id == queued.trackID || id == queue.current?.id,
+              isAutomixing(to: queue.peekNext(repeat: repeatMode)) else { return }
+        audio.updateNextSung(sung(for: .automix, next: queued.trackID))
+    }
+
+    /// "End of song" never advances, so sung spans are only fetched and pushed while Automix is active
+    private func isAutomixing(to next: Track?) -> Bool {
+        sleepTimer != .endOfSong
+            && GaplessScheduler.transition(settings.value.transition, from: queue.current, to: next) == .automix
     }
 
     /// Where the current and next songs are sung, for Automix alone; by the lyrics shown first, as they may have come

@@ -20,6 +20,7 @@ struct AutomixMemory: Codable, Sendable {
     /// One by one, so an entry that won't read loses only itself
     init(from decoder: any Decoder) throws {
         files = try decoder.singleValueContainer().decode([String: Readable<File>].self).compactMapValues(\.value)
+        trim()
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -37,11 +38,21 @@ struct AutomixMemory: Codable, Sendable {
     /// False for a file of unknown size, which is never kept
     mutating func keep(_ analyses: AutomixAnalyses, for key: String, bytes: Int64, now: Date = .now) -> Bool {
         guard bytes > 0 else { return false }
-        if files[key] == nil, files.count >= Self.limit, let oldest = files.min(by: { $0.value.used < $1.value.used })?.key {
+        let kept: AutomixAnalyses
+        if let existing = files[key], existing.bytes == bytes {
+            kept = analyses.merged(with: existing.analyses)
+        } else {
+            kept = analyses
+        }
+        files[key] = File(bytes: bytes, used: now, analyses: kept)
+        trim()
+        return true
+    }
+
+    private mutating func trim() {
+        while files.count > Self.limit, let oldest = files.min(by: { $0.value.used < $1.value.used })?.key {
             files[oldest] = nil
         }
-        files[key] = File(bytes: bytes, used: now, analyses: analyses)
-        return true
     }
 }
 

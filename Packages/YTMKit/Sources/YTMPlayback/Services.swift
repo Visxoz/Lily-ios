@@ -58,6 +58,7 @@ extension YTMusic: MusicService {
     var reverb: AVAudioUnitReverbPreset? { get set }
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool)
     func setNext(_ item: AudioItem?, _ transition: Transition, sung: Sung)
+    func updateNextSung(_ sung: Sung)
     func warm(_ item: AudioItem, guess: Bool)
     func warmWhole(_ item: AudioItem) async -> Bool
     func pause()

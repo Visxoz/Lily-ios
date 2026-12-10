@@ -45,4 +45,38 @@ struct AutomixMemoryTests {
         let kept = rig.player.automix?.analyses(for: "song-251", bytes: 100)
         #expect(kept != nil)
     }
+
+    @Test func mergesPartialWindowsInsteadOfOverwriting() throws {
+        var memory = AutomixMemory()
+        let meter = Automix.Meter(rate: 48_000, frames: 0)
+        let tailAnalysis = meter.analysis(frames: 0, seed: nil, voice: .unsung, tone: nil)
+        let introAnalysis = meter.analysis(frames: 0, seed: nil, voice: .sung(first: 1_000, last: 2_000), tone: nil)
+
+        var tailOnly = AutomixAnalyses()
+        tailOnly.tail = .init(end: 96_000, analysis: tailAnalysis)
+        tailOnly.mark(.tail, modelled: true)
+        let keptTail = memory.keep(tailOnly, for: "song-1", bytes: 100)
+        #expect(keptTail)
+
+        var introOnly = AutomixAnalyses()
+        introOnly.intro = introAnalysis
+        introOnly.mark(.intro, modelled: false)
+        let keptIntro = memory.keep(introOnly, for: "song-1", bytes: 100)
+        #expect(keptIntro)
+
+        let mergedValue = memory.analyses(for: "song-1", bytes: 100)
+        let merged = try #require(mergedValue)
+        #expect(merged.tail == tailOnly.tail, "tail kept when intro is saved later")
+        #expect(merged.intro == introOnly.intro, "intro added alongside tail")
+        let modelled = try #require(merged.fresh(modelling: true))
+        #expect(modelled.tail == tailOnly.tail, "tail's modelled flag kept")
+        #expect(modelled.intro == nil, "intro's unmodelled flag kept")
+
+        // A different byte length means a re-encode and replaces rather than merges
+        let keptReplaced = memory.keep(introOnly, for: "song-1", bytes: 200)
+        #expect(keptReplaced)
+        let replacedValue = memory.analyses(for: "song-1", bytes: 200)
+        let replaced = try #require(replacedValue)
+        #expect(replaced.tail == nil && replaced.intro == introOnly.intro)
+    }
 }
