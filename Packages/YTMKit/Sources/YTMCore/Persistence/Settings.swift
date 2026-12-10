@@ -128,6 +128,14 @@ public struct Settings: Codable, Equatable, Sendable {
     public var swipeLeft: SwipeAction = .addToQueue
     public var contentLanguage: String?
     public var contentRegion: String?
+    public var discordEnabled = false
+    public var discordDisplay: DiscordDisplayStyle = .song
+    public var discordShowWhenPaused = false
+    public var discordShowButton = true
+    public var discordHideEpisodes = false
+    public var discordStatus: DiscordStatus = .online
+    /// Empty uses Lily as the activity name
+    public var discordAppName = ""
 
     public init() {}
 
@@ -381,6 +389,13 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&swipeLeft, .swipeLeft)
         file.readOptional(&contentLanguage, .contentLanguage, valid: YouTubeLocale.isValidLanguage)
         file.readOptional(&contentRegion, .contentRegion, valid: YouTubeLocale.isValidRegion)
+        file.read(&discordEnabled, .discordEnabled)
+        file.read(&discordDisplay, .discordDisplay)
+        file.read(&discordShowWhenPaused, .discordShowWhenPaused)
+        file.read(&discordShowButton, .discordShowButton)
+        file.read(&discordHideEpisodes, .discordHideEpisodes)
+        file.read(&discordStatus, .discordStatus)
+        file.read(&discordAppName, .discordAppName)
     }
 
     /// Throws for anything but an object

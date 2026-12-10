@@ -15,10 +15,12 @@ enum HTTP {
         // Built-in artwork, such as Liked music's.
         "gstatic.com",
     ]
-    /// On these hosts only: Last.fm's API and sign-in page, ListenBrainz's API, Apple Music's and Spotify's players,
-    /// APIs and clips, Deezer's search, Tidal's API and clips, the lyrics sites, and GitHub's API for Lily's releases
+    /// On these hosts only: Last.fm's API and sign-in page, ListenBrainz's API, Discord's API and avatar CDN,
+    /// Apple Music's and Spotify's players, APIs and clips, Deezer's search, Tidal's API and clips, the lyrics sites,
+    /// and GitHub's API for Lily's releases
     private static let hosts: Set<String> = [
         "ws.audioscrobbler.com", "www.last.fm", "api.listenbrainz.org", "api.github.com",
+        "discord.com", "cdn.discordapp.com",
         "music.apple.com", "amp-api.music.apple.com", "mvod.itunes.apple.com",
         "is1-ssl.mzstatic.com", "is2-ssl.mzstatic.com", "is3-ssl.mzstatic.com", "is4-ssl.mzstatic.com", "is5-ssl.mzstatic.com",
         "open.spotify.com", "open.spotifycdn.com", "api-partner.spotify.com", "spclient.wg.spotify.com", "canvaz.scdn.co",
@@ -44,6 +46,18 @@ enum HTTP {
         return host == extra || hosts.contains(host) || domains.contains { HostAllowlist.isHost(host, within: $0) }
     }
 
+    /// WebSocket connections go only to Discord's gateway over TLS on the standard port
+    static func isAllowedSocket(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "wss",
+              url.user == nil,
+              url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host()?.lowercased(),
+              !host.isEmpty
+        else { return false }
+        return HostAllowlist.isHost(host, within: "discord.gg")
+    }
+
     /// youtube.com or a subdomain: the only hosts sent or let set the account's cookies.
     static func isYouTube(_ host: String?) -> Bool {
         host.map { HostAllowlist.isHost($0, within: "youtube.com") } ?? false
@@ -65,6 +79,14 @@ enum HTTP {
         return session(config)
     }()
 
+    /// Long-lived WebSockets stay silent between heartbeats, so idle timeout sits well above Discord's cycle and never redirects
+    static let socket: URLSession = {
+        let config = uncached()
+        config.timeoutIntervalForRequest = 300
+        config.timeoutIntervalForResource = 0
+        return session(config, delegate: NoRedirects.shared)
+    }()
+
     private static func uncached() -> URLSessionConfiguration {
         // Default keeps TLS session tickets and Alt-Svc across launches while caching no bodies or cookies
         let config = URLSessionConfiguration.default
@@ -74,12 +96,14 @@ enum HTTP {
     }
 
     /// Every session keeps no cookies, goes through the user's proxy and checks its redirects.
-    private static func session(_ config: URLSessionConfiguration) -> URLSession {
+    private static func session(
+        _ config: URLSessionConfiguration, delegate: any URLSessionTaskDelegate = RedirectGuard.shared
+    ) -> URLSession {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.proxyConfigurations = Proxy.configurations
-        return URLSession(configuration: config, delegate: RedirectGuard.shared, delegateQueue: nil)
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }
 
     /// Artwork, cached on disk across launches, within Lily for Windows's budget. Kept here, as a session's
@@ -234,6 +258,33 @@ enum HTTP {
         let milliseconds = pow(3, Double(attempt)) * Double.random(in: 800..<1500)
         return .milliseconds(Int(min(max(milliseconds, 1000), 60_000)))
     }
+
+    /// Encodes form fields, escaping `*` too so both WHATWG and RFC 3986 accept it
+    static func formEncoded(_ params: [(name: String, value: String)]) -> Data {
+        var body = [UInt8]()
+        for (index, (name, value)) in params.enumerated() {
+            if index > 0 { body.append(UInt8(ascii: "&")) }
+            escapeForm(name, into: &body)
+            body.append(UInt8(ascii: "="))
+            escapeForm(value, into: &body)
+        }
+        return Data(body)
+    }
+
+    private static func escapeForm(_ string: String, into body: inout [UInt8]) {
+        let hex = Array("0123456789ABCDEF".utf8)
+        for byte in string.utf8 {
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "_"):
+                body.append(byte)
+            case UInt8(ascii: " "):
+                body.append(UInt8(ascii: "+"))
+            default:
+                body += [UInt8(ascii: "%"), hex[Int(byte >> 4)], hex[Int(byte & 0xF)]]
+            }
+        }
+    }
 }
 
 /// The audio engine can't import YTMCore, so the player checks each stream URL, refreshed ones too, here.
@@ -257,6 +308,18 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         newRequest request: URLRequest
     ) async -> URLRequest? {
         request.url.map { HTTP.isAllowed($0) } == true ? request : nil
+    }
+}
+
+/// Keys and tokens go only to the host asked, never on through a redirect, which then fails as an error status
+final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = NoRedirects()
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }
 

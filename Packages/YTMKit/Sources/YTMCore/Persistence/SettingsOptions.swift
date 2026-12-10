@@ -143,3 +143,18 @@ public struct EqualiserPreset: Codable, Equatable, Sendable {
         self.gains = gains
     }
 }
+
+/// What Discord shows next to Listening to on the profile
+public enum DiscordDisplayStyle: String, Codable, CaseIterable, Sendable {
+    case song
+    case artist
+    case app
+    case youtubeMusic
+}
+
+/// Presence status sent to Discord while Lily is connected
+public enum DiscordStatus: String, Codable, CaseIterable, Sendable {
+    case online
+    case idle
+    case dnd
+}

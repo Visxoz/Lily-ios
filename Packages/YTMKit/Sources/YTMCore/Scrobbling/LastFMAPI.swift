@@ -37,36 +37,13 @@ enum LastFMAPI {
         params.append(("api_sig", md5.finalize().hex))
     }
 
-    /// `application/x-www-form-urlencoded`: unreserved bytes as they are, spaces as `+`, the rest escaped.
+    /// `application/x-www-form-urlencoded`, shared with other form-posted APIs
     static func form(_ params: Params) -> Data {
-        var body = [UInt8]()
-        for (index, (name, value)) in params.enumerated() {
-            if index > 0 { body.append(UInt8(ascii: "&")) }
-            escape(name, into: &body)
-            body.append(UInt8(ascii: "="))
-            escape(value, into: &body)
-        }
-        return Data(body)
-    }
-
-    private static func escape(_ string: String, into body: inout [UInt8]) {
-        let hex = Array("0123456789ABCDEF".utf8)
-        for byte in string.utf8 {
-            switch byte {
-            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
-                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."),
-                 UInt8(ascii: "_"), UInt8(ascii: "*"):
-                body.append(byte)
-            case UInt8(ascii: " "):
-                body.append(UInt8(ascii: "+"))
-            default:
-                body += [UInt8(ascii: "%"), hex[Int(byte >> 4)], hex[Int(byte & 0xF)]]
-            }
-        }
+        HTTP.formEncoded(params)
     }
 
     @concurrent
-    static func call(_ method: String, _ params: Params = [], keys: Keys) async throws -> JSON {
+    static func call(_ method: String, _ params: Params = [], keys: Keys, allowsConstrained: Bool = true) async throws -> JSON {
         var params = params
         params.append(("method", method))
         params.append(("api_key", keys.apiKey))
@@ -80,7 +57,7 @@ enum LastFMAPI {
         request.httpBody = form(params)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
-        let (data, status) = try await ScrobbleService.fetch(request)
+        let (data, status) = try await ScrobbleService.fetch(request, allowsConstrained: allowsConstrained)
         let json = try? JSON(data: data)
         if let json, let code = json["error"].int {
             throw failure(code: code, message: json["message"].string ?? "", method: method)
@@ -129,7 +106,8 @@ enum LastFMAPI {
     static func nowPlaying(_ play: Play, session: Session, keys: Keys) async throws {
         var params: Params = [("sk", session.key)]
         append(play, suffix: "", to: &params)
-        _ = try await call("track.updateNowPlaying", params, keys: keys)
+        // Ephemeral status pings stay off Low Data Mode links
+        _ = try await call("track.updateNowPlaying", params, keys: keys, allowsConstrained: false)
     }
 
     static func scrobble(_ plays: [Play], session: Session, keys: Keys) async throws -> [String] {
