@@ -128,4 +128,51 @@ struct SleepTimerTests {
         await wait?.value
         #expect(rig.player.isPlaying)
     }
+
+    @Test func theFadeIsSquaredAndClamped() {
+        #expect(PlayerController.sleepFade(left: 90) == 1)
+        #expect(PlayerController.sleepFade(left: 30) == 1)
+        #expect(PlayerController.sleepFade(left: 15) == 0.25)
+        #expect(PlayerController.sleepFade(left: -1) == 0)
+    }
+
+    @Test func timedFadesThenPausesAtFullLevelAgain() async {
+        let rig = await started().play(songs("a"))
+        rig.player.setSleepTimer(.at(.now.addingTimeInterval(0.6)))
+        await rig.yieldToTasks()
+        #expect(rig.audio.fade < 1, "under half a minute left, so it fades at once")
+        await rig.player.sleepWait?.value
+        #expect(!rig.player.isPlaying)
+        #expect(rig.audio.fade == 1)
+    }
+
+    @Test func turningOffMidFadeRestoresTheLevel() async {
+        let rig = await started().play(songs("a"))
+        rig.player.setSleepTimer(.at(.now.addingTimeInterval(20)))
+        await rig.yieldToTasks()
+        #expect(rig.audio.fade < 1)
+        rig.player.setSleepTimer(nil)
+        #expect(rig.audio.fade == 1)
+        #expect(rig.player.isPlaying)
+    }
+
+    @Test func aSkipMidFadeTurnsTheTimerOff() async {
+        let rig = await started().play(songs("a", "b"))
+        rig.player.setSleepTimer(.at(.now.addingTimeInterval(20)))
+        await rig.yieldToTasks()
+        rig.player.next()
+        #expect(rig.audio.fade == 1)
+        #expect(rig.player.sleepTimer == nil)
+    }
+
+    @Test func aSystemResumeMidFadeLeavesTheTimer() async {
+        let rig = await started().play(songs("a"))
+        rig.player.setSleepTimer(.at(.now.addingTimeInterval(20)))
+        await rig.yieldToTasks()
+        rig.player.setPaused(true)
+        rig.player.setPaused(false, user: false)
+        #expect(rig.audio.fade < 1)
+        #expect(rig.player.sleepTimer != nil)
+        rig.player.setSleepTimer(nil)
+    }
 }

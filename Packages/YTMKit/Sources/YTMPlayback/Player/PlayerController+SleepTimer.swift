@@ -13,19 +13,35 @@ public enum SleepTimer: Equatable, Sendable {
 extension PlayerController {
     /// How late a timed sleep may wake and still pause.
     private static let sleepLateness = 5.0
+    /// A timed sleep fades out over its last half minute
+    static let sleepFadeSeconds = 30.0
+    /// Twice a second is plenty, the mixer glides between steps
+    private static let sleepFadeStep = 0.5
 
     /// Nil turns it off.
     public func setSleepTimer(_ timer: SleepTimer?) {
         sleepWait?.cancel()
         sleepWait = nil
+        // A fade under way ends here, back at full
+        if audio.fade != 1 { audio.fade = 1 }
         if case .songs(let left) = timer { sleepTimer = .songs(max(left, 1)) } else { sleepTimer = timer }
         if case .at(let date) = timer {
             sleepWait = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(date.timeIntervalSinceNow), tolerance: .seconds(1))
+                let lead = date.timeIntervalSinceNow - Self.sleepFadeSeconds
+                if lead > 0 { try? await Task.sleep(for: .seconds(lead), tolerance: .seconds(1)) }
+                // Set from the time left, so a late wake just catches up
+                var left = date.timeIntervalSinceNow
+                while left > 0, !Task.isCancelled {
+                    self?.audio.fade = Self.sleepFade(left: left)
+                    try? await Task.sleep(for: .seconds(min(left, Self.sleepFadeStep)), tolerance: .milliseconds(50))
+                    left = date.timeIntervalSinceNow
+                }
                 guard let self, !Task.isCancelled else { return }
                 sleepTimer = nil
                 // Later means the app was suspended, so paused: a Play since is the user's.
                 if isPlaying, date.timeIntervalSinceNow > -Self.sleepLateness { setPaused(true) }
+                // After the pause, so the engine's already silenced when the level comes back
+                audio.fade = 1
                 forgetInterruptionResume()
                 forgetCarryOn()
             }
@@ -34,6 +50,17 @@ extension PlayerController {
         if sleepTimer == .endOfSong { dropQueuedNext() }
         // Stops or starts the lookups of where the songs are sung, as the next will or won't play.
         prefetchSung()
+    }
+
+    /// Squared, as it sounds like a steadier fade than the plain level
+    static func sleepFade(left: Double) -> Float {
+        let share = Float(min(max(left / sleepFadeSeconds, 0), 1))
+        return share * share
+    }
+
+    /// Play or a skip mid-fade means they're awake, so the timer goes and the level comes back
+    func wakeFromSleepFade() {
+        if audio.fade < 1 { setSleepTimer(nil) }
     }
 
     /// Never below one, so skipping the last song moves the stop on
