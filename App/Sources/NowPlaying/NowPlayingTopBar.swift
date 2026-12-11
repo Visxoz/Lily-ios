@@ -50,6 +50,11 @@ struct NowPlayingTopBar: View {
         case .sleepTimer: SleepTimerMenu(inMenu: true)
         // A menu can't hold a route picker
         case .airPlay: EmptyView()
+        // Its device list can't open from a menu, but a cast whose button was taken off can still be stopped
+        case .cast:
+            if let casting = app.player.casting {
+                Button("Stop casting to \(casting.device.name)", role: .destructive) { app.player.stopCasting() }
+            }
         case .lyrics: Button(action.name(for: track)) { open(.lyrics) }
         case .upNext: Button(action.name) { open(.upNext) }
         case .saveToPlaylist: Button(action.name) { app.addToPlaylist(track) }
