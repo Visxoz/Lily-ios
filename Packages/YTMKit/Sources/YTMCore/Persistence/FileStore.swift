@@ -17,7 +17,7 @@ public enum StoreFile: String, Sendable {
     case libraryArtists = "library-artists"
     /// Lyrics sources and timing set by hand, per song
     case lyrics
-    /// Kept out of settings backups
+    /// In a settings backup only when ticked
     case replay
     /// For the account signed in
     case radar

@@ -5,14 +5,21 @@ public enum SettingsBackup {
     private static let app = "Lily"
     private static let version = 1
 
-    private struct Envelope: Encodable, DecodableWithConfiguration {
+    private struct Envelope<Extra: Codable>: Encodable, DecodableWithConfiguration {
         let app: String
         let version: Int
         /// Nil when it names no setting this version reads
         let settings: Settings?
+        /// Whatever else was ticked, nil in older files
+        let extra: Extra?
 
-        init(settings: Settings) {
-            (app, version, self.settings) = (SettingsBackup.app, SettingsBackup.version, settings)
+        private enum CodingKeys: String, CodingKey {
+            case app, version, settings
+            case extra = "data"
+        }
+
+        init(settings: Settings, extra: Extra?) {
+            (app, version, self.settings, self.extra) = (SettingsBackup.app, SettingsBackup.version, settings, extra)
         }
 
         init(from decoder: any Decoder, configuration base: Settings) throws {
@@ -21,24 +28,26 @@ public enum SettingsBackup {
             version = try file.decode(Int.self, forKey: .version)
             let backup = try file.superDecoder(forKey: .settings)
             settings = try Settings.namesAny(backup) ? Settings(from: backup, over: base) : nil
+            // Extra that won't read fails the whole file, so nothing is half restored
+            extra = try file.decodeIfPresent(Extra.self, forKey: .extra)
         }
     }
 
-    /// Call it off the main actor
-    public static func data(of settings: Settings) throws -> Data {
+    /// With `extra` alongside the settings, call it off the main actor
+    public static func data<Extra: Codable>(of settings: Settings, with extra: Extra?) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         // Restored onto the defaults, so what `restoring` keeps stays out
-        return try encoder.encode(Envelope(settings: Settings().restoring(settings)))
+        return try encoder.encode(Envelope(settings: Settings().restoring(settings), extra: extra))
     }
 
-    /// Read over `current`, so a setting the backup lacks or cannot read keeps its value, throws for any other
-    /// file, call it off the main actor
-    public static func settings(from data: Data, over current: Settings) throws -> Settings {
+    /// Read over `current`, so a setting the backup lacks or cannot read keeps its value, throws for any other file,
+    /// with the extra `data(of:with:)` put in, nil for a file without any, call it off the main actor
+    public static func read<Extra: Codable>(_ data: Data, over current: Settings, with _: Extra.Type) throws -> (settings: Settings, extra: Extra?) {
         var base = current
         // Pins and folders come only with the account the backup names
-        (base.account, base.pinned, base.folders, base.pinsAccount) = (nil, [], [], nil)
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data, configuration: base), envelope.app == app,
+        (base.account, base.pinned, base.folders, base.pinsAccount, base.parkedPins) = (nil, [], [], nil, [])
+        guard let envelope = try? JSONDecoder().decode(Envelope<Extra>.self, from: data, configuration: base), envelope.app == app,
               envelope.version > 0
         else {
             throw YTMError(.parse, String(localized: "This file isn't a Lily settings backup."))
@@ -49,7 +58,7 @@ public enum SettingsBackup {
         guard let settings = envelope.settings else {
             throw YTMError(.parse, String(localized: "This backup has no settings this version of Lily can use."))
         }
-        return settings
+        return (settings, envelope.extra)
     }
 }
 
@@ -66,6 +75,8 @@ extension Settings {
         restored.repeatMode = repeatMode
         // Keyed by this phone's devices
         restored.headphoneProfiles = headphoneProfiles
+        // A backup carries only the active account's, leaving the others' on the phone
+        restored.parkedPins = parkedPins
         // Each on its own, so an older backup without folders keeps the phone's
         let owner = pinsAccount ?? backup.pinsAccount
         let (takesPins, takesFolders) = (!backup.pins(for: owner).isEmpty, !backup.folders(for: owner).isEmpty)

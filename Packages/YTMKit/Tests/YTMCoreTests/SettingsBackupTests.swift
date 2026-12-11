@@ -24,8 +24,12 @@ import Testing
         settings.pauseAtZeroVolume = true
         settings.radioMaxMinutes = 8
         settings.radioSongsOnly = true
+        settings.avoidQueueDuplicates = true
+        settings.tapKeepsQueue = true
         settings.historyPaused = true
         settings.playCountsAfter = 60
+        settings.scrobblePercent = 75
+        settings.lastFMLove = true
         settings.equaliserPresets = [EqualiserPreset(name: "Mine", gains: Array(repeating: 2, count: 10))]
         let preferences = settings
         settings.muted = true
@@ -85,6 +89,13 @@ import Testing
         var restored = phone.restoring(backup)
         restored.keepPins(for: other)
         #expect(restored.pins(for: other) == [mine], "another account's stay")
+
+        var switched = phone
+        switched.keepPins(for: account)
+        #expect(try roundTrip(switched).parkedPins.isEmpty, "only the active account's go in a backup")
+        var back = switched.restoring(backup)
+        back.keepPins(for: other)
+        #expect(back.pins(for: other) == [mine], "a restore leaves parked ones on the phone")
 
         var unclaimed = backup
         unclaimed.pinsAccount = nil
@@ -184,5 +195,16 @@ import Testing
         #expect(older.contentLanguage == "ja" && older.contentRegion == "JP", "a backup without them keeps the phone's")
         let invalid = try SettingsBackup.settings(from: file(#"{"contentLanguage": "zz", "contentRegion": "AD"}"#), over: settings)
         #expect(invalid.contentLanguage == "ja" && invalid.contentRegion == "JP", "codes YouTube refuses are skipped")
+    }
+}
+
+/// The app's own generic path with nothing ticked, these tests being about the settings alone
+extension SettingsBackup {
+    static func data(of settings: Settings) throws -> Data {
+        try data(of: settings, with: Bool?.none)
+    }
+
+    static func settings(from data: Data, over current: Settings) throws -> Settings {
+        try read(data, over: current, with: Bool.self).settings
     }
 }
