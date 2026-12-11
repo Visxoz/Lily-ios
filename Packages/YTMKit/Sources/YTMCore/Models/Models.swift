@@ -258,6 +258,10 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var backgroundWords: [[Word]]
     /// Where they come from, such as "Source: Musixmatch".
     public var source: String
+    /// Lines with censored words filled in from another site, each holding its other form so the setting can swap back
+    public var refills: [Int: String] = [:]
+    /// Whether `lines` show the filled-in form of `refills`
+    public var filled = false
 
     public init(
         lines: [String], starts: [Double] = [], ends: [Double] = [], words: [[Word]] = [], translations: [String] = [],
@@ -289,6 +293,8 @@ public struct Lyrics: Codable, Hashable, Sendable {
         background = try file.decodeIfPresent([String].self, forKey: .background) ?? []
         backgroundWords = try file.decodeIfPresent([[Word]].self, forKey: .backgroundWords) ?? []
         source = try file.decode(String.self, forKey: .source)
+        refills = try file.decodeIfPresent([Int: String].self, forKey: .refills) ?? [:]
+        filled = try file.decodeIfPresent(Bool.self, forKey: .filled) ?? false
     }
 
     public var isSynced: Bool { !starts.isEmpty && starts.count == lines.count }
@@ -374,6 +380,15 @@ public struct Account: Codable, Hashable, Sendable {
         self.handle = handle
         self.photo = photo
     }
+}
+
+/// A channel the signed-in Google account can act as.
+public struct AccountChannel: Hashable, Sendable, Identifiable {
+    public let account: Account
+    /// The brand channel's page ID, nil for the login's own channel
+    public let page: String?
+
+    public var id: String { page ?? "" }
 }
 
 /// A failure fit to show: a sentence, never a URL or cookie.
