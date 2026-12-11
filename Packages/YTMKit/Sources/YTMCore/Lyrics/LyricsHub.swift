@@ -28,12 +28,12 @@ public enum LyricsHub {
         var byProvider: [String: Lyrics] = [:]
     }
 
-    /// Nil without a pass, fetched for later songs, or on failure, `providers` read until they answer
+    /// Nil without a pass after a short wait for one on its way, or on failure, `providers` read until they answer
     static func lyrics(
         for track: Track, awaiting providers: Set<String>? = nil,
         ignoring ignored: Set<String> = []
     ) async -> Found? {
-        guard let jwt = await HubPass.shared.current(), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
+        guard let jwt = await HubPass.shared.pass(within: passWait), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -54,6 +54,8 @@ public enum LyricsHub {
     }
 
     private static let reads = Joined<Read, Found?>()
+    /// How long a song waits on a check under way, as the other sites' lyrics wait on the hub's
+    private static let passWait = Duration.seconds(5)
 
     private static func read(
         _ request: URLRequest, jwt: String, awaiting providers: Set<String>?,
@@ -193,26 +195,52 @@ actor HubPass {
 
     /// Stored in a lock so launch registers the check right away with no actor hop
     private nonisolated let checkState = Mutex<(@Sendable () async -> LyricsHub.Check)?>(nil)
+    /// Until when a song asked without a pass while one was on its way, as a site's hold, read with no actor hop
+    private nonisolated let missedUntil = Mutex<ContinuousClock.Instant?>(nil)
+    /// A renewal's longest, past which one hanging outside the check's own limit is neither awaited nor marks songs
+    private static let renewalLimit = Duration.seconds(60)
     private lazy var saved: Saved? = Keychain.data(for: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
     private var renewal: Task<Void, Never>?
+    private var renewalDeadline = ContinuousClock.now
     private var retryAfter = ContinuousClock.now
 
     nonisolated func use(_ check: @escaping @Sendable () async -> LyricsHub.Check) {
         checkState.withLock { $0 = check }
     }
 
-    /// A pass good for another minute, else nil while a new one is fetched.
-    func current() -> String? {
-        if let valid { return valid }
+    /// Whether lyrics fetched since `start` went without the hub while a pass was on its way, so aren't final
+    nonisolated func missed(since start: ContinuousClock.Instant) -> Bool {
+        missedUntil.withLock { $0.map { $0 > start } ?? false }
+    }
+
+    /// The pass, waiting up to `limit` for one on its way; the check can't be cancelled, so it's never awaited past that
+    func pass(within limit: Duration) async -> String? {
+        if let jwt = valid, let saved {
+            if Self.renewsEarly(saved, now: .now) { renew() }
+            return jwt
+        }
         renew()
+        guard let renewal, renewing else { return nil }
+        let (ended, end) = AsyncStream<Never>.makeStream()
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            end.finish()
+        }
+        Task {
+            await renewal.value
+            end.finish()
+        }
+        // Also ends when the caller is cancelled
+        for await _ in ended {}
+        timer.cancel()
+        if let valid { return valid }
+        noteMiss()
         return nil
     }
 
-    /// Waits for a check under way, for the self-test
-    func awaited() async -> String? {
-        if let jwt = current() { return jwt }
-        await renewal?.value
-        return valid
+    /// Renewed by a song asking in its last tenth, so none finds it lapsed
+    static func renewsEarly(_ pass: Saved, now: Date) -> Bool {
+        pass.expiry.timeIntervalSince(now) < pass.expiry.timeIntervalSince(pass.issued) / 10
     }
 
     private var valid: String? {
@@ -225,17 +253,31 @@ actor HubPass {
         if refused.issued.timeIntervalSinceNow > -60 { retryAfter = .now + Self.backOff }
         store(nil)
         renew()
+        noteMiss()
+    }
+
+    /// Only while a renewal runs; in back-off what was fetched stands, else a failing check would refetch every play
+    private func noteMiss() {
+        guard renewing else { return }
+        let deadline = renewalDeadline
+        missedUntil.withLock { $0 = deadline }
+    }
+
+    private var renewing: Bool {
+        renewal != nil && ContinuousClock.now < renewalDeadline
     }
 
     private func renew() {
         // Not while the hub is on hold, no pass could be had
         guard renewal == nil, ContinuousClock.now >= retryAfter,
               let check = checkState.withLock({ $0 }), !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
+        renewalDeadline = .now + Self.renewalLimit
         renewal = Task {
             let outcome = await check()
             let fresh: Saved? = if case .passed(let token) = outcome { await Self.pass(token) } else { nil }
             renewal = nil
             if let fresh { store(fresh) } else if outcome != .skipped { retryAfter = .now + Self.backOff }
+            missedUntil.withLock { $0 = $0.map { min($0, .now) } }
         }
     }
 

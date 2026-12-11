@@ -46,6 +46,25 @@ import Testing
         #expect(pass.expiry.timeIntervalSince(pass.issued) == 86_400)
         #expect(HubPass.Saved(jwt: "not a token") == nil)
         #expect(HubPass.Saved(jwt: "a.e30.c") == nil, "no times")
+        #expect(!HubPass.renewsEarly(pass, now: pass.expiry - 8_700), "over a tenth left")
+        #expect(HubPass.renewsEarly(pass, now: pass.expiry - 8_600), "under a tenth left")
+    }
+
+    @Test func aSongAskingWhileAPassIsOnItsWayIsNotFinal() async {
+        let hub = HubPass()
+        let (gate, open) = AsyncStream<Never>.makeStream()
+        hub.use {
+            for await _ in gate {}
+            return .failed
+        }
+        let start = ContinuousClock.now
+        #expect(!hub.missed(since: start))
+        #expect(await hub.pass(within: .milliseconds(50)) == nil, "waits no longer than asked")
+        #expect(hub.missed(since: start), "still on its way")
+        open.finish()
+        #expect(await hub.pass(within: .seconds(5)) == nil, "the check failed")
+        #expect(hub.missed(since: start), "ended after the fetch began")
+        #expect(!hub.missed(since: .now), "fetches after it stand")
     }
 
     @Test func aSlowOrFailingSiteIsNone() async {

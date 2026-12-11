@@ -1,9 +1,10 @@
 import Foundation
 
 extension YTMusic {
-    /// Lyrics found while a site was on hold are incomplete, not worth keeping
+    /// Lyrics found while a site was on hold or the hub's pass on its way are incomplete, not worth keeping
     public func lyricsHeld(since start: ContinuousClock.Instant) -> Bool {
         ([LyricsHub.host, LrcRed.host, LRCLIB.host] + KuGou.hosts).contains { ThirdParty.shared.isHeld($0, at: start) }
+            || HubPass.shared.missed(since: start)
     }
 
     /// YouTube's lyrics, or another site's better ones that agree with them, nil when there are none

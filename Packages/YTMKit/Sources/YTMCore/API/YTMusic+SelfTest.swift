@@ -122,7 +122,8 @@ extension YTMusic {
             let words = String(localized: "The hub asked Lily to wait a while, so lyrics come from the other sites meanwhile.")
             return SelfTest.Outcome(passed: false, words: words, detail: "held")
         }
-        guard await HubPass.shared.awaited() != nil else {
+        // Past the check's own 20 s limit and the pass's exchange
+        guard await HubPass.shared.pass(within: .seconds(30)) != nil else {
             let words = String(localized: "Cloudflare's check for the hub hasn't passed lately, so lyrics come from the other sites meanwhile.")
             return SelfTest.Outcome(passed: false, words: words, detail: "no pass")
         }
