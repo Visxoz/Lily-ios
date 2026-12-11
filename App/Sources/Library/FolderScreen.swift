@@ -75,14 +75,18 @@ struct FolderScreen: View {
 
 /// Library's folders, its own view so filing redraws this row alone
 struct FoldersRow: View {
+    /// While Library is searched, the folders found by index, nil for all of them
+    var found: [Int]?
+
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if !app.folders.isEmpty {
+        let folders = found.map { $0.map { app.folders[$0] } } ?? app.folders
+        if !folders.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 SectionHeader(title: String(localized: "Folders"), more: nil)
                 Carousel {
-                    ForEach(app.folders) { folder in
+                    ForEach(folders) { folder in
                         IconTile(icon: .folder, title: folder.name, subtitle: folder.countLabel) { app.open(.folder(folder.id)) }
                     }
                 }

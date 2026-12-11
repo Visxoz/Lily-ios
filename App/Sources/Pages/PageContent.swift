@@ -24,6 +24,11 @@ struct PageContent: View {
     @State private var arrived = false
     /// The page awaits a further step; set after each change, so the change still reads the page before it.
     @State private var stepDue = false
+    /// Typed in the search field, which narrows the loaded rows
+    @State private var query = ""
+    @State private var rowSearch: RowSearch?
+    /// Nil while nothing is searched
+    @State private var matches: RowMatches?
 
     /// How long a loaded page takes to fade in over its skeleton (`PageScreen`).
     static let arrival = 0.45
@@ -62,11 +67,24 @@ struct PageContent: View {
         let replacements: Int
     }
 
+    /// Unchanged sections share their storage, so comparing them is quick
+    private nonisolated struct SearchKey: Equatable {
+        let query: String
+        let sections: [YTMCore.Section]
+    }
+
+    /// A section drawn, with the rows a search leaves of it
+    private nonisolated struct ShownSection {
+        let id: SectionID
+        let rows: [Int]?
+    }
+
     var body: some View {
         // Read once, as a top artist's header is built afresh each time
         let header = shownHeader
         let bannerWidth = bannerPixelWidth(header)
         let source = tintSource(header, bannerWidth: bannerWidth)
+        let searched = searchedSections
         // Not a Group, so a change of layout doesn't restart the tasks below.
         ZStack {
             if #available(iOS 27.1, *), let split = splitHeader {
@@ -77,12 +95,12 @@ struct PageContent: View {
                         ScrollView { headerView(split, source: source, bannerWidth: bannerWidth) }
                     }
                 } secondary: {
-                    scroller(header, source: source, bannerWidth: bannerWidth)
+                    scroller(header, source: source, bannerWidth: bannerWidth, searched: searched)
                 }
                 .arrangementViewStyle(.split)
                 .background(alignment: .top) { tint(header, source: source).modifier(PastEdges()) }
             } else {
-                scroller(header, source: source, bannerWidth: bannerWidth)
+                scroller(header, source: source, bannerWidth: bannerWidth, searched: searched)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { SelectionBar(page: page, route: route, model: model, selection: selection) }
@@ -102,6 +120,8 @@ struct PageContent: View {
             }
         }
         .modifier(Refresh(model: model))
+        .modifier(RowSearchField(query: $query, enabled: route.searchesRows))
+        .task(id: SearchKey(query: query, sections: searched)) { await search(searched) }
         .task(id: source) {
             // Cleared, as a refreshed search may lose its top artist
             guard let source else {
@@ -207,33 +227,38 @@ struct PageContent: View {
         }
     }
 
-    private func scroller(_ header: PageHeader?, source: TintSource?, bannerWidth: Int?) -> some View {
+    private func scroller(_ header: PageHeader?, source: TintSource?, bannerWidth: Int?, searched: [YTMCore.Section]) -> some View {
         let isSplit = splitHeader != nil
         let width = frame.width - 2 * Metrics.pagePadding
         let playlists = route == .library ? page.sections.firstIndex { $0.title == Self.playlistsTitle } : nil
+        // Only what the search found, the header and Library's chips out of the way
+        let searching = matches != nil
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if route == .home {
                     Greeting()
                 }
                 if route == .library {
-                    LibraryChips(sections: page.sections) { position.scrollTo(id: SectionID(index: $0), anchor: .top) }
-                    if let model {
-                        PinnedRow(model: model, width: width)
+                    let found = libraryFound(in: searched)
+                    if !searching {
+                        LibraryChips(sections: page.sections) { position.scrollTo(id: SectionID(index: $0), anchor: .top) }
                     }
-                    FoldersRow()
+                    if let model {
+                        PinnedRow(model: model, width: width, rows: found?[0])
+                    }
+                    FoldersRow(found: found?[1])
                     // Made signed out, kept through sign ins
-                    LocalLibraryRows()
+                    LocalLibraryRows(found: found.map { Array($0[2...]) })
                     // None yet, still importable
-                    if playlists == nil {
+                    if !searching, playlists == nil {
                         SectionHeader(title: Self.playlistsTitle, more: nil)
                             .environment(\.importsPlaylists, true)
                     }
                 }
-                if !isSplit, let header {
+                if !isSplit, !searching, let header {
                     headerView(header, source: source, bannerWidth: bannerWidth)
                 }
-                if route == .libraryPlaylists {
+                if route == .libraryPlaylists, !searching {
                     FoldersRow()
                 }
                 let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
@@ -241,23 +266,33 @@ struct PageContent: View {
                 let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
                 let rest = model?.rest(in: app)
                 // The top artist's section is the banner above
-                ForEach(shownSections.map(SectionID.init), id: \.self) { id in
-                    let index = id.index
-                    SectionRows(section: page.sections[index], width: width)
+                ForEach(shownRows, id: \.id) { shown in
+                    let index = shown.id.index
+                    SectionRows(section: page.sections[index], width: width, rows: shown.rows)
                         // Its own songs are the first section's; any after are YouTube's suggestions.
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
                         .environment(\.uploadRows, index == 0 ? uploadRows : nil)
                         .environment(\.restOfList, index == 0 ? rest : nil)
                         .environment(\.importsPlaylists, index == playlists)
-                        .environment(\.sortedList, sortedList(page.sections[index]))
+                        // Uncut while searching, so no match hides behind See all
+                        .environment(\.sortedList, searching ? nil : sortedList(page.sections[index]))
                         .environment(\.libraryLayout, libraryLayout)
                         .environment(\.filtersReleases, route == .explore && app.isSignedIn && page.sections[index].holdsReleases)
+                        .environment(\.downloadsSection, route == .downloads ? DownloadsSection(page.sections[index]) : nil)
                     if route.listsNewReleases && page.sections[index].isEmpty && foundNone(page.sections[index]) {
                         Text("No new releases from the artists you follow yet.")
                             .scaledFont(15)
                             .foregroundStyle(theme.textSecondary)
                             .padding(.horizontal, Metrics.pagePadding)
                     }
+                }
+                if case .artist(let id) = route, !searching, let name = page.header?.title {
+                    ArtistReplayRows(id: id, name: name, width: width)
+                }
+                // Not while a further batch may still hold a match
+                if let matches, page.more == nil, matches.foundNone(in: searched) {
+                    ContentUnavailableView.search(text: query)
+                        .padding(.top, 40)
                 }
                 // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
                 if let more = page.more {
@@ -297,7 +332,8 @@ struct PageContent: View {
         .scrollClipDisabled()
         .mask { PastEdgesMask() }
         .scrollPosition($position)
-        .modifier(FastScroller(position: $position, enabled: page.wantsFastScroller(on: route)) { page.letter(at: $0, sorts: app.librarySorts, on: route) })
+        // Off while searching, as its letters go by the whole list
+        .modifier(FastScroller(position: $position, enabled: page.wantsFastScroller(on: route) && !searching) { page.letter(at: $0, sorts: app.librarySorts, on: route) })
         .onChange(of: model?.replacements) { position.scrollTo(edge: .top) }
         .modifier(StickyEdge(state: sticky, isSplit: isSplit))
         // Beside the header, the tracks' half alone.
@@ -333,6 +369,53 @@ struct PageContent: View {
               let albums = page.sections.firstIndex(where: { $0.title == Self.albumsTitle })
         else { return Array(page.sections.indices.dropFirst(topArtist == nil ? 0 : 1)) }
         return [albums] + page.sections.indices.filter { $0 != albums }
+    }
+
+    /// Less any section a search found nothing in
+    private var shownRows: [ShownSection] {
+        shownSections.compactMap { index in
+            let rows = matches?.rows(index, in: page.sections)
+            return rows?.isEmpty == true ? nil : ShownSection(id: SectionID(index: index), rows: rows)
+        }
+    }
+
+    /// What a search goes through: the page's sections, then while Library is searched its own rows, as `libraryFound` reads
+    /// them; folders and this phone's playlists go as cards by name alone, never drawn as such
+    private var searchedSections: [YTMCore.Section] {
+        guard route == .library, !query.isEmpty else { return page.sections }
+        let library = app.locals.library
+        let rows = { (cards: [Card]) in YTMCore.Section.cards(CardSection(title: "", cards: cards, layout: .carousel)) }
+        return page.sections + [
+            model?.pinned ?? rows([]),
+            rows(app.folders.map { Card(kind: .playlist, id: $0.id.uuidString, title: $0.name) }),
+            rows(library.playlists.map { Card(kind: .playlist, id: $0.id.uuidString, title: $0.title) }),
+            // Signed in, Library doesn't show them
+            rows(app.isSignedIn ? [] : library.saves(of: .album)),
+            rows(app.isSignedIn ? [] : library.saves(of: .playlist)),
+        ]
+    }
+
+    /// What a search left of Library's pins, folders, this phone's playlists, saved albums and saved playlists, nil
+    /// while nothing is searched
+    private func libraryFound(in searched: [YTMCore.Section]) -> [[Int]]? {
+        let first = page.sections.count
+        return matches.map { found in (first..<first + 5).map { found.rows($0, in: searched) } }
+    }
+
+    /// Off the main actor, as reading 5,000 rows in Latin takes a while the first time
+    private func search(_ sections: [YTMCore.Section]) async {
+        guard let typed = RowQuery(query) else {
+            if matches != nil { matches = nil }
+            return
+        }
+        let search: RowSearch
+        if let rowSearch {
+            search = rowSearch
+        } else {
+            search = RowSearch()
+            rowSearch = search
+        }
+        if let found = await search.matches(typed, in: sections), !Task.isCancelled { matches = found }
     }
 
     private var canPlay: Bool {
@@ -398,10 +481,12 @@ struct PageContent: View {
 private struct PinnedRow: View {
     let model: PageModel
     let width: CGFloat
+    /// While Library is searched, the pins found by index, nil for all of them
+    let rows: [Int]?
 
     var body: some View {
-        if let pinned = model.pinned {
-            SectionRows(section: pinned, width: width)
+        if let pinned = model.pinned, rows?.isEmpty != true {
+            SectionRows(section: pinned, width: width, rows: rows)
                 .environment(\.showsPinBadges, false)
         }
     }
@@ -415,6 +500,23 @@ private struct Refresh: ViewModifier {
     func body(content: Content) -> some View {
         if let model {
             content.refreshable { await model.refresh(in: app) }
+        } else {
+            content
+        }
+    }
+}
+
+/// On Library's pages and playlists alone, so no other page's bar changes
+private struct RowSearchField: ViewModifier {
+    @Binding var query: String
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            // In the bar, clear of the tab bar and mini player at the foot
+            content
+                .searchable(text: $query, placement: .navigationBarDrawer)
+                .scrollDismissesKeyboard(.immediately)
         } else {
             content
         }

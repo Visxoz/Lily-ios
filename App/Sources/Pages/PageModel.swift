@@ -342,6 +342,14 @@ extension Route {
     var listsUploadedSongs: Bool { self == .libraryUploads || isUpload }
     static let uploadLists: [Route] = [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists]
     var listsUploads: Bool { Self.uploadLists.contains(self) }
+    /// Library's pages and playlists, whose loaded rows a search field narrows
+    var searchesRows: Bool {
+        switch self {
+        case .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs, .libraryUploads, .libraryUploadedAlbums,
+             .libraryUploadedArtists, .libraryPodcasts, .history, .downloads, .yourFiles, .folder, .localPlaylist, .playlist: true
+        default: false
+        }
+    }
     /// Library and its See all pages of cards.
     var showsPinBadges: Bool {
         switch self {

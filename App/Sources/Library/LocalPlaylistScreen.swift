@@ -66,6 +66,9 @@ struct LocalPlaylistScreen: View {
                     app.savePlaylist { [player = app.player] in await player.savePlaylist(playlist.title, songs: playlist.tracks) }
                 }
             }
+            if !playlist.tracks.isEmpty {
+                PlaylistExportItems(title: playlist.title) { [tracks = playlist.tracks] in tracks }
+            }
             Button("Delete playlist", role: .destructive) { deleting = true }
         } label: {
             Image(icon: .more)
@@ -80,15 +83,19 @@ struct LocalPlaylistScreen: View {
 
 /// Signed out Library's playlists and saved albums, its own view so an edit redraws these rows alone
 struct LocalLibraryRows: View {
+    /// While Library is searched, what was found in its playlists, saved albums and saved playlists by index
+    var found: [[Int]]?
+
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let library = app.locals.library
+        let playlists = found.map { $0[0].map { library.playlists[$0] } } ?? library.playlists
         VStack(alignment: .leading, spacing: 0) {
-            if !library.playlists.isEmpty {
+            if !playlists.isEmpty {
                 SectionHeader(title: String(localized: "Playlists on this phone"), more: nil)
                 Carousel {
-                    ForEach(library.playlists) { playlist in
+                    ForEach(playlists) { playlist in
                         IconTile(icon: .queue, title: playlist.title, subtitle: Formatting.songs(playlist.tracks.count)) {
                             app.open(.localPlaylist(playlist.id))
                         }
@@ -97,16 +104,23 @@ struct LocalLibraryRows: View {
             }
             // Signed in, YouTube's library holds saves and these could not be taken out
             if !app.isSignedIn {
-                if let albums = YTMCore.Section.cards(String(localized: "Albums"), library.saved.filter { $0.kind == .album }, layout: .carousel) {
-                    SectionRows(section: albums, width: 0)
+                if let albums = YTMCore.Section.cards(String(localized: "Albums"), library.saves(of: .album), layout: .carousel), found?[1].isEmpty != true {
+                    SectionRows(section: albums, width: 0, rows: found?[1])
                 }
-                if let playlists = YTMCore.Section.cards(String(localized: "Saved playlists"), library.saved.filter { $0.kind == .playlist }, layout: .carousel) {
-                    SectionRows(section: playlists, width: 0)
+                if let saved = YTMCore.Section.cards(String(localized: "Saved playlists"), library.saves(of: .playlist), layout: .carousel), found?[2].isEmpty != true {
+                    SectionRows(section: saved, width: 0, rows: found?[2])
                 }
             }
         }
         // Again should the file have been locked at launch
         .task { await app.locals.load() }
+    }
+}
+
+extension LocalLibrary {
+    /// Its saved albums or playlists, as Library lists and searches them
+    func saves(of kind: CardKind) -> [Card] {
+        saved.filter { $0.kind == kind }
     }
 }
 

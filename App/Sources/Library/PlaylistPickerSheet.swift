@@ -9,6 +9,9 @@ struct PlaylistPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var playlists: [PlaylistOption]?
+    /// Each playlist's search key, in the same order
+    @State private var keys: [String] = []
+    @State private var query = ""
     /// Ticked to save to them all at once
     @State private var picked = Set<PlaylistOption.ID>()
     @State private var naming = false
@@ -19,6 +22,7 @@ struct PlaylistPickerSheet: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .sheetChrome("Save to playlist", dismiss: dismiss, theme: theme)
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
@@ -44,13 +48,18 @@ struct PlaylistPickerSheet: View {
                     title = ""
                     naming = true
                 }
-                ForEach(playlists) { playlist in
+                let found = shown(playlists)
+                ForEach(found) { playlist in
                     let pick: LocalizedStringResource? = picked.contains(playlist.id) ? "Picked" : nil
                     let tick: LocalizedStringResource? = playlist.contains ? has : pick
                     PickerRow(title: "\(playlist.title)", tick: tick) {
                         if picked.remove(playlist.id) == nil { picked.insert(playlist.id) }
                     }
                     .disabled(playlist.contains)
+                }
+                if found.isEmpty, !playlists.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .padding(.top, 24)
                 }
                 let empty: LocalizedStringResource? = playlists.isEmpty ? "You have no playlists of your own yet." : nil
                 let note: LocalizedStringResource? = app.isSignedIn ? empty : "Kept on this phone. Sign in to save to your playlists on YouTube."
@@ -61,6 +70,7 @@ struct PlaylistPickerSheet: View {
                         .padding(12)
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
         } else {
             PickerBones()
         }
@@ -72,15 +82,26 @@ struct PlaylistPickerSheet: View {
         return tracks.map(\.id).filter { seen.insert($0).inserted }
     }
 
+    private func shown(_ playlists: [PlaylistOption]) -> [PlaylistOption] {
+        guard let typed = RowQuery(query) else { return playlists }
+        return zip(playlists, keys).filter { typed.matches($1) }.map { $0.0 }
+    }
+
     private func load() async {
-        guard app.isSignedIn else {
+        var loaded: [PlaylistOption]?
+        if app.isSignedIn {
+            await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
+                loaded = try await app.api.playlists(adding: ids)
+            }
+        } else {
             await app.locals.load()
-            playlists = app.locals.library.options(adding: ids)
-            return
+            loaded = app.locals.library.options(adding: ids)
         }
-        await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
-            playlists = try await app.api.playlists(adding: ids)
-        }
+        // Once, off the main actor, so typing only compares; shown with them, so a search never flashes them unfiltered
+        guard let loaded else { return }
+        let titles = loaded.map(\.title)
+        keys = await offMain { titles.map(RowQuery.key) }
+        playlists = loaded
     }
 
     /// One after another, as YouTube takes edits in turn, then one toast for the lot naming any that failed
