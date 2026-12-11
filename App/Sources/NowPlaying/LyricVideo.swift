@@ -14,11 +14,7 @@ enum LyricVideo {
     static func write(_ card: LyricCard, clip: Range<Double>) async throws -> URL {
         let scale = LyricCard.exportScale
         let width = Int(card.shape.size.width * scale), height = Int(card.shape.size.height * scale)
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        // AirDrop and Files show the name, a leading dot would hide it and a long one fails the writer
-        let name = card.shared.track.title.replacing(/[\/:]/, with: "-").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let url = folder.appending(path: "\(name.isEmpty ? "Lily" : String(name.prefix(60))).mp4")
+        let url = try URL.sharedFile(named: card.shared.track.title, extension: "mp4")
         let writer: AVAssetWriter
         do { writer = try AVAssetWriter(outputURL: url, fileType: .mp4) } catch {
             discard(url)

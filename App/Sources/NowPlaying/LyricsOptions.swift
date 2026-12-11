@@ -17,6 +17,8 @@ struct LyricsOptions: View {
 
     @Environment(AppModel.self) private var app
     @State private var choosingSource = false
+    /// Held from the tap, so a song changing under the sheet can't take its pick
+    @State private var searching: Track?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -28,6 +30,19 @@ struct LyricsOptions: View {
         // Else it draws under the Duo's status column
         .clipped()
         .padding(.top, 4)
+        .sheet(item: $searching) { song in
+            LyricsSearchSheet(song: song) { result in
+                choosingSource = false
+                app.player.pickLyrics(result, for: song.id)
+            }
+            .preferredColorScheme(app.theme.colorScheme)
+            .cappedTypeSize()
+        }
+    }
+
+    /// A timing in seconds to a tenth, signed unless zero
+    static func timing(_ seconds: Double) -> LocalizedStringResource {
+        "\(seconds.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))) s"
     }
 
     @ViewBuilder
@@ -52,8 +67,7 @@ struct LyricsOptions: View {
         }
         Pill(title: pick.source.map { "\($0.name)" } ?? "Source", active: pick.source != nil, compact: true) { choosingSource = true }
         if lyrics.isSynced {
-            let offset: LocalizedStringResource =
-                "\(pick.seconds.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))) s"
+            let offset = Self.timing(pick.seconds)
             Pill(title: "Earlier", active: false, compact: true) { time { $0 - 1 } }
                 .buttonRepeatBehavior(.enabled)
             Pill(title: offset, active: pick.tenths != 0, compact: true) { time { _ in 0 } }
@@ -80,6 +94,7 @@ struct LyricsOptions: View {
     private var sourceChoices: some View {
         let pick = app.player.lyricsPick
         Pill(title: "Back", active: false, compact: true) { choosingSource = false }
+        Pill(title: "Search for lyrics", active: pick.record != nil, compact: true) { searching = app.player.current }
         if let sources, sources.id == app.player.current?.id {
             Pill(title: "Automatic", active: pick.source == nil, compact: true) { choose(nil, from: sources) }
             ForEach(LyricsSource.allCases.filter { sources.found[$0] != nil || $0 == pick.source }, id: \.self) { source in

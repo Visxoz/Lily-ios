@@ -97,7 +97,7 @@ private struct LyricsLines: View {
             }
             lines(
                 romanised: romanised, translations: translations, translatedOnly: settings.lyricsTranslation == .only,
-                offset: app.player.lyricsPick.seconds
+                offset: app.player.lyricsOffset
             )
                 // Only the lines fade, not the options or header
                 .mask {
