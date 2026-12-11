@@ -1,0 +1,57 @@
+import SwiftUI
+import YTMCore
+import YTMPlayback
+
+/// Opens a small list of the Cast devices on the network
+struct CastButton: View {
+    @Environment(AppModel.self) private var app
+    @State private var picking = false
+
+    var body: some View {
+        let casting = app.player.casting
+        IconButton(icon: casting?.connected == true ? .castConnected : .cast, size: 44, iconSize: 22, active: casting != nil) {
+            picking = true
+        }
+        .accessibilityLabel("Cast")
+        .accessibilityValue(casting?.device.name ?? String(localized: "Off"))
+        .popover(isPresented: $picking) {
+            CastPicker { picking = false }
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// Looks for devices only while it shows
+private struct CastPicker: View {
+    let done: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @State private var devices: [CastDevice] = []
+
+    var body: some View {
+        let player = app.player
+        List {
+            if let casting = player.casting {
+                Button("Stop casting to \(casting.device.name)", role: .destructive) {
+                    player.stopCasting()
+                    done()
+                }
+            }
+            ForEach(devices) { device in
+                let chosen = player.casting?.device.id == device.id
+                Button(device.name) {
+                    if !chosen { player.startCasting(to: device) }
+                    done()
+                }
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+            if devices.isEmpty {
+                Text("Looking for Cast devices on this Wi-Fi…").foregroundStyle(.secondary)
+            }
+        }
+        .frame(idealWidth: 300, idealHeight: 280)
+        .task {
+            for await found in CastDevice.browse() { devices = found }
+        }
+    }
+}
