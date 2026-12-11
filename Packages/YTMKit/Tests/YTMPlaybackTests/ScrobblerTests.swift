@@ -30,7 +30,7 @@ struct ScrobblerTests {
 
     @Test func aShortSongReachesSpeedDialOnceWithoutAScrobble() {
         var scrobbler = Scrobbler()
-        scrobbler.start(song("a"), countsAfter: 30)
+        scrobbler.start(song("a"), countsAfter: 30, scrobblePercent: 50)
         var at = ContinuousClock.now
         _ = scrobbler.heard(position: 0, length: 20, speed: 1, at: at)
         at += .milliseconds(250)
@@ -51,16 +51,25 @@ struct ScrobblerTests {
     }
 
     @Test func countsHalfATrackOrFourMinutes() {
-        #expect(!Scrobbler.counts(heard: 20, length: 30), "30 seconds is too short")
-        #expect(!Scrobbler.counts(heard: 89, length: 180))
-        #expect(Scrobbler.counts(heard: 90, length: 180))
-        #expect(Scrobbler.counts(heard: 240, length: 1200), "four minutes of a long one")
-        #expect(!Scrobbler.counts(heard: 239, length: 1200))
+        #expect(!Scrobbler.counts(heard: 20, length: 30, percent: 50), "30 seconds is too short")
+        #expect(!Scrobbler.counts(heard: 89, length: 180, percent: 50))
+        #expect(Scrobbler.counts(heard: 90, length: 180, percent: 50))
+        #expect(Scrobbler.counts(heard: 240, length: 1200, percent: 50), "four minutes of a long one")
+        #expect(!Scrobbler.counts(heard: 239, length: 1200, percent: 50))
+    }
+
+    @Test func countsTheChosenShareUnderFourMinutes() {
+        #expect(!Scrobbler.counts(heard: 44, length: 180, percent: 25))
+        #expect(Scrobbler.counts(heard: 45, length: 180, percent: 25))
+        #expect(!Scrobbler.counts(heard: 161, length: 180, percent: 90))
+        #expect(Scrobbler.counts(heard: 162, length: 180, percent: 90))
+        #expect(Scrobbler.counts(heard: 240, length: 1200, percent: 90), "still four minutes of a long one")
+        #expect(!Scrobbler.counts(heard: 30, length: 30, percent: 25), "30 seconds is still too short")
     }
 
     @Test func scrobblesOnceWhatWasHeardCounts() {
         var scrobbler = Scrobbler()
-        scrobbler.start(song("a"), countsAfter: 60)
+        scrobbler.start(song("a"), countsAfter: 60, scrobblePercent: 50)
         let start = ContinuousClock.now
         let result1 = scrobbler.heard(position: 0, length: 60, speed: 1, at: start)
         #expect(result1.scrobble == nil)
@@ -79,7 +88,7 @@ struct ScrobblerTests {
 
     @Test func aSeekWhilePausedCountsNothing() {
         var scrobbler = Scrobbler()
-        scrobbler.start(song("a"), countsAfter: 1)
+        scrobbler.start(song("a"), countsAfter: 1, scrobblePercent: 50)
         let start = ContinuousClock.now
         _ = scrobbler.heard(position: 0, length: 200, speed: 1, at: start)
         scrobbler.seeked()
@@ -92,7 +101,7 @@ struct ScrobblerTests {
 
     @Test func replayTakesTheTimeOnceThePlayCounts() {
         var scrobbler = Scrobbler()
-        scrobbler.start(song("a"), countsAfter: 2)
+        scrobbler.start(song("a"), countsAfter: 2, scrobblePercent: 50)
         let start = ContinuousClock.now
         _ = scrobbler.heard(position: 0, length: 200, speed: 1, at: start)
         _ = scrobbler.heard(position: 1, length: 200, speed: 1, at: start + .seconds(1))
@@ -106,6 +115,38 @@ struct ScrobblerTests {
         _ = scrobbler.heard(position: 3, length: 200, speed: 1, at: start + .seconds(3))
         let later = scrobbler.takeHeard()
         #expect(later?.seconds == 1)
+    }
+
+    @MainActor
+    @Test func likesLoveOnlyWithTheSettingOn() async {
+        let rig = await started()
+        await rig.play(songs("a", "b"))
+        rig.player.rate(.like)
+        await rig.settle()
+        #expect(await rig.scrobblers[0].loved.isEmpty, "off by default")
+        rig.settings.value.lastFMLove = true
+        rig.player.rate(.like)
+        await rig.settle()
+        rig.player.rate(.like)
+        await rig.settle()
+        rig.player.rate(.none, track: song("c"))
+        await rig.settle()
+        #expect(await rig.scrobblers[0].loved == ["unlove a", "love a", "unlove c"], "taking a like back unloves, off the player too")
+    }
+
+    @MainActor
+    @Test func lovesGoOneAtATimeWithEachSongsLatest() async {
+        let rig = await started()
+        rig.settings.value.lastFMLove = true
+        rig.player.recorder.love(song("a"), true)
+        rig.player.recorder.love(song("b"), true)
+        rig.player.recorder.love(song("a"), false)
+        await rig.settle()
+        #expect(await rig.scrobblers[0].loved == ["unlove a", "love b"], "a's like taken back before it went")
+        #expect(await !rig.scrobblers[0].overlapped, "each waits for the one before")
+        rig.player.recorder.love(song("a"), true)
+        await rig.settle()
+        #expect(await rig.scrobblers[0].loved == ["unlove a", "love b", "love a"], "sends again once idle")
     }
 
     private func waitForNowPlaying(_ scrobbler: FakeScrobbler, expected: [String]) async throws {

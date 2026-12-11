@@ -9,6 +9,10 @@ import YTMCore
     private let settings: SettingsStore
     private let music: any MusicService
     private let scrobbling: [any Scrobbling]
+    private let lastFM: any Loving
+    /// Loves waiting their turn, one per song as only its latest matters
+    private var loves: [(track: Track, loved: Bool)] = []
+    private var loving: Task<Void, Never>?
     private var scrobbler = Scrobbler()
     /// Set while the play is reported to YouTube.
     private var watch: WatchReport?
@@ -22,12 +26,13 @@ import YTMCore
 
     var heardSeconds: Double { scrobbler.heardSeconds }
 
-    init(history: LocalHistory, replay: ReplayStore, settings: SettingsStore, music: any MusicService, scrobbling: [any Scrobbling]) {
+    init(history: LocalHistory, replay: ReplayStore, settings: SettingsStore, music: any MusicService, scrobbling: [any Scrobbling], lastFM: any Loving) {
         self.history = history
         self.replay = replay
         self.settings = settings
         self.music = music
         self.scrobbling = scrobbling
+        self.lastFM = lastFM
     }
 
     isolated deinit {
@@ -59,7 +64,7 @@ import YTMCore
         flushWatch(.last, paused: paused, reporting: reportToYouTube, onScreen: onScreen)
         kept = !settings.value.historyPaused
         if kept { history.record(track) }
-        scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter))
+        scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter), scrobblePercent: settings.value.scrobblePercent)
         scheduleNowPlaying(track, paused: paused)
         guard reportToYouTube else { return }
         let music = music
@@ -92,6 +97,32 @@ import YTMCore
         for service in scrobbling {
             Task { await service.scrobble(play.track, startedAt: play.startedAt) }
         }
+    }
+
+    /// Mirrors a like onto Last.fm's loves when the setting's on, episodes left out as for scrobbles
+    /// One at a time, so a quick like and unlike reach Last.fm in that order
+    func love(_ track: Track, _ loved: Bool) {
+        guard settings.value.lastFMLove, !track.isEpisode else { return }
+        if let index = loves.firstIndex(where: { $0.track.id == track.id }) {
+            loves[index].loved = loved
+        } else {
+            loves.append((track, loved))
+        }
+        guard loving == nil else { return }
+        let lastFM = lastFM
+        loving = Task { [weak self] in
+            while let next = self?.nextLove() {
+                await lastFM.love(next.track, next.loved)
+            }
+        }
+    }
+
+    private func nextLove() -> (track: Track, loved: Bool)? {
+        guard !loves.isEmpty else {
+            loving = nil
+            return nil
+        }
+        return loves.removeFirst()
     }
 
     /// Without `reporting`, signed out or with the YouTube history off, the play's watch time is dropped.

@@ -8,6 +8,8 @@ struct Scrobbler {
         let startedAt: Date
         /// The `playCountsAfter` setting as the play started
         let countsAfter: Double
+        /// The `scrobblePercent` setting as the play started
+        let scrobblePercent: Int
         var heard = 0.0
         /// Of `heard`, what Replay hasn't taken
         var untaken = 0.0
@@ -32,13 +34,13 @@ struct Scrobbler {
         heard >= (length > 0 ? min(after, length / 2) : after)
     }
 
-    /// Last.fm's rule, which ListenBrainz shares: the song is over 30 seconds, and half of it or four minutes has played.
-    static func counts(heard: Double, length: Double) -> Bool {
-        length > 30 && heard >= min(length / 2, 240)
+    /// Last.fm's rule, which ListenBrainz shares: the song is over 30 seconds, and `percent` of it or four minutes has played.
+    static func counts(heard: Double, length: Double, percent: Int) -> Bool {
+        length > 30 && heard >= min(length * Double(percent) / 100, 240)
     }
 
-    mutating func start(_ track: Track, countsAfter: Double, at date: Date = .now) {
-        playing = Listening(track: track, startedAt: date, countsAfter: countsAfter)
+    mutating func start(_ track: Track, countsAfter: Double, scrobblePercent: Int, at date: Date = .now) {
+        playing = Listening(track: track, startedAt: date, countsAfter: countsAfter, scrobblePercent: scrobblePercent)
     }
 
     /// `heard` is the song once its play counts for Speed dial, `scrobble` the play once it counts for scrobbling,
@@ -59,7 +61,7 @@ struct Scrobbler {
             heard = listening.track
         }
         var scrobble: (track: Track, startedAt: Date)?
-        if !listening.scrobbled, Self.counts(heard: listening.heard, length: length) {
+        if !listening.scrobbled, Self.counts(heard: listening.heard, length: length, percent: listening.scrobblePercent) {
             listening.scrobbled = true
             scrobble = (listening.track, listening.startedAt)
         }
