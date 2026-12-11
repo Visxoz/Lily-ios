@@ -294,7 +294,7 @@ final class PageModel {
         if route == .home && app.isSignedIn {
             let hidesExplicit = app.hidesExplicit
             let heard = app.history.history.heard.filter { !(hidesPodcasts && $0.isEpisode) && !(hidesExplicit && $0.isExplicit) }
-            return page.withRecentPlays(heard)
+            return page.withRecentPlays(heard, hiding: app.hiddenFromSpeedDial)
         }
         if route.listsNewReleases {
             let yours = app.yourReleases

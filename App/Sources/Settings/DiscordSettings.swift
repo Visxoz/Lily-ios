@@ -149,12 +149,14 @@ private struct DiscordAccountSection: View {
             if let user = app.discordUser {
                 DiscordConnectedRow(user: user)
             } else {
-                SettingRow(
-                    label: "Discord account",
-                    detail: app.discordConnecting
-                        ? "Finish signing in to Discord."
-                        : "Sign in to show what you're listening to on your Discord profile."
-                ) {
+                // An if expression, since a ternary's second string is never extracted for translation
+                let detail: LocalizedStringResource =
+                    if app.discordConnecting {
+                        "Finish signing in to Discord."
+                    } else {
+                        "Sign in to show what you're listening to on your Discord profile."
+                    }
+                SettingRow(label: "Discord account", detail: detail) {
                     if app.discordConnecting {
                         PillButton(title: "Cancel", small: true) { app.cancelDiscordSignIn() }
                     } else {
@@ -162,6 +164,8 @@ private struct DiscordAccountSection: View {
                     }
                 }
                 Text("Uses Discord's official sign-in. Your session stays in this device's Keychain and is never included in backups.")
+                    .settingNote()
+                Text("Discord's sign-in screen also lists your friends list and game invites, because Discord bundles them with activity status and apps can't remove them. Lily only sets your activity status and nothing else: it never reads or changes your friends and never sends invites.")
                     .settingNote()
             }
         }

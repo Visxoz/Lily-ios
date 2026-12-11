@@ -155,6 +155,16 @@ extension AppModel {
         showToast(settings.value.toggleBlock(song: track) ? "Blocked \(track.title)" : "Unblocked \(track.title)")
     }
 
+    /// Keeps it off Speed dial for good, with an Undo in case it was a slip
+    func hideFromSpeedDial(_ card: Card) {
+        settings.value.hideFromSpeedDial(card)
+        showToast("Removed from Speed dial") { [self] in restoreToSpeedDial(card) }
+    }
+
+    func restoreToSpeedDial(_ card: Card) {
+        settings.value.hiddenFromSpeedDial.removeAll(where: card.matches)
+    }
+
     /// Episodes left part way and not marked listened, last played first, for Library's Podcasts page
     var startedEpisodes: [Track] {
         history.history.tracks.filter { player.hasPlace($0) && !player.isListened($0) }

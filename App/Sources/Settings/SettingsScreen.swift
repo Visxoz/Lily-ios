@@ -28,6 +28,7 @@ struct SettingsScreen: View {
                 case .equaliser: EqualiserScreen()
                 case .headphones: HeadphoneScreen()
                 case .blockedArtists: BlockedArtistsScreen()
+                case .hiddenFromSpeedDial: HiddenFromSpeedDialScreen()
                 case .playerButtons: PlayerButtonsScreen()
                 case .contentRegion: RegionScreen()
                 case .selfTest: SelfTestScreen()
@@ -136,6 +137,7 @@ enum SettingsPage: Hashable {
     case equaliser
     case headphones
     case blockedArtists
+    case hiddenFromSpeedDial
     case playerButtons
     case contentRegion
     case selfTest

@@ -426,6 +426,15 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(ids(HomeFeed.addingRecent([], recent: many)[0]).count == HomeFeed.recentShelf)
     }
 
+    @Test func speedDialLeavesOutHiddenTiles() {
+        let played = ["x", "h", "y", "z"].map { Track(id: $0, title: $0) }
+        let kept = HomeFeed.addingRecent([dial(["a", "h", "b", "c", "d"])], recent: played, hiding: ["h"])
+        #expect(ids(kept[0]) == ["a", "b", "c", "x", "y"], "hidden ones stay out, a recent play takes the gap")
+        let rebuilt = HomeFeed.addingRecent([dial(["h"]), shelf("Mixed for you", ["m"])], recent: played, hiding: ["h"])
+        #expect(ids(rebuilt[0]) == ["x", "y", "z"] && rebuilt.count == 2, "every tile hidden, so recent plays make it instead")
+        #expect(HomeFeed.addingRecent([dial(["h"])], recent: [], hiding: ["h"]).isEmpty, "gone when nothing's left")
+    }
+
     @Test func dropsAListRepeatingAnEarlierOne() {
         let copied = HomeFeed.withoutRepeats([
             dial(["a"]), songs("Song mixes", ["a", "q", "r"]), songs("Trending songs for you", ["q", "r"]), shelf("Mixed for you", ["q"]),

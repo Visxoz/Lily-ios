@@ -84,6 +84,10 @@ final class AppModel {
     private(set) var blockedSongs: [Card] = []
     /// Their IDs, so a row's check is a lookup
     private(set) var blockedSongIDs: Set<String> = []
+    /// Tiles taken off Speed dial, kept apart likewise
+    private(set) var hiddenTiles: [Card] = []
+    /// Their IDs, so Home's filter is a lookup
+    private(set) var hiddenFromSpeedDial: Set<String> = []
     /// Explicit songs leave pages, kept apart likewise
     private(set) var hidesExplicit = false
     /// Whether artist pages lead with albums, kept apart likewise
@@ -304,7 +308,10 @@ final class AppModel {
         let changes = Observations { [settings] in
             (
                 settings.value.pins(for: self.account), settings.value.folders(for: self.account),
-                (artists: settings.value.blockedArtists, songs: settings.value.blockedSongs, hidesExplicit: settings.value.explicitFilter == .hide),
+                (
+                    artists: settings.value.blockedArtists, songs: settings.value.blockedSongs, hidesExplicit: settings.value.explicitFilter == .hide,
+                    speedDial: settings.value.hiddenFromSpeedDial
+                ),
                 settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight),
                 (
                     sorts: settings.value.librarySorts, read: settings.isLoaded, oldestFirst: settings.value.oldestFirstShows,
@@ -347,6 +354,10 @@ final class AppModel {
                 blockedSongIDs = Set(blocked.songs.lazy.map(\.id))
             }
             if blocked.hidesExplicit != hidesExplicit { hidesExplicit = blocked.hidesExplicit }
+            if blocked.speedDial != hiddenTiles {
+                hiddenTiles = blocked.speedDial
+                hiddenFromSpeedDial = Set(blocked.speedDial.lazy.map(\.id))
+            }
             if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
             if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
             if swipes != self.swipes { self.swipes = swipes }

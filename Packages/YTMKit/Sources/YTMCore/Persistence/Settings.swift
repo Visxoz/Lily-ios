@@ -104,6 +104,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var blockedArtists: [ArtistRef] = []
     /// Songs that play only when chosen, oldest first, as untracked cards so the file stays small
     public var blockedSongs: [Card] = []
+    /// Tiles taken off Home's Speed dial, as untracked cards so Settings can list them for restoring
+    public var hiddenFromSpeedDial: [Card] = []
     /// Leaves out artists a community list names as making AI music
     public var blockAI = false
     public var explicitFilter = ExplicitFilter.off
@@ -160,6 +162,12 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public var blockedSongIDs: Set<String> { Set(blockedSongs.lazy.map(\.id)) }
+
+    /// Kept slim like blocked songs, with no art or track, so the file stays small
+    public mutating func hideFromSpeedDial(_ card: Card) {
+        guard !hiddenFromSpeedDial.contains(where: card.matches) else { return }
+        hiddenFromSpeedDial.append(Card(kind: card.kind, id: card.id, title: card.title, subtitle: card.subtitle))
+    }
 
     /// A full player takes no more
     public mutating func togglePlayerButton(_ action: PlayerAction) {
@@ -362,6 +370,7 @@ public struct Settings: Codable, Equatable, Sendable {
         }
         if let artists: [ArtistRef] = file.readEach(.blockedArtists) { blockedArtists = artists }
         if let songs: [Card] = file.readEach(.blockedSongs) { blockedSongs = songs }
+        if let hidden: [Card] = file.readEach(.hiddenFromSpeedDial) { hiddenFromSpeedDial = hidden }
         file.read(&blockAI, .blockAI)
         file.read(&explicitFilter, .explicitFilter)
         file.read(&albumsByArtist, .albumsByArtist)

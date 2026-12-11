@@ -162,25 +162,33 @@ enum HomeFeed {
     }
 
     /// Mixes up to `recentPlays` of `recent` into Speed dial, keeping its length, skipping ones it has, which stay
-    /// where they are; with no Speed dial, makes one of `recentShelf`.
-    static func addingRecent(_ sections: [Section], recent: [Track]) -> [Section] {
+    /// where they are; with no Speed dial, makes one of `recentShelf`. Anything in `hidden` stays out of it.
+    static func addingRecent(_ sections: [Section], recent: [Track], hiding hidden: Set<String> = []) -> [Section] {
         var sections = sections
-        guard let index = sections.firstIndex(where: { if case .cards(let s) = $0 { s.layout == .speedDial } else { false } }),
-              case .cards(var shelf) = sections[index]
-        else {
-            let cards = recent.prefix(recentShelf).map(Card.init(song:))
-            if !cards.isEmpty { sections.insert(.cards(CardSection(title: speedDialTitle, cards: cards, layout: .speedDial)), at: 0) }
-            return sections
+        let recent = hidden.isEmpty ? recent : recent.filter { !hidden.contains($0.id) }
+        if let index = sections.firstIndex(where: { if case .cards(let s) = $0 { s.layout == .speedDial } else { false } }),
+           case .cards(var shelf) = sections[index] {
+            let before = shelf.cards.count
+            shelf.cards.removeAll { hidden.contains($0.id) }
+            if !shelf.cards.isEmpty {
+                let count = shelf.cards.count
+                let picked = Set(shelf.cards.map(\.id))
+                let slots = stride(from: recentEvery, to: count, by: recentEvery + 1).prefix(recentPlays)
+                let unpicked = recent.lazy.filter { !picked.contains($0.id) }
+                let fresh = Array(zip(slots, unpicked))
+                // In ascending order, each lands at its final index; YouTube's last picks drop off.
+                for (slot, track) in fresh { shelf.cards.insert(Card(song: track), at: slot) }
+                shelf.cards.removeLast(fresh.count)
+                // More recent plays fill the gaps hidden tiles left, so it doesn't shrink
+                shelf.cards += unpicked.dropFirst(fresh.count).prefix(before - count).map(Card.init(song:))
+                sections[index] = .cards(shelf)
+                return sections
+            }
+            // Every tile hidden, so it's rebuilt from recent plays like there never was one
+            sections.remove(at: index)
         }
-        let count = shelf.cards.count
-        let picked = Set(shelf.cards.map(\.id))
-        let slots = stride(from: recentEvery, to: count, by: recentEvery + 1).prefix(recentPlays)
-        let fresh = Array(zip(slots, recent.lazy.filter { !picked.contains($0.id) }))
-        guard !fresh.isEmpty else { return sections }
-        // In ascending order, each lands at its final index; YouTube's last picks drop off.
-        for (slot, track) in fresh { shelf.cards.insert(Card(song: track), at: slot) }
-        shelf.cards.removeLast(fresh.count)
-        sections[index] = .cards(shelf)
+        let cards = recent.prefix(recentShelf).map(Card.init(song:))
+        if !cards.isEmpty { sections.insert(.cards(CardSection(title: speedDialTitle, cards: cards, layout: .speedDial)), at: 0) }
         return sections
     }
 
@@ -200,8 +208,8 @@ enum HomeFeed {
 extension Page {
     /// Applied as Home shows rather than as it loads, so a Home from the cache or the disk has what played since too,
     /// and repeats no list's songs.
-    public func withRecentPlays(_ recent: [Track]) -> Page {
-        Page(header: header, sections: HomeFeed.addingRecent(HomeFeed.withoutRepeats(sections), recent: recent), more: more)
+    public func withRecentPlays(_ recent: [Track], hiding hidden: Set<String>) -> Page {
+        Page(header: header, sections: HomeFeed.addingRecent(HomeFeed.withoutRepeats(sections), recent: recent, hiding: hidden), more: more)
     }
 }
 

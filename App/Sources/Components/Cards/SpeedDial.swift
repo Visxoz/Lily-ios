@@ -135,7 +135,10 @@ private struct SpeedDialTile: View {
         .buttonStyle(PressScale(scale: 0.97))
         // The subtitle the tile has no room for says what it is, as a card's does.
         .accessibilityLabel(card.subtitle.isEmpty ? card.title : "\(card.title), \(card.subtitle)")
-        .contextMenu { CardMenu(card: card) }
+        .contextMenu {
+            CardMenu(card: card)
+            Button("Remove from Speed dial", role: .destructive) { app.hideFromSpeedDial(card) }
+        }
     }
 }
 

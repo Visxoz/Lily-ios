@@ -128,6 +128,7 @@ private struct PageBody: View {
         // queue joins its playlists
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.filed : []) { model.rearrange(in: app) }
+        .onChange(of: route == .home ? app.hiddenFromSpeedDial : []) { model.rearrange(in: app) }
         .onChange(of: route.sortsLibrary ? app.librarySorts : [:]) { old, new in
             model.rearrange(in: app)
             // YouTube's order changed too, so its preview or later batches would be the old one's

@@ -86,6 +86,12 @@ struct PlaybackSettings: View {
             ) {
                 PillLink(title: "Manage", page: .blockedArtists)
             }
+            SettingRow(
+                label: "Hidden from Speed dial",
+                detail: "Tiles you remove from Speed dial stay off Home until you restore them."
+            ) {
+                PillLink(title: "Manage", page: .hiddenFromSpeedDial)
+            }
             ToggleRow(
                 label: "Block AI music",
                 detail: "Experimental. Leaves out songs by artists on a community list.",

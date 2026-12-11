@@ -253,6 +253,16 @@ import Testing
         #expect(unblocked && chosen.blockedSongs.isEmpty)
     }
 
+    @Test func hidesASpeedDialTileOnceAndSlim() throws {
+        #expect(try settings("{}").hiddenFromSpeedDial.isEmpty, "none in a file from before them")
+        var chosen = Settings()
+        let tile = Card(song: Track(id: "a", title: "Let It Happen", artists: [ArtistRef(id: "UC1", name: "Tame Impala")], thumbnail: "https://lh3.googleusercontent.com/x"))
+        chosen.hideFromSpeedDial(tile)
+        chosen.hideFromSpeedDial(tile)
+        #expect(chosen.hiddenFromSpeedDial == [Card(kind: .song, id: "a", title: "Let It Happen", subtitle: "Tame Impala")], "once, with no art or track")
+        #expect(try roundTripped(chosen) == chosen)
+    }
+
     @Test func blockAIIsOffUntilChosenAndKeptAcrossSaves() throws {
         #expect(try !settings("{}").blockAI, "off in a file from before it")
         var chosen = Settings()

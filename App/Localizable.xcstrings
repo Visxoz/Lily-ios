@@ -17067,6 +17067,70 @@
         }
       }
     },
+    "Discord's sign-in screen also lists your friends list and game invites, because Discord bundles them with activity status and apps can't remove them. Lily only sets your activity status and nothing else: it never reads or changes your friends and never sends invites." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Anmeldebildschirm von Discord führt auch deine Freundesliste und Spieleinladungen auf, weil Discord sie mit dem Aktivitätsstatus bündelt und Apps sie nicht entfernen können. Lily setzt nur deinen Aktivitätsstatus und sonst nichts: Es liest oder ändert nie deine Freunde und sendet nie Einladungen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pantalla de inicio de sesión de Discord también muestra tu lista de amigos y las invitaciones a juegos, porque Discord las agrupa con el estado de actividad y las apps no pueden quitarlas. Lily solo establece tu estado de actividad y nada más: nunca lee ni cambia tus amigos y nunca envía invitaciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran de connexion de Discord mentionne aussi ta liste d’amis et les invitations de jeu, car Discord les regroupe avec le statut d’activité et les apps ne peuvent pas les retirer. Lily définit uniquement ton statut d’activité et rien d’autre : elle ne lit ni ne modifie jamais tes amis et n’envoie jamais d’invitations."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La schermata di accesso di Discord elenca anche la tua lista amici e gli inviti di gioco, perché Discord li raggruppa con lo stato attività e le app non possono rimuoverli. Lily imposta solo il tuo stato attività e nient’altro: non legge né modifica mai i tuoi amici e non invia mai inviti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discordのサインイン画面にはフレンドリストやゲーム招待も表示されます。Discordがこれらをアクティビティステータスとまとめて扱っており、アプリ側では外せないためです。Lilyが行うのはアクティビティステータスの設定だけです。フレンドを読み取ったり変更したりすることも、招待を送ることもありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discord 로그인 화면에는 친구 목록과 게임 초대도 표시됩니다. Discord가 이를 활동 상태와 묶어 두어 앱에서 뺄 수 없기 때문입니다. Lily는 활동 상태만 설정하며 그 외에는 아무것도 하지 않습니다. 친구를 읽거나 변경하지 않고 초대도 보내지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A tela de login do Discord também lista sua lista de amigos e os convites de jogo, porque o Discord os agrupa com o status de atividade e os apps não podem removê-los. O Lily só define seu status de atividade e nada mais: nunca lê nem altera seus amigos e nunca envia convites."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На экране входа Discord также указаны список друзей и игровые приглашения: Discord объединяет их со статусом активности, и приложения не могут их убрать. Lily только устанавливает ваш статус активности и больше ничего: не читает и не изменяет список друзей и не отправляет приглашения."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discord’un oturum açma ekranı arkadaş listeni ve oyun davetlerini de gösterir, çünkü Discord bunları etkinlik durumuyla birlikte sunar ve uygulamalar bunları kaldıramaz. Lily yalnızca etkinlik durumunu ayarlar, başka hiçbir şey yapmaz: arkadaşlarını asla okumaz veya değiştirmez ve asla davet göndermez."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discord 的登录页面还会列出好友列表和游戏邀请，因为 Discord 将它们与活动状态捆绑在一起，应用无法去掉。Lily 只会设置你的活动状态，不做其他任何事：绝不读取或更改你的好友，也绝不发送邀请。"
+          }
+        }
+      }
+    },
     "Discord couldn't complete sign-in." : {
       "localizations" : {
         "de" : {
@@ -23495,6 +23559,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏"
+          }
+        }
+      }
+    },
+    "Hidden from Speed dial" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus dem Schnellzugriff ausgeblendet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultos en Acceso rápido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masqués dans Accès rapide"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nascosti da Selezione rapida"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスで非表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바로 듣기에서 숨김"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultos do Acesso Rápido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрыто из быстрого доступа"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı Erişim’den gizlenenler"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已从快捷播放中隐藏"
           }
         }
       }
@@ -30233,6 +30361,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有与“%@”相关的结果"
+          }
+        }
+      }
+    },
+    "Nothing hidden from Speed dial." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nichts aus dem Schnellzugriff ausgeblendet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay nada oculto en Acceso rápido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien n’est masqué dans Accès rapide."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niente nascosto da Selezione rapida."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスで非表示の項目はありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바로 듣기에서 숨긴 항목이 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada oculto do Acesso Rápido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В быстром доступе ничего не скрыто."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı Erişim’den gizlenen bir şey yok."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷播放中没有隐藏的内容。"
           }
         }
       }
@@ -39464,6 +39656,134 @@
         }
       }
     },
+    "Restore %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wiederherstellen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurer %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristina %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 복원"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть «%@»"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ öğesini geri yükle"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复“%@”"
+          }
+        }
+      }
+    },
+    "Remove from Speed dial" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus dem Schnellzugriff entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar de Acceso rápido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer d’Accès rapide"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi da Selezione rapida"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスから削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바로 듣기에서 제거"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover do Acesso Rápido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убрать из быстрого доступа"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı Erişim’den Kaldır"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从快捷播放中移除"
+          }
+        }
+      }
+    },
     "Remove from history" : {
       "localizations" : {
         "de" : {
@@ -40256,6 +40576,70 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Removed from Speed dial" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus dem Schnellzugriff entfernt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se quitó de Acceso rápido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retiré d’Accès rapide"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimosso da Selezione rapida"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスから削除しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바로 듣기에서 제거됨"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removido do Acesso Rápido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убрано из быстрого доступа"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı Erişim’den kaldırıldı"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已从快捷播放中移除"
           }
         }
       }
@@ -56629,6 +57013,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "今年"
+          }
+        }
+      }
+    },
+    "Tiles you remove from Speed dial stay off Home until you restore them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kacheln, die du aus dem Schnellzugriff entfernst, erscheinen nicht auf der Startseite, bis du sie wiederherstellst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que quites de Acceso rápido no volverá a Inicio hasta que lo restaures."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce que tu retires d’Accès rapide reste hors de l’accueil jusqu’à ce que tu le restaures."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ciò che rimuovi da Selezione rapida resta fuori dalla Home finché non lo ripristini."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックアクセスから削除した項目は、元に戻すまでホームに表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바로 듣기에서 제거한 항목은 복원할 때까지 홈에 표시되지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que você remover do Acesso Rápido fica fora do Início até ser restaurado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убранное из быстрого доступа не появится на главной, пока вы его не вернёте."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı Erişim’den kaldırdıkların geri yükleyene kadar Ana Sayfa’da görünmez."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从快捷播放中移除的内容不会出现在首页，直到你将其恢复。"
           }
         }
       }
