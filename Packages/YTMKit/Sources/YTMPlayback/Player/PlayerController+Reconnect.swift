@@ -50,7 +50,7 @@ extension PlayerController {
         guard let id = playback.reopen?.id else { return }
         playback.reopen?.tries = 0
         say(String(localized: "Back online; carrying on"))
-        setPaused(false)
+        setPaused(false, user: false)
         if playback.reopening(id) { playback.carriedOn = id }
     }
 }

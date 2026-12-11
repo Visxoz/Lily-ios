@@ -258,7 +258,7 @@ import UIKit
             // Back on a call's ports, its route change waits afresh
             guard !onCall else { return }
             forgetResume()
-            player.setPaused(false)
+            player.setPaused(false, user: false)
         }
     }
 

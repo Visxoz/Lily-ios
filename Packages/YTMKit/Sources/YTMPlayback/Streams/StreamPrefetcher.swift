@@ -121,6 +121,8 @@ extension PlayerController {
     /// Smart Shuffle first as it may pick the next, the rest waits for first sound and `prefetchDelay`
     func prefetchNext() {
         topUpSmartShuffle()
+        // Every change to what's next comes through here, which the Cast receiver's queue follows
+        if castLink != nil { castSync() }
         let upcoming = queue.peekNext(repeat: repeatMode)?.id
         let keepVersion = playback.started && !downloads.constrained && !savingPower && (isPlaying || prefetchDelay <= .zero) ? upcoming : nil
         cancelPrefetchNext(keepingVersionFor: keepVersion)

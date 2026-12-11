@@ -59,6 +59,7 @@ extension PlayerController {
     /// A restart counts as a new play.
     public func previous() {
         if sessionPosition > Self.restartAfterSeconds {
+            wakeFromSleepFade()
             seek(to: 0)
             if playback.started { recordPlay() }
             return
@@ -81,16 +82,24 @@ extension PlayerController {
 
     /// Kept short of the song's very end. With nothing loaded yet, or while it is opened again, it starts there.
     public func seek(to seconds: Double) {
+        if castLink != nil {
+            castSeek(to: seconds)
+            return
+        }
         // Parts from where it lands play again so get skipped again
         if !skipping.passed.isEmpty { skipping.passed = skipping.passed.filter { $0 < seconds } }
         move(to: seconds)
     }
 
+    func seekTarget(_ seconds: Double) -> Double {
+        let length = playback.duration
+        return length > 0 ? max(min(seconds, length - 0.5), 0) : max(seconds, 0)
+    }
+
     /// A seek that leaves the parts already skipped be, for a skip and its Undo
     func move(to seconds: Double, blending: Bool = false) {
         guard let current else { return }
-        let length = playback.duration
-        let target = length > 0 ? max(min(seconds, length - 0.5), 0) : max(seconds, 0)
+        let target = seekTarget(seconds)
         if playback.itemID == nil || playback.reopening(current.id) { playback.resume = (current.id, target) }
         recorder.seeked()
         if !playback.started { playback.heldPosition = target }
@@ -108,20 +117,26 @@ extension PlayerController {
     /// The device playing went away: pauses rather than carrying on through another, keeping the queue and
     /// position, so Play carries on through whatever plays now.
     func outputUnplugged() {
-        guard settings.value.pauseOnUnplug, isPlaying else { return }
+        // The Cast device plays on whatever the phone's own output does
+        guard settings.value.pauseOnUnplug, isPlaying, castLink == nil else { return }
         setPaused(true)
         say(String(localized: "Paused, as the device playing was unplugged"))
     }
 
     func volumeTurnedDown() {
-        guard settings.value.pauseAtZeroVolume, isPlaying else { return }
+        guard settings.value.pauseAtZeroVolume, isPlaying, castLink == nil else { return }
         setPaused(true)
         say(String(localized: "Paused, as the volume was turned all the way down"))
     }
 
-    /// Play with nothing loaded or a reopen waiting starts the song at once
-    public func setPaused(_ paused: Bool) {
+    /// Play with nothing loaded or a reopen waiting starts the song at once, `user` false for the system's own resumes
+    public func setPaused(_ paused: Bool, user: Bool = true) {
         guard current != nil else { return }
+        if castLink != nil {
+            castSetPaused(paused)
+            return
+        }
+        if !paused, user { wakeFromSleepFade() }
         // A play or pause since a call began outranks resuming when it ends
         forgetInterruptionResume()
         if !paused, isStopped || (playback.reopen != nil && playback.itemID == nil) {
@@ -248,6 +263,11 @@ extension PlayerController {
             stop()
             return
         }
+        if castLink != nil {
+            castStart(track, from: resumePosition())
+            return
+        }
+        if blending { wakeFromSleepFade() }
         keepEpisodePosition()
         // Never between speeds, the outgoing item would take the incoming one's
         let blends = blending && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && speed(for: track) == audio.speed
