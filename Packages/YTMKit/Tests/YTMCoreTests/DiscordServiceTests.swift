@@ -190,18 +190,18 @@ enum DiscordTestHarness {
     }
 
     static func fastConfig(
-        assetResolveTimeout: Duration = .zero,
         handshakeTimeout: Duration = .seconds(2),
         rateLimitCooldown: Duration = .milliseconds(40),
         pauseGraceForeground: Duration = .milliseconds(80),
         pauseGraceBackground: Duration = .milliseconds(40),
         idleDisconnectDelay: Duration = .milliseconds(40),
-        refreshBuffer: Duration = .seconds(3600)
+        refreshBuffer: Duration = .seconds(3600),
+        minSendInterval: Duration = .milliseconds(10),
+        stableConnection: Duration = .zero
     ) -> DiscordPresenceService.Config {
         DiscordPresenceService.Config(
             debounce: .zero,
-            assetResolveTimeout: assetResolveTimeout,
-            minSendInterval: .milliseconds(10),
+            minSendInterval: minSendInterval,
             pauseGraceForeground: pauseGraceForeground,
             pauseGraceBackground: pauseGraceBackground,
             idleDisconnectDelay: idleDisconnectDelay,
@@ -214,7 +214,9 @@ enum DiscordTestHarness {
             refreshBuffer: refreshBuffer,
             maxPreReadyFailures: 3,
             invalidSessionDelay: { .milliseconds(15) },
-            heartbeatJitter: { interval in interval / 2 }
+            heartbeatJitter: { interval in interval / 2 },
+            stableConnection: stableConnection,
+            backoffJitter: { $0 }
         )
     }
 
@@ -270,15 +272,10 @@ enum DiscordTestHarness {
 }
 
 @Suite struct DiscordPresenceServiceTests {
-    @Test(.timeLimit(.minutes(1))) func identifiesHeartbeatsSendsPresenceAndResolvesArtwork() async throws {
+    @Test(.timeLimit(.minutes(1))) func identifiesHeartbeatsAndSendsPresenceWithArtworkURL() async throws {
         let factory = DiscordTestHarness.FakeSocketFactory()
         let watcher = DiscordTestHarness.FakeNetworkWatcher()
         let saved = Mutex<DiscordPresenceService.Session?>(nil)
-        let releaseAsset = DiscordTestHarness.AsyncQueue<String>()
-        let cache = DiscordAssetCache(fetcher: { _, _ in
-            guard let resolved = try? await releaseAsset.next() else { return .failed }
-            return .resolved(resolved)
-        })
         let service = DiscordPresenceService(
             socketFactory: factory,
             networkWatcher: watcher,
@@ -287,7 +284,6 @@ enum DiscordTestHarness {
             },
             revokeOAuth: { _ in },
             fetchUser: { _ in DiscordTestHarness.sampleUser() },
-            assetCache: cache,
             loadSession: { saved.withLock { $0 } },
             saveSession: { session in saved.withLock { $0 = session } },
             config: DiscordTestHarness.fastConfig()
@@ -312,24 +308,20 @@ enum DiscordTestHarness {
         #expect(identify["d", "token"].string == "Bearer valid.access.value")
         #expect(identify["d", "intents"].int == 0)
         #expect(!identify["d", "presence"].exists)
+        #expect(identify["d", "properties", "browser"].string == "Lily")
 
         // Server-requested heartbeat op 1
         socket.push(#"{"op":1}"#)
         let replyHB = try #require(await socket.nextSent(op: 1))
         #expect(replyHB["op"].int == 1)
 
-        // Phase 1 sends text presence right away without waiting for external-assets
         socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"sess1","resume_gateway_url":"wss://resume.discord.gg"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
 
+        // The first presence already carries the artwork as a plain https URL
         let firstPresence = try #require(await socket.nextSent(op: 3))
         #expect(firstPresence["d", "activities"][0]["details"].string == "Borderline")
-        #expect(firstPresence["d", "activities"][0]["assets", "large_image"].string == nil)
-
-        // Phase 2 re-sends with the resolved mp: external artwork once ready
-        releaseAsset.push("mp:external/resolved123")
-        let secondPresence = try #require(await socket.nextSent(op: 3))
-        #expect(secondPresence["d", "activities"][0]["assets", "large_image"].string == "mp:external/resolved123")
+        #expect(firstPresence["d", "activities"][0]["assets", "large_image"].string == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
 
         await service.clearAndDisconnect()
     }

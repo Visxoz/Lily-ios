@@ -40,51 +40,33 @@ import Testing
         await service.clearAndDisconnect()
     }
 
-    @Test(.timeLimit(.minutes(1))) func resolvesSameAlbumArtworkAfterTrackSkip() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func deliberateTeardownClearsFailuresOnlyAfterAStableSession(stable: Bool) async throws {
+        let clock = Mutex(ContinuousClock.now)
         let factory = DiscordTestHarness.FakeSocketFactory()
-        let fetchStarted = DiscordTestHarness.AsyncQueue<Void>()
-        let releaseAsset = DiscordTestHarness.AsyncQueue<String>()
-        let cache = DiscordAssetCache(fetcher: { _, _ in
-            fetchStarted.push(())
-            guard let resolved = try? await releaseAsset.next() else { return .failed }
-            return .resolved(resolved)
-        })
         let service = DiscordPresenceService(
             socketFactory: factory,
             networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            assetCache: cache,
             loadSession: { DiscordTestHarness.sampleSession() },
             saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
+            monotonicNow: { clock.withLock { $0 } },
+            config: DiscordTestHarness.fastConfig(stableConnection: .seconds(60))
         )
-        let sharedArt = "https://i.ytimg.com/vi/sharedalbum/hqdefault.jpg"
-        await service.update(
-            track: DiscordTestHarness.sampleTrack(id: "aaaaaaaaaaa", title: "Song 1", thumbnail: sharedArt),
-            preferences: DiscordPreferences(enabled: true)
-        )
+        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        for _ in 0..<2 {
+            try #require(await factory.nextSocket()).failWithClose(4000)
+        }
         let socket = try #require(await factory.nextSocket())
-        try await fetchStarted.next()
         socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         _ = await socket.nextSent(op: 2)
-        socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"alb1"}}"#)
+        socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"stable1"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
-        _ = await socket.nextSent(op: 3)
+        #expect(await service.preReadyFailures == 2)
 
-        // Skip to Song 2 on the same album while artwork lookup is still in flight
-        await service.update(
-            track: DiscordTestHarness.sampleTrack(id: "bbbbbbbbbbb", title: "Song 2", thumbnail: sharedArt),
-            preferences: DiscordPreferences(enabled: true)
-        )
-        let song2Text = try #require(await socket.nextSent(op: 3))
-        #expect(song2Text["d", "activities"][0]["details"].string == "Song 2")
-        #expect(song2Text["d", "activities"][0]["assets", "large_image"].string == nil)
-
-        // When the in-flight lookup resolves, Song 2 must still receive the album art
-        releaseAsset.push("mp:external/shared-album-art")
-        let song2Art = try #require(await socket.nextSent(op: 3))
-        #expect(song2Art["d", "activities"][0]["details"].string == "Song 2")
-        #expect(song2Art["d", "activities"][0]["assets", "large_image"].string == "mp:external/shared-album-art")
-        await service.clearAndDisconnect()
+        if stable { clock.withLock { $0 += .seconds(61) } }
+        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: false))
+        await service.applyLatestState()
+        #expect(await service.preReadyFailures == (stable ? 0 : 2))
     }
 
     @Test(.timeLimit(.minutes(1))) func scopedSendingPresenceSocketIDSurvivesStalledReconnect() async throws {
@@ -135,70 +117,30 @@ import Testing
         await service.clearAndDisconnect()
     }
 
-    @Test(.timeLimit(.minutes(1))) func boundedArtworkWaitSendsOnceOnFastHitAndFallsBackOnSlowTimeout() async throws {
-        // 1. Fast artwork hit within assetResolveTimeout sends only 1 op 3 frame with artwork included
-        let fastFactory = DiscordTestHarness.FakeSocketFactory()
-        let fastCache = DiscordAssetCache(fetcher: { _, _ in
-            try? await Task.sleep(for: .milliseconds(15))
-            return .resolved("mp:external/fast-hit")
-        })
-        let fastService = DiscordPresenceService(
-            socketFactory: fastFactory,
+    @Test(.timeLimit(.minutes(1))) func repeatedRefreshTapsCoalesceWithinTheSendInterval() async throws {
+        let factory = DiscordTestHarness.FakeSocketFactory()
+        let service = DiscordPresenceService(
+            socketFactory: factory,
             networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            assetCache: fastCache,
             loadSession: { DiscordTestHarness.sampleSession() },
             saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig(assetResolveTimeout: .milliseconds(300))
+            config: DiscordTestHarness.fastConfig(minSendInterval: .milliseconds(300))
         )
-        await fastService.update(
-            track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/fast/hqdefault.jpg"),
-            preferences: DiscordPreferences(enabled: true)
-        )
-        let fastSocket = try #require(await fastFactory.nextSocket())
-        fastSocket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await fastSocket.nextSent(op: 2)
-        fastSocket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fast1"}}"#)
-        let onlyFrame = try #require(await fastSocket.nextSent(op: 3))
-        #expect(onlyFrame["d", "activities"][0]["assets", "large_image"].string == "mp:external/fast-hit")
-        try? await Task.sleep(for: .milliseconds(40))
-        #expect(fastSocket.sentOp3Count == 1)
-        await fastService.clearAndDisconnect()
+        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        let socket = try #require(await factory.nextSocket())
+        socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        _ = await socket.nextSent(op: 2)
+        socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"refresh1"}}"#)
+        _ = await socket.nextSent(op: 3)
+        let firstSentAt = ContinuousClock.now
 
-        // 2. Slow artwork exceeding assetResolveTimeout sends text first without cancelling fetch, then artwork
-        let slowFactory = DiscordTestHarness.FakeSocketFactory()
-        let releaseSlow = DiscordTestHarness.AsyncQueue<String>()
-        let slowCancelled = Mutex(false)
-        let slowCache = DiscordAssetCache(fetcher: { _, _ in
-            if Task.isCancelled { slowCancelled.withLock { $0 = true } }
-            guard let resolved = try? await releaseSlow.next() else { return .failed }
-            if Task.isCancelled { slowCancelled.withLock { $0 = true } }
-            return .resolved(resolved)
-        })
-        let slowService = DiscordPresenceService(
-            socketFactory: slowFactory,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            assetCache: slowCache,
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig(assetResolveTimeout: .milliseconds(40))
-        )
-        await slowService.update(
-            track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/slow/hqdefault.jpg"),
-            preferences: DiscordPreferences(enabled: true)
-        )
-        let slowSocket = try #require(await slowFactory.nextSocket())
-        slowSocket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await slowSocket.nextSent(op: 2)
-        slowSocket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"slow1"}}"#)
-
-        let textFirst = try #require(await slowSocket.nextSent(op: 3))
-        #expect(textFirst["d", "activities"][0]["assets", "large_image"].string == nil)
-        #expect(!slowCancelled.withLock { $0 })
-
-        releaseSlow.push("mp:external/slow-hit")
-        let artSecond = try #require(await slowSocket.nextSent(op: 3))
-        #expect(artSecond["d", "activities"][0]["assets", "large_image"].string == "mp:external/slow-hit")
-        await slowService.clearAndDisconnect()
+        for _ in 0..<3 { await service.retry() }
+        let refreshed = try #require(await socket.nextSent(op: 3))
+        #expect(refreshed["d", "activities"][0]["details"].string == "Borderline")
+        #expect(ContinuousClock.now - firstSentAt >= .milliseconds(200), "refresh must wait out minSendInterval")
+        try? await Task.sleep(for: .milliseconds(400))
+        #expect(socket.sentOp3Count == 2, "three taps send one refresh")
+        await service.clearAndDisconnect()
     }
 
     @Test(.timeLimit(.minutes(1))) func closeCode4000BacksOffPreAndPostReady() async throws {

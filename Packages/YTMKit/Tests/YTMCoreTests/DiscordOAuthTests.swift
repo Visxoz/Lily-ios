@@ -105,7 +105,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         #expect(query["state"] == ch1.state)
         #expect(query["code_challenge_method"] == "S256")
 
-        let expectedChallenge = DiscordOAuth.base64URL(Data(SHA256.hash(data: Data(ch1.verifier.utf8))))
+        let expectedChallenge = Data(SHA256.hash(data: Data(ch1.verifier.utf8))).base64URLEncodedString()
         #expect(query["code_challenge"] == expectedChallenge)
         #expect(expectedChallenge.count == 43)
         #expect(!expectedChallenge.contains("+") && !expectedChallenge.contains("/") && !expectedChallenge.contains("="))
@@ -303,7 +303,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
         let revokeParams = formParams(from: lastBody.withLock { $0 })
         #expect(revokeParams["client_id"] == "1580443928241504298")
         #expect(revokeParams["token"] == "ref.2")
-        #expect(revokeParams["token_type_hint"] == "refresh_token")
+        #expect(revokeParams["token_type_hint"] == nil)
     }
 
     @Test func rejectsUnsafeRefreshTokensInResponsesAndRequests() async throws {

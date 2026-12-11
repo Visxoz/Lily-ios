@@ -19,15 +19,13 @@ extension DiscordPresenceService {
                 heartbeatTask = nil
                 activeSocket = nil
                 gatewayTask = nil
-                let keepWatching = gaveUp && !gaveUpBecauseFatal && session != nil && needsActiveConnection && isSceneActive
-                if keepWatching {
+                if canRecoverFromGiveUp, isSceneActive {
                     ensureNetworkWatcherRunning()
                 } else {
                     stopNetworkWatcher()
                 }
             }
         }
-        var prefetchedToken: String?
         while isCurrentRun(runID, generation: generation) {
             let needsConnection = needsActiveConnection || (latestPreferences.enabled && isSceneActive && lastSentActivity != nil)
             guard needsConnection else {
@@ -46,9 +44,9 @@ extension DiscordPresenceService {
                 return
             }
             setState(.connecting)
-            receivedReadyThisAttempt = false
+            readyAt = nil
             let accessToken: String
-            switch await nextGatewayToken(prefetched: &prefetchedToken, runID: runID, generation: generation) {
+            switch await nextGatewayToken(runID: runID, generation: generation) {
             case .ready(let token):
                 accessToken = token
             case .revoked:
@@ -84,9 +82,7 @@ extension DiscordPresenceService {
             heartbeatInterval = nil
             awaitingAck = false
             guard isCurrentRun(runID, generation: generation) else { return }
-            if await !handleOutcome(
-                outcome, usedToken: accessToken, runID: runID, generation: generation, prefetchedToken: &prefetchedToken
-            ) {
+            if await !handleOutcome(outcome, usedToken: accessToken) {
                 return
             }
         }
@@ -96,51 +92,42 @@ extension DiscordPresenceService {
         !Task.isCancelled && runID == gatewayRunID && generation == self.generation && session != nil
     }
 
-    private func handleOutcome(
-        _ outcome: SessionOutcome, usedToken: String, runID: UInt64, generation: UInt64, prefetchedToken: inout String?
-    ) async -> Bool {
+    private var receivedReadyThisAttempt: Bool {
+        readyAt != nil
+    }
+
+    private func handleOutcome(_ outcome: SessionOutcome, usedToken: String) async -> Bool {
+        let receivedReady = receivedReadyThisAttempt
+        let healthy = resetFailuresIfStable()
         switch outcome {
         case .cancelled:
             return false
         case .reconnectImmediately:
-            if !receivedReadyThisAttempt {
-                clearResumeState()
-                guard recordPreReadyFailure(message: String(localized: "Couldn't connect to Discord.")) else {
-                    return false
-                }
-                await sleepInterruptibly(for: config.minBackoff)
-            }
-            return true
+            if healthy { return true }
+            if !receivedReady { clearResumeState() }
+            return await handleTransientFailure(message: String(localized: "Couldn't connect to Discord."))
         case .invalidSession(let resumable):
             Self.log.warning("Discord gateway invalid session (resumable: \(resumable))")
             if !resumable { clearResumeState() }
-            if !receivedReadyThisAttempt {
-                guard recordPreReadyFailure(message: String(localized: "Couldn't connect to Discord.")) else {
-                    return false
-                }
+            guard healthy else {
+                return await handleTransientFailure(message: String(localized: "Couldn't connect to Discord."))
             }
             await sleepInterruptibly(for: config.invalidSessionDelay())
             return true
         case .closed(let code):
-            if !receivedReadyThisAttempt { clearResumeState() }
-            return await handleCloseCode(
-                code, usedToken: usedToken, runID: runID, generation: generation, prefetchedToken: &prefetchedToken
-            )
+            if !receivedReady { clearResumeState() }
+            return await handleCloseCode(code, usedToken: usedToken, healthy: healthy)
         case .failed:
-            if !receivedReadyThisAttempt { clearResumeState() }
+            if !receivedReady { clearResumeState() }
             return await handleTransientFailure()
         }
     }
 
-    private func handleCloseCode(
-        _ code: Int, usedToken: String, runID: UInt64, generation: UInt64, prefetchedToken: inout String?
-    ) async -> Bool {
+    private func handleCloseCode(_ code: Int, usedToken: String, healthy: Bool) async -> Bool {
         Self.log.warning("Discord gateway closed with code \(code)")
         switch DiscordGateway.closeAction(for: code) {
         case .authenticationFailed:
-            return await handleGatewayAuthFailure(
-                usedToken: usedToken, runID: runID, generation: generation, prefetchedToken: &prefetchedToken
-            )
+            return handleGatewayAuthFailure(usedToken: usedToken)
         case .fatal(let message):
             clearResumeState()
             gaveUp = true
@@ -152,12 +139,8 @@ extension DiscordPresenceService {
             await sleepRateLimit(until: monotonicNow() + config.rateLimitCooldown)
             return true
         case .resumeImmediately:
-            if !receivedReadyThisAttempt {
-                guard recordPreReadyFailure(message: String(localized: "Couldn't reach Discord (\(code)).")) else {
-                    return false
-                }
-                await sleepInterruptibly(for: config.minBackoff)
-                return true
+            guard healthy else {
+                return await handleTransientFailure(message: String(localized: "Couldn't reach Discord (\(code))."))
             }
             if quickResumeFailures > 0 {
                 let wait = DiscordGateway.backoff(
@@ -169,29 +152,14 @@ extension DiscordPresenceService {
             return true
         case .freshIdentify:
             clearResumeState()
-            guard recordPreReadyFailure(message: String(localized: "Couldn't connect to Discord (\(code)).")) else {
-                return false
-            }
-            await sleepInterruptibly(for: config.minBackoff)
-            return true
+            return await handleTransientFailure(message: String(localized: "Couldn't connect to Discord (\(code))."))
         case .backoff:
             // Discord invalidates sessions on 1000 and 1001, so skip a doomed resume round-trip
             if code == 1000 || code == 1001 {
                 clearResumeState()
             }
-            return await handleTransientFailure(closeCode: code)
+            return await handleTransientFailure(message: String(localized: "Couldn't reach Discord (\(code))."))
         }
-    }
-
-    func recordPreReadyFailure(message: String) -> Bool {
-        guard !receivedReadyThisAttempt else { return true }
-        preReadyFailures += 1
-        if preReadyFailures >= config.maxPreReadyFailures {
-            gaveUp = true
-            setState(.failed(message))
-            return false
-        }
-        return true
     }
 
     private func runSocketSession(socket: any DiscordSocket, socketID: UInt64, accessToken: String) async -> SessionOutcome {
@@ -238,11 +206,7 @@ extension DiscordPresenceService {
                         accessToken: accessToken, sessionID: resume.sessionID, seq: resume.sequence, encoder: gatewayEncoder
                     )
                 } else {
-                    frame = DiscordGateway.identify(
-                        accessToken: accessToken,
-                        fingerprint: DiscordFingerprint.current,
-                        encoder: gatewayEncoder
-                    )
+                    frame = DiscordGateway.identify(accessToken: accessToken, encoder: gatewayEncoder)
                 }
                 if await !sendFrame(frame, on: socket) { return .failed }
             case .heartbeatRequest:
@@ -310,27 +274,23 @@ extension DiscordPresenceService {
     }
 
     private func markConnected() {
-        receivedReadyThisAttempt = true
-        resetFailureState()
+        readyAt = monotonicNow()
         rateLimitedUntil = nil
         stopNetworkWatcher()
         setState(.connected)
     }
 
-    func handleTransientFailure(closeCode: Int? = nil) async -> Bool {
-        if !receivedReadyThisAttempt {
-            let message = if let closeCode {
-                String(localized: "Couldn't reach Discord (\(closeCode)).")
-            } else {
-                String(localized: "Couldn't reach Discord.")
-            }
-            guard recordPreReadyFailure(message: message) else { return false }
-        } else {
-            preReadyFailures = 0
+    /// Counts a failed attempt and waits a growing jittered backoff, giving up after maxPreReadyFailures
+    private func handleTransientFailure(message: String = String(localized: "Couldn't reach Discord.")) async -> Bool {
+        preReadyFailures += 1
+        if preReadyFailures >= config.maxPreReadyFailures {
+            gaveUp = true
+            setState(.failed(message))
+            return false
         }
         let wait = DiscordGateway.backoff(attempt: backoffAttempt, base: config.minBackoff, cap: config.maxBackoff)
         backoffAttempt += 1
-        await sleepInterruptibly(for: wait)
+        await sleepInterruptibly(for: config.backoffJitter(wait))
         return true
     }
 

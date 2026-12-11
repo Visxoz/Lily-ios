@@ -162,23 +162,14 @@ enum DiscordOAuth {
         request.httpMethod = "POST"
         request.timeoutInterval = 5
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = HTTP.formEncoded([
-            ("client_id", applicationID),
-            ("token", token),
-            ("token_type_hint", "refresh_token"),
-        ])
-        _ = try? await session.data(for: request, delegate: NoRedirects.shared)
+        request.setValue(DiscordAPI.userAgent, forHTTPHeaderField: "User-Agent")
+        // No token_type_hint, since sign-in rollback can revoke an access token
+        request.httpBody = HTTP.formEncoded([("client_id", applicationID), ("token", token)])
+        _ = try? await HTTP.unredirected(request, session: session)
     }
 
     static func codeChallenge(for verifier: String) -> String {
-        base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
-    }
-
-    static func base64URL(_ data: Data) -> String {
-        data.base64EncodedString()
-            .replacing("+", with: "-")
-            .replacing("/", with: "_")
-            .replacing("=", with: "")
+        Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString()
     }
 
     static func isSafeToken(_ token: String) -> Bool {
@@ -195,12 +186,13 @@ enum DiscordOAuth {
         request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue(DiscordAPI.userAgent, forHTTPHeaderField: "User-Agent")
         request.httpBody = HTTP.formEncoded(params)
 
         let data: Data
-        let response: URLResponse
+        let http: HTTPURLResponse
         do {
-            (data, response) = try await session.data(for: request, delegate: NoRedirects.shared)
+            (data, http) = try await HTTP.unredirected(request, session: session)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
@@ -209,9 +201,6 @@ enum DiscordOAuth {
             throw DiscordOAuthError.network(YTMError(error).message)
         } catch {
             throw DiscordOAuthError.network(String(localized: "Couldn't reach Discord."))
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw DiscordOAuthError.network(String(localized: "Discord's answer couldn't be read."))
         }
         switch http.statusCode {
         case 200..<300:
@@ -245,7 +234,7 @@ enum DiscordOAuth {
         guard SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes) == errSecSuccess else {
             throw DiscordOAuthError.network(String(localized: "Couldn't start Discord sign-in."))
         }
-        return base64URL(Data(bytes))
+        return Data(bytes).base64URLEncodedString()
     }
 
     private static func uniqueValue(_ name: String, in items: [URLQueryItem]) throws -> String? {

@@ -21,7 +21,6 @@ public actor DiscordPresenceService {
 
     struct Config: Sendable {
         var debounce: Duration = .seconds(1)
-        var assetResolveTimeout: Duration = .milliseconds(750)
         var minSendInterval: Duration = .seconds(5)
         var pauseGraceForeground: Duration = .seconds(10 * 60)
         var pauseGraceBackground: Duration = .seconds(15)
@@ -38,6 +37,9 @@ public actor DiscordPresenceService {
         var heartbeatJitter: @Sendable (Duration) -> Duration = { interval in
             interval * Double.random(in: 0.1...0.9)
         }
+        /// A session must stay up this long after READY before its failure counters reset
+        var stableConnection: Duration = .seconds(60)
+        var backoffJitter: @Sendable (Duration) -> Duration = { wait in wait * Double.random(in: 0.5...1) }
 
         static let live = Config()
     }
@@ -52,13 +54,8 @@ public actor DiscordPresenceService {
 
     struct DetachedSocket: Sendable {
         let socket: any DiscordSocket
-        let wasConnected: Bool
+        let needsClear: Bool
         let status: DiscordStatus
-    }
-
-    enum DesiredActivityResult {
-        case activity(DiscordActivity?)
-        case stale
     }
 
     public static let shared = DiscordPresenceService(writesSessionHint: true)
@@ -93,7 +90,6 @@ public actor DiscordPresenceService {
     let now: @Sendable () -> Date
     let monotonicNow: @Sendable () -> ContinuousClock.Instant
     let config: Config
-    let assetCache: DiscordAssetCache
     let gatewayEncoder = JSONEncoder()
     let gatewayDecoder = JSONDecoder()
 
@@ -105,7 +101,6 @@ public actor DiscordPresenceService {
     var connectionState: DiscordConnectionState = .signedOut
     var generation: UInt64 = 0
     var signInAttempt: UInt64 = 0
-    var applySequence: UInt64 = 0
 
     var latestTrack: DiscordTrack?
     var latestTrackObservedAt: Date?
@@ -133,7 +128,9 @@ public actor DiscordPresenceService {
     var heartbeatInterval: Duration?
     var awaitingAck = false
     var lastAckAt: ContinuousClock.Instant = .now
-    var receivedReadyThisAttempt = false
+    var readyAt: ContinuousClock.Instant?
+    var rejectedGatewayToken: String?
+    var replacementGatewayToken: String?
     var preReadyFailures = 0
     var backoffAttempt = 0
     var quickResumeFailures = 0
@@ -150,15 +147,9 @@ public actor DiscordPresenceService {
     var sendTask: Task<Void, Never>?
     var pauseGraceTask: Task<Void, Never>?
     var idleTask: Task<Void, Never>?
-    var assetTask: Task<Void, Never>?
-    var assetTaskID: UInt64 = 0
-    var resolvingAssetURL: String?
-    var awaitingAssetTaskID: UInt64?
-    var assetWaitContinuation: CheckedContinuation<Void, Never>?
     var settingsTask: Task<Void, Never>?
     var retryTask: Task<Void, Never>?
     var backgroundWaitTask: Task<Void, Never>?
-    var cacheClearTask: Task<Void, Never>?
     var refreshTask: Task<RefreshOutcome, Never>?
     var refreshTaskID: UInt64 = 0
     var refreshTaskGeneration: UInt64 = 0
@@ -178,7 +169,6 @@ public actor DiscordPresenceService {
         fetchUser: @escaping @Sendable (String) async throws -> DiscordUser = { accessToken in
             try await DiscordAPI.fetchCurrentUser(accessToken: accessToken)
         },
-        assetCache: DiscordAssetCache = DiscordAssetCache(),
         loadSession: @escaping @Sendable () -> Session? = {
             Keychain.data(for: DiscordPresenceService.keychainKey).flatMap { try? JSONDecoder().decode(Session.self, from: $0) }
         },
@@ -196,7 +186,6 @@ public actor DiscordPresenceService {
         self.refreshOAuth = refreshOAuth
         self.revokeOAuth = revokeOAuth
         self.fetchUser = fetchUser
-        self.assetCache = assetCache
         self.loadSession = loadSession
         self.saveSession = saveSession
         self.writesSessionHint = writesSessionHint
@@ -216,11 +205,9 @@ public actor DiscordPresenceService {
         sendTask?.cancel()
         pauseGraceTask?.cancel()
         idleTask?.cancel()
-        assetTask?.cancel()
         settingsTask?.cancel()
         retryTask?.cancel()
         backgroundWaitTask?.cancel()
-        cacheClearTask?.cancel()
         refreshTask?.cancel()
         activeSocket?.close(code: 1000)
         networkWatcher.stop()
@@ -245,8 +232,6 @@ public actor DiscordPresenceService {
         latestTrack = track
         latestTrackObservedAt = track?.capturedAt ?? (track != nil ? now() : nil)
         latestPreferences = preferences
-        applySequence &+= 1
-        resumeAssetWaiter()
         if track?.id != lastTrackID {
             lastTrackID = track?.id
             if gaveUp, !gaveUpBecauseFatal {
@@ -303,7 +288,7 @@ public actor DiscordPresenceService {
                 wakeBackoff()
             }
             updatePauseGraceTimer()
-            if gaveUp, !gaveUpBecauseFatal, session != nil, needsActiveConnection {
+            if canRecoverFromGiveUp {
                 ensureNetworkWatcherRunning()
             }
             if session != nil, wantsSettingsConnection || (latestPreferences.enabled && latestTrack != nil && gatewayTask == nil && !gaveUp) {
@@ -325,43 +310,28 @@ public actor DiscordPresenceService {
         if connectionState == .connected {
             debounceTask?.cancel()
             debounceTask = nil
-            lastSentActivity = nil
-            pendingSend = true
-            retryTask?.cancel()
-            retryTask = Task { [weak self] in
-                guard let self else { return }
-                await self.applyLatestState()
-                guard !Task.isCancelled else { return }
-                await self.sendPresenceNow(force: true)
-            }
+            // Forgetting the sent status makes the refresh resend through the send interval, so taps coalesce
+            lastSentStatus = nil
         } else {
             clearResumeState()
             if gatewayTask != nil {
                 wakeBackoff()
-            } else if latestPreferences.enabled && (latestTrack != nil || wantsSettingsConnection) {
-                retryTask?.cancel()
-                retryTask = Task { [weak self] in await self?.applyLatestState() }
-            } else {
+                return
+            }
+            guard latestPreferences.enabled && (latestTrack != nil || wantsSettingsConnection) else {
                 disconnectGateway()
                 setState(.idle)
+                return
             }
         }
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in await self?.applyLatestState() }
     }
 
     public func clearAndDisconnect() async {
         ensureLoaded()
-        let shouldClear = lastSentActivity != nil
-        let detached = detachActiveSocketForClear()
-        cancelAllTasks()
-        desiredActivity = nil
-        pendingSend = false
-        sendingPresenceSocketID = nil
-        if session != nil { setState(.idle) }
-        if let detached {
-            await sendClearAndClose(
-                socket: detached.socket, wasConnected: detached.wasConnected && shouldClear, status: detached.status
-            )
-        }
+        cancelAuxTasks()
+        await disconnectClearingPresence()
     }
 
     func persistSession(_ next: Session?) {

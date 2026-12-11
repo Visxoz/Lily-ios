@@ -79,7 +79,7 @@ struct LiveDiscordSocketFactory: DiscordSocketFactory {
     func connect(to url: URL) throws -> any DiscordSocket {
         guard HTTP.isAllowedSocket(url) else { throw YTMError.blocked }
         var request = URLRequest(url: url)
-        request.setValue(DiscordFingerprint.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(DiscordAPI.userAgent, forHTTPHeaderField: "User-Agent")
         return LiveDiscordSocket(task: HTTP.socket.webSocketTask(with: request))
     }
 }

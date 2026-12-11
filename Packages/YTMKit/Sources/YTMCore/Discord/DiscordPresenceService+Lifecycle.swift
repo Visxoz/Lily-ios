@@ -14,6 +14,11 @@ extension DiscordPresenceService {
         activeSocket != nil || gatewayTask != nil
     }
 
+    /// A give-up that network recovery or a new track may lift
+    var canRecoverFromGiveUp: Bool {
+        gaveUp && !gaveUpBecauseFatal && session != nil && needsActiveConnection
+    }
+
     var isEligiblePausedTrack: Bool {
         guard let track = latestTrack, latestPreferences.enabled, latestPreferences.showWhenPaused, !track.isPlaying else {
             return false
@@ -128,31 +133,34 @@ extension DiscordPresenceService {
 
     func flushDisconnectNow() async {
         let myGen = generation
-        let shouldClear = lastSentActivity != nil
-        let detached = detachActiveSocketForClear()
-        disconnectGateway()
-        desiredActivity = nil
-        pendingSend = false
-        sendingPresenceSocketID = nil
-        if session != nil { setState(.idle) }
-        if let detached {
-            await sendClearAndClose(
-                socket: detached.socket,
-                wasConnected: detached.wasConnected && shouldClear,
-                status: detached.status
-            )
-        }
+        await disconnectClearingPresence()
         guard generation == myGen, session != nil else { return }
         if needsActiveConnection, !gaveUp, gatewayTask == nil {
             startGateway()
         }
     }
 
+    /// Drops the gateway and queued presence, clearing what Discord shows before the socket closes
+    func disconnectClearingPresence() async {
+        let detached = detachActiveSocketForClear()
+        disconnectGateway()
+        clearDesiredPresence()
+        if session != nil { setState(.idle) }
+        if let detached { await sendClearAndClose(detached) }
+    }
+
+    func clearDesiredPresence() {
+        desiredActivity = nil
+        pendingSend = false
+        sendingPresenceSocketID = nil
+    }
+
+    /// Detach before any teardown, which forgets what was last sent
     func detachActiveSocketForClear() -> DetachedSocket? {
         guard let socket = activeSocket else { return nil }
         let detached = DetachedSocket(
             socket: socket,
-            wasConnected: connectionState == .connected,
+            needsClear: connectionState == .connected && lastSentActivity != nil,
             status: latestPreferences.status
         )
         activeSocket = nil
@@ -160,9 +168,10 @@ extension DiscordPresenceService {
         return detached
     }
 
-    func sendClearAndClose(socket: any DiscordSocket, wasConnected: Bool, status: DiscordStatus) async {
-        if wasConnected,
-           let frame = DiscordGateway.presenceUpdate(status: status, activity: nil, encoder: gatewayEncoder)
+    func sendClearAndClose(_ detached: DetachedSocket) async {
+        let socket = detached.socket
+        if detached.needsClear,
+           let frame = DiscordGateway.presenceUpdate(status: detached.status, activity: nil, encoder: gatewayEncoder)
         {
             let timeout = config.shutdownTimeout
             let guardTask = Task {
@@ -177,6 +186,7 @@ extension DiscordPresenceService {
     }
 
     func disconnectGateway() {
+        resetFailuresIfStable()
         gatewayRunID &+= 1
         forcedReconnectCode = nil
         timedOutSocketID = nil
@@ -211,6 +221,8 @@ extension DiscordPresenceService {
         rateLimitedUntil = nil
         pausedSince = nil
         pauseGraceExpired = false
+        rejectedGatewayToken = nil
+        replacementGatewayToken = nil
     }
 
     func resetFailureState() {
@@ -218,6 +230,17 @@ extension DiscordPresenceService {
         backoffAttempt = 0
         gaveUp = false
         gaveUpBecauseFatal = false
+    }
+
+    /// Ends the session's READY window, and only a session up for stableConnection clears the failure counters
+    @discardableResult
+    func resetFailuresIfStable() -> Bool {
+        guard let readyAt else { return false }
+        self.readyAt = nil
+        guard monotonicNow() - readyAt >= config.stableConnection else { return false }
+        resetFailureState()
+        replacementGatewayToken = nil
+        return true
     }
 
     func clearResumeState() {
@@ -234,7 +257,6 @@ extension DiscordPresenceService {
         pauseGraceTask = nil
         idleTask?.cancel()
         idleTask = nil
-        cancelAssetTask()
         settingsTask?.cancel()
         settingsTask = nil
         retryTask?.cancel()
@@ -264,7 +286,7 @@ extension DiscordPresenceService {
     }
 
     private func handleNetworkAvailable() {
-        if gaveUp, !gaveUpBecauseFatal, session != nil, needsActiveConnection {
+        if canRecoverFromGiveUp {
             resetFailureState()
             clearResumeState()
             if gatewayTask == nil { startGateway() }

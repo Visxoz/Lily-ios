@@ -79,16 +79,20 @@ import Testing
         #expect(await DiscordTestHarness.waitForState(.connected, on: serviceOk))
         await serviceOk.clearAndDisconnect()
 
-        // 2. Refresh fails transiently (network error) -> backs off and gives up without wiping Keychain
+        // 2. Refresh fails transiently (network error) -> retries the refresh, never re-Identifies with the rejected token
         let savedNet = Mutex<DiscordPresenceService.Session?>(
             DiscordTestHarness.sampleSession(accessToken: "access.net", refreshToken: "ref.net", expiresAt: baseNow.addingTimeInterval(604_800))
         )
+        let refreshAttempts = Mutex(0)
         let factoryNet = DiscordTestHarness.FakeSocketFactory()
         let watcherNet = DiscordTestHarness.FakeNetworkWatcher()
         let serviceNet = DiscordPresenceService(
             socketFactory: factoryNet,
             networkWatcher: watcherNet,
-            refreshOAuth: { _ in throw DiscordOAuthError.network("Offline") },
+            refreshOAuth: { _ in
+                refreshAttempts.withLock { $0 += 1 }
+                throw DiscordOAuthError.network("Offline")
+            },
             revokeOAuth: { _ in },
             loadSession: { savedNet.withLock { $0 } },
             saveSession: { session in savedNet.withLock { $0 = session } },
@@ -96,10 +100,8 @@ import Testing
             config: DiscordTestHarness.fastConfig()
         )
         await serviceNet.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
-        for _ in 0..<3 {
-            let sock = try #require(await factoryNet.nextSocket())
-            sock.failWithClose(4004)
-        }
+        let sockNet = try #require(await factoryNet.nextSocket())
+        sockNet.failWithClose(4004)
         let deadline = ContinuousClock.now + .seconds(2)
         while ContinuousClock.now < deadline {
             if case .failed = await serviceNet.state { break }
@@ -111,83 +113,142 @@ import Testing
         }
         #expect(savedNet.withLock { $0?.refreshToken } == "ref.net", "transient refresh error must never wipe Keychain")
         #expect(watcherNet.isRunning)
+        #expect(refreshAttempts.withLock { $0 } == 3)
+        #expect(factoryNet.urls.count == 1, "a rejected token must never be sent again")
     }
 
-    @Test(.timeLimit(.minutes(1))) func reactivelyRefreshesOrRevokesOnExternalAssets401() async throws {
-        let baseNow = Date(timeIntervalSince1970: 1_700_000_000)
-
-        // 1. 401 -> refresh succeeds -> updates Keychain and retries artwork fetch once with new token
-        let savedOk = Mutex<DiscordPresenceService.Session?>(
-            DiscordTestHarness.sampleSession(accessToken: "old.asset.tok", refreshToken: "ref.a", expiresAt: baseNow.addingTimeInterval(604_800))
-        )
-        let seenTokens = Mutex<[String]>([])
-        let cacheOk = DiscordAssetCache(fetcher: { _, token in
-            seenTokens.withLock { $0.append(token) }
-            return token == "new.asset.tok" ? .resolved("mp:external/after-refresh") : .unauthorized
-        })
-        let factoryOk = DiscordTestHarness.FakeSocketFactory()
-        let serviceOk = DiscordPresenceService(
-            socketFactory: factoryOk,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+    @Test(.timeLimit(.minutes(1))) func persistent4004StopsAfterOneRotationUntilTheUserRetries() async throws {
+        let saved = Mutex<DiscordPresenceService.Session?>(DiscordTestHarness.sampleSession(accessToken: "tok.0", refreshToken: "ref.0"))
+        let rotations = Mutex(0)
+        let factory = DiscordTestHarness.FakeSocketFactory()
+        let watcher = DiscordTestHarness.FakeNetworkWatcher()
+        let service = DiscordPresenceService(
+            socketFactory: factory,
+            networkWatcher: watcher,
             refreshOAuth: { _ in
-                DiscordTokenResponse(accessToken: "new.asset.tok", refreshToken: "ref.b", expiresIn: 604_800)
+                let index = rotations.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                return DiscordTokenResponse(accessToken: "tok.\(index)", refreshToken: "ref.\(index)", expiresIn: 604_800)
             },
             revokeOAuth: { _ in },
-            assetCache: cacheOk,
-            loadSession: { savedOk.withLock { $0 } },
-            saveSession: { session in savedOk.withLock { $0 = session } },
-            now: { baseNow },
+            loadSession: { saved.withLock { $0 } },
+            saveSession: { session in saved.withLock { $0 = session } },
             config: DiscordTestHarness.fastConfig()
         )
-        await serviceOk.update(
-            track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"),
-            preferences: DiscordPreferences(enabled: true)
-        )
-        let sock = try #require(await factoryOk.nextSocket())
-        sock.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await sock.nextSent(op: 2)
-        sock.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"asset1"}}"#)
-        #expect(await DiscordTestHarness.waitForState(.connected, on: serviceOk))
-
-        let waitDeadline = ContinuousClock.now + .seconds(2)
-        while await cacheOk.cached(for: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg") == nil,
-              ContinuousClock.now < waitDeadline
-        {
-            try? await Task.sleep(for: .milliseconds(10))
+        await service.update(track: DiscordTestHarness.sampleTrack(id: "aaaaaaaaaaa"), preferences: DiscordPreferences(enabled: true))
+        var tokens: [String?] = []
+        for _ in 0..<2 {
+            let socket = try #require(await factory.nextSocket())
+            socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+            tokens.append(await socket.nextSent(op: 2)?["d", "token"].string)
+            socket.failWithClose(4004)
         }
-        #expect(await cacheOk.cached(for: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg") == "mp:external/after-refresh")
-        #expect(savedOk.withLock { $0?.accessToken } == "new.asset.tok")
-        #expect(savedOk.withLock { $0?.refreshToken } == "ref.b")
-        #expect(seenTokens.withLock { $0 } == ["old.asset.tok", "new.asset.tok"])
-        await serviceOk.clearAndDisconnect()
+        #expect(tokens == ["Bearer tok.0", "Bearer tok.1"])
+        #expect(await DiscordTestHarness.waitForState(.failed(String(localized: "Couldn't sign in to Discord.")), on: service))
+        #expect(rotations.withLock { $0 } == 1)
+        #expect(!watcher.isRunning, "auth failure is final, so nothing watches the network")
 
-        // 2. 401 -> refresh fails with invalid_grant -> revokes session and emits accessRevoked
-        let savedRevoked = Mutex<DiscordPresenceService.Session?>(
-            DiscordTestHarness.sampleSession(accessToken: "dead.tok", refreshToken: "dead.ref", expiresAt: baseNow.addingTimeInterval(604_800))
+        // A new song must not rotate or Identify again
+        await service.update(track: DiscordTestHarness.sampleTrack(id: "bbbbbbbbbbb"), preferences: DiscordPreferences(enabled: true))
+        // Run the apply the debounce would, so the check doesn't depend on timing
+        await service.applyLatestState()
+        #expect(await service.gaveUpBecauseFatal)
+        #expect(await service.gatewayTask == nil)
+        #expect(await service.backoffSleepTask == nil)
+        #expect(factory.urls.count == 2)
+        #expect(rotations.withLock { $0 } == 1)
+
+        // The user's retry rotates once more and never resends the rejected token
+        await service.retry()
+        let retried = try #require(await factory.nextSocket())
+        retried.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        #expect(await retried.nextSent(op: 2)?["d", "token"].string == "Bearer tok.2")
+        retried.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"auth"}}"#)
+        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
+        #expect(rotations.withLock { $0 } == 2)
+        await service.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func rateLimitedReplacementRetriesRefreshInsteadOfRejectedToken() async throws {
+        let saved = Mutex<DiscordPresenceService.Session?>(DiscordTestHarness.sampleSession(accessToken: "tok.old", refreshToken: "ref.old"))
+        let calls = Mutex(0)
+        let factory = DiscordTestHarness.FakeSocketFactory()
+        let service = DiscordPresenceService(
+            socketFactory: factory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            refreshOAuth: { _ in
+                let count = calls.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if count == 1 { throw DiscordOAuthError.rateLimited(.milliseconds(30)) }
+                return DiscordTokenResponse(accessToken: "tok.new", refreshToken: "ref.new", expiresIn: 604_800)
+            },
+            revokeOAuth: { _ in },
+            loadSession: { saved.withLock { $0 } },
+            saveSession: { session in saved.withLock { $0 = session } },
+            config: DiscordTestHarness.fastConfig()
         )
-        let cacheRevoked = DiscordAssetCache(fetcher: { _, _ in .unauthorized })
-        let serviceRevoked = DiscordPresenceService(
+        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        let first = try #require(await factory.nextSocket())
+        first.failWithClose(4004)
+        let second = try #require(await factory.nextSocket())
+        second.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        #expect(await second.nextSent(op: 2)?["d", "token"].string == "Bearer tok.new")
+        #expect(calls.withLock { $0 } == 2)
+        await service.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func signOutReturnsPromptlyWithoutCancellingASlowRevoke() async throws {
+        let saved = Mutex<DiscordPresenceService.Session?>(DiscordTestHarness.sampleSession(refreshToken: "ref.slow"))
+        let revokeStarted = DiscordTestHarness.AsyncQueue<Void>()
+        let releaseRevoke = DiscordTestHarness.AsyncQueue<Void>()
+        let revokeFinished = DiscordTestHarness.AsyncQueue<Bool>()
+        let service = DiscordPresenceService(
             socketFactory: DiscordTestHarness.FakeSocketFactory(),
             networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            refreshOAuth: { _ in throw DiscordOAuthError.invalidGrant },
-            revokeOAuth: { _ in },
-            assetCache: cacheRevoked,
-            loadSession: { savedRevoked.withLock { $0 } },
-            saveSession: { session in savedRevoked.withLock { $0 = session } },
-            now: { baseNow },
+            revokeOAuth: { _ in
+                revokeStarted.push(())
+                _ = try? await releaseRevoke.next()
+                revokeFinished.push(Task.isCancelled)
+            },
+            loadSession: { saved.withLock { $0 } },
+            saveSession: { session in saved.withLock { $0 = session } },
             config: DiscordTestHarness.fastConfig()
         )
-        let revokedTask = Task {
-            var iterator = serviceRevoked.accessRevoked.makeAsyncIterator()
-            return await iterator.next() != nil
-        }
-        await serviceRevoked.update(
-            track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"),
-            preferences: DiscordPreferences(enabled: true)
+        await service.signOut()
+        #expect(await service.state == .signedOut)
+        try await revokeStarted.next()
+        // Outlast shutdownTimeout, which used to cancel the revoke
+        try? await Task.sleep(for: .milliseconds(400))
+        releaseRevoke.push(())
+        let revokeWasCancelled = try await revokeFinished.next()
+        #expect(!revokeWasCancelled)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func failedSignInRevokesTheTokensItObtained() async throws {
+        let revoked = DiscordTestHarness.AsyncQueue<String>()
+        let saved = Mutex<DiscordPresenceService.Session?>(nil)
+        let service = DiscordPresenceService(
+            socketFactory: DiscordTestHarness.FakeSocketFactory(),
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            exchangeOAuth: { _, _, _ in
+                DiscordTokenResponse(accessToken: "acc.orphan", refreshToken: "ref.orphan", expiresIn: 604_800)
+            },
+            revokeOAuth: { token in revoked.push(token) },
+            fetchUser: { _ in throw YTMError(.network, "Offline") },
+            loadSession: { saved.withLock { $0 } },
+            saveSession: { session in saved.withLock { $0 = session } },
+            config: DiscordTestHarness.fastConfig()
         )
-        #expect(await revokedTask.value)
-        #expect(await DiscordTestHarness.waitForState(.signedOut, on: serviceRevoked))
-        #expect(savedRevoked.withLock { $0 } == nil)
+        let request = try await service.beginSignIn()
+        let callback = try #require(DiscordTestHarness.callbackURL(from: request))
+        await #expect(throws: YTMError.self) { try await service.completeSignIn(callbackURL: callback) }
+        let revokedToken = try await revoked.next()
+        #expect(revokedToken == "ref.orphan")
+        #expect(saved.withLock { $0 } == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func signOutRevokesRefreshTokenBestEffort() async throws {
@@ -210,64 +271,6 @@ import Testing
         #expect(saved.withLock { $0 } == nil)
         let revoked = try await revokedTokens.next()
         #expect(revoked == "ref.to.revoke")
-    }
-
-    @Test(.timeLimit(.minutes(1))) func coalescesConcurrentGatewayAndAssetRefreshIntoSingleCall() async throws {
-        let baseNow = Date(timeIntervalSince1970: 1_700_000_000)
-        let saved = Mutex<DiscordPresenceService.Session?>(
-            DiscordTestHarness.sampleSession(
-                accessToken: "old.tok", refreshToken: "ref.1", expiresAt: baseNow.addingTimeInterval(604_800)
-            )
-        )
-        let refreshCalls = Mutex(0)
-        let refreshEntered = DiscordTestHarness.AsyncQueue<Void>()
-        let releaseRefresh = DiscordTestHarness.AsyncQueue<Void>()
-        let cache = DiscordAssetCache(fetcher: { _, token in
-            token == "fresh.tok" ? .resolved("mp:external/coalesced") : .unauthorized
-        })
-        let factory = DiscordTestHarness.FakeSocketFactory()
-        let service = DiscordPresenceService(
-            socketFactory: factory,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            refreshOAuth: { _ in
-                refreshCalls.withLock { $0 += 1 }
-                refreshEntered.push(())
-                _ = try? await releaseRefresh.next()
-                return DiscordTokenResponse(accessToken: "fresh.tok", refreshToken: "ref.2", expiresIn: 604_800)
-            },
-            revokeOAuth: { _ in },
-            assetCache: cache,
-            loadSession: { saved.withLock { $0 } },
-            saveSession: { session in saved.withLock { $0 = session } },
-            now: { baseNow },
-            config: DiscordTestHarness.fastConfig()
-        )
-
-        let artwork = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
-        await service.update(
-            track: DiscordTestHarness.sampleTrack(thumbnail: artwork),
-            preferences: DiscordPreferences(enabled: true)
-        )
-        let s1 = try #require(await factory.nextSocket())
-        try await refreshEntered.next()
-
-        // Gateway 4004 arrives while asset 401 refresh is still in flight
-        s1.failWithClose(4004)
-        try? await Task.sleep(for: .milliseconds(30))
-        releaseRefresh.push(())
-
-        let s2 = try #require(await factory.nextSocket())
-        s2.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        let identify = try #require(await s2.nextSent(op: 2))
-        #expect(identify["d", "token"].string == "Bearer fresh.tok")
-
-        let deadline = ContinuousClock.now + .seconds(2)
-        while await cache.cached(for: artwork) == nil, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await cache.cached(for: artwork) == "mp:external/coalesced")
-        #expect(refreshCalls.withLock { $0 } == 1)
-        await service.clearAndDisconnect()
     }
 
     @Test(.timeLimit(.minutes(1))) func signOutMidRefreshDoesNotResurrectSession() async throws {

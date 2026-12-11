@@ -120,94 +120,9 @@ public struct DiscordPreferences: Equatable, Sendable {
 
 public struct DiscordPreview: Equatable, Sendable {
     public let header: String
-    let name: String
     public let details: String
     public let state: String?
     public let largeText: String?
     public let buttonLabel: String?
     public let showsTimestamps: Bool
-}
-
-/// Stable Discord iOS client metadata, kept off the main actor so UserDefaults is never read at launch
-struct DiscordFingerprint: Sendable {
-    struct Properties: Encodable, Sendable {
-        let os: String
-        let browser: String
-        let device: String
-        let systemLocale: String
-        let clientVersion: String
-        let releaseChannel: String
-        let deviceVendorID: String
-        let browserUserAgent: String
-        let browserVersion: String
-        let osVersion: String
-        let clientBuildNumber: Int
-        let clientLaunchID: String
-        let clientAppState: String
-        let clientUUID: String
-
-        private enum CodingKeys: String, CodingKey {
-            case os
-            case browser
-            case device
-            case systemLocale = "system_locale"
-            case clientVersion = "client_version"
-            case releaseChannel = "release_channel"
-            case deviceVendorID = "device_vendor_id"
-            case browserUserAgent = "browser_user_agent"
-            case browserVersion = "browser_version"
-            case osVersion = "os_version"
-            case clientBuildNumber = "client_build_number"
-            case clientLaunchID = "client_launch_id"
-            case clientAppState = "client_app_state"
-            case clientUUID = "client_uuid"
-        }
-    }
-
-    private static let vendorIDKey = "lily.discord.deviceVendorID"
-    private static let clientUUIDKey = "lily.discord.clientUUID"
-    private static let buildNumber = 314013
-
-    static let userAgent = "Discord-iOS/314013;RNA"
-    /// Initialised lazily on first off-main Discord call
-    static let current = load()
-
-    let properties: Properties
-    let superPropertiesBase64: String
-
-    static func load(defaults: UserDefaults = .standard) -> DiscordFingerprint {
-        let vendorID = persistedUUID(forKey: vendorIDKey, in: defaults)
-        let clientUUID = persistedUUID(forKey: clientUUIDKey, in: defaults)
-        let launchID = UUID().uuidString.lowercased()
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        let osVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
-        let locale = Locale.current.identifier(.bcp47)
-        let properties = Properties(
-            os: "iOS",
-            browser: "Discord iOS",
-            device: "iPhone",
-            systemLocale: locale.isEmpty ? "en-US" : locale,
-            clientVersion: "314.0",
-            releaseChannel: "release",
-            deviceVendorID: vendorID,
-            browserUserAgent: "",
-            browserVersion: "",
-            osVersion: osVersion,
-            clientBuildNumber: buildNumber,
-            clientLaunchID: launchID,
-            clientAppState: "active",
-            clientUUID: clientUUID
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let base64 = (try? encoder.encode(properties).base64EncodedString()) ?? ""
-        return DiscordFingerprint(properties: properties, superPropertiesBase64: base64)
-    }
-
-    private static func persistedUUID(forKey key: String, in defaults: UserDefaults) -> String {
-        if let existing = defaults.string(forKey: key), !existing.isEmpty { return existing }
-        let created = UUID().uuidString.uppercased()
-        defaults.set(created, forKey: key)
-        return created
-    }
 }

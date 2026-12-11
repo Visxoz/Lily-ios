@@ -117,11 +117,11 @@ enum DiscordGateway {
         let d: PresencePayload
     }
 
-    /// Minimal client identity matching Discord Social SDK gateway Identify
+    /// Discord asks clients to name their own library here
     private struct IdentifyProperties: Encodable {
-        let os: String
-        let browser: String
-        let device: String
+        let os = "iOS"
+        let browser = DiscordActivity.defaultName
+        let device = DiscordActivity.defaultName
     }
 
     private struct IdentifyPayload: Encodable {
@@ -222,18 +222,9 @@ enum DiscordGateway {
         seq.map { #"{"op":1,"d":\#($0)}"# } ?? #"{"op":1,"d":null}"#
     }
 
-    static func identify(
-        accessToken: String,
-        fingerprint: DiscordFingerprint,
-        encoder: JSONEncoder = JSONEncoder()
-    ) -> String? {
-        let properties = IdentifyProperties(
-            os: fingerprint.properties.os,
-            browser: fingerprint.properties.browser,
-            device: fingerprint.properties.device
-        )
-        return encode(
-            IdentifyFrame(d: IdentifyPayload(token: "Bearer \(accessToken)", properties: properties)),
+    static func identify(accessToken: String, encoder: JSONEncoder = JSONEncoder()) -> String? {
+        encode(
+            IdentifyFrame(d: IdentifyPayload(token: "Bearer \(accessToken)", properties: IdentifyProperties())),
             using: encoder
         )
     }

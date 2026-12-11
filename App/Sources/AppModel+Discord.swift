@@ -89,8 +89,7 @@ extension AppModel {
                 discordHasPlayed = true
                 endDiscordBackgroundTask()
             }
-            // Don't publish a restored paused track on launch until playback has actually started
-            let track = discordHasPlayed || snapshot.isPlaying ? currentDiscordTrack() : nil
+            let track = currentDiscordTrack()
             await enqueueDiscord { await DiscordPresenceService.shared.update(track: track, preferences: snapshot.preferences) }.value
             if wasPlaying, !snapshot.isPlaying, discordInBackground { enterDiscordBackground() }
         }
@@ -126,7 +125,8 @@ extension AppModel {
 
     /// Snapshot of the current track for Discord presence, advancing the seek clock
     private func currentDiscordTrack() -> DiscordTrack? {
-        guard let track = player.current else { return nil }
+        // Don't publish a restored paused track on launch until playback has actually started
+        guard discordHasPlayed || player.isPlaying, let track = player.current else { return nil }
         return discordTrack(for: track, position: currentPlaybackTime())
     }
 
@@ -156,7 +156,7 @@ extension AppModel {
     }
 
     private func syncDiscord() {
-        let track = discordHasPlayed || player.isPlaying ? currentDiscordTrack() : nil
+        let track = currentDiscordTrack()
         let preferences = DiscordPreferences(settings: settings.value)
         enqueueDiscord { await DiscordPresenceService.shared.update(track: track, preferences: preferences) }
     }
@@ -246,29 +246,18 @@ extension AppModel {
             try Task.checkCancellation()
             guard discordAuthGeneration == generation else { throw CancellationError() }
             callbackURL = try await DiscordOAuthSession.authenticate(request: request)
+            guard !Task.isCancelled, discordAuthGeneration == generation else { throw CancellationError() }
         } catch {
             if discordAuthGeneration == generation || !discordConnecting {
                 enqueueDiscord { await DiscordPresenceService.shared.cancelSignIn() }
             }
             throw error
         }
-        guard !Task.isCancelled, discordAuthGeneration == generation else {
-            if discordAuthGeneration == generation || !discordConnecting {
-                enqueueDiscord { await DiscordPresenceService.shared.cancelSignIn() }
-            }
-            throw CancellationError()
-        }
         let user = try await DiscordPresenceService.shared.completeSignIn(callbackURL: callbackURL)
-        if Task.isCancelled || discordAuthGeneration != generation {
-            enqueueDiscord { await DiscordPresenceService.shared.rollbackSignIn(state: request.state) }
-            throw CancellationError()
-        }
+        try rollBackDiscordSignInIfStale(generation: generation, state: request.state)
         // Read gateway state before committing so cancellation can't leave Discord signed in yet off
         let state = await DiscordPresenceService.shared.state
-        if Task.isCancelled || discordAuthGeneration != generation {
-            enqueueDiscord { await DiscordPresenceService.shared.rollbackSignIn(state: request.state) }
-            throw CancellationError()
-        }
+        try rollBackDiscordSignInIfStale(generation: generation, state: request.state)
         discordUser = user
         discordState = state
         if discordSettingsVisible {
@@ -280,6 +269,12 @@ extension AppModel {
             // Flipping the toggle wakes Observations for a single clean update
             settings.value.discordEnabled = true
         }
+    }
+
+    private func rollBackDiscordSignInIfStale(generation: UInt64, state: String) throws {
+        guard Task.isCancelled || discordAuthGeneration != generation else { return }
+        enqueueDiscord { await DiscordPresenceService.shared.rollbackSignIn(state: state) }
+        throw CancellationError()
     }
 
     private func signOutDiscord() async {
@@ -305,7 +300,7 @@ extension AppModel {
     }
 
     func retryDiscord() {
-        let track = discordHasPlayed || player.isPlaying ? currentDiscordTrack() : nil
+        let track = currentDiscordTrack()
         let preferences = DiscordPreferences(settings: settings.value)
         enqueueDiscord {
             await DiscordPresenceService.shared.update(track: track, preferences: preferences)

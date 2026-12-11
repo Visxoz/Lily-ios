@@ -43,29 +43,26 @@ extension DiscordPresenceService {
         } catch let error as DiscordOAuthError {
             throw mapSignInError(error)
         }
-        guard attempt == signInAttempt, !Task.isCancelled else { throw CancellationError() }
-        let verified = try await fetchUser(tokens.accessToken)
-        guard attempt == signInAttempt, !Task.isCancelled else { throw CancellationError() }
-        let oldRefreshToken = session?.refreshToken
-        generation &+= 1
-        let myGen = generation
-        let shouldClear = lastSentActivity != nil
-        let detached = detachActiveSocketForClear()
-        cancelAllTasks()
-        cancelRefreshTask()
-        resetGatewayState()
-        desiredActivity = nil
-        pendingSend = false
-        sendingPresenceSocketID = nil
-        if session != nil { setState(.idle) }
-        if let detached {
-            await sendClearAndClose(
-                socket: detached.socket, wasConnected: detached.wasConnected && shouldClear, status: detached.status
-            )
-        }
-        await assetCache.clear()
-        guard generation == myGen, attempt == signInAttempt, !Task.isCancelled else {
-            throw CancellationError()
+        let verified: DiscordUser
+        let oldRefreshToken: String?
+        do {
+            guard attempt == signInAttempt, !Task.isCancelled else { throw CancellationError() }
+            verified = try await fetchUser(tokens.accessToken)
+            guard attempt == signInAttempt, !Task.isCancelled else { throw CancellationError() }
+            oldRefreshToken = session?.refreshToken
+            generation &+= 1
+            let myGen = generation
+            cancelAuxTasks()
+            cancelRefreshTask()
+            resetGatewayState()
+            await disconnectClearingPresence()
+            guard generation == myGen, attempt == signInAttempt, !Task.isCancelled else {
+                throw CancellationError()
+            }
+        } catch {
+            // Tokens that never reach the Keychain must not stay valid on Discord
+            revokeInBackground(tokens.refreshToken.isEmpty ? tokens.accessToken : tokens.refreshToken)
+            throw error
         }
         let lifetime = tokenLifetime(for: tokens.expiresIn)
         let expiresAt = now().addingTimeInterval(lifetime)
@@ -82,9 +79,8 @@ extension DiscordPresenceService {
         loadedSession = true
         persistSession(created)
         setState(.idle)
-        if let oldRefreshToken, !oldRefreshToken.isEmpty, oldRefreshToken != tokens.refreshToken {
-            let revoke = revokeOAuth
-            Task { await revoke(oldRefreshToken) }
+        if oldRefreshToken != tokens.refreshToken {
+            revokeInBackground(oldRefreshToken)
         }
         await applyLatestState()
         return verified
@@ -94,71 +90,31 @@ extension DiscordPresenceService {
     public func rollbackSignIn(state: String) async {
         ensureLoaded()
         guard sessionOriginState == state else { return }
-        let oldRefreshToken = session?.refreshToken
-        generation &+= 1
-        let myGen = generation
-        let shouldClear = lastSentActivity != nil
-        let detached = detachActiveSocketForClear()
-        clearSignedOutState()
-        await finishSignOut(detached: detached, shouldClear: shouldClear, refreshToken: oldRefreshToken)
-        guard generation == myGen else { return }
-        await assetCache.clear()
+        await endSession()
     }
 
     public func signOut() async {
         ensureLoaded()
         pendingChallenge = nil
-        let oldRefreshToken = session?.refreshToken
         signInAttempt &+= 1
-        generation &+= 1
-        let myGen = generation
-        let shouldClear = lastSentActivity != nil
-        let detached = detachActiveSocketForClear()
-        clearSignedOutState()
-        await finishSignOut(detached: detached, shouldClear: shouldClear, refreshToken: oldRefreshToken)
-        guard generation == myGen else { return }
-        await assetCache.clear()
+        await endSession()
     }
 
-    /// Runs socket clear and token revoke concurrently within shutdownTimeout so sign-out never hangs offline
-    func finishSignOut(detached: DetachedSocket?, shouldClear: Bool, refreshToken: String?) async {
-        let hasRevoke = refreshToken.map { !$0.isEmpty } ?? false
-        guard detached != nil || hasRevoke else { return }
-        let timeout = config.shutdownTimeout
+    /// Signs out at once, the clear frame bounded by shutdownTimeout and the revoke left to finish on its own
+    private func endSession() async {
+        let refreshToken = session?.refreshToken
+        generation &+= 1
+        let detached = detachActiveSocketForClear()
+        clearSignedOutState()
+        revokeInBackground(refreshToken)
+        if let detached { await sendClearAndClose(detached) }
+    }
+
+    /// Unstructured so no caller waits on it or cancels it, the request ends at its own timeout
+    private func revokeInBackground(_ token: String?) {
+        guard let token, !token.isEmpty else { return }
         let revoke = revokeOAuth
-        await withTaskGroup(of: Bool.self) { group in
-            var pendingWork = 0
-            if let detached {
-                pendingWork += 1
-                group.addTask {
-                    await self.sendClearAndClose(
-                        socket: detached.socket, wasConnected: detached.wasConnected && shouldClear, status: detached.status
-                    )
-                    return true
-                }
-            }
-            if let refreshToken, !refreshToken.isEmpty {
-                pendingWork += 1
-                group.addTask {
-                    await revoke(refreshToken)
-                    return true
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(for: timeout)
-                return false
-            }
-            var completed = 0
-            while completed < pendingWork, let finishedWork = await group.next() {
-                if finishedWork {
-                    completed += 1
-                } else {
-                    detached?.socket.close(code: 1000)
-                    break
-                }
-            }
-            group.cancelAll()
-        }
+        Task { await revoke(token) }
     }
 
     func cancelRefreshTask() {
@@ -176,30 +132,18 @@ extension DiscordPresenceService {
         loadedSession = true
         persistSession(nil)
         resetGatewayState()
-        desiredActivity = nil
-        pendingSend = false
-        sendingPresenceSocketID = nil
+        clearDesiredPresence()
         setState(.signedOut)
     }
 
     func revokeSession() {
         signInAttempt &+= 1
         generation &+= 1
-        let myGen = generation
         clearSignedOutState()
         revokedContinuation.yield()
-        cacheClearTask?.cancel()
-        cacheClearTask = Task { [weak self] in
-            await self?.clearAssetCacheIfCurrent(generation: myGen)
-        }
     }
 
-    private func clearAssetCacheIfCurrent(generation: UInt64) async {
-        guard generation == self.generation else { return }
-        await assetCache.clear()
-    }
-
-    /// Coalesces concurrent token refreshes so gateway and artwork never rotate the same refresh token twice
+    /// Coalesces concurrent token refreshes so the same refresh token is never rotated twice
     func ensureFreshAccessToken(forceRefresh: Bool = false) async -> RefreshOutcome {
         ensureLoaded()
         guard let current = session else { return .revoked }
@@ -246,57 +190,30 @@ extension DiscordPresenceService {
         return outcome
     }
 
-    func nextGatewayToken(prefetched: inout String?, runID: UInt64, generation: UInt64) async -> RefreshOutcome {
-        if let token = prefetched {
-            prefetched = nil
-            return .ready(token)
-        }
-        let outcome = await ensureFreshAccessToken()
+    /// Never hands out a token Discord rejected, rate limits and transient failures retry the replacement instead
+    func nextGatewayToken(runID: UInt64, generation: UInt64) async -> RefreshOutcome {
+        let outcome = await ensureFreshAccessToken(
+            forceRefresh: rejectedGatewayToken != nil && session?.accessToken == rejectedGatewayToken
+        )
         guard isCurrentRun(runID, generation: generation) else { return .revoked }
+        if case .ready(let token) = outcome, rejectedGatewayToken != nil {
+            rejectedGatewayToken = nil
+            replacementGatewayToken = token
+        }
         return outcome
     }
 
-    func handleGatewayAuthFailure(
-        usedToken: String, runID: UInt64, generation: UInt64, prefetchedToken: inout String?
-    ) async -> Bool {
+    /// Replaces a 4004-rejected token once, and stops reconnecting until the user acts if Discord rejects the replacement too
+    func handleGatewayAuthFailure(usedToken: String) -> Bool {
         clearResumeState()
-        let outcome: RefreshOutcome = if let current = session?.accessToken, current != usedToken {
-            .ready(current)
-        } else {
-            await ensureFreshAccessToken(forceRefresh: true)
-        }
-        switch outcome {
-        case .ready(let token):
-            guard isCurrentRun(runID, generation: generation) else { return false }
-            guard recordPreReadyFailure(message: String(localized: "Couldn't sign in to Discord.")) else {
-                return false
-            }
-            prefetchedToken = token
-            if preReadyFailures > 1 {
-                await sleepInterruptibly(for: config.minBackoff)
-            }
-            return true
-        case .revoked:
+        rejectedGatewayToken = usedToken
+        guard usedToken != replacementGatewayToken else {
+            gaveUp = true
+            gaveUpBecauseFatal = true
+            setState(.failed(String(localized: "Couldn't sign in to Discord.")))
             return false
-        case .rateLimited(let wait):
-            guard isCurrentRun(runID, generation: generation) else { return false }
-            setState(.connecting)
-            await sleepRateLimit(until: monotonicNow() + wait)
-            return true
-        case .transientFailure:
-            guard isCurrentRun(runID, generation: generation) else { return false }
-            return await handleTransientFailure()
         }
-    }
-
-    func refreshTokenAfterAsset401(usedToken: String, generation: UInt64) async -> String? {
-        if let current = session?.accessToken, current != usedToken {
-            return current
-        }
-        guard case .ready(let token) = await ensureFreshAccessToken(forceRefresh: true),
-              generation == self.generation
-        else { return nil }
-        return token
+        return true
     }
 
     private func performTokenRefresh(refreshToken: String, generation myGen: UInt64, taskID: UInt64) async -> RefreshOutcome {

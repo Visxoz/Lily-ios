@@ -7,8 +7,8 @@ public struct DiscordActivity: Equatable, Sendable {
 
     private static let artworkDomains = ["ytimg.com", "googleusercontent.com", "ggpht.com"]
     private static let maxFieldUnits = 128
+    /// Conservative bound on large_image, a longer URL drops the image rather than being truncated
     private static let maxArtworkURLLength = 256
-    static let maxAssetKeyLength = 313
     private static let filler = "\u{3164}"
 
     let applicationID: String
@@ -82,7 +82,7 @@ public struct DiscordActivity: Equatable, Sendable {
         return prefix
     }
 
-    /// Validates and resizes artwork URLs to 512 px before sending to Discord's proxy
+    /// Validates and resizes artwork URLs to 512 px for Discord's media proxy to fetch
     static func artworkURL(from raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,11 +105,10 @@ public struct DiscordActivity: Equatable, Sendable {
         return !track.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    static func build(for track: DiscordTrack, preferences: DiscordPreferences, largeImage: String?, now: Date) -> DiscordActivity? {
+    static func build(for track: DiscordTrack, preferences: DiscordPreferences, now: Date) -> DiscordActivity? {
         guard isEligible(track: track, preferences: preferences) else { return nil }
         let formatted = format(track: track, preferences: preferences)
         guard !formatted.details.isEmpty else { return nil }
-        let resolvedImage = validatedAssetKey(largeImage)
         let timestamps = formatted.showsTimestamps ? computeTimestamps(for: track, now: now) : nil
         let buttons: [String]
         let buttonURLs: [String]
@@ -129,7 +128,7 @@ public struct DiscordActivity: Equatable, Sendable {
             details: formatted.details,
             detailsURL: formatted.detailsURL,
             state: formatted.state,
-            largeImage: resolvedImage,
+            largeImage: artworkURL(from: track.thumbnail),
             largeText: formatted.largeText,
             startTimestamp: timestamps?.start,
             endTimestamp: timestamps?.end,
@@ -148,7 +147,6 @@ public struct DiscordActivity: Equatable, Sendable {
         }
         return DiscordPreview(
             header: String(localized: "Listening to \(target)"),
-            name: formatted.name,
             details: details,
             state: formatted.state,
             largeText: formatted.largeText,
@@ -248,13 +246,6 @@ public struct DiscordActivity: Equatable, Sendable {
         return "https://music.youtube.com/watch?v=\(id)"
     }
 
-    private static func validatedAssetKey(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.utf16.count <= maxAssetKeyLength else { return nil }
-        return trimmed
-    }
-
     private static func computeTimestamps(for track: DiscordTrack, now: Date) -> (start: Int64, end: Int64)? {
         guard !track.isBuffering, track.duration > 0, track.duration.isFinite else { return nil }
         let rawRate = track.speed > 0 && track.speed.isFinite ? track.speed : 1.0
@@ -334,7 +325,7 @@ extension DiscordActivity {
         } else {
             nil
         }
-        // Only emit assets once a resolved image exists so Discord never sees an imageless assets object
+        // Only emit assets with an image so Discord never sees an imageless assets object
         let assets: WirePayload.Assets? = if let largeImage {
             WirePayload.Assets(largeImage: largeImage, largeText: largeText)
         } else {

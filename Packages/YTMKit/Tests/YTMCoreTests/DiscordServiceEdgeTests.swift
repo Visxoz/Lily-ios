@@ -32,6 +32,62 @@ import Testing
         await service.clearAndDisconnect()
     }
 
+    @Test(.timeLimit(.minutes(1))) func closesSoonAfterReadyBackOffAndGiveUpWhileStableSessionsReconnect() async throws {
+        let clock = Mutex(ContinuousClock.now)
+        func connectThenClose(_ factory: DiscordTestHarness.FakeSocketFactory, advancingClock advance: () -> Void) async throws {
+            let socket = try #require(await factory.nextSocket())
+            socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+            _ = await socket.nextSent(op: 2)
+            socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"flap"}}"#)
+            _ = await socket.nextSent(op: 3)
+            advance()
+            socket.failWithClose(4001)
+        }
+
+        // 1. A close that recurs right after each READY counts towards give-up instead of looping
+        let flapFactory = DiscordTestHarness.FakeSocketFactory()
+        let flapService = DiscordPresenceService(
+            socketFactory: flapFactory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            monotonicNow: { clock.withLock { $0 } },
+            config: DiscordTestHarness.fastConfig(stableConnection: .seconds(10))
+        )
+        await flapService.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        for _ in 0..<3 {
+            try await connectThenClose(flapFactory) { clock.withLock { $0 += .seconds(1) } }
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            if case .failed = await flapService.state { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        guard case .failed = await flapService.state else {
+            Issue.record("Expected give-up after repeated short-lived sessions")
+            return
+        }
+        #expect(flapFactory.urls.count == 3)
+
+        // 2. Sessions that outlive the stability period reset the counters and keep reconnecting
+        let stableFactory = DiscordTestHarness.FakeSocketFactory()
+        let stableService = DiscordPresenceService(
+            socketFactory: stableFactory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            monotonicNow: { clock.withLock { $0 } },
+            config: DiscordTestHarness.fastConfig(stableConnection: .seconds(10))
+        )
+        await stableService.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        for _ in 0..<4 {
+            try await connectThenClose(stableFactory) { clock.withLock { $0 += .seconds(11) } }
+        }
+        _ = try #require(await stableFactory.nextSocket())
+        #expect(stableFactory.urls.count == 5)
+        await stableService.clearAndDisconnect()
+    }
+
     @Test(.timeLimit(.minutes(1))) func deadResumeURLFallsBackToDefaultGatewayAndIdentify() async throws {
         let factory = DiscordTestHarness.FakeSocketFactory(failHostPrefix: "dead-resume")
         let service = DiscordPresenceService(
