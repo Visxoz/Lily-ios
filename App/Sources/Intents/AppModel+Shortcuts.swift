@@ -1,11 +1,14 @@
 import Foundation
 import Observation
+import YTMCore
 
 /// What Home Screen quick actions, Siri and Shortcuts ask of the app
 enum AppAction {
     /// An empty phrase opens the field ready to type
     case search(String)
     case downloads, play, pause, playPause, next, previous
+    /// A lily:// link or a Spotlight result
+    case link(LinkDestination)
 
     /// A quick action's type, as `Info.plist` names it
     init?(shortcut type: String) {
@@ -39,6 +42,9 @@ extension AppModel {
             tab = .library
             navigation(for: .library).routes = [.downloads]
             return nil
+        case .link(let link):
+            open(link)
+            return nil
         case .play: player.setPaused(false)
         case .pause: player.setPaused(true)
         case .playPause: player.togglePlayPause()
@@ -50,5 +56,13 @@ extension AppModel {
         // Each does nothing with nothing queued, which only needs saying
         guard player.current == nil else { return nil }
         return "Nothing is queued in Lily."
+    }
+
+    /// A song plays, a page opens on the tab in view
+    func open(_ link: LinkDestination) {
+        switch link {
+        case .song(let id): Task { await player.play(songId: id) }
+        case .page(let route): open(route)
+        }
     }
 }

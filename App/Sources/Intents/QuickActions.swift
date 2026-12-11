@@ -35,8 +35,7 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     @discardableResult
     private static func perform(_ item: UIApplicationShortcutItem) async -> Bool {
         guard let action = AppAction(shortcut: item.type) else { return false }
-        let app = AppModel.shared
-        if let refusal = await app.perform(action) { app.showToast(refusal) }
+        await AppModel.shared.performShowingRefusal(action)
         return true
     }
 }
