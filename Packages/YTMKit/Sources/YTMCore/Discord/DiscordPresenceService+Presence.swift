@@ -5,9 +5,10 @@ extension DiscordPresenceService {
     func applyLatestState() async {
         ensureLoaded()
         guard session != nil else { return }
-        let activity = buildDesiredActivity()
-        desiredActivity = activity
-        if latestPreferences.status != lastSentStatus || !DiscordActivity.equivalent(activity, lastSentActivity) {
+        (desiredActivity, awaitingArtwork) = buildDesiredActivity()
+        if case .send(let frame) = outgoing,
+           latestPreferences.status != lastSentStatus || !DiscordActivity.equivalent(frame, lastSentActivity)
+        {
             pendingSend = true
         }
         if !latestPreferences.enabled {
@@ -47,13 +48,116 @@ extension DiscordPresenceService {
                 setState(.idle)
             }
         }
+        lookUpMissingArtwork()
     }
 
-    private func buildDesiredActivity() -> DiscordActivity? {
-        guard latestPreferences.enabled, !pauseGraceExpired, let track = latestTrack else { return nil }
-        return DiscordActivity.build(
-            for: track, preferences: latestPreferences, now: track.capturedAt ?? latestTrackObservedAt ?? now()
+    /// Carries the artwork once its key is cached; until a lookup answers for it, the activity is marked as awaiting it
+    private func buildDesiredActivity() -> (DiscordActivity?, Bool) {
+        guard let track = presentableTrack else { return (nil, false) }
+        let artwork = DiscordActivity.artworkURL(from: track.thumbnail).map { assetCache.artwork(for: $0) } ?? .textOnly
+        let largeImage: String? = if case .key(let key) = artwork { key } else { nil }
+        let activity = DiscordActivity.build(
+            for: track, preferences: latestPreferences, largeImage: largeImage,
+            now: track.capturedAt ?? latestTrackObservedAt ?? now()
         )
+        return (activity, artwork == .unknown)
+    }
+
+    private var presentableTrack: DiscordTrack? {
+        guard latestPreferences.enabled, !pauseGraceExpired, let track = latestTrack,
+              DiscordActivity.isEligible(track: track, preferences: latestPreferences)
+        else { return nil }
+        return track
+    }
+
+    private enum Outgoing {
+        case send(DiscordActivity?)
+        case withhold
+    }
+
+    /// A song is never shown without art Discord could proxy: it waits for its lookup, and clears while that cools down
+    private var outgoing: Outgoing {
+        guard awaitingArtwork, desiredActivity != nil else { return .send(desiredActivity) }
+        // After a failure the previous song would be stale, so it is cleared until the retry answers
+        return assetCache.cooldownEnd(at: monotonicNow()) == nil ? .withhold : .send(nil)
+    }
+
+    /// Lookups need a live socket and a token the gateway hasn't just had rejected
+    private var canLookUpArtwork: Bool {
+        connectionState == .connected && activeSocket != nil && !gaveUp && rejectedGatewayToken == nil
+    }
+
+    /// Keeps one lookup, or one wait for its cooldown, for the current track's unknown art and cancels any other
+    func lookUpMissingArtwork() {
+        guard canLookUpArtwork, let url = DiscordActivity.artworkURL(from: presentableTrack?.thumbnail),
+              assetCache.artwork(for: url) == .unknown
+        else { return cancelArtworkLookup() }
+        // A retry whose cooldown has ended starts at once rather than waiting on its sleep
+        if let lookup = assetLookup, lookup.url == url, lookup.retryAt.map({ monotonicNow() < $0 }) ?? true { return }
+        cancelArtworkLookup()
+        let id = assetLookupID
+        let lookUp = lookUpAsset
+        let start = monotonicNow()
+        let retryAt = assetCache.cooldownEnd(at: start)
+        let task = Task { [weak self] in
+            // One retry per cooldown, honouring Retry-After, so a failing Discord is never asked in a loop
+            if let retryAt { try? await Task.sleep(for: retryAt - start) }
+            guard let self, await self.beginArtworkLookup(id: id) else { return }
+            // The gateway's own token path, so an expiring token is refreshed first rather than earning a 401
+            let token: String
+            switch await self.ensureFreshAccessToken() {
+            case .ready(let current): token = current
+            case let outcome: return await self.finishArtworkLookup(Self.assetFailure(outcome), url: url, id: id)
+            }
+            var result = await lookUp(url, token)
+            if result == .unauthorised, let outcome = await self.assetTokenReplacing(token, lookupID: id) {
+                if case .ready(let fresh) = outcome {
+                    result = await lookUp(url, fresh)
+                } else {
+                    result = Self.assetFailure(outcome)
+                }
+            }
+            await self.finishArtworkLookup(result, url: url, id: id)
+        }
+        assetLookup = (url, task, retryAt)
+    }
+
+    /// False for a superseded lookup; otherwise its wait is over, so an apply must not restart it
+    private func beginArtworkLookup(id: UInt64) -> Bool {
+        guard id == assetLookupID, !Task.isCancelled else { return false }
+        assetLookup?.retryAt = nil
+        return true
+    }
+
+    /// A 401's replacement: the session's newer token, or one refresh per session forced by this lookup, never by a stale one
+    private func assetTokenReplacing(_ rejected: String, lookupID id: UInt64) async -> RefreshOutcome? {
+        guard id == assetLookupID, !Task.isCancelled, let current = session else { return nil }
+        if current.accessToken != rejected { return .ready(current.accessToken) }
+        guard !assetCache.usedRefresh else { return nil }
+        let outcome = await tokenReplacing(rejected)
+        // Only a refresh that produced a token spends the claim, so a failed attempt stays transient
+        if case .ready = outcome, id == assetLookupID { assetCache.usedRefresh = true }
+        return outcome
+    }
+
+    /// A token that couldn't be had is transient, keeping a refresh's Retry-After
+    private static func assetFailure(_ outcome: RefreshOutcome) -> DiscordAPI.AssetLookup {
+        if case .rateLimited(let retryAfter) = outcome { return .rateLimited(retryAfter) }
+        return .failed
+    }
+
+    func cancelArtworkLookup() {
+        assetLookup?.task.cancel()
+        assetLookup = nil
+        assetLookupID &+= 1
+    }
+
+    /// A cancelled or superseded lookup records nothing; any other answer decides the current song's frame
+    private func finishArtworkLookup(_ result: DiscordAPI.AssetLookup, url: String, id: UInt64) async {
+        guard id == assetLookupID, !Task.isCancelled else { return }
+        assetLookup = nil
+        assetCache.record(result, for: url, at: monotonicNow())
+        await applyLatestState()
     }
 
     func schedulePresenceSend() {
@@ -78,15 +182,14 @@ extension DiscordPresenceService {
     func sendPresenceNow(force: Bool) async {
         sendTask?.cancel()
         sendTask = nil
-        guard connectionState == .connected, let socket = activeSocket, pendingSend else { return }
+        guard connectionState == .connected, let socket = activeSocket, pendingSend, case .send(let activity) = outgoing else { return }
         let socketID = activeSocketID
         if sendingPresenceSocketID == socketID { return }
-        if !force, latestPreferences.status == lastSentStatus, DiscordActivity.equivalent(desiredActivity, lastSentActivity) {
+        if !force, latestPreferences.status == lastSentStatus, DiscordActivity.equivalent(activity, lastSentActivity) {
             pendingSend = false
             return
         }
         let gen = generation
-        let activity = desiredActivity
         let status = latestPreferences.status
         guard let frame = DiscordGateway.presenceUpdate(status: status, activity: activity, encoder: gatewayEncoder) else { return }
         sendingPresenceSocketID = socketID
@@ -105,11 +208,12 @@ extension DiscordPresenceService {
         lastSentActivity = activity
         lastSentStatus = status
         lastSendAt = monotonicNow()
-        if DiscordActivity.equivalent(desiredActivity, activity), latestPreferences.status == status {
-            pendingSend = false
-        } else {
+        switch outgoing {
+        case .send(let next) where !DiscordActivity.equivalent(next, activity) || latestPreferences.status != status:
             pendingSend = true
             schedulePresenceSend()
+        default:
+            pendingSend = false
         }
     }
 }

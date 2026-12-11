@@ -7,8 +7,10 @@ public struct DiscordActivity: Equatable, Sendable {
 
     private static let artworkDomains = ["ytimg.com", "googleusercontent.com", "ggpht.com"]
     private static let maxFieldUnits = 128
-    /// Conservative bound on large_image, a longer URL drops the image rather than being truncated
+    /// Keeps the external-assets request small and its proxied key inside maxAssetKeyLength
     private static let maxArtworkURLLength = 256
+    /// Discord's limit on an activity asset key, the whole mp: string in UTF-16 units
+    private static let maxAssetKeyLength = 313
     private static let filler = "\u{3164}"
 
     let applicationID: String
@@ -82,7 +84,17 @@ public struct DiscordActivity: Equatable, Sendable {
         return prefix
     }
 
-    /// Validates and resizes artwork URLs to 512 px for Discord's media proxy to fetch
+    /// The mp:external/ key for an external-assets path, nil unless it is one, short enough and free of control characters
+    static func assetKey(_ path: String) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("external/"), trimmed.count > "external/".count,
+              !trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+        else { return nil }
+        let key = "mp:" + trimmed
+        return key.utf16.count <= maxAssetKeyLength ? key : nil
+    }
+
+    /// Validates and resizes artwork URLs to 512 px for Discord's external-assets lookup
     static func artworkURL(from raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,7 +117,9 @@ public struct DiscordActivity: Equatable, Sendable {
         return !track.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    static func build(for track: DiscordTrack, preferences: DiscordPreferences, now: Date) -> DiscordActivity? {
+    static func build(
+        for track: DiscordTrack, preferences: DiscordPreferences, largeImage: String?, now: Date
+    ) -> DiscordActivity? {
         guard isEligible(track: track, preferences: preferences) else { return nil }
         let formatted = format(track: track, preferences: preferences)
         guard !formatted.details.isEmpty else { return nil }
@@ -128,7 +142,7 @@ public struct DiscordActivity: Equatable, Sendable {
             details: formatted.details,
             detailsURL: formatted.detailsURL,
             state: formatted.state,
-            largeImage: artworkURL(from: track.thumbnail),
+            largeImage: largeImage,
             largeText: formatted.largeText,
             startTimestamp: timestamps?.start,
             endTimestamp: timestamps?.end,

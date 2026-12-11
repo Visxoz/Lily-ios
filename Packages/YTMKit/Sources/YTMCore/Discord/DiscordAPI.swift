@@ -8,7 +8,20 @@ enum DiscordAPI {
         DiscordActivity.defaultName
     }
 
+    enum AssetLookup: Equatable, Sendable {
+        case resolved(String)
+        case unauthorised
+        case rateLimited(Duration)
+        /// 403, Discord declining this client rather than this one image
+        case refused
+        /// A definite answer that this URL has no usable key, such as another 4xx or a bad path
+        case unusable
+        /// Transport or server trouble worth trying again later
+        case failed
+    }
+
     private static let meURL = URL(string: "https://discord.com/api/v10/users/@me")
+    private static let assetsURL = URL(string: "https://discord.com/api/v9/applications/\(DiscordPresenceService.applicationID)/external-assets")
     private static let defaultRateLimit: Duration = .seconds(60)
     private static let minRateLimitSeconds = 5.0
     private static let maxRateLimitSeconds = 1800.0
@@ -38,6 +51,40 @@ enum DiscordAPI {
             throw YTMError(.http, String(localized: "Discord is limiting requests, try again in a moment."), status: 429)
         default:
             throw YTMError(status: http.statusCode)
+        }
+    }
+
+    /// Asks Discord to proxy one artwork URL, sending only the user's token and Lily's own User-Agent
+    @concurrent
+    static func lookUpExternalAsset(url: String, accessToken: String, session: URLSession = HTTP.api) async -> AssetLookup {
+        guard DiscordOAuth.isSafeToken(accessToken), let endpoint = assetsURL, HTTP.isAllowed(endpoint),
+              let body = try? JSONEncoder().encode(["urls": [url]])
+        else { return .failed }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.httpBody = body
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let (data, http) = try? await HTTP.unredirected(request, session: session) else { return .failed }
+        switch http.statusCode {
+        case 200..<300:
+            let path = (try? JSON(data: data))?[0]["external_asset_path"].string
+            return path.flatMap(DiscordActivity.assetKey).map(AssetLookup.resolved) ?? .unusable
+        case 401:
+            return .unauthorised
+        case 403:
+            return .refused
+        case 429:
+            return .rateLimited(parseRetryAfter(response: http, body: data))
+        case 408, 409, 425:
+            // Timeout, conflict and too-early say nothing about the image, so they are retried
+            return .failed
+        case 400..<500:
+            return .unusable
+        default:
+            return .failed
         }
     }
 
@@ -74,5 +121,57 @@ enum DiscordAPI {
         } catch let error as URLError {
             throw HTTP.surfaced(error)
         }
+    }
+}
+
+/// Resolved artwork keys and when to stop asking, isolated by the presence actor so applies never await it
+struct DiscordAssetCache {
+    static let failureCooldown: Duration = .seconds(60)
+
+    /// What a frame may carry for some art: its key, text alone because Discord won't proxy it, or nothing until a lookup answers
+    enum Artwork: Equatable {
+        case key(String)
+        case textOnly
+        case unknown
+    }
+
+    /// A nil value marks art Discord definitely can't proxy, so it is never asked about again
+    private var keys = LRUCache<String, String?>(limit: 128)
+    /// One refusal means Discord declines this client, so asking again per song only spends requests
+    private(set) var refused = false
+    /// Token rotations churn the Keychain and risk invalid_grant, so lookups get one successful one per session
+    var usedRefresh = false
+    private var coolingUntil: ContinuousClock.Instant?
+
+    mutating func artwork(for url: String) -> Artwork {
+        guard let entry = keys.value(for: url) else { return refused ? .textOnly : .unknown }
+        return entry.map(Artwork.key) ?? .textOnly
+    }
+
+    /// When the next lookup may start, or nil if it may start now
+    func cooldownEnd(at now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        coolingUntil.flatMap { $0 > now ? $0 : nil }
+    }
+
+    mutating func record(_ result: DiscordAPI.AssetLookup, for url: String, at now: ContinuousClock.Instant) {
+        switch result {
+        case .resolved(let key):
+            keys.set(key, for: url)
+        case .unusable:
+            keys.set(nil, for: url)
+        case .unauthorised:
+            refuse(status: 401)
+        case .refused:
+            refuse(status: 403)
+        case .rateLimited(let wait):
+            coolingUntil = now + wait
+        case .failed:
+            coolingUntil = now + Self.failureCooldown
+        }
+    }
+
+    private mutating func refuse(status: Int) {
+        if !refused { DiscordPresenceService.log.warning("Discord refused the artwork lookup (HTTP \(status)), sending presence without images") }
+        refused = true
     }
 }

@@ -269,13 +269,33 @@ enum DiscordTestHarness {
         }
         return await service.state == expected
     }
+
+    /// For state no fake can signal, with a generous limit so a loaded CI run doesn't flake
+    static func waitUntil(timeout: Duration = .seconds(15), _ condition: () async -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await condition()
+    }
+
+    /// Nothing queued, pending or mid-send, so no further frame can go out without a new event
+    static func settled(_ service: DiscordPresenceService) async -> Bool {
+        await waitUntil {
+            guard await service.sendTask == nil, await service.sendingPresenceSocketID == nil else { return false }
+            return await service.pendingSend == false
+        }
+    }
 }
 
 @Suite struct DiscordPresenceServiceTests {
-    @Test(.timeLimit(.minutes(1))) func identifiesHeartbeatsAndSendsPresenceWithArtworkURL() async throws {
+    @Test(.timeLimit(.minutes(1))) func identifiesHeartbeatsAndSendsANewSongWithItsArtworkInOneFrame() async throws {
         let factory = DiscordTestHarness.FakeSocketFactory()
         let watcher = DiscordTestHarness.FakeNetworkWatcher()
         let saved = Mutex<DiscordPresenceService.Session?>(nil)
+        let lookups = Mutex<[String]>([])
+        let releaseLookup = DiscordTestHarness.AsyncQueue<Void>()
         let service = DiscordPresenceService(
             socketFactory: factory,
             networkWatcher: watcher,
@@ -284,6 +304,11 @@ enum DiscordTestHarness {
             },
             revokeOAuth: { _ in },
             fetchUser: { _ in DiscordTestHarness.sampleUser() },
+            lookUpAsset: { url, token in
+                lookups.withLock { $0.append("\(token) \(url)") }
+                _ = try? await releaseLookup.next()
+                return .resolved("mp:external/art")
+            },
             loadSession: { saved.withLock { $0 } },
             saveSession: { session in saved.withLock { $0 = session } },
             config: DiscordTestHarness.fastConfig()
@@ -296,10 +321,7 @@ enum DiscordTestHarness {
         #expect(saved.withLock { $0?.accessToken } == "valid.access.value")
         #expect(saved.withLock { $0?.refreshToken } == "valid.refresh.value")
 
-        await service.update(
-            track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"),
-            preferences: DiscordPreferences(enabled: true)
-        )
+        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let socket = try #require(await factory.nextSocket())
 
         // Hello triggers minimal Identify + heartbeat loop
@@ -318,10 +340,35 @@ enum DiscordTestHarness {
         socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"sess1","resume_gateway_url":"wss://resume.discord.gg"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
 
-        // The first presence already carries the artwork as a plain https URL
         let firstPresence = try #require(await socket.nextSent(op: 3))
         #expect(firstPresence["d", "activities"][0]["details"].string == "Borderline")
-        #expect(firstPresence["d", "activities"][0]["assets", "large_image"].string == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+
+        // A new song sends nothing while its lookup is pending, however long, leaving the previous frame up
+        let art = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        await service.update(
+            track: DiscordTestHarness.sampleTrack(id: "aaaaaaaaaaa", title: "With Art", thumbnail: art),
+            preferences: DiscordPreferences(enabled: true)
+        )
+        #expect(await DiscordTestHarness.waitUntil { lookups.withLock { $0 } == ["valid.access.value \(art)"] })
+        #expect(await service.awaitingArtwork)
+        #expect(await DiscordTestHarness.settled(service))
+        #expect(socket.sentOp3Count == 1)
+        releaseLookup.push(())
+        let withArt = try #require(await socket.nextSent(op: 3))
+        #expect(withArt["d", "activities"][0]["details"].string == "With Art")
+        #expect(withArt["d", "activities"][0]["assets", "large_image"].string == "mp:external/art")
+
+        // Another song with the same artwork is sent at once with the cached key and no request
+        await service.update(
+            track: DiscordTestHarness.sampleTrack(id: "bbbbbbbbbbb", title: "Same Album", thumbnail: art),
+            preferences: DiscordPreferences(enabled: true)
+        )
+        let sameAlbum = try #require(await socket.nextSent(op: 3))
+        #expect(sameAlbum["d", "activities"][0]["details"].string == "Same Album")
+        #expect(sameAlbum["d", "activities"][0]["assets", "large_image"].string == "mp:external/art")
+        #expect(lookups.withLock { $0 }.count == 1)
+        #expect(await DiscordTestHarness.settled(service))
+        #expect(socket.sentOp3Count == 3)
 
         await service.clearAndDisconnect()
     }
@@ -333,19 +380,24 @@ enum DiscordTestHarness {
             networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
             revokeOAuth: { _ in },
             fetchUser: { _ in DiscordTestHarness.sampleUser() },
+            lookUpAsset: { _, _ in .resolved("mp:external/resume") },
             loadSession: { DiscordTestHarness.sampleSession(accessToken: "tok.abc") },
             saveSession: { _ in },
             config: DiscordTestHarness.fastConfig()
         )
-        await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
+        await service.update(
+            track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/resume/hqdefault.jpg"),
+            preferences: DiscordPreferences(enabled: true)
+        )
 
-        // First socket: Identify -> READY -> op 7 Reconnect
+        // First socket: Identify -> READY -> the song with its image -> op 7 Reconnect
         let s1 = try #require(await factory.nextSocket())
         s1.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         _ = await s1.nextSent(op: 2)
         s1.push(#"{"op":0,"s":9,"t":"READY","d":{"session_id":"sess9","resume_gateway_url":"wss://resume.discord.gg"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
-        _ = await s1.nextSent(op: 3)
+        let shown = try #require(await s1.nextSent(op: 3))
+        #expect(shown["d", "activities"][0]["assets", "large_image"].string == "mp:external/resume")
         s1.push(#"{"op":7}"#)
 
         // Second socket: connects to resume URL, sends op 6 Resume, receives RESUMED + replays presence, then op 9 false
@@ -357,8 +409,10 @@ enum DiscordTestHarness {
         #expect(resume["d", "session_id"].string == "sess9")
         #expect(resume["d", "seq"].int == 9)
         s2.push(#"{"op":0,"s":10,"t":"RESUMED","d":{}}"#)
+        // A frame written to the old socket may have been lost, so the song is replayed, image and all
         let replayed = try #require(await s2.nextSent(op: 3))
         #expect(replayed["d", "activities"][0]["details"].string == "Borderline")
+        #expect(replayed["d", "activities"][0]["assets", "large_image"].string == "mp:external/resume")
         s2.push(#"{"op":9,"d":false}"#)
 
         // Third socket: session cleared, falls back to default gateway and fresh op 2 Identify

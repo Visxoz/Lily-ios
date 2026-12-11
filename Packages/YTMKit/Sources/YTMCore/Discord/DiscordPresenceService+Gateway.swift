@@ -76,6 +76,8 @@ extension DiscordPresenceService {
             lastAckAt = monotonicNow()
 
             let outcome = await runSocketSession(socket: socket, socketID: socketID, accessToken: accessToken)
+            // A lookup outliving its socket would run offline or with a rejected token; a stale run leaves the new one's alone
+            if isCurrentRun(runID, generation: generation) { cancelArtworkLookup() }
             heartbeatTask?.cancel()
             heartbeatTask = nil
             if activeSocketID == socketID { activeSocket = nil }
@@ -278,6 +280,7 @@ extension DiscordPresenceService {
         rateLimitedUntil = nil
         stopNetworkWatcher()
         setState(.connected)
+        lookUpMissingArtwork()
     }
 
     /// Counts a failed attempt and waits a growing jittered backoff, giving up after maxPreReadyFailures

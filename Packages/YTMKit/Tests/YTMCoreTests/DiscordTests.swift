@@ -144,13 +144,13 @@ import Testing
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let prefs = DiscordPreferences(enabled: true, showWhenPaused: false, hideEpisodes: true)
 
-        #expect(DiscordActivity.build(for: sampleTrack(isLocal: true), preferences: prefs, now: now) == nil)
-        #expect(DiscordActivity.build(for: sampleTrack(isUpload: true), preferences: prefs, now: now) == nil)
-        #expect(DiscordActivity.build(for: sampleTrack(isEpisode: true), preferences: prefs, now: now) == nil)
-        #expect(DiscordActivity.build(for: sampleTrack(isPlaying: false), preferences: prefs, now: now) == nil)
+        #expect(DiscordActivity.build(for: sampleTrack(isLocal: true), preferences: prefs, largeImage: nil, now: now) == nil)
+        #expect(DiscordActivity.build(for: sampleTrack(isUpload: true), preferences: prefs, largeImage: nil, now: now) == nil)
+        #expect(DiscordActivity.build(for: sampleTrack(isEpisode: true), preferences: prefs, largeImage: nil, now: now) == nil)
+        #expect(DiscordActivity.build(for: sampleTrack(isPlaying: false), preferences: prefs, largeImage: nil, now: now) == nil)
 
         let allowBoth = DiscordPreferences(enabled: true, showWhenPaused: true, hideEpisodes: false)
-        let pausedEpisode = DiscordActivity.build(for: sampleTrack(isPlaying: false, isEpisode: true), preferences: allowBoth, now: now)
+        let pausedEpisode = DiscordActivity.build(for: sampleTrack(isPlaying: false, isEpisode: true), preferences: allowBoth, largeImage: nil, now: now)
         #expect(pausedEpisode != nil)
         #expect(pausedEpisode?.largeText == "Paused")
         #expect(pausedEpisode?.startTimestamp == nil && pausedEpisode?.endTimestamp == nil)
@@ -187,7 +187,7 @@ import Testing
             isPlaying: true, isBuffering: true, isEpisode: false, isUpload: false, isLocal: false
         )
         #expect(DiscordActivity.isEligible(track: bufferingTrack, preferences: prefs))
-        let activity = try #require(DiscordActivity.build(for: bufferingTrack, preferences: prefs, now: now))
+        let activity = try #require(DiscordActivity.build(for: bufferingTrack, preferences: prefs, largeImage: nil, now: now))
         #expect(activity.largeText == "Currents")
         #expect(activity.startTimestamp == nil && activity.endTimestamp == nil)
 
@@ -200,7 +200,7 @@ import Testing
         let now = Date(timeIntervalSince1970: 1_000)
         let track = sampleTrack(duration: 200, position: 50, speed: 1.25)
         let prefs = DiscordPreferences(enabled: true, displayStyle: .song, showButton: true, appName: "  ")
-        let activity = try #require(DiscordActivity.build(for: track, preferences: prefs, now: now))
+        let activity = try #require(DiscordActivity.build(for: track, preferences: prefs, largeImage: "mp:external/abc", now: now))
 
         #expect(activity.applicationID == "1580443928241504298")
         #expect(activity.applicationID == DiscordPresenceService.applicationID)
@@ -209,7 +209,7 @@ import Testing
         #expect(activity.statusDisplayType == 2)
         #expect(activity.details == "Let It Happen [1.25x]")
         #expect(activity.state == "Tame Impala")
-        #expect(activity.largeImage == "https://lh3.googleusercontent.com/art=w512-h512-l80-rj")
+        #expect(activity.largeImage == "mp:external/abc")
         #expect(activity.largeText == "Currents")
         #expect(activity.detailsURL == "https://music.youtube.com/watch?v=dQw4w9WgXcQ")
         #expect(activity.buttons == ["Listen on YouTube Music"])
@@ -236,30 +236,29 @@ import Testing
         #expect(appPreview.header == "Listening to Custom App")
 
         let ytmPrefs = DiscordPreferences(enabled: true, displayStyle: .youtubeMusic, showButton: true, appName: "Custom App")
-        let ytmActivity = try #require(DiscordActivity.build(for: track, preferences: ytmPrefs, now: now))
+        let ytmActivity = try #require(DiscordActivity.build(for: track, preferences: ytmPrefs, largeImage: nil, now: now))
         #expect(ytmActivity.name == "YouTube Music")
         #expect(ytmActivity.statusDisplayType == 0)
         let ytmPreview = DiscordActivity.preview(for: track, preferences: ytmPrefs)
         #expect(ytmPreview.header == "Listening to YouTube Music")
 
-        let badID = DiscordActivity.build(for: sampleTrack(id: "bad/id?x=1"), preferences: prefs, now: now)
+        let badID = DiscordActivity.build(for: sampleTrack(id: "bad/id?x=1"), preferences: prefs, largeImage: nil, now: now)
         #expect(badID?.detailsURL == nil)
         #expect(badID?.buttons.isEmpty == true)
     }
 
-    @Test func sendsAllowlistedArtworkURLAsLargeImage() throws {
-        let now = Date(timeIntervalSince1970: 1_000)
-        let prefs = DiscordPreferences(enabled: true)
-        let ytimg = try #require(DiscordActivity.build(for: sampleTrack(thumbnail: "https://i.ytimg.com/vi/abc/hqdefault.jpg"), preferences: prefs, now: now))
-        #expect(ytimg.largeImage == "https://i.ytimg.com/vi/abc/hqdefault.jpg")
-        let wire = try JSON(data: try JSONEncoder().encode(ytimg.wirePayload))
-        #expect(wire["assets", "large_image"].string == "https://i.ytimg.com/vi/abc/hqdefault.jpg")
+    @Test func validatesExternalAssetKeys() throws {
+        #expect(DiscordActivity.assetKey(" external/ok123 ") == "mp:external/ok123")
+        #expect(DiscordActivity.assetKey("mp:external/already") == nil, "only Discord's external/ paths become keys")
+        #expect(DiscordActivity.assetKey("attachments/abc") == nil)
+        #expect(DiscordActivity.assetKey("external/") == nil)
+        #expect(DiscordActivity.assetKey("   ") == nil)
+        #expect(DiscordActivity.assetKey("external/a\u{0}b") == nil)
+        #expect(DiscordActivity.assetKey("external/" + String(repeating: "x", count: 320)) == nil)
 
-        let foreign = try #require(DiscordActivity.build(for: sampleTrack(thumbnail: "https://example.com/art.jpg"), preferences: prefs, now: now))
-        #expect(foreign.largeImage == nil)
-        let tooLong = "https://i.ytimg.com/" + String(repeating: "a", count: 250)
-        let dropped = try #require(DiscordActivity.build(for: sampleTrack(thumbnail: tooLong), preferences: prefs, now: now))
-        #expect(dropped.largeImage == nil, "an oversized URL drops the image rather than truncating it")
+        let activity = try #require(DiscordActivity.build(for: sampleTrack(), preferences: DiscordPreferences(enabled: true), largeImage: "mp:external/ok123", now: Date(timeIntervalSince1970: 1_000)))
+        let wire = try JSON(data: try JSONEncoder().encode(activity.wirePayload))
+        #expect(wire["assets", "large_image"].string == "mp:external/ok123")
     }
 
     @Test func handlesExtremeNumbersAndPreservesSpeedBadgeOnLongTitles() throws {
@@ -267,31 +266,31 @@ import Testing
         let prefs = DiscordPreferences(enabled: true)
 
         // Tiny speed clamps rate to 0.25 without Int64 overflow and omits bogus [0x] badge
-        let tinySpeed = try #require(DiscordActivity.build(for: sampleTrack(duration: 200, position: 50, speed: 1e-300), preferences: prefs, now: now))
+        let tinySpeed = try #require(DiscordActivity.build(for: sampleTrack(duration: 200, position: 50, speed: 1e-300), preferences: prefs, largeImage: nil, now: now))
         #expect(tinySpeed.details == "Let It Happen")
         #expect(tinySpeed.startTimestamp == 800_000)
         #expect(tinySpeed.endTimestamp == 1_600_000)
 
         // Huge duration and NaN never trap Int64 conversion
-        let hugeDuration = try #require(DiscordActivity.build(for: sampleTrack(duration: .greatestFiniteMagnitude, position: 10, speed: 1.0), preferences: prefs, now: now))
+        let hugeDuration = try #require(DiscordActivity.build(for: sampleTrack(duration: .greatestFiniteMagnitude, position: 10, speed: 1.0), preferences: prefs, largeImage: nil, now: now))
         #expect(hugeDuration.startTimestamp == nil && hugeDuration.endTimestamp == nil)
 
-        let nanValues = try #require(DiscordActivity.build(for: sampleTrack(duration: .nan, position: .nan, speed: .nan), preferences: prefs, now: now))
+        let nanValues = try #require(DiscordActivity.build(for: sampleTrack(duration: .nan, position: .nan, speed: .nan), preferences: prefs, largeImage: nil, now: now))
         #expect(nanValues.details == "Let It Happen")
         #expect(nanValues.startTimestamp == nil && nanValues.endTimestamp == nil)
 
         // Long titles truncate before appending speed badge so [1.25x] stays intact
         let longTitle = String(repeating: "a", count: 140)
-        let badged = try #require(DiscordActivity.build(for: sampleTrack(title: longTitle, speed: 1.25), preferences: prefs, now: now))
+        let badged = try #require(DiscordActivity.build(for: sampleTrack(title: longTitle, speed: 1.25), preferences: prefs, largeImage: nil, now: now))
         #expect(badged.details.utf16.count <= 128)
         #expect(badged.details.hasSuffix(" [1.25x]"))
     }
 
     @Test func equivalentAllowsTwoSecondTimestampDrift() throws {
         let prefs = DiscordPreferences(enabled: true)
-        let a = try #require(DiscordActivity.build(for: sampleTrack(position: 20), preferences: prefs, now: Date(timeIntervalSince1970: 1_000)))
-        let b = try #require(DiscordActivity.build(for: sampleTrack(position: 21.5), preferences: prefs, now: Date(timeIntervalSince1970: 1_000)))
-        let c = try #require(DiscordActivity.build(for: sampleTrack(position: 23.0), preferences: prefs, now: Date(timeIntervalSince1970: 1_000)))
+        let a = try #require(DiscordActivity.build(for: sampleTrack(position: 20), preferences: prefs, largeImage: nil, now: Date(timeIntervalSince1970: 1_000)))
+        let b = try #require(DiscordActivity.build(for: sampleTrack(position: 21.5), preferences: prefs, largeImage: nil, now: Date(timeIntervalSince1970: 1_000)))
+        let c = try #require(DiscordActivity.build(for: sampleTrack(position: 23.0), preferences: prefs, largeImage: nil, now: Date(timeIntervalSince1970: 1_000)))
         #expect(DiscordActivity.equivalent(a, b))
         #expect(!DiscordActivity.equivalent(a, c))
         #expect(DiscordActivity.equivalent(nil, nil))
@@ -416,6 +415,77 @@ private final class FakeDiscordURLProtocol: URLProtocol {
             #expect(request.superProperties == nil)
         }
         #expect(!DiscordAPI.userAgent.contains("Discord-iOS"))
+    }
+
+    @Test func assetCacheHonoursRetryAfterRemembersBadArtAndStopsAfterARefusal() {
+        let start = ContinuousClock.now
+        var cache = DiscordAssetCache()
+        #expect(cache.cooldownEnd(at: start) == nil)
+        cache.record(.rateLimited(.seconds(15)), for: "a", at: start)
+        #expect(cache.cooldownEnd(at: start + .seconds(14)) == start + .seconds(15))
+        #expect(cache.cooldownEnd(at: start + .seconds(15)) == nil)
+        cache.record(.failed, for: "a", at: start)
+        #expect(cache.cooldownEnd(at: start) == start + DiscordAssetCache.failureCooldown)
+
+        // A transient failure leaves the art waiting; a definite bad answer means text alone for that URL only
+        cache.record(.unusable, for: "bad", at: start)
+        let afterFailure = [cache.artwork(for: "a"), cache.artwork(for: "bad"), cache.artwork(for: "other")]
+        #expect(afterFailure == [.unknown, .textOnly, .unknown])
+
+        cache.record(.resolved("mp:a"), for: "a", at: start)
+        let resolved = cache.artwork(for: "a")
+        #expect(resolved == .key("mp:a"))
+
+        cache.record(.refused, for: "b", at: start)
+        let afterRefusal = [cache.artwork(for: "c"), cache.artwork(for: "a")]
+        #expect(afterRefusal == [.textOnly, .key("mp:a")], "one refusal means text alone for the session, keeping known keys")
+        var declined = DiscordAssetCache()
+        declined.record(.unauthorised, for: "a", at: start)
+        #expect(declined.refused, "a 401 that survives the refresh declines the client too")
+    }
+
+    @Test func looksUpExternalAssetsWithHonestHeadersAndMapsStatuses() async throws {
+        let session = stubSession()
+        let path = "/api/v9/applications/\(DiscordPresenceService.applicationID)/external-assets"
+        let reply = Mutex<(status: Int, headers: [String: String], body: String)>((200, [:], #"[{"external_asset_path":"external/ok123"}]"#))
+        let seen = Mutex<URLRequest?>(nil)
+        FakeDiscordURLProtocol.handlers.withLock {
+            $0[path] = { request in
+                seen.withLock { $0 = request }
+                let answer = reply.withLock { $0 }
+                return (answer.status, answer.headers, Data(answer.body.utf8))
+            }
+        }
+        defer { FakeDiscordURLProtocol.handlers.withLock { $0[path] = nil } }
+        let art = "https://i.ytimg.com/vi/abc/hqdefault.jpg"
+
+        #expect(await DiscordAPI.lookUpExternalAsset(url: art, accessToken: "tok.1", session: session) == .resolved("mp:external/ok123"))
+        let request = try #require(seen.withLock { $0 })
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok.1")
+        #expect(request.value(forHTTPHeaderField: "User-Agent") == DiscordAPI.userAgent)
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.value(forHTTPHeaderField: "X-Super-Properties") == nil)
+
+        let cases: [(Int, [String: String], String, DiscordAPI.AssetLookup)] = [
+            (200, [:], #"[{"external_asset_path":"external/\#(String(repeating: "x", count: 320))"}]"#, .unusable),
+            (200, [:], "[]", .unusable),
+            (401, [:], "{}", .unauthorised),
+            (403, [:], "{}", .refused),
+            (400, [:], "{}", .unusable),
+            (404, [:], "{}", .unusable),
+            (408, [:], "{}", .failed),
+            (409, [:], "{}", .failed),
+            (425, [:], "{}", .failed),
+            (413, [:], "{}", .unusable),
+            (422, [:], "{}", .unusable),
+            (429, ["Retry-After": "15"], "{}", .rateLimited(.seconds(15))),
+            (500, [:], "{}", .failed),
+        ]
+        for (status, headers, body, expected) in cases {
+            reply.withLock { $0 = (status, headers, body) }
+            #expect(await DiscordAPI.lookUpExternalAsset(url: art, accessToken: "tok.1", session: session) == expected)
+        }
     }
 }
 

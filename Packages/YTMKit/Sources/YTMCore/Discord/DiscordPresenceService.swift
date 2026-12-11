@@ -84,6 +84,7 @@ public actor DiscordPresenceService {
     let refreshOAuth: @Sendable (String) async throws -> DiscordTokenResponse
     let revokeOAuth: @Sendable (String) async -> Void
     let fetchUser: @Sendable (String) async throws -> DiscordUser
+    let lookUpAsset: @Sendable (String, String) async -> DiscordAPI.AssetLookup
     private let loadSession: @Sendable () -> Session?
     private let saveSession: @Sendable (Session?) -> Void
     private let writesSessionHint: Bool
@@ -111,7 +112,14 @@ public actor DiscordPresenceService {
     var pausedSince: ContinuousClock.Instant?
     var pauseGraceExpired = false
 
+    var assetCache = DiscordAssetCache()
+    /// Only the current track's artwork matters, so one lookup, or its wait for a cooldown, runs at a time
+    var assetLookup: (url: String, task: Task<Void, Never>, retryAt: ContinuousClock.Instant?)?
+    var assetLookupID: UInt64 = 0
+
     var desiredActivity: DiscordActivity?
+    /// The desired activity's art has no known key yet, so it may not be sent
+    var awaitingArtwork = false
     var lastSentActivity: DiscordActivity?
     var lastSentStatus: DiscordStatus?
     var lastSendAt: ContinuousClock.Instant?
@@ -169,6 +177,9 @@ public actor DiscordPresenceService {
         fetchUser: @escaping @Sendable (String) async throws -> DiscordUser = { accessToken in
             try await DiscordAPI.fetchCurrentUser(accessToken: accessToken)
         },
+        lookUpAsset: @escaping @Sendable (String, String) async -> DiscordAPI.AssetLookup = { url, accessToken in
+            await DiscordAPI.lookUpExternalAsset(url: url, accessToken: accessToken)
+        },
         loadSession: @escaping @Sendable () -> Session? = {
             Keychain.data(for: DiscordPresenceService.keychainKey).flatMap { try? JSONDecoder().decode(Session.self, from: $0) }
         },
@@ -186,6 +197,7 @@ public actor DiscordPresenceService {
         self.refreshOAuth = refreshOAuth
         self.revokeOAuth = revokeOAuth
         self.fetchUser = fetchUser
+        self.lookUpAsset = lookUpAsset
         self.loadSession = loadSession
         self.saveSession = saveSession
         self.writesSessionHint = writesSessionHint
@@ -209,6 +221,7 @@ public actor DiscordPresenceService {
         retryTask?.cancel()
         backgroundWaitTask?.cancel()
         refreshTask?.cancel()
+        assetLookup?.task.cancel()
         activeSocket?.close(code: 1000)
         networkWatcher.stop()
         stateContinuation.finish()
@@ -232,6 +245,10 @@ public actor DiscordPresenceService {
         latestTrack = track
         latestTrackObservedAt = track?.capturedAt ?? (track != nil ? now() : nil)
         latestPreferences = preferences
+        // Lookups start when the debounce applies, so rapid skips cost one request, but older art stops at once
+        if let lookup = assetLookup, lookup.url != DiscordActivity.artworkURL(from: track?.thumbnail) {
+            cancelArtworkLookup()
+        }
         if track?.id != lastTrackID {
             lastTrackID = track?.id
             if gaveUp, !gaveUpBecauseFatal {

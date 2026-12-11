@@ -143,6 +143,11 @@ extension DiscordPresenceService {
         revokedContinuation.yield()
     }
 
+    /// Rotates only when the rejected token is still current, so concurrent callers share one refresh
+    func tokenReplacing(_ rejected: String) async -> RefreshOutcome {
+        await ensureFreshAccessToken(forceRefresh: session?.accessToken == rejected)
+    }
+
     /// Coalesces concurrent token refreshes so the same refresh token is never rotated twice
     func ensureFreshAccessToken(forceRefresh: Bool = false) async -> RefreshOutcome {
         ensureLoaded()
@@ -192,9 +197,11 @@ extension DiscordPresenceService {
 
     /// Never hands out a token Discord rejected, rate limits and transient failures retry the replacement instead
     func nextGatewayToken(runID: UInt64, generation: UInt64) async -> RefreshOutcome {
-        let outcome = await ensureFreshAccessToken(
-            forceRefresh: rejectedGatewayToken != nil && session?.accessToken == rejectedGatewayToken
-        )
+        let outcome: RefreshOutcome = if let rejected = rejectedGatewayToken {
+            await tokenReplacing(rejected)
+        } else {
+            await ensureFreshAccessToken()
+        }
         guard isCurrentRun(runID, generation: generation) else { return .revoked }
         if case .ready(let token) = outcome, rejectedGatewayToken != nil {
             rejectedGatewayToken = nil
@@ -225,7 +232,8 @@ extension DiscordPresenceService {
         }
         do {
             let response = try await refreshOAuth(refreshToken)
-            guard myGen == generation, let current = session else { return .revoked }
+            // A refresh of an older session's token, started while a sign-in was installing a new one, must not land on it
+            guard myGen == generation, let current = session, current.refreshToken == refreshToken else { return .revoked }
             guard DiscordOAuth.isSafeToken(response.accessToken) else { return .transientFailure }
             if !response.refreshToken.isEmpty, !DiscordOAuth.isSafeToken(response.refreshToken) {
                 return .transientFailure
@@ -245,7 +253,7 @@ extension DiscordPresenceService {
             persistSession(updated)
             return .ready(updated.accessToken)
         } catch DiscordOAuthError.invalidGrant {
-            guard myGen == generation, session != nil else { return .revoked }
+            guard myGen == generation, session?.refreshToken == refreshToken else { return .revoked }
             revokeSession()
             return .revoked
         } catch DiscordOAuthError.rateLimited(let wait) {

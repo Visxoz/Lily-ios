@@ -151,6 +151,7 @@ extension DiscordPresenceService {
 
     func clearDesiredPresence() {
         desiredActivity = nil
+        awaitingArtwork = false
         pendingSend = false
         sendingPresenceSocketID = nil
     }
@@ -187,6 +188,7 @@ extension DiscordPresenceService {
 
     func disconnectGateway() {
         resetFailuresIfStable()
+        cancelArtworkLookup()
         gatewayRunID &+= 1
         forcedReconnectCode = nil
         timedOutSocketID = nil
@@ -223,6 +225,9 @@ extension DiscordPresenceService {
         pauseGraceExpired = false
         rejectedGatewayToken = nil
         replacementGatewayToken = nil
+        // Keys and a refusal belong to the account that asked, so a new sign-in starts afresh
+        cancelArtworkLookup()
+        assetCache = DiscordAssetCache()
     }
 
     func resetFailureState() {
