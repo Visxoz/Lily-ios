@@ -9,6 +9,9 @@ extension Downloads {
     private static var dueInAnHour: Date { .now.addingTimeInterval(60 * 60 - refreshEvery) }
     /// Smart downloads mix the latest plays with radios of this many of them.
     static let smartSeeds = 3
+    /// The Downloads page's own sections, which the app finds by title to give their rows extra actions
+    public static var failedTitle: String { String(localized: "Couldn't download") }
+    public static var savedTitle: String { String(localized: "Saved while playing") }
 
     public static func isDownloadable(_ route: Route) -> Bool {
         switch route {
@@ -17,11 +20,12 @@ extension Downloads {
         }
     }
 
-    /// Failed songs count as done, so an album with a song YouTube won't send still finishes.
+    /// Failed songs don't count as done, so an album missing one reads as incomplete, never downloaded.
     public func state(of route: Route) -> DownloadState {
         if fetching.contains(route) { return .waiting }
         guard let tally = tally(of: route) else { return .none }
         guard tally.done < tally.count else { return .downloaded }
+        guard tally.done + tally.failed < tally.count else { return .incomplete }
         guard canDownload else { return .waiting }
         // Only this collection's songs' boxes are read, so other songs' steps don't redraw its views.
         let partial = progress.reduce(0.0) { tally.ids.contains($1.key) ? $0 + $1.value.fraction : $0 }
@@ -34,8 +38,15 @@ extension Downloads {
         if tallies.revision != revision { tallies = (revision, [:]) }
         if let tally = tallies.byRoute[route] { return tally }
         guard let tracks = index.collections.first(where: { $0.route == route })?.tracks else { return nil }
-        let done = tracks.count { index.songs[$0.id] != nil || failed.contains($0.id) || files.holds($0.id) }
-        let tally = CollectionTally(ids: Set(tracks.map(\.id)), done: done, count: tracks.count)
+        var (done, failedCount) = (0, 0)
+        for track in tracks {
+            if index.songs[track.id] != nil || files.holds(track.id) {
+                done += 1
+            } else if failed[track.id] != nil {
+                failedCount += 1
+            }
+        }
+        let tally = CollectionTally(ids: Set(tracks.map(\.id)), done: done, failed: failedCount, count: tracks.count)
         tallies.byRoute[route] = tally
         return tally
     }
@@ -91,13 +102,15 @@ extension Downloads {
         guard !isEmpty || !played.isEmpty else { return nil }
         let held = Array(heldAsFiles)
         let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + held
-        let coming = wanted.filter { index.songs[$0.id] == nil && !failed.contains($0.id) && !files.holds($0.id) }
+        let pending = wanted.filter { index.songs[$0.id] == nil && !files.holds($0.id) }
+        let coming = pending.filter { failed[$0.id] == nil }
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
             Section.tracks(String(localized: "Songs"), songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
+            Section.tracks(Self.failedTitle, pending.filter { failed[$0.id] != nil && !cleared.contains($0.id) }, mode: .section),
             Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
-            Section.tracks(String(localized: "Saved while playing"), played, mode: .section),
+            Section.tracks(Self.savedTitle, played, mode: .section),
         ].compactMap(\.self)
         let meta = isEmpty ? "" : "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes(with: held)))"
         return Page(header: PageHeader(title: String(localized: "Downloads"), meta: meta), sections: sections)

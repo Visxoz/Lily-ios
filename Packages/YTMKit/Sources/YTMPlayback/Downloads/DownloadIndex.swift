@@ -8,6 +8,8 @@ public enum DownloadState: Equatable, Sendable {
     case waiting
     case downloading(Double)
     case downloaded
+    /// An album or playlist whose only missing songs failed, so nothing is on its way until the next retry
+    case incomplete
 }
 
 /// From 0 to 1. Each song downloading has its own, so a step redraws only the views showing that song.
@@ -19,6 +21,7 @@ public enum DownloadState: Equatable, Sendable {
 struct CollectionTally {
     var ids: Set<String>
     var done: Int
+    var failed: Int
     var count: Int
 }
 

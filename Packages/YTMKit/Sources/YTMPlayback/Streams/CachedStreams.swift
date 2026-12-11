@@ -50,6 +50,12 @@ extension PlayerController {
         audio.removeCachedCopy(DownloadedSong.key(videoId: videoId, itag: stream.itag))
     }
 
+    /// Drops a song saved while playing, never the current one's copy, which may be playing from it
+    public func removeSaved(_ track: Track) {
+        guard current?.id != track.id else { return }
+        for key in downloads.forgetSaved(track.id) { audio.removeCachedCopy(key) }
+    }
+
     /// Non-Premium High and Normal both pick itag 251, so a Normal copy serves free High too
     nonisolated static func serves(_ asked: StreamAsk, quality: AudioQuality, premiumPath: Bool) -> Bool {
         let effective: AudioQuality = !premiumPath && quality == .high ? .normal : quality

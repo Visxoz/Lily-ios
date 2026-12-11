@@ -51,10 +51,16 @@ import YTMCore
     public private(set) var metered = false
     /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
     public private(set) var constrained = false
-    /// Tried again when the app or the network comes back.
-    var failed: Set<String> = [] {
-        didSet { revision += 1 }
+    /// Each with its short reason, tried again when the app or the network comes back.
+    var failed: [String: String] = [:] {
+        didSet {
+            // Once retried, a song failing again is listed again
+            if !cleared.isEmpty { cleared.formIntersection(failed.keys) }
+            revision += 1
+        }
     }
+    /// Failed songs taken off the Downloads page's list, still skipped until the next retry
+    @ObservationIgnored private(set) var cleared: Set<String> = []
     /// Albums and playlists whose song lists are loading.
     var fetching: Set<Route> = []
 
@@ -64,6 +70,8 @@ import YTMCore
     @ObservationIgnored private var collected: Set<String> = []
     /// Songs played whole and kept in the play cache, newest play first, as they play offline
     @ObservationIgnored private(set) var saved: [Track] = []
+    /// Each saved song's play-cache keys, so one can be dropped without listing the cache again
+    @ObservationIgnored private var savedCopies: [String: [String]] = [:]
     /// Per-collection sync timestamps, persisted at `Downloads/collection-sync.json` so a broken playlist retries alone
     @ObservationIgnored var collectionSynced: [Route: Date] = [:]
     /// The serial stops a cancelled or replaced download from reporting.
@@ -133,8 +141,24 @@ import YTMCore
     public func state(of videoId: String) -> DownloadState {
         if index.songs[videoId] != nil { return .downloaded }
         if let box = progress[videoId] { return .downloading(box.fraction) }
-        guard wantedIDs.contains(videoId), !failed.contains(videoId) else { return .none }
+        guard wantedIDs.contains(videoId), failed[videoId] == nil else { return .none }
         return files.holds(videoId) ? .downloaded : .waiting
+    }
+
+    /// Why a wanted song couldn't download, nil unless it failed
+    public func failure(of videoId: String) -> String? {
+        wantedIDs.contains(videoId) ? failed[videoId] : nil
+    }
+
+    /// Off the failed list but still wanted, so the next automatic retry tries it with the rest
+    public func clearFailure(of videoId: String) {
+        guard failed[videoId] != nil, cleared.insert(videoId).inserted else { return }
+        revision += 1
+    }
+
+    /// Every failed song at once, as Retry on each would
+    public func retryFailed() {
+        download(wanted.filter { failed[$0.id] != nil })
     }
 
     /// A song an album or playlist holds is removed with it, not on its own.
@@ -159,9 +183,9 @@ import YTMCore
         // Chosen or retried, so a refusal within the hour is asked afresh
         for track in unique { chooser.forgetRefusal(of: track.id) }
         let fresh = unique.filter { !wantedIDs.contains($0.id) }
-        let retried = unique.filter { wantedIDs.contains($0.id) && failed.contains($0.id) }
+        let retried = unique.filter { wantedIDs.contains($0.id) && failed[$0.id] != nil }
         guard !fresh.isEmpty || !retried.isEmpty else { return }
-        failed.subtract(ids)
+        failed = failed.filter { !ids.contains($0.key) }
         if fresh.isEmpty {
             reconcile()
         } else {
@@ -201,6 +225,11 @@ import YTMCore
     /// Nothing downloaded or on its way.
     public var isEmpty: Bool { wanted.isEmpty && index.songs.isEmpty }
 
+    /// Songs on the phone, nil until the index is read so an unread one never reads as none
+    public var downloadedTracks: [Track]? {
+        indexRead ? index.songs.values.map(\.track) : nil
+    }
+
     /// Those held as the user's files too, as the page lists them
     public var songCount: Int { index.songs.count + heldAsFiles.count }
 
@@ -230,11 +259,22 @@ import YTMCore
 
     /// The cache keeps no titles, so history names its songs, keys being the video ID then the itag
     func keepSaved(_ keys: [String]) {
-        let ids = Set(keys.compactMap { key in key.lastIndex(of: "-").map { String(key[..<$0]) } })
-        let tracks = history.history.tracks.filter { ids.contains($0.id) }
+        var copies: [String: [String]] = [:]
+        for key in keys {
+            if let dash = key.lastIndex(of: "-") { copies[String(key[..<dash]), default: []].append(key) }
+        }
+        savedCopies = copies
+        let tracks = history.history.tracks.filter { copies[$0.id] != nil }
         guard tracks != saved else { return }
         saved = tracks
         revision += 1
+    }
+
+    /// Takes a song off the saved list, handing back its play-cache keys for the player to drop
+    func forgetSaved(_ videoId: String) -> [String] {
+        saved.removeAll { $0.id == videoId }
+        revision += 1
+        return savedCopies.removeValue(forKey: videoId) ?? []
     }
 
     /// Retries failed songs and a full phone, and refreshes collections and smart picks when due.
@@ -337,7 +377,7 @@ import YTMCore
         guard canDownload, !held, !outOfRoom, resting == nil else { return }
         for track in wanted {
             guard active.count < Self.simultaneous else { break }
-            if index.songs[track.id] == nil, active[track.id] == nil, !failed.contains(track.id), !files.holds(track.id) { start(track) }
+            if index.songs[track.id] == nil, active[track.id] == nil, failed[track.id] == nil, !files.holds(track.id) { start(track) }
         }
         fetchLyrics()
     }
@@ -445,7 +485,7 @@ import YTMCore
         case .failure(let error):
             let reason = (error as? AudioFailure)?.message ?? sentence(for: error)
             Logger.playback.info("\(track.id, privacy: .public): download failed: \(reason, privacy: .public)")
-            failed.insert(track.id)
+            failed[track.id] = Self.shortReason(for: error)
             // The server answered without it, so not retried, yet the queue rests a minute against throttling
             if error as? AudioFailure == .download || (error as? YTMError)?.kind == .unplayable { rest() }
         }
@@ -466,6 +506,19 @@ import YTMCore
 
     nonisolated static func isNetwork(_ error: any Error) -> Bool {
         error is URLError || (error as? YTMError)?.kind == .network || error as? AudioFailure == .dropped
+    }
+
+    /// A few words for the Downloads page. Network and storage failures never land here, as they pause the whole queue.
+    nonisolated static func shortReason(for error: any Error) -> String {
+        switch (error as? AudioFailure, (error as? YTMError)?.kind) {
+        case (.refused?, _), (_, .refused?): String(localized: "Refused by YouTube")
+        case (.download?, _): String(localized: "YouTube sent no audio")
+        case (.unsupported?, _): String(localized: "Format not supported")
+        case (.damaged?, _), (.silent?, _): String(localized: "Damaged file")
+        case (_, .unplayable?), (_, .unavailable?), (_, .notFound?): String(localized: "Not available")
+        case (_, .notSignedIn?): String(localized: "Needs sign-in")
+        default: String(localized: "Something went wrong")
+        }
     }
 
     // MARK: The network

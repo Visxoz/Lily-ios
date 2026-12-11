@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Testing
+import YTMAudio
 @testable import YTMCore
 @testable import YTMPlayback
 
@@ -63,13 +64,39 @@ struct DownloadsTests {
         #expect(picks.map(\.id) == ["a", "x", "b", "c"])
     }
 
-    @Test func aCollectionWithASongYouTubeWontSendStillFinishes() {
+    @Test func aCollectionWithAFailedSongIsIncompleteNotDownloaded() {
+        let downloads = Rig().player.downloads
+        let (a, b, c) = (song("a"), song("b"), song("c"))
+        downloads.follow(online: true, metered: false)
+        downloads.index.collections = [DownloadedCollection(route: .album("MPRE"), title: "Album", subtitle: "", thumbnail: nil, tracks: [a, b, c])]
+        downloads.index.songs = ["a": downloaded(a)]
+        downloads.failed = ["b": "Not available"]
+        #expect(downloads.state(of: .album("MPRE")) == .downloading(1.0 / 3), "c is still on its way")
+        downloads.index.songs["c"] = downloaded(c)
+        #expect(downloads.state(of: .album("MPRE")) == .incomplete, "nothing left but the failed song")
+    }
+
+    @Test func aClearedFailureLeavesTheListUntilItIsRetried() {
         let downloads = Rig().player.downloads
         let (a, b) = (song("a"), song("b"))
         downloads.index.collections = [DownloadedCollection(route: .album("MPRE"), title: "Album", subtitle: "", thumbnail: nil, tracks: [a, b])]
         downloads.index.songs = ["a": downloaded(a)]
-        downloads.failed = ["b"]
-        #expect(downloads.state(of: .album("MPRE")) == .downloaded)
+        downloads.failed = ["b": "Not available"]
+        #expect(!downloads.canRemove("b"), "the album holds it")
+        downloads.clearFailure(of: "b")
+        #expect(downloads.page?.sections.map(\.title) == ["Songs", "Albums and playlists"])
+        #expect(downloads.state(of: .album("MPRE")) == .incomplete, "still part of the album, still failed")
+        downloads.resume()
+        downloads.failed["b"] = "Not available"
+        #expect(downloads.page?.sections.map(\.title).contains(Downloads.failedTitle) == true, "failing again after the retry lists it again")
+    }
+
+    @Test func failuresGetAShortReason() {
+        #expect(Downloads.shortReason(for: YTMError(.unplayable, "")) == "Not available")
+        #expect(Downloads.shortReason(for: AudioFailure.refused) == "Refused by YouTube")
+        #expect(Downloads.shortReason(for: YTMError(.refused, "")) == "Refused by YouTube")
+        #expect(Downloads.shortReason(for: AudioFailure.damaged) == "Damaged file")
+        #expect(Downloads.shortReason(for: CocoaError(.fileReadUnknown)) == "Something went wrong")
     }
 
     @Test func aStepRedrawsOnlyWhatShowsThatSong() {
@@ -113,8 +140,24 @@ struct DownloadsTests {
         downloads.index.songs = ["a": downloaded(a)]
         #expect(downloads.page?.headerTracks.map(\.id) == ["a"])
         #expect(downloads.page?.sections.count == 2)
-        downloads.failed = ["b"]
-        #expect(downloads.page?.sections.count == 1, "a failed song isn't shown as on its way")
+        downloads.failed = ["b": "Not available"]
+        #expect(downloads.page?.sections.map(\.title) == ["Songs", Downloads.failedTitle], "a failed song is listed apart, not as on its way")
+        #expect(downloads.failure(of: "b") == "Not available")
+        downloads.remove(song("b"))
+        #expect(downloads.failure(of: "b") == nil, "only wanted songs say why they failed")
+    }
+
+    @Test func aSongSavedWhilePlayingCanBeRemovedUnlessItIsPlaying() {
+        let rig = Rig()
+        let downloads = rig.player.downloads
+        for id in ["a", "b"] { rig.history.record(song(id)) }
+        rig.player.current = song("a")
+        downloads.keepSaved(["a-251", "b-251", "b-140"])
+        rig.player.removeSaved(song("a"))
+        #expect(rig.audio.removedCopies.isEmpty, "the playing song keeps its copy")
+        rig.player.removeSaved(song("b"))
+        #expect(rig.audio.removedCopies == ["b-251", "b-140"])
+        #expect(downloads.page?.headerTracks.map(\.id) == ["a"])
     }
 
     @Test func songsSavedWhilePlayingShowUnlessDownloaded() {
@@ -137,7 +180,7 @@ struct DownloadsTests {
 
     @Test func aSongThatFailedWithARemovedPlaylistCanBeDownloadedOnItsOwn() {
         let downloads = Rig().player.downloads
-        downloads.failed = ["a"]
+        downloads.failed = ["a": "Not available"]
         downloads.download(song("a"))
         #expect(downloads.index.singles.map(\.id) == ["a"])
         #expect(downloads.failed.isEmpty)
@@ -147,7 +190,7 @@ struct DownloadsTests {
         let rig = Rig()
         let downloads = rig.player.downloads
         downloads.index.singles = [song("b"), song("d")]
-        downloads.failed = ["b"]
+        downloads.failed = ["b": "Not available"]
         var toasts = rig.player.toasts.makeAsyncIterator()
         downloads.download(songs("a", "b", "a", "c", "d"))
         #expect(downloads.index.singles.map(\.id) == ["a", "c", "b", "d"], "new ones lead in the order picked, each once")
