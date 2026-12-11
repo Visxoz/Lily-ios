@@ -14,6 +14,8 @@ import Testing
         #expect(try settings(#"{"playCountsAfter": 60, "historyPaused": true}"#).playCountsAfter == 60)
         #expect(try settings(#"{"playCountsAfter": 45}"#).playCountsAfter == 30)
         #expect(try settings(#"{"historyPaused": true}"#).historyPaused)
+        #expect(try settings(#"{"scrobblePercent": 90}"#).scrobblePercent == 90)
+        #expect(try settings(#"{"scrobblePercent": 60}"#).scrobblePercent == 50)
     }
 
     @Test func sixOldEqualiserBandsCarryOverToTen() throws {
@@ -59,6 +61,11 @@ import Testing
         #expect(read.libraryLayout == .grid, "today's cards until chosen")
         #expect(try settings(#"{"libraryLayout": "list"}"#).libraryLayout == .list)
         #expect(try settings(#"{"libraryLayout": "tiles"}"#).libraryLayout == .grid)
+        #expect(read.startTab == .home && read.keepScreenOn == .never, "today's launch and screen until chosen")
+        let chosen = try settings(#"{"startTab": "library", "keepScreenOn": "lyrics"}"#)
+        #expect(chosen.startTab == .library && chosen.keepScreenOn == .lyrics)
+        let unknown = try settings(#"{"startTab": "search", "keepScreenOn": "always"}"#)
+        #expect(unknown.startTab == .home && unknown.keepScreenOn == .never, "only an offered one is kept")
         #expect(read.oldestFirstShows.isEmpty, "every show newest first until chosen")
         #expect(try settings(#"{"oldestFirstShows": ["PLquiet"]}"#).oldestFirstShows == ["PLquiet"])
         #expect(read.swipeRight == SwipeAction.none && read.swipeLeft == SwipeAction.addToQueue)
@@ -87,6 +94,13 @@ import Testing
         #expect(try settings(#"{"lyricsTranslation": true}"#).lyricsTranslation == .under)
         #expect(try settings(#"{"lyricsTranslation": "only"}"#).lyricsTranslation == .only)
         #expect(try settings(#"{"lyricsTranslation": "sideways"}"#).lyricsTranslation == .off, "not offered")
+    }
+
+    @Test func keepsTheLyricsTimingWithinFiveSeconds() throws {
+        #expect(Settings().lyricsOffsetTenths == 0 && Settings().fillCensoredLyrics, "unchanged until set")
+        #expect(try settings(#"{"lyricsOffsetTenths": -50, "fillCensoredLyrics": false}"#).lyricsOffsetTenths == -50)
+        #expect(try settings(#"{"lyricsOffsetTenths": 51}"#).lyricsOffsetTenths == 0, "past the limit")
+        #expect(try !settings(#"{"fillCensoredLyrics": false}"#).fillCensoredLyrics)
     }
 
     @Test func keepsTheBalanceWithinTheSides() throws {
@@ -153,7 +167,9 @@ import Testing
         for other in [Account(name: "Lily", handle: "@lily2"), Account(name: "Lily")] {
             var switched = settings
             switched.keepPins(for: other)
-            #expect(switched.pinned.isEmpty && switched.pins(for: lily).isEmpty, "another account, though named alike, clears them")
+            #expect(switched.pinned.isEmpty && switched.pins(for: lily).isEmpty, "another account, though named alike, doesn't see them")
+            switched.keepPins(for: lily)
+            #expect(switched.pins(for: lily) == settings.pinned, "and they're back on switching back")
         }
         var channelless = Settings()
         channelless.pinned = settings.pinned
@@ -161,7 +177,34 @@ import Testing
         channelless.keepPins(for: Account(name: "Lily"))
         #expect(channelless.pins(for: Account(name: "Lily")).count == 1, "by name between accounts without channels")
         channelless.keepPins(for: Account(name: "Other"))
-        #expect(channelless.pinned.isEmpty, "another account without a channel clears them")
+        #expect(channelless.pinned.isEmpty, "another account without a channel doesn't see them")
+    }
+
+    @Test func eachAccountKeepsItsOwnPinsAndFoldersAcrossSwitches() throws {
+        let (lily, brand) = (Account(name: "Lily", handle: "@lily"), Account(name: "Lily Music", handle: "@lilymusic"))
+        let mix = Card(kind: .playlist, id: "PL1", title: "Mix")
+        // Today's file: one account's pins and folders, which stay that account's
+        let folder = #"{"id": "\#(UUID())", "name": "Chill", "playlists": [{"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}]}"#
+        var phone = try settings(#"{"pinned": [{"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}], "folders": [\#(folder)], "pinsAccount": {"name": "Lily", "handle": "@lily"}}"#)
+        let (lilysPins, lilysFolders) = (phone.pinned, phone.folders)
+        #expect(lilysPins == [mix] && lilysFolders.count == 1)
+
+        phone.keepPins(for: brand)
+        #expect(phone.pins(for: brand).isEmpty && phone.folders(for: brand).isEmpty, "a new account starts with none")
+        let album = Card(kind: .album, id: "MPREb1", title: "Currents")
+        _ = phone.togglePin(album, for: brand)
+        _ = phone.addFolder(named: "Gym", filing: nil, for: brand)
+        let saved = try roundTripped(phone)
+        #expect(saved == phone, "parked ones are saved too")
+
+        phone = saved
+        phone.keepPins(for: lily)
+        #expect(phone.pins(for: lily) == lilysPins && phone.folders(for: lily) == lilysFolders, "switching back brings them back")
+        phone.keepPins(for: brand)
+        #expect(phone.pins(for: brand) == [album] && phone.folders(for: brand).map(\.name) == ["Gym"])
+        #expect(phone.parkedPins.count == 1, "each account parked once")
+        let bad = #"{"parkedPins": [{"account": {"name": "A"}, "pinned": [{"kind": "station", "id": "x"}, {"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}]}, {"pinned": []}]}"#
+        #expect(try settings(bad).parkedPins == [ParkedPins(account: Account(name: "A"), pinned: [mix], folders: [])], "a bad pin or entry loses only itself")
     }
 
     @Test func pinsFromAnOlderFileSignedOutGoToTheFirstAccount() throws {
@@ -196,7 +239,7 @@ import Testing
         #expect(phone.folders.allSatisfy { $0.playlists.isEmpty })
         #expect(try roundTripped(phone) == phone)
         phone.keepPins(for: Account(name: "Lily", handle: "@other"))
-        #expect(phone.folders.isEmpty, "another account clears them")
+        #expect(phone.folders.isEmpty, "another account doesn't see them")
         let file = #"{"folders": [{"id": "\#(UUID())", "name": "A", "playlists": [{"kind": "station", "id": "x"}, {"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}]}, {"name": "No ID"}]}"#
         let read = try settings(file)
         #expect(read.folders.count == 1 && read.folders[0].playlists == [mix], "a bad playlist or folder loses only itself")
@@ -281,7 +324,7 @@ import Testing
         #expect(try roundTripped(none).playerButtons.isEmpty)
         #expect(try settings(#"{"playerButtons": ["pin", "bogus", 3, "lyrics", "pin"]}"#).playerButtons == [.lyrics, .pin])
         let all = PlayerAction.allCases.reversed().map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
-        #expect(try settings(#"{"playerButtons": [\#(all)]}"#).playerButtons == [.sleepTimer, .airPlay, .lyrics, .upNext, .saveToPlaylist], "the first five in order shown")
+        #expect(try settings(#"{"playerButtons": [\#(all)]}"#).playerButtons == [.sleepTimer, .airPlay, .cast, .lyrics, .upNext], "the first five in order shown")
     }
 
     @Test func keepsThePlayerButtonsWithinTheRow() {

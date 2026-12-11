@@ -13,6 +13,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let radioLengths = [0, 5, 8, 10, 15]
     /// `playCountsAfter` choices in seconds
     public static let playCountDelays = [10, 30, 60]
+    /// `scrobblePercent` choices
+    public static let scrobblePercents = [25, 50, 75, 90]
     /// The player's row fits no more
     public static let maxPlayerButtons = 5
     /// So the menu offering them stays short
@@ -45,6 +47,10 @@ public struct Settings: Codable, Equatable, Sendable {
     /// One of `speeds`, keeping the pitch
     public var speed = 1.0
     public var autoplay = true
+    /// Play next and Add to queue skip or move songs already waiting, rather than adding them twice
+    public var avoidQueueDuplicates = false
+    /// Tapping a song plays it after the current one, rather than replacing the queue
+    public var tapKeepsQueue = false
     /// Radios and autoplay leave out longer songs, 0 for no limit
     public var radioMaxMinutes = 0
     /// Radios and autoplay leave out videos
@@ -70,6 +76,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var historyPaused = false
     /// Seconds, or half a shorter song, before a play reaches Speed dial
     public var playCountsAfter = 30
+    /// How much of a song plays before it's scrobbled, capped at four minutes
+    public var scrobblePercent = 50
+    /// Liking a song loves it on Last.fm, unliking unloves it
+    public var lastFMLove = false
     public var ratingButtons = true
     public var playerButtons: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
     public var look: Look = .black
@@ -80,6 +90,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var lyricsTranslation: LyricsTranslation = .off
     /// Likewise its romanisation.
     public var lyricsRomanisation = false
+    /// Every song's lyrics moved later, earlier below zero, in tenths, on top of each song's own timing
+    public var lyricsOffsetTenths = 0
+    /// Censored words filled in from another lyrics site that has the same lines
+    public var fillCensoredLyrics = true
     /// The account has been served Premium formats, so songs without them (music videos) never mark it as not Premium.
     public var premiumAccount = false
     /// The account was taken as without Premium: songs start on the free stream while a background check confirms it.
@@ -92,6 +106,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var smartDownloadCount = 50
     /// On iPhone Duo, folding the half-open hinge skips back and opening it skips ahead.
     public var foldToScrub = false
+    public var startTab = StartTab.home
+    public var keepScreenOn = KeepAwake.never
     /// The signed-in account as last loaded, its name and picture shown at once on the next start.
     public var account: Account?
     /// Songs, albums, playlists and artists pinned to the top of Library, first pinned first.
@@ -100,6 +116,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var folders: [PlaylistFolder] = []
     /// The account the pins and folders were made on; nil for those no account has claimed yet.
     public var pinsAccount: Account?
+    /// Every other account's pins and folders, swapped in by `keepPins` as it signs in again
+    var parkedPins: [ParkedPins] = []
     /// Artists whose songs play only when chosen, oldest first; unlike pins, every account's on this phone.
     public var blockedArtists: [ArtistRef] = []
     /// Songs that play only when chosen, oldest first, as untracked cards so the file stays small
@@ -210,10 +228,21 @@ public struct Settings: Codable, Equatable, Sendable {
         return Self.same(owner, account)
     }
 
-    /// Claims the pins and folders for `account`, clearing another account's; unclaimed ones go to the first account seen.
+    /// Makes `account`'s pins and folders the ones in use, parking another account's; unclaimed ones go to the first
+    /// account seen.
     public mutating func keepPins(for account: Account) {
-        if let owner = pinsAccount, !Self.same(owner, account) { (pinned, folders) = ([], []) }
-        pinsAccount = account
+        defer { pinsAccount = account }
+        if let owner = pinsAccount {
+            guard !Self.same(owner, account) else { return }
+            parkedPins.removeAll { Self.same($0.account, owner) }
+            if !pinned.isEmpty || !folders.isEmpty { parkedPins.append(ParkedPins(account: owner, pinned: pinned, folders: folders)) }
+        } else if !pinned.isEmpty || !folders.isEmpty {
+            // Claimed over any it had parked, as a restore replaces them
+            parkedPins.removeAll { Self.same($0.account, account) }
+            return
+        }
+        let parked = parkedPins.firstIndex { Self.same($0.account, account) }.map { parkedPins.remove(at: $0) }
+        (pinned, folders) = (parked?.pinned ?? [], parked?.folders ?? [])
     }
 
     /// Files `card` in folder `id`, out of any other; left where it was should the folder have gone
@@ -312,6 +341,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }
         file.read(&speed, .speed) { Self.speeds.contains($0) }
         file.read(&autoplay, .autoplay)
+        file.read(&avoidQueueDuplicates, .avoidQueueDuplicates)
+        file.read(&tapKeepsQueue, .tapKeepsQueue)
         file.read(&radioMaxMinutes, .radioMaxMinutes) { Self.radioLengths.contains($0) }
         file.read(&radioSongsOnly, .radioSongsOnly)
         file.read(&shuffle, .shuffle)
@@ -337,6 +368,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&youtubeHistory, .youtubeHistory)
         file.read(&historyPaused, .historyPaused)
         file.read(&playCountsAfter, .playCountsAfter) { Self.playCountDelays.contains($0) }
+        file.read(&scrobblePercent, .scrobblePercent) { Self.scrobblePercents.contains($0) }
+        file.read(&lastFMLove, .lastFMLove)
         file.read(&ratingButtons, .ratingButtons)
         // Over the cap, the first shown
         if let actions: [PlayerAction] = file.readEach(.playerButtons) {
@@ -351,6 +384,8 @@ public struct Settings: Codable, Equatable, Sendable {
             lyricsTranslation = on ? .under : .off
         }
         file.read(&lyricsRomanisation, .lyricsRomanisation)
+        file.read(&lyricsOffsetTenths, .lyricsOffsetTenths) { (-LyricsPick.maxTenths...LyricsPick.maxTenths).contains($0) }
+        file.read(&fillCensoredLyrics, .fillCensoredLyrics)
         file.read(&premiumAccount, .premiumAccount)
         file.read(&noPremium, .noPremium)
         file.read(&downloadQuality, .downloadQuality)
@@ -358,10 +393,13 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&smartDownloads, .smartDownloads)
         file.read(&smartDownloadCount, .smartDownloadCount) { $0 > 0 }
         file.read(&foldToScrub, .foldToScrub)
+        file.read(&startTab, .startTab)
+        file.read(&keepScreenOn, .keepScreenOn)
         file.read(&account, .account)
         if let pins: [Card] = file.readEach(.pinned) { pinned = pins }
         if let read: [PlaylistFolder] = file.readEach(.folders) { folders = read }
         file.read(&pinsAccount, .pinsAccount)
+        if let parked: [ParkedPins] = file.readEach(.parkedPins) { parkedPins = parked }
         // Older versions pinned playlists alone, by ID, for the account then signed in; Library's cards title them.
         if pinned.isEmpty, let ids = try? file.decodeIfPresent([String].self, forKey: .pinned), !ids.isEmpty {
             // Liked music titled here, as Library's grid no longer lists it

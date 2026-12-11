@@ -66,7 +66,7 @@ public enum Accent: String, Codable, CaseIterable, Sendable {
 
 /// The player's actions in the order its buttons show
 public enum PlayerAction: String, Codable, CaseIterable, Sendable {
-    case sleepTimer, airPlay, lyrics, upNext, saveToPlaylist, pin, bestPart, goToArtist, goToAlbum, copyLink, share, block
+    case sleepTimer, airPlay, cast, lyrics, upNext, saveToPlaylist, pin, bestPart, goToArtist, goToAlbum, copyLink, share, block
 }
 
 /// What swiping a song row does
@@ -117,6 +117,16 @@ public enum NewReleases: String, Codable, CaseIterable, Sendable {
 /// How Library draws its lists, compact and list cutting each preview short too
 public enum LibraryLayout: String, Codable, CaseIterable, Sendable {
     case grid, compact, list
+}
+
+/// The tab Lily opens on, one of the tab bar's pages
+public enum StartTab: String, Codable, CaseIterable, Sendable {
+    case home, explore, library, history
+}
+
+/// Where the screen stays on while music plays, both meaning anywhere in Now Playing
+public enum KeepAwake: String, Codable, CaseIterable, Sendable {
+    case never, player, lyrics, both
 }
 
 /// Smallest space first
