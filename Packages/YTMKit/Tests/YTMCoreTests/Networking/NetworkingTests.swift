@@ -28,6 +28,7 @@ import zlib
         #expect(allowed("https://lrc.red/s/USUG11904206.ttml"))
         #expect(allowed("https://lrclib.net/api/get?track_name=a"))
         #expect(allowed("https://krcs.kugou.com/download?id=1"))
+        #expect(allowed("https://music.163.com/api/song/lyric?id=1"))
         #expect(allowed("https://lyrics.api.dacubeking.com/v2/lyrics"))
         #expect(allowed("https://api.github.com/repos/Visxoz/Lily-ios/releases/latest"))
     }
