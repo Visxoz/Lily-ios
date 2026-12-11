@@ -21,35 +21,27 @@ extension AppModel {
 
     /// Current playback time in seconds, holding a recent seek briefly until the engine's clock catches up
     func currentPlaybackTime() -> Double {
-        let seek = player.lastSeek
-        let shown = player.presentations
-        if shown != widgetSong {
-            // A new song's place is held until it sounds, and a seek seen with it may be the last one's
-            widgetSeek = nil
-        } else if seek.count != widgetSeeks {
-            widgetSeek = (seek.to, .now)
-        }
-        (widgetSeeks, widgetSong) = (seek.count, shown)
         let time = player.currentTime
-        // The engine seeks on its own queue, so its clock may lag a moment
-        if let pending = widgetSeek, abs(time - pending.to) < 0.5 || ContinuousClock.now - pending.at > .seconds(1) {
-            widgetSeek = nil
-        }
-        return widgetSeek?.to ?? time
+        let hold = seekHold(at: time)
+        (widgetSeek, widgetSeeks, widgetSong) = (hold.held, hold.seeks, hold.song)
+        return hold.held?.to ?? time
     }
 
     /// Playback time without mutating seek tracking, for previews that only read it
     func peekPlaybackTime() -> Double {
         let time = player.currentTime
-        guard player.presentations == widgetSong else { return time }
-        if player.lastSeek.count != widgetSeeks {
-            let target = player.lastSeek.to
-            return abs(time - target) >= 0.5 ? target : time
-        }
-        if let pending = widgetSeek, abs(time - pending.to) >= 0.5, ContinuousClock.now - pending.at <= .seconds(1) {
-            return pending.to
-        }
-        return time
+        return seekHold(at: time).held?.to ?? time
+    }
+
+    /// The seek still held over `time`, with the seek count and song it was judged against
+    private func seekHold(at time: Double) -> (held: (to: Double, at: ContinuousClock.Instant)?, seeks: Int, song: Int) {
+        let (seek, shown) = (player.lastSeek, player.presentations)
+        var held = widgetSeek
+        // A new song's place is held until it sounds, and a seek seen with it may be the last one's
+        if shown != widgetSong { held = nil } else if seek.count != widgetSeeks { held = (seek.to, .now) }
+        // The engine seeks on its own queue, so its clock may lag a moment
+        if let pending = held, abs(time - pending.to) < 0.5 || ContinuousClock.now - pending.at > .seconds(1) { held = nil }
+        return (held, seek.count, shown)
     }
 
     /// Refreshes whether any Now Playing widget is installed after returning to the foreground

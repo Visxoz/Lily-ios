@@ -74,6 +74,7 @@ private struct SectionTrack: View {
     let index: Int
 
     @Environment(AppModel.self) private var app
+    @Environment(\.restOfList) private var rest
 
     var body: some View {
         let track = section.tracks[index]
@@ -81,8 +82,13 @@ private struct SectionTrack: View {
             track: track,
             number: section.numbered ? track.trackNumber ?? index + 1 : index + 1,
             numbered: section.numbered
-        ) { app.player.play(section, at: index) }
+        ) { app.player.play(section, at: index, rest: rest?.page, hidingListened: rest?.hidesListened == true) }
         .modifier(EntryDrag(track: track, index: index))
         .padding(.horizontal, Metrics.pagePadding)
     }
+}
+
+extension EnvironmentValues {
+    /// The partly loaded page a list's first section leads, so a row tap queues the batches still to come
+    @Entry var restOfList: (page: Page, hidesListened: Bool)?
 }

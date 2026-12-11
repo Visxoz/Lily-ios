@@ -399,7 +399,7 @@ final class AppModel {
         let last = songsReadFor == songsAsked ? libraryArtists : nil
         let canUseDisk = libraryArtists == nil && artistsAsked == 0 && songsAsked == 0
         let read = artistsRead ?? Task { [api, generation = accountGeneration, asked = artistsAsked, songs = songsAsked] in
-            if canUseDisk, let saved = await LibraryArtistsCache.shared.load() {
+            if canUseDisk, let saved = await Self.savedLibraryArtists() {
                 guard generation == accountGeneration, !Task.isCancelled else { return }
                 (libraryArtists, artistsReadFor, songsReadFor) = (saved, asked, songs)
                 artistsRead = nil
@@ -409,7 +409,7 @@ final class AppModel {
             guard generation == accountGeneration, !Task.isCancelled else { return }
             if let artists {
                 (libraryArtists, artistsReadFor, songsReadFor) = (artists, asked, songs)
-                LibraryArtistsCache.shared.save(artists)
+                FileStore.shared.save(artists, to: .libraryArtists)
             }
             artistsRead = nil
         }
@@ -417,12 +417,19 @@ final class AppModel {
         await read.value
     }
 
+    /// The artists saved within a day, aged by the file's date, read off the main actor
+    @concurrent
+    private nonisolated static func savedLibraryArtists() async -> LibraryArtists? {
+        guard let saved = FileStore.shared.modifiedAt(.libraryArtists), (0..<86_400).contains(Date.now.timeIntervalSince(saved)) else { return nil }
+        return FileStore.shared.load(LibraryArtists.self, from: .libraryArtists)
+    }
+
     /// Read again where shown, the last set kept meanwhile, as a follow or a saved album may change who they are
     func libraryArtistsChanged(songs: Bool) {
         artistsRead.take()?.cancel()
         artistsAsked += 1
         if songs { songsAsked += 1 }
-        LibraryArtistsCache.shared.clear()
+        FileStore.shared.remove(.libraryArtists)
     }
 
     /// Replaces `theme` only when it changes, so views reading it redraw only then.
@@ -523,11 +530,10 @@ final class AppModel {
 
     private func contentLocaleChanged(language: String?, region: String?) {
         let changed = api.setContentLocale(language: language, region: region)
-        guard changed.language || changed.region else { return }
-        Self.clearHomeCacheLocale()
-        api.forgetSavedContentPages()
+        guard dropSavedPagesOfOtherLocale(language: language, region: region) else { return }
         dropPages()
-        if changed.language { libraryArtistsChanged(songs: true) }
+        // Neither reported is a change since the last launch, which may be the language
+        if changed.language || !changed.region { libraryArtistsChanged(songs: true) }
     }
 
     /// Drops everything the last account loaded. `quietly`, as for a rejected sign-in, skips the toast and tab switch.
@@ -535,7 +541,6 @@ final class AppModel {
         // First, so the last account's pins are gone before anything waits.
         account = nil
         UserDefaults.standard.removeObject(forKey: Self.accountCheckedAtKey)
-        Self.clearHomeCacheLocale()
         cancelUpload()
         await api.forgetVisitorData()
         isSignedIn = await api.auth.isSignedIn

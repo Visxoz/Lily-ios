@@ -239,6 +239,7 @@ struct PageContent: View {
                 let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
                 // Loaded whole, as a step landing after a delete would bring the row back
                 let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
+                let rest = model?.rest(in: app)
                 // The top artist's section is the banner above
                 ForEach(shownSections.map(SectionID.init), id: \.self) { id in
                     let index = id.index
@@ -246,6 +247,7 @@ struct PageContent: View {
                         // Its own songs are the first section's; any after are YouTube's suggestions.
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
                         .environment(\.uploadRows, index == 0 ? uploadRows : nil)
+                        .environment(\.restOfList, index == 0 ? rest : nil)
                         .environment(\.importsPlaylists, index == playlists)
                         .environment(\.sortedList, sortedList(page.sections[index]))
                         .environment(\.libraryLayout, libraryLayout)

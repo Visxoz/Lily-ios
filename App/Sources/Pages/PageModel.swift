@@ -94,6 +94,14 @@ final class PageModel {
         return !route.pagesOnScroll || app.needsFullPage(for: route, page: source)
     }
 
+    /// The page shown while its later batches are still to come in the order it shows, for a row tap to queue them too,
+    /// and whether it hides listened episodes as `onScreen` does
+    func rest(in app: AppModel) -> (page: Page, hidesListened: Bool)? {
+        guard let source, let page, case .tracks? = page.more, !app.sortsLocally(route, page: source) else { return nil }
+        if case .podcast = route { return (page, app.hidesListened) }
+        return (page, false)
+    }
+
     /// Kicks the page's step task when a sort change asks for batches not yet loaded
     func drainIfNeeded(in app: AppModel) {
         guard loadsWhole(in: app), !loadingMore else { return }

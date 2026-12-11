@@ -23,7 +23,7 @@ extension AppModel {
             kept.version = nextPageVersion()
             if renewing { kept.fetchedAt = .now }
             pageCache[route] = kept
-            if route == .library { api.saveLibrary(kept.page) }
+            if route == .library { api.saveLibrary(kept.page, fetchedAt: kept.fetchedAt) }
             resave(route)
         } else if pageCache[route].map({ $0.page.more != nil }) ?? true {
             api.pages.remove(route)
@@ -45,8 +45,8 @@ extension AppModel {
             { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
             failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
             undo: { [self] in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
-            // Keep the edited playlist cached against YouTube lag, dropping only the Playlists list
-            applied: { [self] in forget(.libraryPlaylists) }
+            // The Library pages show each playlist's song count; the edited playlist stays cached against YouTube lag
+            applied: { [self] in Self.playlistPages.forEach(forget) }
         )
     }
 
@@ -90,7 +90,7 @@ extension AppModel {
                 forget(route)
                 Task { await model.refresh(in: self) }
             },
-            applied: { [self] in forget(.libraryPlaylists) }
+            applied: { [self] in Self.playlistPages.forEach(forget) }
         )
     }
 
