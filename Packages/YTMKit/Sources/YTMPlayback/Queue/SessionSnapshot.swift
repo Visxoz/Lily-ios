@@ -75,7 +75,8 @@ extension PlayerController {
 
     /// Where the song shown is, a start still to come counting, 0 once stopped
     var sessionPosition: Double {
-        if let resume = playback.resume, resume.id == current?.id { resume.position }
+        if let castLink { castLink.now }
+        else if let resume = playback.resume, resume.id == current?.id { resume.position }
         else if playback.started { audio.currentTime } else { 0.0 }
     }
 

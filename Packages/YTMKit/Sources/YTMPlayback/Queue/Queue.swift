@@ -459,6 +459,26 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     }
 }
 
+extension Queue where Element: Identifiable {
+    /// `enqueue` once each, by id: songs already waiting after the current entry are left out, or moved up for
+    /// `next`. Returns the items put in.
+    public mutating func enqueueUnique(_ items: [Element], next: Bool) -> [Element] {
+        var seen = Set<Element.ID>()
+        var items = items.filter { seen.insert($0.id).inserted }
+        if let current = currentIndex {
+            let waiting = (current + 1)..<entries.count
+            if next {
+                removeMany(waiting.filter { seen.contains(entries[$0].item.id) })
+            } else {
+                let queued = Set(entries[waiting].map(\.item.id))
+                items.removeAll { queued.contains($0.id) }
+            }
+        }
+        enqueue(items, next: next)
+        return items
+    }
+}
+
 extension Track: Spreadable {
     /// By name, as rows don't all carry the artist's ID.
     public var shuffleArtist: String { artists.first?.name ?? "" }
