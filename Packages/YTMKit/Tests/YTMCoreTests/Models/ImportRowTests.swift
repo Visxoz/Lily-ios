@@ -68,6 +68,49 @@ import Testing
         #expect(rows("Title,Artist,Album\n\(long),Band,\nSong,\(long),\nSong,Band,\(long)\nSong,Band,\n") == [ImportRow(title: "Song", artist: "Band")])
     }
 
+    @Test func exportsReadBackAsTheSameSongs() {
+        let tracks = [
+            Track(
+                id: "dQw4w9WgXcQ", title: "Never, \"Gonna\"\nGive", artists: [ArtistRef(id: nil, name: "Rick"), ArtistRef(id: nil, name: "Astley")],
+                album: AlbumRef(id: "MPREb_x", name: "Whenever"), duration: 3725
+            ),
+            Track(id: "abcdefghijk", title: "No length", artists: [ArtistRef(id: nil, name: "Band")]),
+        ]
+        let csv = ImportRow.rows(in: PlaylistExport.csv.data(of: tracks)).rows
+        #expect(csv == tracks.map {
+            ImportRow(title: $0.title, artist: $0.artistNames, album: $0.album?.name ?? "", duration: $0.duration.map(Double.init), videoId: $0.id)
+        })
+        let m3u = ImportRow.lines(in: PlaylistExport.m3u8.data(of: tracks), m3u: true).rows
+        #expect(m3u.map(\.videoId) == tracks.map(\.id), "IDs match exactly")
+        #expect(m3u.first?.duration == 3725)
+        #expect(m3u.last == ImportRow(title: "No length", artist: "Band", videoId: "abcdefghijk"))
+    }
+
+    @Test func m3uEntriesByNamePathOrLink() {
+        let file = """
+            #EXTM3U
+            #EXTINF:225 tvg-id="x",Band - Song
+            C:\\Music\\Whatever.mp3
+            Music/Other Band - Other Song.flac
+            https://youtu.be/dQw4w9WgXcQ
+            https://example.com/watch?v=dQw4w9WgXcQ
+            #EXTINF:-1,Untitled
+            song.mp3
+            """
+        #expect(ImportRow.lines(in: Data(file.utf8), m3u: true).rows == [
+            ImportRow(title: "Song", artist: "Band", duration: 225),
+            ImportRow(title: "Other Song", artist: "Other Band"),
+            ImportRow(title: "", artist: "", videoId: "dQw4w9WgXcQ"),
+        ])
+    }
+
+    @Test func plainTextIsOneArtistAndTitleALine() {
+        let text = ImportRow.lines(in: Data("\u{FEFF}Band - Song - Live\r\n\nJust a title\n# Hash - Tag\n".utf8), m3u: false).rows
+        #expect(text == [ImportRow(title: "Song - Live", artist: "Band"), ImportRow(title: "Tag", artist: "# Hash")])
+        let western = Data("Caf".utf8) + [0xE9] + Data(" - Se".utf8) + [0xF1] + Data("or".utf8)
+        #expect(ImportRow.lines(in: western, m3u: false).rows == [ImportRow(title: "Señor", artist: "Café")])
+    }
+
     @Test func aSongFileIsSearchedOnlyWithItsLength() {
         #expect(ImportRow.file(title: "Song", artist: "Band", album: "Record", duration: 225) == ImportRow(title: "Song", artist: "Band", album: "Record", duration: 225))
         for duration in [0, -1, 86_400, .infinity, .nan] {

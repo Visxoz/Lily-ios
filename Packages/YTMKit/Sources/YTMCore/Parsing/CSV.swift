@@ -8,10 +8,7 @@ enum CSV {
     /// As bytes since `\r\n` is one character, false past `maxFields`
     @discardableResult
     static func forEachRecord(in data: Data, _ body: ([String]) -> Bool) -> Bool {
-        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
-            // Spreadsheets save UTF-16
-            return forEachRecord(in: Data((String(data: data, encoding: .utf16) ?? "").utf8), body)
-        }
+        if let text = utf16(data) { return forEachRecord(in: Data(text.utf8), body) }
         let quote = UInt8(ascii: "\""), comma = UInt8(ascii: ","), cr = UInt8(ascii: "\r"), lf = UInt8(ascii: "\n")
         return data.withUnsafeBytes { bytes -> Bool in
             var record: [String] = [], field: [UInt8] = []
@@ -57,5 +54,16 @@ enum CSV {
             _ = endRecord()
             return true
         }
+    }
+
+    /// Spreadsheets save UTF-16, nil without its byte order mark
+    static func utf16(_ data: Data) -> String? {
+        guard data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) else { return nil }
+        return String(data: data, encoding: .utf16) ?? ""
+    }
+
+    /// A line `forEachRecord` reads back as `fields`, every field quoted so commas, quotes and line breaks survive
+    static func record(_ fields: [String]) -> String {
+        fields.map { "\"" + $0.replacing("\"", with: "\"\"") + "\"" }.joined(separator: ",") + "\r\n"
     }
 }

@@ -69,7 +69,7 @@ extension Page {
         var videos = Set<String>()
         var titled: [String: [Track]] = [:]
         return headerTracks.filter { track in
-            let title = track.title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            let title = track.title.folded
             if !videos.insert(track.id).inserted || titled[title]?.contains(where: { Self.sameSong($0, track) }) == true {
                 return track.setVideoId != nil
             }

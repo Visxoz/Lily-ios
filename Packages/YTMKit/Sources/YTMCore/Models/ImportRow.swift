@@ -45,6 +45,52 @@ public struct ImportRow: Hashable, Sendable {
         return whole ? (rows, cut) : ([], false)
     }
 
+    /// An M3U playlist's entries, or with `m3u` false one "Artist - Title" per line, `cut` past `maxRows`
+    public static func lines(in data: Data, m3u: Bool) -> (rows: [ImportRow], cut: Bool) {
+        // Plain M3U files are often in Windows' Western encoding
+        let text = CSV.utf16(data) ?? String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
+            ?? String(decoding: data, as: UTF8.self)
+        let blank = CharacterSet.whitespaces.union(["\u{FEFF}"])
+        var rows: [ImportRow] = [], info: (seconds: Double?, name: String)?
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: blank)
+            if m3u, line.hasPrefix("#") {
+                if line.hasPrefix("#EXTINF:") { info = extinf(line.dropFirst(8)) }
+                continue
+            }
+            guard !line.isEmpty else { continue }
+            let id: String? = if m3u, case .song(let linked)? = LinkDestination(line) { linked } else { nil }
+            // An ID alone is shown as itself, rather than as its link
+            let name = !m3u ? line : info?.name ?? (id == nil ? fileName(line) : "")
+            let seconds = info?.seconds
+            info = nil
+            let dash = name.range(of: " - ")
+            let (artist, title) = dash.map { (String(name[..<$0.lowerBound]), String(name[$0.upperBound...])) } ?? ("", name)
+            guard let row = ImportRow(
+                checking: title.trimmingCharacters(in: blank), artist: artist.trimmingCharacters(in: blank), album: "",
+                duration: seconds, videoId: id
+            ) else { continue }
+            guard rows.count < maxRows else { return (rows, true) }
+            rows.append(row)
+        }
+        return (rows, false)
+    }
+
+    /// `#EXTINF:` then the length, any attributes, a comma and the name
+    private static func extinf(_ body: Substring) -> (seconds: Double?, name: String) {
+        let comma = body.firstIndex(of: ",")
+        let length = body[..<(comma ?? body.endIndex)].prefix { !$0.isWhitespace }
+        return (Double(length), comma.map { String(body[body.index(after: $0)...]) } ?? "")
+    }
+
+    /// "Artist - Title.mp3" from a path or file link
+    private static func fileName(_ line: String) -> String {
+        let path = line.contains("://") ? line.removingPercentEncoding ?? line : line
+        let file = path.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? path
+        guard let dot = file.lastIndex(of: "."), file.distance(from: dot, to: file.endIndex) <= 5 else { return file }
+        return String(file[..<dot])
+    }
+
     init(title: String, artist: String, album: String = "", duration: Double? = nil, videoId: String? = nil) {
         self.title = title
         self.artist = artist

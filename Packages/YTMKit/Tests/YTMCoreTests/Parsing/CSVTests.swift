@@ -52,6 +52,11 @@ import Testing
         #expect(ImportRow.rows(in: Data(("Title,Artist\nSong,Band\n" + String(repeating: ",", count: 10_000)).utf8)).rows.isEmpty)
     }
 
+    @Test func writtenRecordsReadBackTheSame() {
+        let fields = ["plain", "a, b", "say \"hi\"", "\"quoted\"", "two\r\nlines", ""]
+        #expect(records(CSV.record(fields) + CSV.record(["x"])) == [fields, ["x"]])
+    }
+
     @Test func aWideRecordLeavesLaterOnesSmall() {
         let file = String(repeating: ",", count: CSV.maxFields - 1) + "\n" + String(repeating: "a,b\n", count: 1000)
         var widest = 0, count = 0
