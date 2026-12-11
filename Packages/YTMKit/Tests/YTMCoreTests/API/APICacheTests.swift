@@ -133,7 +133,8 @@ import Testing
         #expect(YTMusic.queueLength(in: lengthNext, videoId: "v1") == 202, "parses length without requiring title")
 
         let wordUpgrade = YTMusic.waveTwoPlan(own: timed, agreed: [], answered: [])
-        #expect(wordUpgrade.kugou && !wordUpgrade.lrclib && wordUpgrade.lrcRed)
+        #expect(wordUpgrade.kugou && !wordUpgrade.lrclib && wordUpgrade.lrcRed && !wordUpgrade.netease)
+        #expect(YTMusic.waveTwoPlan(own: nil, agreed: [], answered: ["lrclib"]).netease, "the hub never asks NetEase")
 
         var hubLines = LyricsHub.Found(others: [Lyrics(lines: ["A"], starts: [1], source: "Source: LRCLIB")], answered: ["lrclib"])
         let track = Track(id: "song1234567", title: "Hello", artists: [ArtistRef(id: nil, name: "Band")], duration: 200)
@@ -148,9 +149,12 @@ import Testing
             ]
         )
         let found: [LyricsSource: Lyrics] = [.lrcRed: timed, .kugou: timed]
-        #expect(YTMusic.missingDirectSources(requested: Set(LyricsSource.allCases), found: found, hub: hubFull, for: track).isEmpty)
-        #expect(YTMusic.missingDirectSources(requested: Set(LyricsSource.allCases), found: [.lrcRed: timed], hub: hubFull, for: track) == [.kugou])
-        #expect(YTMusic.missingDirectSources(requested: Set(LyricsSource.allCases), found: [:], hub: nil, for: track) == [.lrcRed, .kugou, .lrclib])
+        // NetEase isn't on the hub, so it's always asked directly
+        #expect(YTMusic.missingDirectSources(requested: Set(LyricsSource.allCases), found: found, hub: hubFull, for: track) == [.netease])
+        #expect(YTMusic.missingDirectSources(requested: Set(LyricsSource.allCases), found: [.lrcRed: timed], hub: hubFull, for: track) == [.kugou, .netease])
+        #expect(
+            YTMusic.missingDirectSources(requested: Set(LyricsSource.allCases), found: [:], hub: nil, for: track) == [.lrcRed, .kugou, .lrclib, .netease]
+        )
     }
 
     @Test(.timeLimit(.minutes(1))) func lyricsSourcesKeepsDirectKuGouKRCAndRetriesCleanedLRCLIB() async {

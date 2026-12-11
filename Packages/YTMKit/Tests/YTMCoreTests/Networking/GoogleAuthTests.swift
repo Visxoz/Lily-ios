@@ -140,4 +140,75 @@ import Testing
         #expect(refusal?.kind == .notSignedIn, "refused before anything is sent")
         await auth.signOut()
     }
+
+    @Test func movesTheOneOldCookieIntoTheList() throws {
+        let migrated = GoogleAuth.migrated(legacy: Data("SAPISID=abc; PREF=bloat".utf8))
+        let session = try #require(migrated.list.first)
+        #expect(migrated.list.count == 1 && migrated.active == session.id, "still signed in as before")
+        #expect(session.cookie == "SAPISID=abc" && session.page == nil && session.account == nil)
+        let data = try JSONEncoder().encode(migrated)
+        #expect(GoogleAuth.sessions(from: data) == migrated, "reads back as saved")
+    }
+
+    @Test func readsSavedSessionsSafely() throws {
+        let (a, b) = (UUID(), UUID())
+        let saved = GoogleAuth.Sessions(
+            list: [
+                GoogleAuth.Session(id: a, cookie: "SAPISID=a; NID=big", page: "1234"),
+                GoogleAuth.Session(id: b, cookie: "SAPISID=b", page: "12\"}"),
+            ],
+            active: UUID()
+        )
+        let read = GoogleAuth.sessions(from: try JSONEncoder().encode(saved))
+        #expect(read.active == a, "a lost active login falls back to the first")
+        #expect(read.list.map(\.cookie) == ["SAPISID=a", "SAPISID=b"])
+        #expect(read.list.map(\.page) == ["1234", nil], "a page ID that isn't digits is dropped")
+        #expect(GoogleAuth.sessions(from: Data("not json".utf8)) == GoogleAuth.Sessions(), "unreadable is signed out")
+    }
+
+    @Test func switchesBetweenLoginsAndChannels() async throws {
+        let auth = GoogleAuth(persists: false)
+        try await auth.signIn(cookies: [try cookie("SAPISID", "one", ".youtube.com")])
+        let first = try #require(await auth.activeID)
+        try await auth.signIn(cookies: [try cookie("SAPISID", "two", ".youtube.com")])
+        #expect(await auth.sessionCookie == "SAPISID=two", "the added login is active")
+        #expect(await auth.choose(page: "98765"))
+        #expect(await auth.identity.page == "98765")
+        #expect(await !auth.choose(page: "x1"), "not a page ID")
+        #expect(await auth.activate(first))
+        #expect(await auth.sessionCookie == "SAPISID=one")
+        #expect(await auth.identity.page == nil, "each login keeps its own channel")
+        await auth.remember(Account(name: "One", handle: "@one"), for: first)
+        #expect(await auth.accounts.first { $0.id == first }?.account?.name == "One", "remembered for the active login")
+        await auth.signOut()
+        #expect(await auth.sessionCookie == "SAPISID=two", "the other takes over")
+        #expect(await auth.identity.page == "98765")
+        await auth.signOut()
+        #expect(await auth.accounts.isEmpty)
+        #expect(await !auth.isSignedIn)
+    }
+
+    @Test func listsTheChannelsToActAs() throws {
+        func item(_ name: String, page: String?, disabled: Bool = false) -> String {
+            let pageToken = page.map { #",{"pageIdToken":{"pageId":"\#($0)"}}"# } ?? ""
+            return #"""
+            {"accountItem":{"accountName":{"simpleText":"\#(name)"},"isDisabled":\#(disabled),
+            "channelHandle":{"runs":[{"text":"@\#(name)"}]},
+            "accountPhoto":{"thumbnails":[{"url":"https://yt3.ggpht.com/p=s88","width":88}]},
+            "serviceEndpoint":{"selectActiveIdentityEndpoint":{"supportedTokens":[{"accountStateToken":{"hasChannel":true}}\#(pageToken)]}}}}
+            """#
+        }
+        let items = [
+            item("Me", page: nil), item("Band", page: "111"),
+            item("Gone", page: "222", disabled: true), item("Odd", page: "3a"),
+        ].joined(separator: ",")
+        let response = try JSON(data: Data(#"""
+        {"actions":[{"getMultiPageMenuAction":{"menu":{"multiPageMenuRenderer":{"sections":[
+        {"accountSectionListRenderer":{"contents":[{"accountItemSectionRenderer":{"contents":[\#(items)]}}]}}]}}}}]}
+        """#.utf8))
+        let channels = AccountChannel.list(in: response)
+        #expect(channels.map(\.account.name) == ["Me", "Band"], "disabled and odd page IDs left out")
+        #expect(channels.map(\.page) == [nil, "111"])
+        #expect(channels.first?.account.handle == "@Me" && channels.first?.account.photo == "https://yt3.ggpht.com/p=s88-rj")
+    }
 }

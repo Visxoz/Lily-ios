@@ -92,7 +92,7 @@ final class InnerTube: Sendable {
         let accountWeb = client.isWeb && authenticated && client.origin != nil
         let watched = watchesSession && accountWeb
         let rotatesCookies = takesCookies && accountWeb
-        let signedIn = authenticated && client.isWeb ? await auth.isSignedIn : false
+        let (signedIn, page): (Bool, String?) = authenticated && client.isWeb ? await auth.identity : (false, nil)
         let resolvedVisitor: String?
         let visitorGeneration: Int?
         if let visitorData {
@@ -112,6 +112,11 @@ final class InnerTube: Sendable {
         var context = body["context"] as? [String: Any] ?? [:]
         context["client"] = client.context(hl: locale.hl, gl: locale.gl, visitorData: resolvedVisitor)
             .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
+        // Only where the cookie goes too. `player` answers a brand channel with a 401, so streams stay the login's,
+        // and the channel list is the login's
+        if let page, client.origin != nil, endpoint != "player", endpoint != "account/accounts_list" {
+            context["user"] = ["onBehalfOfUser": page]
+        }
         body["context"] = context
         guard JSONSerialization.isValidJSONObject(body) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))

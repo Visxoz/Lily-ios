@@ -20,6 +20,10 @@ extension YTMusic {
         guard let origin = client.origin, let account = await auth.headers(origin: origin) else {
             throw YTMError(.notSignedIn, String(localized: "Sign in to upload songs."))
         }
+        // Uploads take no channel, so they'd land on the login's own one.
+        guard await auth.identity.page == nil else {
+            throw YTMError(.refused, String(localized: "Switch to your own channel to upload songs."))
+        }
         var parts = URLComponents(string: "https://upload.youtube.com/upload/usermusic/http")
         parts?.queryItems = [URLQueryItem(name: "authuser", value: account["X-Goog-AuthUser"])]
         guard let url = parts?.url else { throw YTMError(.parse, String(localized: "The request couldn't be made.")) }

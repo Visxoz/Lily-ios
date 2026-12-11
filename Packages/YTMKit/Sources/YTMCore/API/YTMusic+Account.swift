@@ -14,6 +14,18 @@ extension YTMusic {
         return Account(menu: menu, guidePhoto: Account.photo(await guide?["userProfile", "accountPhoto", "thumbnails"] ?? .missing))
     }
 
+    /// The channels the signed-in Google account can act as, from the list YouTube's own account switcher asks for.
+    @concurrent
+    public func channels() async throws -> [AccountChannel] {
+        guard await auth.isSignedIn else { return [] }
+        let list = try await innerTube.post(
+            "account/accounts_list",
+            body: ["requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER", "callCircumstance": "SWITCHING_USERS_FULL"],
+            client: .web, watchesSession: false
+        )
+        return AccountChannel.list(in: list)
+    }
+
     /// Asks Google for fresh session cookies, as an open YouTube tab does every few minutes: nothing else renews the
     /// app's own session. Does nothing signed out; a failure is only logged.
     @concurrent
@@ -107,5 +119,29 @@ extension Account {
         let largest = thumbnails.array.max { ($0["width"].int ?? 0) < ($1["width"].int ?? 0) }
         guard let url = largest?["url"].string else { return nil }
         return url.contains("=") && !url.hasSuffix("-rj") ? url + "-rj" : url
+    }
+}
+
+extension AccountChannel {
+    /// `actions[].getMultiPageMenuAction.menu.multiPageMenuRenderer.sections[]` down to each `accountItem`; disabled
+    /// ones and any with an odd page ID are left out.
+    static func list(in response: JSON) -> [AccountChannel] {
+        let items = response["actions"].array
+            .flatMap { $0["getMultiPageMenuAction", "menu", "multiPageMenuRenderer", "sections"].array }
+            .flatMap { $0["accountSectionListRenderer", "contents"].array }
+            .flatMap { $0["accountItemSectionRenderer", "contents"].array }
+            .map { $0["accountItem"] }
+        return items.compactMap { item in
+            guard item["isDisabled"].bool != true, let name = item["accountName"].text, !name.isEmpty else { return nil }
+            let tokens = item["serviceEndpoint", "selectActiveIdentityEndpoint", "supportedTokens"].array
+            let page = tokens.lazy.compactMap { $0["pageIdToken", "pageId"].string }.first
+            if let page, !GoogleAuth.isPageID(page) { return nil }
+            let account = Account(
+                name: name,
+                handle: item["channelHandle"].text.flatMap { $0.isEmpty ? nil : $0 },
+                photo: Account.photo(item["accountPhoto", "thumbnails"])
+            )
+            return AccountChannel(account: account, page: page)
+        }
     }
 }

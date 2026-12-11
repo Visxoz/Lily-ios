@@ -7,7 +7,9 @@ extension YTMusic {
     /// or an earlier cold report just resolved for this account reuses that answer's tracking rather than asking again.
     @concurrent
     public func reportPlay(videoId: String) async throws -> WatchTime? {
-        try await performPlayReport(
+        // The stats ping only carries the cookie, so a brand channel's play would land in the login's own history.
+        guard await auth.identity.page == nil else { return nil }
+        return try await performPlayReport(
             videoId: videoId,
             sessionCookie: { await self.auth.sessionCookie },
             takeTracking: { id, login in

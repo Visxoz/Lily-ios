@@ -2,11 +2,40 @@ import CryptoKit
 import Foundation
 import os
 
-/// YouTube's cookies, kept in the Keychain as one `Cookie` header, and the `Authorization` hashes derived from them.
+/// A signed-in Google login as the accounts list shows it, its cookie left inside `GoogleAuth`.
+public struct SignedInAccount: Hashable, Sendable, Identifiable {
+    public let id: UUID
+    /// Nil until the account first loads on it
+    public let account: Account?
+    /// The brand channel picked on it, nil for its own
+    public let page: String?
+    public let isActive: Bool
+}
+
+/// YouTube's cookies, one `Cookie` header per signed-in login kept together in the Keychain, and the `Authorization`
+/// hashes derived from them.
 public actor GoogleAuth {
     public static let shared = GoogleAuth()
 
-    private static let keychainKey = "google.cookie"
+    /// One Google login and the channel picked on it, with how it last looked for the accounts list.
+    struct Session: Codable, Equatable, Sendable {
+        let id: UUID
+        var cookie: String
+        /// The brand channel's page ID, nil for the login's own channel
+        var page: String?
+        var account: Account?
+    }
+
+    struct Sessions: Codable, Equatable, Sendable {
+        var list: [Session] = []
+        var active: UUID?
+
+        var current: Session? { list.first { $0.id == active } }
+    }
+
+    private static let sessionsKey = "google.sessions"
+    /// Where builds with one account kept their cookie, moved into `sessionsKey` on first read.
+    private static let legacyKey = "google.cookie"
     private static let renewedKey = "google.renewed"
     static let log = Logger(subsystem: "Lily", category: "GoogleAuth")
     /// The cookies the Authorization hashes are made from.
@@ -25,11 +54,8 @@ public actor GoogleAuth {
     private let persists: Bool
 
     /// Read lazily, on this actor rather than whichever thread made the instance.
-    private lazy var cookie: String? = persists
-        ? Keychain.data(for: Self.keychainKey)
-            .map { String(decoding: $0, as: UTF8.self) }
-            .map(Self.pruned)
-        : nil
+    private lazy var saved: Sessions = persists ? Self.loadSessions() : Sessions()
+    private var cookie: String? { saved.current?.cookie }
     /// When the cookies were last sent for renewing, kept so the gap between renewals holds across launches.
     private lazy var renewed: Date? = persists
         ? Keychain.data(for: Self.renewedKey)
@@ -61,6 +87,15 @@ public actor GoogleAuth {
     /// The stored `Cookie` header, kept current by the cookies signed-in answers set.
     var sessionCookie: String? { cookie }
 
+    /// Read together, so a request's channel goes with the login it was built for
+    var identity: (signedIn: Bool, page: String?) { (cookie != nil, saved.current?.page) }
+
+    public var activeID: UUID? { saved.active }
+
+    public var accounts: [SignedInAccount] {
+        saved.list.map { SignedInAccount(id: $0.id, account: $0.account, page: $0.page, isActive: $0.id == saved.active) }
+    }
+
     /// How long until the next renewal is due; all of `interval` signed out, zero when none was noted within it.
     public func renewalDue(every interval: Duration) -> Duration {
         cookie == nil ? interval : Duration.left(of: interval, since: renewed, now: .now)
@@ -72,20 +107,99 @@ public actor GoogleAuth {
         if persists { Keychain.set(Data(String(now.timeIntervalSince1970).utf8), for: Self.renewedKey) }
     }
 
-    /// Keeps the session cookies of .youtube.com / .google.com read from the sign-in web view.
+    /// Adds the session cookies of .youtube.com / .google.com read from the sign-in web view and makes them the active login.
     public func signIn(cookies: [HTTPCookie]) throws {
         guard let header = Self.cookieHeader(cookies) else {
             throw YTMError(.notSignedIn, String(localized: "Signing in didn't finish: Google gave no session. Try again."))
         }
-        cookie = header
-        if persists { Keychain.set(Data(header.utf8), for: Self.keychainKey) }
+        let session = Session(id: UUID(), cookie: header)
+        saved.list.append(session)
+        saved.active = session.id
+        persist()
         // Fresh cookies need no renewal for the first interval
         noteRenewal()
     }
 
+    /// Drops the active login, the next one taking over if any is left.
     public func signOut() {
-        cookie = nil
-        if persists { Keychain.set(nil, for: Self.keychainKey) }
+        guard let active = saved.active else { return }
+        remove(active)
+    }
+
+    public func remove(_ id: UUID) {
+        saved.list.removeAll { $0.id == id }
+        if saved.active == id { saved.active = saved.list.first?.id }
+        persist()
+    }
+
+    /// False when `id` is gone or already active.
+    public func activate(_ id: UUID) -> Bool {
+        guard saved.active != id, saved.list.contains(where: { $0.id == id }) else { return false }
+        saved.active = id
+        persist()
+        return true
+    }
+
+    /// Acts as the brand channel `page` on the active login, or its own channel for nil; false when nothing changed.
+    public func choose(page: String?) -> Bool {
+        guard let index = activeIndex, page.map(Self.isPageID) != false, saved.list[index].page != page else { return false }
+        saved.list[index].page = page
+        // The old channel's name and picture
+        saved.list[index].account = nil
+        persist()
+        return true
+    }
+
+    /// Keeps how login `id` looks for the accounts list, unless another became active meanwhile. Another login on its
+    /// own channel with the same handle is the same Google account, dropped so signing in again doesn't list it twice.
+    public func remember(_ account: Account, for id: UUID?) {
+        guard let id, id == saved.active, let index = activeIndex else { return }
+        let before = saved
+        saved.list[index].account = account
+        // Brand channels can be shared between Google accounts, so only own channels say it's the same one
+        if let handle = account.handle, saved.list[index].page == nil {
+            saved.list.removeAll { $0.id != id && $0.page == nil && $0.account?.handle == handle }
+        }
+        if saved != before { persist() }
+    }
+
+    private var activeIndex: Int? { saved.list.firstIndex { $0.id == saved.active } }
+
+    private func persist() {
+        guard persists, let data = try? JSONEncoder().encode(saved) else { return }
+        Keychain.set(data, for: Self.sessionsKey)
+    }
+
+    /// Moves the one cookie older builds kept into the list, deleting it only once the list is saved
+    private static func loadSessions() -> Sessions {
+        if let data = Keychain.data(for: sessionsKey) { return sessions(from: data) }
+        guard let legacy = Keychain.data(for: legacyKey) else { return Sessions() }
+        let migrated = migrated(legacy: legacy)
+        if let data = try? JSONEncoder().encode(migrated), Keychain.set(data, for: sessionsKey) {
+            Keychain.set(nil, for: legacyKey)
+        }
+        return migrated
+    }
+
+    /// Unreadable reads as signed out; cookies pruned, bad page IDs dropped and a lost active login replaced.
+    static func sessions(from data: Data) -> Sessions {
+        guard var sessions = try? JSONDecoder().decode(Sessions.self, from: data) else { return Sessions() }
+        for index in sessions.list.indices {
+            sessions.list[index].cookie = pruned(sessions.list[index].cookie)
+            if sessions.list[index].page.map(isPageID) == false { sessions.list[index].page = nil }
+        }
+        if sessions.current == nil { sessions.active = sessions.list.first?.id }
+        return sessions
+    }
+
+    static func migrated(legacy: Data) -> Sessions {
+        let session = Session(id: UUID(), cookie: pruned(String(decoding: legacy, as: UTF8.self)))
+        return Sessions(list: [session], active: session.id)
+    }
+
+    /// Goes into every request body, so digits only, as Google's page IDs are.
+    static func isPageID(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     /// Nil when signed out.
@@ -104,9 +218,9 @@ public actor GoogleAuth {
         else { return }
         // Foundation splits the joined header, whose Expires dates hold commas too.
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: url)
-        guard let merged = Self.merge(stored, setting: cookies, now: .now) else { return }
-        cookie = merged
-        if persists { Keychain.set(Data(merged.utf8), for: Self.keychainKey) }
+        guard let merged = Self.merge(stored, setting: cookies, now: .now), let index = activeIndex else { return }
+        saved.list[index].cookie = merged
+        persist()
     }
 
     nonisolated func lostSignIn() {
