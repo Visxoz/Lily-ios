@@ -336,11 +336,7 @@ public struct LibraryArtists: Hashable, Codable, Sendable {
         let artists = cards.filter { $0.kind == .artist }
         self.credited = credited
         ids = Set(artists.map(\.id) + credited.compactMap(\.id))
-        names = Set(artists.map { Self.folded($0.title) } + credited.map { Self.folded($0.name) })
-    }
-
-    private static func folded(_ name: String) -> String {
-        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        names = Set(artists.map(\.title.folded) + credited.map(\.name.folded))
     }
 
     /// Nil for a card no artist makes
@@ -358,7 +354,7 @@ public struct LibraryArtists: Hashable, Codable, Sendable {
 
     /// Any name in a credit of several, each run of them tried whole so a name holding a comma or ampersand counts
     func credits(_ credit: String) -> Bool {
-        let credit = Self.folded(credit)
+        let credit = credit.folded
         let cuts = (credit.ranges(of: ", ") + credit.ranges(of: " & ")).sorted { $0.lowerBound < $1.lowerBound }
         let starts = [credit.startIndex] + cuts.map(\.upperBound)
         let ends = cuts.map(\.lowerBound) + [credit.endIndex]
