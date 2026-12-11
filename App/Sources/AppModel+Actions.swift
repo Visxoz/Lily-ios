@@ -99,6 +99,10 @@ extension AppModel {
         present(.versions(track))
     }
 
+    func pickSleepTime() {
+        present(.sleepTimer)
+    }
+
     /// From Now Playing it stacks on it
     private func present(_ wanted: AppSheet) {
         if sheet == .nowPlaying { nowPlayingSheet = wanted } else { sheet = wanted }
@@ -143,8 +147,8 @@ extension AppModel {
         return renderer.uiImage
     }
 
-    /// A clip from `LyricVideo.write`, discarded with its folder once the sheet closes, then `closed`, a picture of it as the thumbnail
-    func share(file url: URL, preview: UIImage, title: String, closed: @escaping @MainActor () -> Void) {
+    /// A file from `URL.sharedFile`, discarded with its folder once the sheet closes, then `closed`, `preview` as the thumbnail
+    func share(file url: URL, preview: UIImage? = nil, title: String, closed: @escaping @MainActor () -> Void = {}) {
         let remove: @Sendable () -> Void = {
             LyricVideo.discard(url)
             // A hop, so the caller hears of it only after this returns
@@ -159,7 +163,7 @@ extension AppModel {
         guard var top = UIApplication.shared.activeWindow?.rootViewController else { return nil }
         while let next = top.presentedViewController { top = next }
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
-        // The open Duo's popover needs an anchor, iOS keeps it off the fold
+        // The open Duo's and iPad's popover needs an anchor or UIKit throws, centred so iOS keeps it off the fold
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view
             popover.sourceRect = top.view.bounds

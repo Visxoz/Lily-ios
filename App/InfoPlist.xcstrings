@@ -71,6 +71,76 @@
         }
       }
     },
+    "NSLocalNetworkUsageDescription" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily sucht in deinem Netzwerk nach Cast-Geräten, um darauf abzuspielen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily looks for Cast devices on your network so it can play to them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily busca dispositivos Cast en tu red para reproducir en ellos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily recherche les appareils Cast sur votre réseau pour y lire de la musique."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily cerca i dispositivi Cast sulla tua rete per riprodurre su di essi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lilyはネットワーク上のCastデバイスを探して、そこで再生できるようにします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily가 네트워크에서 Cast 기기를 찾아 해당 기기로 재생합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Lily procura dispositivos Cast na sua rede para tocar neles."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily ищет устройства Cast в вашей сети, чтобы воспроизводить на них музыку."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily, ağınızdaki Cast cihazlarını bulup onlarda çalabilmek için arar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lily 会在你的网络中查找 Cast 设备，以便在其上播放。"
+          }
+        }
+      }
+    },
     "NSPhotoLibraryAddUsageDescription" : {
       "localizations" : {
         "de" : {

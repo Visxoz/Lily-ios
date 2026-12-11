@@ -64,6 +64,9 @@ final class AppModel {
     /// A stored sign-in cookie counts, so pages load without waiting for YouTube to confirm it.
     private(set) var isSignedIn = false
     private(set) var account: Account?
+    /// The login they were fetched for, so Settings never offers another login's channels
+    var channels: (login: UUID, list: [AccountChannel])?
+    @ObservationIgnored var channelsLoad: Task<Void, Never>?
     /// Bumped whenever the account changes, so the last account's results are dropped. Zero until the stored sign-in
     /// is read, before which only Home's launch request loads, taken over by Home's first load in its generation.
     private(set) var accountGeneration = 0
@@ -150,6 +153,8 @@ final class AppModel {
     /// What a save, subscribe or delete under way changes, so a second press is ignored, observed as Delete playlist
     /// and Delete from uploads hide meanwhile
     var libraryEdits: Set<String> = []
+    /// Set while a playlist export fetches and writes, so a second tap is ignored
+    var exportingPlaylist = false
     /// The launch's Home load (from fresh disk cache or network), which the first load of Home takes over.
     @ObservationIgnored var homeAhead: Task<HomeAhead, any Error>?
     /// First-screen Home artwork prefetch, cancelled on background or page drop
@@ -228,6 +233,12 @@ final class AppModel {
     func start() async {
         // Registered synchronously at launch so early song taps never miss pass renewal
         LyricsHub.useCheck { await LyricsPassCheck.run() }
+        // Leaves Home only if nothing else picked a tab while the file was read
+        Task { [weak self] in
+            guard let self else { return }
+            await settings.load()
+            if tab == .home { tab = AppTab(settings.value.startTab) }
+        }
         isSignedIn = await api.auth.isSignedIn
         Task { [locals] in await locals.load() }
         // Before the load, which belongs to the generation it starts in.
@@ -476,11 +487,14 @@ final class AppModel {
             return
         }
         await settings.load()
+        // Taken first, so a switch meanwhile doesn't file this answer under the new login
+        let session = await api.auth.activeID
         if !force, let saved = settings.value.account,
            let checked = UserDefaults.standard.object(forKey: Self.accountCheckedAtKey) as? Date {
             let age = Date.now.timeIntervalSince(checked)
             if age >= 0, age < Self.accountRefreshEvery {
                 if account == nil { account = saved }
+                await api.auth.remember(saved, for: session)
                 return
             }
         }
@@ -492,6 +506,8 @@ final class AppModel {
             // YouTube couldn't be asked, which says nothing of the sign-in.
             return
         }
+        // Before the check, which then also covers this wait; the login's ID keeps it off another
+        if let found { await api.auth.remember(found, for: session) }
         guard generation == accountGeneration else { return }
         // Kept for the next start, with the pins as this account's, written only as they change.
         if let found {
@@ -518,8 +534,8 @@ final class AppModel {
         // Signing in or out meanwhile makes the answer another account's.
         guard generation == accountGeneration else { return }
         if valid == false {
-            await signOut(quietly: true)
-            showToast("YouTube signed you out")
+            // With another login taking over, the switch shows its own toast
+            if await !signOut(quietly: true) { showToast("YouTube signed you out") }
             return
         }
         // A renewed session has its name and picture back.
@@ -559,6 +575,7 @@ final class AppModel {
         // It may be another account's.
         settings.value.account = nil
         api.forgetSavedPages()
+        Spotlight.show([], in: .playlists)
         dropPages()
         libraryArtistsChanged(songs: true)
         libraryArtists = nil
@@ -575,9 +592,19 @@ final class AppModel {
         await refreshAccount(force: true)
     }
 
-    func signOut(quietly: Bool = false) async {
+    /// Another login taking over is a switch, paused and shown as one, so only the last can go quietly
+    @discardableResult
+    func signOut(quietly: Bool = false) async -> Bool {
         await api.auth.signOut()
-        await accountChanged(quietly: quietly)
+        let handsOver = await api.auth.isSignedIn
+        if handsOver { player.setPaused(true) }
+        await accountChanged(quietly: quietly && !handsOver)
+        return handsOver
+    }
+
+    /// Runs an action from outside the screens, a refusal shown as a toast
+    func performShowingRefusal(_ action: AppAction) async {
+        if let refusal = await perform(action) { showToast(refusal) }
     }
 
     func showToast(_ message: LocalizedStringResource, undo: (() -> Void)? = nil) {

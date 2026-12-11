@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import YTMCore
 
@@ -51,6 +52,8 @@ struct RootView: View {
         .modifier(FollowPlayer())
         .modifier(FollowAppearance())
         .modifier(HingeCheck())
+        .modifier(KeepScreenOn())
+        .modifier(OpenLinks())
     }
 
     private func presented(_ shows: @escaping (AppSheet) -> Bool) -> Binding<AppSheet?> {
@@ -59,6 +62,25 @@ struct RootView: View {
         } set: { sheet in
             if sheet == nil, let current = app.sheet, shows(current) { app.sheet = nil }
         }
+    }
+}
+
+/// lily:// links and Spotlight results, which both carry a link, and the downloads Spotlight lists
+private struct OpenLinks: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .onOpenURL { open($0.absoluteString) }
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                if let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String { open(id) }
+            }
+            .task { await app.indexDownloads() }
+    }
+
+    private func open(_ text: String) {
+        guard let link = LinkDestination(text) else { return }
+        Task { await app.perform(.link(link)) }
     }
 }
 
@@ -113,6 +135,8 @@ struct SheetContent: View {
                 SettingsScreen()
             case .signIn:
                 SignInScreen(site: .google) { cookies in
+                    // Adding a second account switches to it
+                    if app.isSignedIn { app.player.setPaused(true) }
                     try await GoogleAuth.shared.signIn(cookies: cookies)
                     Task { await app.accountChanged() }
                 }
@@ -127,6 +151,8 @@ struct SheetContent: View {
                 CreditsSheet(track: track)
             case .versions(let track):
                 VersionsSheet(track: track)
+            case .sleepTimer:
+                SleepTimerSheet()
             case .moveToFolder(let card):
                 FolderPickerSheet(card: card)
             case .fillFolder(let id):

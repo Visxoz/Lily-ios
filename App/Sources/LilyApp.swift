@@ -20,6 +20,15 @@ struct LilyApp: App {
                 .environment(app)
                 .cappedTypeSize()
         }
+        // An iPad's keyboard; UIKit lets a text field take a bare Space before a menu's shortcut does
+        .commands {
+            CommandMenu("Playback") {
+                shortcut("Play or Pause", .playPause, .space, modifiers: [])
+                shortcut("Next song", .next, .rightArrow)
+                shortcut("Previous song", .previous, .leftArrow)
+            }
+            CommandGroup(after: .textEditing) { shortcut("Search", .search(""), "f") }
+        }
         // Initial, so a background launch by Siri isn't counted as on screen
         .onChange(of: scenePhase != .background, initial: true) { app.player.downloads.setOnScreen($1) }
         .onChange(of: scenePhase, initial: true) { app.discordSceneChanged($1) }
@@ -38,6 +47,7 @@ struct LilyApp: App {
                 Task { await app.player.replay.load() }
                 Task { await app.player.files.load() }
                 Task { await app.player.loadEpisodes() }
+                Task { await app.player.loadLyricsPicks() }
                 Task { await app.player.loadAutomix() }
                 Task { await app.player.loadSegments() }
                 Task { await app.player.loadVersionPicks() }
@@ -45,5 +55,12 @@ struct LilyApp: App {
                 break
             }
         }
+    }
+
+    private func shortcut(_ title: LocalizedStringKey, _ action: AppAction, _ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some View {
+        Button(title) {
+            Task { [app] in await app.performShowingRefusal(action) }
+        }
+        .keyboardShortcut(key, modifiers: modifiers)
     }
 }

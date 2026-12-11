@@ -316,6 +316,7 @@ extension AppModel {
     /// Whole only, a first batch would later stand in as a shorter page
     private func saveIfWhole(_ page: Page, for route: Route) {
         guard page.more == nil else { return }
+        indexPlaylists(page, for: route)
         if route != .home {
             // When its first batch was fetched, as a page completed by scrolling is no newer
             api.pages.save(page, for: route, fetchedAt: pageCache[route]?.fetchedAt ?? .now)
