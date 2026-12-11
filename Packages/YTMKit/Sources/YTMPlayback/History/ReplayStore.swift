@@ -96,13 +96,30 @@ import YTMCore
     }
 
     public func clear() {
+        replace(with: ReplayStats())
+        store.remove(.replay)
+    }
+
+    /// Nil while the file is locked, else what's played so far, unsaved plays too
+    func backup() async -> ReplayStats? {
+        await load()
+        return loaded ? stats : nil
+    }
+
+    /// A backup's in place of these, saved at once
+    func restore(_ backup: ReplayStats) {
+        replace(with: backup)
+        store.save(stats, to: .replay)
+    }
+
+    /// Drops any read or write still to come, so neither brings the old stats back
+    private func replace(with new: ReplayStats) {
         saving.cancel()
         loading?.cancel()
         loading = nil
         loaded = true
-        stats = ReplayStats()
+        stats = new
         revision += 1
-        store.remove(.replay)
     }
 
     /// Nil while the file is locked, empty for none or one set aside
