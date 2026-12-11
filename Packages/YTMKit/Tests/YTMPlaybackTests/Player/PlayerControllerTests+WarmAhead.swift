@@ -138,4 +138,23 @@ extension PlayerControllerTests {
         #expect(rig.audio.guessed.map { $0.id.prefix(2) } == ["x#"])
         #expect(rig.audio.warmed.count > warmed)
     }
+
+    @Test func leavingLowPowerOrLowDataModeArmsTheNextTrackPrefetch() async {
+        let power = await started()
+        power.player.savingPower = true
+        await power.play(songs("a", "b"))
+        #expect(!power.music.calls.contains("stream b"), "barred while saving power")
+        power.player.savingPower = false
+        await power.settle()
+        #expect(power.music.calls.contains("stream b"))
+
+        let data = await started()
+        data.player.downloads.follow(online: true, metered: false, constrained: true)
+        await data.yieldToTasks()
+        await data.play(songs("a", "b"))
+        #expect(!data.music.calls.contains("stream b"), "barred in Low Data Mode")
+        data.player.downloads.follow(online: true, metered: false, constrained: false)
+        await data.settle()
+        #expect(data.music.calls.contains("stream b"))
+    }
 }

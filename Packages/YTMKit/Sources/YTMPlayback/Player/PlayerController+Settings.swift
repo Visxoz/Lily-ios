@@ -60,6 +60,7 @@ extension PlayerController {
             }
         })
         listening.append(Task { [weak self] in
+            var constrained = false
             for await _ in Observations({ (downloads.metered, downloads.online, downloads.constrained) }) {
                 guard let self else { return }
                 followQuality()
@@ -67,7 +68,10 @@ extension PlayerController {
                 // A load that failed offline is asked again
                 if showsLyrics { loadLyrics() }
                 if !downloads.constrained { runDeferredMarkers() }
-                prefetchSung()
+                // Low Data Mode ending arms the next-track prefetch it cancelled
+                let lifted = constrained && !downloads.constrained && !savingPower
+                constrained = downloads.constrained
+                if lifted { prefetchNext() } else { prefetchSung() }
             }
         })
     }

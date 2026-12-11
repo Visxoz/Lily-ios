@@ -676,6 +676,34 @@ struct PlayerControllerTests {
         #expect(rig.player.lyrics == .loaded(Lyrics(lines: ["lb"])))
     }
 
+    @Test func choosingTheSameSongAgainBeforeFirstSoundStillLoadsItsRating() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .like
+        }
+        _ = await started(rig)
+        rig.player.afterStartDelay = .seconds(10)
+        rig.player.play(songs("a"))
+        rig.player.play(songs("a"))
+        await rig.player.resolving?.value
+        await rig.soundStarts()
+        await rig.player.ratingLoad?.value
+        #expect(rig.music.calls.filter { $0 == "rating a" }.count == 1)
+        #expect(rig.player.rating == .like, "a liked song never shows unliked for its play")
+    }
+
+    @Test func aStaleAutoplayForAnExhaustedSeedNeverStopsTheSong() async {
+        let rig = await started()
+        await rig.play(songs("a"))
+        rig.player.exhaustedAutoplaySeed = "a"
+        rig.player.next(user: false)
+        // Reloaded, as after a media services reset, before the autoplay task runs
+        rig.player.restartCurrent()
+        await rig.settle()
+        #expect(rig.player.isPlaying, "the cancelled autoplay leaves the reloaded song playing")
+    }
+
     @Test func cachedLyricsShowImmediatelyWithoutWaitingForSound() async {
         let rig = await started()
         rig.player.afterStartDelay = .seconds(10)

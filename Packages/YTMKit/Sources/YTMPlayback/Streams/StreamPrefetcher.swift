@@ -188,7 +188,7 @@ extension PlayerController {
         resolveAhead(track)
     }
 
-    /// Fetches only the 800 px tier, as ImagePipeline derives smaller sizes locally at zero wire cost
+    /// Fetches only the player tier, as ImagePipeline derives smaller sizes locally at zero wire cost
     func prefetchArtwork(of track: Track) {
         artworkPrefetch?.cancel()
         guard !downloads.constrained, !savingPower, let art = track.thumbnail else {

@@ -106,7 +106,7 @@ public struct MotionClip: Sendable {
     public internal(set) var beatModel = BeatModelState.absent
     /// Low Power Mode or a hot phone, only ever set with the system hooked up
     var savingPower = false {
-        didSet { powerChanged() }
+        didSet { powerChanged(lifted: oldValue && !savingPower) }
     }
     /// Reduce Motion enabled, turns off animated art so no motion clips are fetched
     var reduceMotion = false {
@@ -237,13 +237,13 @@ public struct MotionClip: Sendable {
     struct DeferredStart {
         let generation: UInt64
         let track: Track
-        /// Rating generation captured at present, nil when no rating load is owed
-        let rating: UInt64?
         var wantsLyrics: Bool
         var radioSeed: String?
     }
 
     @ObservationIgnored var deferredStart: DeferredStart?
+    /// Rating generation whose load waits for first sound, kept apart so a restart of the same song still owes it
+    @ObservationIgnored var owedRating: UInt64?
     @ObservationIgnored var afterStartDelay = Duration.milliseconds(300)
     /// Settle delays before speculative prefetch, page-guess warming and markers loads, set to `.zero` in tests
     @ObservationIgnored var prefetchDelay = Duration.seconds(4)

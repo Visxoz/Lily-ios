@@ -42,11 +42,9 @@ import AppKit
     var motionSettleDelay = Duration.milliseconds(1500)
     /// Counts runs of `showMotion`, so a lapse left from an earlier one does nothing
     var motionRun: UInt64 = 0
-    /// Each lock-screen shape's clip by name, shown and wanted for the song, so a clip both share plays on
-    var motionNames: [MotionShape: String] = [:]
-    var motionWanted: [MotionShape: String] = [:]
-    /// Published Lock Screen handlers by shape, also inspected by tests on macOS
+    /// Each lock-screen shape's clip by name, published with its handlers and wanted for the song, so a clip both share plays on
     var motionHandlers: [MotionShape: (id: String, handlers: MotionHandlers)] = [:]
+    var motionWanted: [MotionShape: String] = [:]
     var published: (elapsed: Double, rate: Double, at: ContinuousClock.Instant)?
     /// The system runs the position on at this rate, times stay in the song's own
     var speed = 1.0

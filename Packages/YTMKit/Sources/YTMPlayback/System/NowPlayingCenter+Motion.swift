@@ -138,7 +138,7 @@ extension NowPlayingCenter {
         var shown = false
         for shape in shapes {
             guard let source = sources[shape] else { continue }
-            let onLockScreen = !supported.contains(shape) || motionNames[shape] == source.name
+            let onLockScreen = !supported.contains(shape) || motionHandlers[shape]?.id == source.name
             let inNowPlaying = shape != .tall || player?.motionClip.map { $0.id == source.name && $0.file != nil } == true
             if onLockScreen, inNowPlaying {
                 shown = true
@@ -197,7 +197,7 @@ extension NowPlayingCenter {
         }
         motionWanted[.tall] = source.name
         keepMotion(clip: false)
-        let onLockScreen = !supported.contains(.tall) || motionNames[.tall] == source.name
+        let onLockScreen = !supported.contains(.tall) || motionHandlers[.tall]?.id == source.name
         let inNowPlaying = player?.motionClip.map { $0.id == source.name && $0.file != nil } == true
         if onLockScreen, inNowPlaying { return true }
         let kept = await motionLoader.kept(source)
@@ -212,7 +212,7 @@ extension NowPlayingCenter {
         guard !Task.isCancelled else { return false }
         player?.motionClip = file.flatMap { file in frame.map { MotionClip(id: source.name, file: file, frame: $0) } }
         guard let file, let frame else { return false }
-        if supported.contains(.tall), motionNames[.tall] != source.name {
+        if supported.contains(.tall), motionHandlers[.tall]?.id != source.name {
             publishMotion(shape: .tall, id: source.name, handlers: Self.keptHandlers(file: file, frame: frame))
         }
         return true
@@ -242,7 +242,7 @@ extension NowPlayingCenter {
             return false
         }
         motionWanted[shape] = artworkID
-        if motionNames[shape] == artworkID { return true }
+        if motionHandlers[shape]?.id == artworkID { return true }
         guard let expected = motionFor else { return false }
         let id = track.id
         let handlers = Self.lazyHandlers(
@@ -260,7 +260,6 @@ extension NowPlayingCenter {
 
     private func publishMotion(shape: MotionShape, id: String, handlers: MotionHandlers) {
         motionHandlers[shape] = (id, handlers)
-        motionNames[shape] = id
         #if canImport(UIKit)
         if publishToSystem, let key = Self.key(for: shape) {
             metadata[key] = Self.animatedArtwork(id, handlers: handlers)
@@ -281,9 +280,8 @@ extension NowPlayingCenter {
 
     /// Drops the lock screen's clips that aren't this song's, and with `clip`, Now Playing's
     private func keepMotion(clip: Bool = true) {
-        let dropped = motionNames.filter { motionWanted[$0.key] != $0.value }.keys
+        let dropped = motionHandlers.filter { motionWanted[$0.key] != $0.value.id }.keys
         for shape in dropped {
-            motionNames[shape] = nil
             motionHandlers[shape] = nil
             if let key = Self.key(for: shape) { metadata[key] = nil }
         }

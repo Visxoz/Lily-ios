@@ -41,13 +41,13 @@ import YTMCore
         pendingNowPlayingTrack = nil
     }
 
-    /// Stops the timer while paused, keeping the unsent track so resuming can send it
+    /// Stops the timer while paused or restarting, keeping the unsent track so resuming can send it
     func pauseNowPlaying() {
         nowPlayingPending?.cancel()
         nowPlayingPending = nil
     }
 
-    /// Re-arms an unsent `nowPlaying` update after resuming from pause
+    /// Re-arms an unsent `nowPlaying` update after a pause or a restart of the same play
     func resumeNowPlaying() {
         guard nowPlayingPending == nil, let track = pendingNowPlayingTrack else { return }
         armNowPlaying(track)

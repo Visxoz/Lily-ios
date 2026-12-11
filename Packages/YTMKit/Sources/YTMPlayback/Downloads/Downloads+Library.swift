@@ -305,7 +305,7 @@ extension Downloads {
         let syncedAt: Date
     }
 
-    private nonisolated static let collectionSyncQueue = DispatchQueue(label: "Lily.Downloads.collectionSync", qos: .utility)
+    private nonisolated static let collectionSyncQueue = JSONFileQueue(label: "Lily.Downloads.collectionSync")
 
     var collectionSyncFile: URL {
         store.downloads.appending(path: "collection-sync.json", directoryHint: .notDirectory)
@@ -315,25 +315,14 @@ extension Downloads {
         let valid = Set(index.collections.map(\.route))
         collectionSynced = collectionSynced.filter { valid.contains($0.key) }
         let entries = collectionSynced.map { CollectionSyncEntry(route: $0.key, syncedAt: $0.value) }
-        let file = collectionSyncFile
-        Self.collectionSyncQueue.async {
-            if entries.isEmpty {
-                try? FileManager.default.removeItem(at: file)
-            } else if let data = try? JSONEncoder().encode(entries) {
-                file.save(data, log: .playback)
-            }
-        }
+        Self.collectionSyncQueue.save(entries.isEmpty ? nil : entries, to: collectionSyncFile)
     }
 
     @concurrent
     static func readCollectionSync(from file: URL) async -> [Route: Date] {
-        collectionSyncQueue.sync {
-            guard let data = try? Data(contentsOf: file),
-                  let decoded = try? JSONDecoder().decode([Readable<CollectionSyncEntry>].self, from: data)
-            else { return [:] }
-            let entries = decoded.compactMap(\.value)
-            return Dictionary(entries.map { ($0.route, $0.syncedAt) }, uniquingKeysWith: { _, latest in latest })
-        }
+        await collectionSyncQueue.load(file, as: [Readable<CollectionSyncEntry>].self) { decoded in
+            Dictionary(decoded.compactMap(\.value).map { ($0.route, $0.syncedAt) }, uniquingKeysWith: { _, latest in latest })
+        } ?? [:]
     }
 
     /// Shows the album or playlist as waiting meanwhile, so a second tap doesn't ask again.

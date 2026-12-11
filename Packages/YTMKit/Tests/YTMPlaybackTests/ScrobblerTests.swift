@@ -164,4 +164,25 @@ struct ScrobblerTests {
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent at most once per play")
     }
+
+    @MainActor
+    @Test func restartingThePlayWithinNowPlayingDelaySendsItOnceWithoutASecondPlay() async throws {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        _ = await started(rig)
+        rig.player.recorder.nowPlayingDelay = .seconds(30)
+        await rig.play(songs("a", "b"))
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
+
+        // Reloaded as after a media services reset, inside the debounce
+        rig.player.recorder.nowPlayingDelay = .milliseconds(40)
+        rig.player.restartCurrent()
+        await rig.settle()
+        await rig.soundStarts()
+        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
+        try await Task.sleep(for: .milliseconds(80))
+        await rig.yieldToTasks()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent once for the play")
+        #expect(rig.music.calls.filter { $0 == "report a" }.count == 1, "the restart is not a second play")
+    }
 }

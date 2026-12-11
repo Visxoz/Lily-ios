@@ -85,7 +85,7 @@ struct SongVersionSwapper {
     }
 
     private mutating func evictIfNeeded() {
-        while known.count + pending.count >= Self.limit, let oldest = known.keys.first {
+        while known.count + pending.count >= Self.limit, let oldest = known.oldestKey {
             known.remove(oldest)
         }
     }
@@ -226,11 +226,13 @@ extension PlayerController {
         return true
     }
 
-    private nonisolated static let songVersionsQueue = DispatchQueue(label: "Lily.SongVersionSwapper", qos: .utility)
+    private nonisolated static let songVersionsQueue = JSONFileQueue(label: "Lily.SongVersionSwapper")
 
     func loadSongVersions() async {
-        let loaded = await Self.readSongVersions(from: songVersionsFile)
-        songVersions.mergeLoaded(loaded)
+        let loaded = await Self.songVersionsQueue.load(
+            songVersionsFile, as: [String: Readable<SongVersionSwapper.PersistedEntry>].self
+        ) { $0.compactMapValues(\.value) }
+        songVersions.mergeLoaded(loaded ?? [:])
     }
 
     func saveSongVersionsSoon() {
@@ -239,21 +241,6 @@ extension PlayerController {
 
     func saveSongVersions() {
         songVersionsSaving.cancel()
-        let snapshot = songVersions.persisted
-        let file = songVersionsFile
-        Self.songVersionsQueue.async {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            file.save(data, log: .playback)
-        }
-    }
-
-    @concurrent
-    private static func readSongVersions(from file: URL) async -> [String: SongVersionSwapper.PersistedEntry] {
-        songVersionsQueue.sync {
-            guard let data = try? Data(contentsOf: file),
-                  let decoded = try? JSONDecoder().decode([String: Readable<SongVersionSwapper.PersistedEntry>].self, from: data)
-            else { return [:] }
-            return decoded.compactMapValues(\.value)
-        }
+        Self.songVersionsQueue.save(songVersions.persisted, to: songVersionsFile)
     }
 }

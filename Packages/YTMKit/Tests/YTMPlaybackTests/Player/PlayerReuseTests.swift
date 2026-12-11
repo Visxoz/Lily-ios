@@ -48,6 +48,52 @@ struct PlayerReuseTests {
         #expect(rig.player.queue.items.map(\.id) == ["x"], "another queue drops the batches still to come")
     }
 
+    @Test func aRowTapOnAPartlyLoadedPageQueuesTheRestInOrder() async {
+        let rig = await started()
+        rig.music.set { $0.playlistBatches["PL"] = [songs("a", "b"), songs("c"), songs("d")] }
+        let section = TrackSection(title: "", tracks: songs("a", "b"), mode: .section)
+        let page = Page(header: PageHeader(title: "List", playlistId: "PL"), sections: [.tracks(section)], more: .tracks(token: "PL#1"))
+        rig.player.play(section, at: 1, rest: page)
+        #expect(rig.player.current?.id == "b", "the row tapped plays")
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c", "d"])
+        #expect(rig.player.current?.id == "b", "and stays playing as the rest joins")
+
+        rig.music.set { $0.held = ["more PL#1"] }
+        rig.player.play(section, at: 0, rest: page)
+        await rig.yieldToTasks()
+        rig.player.play(songs("x"))
+        rig.music.release("more PL#1")
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["x"], "a queue replaced meanwhile drops the batches still to come")
+    }
+
+    @Test func aRowTapOnAShowHidingListenedLeavesThemOutOfLaterBatches() async {
+        let rig = await started()
+        let episodes = ["e1", "e2", "e3", "e4"].map { Track(id: $0, title: $0, duration: 3600, episode: "", showId: "PLshow") }
+        rig.music.set { $0.playlistBatches["PLshow"] = [Array(episodes[..<2]), Array(episodes[2...])] }
+        rig.player.setListened(episodes[2], true)
+        let section = TrackSection(title: "", tracks: Array(episodes[..<2]), mode: .section)
+        let page = Page(header: PageHeader(title: "Show"), sections: [.tracks(section)], more: .tracks(token: "PLshow#1"))
+        rig.player.play(section, at: 0, rest: page, hidingListened: true)
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["e1", "e2", "e4"])
+    }
+
+    @Test func aRowTapWithShuffleOnKeepsTheRowPlayingAndQueuesEveryBatch() async {
+        let rig = await started()
+        rig.settings.value.shuffle = .on
+        rig.player.apply(rig.settings.value)
+        let all = (0..<12).map { song("\($0)") }
+        rig.music.set { $0.playlistBatches["PL"] = [Array(all[..<4]), Array(all[4...])] }
+        let section = TrackSection(title: "", tracks: Array(all[..<4]), mode: .section)
+        let page = Page(header: PageHeader(title: "List", playlistId: "PL"), sections: [.tracks(section)], more: .tracks(token: "PL#1"))
+        rig.player.play(section, at: 2, rest: page)
+        await rig.settle()
+        #expect(rig.player.current?.id == "2")
+        #expect(Set(rig.player.queue.items.map(\.id)) == Set(all.map(\.id)) && rig.player.queue.count == 12)
+    }
+
     @Test func withShuffleOnAPlaylistStartsOnItsFirstBatchToo() async {
         let rig = await started()
         rig.settings.value.shuffle = .on

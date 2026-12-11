@@ -22,6 +22,8 @@ actor LyricsCache {
     private let maxEntries: Int
     /// Highest accepted mutation generation per song, stopping out-of-order tasks clobbering newer ones
     private var generations: [String: UInt64] = [:]
+    /// The newest generation forgotten to keep `generations` to `maxEntries`, so any at or below it is refused
+    private var forgotten: UInt64 = 0
     /// Cached file count so overwrites and inserts under `maxEntries` skip scanning the directory
     private var knownCount: Int?
 
@@ -75,8 +77,12 @@ actor LyricsCache {
 
     private func accepts(generation: UInt64, for id: String) -> Bool {
         guard generation > 0 else { return true }
-        if let latest = generations[id], generation <= latest { return false }
+        guard generation > forgotten, generation > generations[id] ?? 0 else { return false }
         generations[id] = generation
+        if generations.count > maxEntries, let oldest = generations.min(by: { $0.value < $1.value }) {
+            generations[oldest.key] = nil
+            forgotten = max(forgotten, oldest.value)
+        }
         return true
     }
 

@@ -124,7 +124,10 @@ import UIKit
     /// Wakes the session in the background, returning nil when it's already active
     @discardableResult
     func activate(player: PlayerController) -> Task<Bool, Never>? {
-        if isActive { return nil }
+        if isActive {
+            rereadOutput(player)
+            return nil
+        }
         if let activating { return activating }
         let generation = bumpGeneration()
         let route = routeGeneration
@@ -146,6 +149,19 @@ import UIKit
         }
         activating = task
         return task
+    }
+
+    /// A route change while suspended may go unreported, so the output is read again, off the main actor
+    private func rereadOutput(_ player: PlayerController) {
+        let route = routeGeneration
+        Task { [weak self, weak player] in
+            let output = await withCheckedContinuation { (continuation: CheckedContinuation<OutputDevice?, Never>) in
+                Self.queue.async { continuation.resume(returning: Self.output()) }
+            }
+            // `outputChanged` ignores the device already in use
+            guard let self, routeGeneration == route else { return }
+            player?.outputChanged(to: output)
+        }
     }
 
     private func bumpGeneration() -> UInt64 {

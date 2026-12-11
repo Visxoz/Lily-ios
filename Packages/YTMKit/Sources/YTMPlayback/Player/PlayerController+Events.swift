@@ -55,7 +55,11 @@ extension PlayerController {
         playback.reopen = nil
         let recorded = playback.playRecorded == playback.generation
         playback.playRecorded = nil
-        if !recorded { recordPlay() }
+        if !recorded {
+            recordPlay()
+        } else if isPlaying {
+            recorder.resumeNowPlaying()
+        }
         if let requested = playback.requestedAt {
             let waited = Int(((ContinuousClock.now - requested).seconds * 1000).rounded())
             let path = playback.currentPremium ? "Premium" : "free"

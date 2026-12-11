@@ -86,7 +86,6 @@ extension PlayerController {
         gapless.sung.keep(automix ? Set(playing.map(\.id)) : [])
         // Not before the first sound, which fetches the next song's lyrics ahead first.
         guard playback.started, automix else { return }
-        let networkAllowed = isPlaying && !downloads.constrained && !savingPower && downloads.online != false
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.
         for track in playing where !track.isEpisode && !loadingLyrics(of: track.id) {
             let id = track.id
@@ -100,8 +99,7 @@ extension PlayerController {
                 pushQueuedSung(for: id)
                 continue
             }
-            let allowNetwork = networkAllowed && (!isNextOnly || (prefetchPending == nil && !awaitsSongVersion(track)))
-            guard !gapless.sung.isAsked(id), allowNetwork || !gapless.sung.isLocalChecked(id) else { continue }
+            guard !gapless.sung.isAsked(id), mayAskYouTube(track, nextOnly: isNextOnly) || !gapless.sung.isLocalChecked(id) else { continue }
             let (music, saved, disk) = (music, downloads.lyrics, lyricsDiskCache)
             let serial = gapless.sung.nextSerial()
             let lookup = Task { [weak self] in
@@ -113,13 +111,11 @@ extension PlayerController {
                 }
                 guard let self, !Task.isCancelled else { return }
                 if let kept {
-                    gapless.sung.found(kept?.sung, guess: false, for: id)
+                    gapless.sung.found(kept?.sung, for: id)
                     pushQueuedSung(for: id)
                     return
                 }
-                let stillAllowed = isPlaying && !downloads.constrained && !savingPower && downloads.online != false
-                    && (!isNextOnly || (prefetchPending == nil && !awaitsSongVersion(track)))
-                guard stillAllowed else {
+                guard mayAskYouTube(track, nextOnly: isNextOnly) else {
                     gapless.sung.localMiss(for: id, serial: serial)
                     return
                 }
@@ -162,6 +158,12 @@ extension PlayerController {
             return by == 0 ? found.spans : found.spans.map { $0.lowerBound + by..<$0.upperBound + by }
         }
         return Sung(current: queue.current.flatMap { spans($0.id) }, next: spans(id))
+    }
+
+    /// Playing and online unconstrained, the next song only once its stream and version are settled
+    private func mayAskYouTube(_ track: Track, nextOnly: Bool) -> Bool {
+        isPlaying && !downloads.constrained && !savingPower && downloads.online != false
+            && (!nextOnly || (prefetchPending == nil && !awaitsSongVersion(track)))
     }
 
     /// A video next while its song version hasn't been checked yet, is being looked up or is resolving

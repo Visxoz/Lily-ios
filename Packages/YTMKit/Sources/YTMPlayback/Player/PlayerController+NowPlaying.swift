@@ -78,7 +78,6 @@ extension PlayerController {
         let immediate = playback.started
         nowPlaying?.show(track, duration: duration, animatedArt: animatedArt, fetching: immediate, deferring: !immediate)
         persistSoon()
-        var deferredRating: UInt64? = signedIn && carried?.rating == ratingGeneration ? carried?.rating : nil
         if newSong {
             exhaustedAutoplaySeed = nil
             cancelPrefetchLyrics(except: track.id)
@@ -89,7 +88,7 @@ extension PlayerController {
                 ratingGeneration += 1
                 if rating != .none { rating = .none }
                 ratingLoad?.cancel()
-                deferredRating = signedIn ? ratingGeneration : nil
+                owedRating = signedIn ? ratingGeneration : nil
             }
             lyricsLoad?.cancel()
             lyricsLoad = nil
@@ -113,8 +112,7 @@ extension PlayerController {
         }
         if !immediate {
             deferredStart = DeferredStart(
-                generation: playback.generation, track: track, rating: deferredRating,
-                wantsLyrics: deferLyrics, radioSeed: carried?.radioSeed
+                generation: playback.generation, track: track, wantsLyrics: deferLyrics, radioSeed: carried?.radioSeed
             )
             armAfterStart(delay: resolving ? initialAfterStartDelay : afterStartDelay)
         }
@@ -183,7 +181,11 @@ extension PlayerController {
         }
         deferredStart = nil
         if let seed = deferred.radioSeed { queueRadio(of: seed, forAutoplay: false) }
-        if let rating = deferred.rating, ratingGeneration == rating { loadRating(of: deferred.track.id) }
+        if let owed = owedRating {
+            owedRating = nil
+            // Unless a rating or a newer load has moved on since
+            if ratingGeneration == owed { loadRating(of: deferred.track.id) }
+        }
         nowPlaying?.fetchArtworkAndMotion(for: deferred.track, animatedArt: animatedArt)
         if deferred.wantsLyrics {
             if showsLyrics {

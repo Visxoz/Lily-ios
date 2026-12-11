@@ -219,7 +219,7 @@ extension PlayerController {
             }
             // Avoid a duplicate radio fetch when autoplay just returned zero new tracks for this seed
             if let self, exhaustedAutoplaySeed == seed {
-                stopAtQueueEnd()
+                if !Task.isCancelled, playback.generation == generation { stopAtQueueEnd() }
                 return
             }
             let result = await Result { try await music.radio(videoId: seed) }
@@ -276,7 +276,8 @@ extension PlayerController {
         for task in [resolving, queueing, autoplay, reopenWait, sessionResume] { task?.cancel() }
         sessionResume = nil
         cancelPrefetchNext()
-        recorder.cancelNowPlaying()
+        // A restart may carry the same play on, whose first sound sends the update still owed
+        if track.id == current?.id { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
         let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
@@ -489,12 +490,12 @@ extension PlayerController {
         if markers == nil { markersFor = nil }
         deferredMarkers = nil
         nowPlaying?.cancelMotion()
-        recorder.cancelNowPlaying()
+        // A dropped or refused song carries on as the same play
+        let reopening = queue.current.map { playback.reopening($0.id) } ?? false
+        if reopening { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         gapless.unqueue(into: &prefetcher)
         audio.stop(keepingOutput: false)
         isPlaying = false
-        // A dropped or refused song carries on as the same play
-        let reopening = queue.current.map { playback.reopening($0.id) } ?? false
         recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
         updateBuffering()
         publishPlayback()

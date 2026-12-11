@@ -89,6 +89,19 @@ struct LyricsCacheTests {
         #expect(await cache.read("race", picked: LyricsPick(source: .kugou)) == nil, "stale save cannot undo newer remove")
     }
 
+    @Test func forgottenGenerationsAreRefused() async throws {
+        let (cache, dir) = makeCache(limit: 2)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Three songs' generations past a limit of two forget the oldest, so one as old can no longer be told stale
+        for (at, id) in ["a", "b", "c"].enumerated() { await cache.remove(id, generation: UInt64(at + 1)) }
+        let lyrics = Lyrics(lines: ["kept"])
+        await cache.save(lyrics, for: "d", picked: LyricsPick(), generation: 1)
+        #expect(await cache.read("d", picked: LyricsPick()) == nil, "a generation at or below the forgotten one is refused")
+        await cache.save(lyrics, for: "d", picked: LyricsPick(), generation: 4)
+        #expect(await cache.read("d", picked: LyricsPick()) == .some(lyrics))
+    }
+
     @MainActor
     @Test func diskCacheHitNeverRewritesOrResetsTTL() async {
         let rig = await started()

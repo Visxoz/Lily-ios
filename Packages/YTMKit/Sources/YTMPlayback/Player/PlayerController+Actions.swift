@@ -30,11 +30,14 @@ extension PlayerController {
         return true
     }
 
-    /// The whole section from `index`, or for a `.radio` section the song with a radio after it.
-    public func play(_ section: TrackSection, at index: Int) {
+    /// The whole section from `index`, or for a `.radio` section the song with a radio after it. `rest`, the partly
+    /// loaded page the section leads, adds its later batches as they arrive, without listened episodes when
+    /// `hidingListened` as the rows shown are.
+    public func play(_ section: TrackSection, at index: Int, rest: Page? = nil, hidingListened: Bool = false) {
         guard section.tracks.indices.contains(index) else { return }
         switch section.mode {
-        case .section: play(section.tracks, startAt: index)
+        case .section:
+            if play(section.tracks, startAt: index), let rest { continuePlaylist(rest, hidingListened: hidingListened) }
         case .radio: startRadio(from: section.tracks[index])
         }
     }
@@ -286,7 +289,7 @@ extension PlayerController {
 
     /// Adds the rest of a long playlist as each batch arrives, then gives `whole` the playlist unless a batch
     /// failed. Every track but blocked artists' is kept, as a playlist may hold a song twice.
-    func continuePlaylist(_ page: Page, whole: (@MainActor @Sendable (Page) -> Void)? = nil) {
+    func continuePlaylist(_ page: Page, hidingListened: Bool = false, whole: (@MainActor @Sendable (Page) -> Void)? = nil) {
         guard case .tracks? = page.more, !page.headerTracks.isEmpty else { return }
         let music = music
         // Its own task, so another queue, or clearing what is up next, drops the batches still to come, and nothing
@@ -301,7 +304,12 @@ extension PlayerController {
                 complete = complete && step.whole
                 let all = page.headerTracks
                 guard all.count > shown else { continue }
-                appendShuffledIn(Array(all[shown...]).leavingOut(settings.blocked))
+                var added = Array(all[shown...]).leavingOut(settings.blocked)
+                if hidingListened {
+                    let listened = Set(listenedEpisodes)
+                    added.removeAll { listened.contains($0.id) }
+                }
+                appendShuffledIn(added)
                 shown = all.count
             }
             if complete { whole?(page) }

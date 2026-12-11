@@ -28,10 +28,15 @@ extension PlayerController {
         #endif
     }
 
-    func powerChanged() {
+    /// `lifted` when Low Power Mode or the heat ends, which arms the next-track prefetch it cancelled
+    func powerChanged(lifted: Bool = false) {
         if let current { nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped) }
         stopFetchingAheadIfBarred()
-        if !savingPower { prefetchSung() }
+        if lifted, !downloads.constrained {
+            prefetchNext()
+        } else if !savingPower {
+            prefetchSung()
+        }
     }
 
     /// Set only on a change, as views observe it and heat steps often
