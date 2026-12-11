@@ -491,6 +491,9 @@ enum FieldMasks {
     /// Plain lyrics fallback from `WEB_REMIX /browse`
     static let plainLyrics = "contents(\(plainLyricsBody))"
 
+    /// A video's caption tracks alone from `/player`
+    static let captionTracks = "captions.playerCaptionsTracklistRenderer.captionTracks(baseUrl,languageCode,kind)"
+
     /// Song credits dialog sections (`MPTC`)
     static let credits =
         "onResponseReceivedActions.openPopupAction.popup.dismissableDialogRenderer.sections"
