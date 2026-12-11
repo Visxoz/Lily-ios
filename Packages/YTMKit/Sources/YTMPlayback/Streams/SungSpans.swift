@@ -154,7 +154,7 @@ extension PlayerController {
             guard let found = cached.map({ (spans: $0, guess: false) }) ?? self.gapless.sung.spans(of: id) else { return nil }
             let pick = self.lyricsPicks[id]
             // Moved as the lyrics are, YouTube's guess not by timing set for another source's
-            let by = found.guess && (pick.source ?? .youtube) != .youtube ? 0 : pick.seconds
+            let by = found.guess && (pick.source ?? .youtube) != .youtube ? 0 : self.lyricsOffset(of: pick)
             return by == 0 ? found.spans : found.spans.map { $0.lowerBound + by..<$0.upperBound + by }
         }
         return Sung(current: queue.current.flatMap { spans($0.id) }, next: spans(id))

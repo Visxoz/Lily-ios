@@ -162,4 +162,58 @@ struct LyricsPickTests {
         #expect(relaunched.player.lyrics == .loaded(kugou))
         #expect(asked(relaunched).isEmpty, "relaunch reads the saved pick from disk with zero network calls")
     }
+
+    @Test func aSearchedRecordShowsAtOnceAndIsAskedForByItsIDOnceUncached() async {
+        let searched = Lyrics(lines: ["found"], starts: [2], source: "Source: LRCLIB")
+        let rig = await showing()
+        rig.player.pickLyrics(LyricsSearch.Result(source: .lrclib, record: "42", title: "A", artist: "B", duration: 200, lyrics: searched), for: "a")
+        #expect(rig.player.lyrics == .loaded(searched), "from the result in hand")
+        #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == LyricsPick(source: .lrclib, record: "42"))
+
+        var picks = LyricsPicks()
+        picks["a"] = LyricsPick(source: .lrclib, record: "42")
+        let fresh = await showing(picks) { [searched] in $0.records["42"] = searched }
+        #expect(fresh.player.lyrics == .loaded(searched))
+        #expect(fresh.music.calls.contains("record lrclib 42"), "the record, not the site's own match")
+        fresh.player.pickLyrics(.lrclib, found: nil, for: "a")
+        #expect(fresh.player.lyricsPick == LyricsPick(source: .lrclib, record: "42"), "its site's pill keeps the record")
+    }
+
+    @Test func censoredWordsSwapBackAndForthWithTheSetting() async {
+        let filled = Lyrics(lines: ["what the **** is this"]).uncensored(from: [Lyrics(lines: ["what the hell is this"])])
+        #expect(filled.lines == ["what the hell is this"])
+        let rig = await showing { [filled] in $0.lyrics["a"] = filled }
+        #expect(rig.player.lyrics == .loaded(filled))
+        rig.settings.value.fillCensoredLyrics = false
+        rig.player.apply(rig.settings.value)
+        #expect(rig.player.lyrics == .loaded(filled.filling(false)), "no fetch needed")
+        #expect(filled.filling(false).lines == ["what the **** is this"])
+        rig.settings.value.fillCensoredLyrics = true
+        rig.player.apply(rig.settings.value)
+        #expect(rig.player.lyrics == .loaded(filled))
+    }
+
+    @Test func theGlobalTimingAddsToTheSongsOwn() async {
+        let rig = await showing()
+        rig.player.setLyricsTiming(tenths: 3, for: "a")
+        rig.settings.value.lyricsOffsetTenths = -10
+        #expect(rig.player.lyricsOffset == -0.7)
+    }
+
+    @Test func aPickMadeWhileTheFileIsLockedJoinsItOnReturn() async throws {
+        var picks = LyricsPicks()
+        picks["b"] = LyricsPick(source: .lrclib)
+        let (store, unlock) = try lockedStore(picks, in: .lyrics)
+        let rig = await started(Rig(store: store))
+        await rig.play(songs("a"))
+        rig.player.setLyricsTiming(tenths: 3, for: "a")
+        await rig.player.loadLyricsPicks()
+        #expect(!rig.player.lyricsPicksLoaded, "still locked")
+        try unlock()
+        #expect(store.load(LyricsPicks.self, from: .lyrics) == picks, "nothing saved over it while locked")
+        await rig.player.loadLyricsPicks()
+        let saved = try #require(store.load(LyricsPicks.self, from: .lyrics))
+        #expect(saved["a"] == LyricsPick(tenths: 3) && saved["b"] == LyricsPick(source: .lrclib))
+        #expect(rig.player.lyricsPicks == saved)
+    }
 }

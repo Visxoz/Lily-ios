@@ -13,20 +13,44 @@ extension PlayerController {
         current.map { lyricsPicks[$0.id] } ?? LyricsPick()
     }
 
-    /// Every source's lyrics, only when choosing as it asks every site, reusing what is already loaded
+    /// Each source's lyrics, only when choosing as it asks every site (a song's captions only if none has it), reusing what's loaded
     public func lyricsSources() async -> [LyricsSource: Lyrics] {
         guard let current, !current.isEpisode else { return [:] }
         let existing: Lyrics? = if case .loaded(let shown) = lyrics { shown } else { nil }
         return await music.lyricsSources(for: withKnownDuration(current), existing: existing)
     }
 
+    /// Seconds the lyrics are moved by: the song's own timing plus every song's
+    func lyricsOffset(of pick: LyricsPick) -> Double {
+        Double(pick.tenths + settings.value.lyricsOffsetTenths) / 10
+    }
+
+    /// The playing song's lyrics offset in seconds
+    public var lyricsOffset: Double { lyricsOffset(of: lyricsPick) }
+
+    /// As the setting says, censored words filled in or not
+    func loaded(_ found: Lyrics) -> LyricsState {
+        .loaded(found.filling(settings.value.fillCensoredLyrics))
+    }
+
     /// Shows and keeps `found` from `source`, nil for automatic, timing reset as sites' timings differ
     public func pickLyrics(_ source: LyricsSource?, found: Lyrics?, for id: String) {
-        guard current?.id == id, lyricsPicks[id].source != source else { return }
+        // The site already picked, a searched record's too, is left as it is
+        guard lyricsPicks[id].source != source else { return }
+        pick(source, record: nil, showing: found, for: id)
+    }
+
+    /// Shows and keeps a search result, fetched again by its record once no longer cached
+    public func pickLyrics(_ result: LyricsSearch.Result, for id: String) {
+        pick(result.source, record: result.record, showing: result.lyrics, for: id)
+    }
+
+    private func pick(_ source: LyricsSource?, record: String?, showing found: Lyrics?, for id: String) {
+        guard current?.id == id else { return }
         var wrong = lyricsPicks[id].wrong
         // Picking a reported site by hand takes the report back
         if let source { wrong.remove(source) }
-        repick(LyricsPick(source: source, wrong: wrong), showing: found, for: id)
+        repick(LyricsPick(source: source, wrong: wrong, record: record), showing: found, for: id)
     }
 
     /// Marks the showing lyrics' site wrong for the song, so Automatic moves on to the next
@@ -38,7 +62,7 @@ extension PlayerController {
     /// Shows `found` from the pick's source, else fetches afresh
     private func repick(_ pick: LyricsPick, showing found: Lyrics?, for id: String) {
         lyricsPicks[id] = pick
-        store.save(lyricsPicks, to: .lyrics)
+        saveLyricsPicks()
         // A downloaded song's old copy goes, `remember` overwrites the disk cache when `found` is in hand
         downloads.lyrics.remove([id])
         lyricsLoad?.cancel()
@@ -47,7 +71,7 @@ extension PlayerController {
         if pick.source != nil, let found {
             lyricsFor = id
             remember(found, for: id, picked: pick.untimed)
-            lyrics = .loaded(found)
+            lyrics = loaded(found)
         } else {
             let generation = nextLyricsDiskGeneration()
             let disk = lyricsDiskCache
@@ -64,7 +88,23 @@ extension PlayerController {
     public func setLyricsTiming(tenths: Int, for id: String) {
         guard current?.id == id else { return }
         lyricsPicks[id].tenths = min(max(tenths, -LyricsPick.maxTenths), LyricsPick.maxTenths)
+        saveLyricsPicks()
+    }
+
+    private func saveLyricsPicks() {
+        guard lyricsPicksLoaded else { return }
         store.save(lyricsPicks, to: .lyrics)
+    }
+
+    /// Read again on return should the file have been locked at launch
+    public func loadLyricsPicks() async {
+        guard !lyricsPicksLoaded, let read = await Self.readLyricsPicks(store), !lyricsPicksLoaded else { return }
+        // Keeps what was picked while locked, never yet written
+        var merged = read
+        merged.merge(lyricsPicks)
+        lyricsPicks = merged
+        lyricsPicksLoaded = true
+        if merged != read { saveLyricsPicks() }
     }
 
     /// Fills in a known stream or file duration when the track itself lacked one, saving a `/next` length lookup
@@ -105,7 +145,11 @@ extension PlayerController {
                 return LyricsFetchOutcome(lyrics: best(cached), provisional: false, cacheToDisk: false)
             }
             if let source {
-                let found = await music.lyrics(for: song, from: [source])[source]
+                let found = if let record = picked.record {
+                    await music.lyrics(record: record, from: source)
+                } else {
+                    await music.lyrics(for: song, from: [source])[source]
+                }
                 return LyricsFetchOutcome(lyrics: found, provisional: false, cacheToDisk: true)
             }
             let start = ContinuousClock.now
@@ -123,7 +167,7 @@ extension PlayerController {
     }
 
     @concurrent
-    static func readLyricsPicks(_ store: FileStore) async -> LyricsPicks {
-        store.load(LyricsPicks.self, from: .lyrics) ?? LyricsPicks()
+    static func readLyricsPicks(_ store: FileStore) async -> LyricsPicks? {
+        store.loadUnlessLocked(LyricsPicks.self, from: .lyrics, or: LyricsPicks())
     }
 }
