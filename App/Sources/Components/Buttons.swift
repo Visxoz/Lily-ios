@@ -310,6 +310,8 @@ struct PressScale: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(animation, value: configuration.isPressed)
+            // An iPad pointer's lift, which a phone never shows
+            .hoverEffect()
     }
 }
 
@@ -326,13 +328,17 @@ struct RowPress: ButtonStyle {
     private struct RowPressBody: View {
         let configuration: Configuration
         @Environment(\.theme) private var theme
+        /// Under an iPad's pointer, as the desktop's rows light on hover
+        @State private var hovered = false
 
         var body: some View {
+            let lit = configuration.isPressed || hovered
             configuration.label
                 .background(
-                    RoundedRectangle(cornerRadius: 6).fill(configuration.isPressed ? theme.hover : .clear)
+                    RoundedRectangle(cornerRadius: 6).fill(lit ? theme.hover : .clear)
                 )
-                .animation(Theme.fast, value: configuration.isPressed)
+                .animation(Theme.fast, value: lit)
+                .onHover { hovered = $0 }
         }
     }
 }

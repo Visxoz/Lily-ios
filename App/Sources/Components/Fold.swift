@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum Fold {
-    /// iPhone Duo's inner display while wider than tall, where a screen's two halves sit either side of the fold. Not
-    /// when it is turned upright: the halves would stack, leaving each too short.
+    /// A regular width wider than tall, as iPhone Duo's inner display or a landscape iPad on iOS 27.1+, where the halves
+    /// sit side by side. Not upright, where each half would be too short; older iPads just get the phone layouts.
     static func isSplit(_ sizeClass: UserInterfaceSizeClass?, isWide: Bool) -> Bool {
         guard #available(iOS 27.1, *) else { return false }
         return sizeClass == .regular && isWide
