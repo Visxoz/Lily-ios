@@ -1,0 +1,105 @@
+import Foundation
+import Testing
+@testable import YTMCore
+
+struct ReplayDaysTests {
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
+    }
+
+    private func song(_ id: String, by artists: [ArtistRef] = []) -> Track {
+        Track(id: id, title: "Song \(id)", artists: artists)
+    }
+
+    private func play(_ track: Track, _ stats: inout ReplayStats, times: Int = 1, seconds: Double = 60, at date: Date) {
+        for _ in 0..<times { stats.add(track, plays: 1, seconds: seconds, at: date, calendar: calendar) }
+    }
+
+    private func days(_ from: Date, _ through: Date) throws -> ReplayPeriod {
+        try .days(#require(ReplayDays(from: from, through: through, calendar: calendar)))
+    }
+
+    @Test func rangesSumAcrossAMonthsEnd() throws {
+        var stats = ReplayStats()
+        play(song("a"), &stats, seconds: 120, at: moment(2026, 10, 31, 23))
+        play(song("b"), &stats, times: 2, at: moment(2026, 11, 1, 0))
+        play(song("c"), &stats, at: moment(2026, 11, 3))
+        let edge = try days(moment(2026, 11, 1), moment(2026, 10, 31))
+        let summary = stats.summary(of: edge, top: 5)
+        #expect(!summary.partial)
+        #expect(summary.plays == 3, "either way round")
+        #expect(summary.minutes == 4)
+        #expect(summary.songs.map(\.id) == ["b", "a"])
+        let quiet = try days(moment(2026, 11, 2), moment(2026, 11, 2))
+        #expect(stats.summary(of: quiet, top: 5).plays == 0, "a day with nothing played")
+    }
+
+    @Test func aFileFromBeforeDaysOfSongsShowsTimeOnly() throws {
+        let json = #"{"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 1, "seconds": 600}}, "days": [600]}], "tracks": {"a": {"title": "Song a"}}}"#
+        var stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
+        let first = try days(moment(2026, 11, 1), moment(2026, 11, 1))
+        let second = try days(moment(2026, 11, 2), moment(2026, 11, 2))
+        let both = try days(moment(2026, 11, 1), moment(2026, 11, 2))
+        let old = stats.summary(of: first, top: 5)
+        #expect(old.partial && old.minutes == 10 && old.songs.isEmpty, "time from the month's days, no songs it can't vouch for")
+        play(song("b"), &stats, at: moment(2026, 11, 2))
+        #expect(stats.summary(of: second, top: 5).songs.map(\.id) == ["b"])
+        #expect(stats.summary(of: both, top: 5).partial, "reaching back past the detail")
+        let saved = try JSONDecoder().decode(ReplayStats.self, from: JSONEncoder().encode(stats))
+        #expect(saved.summary(of: second, top: 5).plays == 1, "saved and read back")
+    }
+
+    @Test func daysPastTheLimitArePruned() throws {
+        var stats = ReplayStats()
+        let start = moment(2026, 1, 1)
+        play(song("old"), &stats, at: start)
+        play(song("a"), &stats, at: try #require(calendar.date(byAdding: .day, value: ReplayStats.dayLimit - 1, to: start)))
+        #expect(stats.daily.count == 2)
+        play(song("a"), &stats, at: try #require(calendar.date(byAdding: .day, value: ReplayStats.dayLimit, to: start)))
+        #expect(stats.daily.count == 2, "the first day goes")
+        let first = try days(start, start)
+        let pruned = stats.summary(of: first, top: 5)
+        #expect(pruned.partial && pruned.minutes == 1)
+        let before = stats.summary(of: try days(moment(2025, 12, 20), start), top: 5)
+        #expect(before.partial && before.minutes == 1, "months wholly before the detail still show their time")
+        #expect(stats.tracks["old"] != nil, "still held by its month")
+    }
+
+    @Test func rangesReachBackToTheOldestMonthKept() {
+        #expect(ReplayStats.oldestKept(now: moment(2026, 12, 11), calendar: calendar) == moment(2024, 1, 1, 0))
+    }
+
+    @Test func earlyPlaysKeepTheirDays() throws {
+        var saved = ReplayStats()
+        play(song("a"), &saved, at: moment(2026, 11, 2))
+        var early = ReplayStats()
+        play(song("b"), &early, times: 2, at: moment(2026, 11, 2))
+        saved.merge(early)
+        let day = try days(moment(2026, 11, 2), moment(2026, 11, 2))
+        let summary = saved.summary(of: day, top: 5)
+        #expect(!summary.partial)
+        #expect(summary.songs.map(\.id) == ["b", "a"])
+    }
+
+    @Test func anArtistsOwnNumbers() {
+        var stats = ReplayStats()
+        let x = ArtistRef(id: "UCx", name: "X")
+        let y = ArtistRef(id: "UCy", name: "Y")
+        play(song("a", by: [x]), &stats, times: 3, at: moment(2026, 11, 2))
+        play(song("b", by: [ArtistRef(id: nil, name: "x")]), &stats, at: moment(2026, 10, 2))
+        play(song("c", by: [y]), &stats, times: 5, at: moment(2026, 11, 2))
+        let mine = stats.artist(id: "UCx", name: "Someone else", top: 5)
+        #expect(mine?.plays == 4, "by ID, then their songs by name")
+        #expect(mine?.minutes == 4)
+        #expect(mine?.rank == 2)
+        #expect(mine?.songs.map(\.id) == ["a", "b"])
+        #expect(stats.artist(id: "UCz", name: "Y", top: 5)?.rank == 1, "by name when the ID was never seen")
+        #expect(stats.artist(id: "UCz", name: "Z", top: 5) == nil)
+    }
+}

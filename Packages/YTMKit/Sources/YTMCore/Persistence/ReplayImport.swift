@@ -15,8 +15,7 @@ extension ReplayStats {
 
     /// Where Last.fm's scrobbles are worth asking for, the months Replay keeps up to Lily's own plays
     public func scrobbleWindow(now: Date, calendar: Calendar) -> DateInterval? {
-        let month = calendar.dateInterval(of: .month, for: now)?.start ?? now
-        let oldest = calendar.date(byAdding: .month, value: 1 - Self.monthLimit, to: month) ?? month
+        let oldest = Self.oldestKept(now: now, calendar: calendar)
         // Only after scrobbles already imported
         let from = imports.lazy.filter { $0.source == .lastFM }.map(\.to).reduce(oldest) { max($0, $1) }
         let to = since ?? now
@@ -64,33 +63,58 @@ extension ReplayStats {
         let history = importable(history, calendar: calendar)
         let times = history.plays.map(\.at).sorted()
         guard let source = history.source, var from = times.first else { return false }
+        struct HeardDay {
+            var total = Tally()
+            var songs: [String: Tally] = [:]
+
+            mutating func add(_ tally: Tally, id: String?) {
+                total += tally
+                if let id { songs[id, default: Tally()] += tally }
+            }
+        }
         struct Heard {
             var songs: [String: (song: Song, tally: Tally)] = [:]
             var unmatched = Tally()
             var days: [Int] = []
             var hours: [Int] = []
+            /// By day of the month, recent days only
+            var detail: [Int: HeardDay] = [:]
+
+            mutating func add(_ tally: Tally, track: Track?, parts: DateComponents, detailed: Bool) {
+                if let track {
+                    songs[track.id, default: (Song(track), Tally())].tally += tally
+                } else {
+                    unmatched += tally
+                }
+                if let day = parts.day {
+                    ReplayStats.add(tally.seconds, day: day, to: &days)
+                    if detailed { detail[day, default: HeardDay()].add(tally, id: track?.id) }
+                }
+                if let hour = parts.hour { ReplayStats.add(tally.seconds, hour: hour, to: &hours) }
+            }
         }
         var heard: [ReplayMonth: Heard] = [:]
         // Takeout and Last.fm give no time, so a song not found takes the found ones' average
         let lengths = found.values.compactMap(\.duration)
         let average = lengths.isEmpty ? 0 : lengths.reduce(0, +) / lengths.count
+        // Older plays can't land in the days kept by song, so none are gathered for them
+        let recent = times.last.flatMap { calendar.date(byAdding: .day, value: -Self.dayLimit, to: $0) } ?? from
         for play in history.plays {
             let parts = calendar.dateComponents([.year, .month, .day, .hour], from: play.at)
-            let key = ReplayMonth(parts)
             let track = found[history.songs[play.song]]
             let tally = Tally(plays: 1, seconds: play.seconds.map { Int($0.rounded()) } ?? track?.duration ?? average)
-            if let track {
-                heard[key, default: Heard()].songs[track.id, default: (Song(track), Tally())].tally += tally
-            } else {
-                heard[key, default: Heard()].unmatched += tally
-            }
-            if let day = parts.day { Self.add(tally.seconds, day: day, to: &heard[key, default: Heard()].days) }
-            if let hour = parts.hour { Self.add(tally.seconds, hour: hour, to: &heard[key, default: Heard()].hours) }
+            heard[ReplayMonth(parts), default: Heard()].add(tally, track: track, parts: parts, detailed: play.at >= recent)
         }
         // Newest month first so the oldest go, least played first as a full month spares the song just added
         for (key, month) in heard.sorted(by: { $0.key > $1.key }) {
             for (id, song) in month.songs.sorted(by: { $0.value.tally < $1.value.tally }) { add(id, song.song, song.tally, in: key) }
-            if let index = monthIndex(key, making: true) { addTime(month.unmatched, days: month.days, hours: month.hours, at: index) }
+            guard let index = monthIndex(key, making: true) else { continue }
+            addTime(month.unmatched, days: month.days, hours: month.hours, at: index)
+            // A month's days run on from its first, so the calendar is asked once
+            guard !month.detail.isEmpty, let first = Self.dayNumber(year: key.year, month: key.month, day: 1, calendar: calendar) else { continue }
+            for (day, detail) in month.detail {
+                addDay(detail.total, songs: detail.songs, on: first + day - 1) { month.songs[$0]?.song }
+            }
         }
         var to = from
         for at in times.dropFirst() {

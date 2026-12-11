@@ -81,7 +81,7 @@ struct ReplayImportTests {
         #expect(stats.summary(of: .allTime, top: 5).minutes == 8, "the song not found counts as long as the one found")
     }
 
-    @Test func importsOnceWithUnmatchedTimeKept() {
+    @Test func importsOnceWithUnmatchedTimeKept() throws {
         var stats = ReplayStats()
         let read = history([
             spotify("A", ms: 200_000, ending: "2026-11-10T12:03:20Z"),
@@ -100,6 +100,9 @@ struct ReplayImportTests {
         #expect(stats.minutesByDay(of: ReplayMonth(year: 2026, month: 11)) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 2])
         #expect(stats.minutesByHour(of: .allTime)[21] == 2)
         #expect(stats.since == nil, "imports aren't Lily's own plays")
+        let days = try #require(ReplayDays(from: moment(2026, 11, 10), through: moment(2026, 11, 12), calendar: calendar))
+        let range = stats.summary(of: .days(days), top: 5)
+        #expect(!range.partial && range.plays == 3 && range.songs.map(\.id) == ["a"], "each day's songs kept")
         let again = stats.add(read, songs: [ranked.songs[0]: a], calendar: calendar)
         #expect(!again, "a file read again adds nothing")
 

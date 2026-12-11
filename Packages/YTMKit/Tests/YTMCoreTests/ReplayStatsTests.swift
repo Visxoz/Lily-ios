@@ -123,7 +123,8 @@ struct ReplayStatsTests {
         let month = full.months.first?.songs ?? [:]
         #expect(month.count == ReplayStats.songLimit)
         #expect(month["new"] != nil, "the song just played is spared")
-        #expect(month["s0"] == nil && full.tracks["s0"] == nil, "the least played goes")
+        #expect(month["s0"] == nil, "the least played goes")
+        #expect(full.tracks["s0"] != nil, "its record stays while a kept day still holds it")
         let summary = full.summary(of: .allTime, top: 5)
         #expect(summary.plays == 2 * ReplayStats.songLimit + 1, "a dropped song's plays stay in the month's total")
         #expect(summary.minutes == ReplayStats.songLimit * (ReplayStats.songLimit + 1) / 60)

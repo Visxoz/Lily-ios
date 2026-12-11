@@ -25,12 +25,15 @@ public enum ReplayPeriod: Hashable, Sendable {
     case month(ReplayMonth)
     case year(Int)
     case allTime
+    case days(ReplayDays)
 
+    /// Whole months only, as a range of days goes by its days
     func contains(_ month: ReplayMonth) -> Bool {
         switch self {
         case .month(let only): month == only
         case .year(let year): month.year == year
         case .allTime: true
+        case .days: false
         }
     }
 }
@@ -45,12 +48,16 @@ public struct ReplaySummary: Sendable {
     /// Without art, as none is kept for artists
     public let artists: [Card]
     public let albums: [Card]
+    /// The range reaches past the days whose songs are kept, so only `minutes` is known
+    public let partial: Bool
 }
 
 /// On-device listening per month, artists and albums worked out from songs
 public struct ReplayStats: Codable, Sendable {
     static let monthLimit = 36
     static let songLimit = 300
+    /// Days whose songs are kept, counted back from the newest
+    static let dayLimit = 100
 
     struct Tally: Codable, Hashable, Comparable, Sendable {
         var plays = 0
@@ -75,6 +82,14 @@ public struct ReplayStats: Codable, Sendable {
         var days: [Int] = []
         /// Seconds by hour of the day, as for days
         var hours: [Int] = []
+    }
+
+    /// A day's songs, uncapped as a day can't hold many; `total` matching the month's seconds means nothing is missing
+    struct Day: Codable, Sendable {
+        /// From `dayNumber`
+        let key: Int
+        var songs: [String: Tally] = [:]
+        var total = Tally()
     }
 
     /// Only what rows and the artist and album lists need
@@ -109,13 +124,15 @@ public struct ReplayStats: Codable, Sendable {
         }
     }
 
-    private struct Ranked<Item> {
+    struct Ranked<Item> {
         var item: Item
         var tally = Tally()
     }
 
     /// Newest first
     private(set) var months: [Month] = []
+    /// Newest first, the last `dayLimit` days at most
+    private(set) var daily: [Day] = []
     private(set) var tracks: [String: Song] = [:]
     /// When Lily's own plays began, nil before the first
     private(set) var since: Date?
@@ -130,12 +147,15 @@ public struct ReplayStats: Codable, Sendable {
     @discardableResult
     public mutating func add(_ track: Track, plays: Int, seconds: Double, at date: Date, calendar: Calendar) -> Bool {
         let parts = calendar.dateComponents([.year, .month, .day, .hour], from: date)
-        let changed = add(
-            track.id, Song(track), Tally(plays: plays, seconds: Int(seconds.rounded())),
-            in: ReplayMonth(parts), day: parts.day, hour: parts.hour
-        )
-        if changed { since = min(since ?? date, date) }
-        return changed
+        let song = Song(track)
+        let tally = Tally(plays: plays, seconds: Int(seconds.rounded()))
+        let changed = add(track.id, song, tally, in: ReplayMonth(parts), day: parts.day, hour: parts.hour)
+        guard changed else { return false }
+        since = min(since ?? date, date)
+        if let key = Self.dayNumber(year: parts.year, month: parts.month, day: parts.day, calendar: calendar) {
+            addDay(tally, songs: [track.id: tally], on: key) { _ in song }
+        }
+        return true
     }
 
     /// Plays recorded before the saved file was read
@@ -146,6 +166,9 @@ public struct ReplayStats: Codable, Sendable {
                 if let song = newer.tracks[id] { add(id, song, tally, in: month.key) }
             }
             if let index = monthIndex(month.key, making: false) { addTime(days: month.days, hours: month.hours, at: index) }
+        }
+        for day in newer.daily {
+            addDay(day.total, songs: day.songs, on: day.key) { newer.tracks[$0] }
         }
     }
 
@@ -166,24 +189,29 @@ public struct ReplayStats: Codable, Sendable {
 
     /// Each list holds `count` at most
     public func summary(of period: ReplayPeriod, top count: Int) -> ReplaySummary {
+        if case .days(let days) = period { return summary(of: days, top: count) }
+        let heard = songs(of: period)
+        return summary(heard.songs, total: heard.total, top: count)
+    }
+
+    /// Each song's tally over the whole months in `period`
+    func songs(of period: ReplayPeriod) -> (songs: [String: Tally], total: Tally) {
         var songs: [String: Tally] = [:]
         var total = Tally()
         for month in months where period.contains(month.key) {
             total += month.total
             for (id, tally) in month.songs { songs[id, default: Tally()] += tally }
         }
+        return (songs, total)
+    }
+
+    /// Ranks songs heard over a period into the lists
+    func summary(_ songs: [String: Tally], total: Tally, top count: Int) -> ReplaySummary {
         var heard: [Ranked<(id: String, song: Song)>] = []
-        // By name, as some rows lack an ID, taking any song's ID
-        var artists: [String: Ranked<ArtistRef>] = [:]
         var albums: [String: Ranked<Song>] = [:]
         for (id, tally) in songs {
             guard let song = tracks[id] else { continue }
             heard.append(Ranked(item: (id: id, song: song), tally: tally))
-            for artist in song.artists ?? [] {
-                let key = artist.name.lowercased()
-                artists[key, default: Ranked(item: artist)].tally += tally
-                if artists[key]?.item.id == nil { artists[key]?.item = artist }
-            }
             if let album = song.album { albums[album.id, default: Ranked(item: song)].tally += tally }
         }
         let top = Self.top(heard, count) { $0.song.title }
@@ -192,7 +220,7 @@ public struct ReplayStats: Codable, Sendable {
             plays: total.plays,
             songs: top.map { $0.item.song.track(id: $0.item.id) },
             topSongPlays: top.first?.tally.plays ?? 0,
-            artists: Self.top(artists.values.filter { $0.item.id != nil }, count, name: \.name).compactMap { ranked in
+            artists: Self.top(artists(songs).values.filter { $0.item.id != nil }, count, name: \.name).compactMap { ranked in
                 ranked.item.id.map { Card(kind: .artist, id: $0, title: ranked.item.name, subtitle: Formatting.plays(ranked.tally.plays)) }
             },
             albums: Self.top(albums.values, count) { $0.album?.name ?? "" }.compactMap { ranked in
@@ -202,8 +230,22 @@ public struct ReplayStats: Codable, Sendable {
                         thumbnail: ranked.item.thumbnail.map { Thumbnail.resized($0, edge: Thumbnail.card) }
                     )
                 }
-            }
+            },
+            partial: false
         )
+    }
+
+    /// By name, as some rows lack an ID, taking any song's ID
+    func artists(_ songs: [String: Tally]) -> [String: Ranked<ArtistRef>] {
+        var artists: [String: Ranked<ArtistRef>] = [:]
+        for (id, tally) in songs {
+            for artist in tracks[id]?.artists ?? [] {
+                let key = artist.name.lowercased()
+                artists[key, default: Ranked(item: artist)].tally += tally
+                if artists[key]?.item.id == nil { artists[key]?.item = artist }
+            }
+        }
+        return artists
     }
 
     /// Twelve, January first, with the time of songs since dropped
@@ -283,12 +325,37 @@ public struct ReplayStats: Codable, Sendable {
         return true
     }
 
+    /// Into a day's songs once its month took the time, so the day's total keeps matching the month's seconds
+    mutating func addDay(_ total: Tally, songs: [String: Tally], on key: Int, records: (String) -> Song?) {
+        guard total.plays > 0 || total.seconds > 0 else { return }
+        let oldest = max(daily.first?.key ?? key, key) - Self.dayLimit
+        // Too far back to keep, the month's seconds alone tell of it
+        guard key > oldest else { return }
+        let index: Int
+        if let found = daily.firstIndex(where: { $0.key == key }) {
+            index = found
+        } else {
+            index = daily.firstIndex { $0.key < key } ?? daily.count
+            daily.insert(Day(key: key), at: index)
+        }
+        daily[index].total += total
+        for (id, tally) in songs where tally.plays > 0 || daily[index].songs[id] != nil {
+            guard let song = records(id) else { continue }
+            daily[index].songs[id, default: Tally()] += tally
+            tracks[id] = song
+        }
+        while let last = daily.last, last.key <= oldest {
+            daily.removeLast()
+            for id in last.songs.keys { forgetIfUnheld(id) }
+        }
+    }
+
     private mutating func forgetIfUnheld(_ id: String) {
-        if !months.contains(where: { $0.songs[id] != nil }) { tracks[id] = nil }
+        if !months.contains(where: { $0.songs[id] != nil }), !daily.contains(where: { $0.songs[id] != nil }) { tracks[id] = nil }
     }
 
     /// Ties to the longer heard, then by name for a stable order
-    private static func top<Item>(_ ranked: some Sequence<Ranked<Item>>, _ count: Int, name: (Item) -> String) -> [Ranked<Item>] {
+    static func top<Item>(_ ranked: some Sequence<Ranked<Item>>, _ count: Int, name: (Item) -> String) -> [Ranked<Item>] {
         Array(ranked.sorted { $0.tally != $1.tally ? $0.tally > $1.tally : name($0.item) < name($1.item) }.prefix(count))
     }
 }
@@ -300,6 +367,7 @@ extension ReplayStats {
         months = try file.decode([Month].self, forKey: .months)
         tracks = try file.decode([String: Song].self, forKey: .tracks)
         imports = try file.decodeIfPresent([Imported].self, forKey: .imports) ?? []
+        daily = try file.decodeIfPresent([Day].self, forKey: .daily) ?? []
         let oldest = file.contains(.imports) ? nil : months.last.flatMap { Calendar.autoupdatingCurrent.date(from: DateComponents(year: $0.key.year, month: $0.key.month)) }
         since = try file.decodeIfPresent(Date.self, forKey: .since) ?? oldest
     }

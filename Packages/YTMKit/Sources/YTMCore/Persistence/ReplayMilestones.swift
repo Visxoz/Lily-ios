@@ -44,22 +44,17 @@ extension ReplayStats {
 
     /// `count` songs at most
     public func milestones(now: Date, calendar: Calendar, top count: Int) -> ReplayMilestones {
-        // Days since a fixed midnight to midday, so a run crosses months and years and a clock change moves none
-        let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
-        func number(_ year: Int?, _ month: Int?, _ day: Int?) -> Int? {
-            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)).flatMap { calendar.dateComponents([.day], from: start, to: $0).day }
-        }
         let plays = playsByID()
         var seconds = 0
         var days = Set<Int>()
         for month in months {
             seconds += month.total.seconds
             // A month's days run on from its first, so the calendar is asked once
-            guard let firstDay = number(month.key.year, month.key.month, 1) else { continue }
+            guard let firstDay = Self.dayNumber(year: month.key.year, month: month.key.month, day: 1, calendar: calendar) else { continue }
             for (index, heard) in month.days.enumerated() where heard > 0 { days.insert(firstDay + index) }
         }
         let parts = calendar.dateComponents([.year, .month, .day], from: now)
-        let today = number(parts.year, parts.month, parts.day) ?? 0
+        let today = Self.dayNumber(year: parts.year, month: parts.month, day: parts.day, calendar: calendar) ?? 0
         var back = days.contains(today) ? today : today - 1
         var streak = 0
         while days.contains(back) {
