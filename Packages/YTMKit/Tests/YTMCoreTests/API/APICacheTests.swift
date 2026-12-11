@@ -310,6 +310,20 @@ import Testing
         let lyricsRuns = await lyricsGate.runs
         #expect(ratingRuns == 1 && lyricsRuns == 0)
 
+        // A rating the last account started is never joined after an account change
+        let oldAccountGate = CallGate()
+        let oldAccountRating = Task {
+            try await cache.coalesceRating(for: "vidSwap") {
+                await oldAccountGate.enter()
+                return (.like, nil)
+            }
+        }
+        while await oldAccountGate.runs == 0 { await Task.yield() }
+        cache.clearAccountState()
+        #expect(try await cache.coalesceRating(for: "vidSwap") { (.dislike, nil) } == .dislike)
+        await oldAccountGate.open()
+        #expect(try await oldAccountRating.value == .like)
+
         // When rating fails, lyricsBrowseId falls back cleanly to its own /next
         let failGate = CallGate()
         let fallbackGate = CallGate()

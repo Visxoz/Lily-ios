@@ -296,11 +296,8 @@ public actor ScrobbleService {
     static func fetch(_ request: URLRequest, allowsConstrained: Bool = true) async throws -> (Data, Int) {
         let request = try prepared(request, allowsConstrained: allowsConstrained)
         do {
-            let (data, response) = try await HTTP.api.data(for: request, delegate: NoRedirects.shared)
-            guard let status = (response as? HTTPURLResponse)?.statusCode else {
-                throw Failure.failed("The answer couldn't be read.")
-            }
-            return (data, status)
+            let (data, response) = try await HTTP.unredirected(request)
+            return (data, response.statusCode)
         } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
             throw Failure.failed(YTMError(error).message)

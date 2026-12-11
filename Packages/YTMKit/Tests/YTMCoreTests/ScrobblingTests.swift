@@ -22,7 +22,7 @@ import Testing
     }
 
     @Test func encodesFormsAsBrowsersDo() {
-        let body = LastFMAPI.form([("a b", "Jóga&Co =1*~"), ("x", "")])
+        let body = HTTP.formEncoded([("a b", "Jóga&Co =1*~"), ("x", "")])
         #expect(String(decoding: body, as: UTF8.self) == "a+b=J%C3%B3ga%26Co+%3D1%2A%7E&x=")
     }
 

@@ -6,6 +6,7 @@ import Testing
     private static let allMasks: [(name: String, mask: String)] = [
         ("browse(auth)", FieldMasks.browse(authenticated: true)),
         ("browse(anon)", FieldMasks.browse(authenticated: false)),
+        ("homeContinuation", FieldMasks.homeContinuation),
         ("moodsAndGenres", FieldMasks.moodsAndGenres),
         ("genrePage", FieldMasks.genrePage),
         ("browsePage(auth)", FieldMasks.browsePage(authenticated: true)),
@@ -173,8 +174,10 @@ import Testing
             #expect(!mask.contains("playNavigationEndpoint.watchEndpoint(videoId,playlistId"), "\(name) asks for playlistId on playNav")
         }
         // Signed-in Home keeps watchEndpoint.playlistId on flexColumns for HomeFeed.isSongMixes
-        let homeRows = Self.bodies(after: "musicResponsiveListItemRenderer(", in: FieldMasks.browse(authenticated: true))
-        #expect(!homeRows.isEmpty && homeRows.allSatisfy { $0.contains("watchEndpoint(videoId,playlistId,") })
+        for mask in [FieldMasks.browse(authenticated: true), FieldMasks.homeContinuation] {
+            let homeRows = Self.bodies(after: "musicResponsiveListItemRenderer(", in: mask)
+            #expect(!homeRows.isEmpty && homeRows.allSatisfy { $0.contains("watchEndpoint(videoId,playlistId,") })
+        }
         // Non-Home rows omit watchEndpoint.playlistId completely
         for mask in [
             FieldMasks.browse(authenticated: false),
@@ -192,5 +195,20 @@ import Testing
         #expect(!FieldMasks.searchTopResult.contains("watchPlaylistEndpoint"))
         // Artist radio button reads only playlistId from either endpoint
         #expect(FieldMasks.artist(authenticated: false).contains("startRadioButton.buttonRenderer.navigationEndpoint(watchEndpoint.playlistId,watchPlaylistEndpoint.playlistId)"))
+    }
+
+    @Test func browseFirstPagesAndHomeContinuationsEachSendOnlyTheirOwnShape() {
+        let firstPage = "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer(continuations.nextContinuationData.continuation,"
+        for authenticated in [true, false] {
+            let browse = FieldMasks.browse(authenticated: authenticated)
+            #expect(browse.contains(firstPage), "a first page keeps its shelves and the token to the next")
+            #expect(!browse.contains("continuationContents"))
+            #expect(browse.components(separatedBy: "musicCarouselShelfRenderer(").count == 2, "one shelf list, not two")
+        }
+        let continuation = FieldMasks.homeContinuation
+        #expect(continuation.hasPrefix("responseContext(visitorData,serviceTrackingParams),"))
+        #expect(continuation.contains("continuationContents.sectionListContinuation(continuations.nextContinuationData.continuation,"))
+        #expect(!continuation.contains("singleColumnBrowseResultsRenderer"))
+        #expect(continuation.components(separatedBy: "musicCarouselShelfRenderer(").count == 2, "one shelf list, not two")
     }
 }

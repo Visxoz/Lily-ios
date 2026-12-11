@@ -31,4 +31,11 @@ import Testing
         #expect([UInt8]([0x00, 0x0f, 0xa0, 0xff]).hex == "000fa0ff")
         #expect([UInt8]().hex.isEmpty)
     }
+
+    @Test func base64URLIsUrlSafeUnpaddedAndRoundTrips() {
+        let bytes = Data([0xFB, 0xFF])
+        #expect(bytes.base64URLEncodedString() == "-_8")
+        #expect(Data(base64URLEncoded: bytes.base64URLEncodedString()) == bytes)
+        #expect(Data().base64URLEncodedString().isEmpty)
+    }
 }

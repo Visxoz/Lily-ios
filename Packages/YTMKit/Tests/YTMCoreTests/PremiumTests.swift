@@ -219,6 +219,64 @@ private func trimmed(_ player: String) throws -> String {
         #expect(PlayerScript.isUnreadable("00000013", in: relaunched))
     }
 
+    @Test func unreadablePlayersHoldOnlyForTheBuildThatFoundThem() throws {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-unreadable-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory, build: "1.0")
+        PlayerScript.markUnreadable("0000abcd", in: store)
+        #expect(store.exists(.playerUnreadable))
+        #expect(PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.0")))
+        #expect(!PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.1")), "an update's trimmer may read it")
+
+        try JSONEncoder().encode(["0000abcd"]).write(to: directory.appending(path: "player-unreadable.json"))
+        #expect(!PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.0")), "an unstamped older list is dropped")
+    }
+
+    @Test func aWarmUpRefusedOnLowDataModeNeitherBacksOffNorFailsPlayback() async throws {
+        let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-ldm-\(UUID().uuidString)"))
+        let script = PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "")
+        let refused = HTTP.surfaced(URLError(.notConnectedToInternet, userInfo: [
+            NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.constrained.rawValue,
+        ]))
+        let scripts = PlayerScripts { _, _, speculative in
+            if speculative { throw refused }
+            return script
+        }
+        await scripts.prepare(store: store)
+        #expect(try await scripts.player(store: store).id == "0000abcd", "no back-off from the warm-up's refusal")
+
+        // Any other failure of the warm-up backs off
+        let offline = PlayerScripts { _, _, speculative in
+            if speculative { throw YTMError.offline }
+            return script
+        }
+        await offline.prepare(store: store)
+        await #expect(throws: YTMError.playerUnprepared) { try await offline.player(store: store) }
+
+        // Playback asking while a warm-up is under way is not bound by its refusal
+        let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+        let (gate, release) = AsyncStream.makeStream(of: Void.self)
+        let joined = PlayerScripts { _, _, speculative in
+            guard speculative else { return script }
+            enter.yield()
+            for await _ in gate { break }
+            throw refused
+        }
+        let warming = Task { await joined.prepare(store: store) }
+        var entries = entered.makeAsyncIterator()
+        _ = await entries.next()
+        #expect(try await releasingThenPlaying(joined, store: store, release: release).id == "0000abcd")
+        await warming.value
+    }
+
+    /// Opens the gate and asks in one turn of the actor, which the refused warm-up needs to clear `loading`, so playback joins it
+    private func releasingThenPlaying(
+        _ scripts: isolated PlayerScripts, store: FileStore, release: AsyncStream<Void>.Continuation
+    ) async throws -> PlayerScript {
+        release.yield()
+        return try await scripts.player(store: store)
+    }
+
     @Test func requestsAlwaysHintHTTP3AndOnlySpeculativePreparesOptOutOfConstrainedLinks() async throws {
         let onDemand = try PlayerScript.makeRequest("https://www.youtube.com/iframe_api", speculative: false)
         let speculative = try PlayerScript.makeRequest("https://www.youtube.com/iframe_api", speculative: true)
@@ -269,43 +327,9 @@ private func trimmed(_ player: String) throws -> String {
     }
 }
 
-private final class PlayerStub: URLProtocol {
-    struct Reply: Sendable {
-        let status: Int
-        let headers: [String: String]
-        let body: Data
-    }
-
-    static let replies = Mutex<[Reply]>([])
-
-    static func reset(_ replies: [Reply]) {
-        self.replies.withLock { $0 = replies }
-    }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
-    override func startLoading() {
-        let reply = Self.replies.withLock { $0.isEmpty ? Reply(status: 500, headers: [:], body: Data()) : $0.removeFirst() }
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)
-        else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if !reply.body.isEmpty { client?.urlProtocol(self, didLoad: reply.body) }
-        client?.urlProtocolDidFinishLoading(self)
-    }
-}
-
-@Suite(.serialized) struct PlayerScriptLoadTests {
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [PlayerStub.self]
-        return URLSession(configuration: config)
-    }()
+@Suite(.serialized) struct PlayerScriptLoadTests: StubbedSuite {
+    static let stub = StubLog()
+    private let session = StubServer<PlayerScriptLoadTests>.session
 
     @Test func validatesAndClearsIframeETagAcross200And304() async throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-player-etag-\(UUID().uuidString)")
@@ -314,7 +338,7 @@ private final class PlayerStub: URLProtocol {
         let iframeBody = Data(#"trustedScriptURL("https:\/\/www.youtube.com\/s\/player\/1234abcd\/www-widgetapi.vflset")"#.utf8)
         let kept = PlayerScript(id: "1234abcd", signatureTimestamp: 20_000, code: "ok", checkedAt: .now, iframeEtag: "\"e1\"")
 
-        PlayerStub.reset([
+        Self.stub.reset([
             // 304 with invalid ETag preserves previous ETag
             .init(status: 304, headers: ["ETag": ""], body: Data()),
             // 304 with valid new ETag updates it
@@ -370,7 +394,8 @@ private final class PlayerStub: URLProtocol {
         let replaced = try await runner.solve(Self.countingScript + "\n// v2", n: "c", signature: nil)
         #expect(replaced == Solver.Solution(n: "1:c", signature: nil), "a new script starts a fresh context")
 
-        await runner.evict()
+        // Queued on the runner's serial queue ahead of the next solve
+        runner.drop()
         let afterEvict = try await runner.solve(Self.countingScript + "\n// v2", n: "d", signature: nil)
         #expect(afterEvict == Solver.Solution(n: "1:d", signature: nil), "eviction drops the cached context")
     }
@@ -402,19 +427,11 @@ private final class PlayerStub: URLProtocol {
     }
 
     @Test func evictsTheWarmedContextAfterGoingIdle() async throws {
-        let (evicted, markEvicted) = AsyncStream.makeStream(of: Void.self)
-        defer { markEvicted.finish() }
-        let runner = Solver.Runner(idleTimeout: .seconds(1)) { markEvicted.yield() }
+        let runner = Solver.Runner(idleTimeout: .milliseconds(500))
         #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
         #expect(try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil))
-        var iterator = evicted.makeAsyncIterator()
-        let timeout = Task {
-            try? await Task.sleep(for: .seconds(5))
-            markEvicted.finish()
-        }
-        let didEvict = await iterator.next() != nil
-        timeout.cancel()
-        #expect(didEvict, "idle timeout fires")
+        // Well past the timeout, so its eviction is queued ahead of the next solve
+        try await Task.sleep(for: .seconds(2))
         #expect(
             try await runner.solve(Self.countingScript, n: "c", signature: nil) == Solver.Solution(n: "1:c", signature: nil),
             "idle timeout drops the context"

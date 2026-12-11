@@ -74,7 +74,7 @@ public enum AutoEq {
             guard let text = try await HTTP.body(of: request, session: session, allowing: HTTP.githubFiles, limit: profileLimit),
                   let parsed = gains(in: String(decoding: text, as: UTF8.self))
             else { throw unreadProfile }
-            gainCache.withLock { _ = $0.set(parsed, for: model.path) }
+            gainCache.withLock { $0.set(parsed, for: model.path) }
             return parsed
         }
     }

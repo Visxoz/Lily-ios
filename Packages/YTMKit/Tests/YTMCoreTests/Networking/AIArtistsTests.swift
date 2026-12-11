@@ -3,48 +3,11 @@ import Synchronization
 import Testing
 @testable import YTMCore
 
-private final class AIArtistsServer: URLProtocol {
-    struct Reply: Sendable {
-        let status: Int
-        let headers: [String: String]
-        let body: Data
-    }
-
-    static let replies = Mutex<[Reply]>([])
-    static let seenRequests = Mutex<[URLRequest]>([])
-
-    static func reset(_ replies: [Reply]) {
-        self.replies.withLock { $0 = replies }
-        seenRequests.withLock { $0 = [] }
-    }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
-    override func startLoading() {
-        Self.seenRequests.withLock { $0.append(request) }
-        let reply = Self.replies.withLock { $0.isEmpty ? Reply(status: 500, headers: [:], body: Data()) : $0.removeFirst() }
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)
-        else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if !reply.body.isEmpty { client?.urlProtocol(self, didLoad: reply.body) }
-        client?.urlProtocolDidFinishLoading(self)
-    }
-}
-
-@Suite(.serialized) struct AIArtistsTests {
+@Suite(.serialized) struct AIArtistsTests: StubbedSuite {
+    static let stub = StubLog()
     private static let long = "artist,id\n" + (0..<AIArtists.minNames).map { "Artist \($0),\($0)\n" }.joined()
 
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [AIArtistsServer.self]
-        return URLSession(configuration: config)
-    }()
+    private let session = StubServer<AIArtistsTests>.session
 
     @Test func readsNamesButNeverAShortList() {
         let csv = "artist,id\n Aria Vale\u{3000},1a\nSmith, Jones,2b\n,3c\nno id\r\nLast,4d\n"
@@ -80,7 +43,7 @@ private final class AIArtistsServer: URLProtocol {
         let store = FileStore(directory: dir)
         let file = store.aiArtists
 
-        AIArtistsServer.reset([
+        Self.stub.reset([
             .init(status: 200, headers: ["ETag": "\"v1\""], body: Data(Self.long.utf8)),
             .init(status: 304, headers: ["ETag": "\"v1\""], body: Data()),
         ])
@@ -93,7 +56,7 @@ private final class AIArtistsServer: URLProtocol {
         #expect(refreshed.listed.count == AIArtists.minNames && refreshed.due == AIArtists.freshFor)
         #expect(file.timeLeft(under: AIArtists.freshFor) > .seconds(23 * 60 * 60), "304 touches cached CSV")
 
-        let requests = AIArtistsServer.seenRequests.withLock(\.self)
+        let requests = Self.stub.seenRequests.withLock(\.self)
         try #require(requests.count == 2)
         #expect(requests[0].value(forHTTPHeaderField: "If-None-Match") == nil)
         #expect(requests[0].allowsConstrainedNetworkAccess)

@@ -128,7 +128,7 @@ enum MotionLookup {
         guard let error = error as? YTMError else { return false }
         switch error.kind {
         case .network:
-            return error != .offline
+            return error != .offline && !error.constrained
         case .http:
             return error.status != 429
         default:

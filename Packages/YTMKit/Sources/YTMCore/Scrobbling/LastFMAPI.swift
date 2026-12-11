@@ -37,11 +37,6 @@ enum LastFMAPI {
         params.append(("api_sig", md5.finalize().hex))
     }
 
-    /// `application/x-www-form-urlencoded`, shared with other form-posted APIs
-    static func form(_ params: Params) -> Data {
-        HTTP.formEncoded(params)
-    }
-
     @concurrent
     static func call(_ method: String, _ params: Params = [], keys: Keys, allowsConstrained: Bool = true) async throws -> JSON {
         var params = params
@@ -54,7 +49,7 @@ enum LastFMAPI {
         guard let endpoint else { throw Failure.failed("Last.fm's address couldn't be read.") }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
-        request.httpBody = form(params)
+        request.httpBody = HTTP.formEncoded(params)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
 
         let (data, status) = try await ScrobbleService.fetch(request, allowsConstrained: allowsConstrained)

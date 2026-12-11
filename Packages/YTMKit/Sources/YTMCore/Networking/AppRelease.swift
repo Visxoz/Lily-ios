@@ -48,29 +48,20 @@ public enum AppRelease {
         guard let answer = try? await HTTP.conditionalData(for: request, etag: etag, session: session) else {
             return false
         }
-        let freshEtag: (HTTPURLResponse) -> String? = { response in
-            response.value(forHTTPHeaderField: "ETag").flatMap { ETagStore.isValid($0) ? $0 : nil }
-        }
+        let tag: String
+        let freshEtag: String?
         switch answer {
         case .notModified(let response):
-            guard let tag = cached?.latestTag else { return false }
-            let updated = CachedCheck(
-                etag: freshEtag(response) ?? cached?.etag,
-                checkedAt: now,
-                latestTag: tag
-            )
-            save(updated, to: cacheFile)
-            return isNewer(tag, than: version)
+            guard let known = cached?.latestTag else { return false }
+            tag = known
+            freshEtag = ETagStore.etag(of: response) ?? cached?.etag
         case .modified(let data, let response):
-            guard let tag = (try? JSON(data: data))?["tag_name"].string else { return false }
-            let updated = CachedCheck(
-                etag: freshEtag(response),
-                checkedAt: now,
-                latestTag: tag
-            )
-            save(updated, to: cacheFile)
-            return isNewer(tag, than: version)
+            guard let found = (try? JSON(data: data))?["tag_name"].string else { return false }
+            tag = found
+            freshEtag = ETagStore.etag(of: response)
         }
+        save(CachedCheck(etag: freshEtag, checkedAt: now, latestTag: tag), to: cacheFile)
+        return isNewer(tag, than: version)
     }
 
     private static func save(_ state: CachedCheck, to file: URL) {

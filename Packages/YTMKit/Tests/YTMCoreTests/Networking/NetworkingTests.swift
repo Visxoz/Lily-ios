@@ -266,40 +266,6 @@ import zlib
     }
 }
 
-private final class ConditionalStub: URLProtocol {
-    struct Reply: Sendable {
-        let status: Int
-        let headers: [String: String]
-        let body: Data
-    }
-
-    static let replies = Mutex<[Reply]>([])
-    static let seenRequests = Mutex<[URLRequest]>([])
-
-    static func reset(_ replies: [Reply]) {
-        self.replies.withLock { $0 = replies }
-        seenRequests.withLock { $0 = [] }
-    }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
-    override func startLoading() {
-        Self.seenRequests.withLock { $0.append(request) }
-        let reply = Self.replies.withLock { $0.isEmpty ? Reply(status: 500, headers: [:], body: Data()) : $0.removeFirst() }
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)
-        else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if !reply.body.isEmpty { client?.urlProtocol(self, didLoad: reply.body) }
-        client?.urlProtocolDidFinishLoading(self)
-    }
-}
-
 private func gunzip(_ data: Data) -> Data? {
     guard !data.isEmpty else { return nil }
     var stream = z_stream()
@@ -334,16 +300,13 @@ private func gunzip(_ data: Data) -> Data? {
     return status == Z_STREAM_END ? output : nil
 }
 
-@Suite(.serialized) struct ConditionalHTTPAndReleaseTests {
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [ConditionalStub.self]
-        return URLSession(configuration: config)
-    }()
+@Suite(.serialized) struct ConditionalHTTPAndReleaseTests: StubbedSuite {
+    static let stub = StubLog()
+    private let session = StubServer<ConditionalHTTPAndReleaseTests>.session
 
     @Test func conditionalDataHandles200And304WithAndWithoutLimit() async throws {
         let url = try #require(URL(string: "https://api.github.com/repos/Visxoz/Lily-ios/releases/latest"))
-        ConditionalStub.reset([
+        Self.stub.reset([
             .init(status: 200, headers: ["ETag": "\"tag-1\""], body: Data("hello".utf8)),
             .init(status: 304, headers: ["ETag": "\"tag-1\""], body: Data()),
             .init(status: 304, headers: ["ETag": "\"tag-1\""], body: Data()),
@@ -380,7 +343,7 @@ private func gunzip(_ data: Data) -> Data? {
             _ = try await HTTP.conditionalData(for: URLRequest(url: blocked), etag: nil, session: session)
         }
 
-        let seen = ConditionalStub.seenRequests.withLock(\.self)
+        let seen = Self.stub.seenRequests.withLock(\.self)
         try #require(seen.count == 4)
         #expect(seen[0].value(forHTTPHeaderField: "If-None-Match") == nil)
         #expect(seen[1].value(forHTTPHeaderField: "If-None-Match") == "\"tag-1\"")
@@ -421,7 +384,7 @@ private func gunzip(_ data: Data) -> Data? {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("not-json".utf8).write(to: cache)
 
-        ConditionalStub.reset([
+        Self.stub.reset([
             .init(status: 200, headers: ["ETag": "\"rel-1\""], body: Data(#"{"tag_name":"v1.2.0"}"#.utf8)),
             .init(status: 304, headers: ["ETag": "\"rel-1\""], body: Data()),
         ])
@@ -430,21 +393,21 @@ private func gunzip(_ data: Data) -> Data? {
         // Within 24 hours: zero network calls
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: start.addingTimeInterval(3_600)))
         #expect(await !AppRelease.hasUpdate(current: "1.2.0", cacheFile: cache, session: session, now: start.addingTimeInterval(3_600)))
-        #expect(ConditionalStub.seenRequests.withLock(\.self).count == 1)
+        #expect(Self.stub.seenRequests.withLock(\.self).count == 1)
 
         // Past 24 hours: sends If-None-Match and refreshes timestamp on 304
         let nextDay = start.addingTimeInterval(25 * 3_600)
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay))
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay.addingTimeInterval(600)))
 
-        let seen = ConditionalStub.seenRequests.withLock(\.self)
+        let seen = Self.stub.seenRequests.withLock(\.self)
         try #require(seen.count == 2)
         #expect(!seen[0].allowsConstrainedNetworkAccess)
         #expect(seen[1].value(forHTTPHeaderField: "If-None-Match") == "\"rel-1\"")
         #expect(!seen[1].allowsConstrainedNetworkAccess)
 
         // An invalid ETag on 304 preserves the cached ETag rather than replacing it
-        ConditionalStub.reset([
+        Self.stub.reset([
             .init(status: 304, headers: ["ETag": ""], body: Data()),
             .init(status: 304, headers: ["ETag": "\"rel-2\""], body: Data()),
         ])
@@ -467,7 +430,7 @@ private func gunzip(_ data: Data) -> Data? {
         let log = Logger(subsystem: "Lily", category: "Tests")
         let unread = YTMError(.parse, "unread")
 
-        ConditionalStub.reset([
+        Self.stub.reset([
             .init(status: 200, headers: ["ETag": "\"v1\""], body: Data("ok".utf8)),
             .init(status: 304, headers: ["ETag": ""], body: Data()),
             .init(status: 304, headers: ["ETag": "bad\u{07}etag"], body: Data()),
@@ -493,7 +456,7 @@ private func gunzip(_ data: Data) -> Data? {
 
     @Test func httpBodyRespectsSessionAllowingAndLimit() async throws {
         let url = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/eq.txt"))
-        ConditionalStub.reset([
+        Self.stub.reset([
             .init(status: 200, headers: [:], body: Data("abcd".utf8)),
             .init(status: 200, headers: [:], body: Data("abcde".utf8)),
         ])
@@ -516,7 +479,7 @@ private func gunzip(_ data: Data) -> Data? {
 
         // watchesSession: false with default takesCookies: true rotates Set-Cookie without firing signInLost
         let signedOutPayload = Data(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]}}"#.utf8)
-        ConditionalStub.reset([
+        Self.stub.reset([
             .init(status: 200, headers: ["Set-Cookie": "SIDCC=rot1; Domain=.youtube.com; Path=/"], body: signedOutPayload),
             .init(status: 200, headers: ["Set-Cookie": "SIDCC=rot2; Domain=.youtube.com; Path=/"], body: Data("{}".utf8)),
         ])
@@ -664,16 +627,10 @@ private final class ChunkStub: URLProtocol {
             _ = try await HTTP.chunks(for: URLRequest(url: blocked), session: session)
         }
 
-        let extraURL = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/a.txt"))
+        let githubFile = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/a.txt"))
         await #expect(throws: YTMError.blocked) {
-            _ = try await HTTP.chunks(for: URLRequest(url: extraURL), session: session)
+            _ = try await HTTP.chunks(for: URLRequest(url: githubFile), session: session)
         }
-        ChunkStub.reset([.chunks(status: 200, headers: [:], parts: [Data("ok".utf8)])])
-        var extraData = Data()
-        for try await chunk in try await HTTP.chunks(for: URLRequest(url: extraURL), session: session, allowing: HTTP.githubFiles) {
-            extraData += chunk
-        }
-        #expect(extraData == Data("ok".utf8))
     }
 }
 

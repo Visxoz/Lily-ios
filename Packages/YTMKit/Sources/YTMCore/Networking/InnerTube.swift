@@ -322,11 +322,10 @@ actor VisitorData {
         keep(candidate)
     }
 
-    /// The ID belongs to the account it was sent with; the next request fetches another.
+    /// The ID belongs to the account it was sent with; a fetch on its way still answers its waiters but isn't kept.
     func forget() {
         generation += 1
         saved = nil
-        fetching?.cancel()
         fetching = nil
         store.remove(.visitor)
     }

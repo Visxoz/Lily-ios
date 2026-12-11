@@ -13,6 +13,8 @@ public enum StoreFile: String, Sendable {
     case downloads
     /// Library as it last loaded, for the account signed in.
     case library
+    /// The account's library artists, a cache aged by the file's date
+    case libraryArtists = "library-artists"
     /// Lyrics sources and timing set by hand, per song
     case lyrics
     /// Kept out of settings backups
@@ -32,9 +34,8 @@ public enum StoreFile: String, Sendable {
     /// Playlists and saved albums kept on the phone for when signed out
     case locals
 
-    /// Left out of backups as the copies it lists are, so a restore never brings it back without them, and caches
-    /// made again on play
-    var leftOutOfBackups: Bool { self == .files || self == .automix || self == .playerUnreadable }
+    /// The files list, out as its copies are so a restore never brings it back without them, and caches made again
+    var leftOutOfBackups: Bool { self == .files || self == .automix || self == .playerUnreadable || self == .libraryArtists }
 }
 
 /// JSON files in Application Support/Lily/. Writes run in order on one serial queue, atomically, and one overtaken
@@ -50,11 +51,20 @@ public final class FileStore: Sendable {
     private let latest = Mutex<[StoreFile: UInt64]>([:])
     /// Unreadable player versions cached per store, populated and mutated under `queue`
     private let unreadablePlayers = Mutex<[String]?>(nil)
+    /// The app version stamped on the unreadable player list, as a later one's trimmer may read those players
+    private let build: String?
     private static let log = Logger(subsystem: "Lily", category: "FileStore")
 
     /// `directory` is created on the first save.
-    init(directory: URL) {
+    init(directory: URL, build: String? = AppRelease.version) {
         self.directory = directory
+        self.build = build
+    }
+
+    /// The unreadable player versions and the build that found them
+    private struct UnreadablePlayers: Codable, Sendable {
+        let build: String?
+        let ids: [String]
     }
 
     /// Downloaded songs and their artwork, apart from the JSON files.
@@ -92,9 +102,8 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Writes off the caller's thread; of several saves of one file, the last asked for wins.
-    /// `droppingSetAside` removes a copy set aside once this is written
-    public func save<T: Encodable & Sendable>(_ value: T, to file: StoreFile, droppingSetAside: Bool = false) {
+    /// Off the caller's thread, the last asked for winning, `droppingSetAside` dropping a copy set aside, `modifiedAt` dating it
+    public func save<T: Encodable & Sendable>(_ value: T, to file: StoreFile, droppingSetAside: Bool = false, modifiedAt: Date? = nil) {
         let ticket = nextTicket(for: file)
         let url = url(file)
         queue.async {
@@ -103,6 +112,7 @@ public final class FileStore: Sendable {
                 guard try url.save(Self.encoder.encode(value), log: Self.log) else { return }
                 // An atomic write is a new file without the flag
                 if file.leftOutOfBackups { url.excludeFromBackups() }
+                if let modifiedAt { url.touch(at: modifiedAt) }
                 if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
             } catch {
                 Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .public)")
@@ -125,30 +135,28 @@ public final class FileStore: Sendable {
         if let cached = unreadablePlayers.withLock({ $0 }) {
             return cached.contains(id)
         }
-        return queue.sync {
-            if let cached = unreadablePlayers.withLock({ $0 }) {
-                return cached.contains(id)
-            }
-            let loaded = (try? Data(contentsOf: url(.playerUnreadable)))
-                .flatMap { decode([String].self, from: $0, file: .playerUnreadable) } ?? []
-            unreadablePlayers.withLock { $0 = loaded }
-            return loaded.contains(id)
-        }
+        return queue.sync { unreadablePlayerIds().contains(id) }
     }
 
     /// Serialises unreadable player updates with disk persistence so concurrent marks never race
     func markUnreadablePlayer(_ id: String, cap: Int) {
         queue.sync {
-            var ids = unreadablePlayers.withLock { $0 }
-                ?? (try? Data(contentsOf: url(.playerUnreadable)))
-                .flatMap { decode([String].self, from: $0, file: .playerUnreadable) }
-                ?? []
+            var ids = unreadablePlayerIds()
             ids.removeAll { $0 == id }
             ids.append(id)
             if ids.count > cap { ids.removeFirst(ids.count - cap) }
             unreadablePlayers.withLock { $0 = ids }
-            save(ids, to: .playerUnreadable)
+            save(UnreadablePlayers(build: build, ids: ids), to: .playerUnreadable)
         }
+    }
+
+    /// Cached, else this build's list from disk, on `queue`; another build's, or an unstamped older one, is dropped
+    private func unreadablePlayerIds() -> [String] {
+        if let cached = unreadablePlayers.withLock({ $0 }) { return cached }
+        let saved = (try? Data(contentsOf: url(.playerUnreadable))).flatMap { try? JSONDecoder().decode(UnreadablePlayers.self, from: $0) }
+        let ids = saved.flatMap { $0.build == build ? $0.ids : nil } ?? []
+        unreadablePlayers.withLock { $0 = ids }
+        return ids
     }
 
     /// For one saved before it was flagged

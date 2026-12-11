@@ -289,6 +289,6 @@ final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? {
-        request.url.map { HTTP.isAllowed($0) } == true ? request : nil
+        HTTP.allowedRedirect(request)
     }
 }

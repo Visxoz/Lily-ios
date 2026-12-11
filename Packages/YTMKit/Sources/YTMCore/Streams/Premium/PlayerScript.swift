@@ -49,14 +49,12 @@ struct PlayerScript: Codable, Sendable {
                 throw YTMError(.parse, String(localized: "The version of YouTube's player wasn't found."))
             }
             kept.checkedAt = .now
-            if let freshEtag = response.value(forHTTPHeaderField: "ETag"), ETagStore.isValid(freshEtag) {
-                kept.iframeEtag = freshEtag
-            }
+            if let freshEtag = ETagStore.etag(of: response) { kept.iframeEtag = freshEtag }
             store.save(kept, to: .player)
             return kept
         case .modified(let data, let response):
             iframe = data
-            etag = response.value(forHTTPHeaderField: "ETag").flatMap { ETagStore.isValid($0) ? $0 : nil }
+            etag = ETagStore.etag(of: response)
         }
         guard let id = playerId(inIframeAPI: String(decoding: iframe, as: UTF8.self)) else {
             throw YTMError(.parse, String(localized: "The version of YouTube's player wasn't found."))
@@ -153,7 +151,7 @@ actor PlayerScripts {
 
     private var current: (script: PlayerScript, check: Check)?
     /// Callers await it only while no player is known.
-    private var loading: Task<PlayerScript, any Error>?
+    private var loading: (task: Task<PlayerScript, any Error>, speculative: Bool)?
     private var failed: ContinuousClock.Instant?
     /// A stand-in for `PlayerScript.load` in tests.
     private let fetch: @Sendable (FileStore, PlayerScript?, Bool) async throws -> PlayerScript
@@ -196,7 +194,17 @@ actor PlayerScripts {
         if backingOff {
             throw YTMError.playerUnprepared
         }
-        return try await (loading ?? refresh(store: store, speculative: speculative)).value
+        guard let loading else { return try await refresh(store: store, speculative: speculative).value }
+        do {
+            return try await loading.task.value
+        } catch where loading.speculative && !speculative && Self.isConstrained(error) {
+            // Low Data Mode refused the warm-up, which a request made for playback is allowed
+            return try await player(store: store)
+        }
+    }
+
+    private static func isConstrained(_ error: any Error) -> Bool {
+        (error as? YTMError)?.constrained == true
     }
 
     /// The task can't run before `loading` is set, as the actor is busy until this returns.
@@ -219,12 +227,13 @@ actor PlayerScripts {
                 failed = nil
                 return script
             } catch {
-                failed = .now
+                // A warm-up kept off Low Data Mode fails there, which says nothing of the player
+                if !(speculative && Self.isConstrained(error)) { failed = .now }
                 Logger.premium.error("could not prepare the player: \(error.localizedDescription, privacy: .public)")
                 throw error
             }
         }
-        loading = task
+        loading = (task, speculative)
         return task
     }
 

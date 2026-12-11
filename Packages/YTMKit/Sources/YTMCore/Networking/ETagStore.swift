@@ -31,6 +31,11 @@ enum ETagStore {
         // Check UTF-8 bytes so a "\r\n" grapheme cluster or control byte cannot reach a header
         !value.isEmpty && value.utf8.count <= maxLength && !value.utf8.contains { ($0 < 0x20 && $0 != 0x09) || $0 == 0x7F }
     }
+
+    /// The response's ETag, nil unless fit to send back
+    static func etag(of response: HTTPURLResponse) -> String? {
+        response.value(forHTTPHeaderField: "ETag").flatMap { isValid($0) ? $0 : nil }
+    }
 }
 
 extension HTTP {
@@ -57,14 +62,14 @@ extension HTTP {
         case .notModified(let http):
             guard let existing else { throw unread }
             file.touch()
-            if let updated = http.value(forHTTPHeaderField: "ETag"), ETagStore.isValid(updated), updated != etag {
+            if let updated = ETagStore.etag(of: http), updated != etag {
                 ETagStore.save(updated, for: file)
             }
             return existing
         case .modified(let data, let http):
             guard let parsed = parse(data) else { throw unread }
             if file.save(data, log: log) {
-                ETagStore.save(http.value(forHTTPHeaderField: "ETag"), for: file)
+                ETagStore.save(ETagStore.etag(of: http), for: file)
             }
             return parsed
         }

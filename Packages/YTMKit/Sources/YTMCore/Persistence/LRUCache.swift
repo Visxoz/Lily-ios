@@ -34,8 +34,11 @@ package struct LRUCache<Key: Hashable, Value> {
     }
 
     package var count: Int { index.count }
-    package var isEmpty: Bool { index.isEmpty }
-    var slotCount: Int { nodes.count }
+
+    /// The least recently used key, without walking the list
+    package var oldestKey: Key? {
+        head.flatMap { nodes[$0].entry?.key }
+    }
 
     /// Oldest key first, most recently used key last
     package var keys: [Key] {
@@ -60,24 +63,25 @@ package struct LRUCache<Key: Hashable, Value> {
         return nodes[slot].entry?.value
     }
 
-    @discardableResult
-    package mutating func set(_ value: Value, for key: Key) -> [(Key, Value)] {
+    package mutating func set(_ value: Value, for key: Key) {
         if let slot = index[key] {
             nodes[slot].entry?.value = value
             moveToTail(slot)
-            return []
+            return
         }
-        var evicted: [(Key, Value)] = []
         // Evict before allocating so recycled slots keep `nodes` bounded by `limit`
         while index.count >= limit, let oldest = head {
-            if let removed = release(oldest) {
-                evicted.append(removed)
-            }
+            _ = release(oldest)
         }
         let slot = allocate(key: key, value: value)
         index[key] = slot
         appendTail(slot)
-        return evicted
+    }
+
+    /// As `set`, first dropping every `stale` entry when a new key finds it full, so eviction spares a live one
+    package mutating func set(_ value: Value, for key: Key, purging stale: (Value) -> Bool) {
+        if index.count >= limit, index[key] == nil { removeAll { stale($1) } }
+        set(value, for: key)
     }
 
     @discardableResult
@@ -102,13 +106,6 @@ package struct LRUCache<Key: Hashable, Value> {
                 _ = release(slot)
             }
             cursor = next
-        }
-    }
-
-    /// Drops entries from oldest while `predicate` holds, stopping at the first survivor
-    package mutating func evict(while predicate: (Key, Value) -> Bool) {
-        while let oldest = head, let entry = nodes[oldest].entry, predicate(entry.key, entry.value) {
-            _ = release(oldest)
         }
     }
 

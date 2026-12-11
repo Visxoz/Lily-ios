@@ -47,12 +47,6 @@ enum LRCLIB {
         return lookup(json, for: track)
     }
 
-    /// Nil unless the answer is the track's song and has words, LRCLIB gives its nearest record within a
-    /// couple of seconds, which can be another song altogether
-    static func lyrics(_ data: Data, for track: Track) -> Lyrics? {
-        if case .lyrics(let found) = lookup(data, for: track) { found } else { nil }
-    }
-
     /// The first timed record of the track's song in a search's results, else the first untimed one
     static func lyrics(searched data: Data, for track: Track) -> Lyrics? {
         guard let json = try? JSON(data: data) else { return nil }

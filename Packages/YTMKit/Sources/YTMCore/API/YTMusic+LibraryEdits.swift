@@ -248,12 +248,7 @@ extension PlaylistOption {
         return playlists.array.compactMap { item in
             let option = item["playlistAddToOptionRenderer"]
             guard let id = option["playlistId"].string, let title = option["title"].text else { return nil }
-            return PlaylistOption(
-                id: id,
-                title: title,
-                thumbnail: Thumbnail.pick(option["thumbnail", "thumbnails"], edge: Thumbnail.row),
-                contains: option["containsSelectedVideos"].string == "ALL"
-            )
+            return PlaylistOption(id: id, title: title, contains: option["containsSelectedVideos"].string == "ALL")
         }
     }
 }

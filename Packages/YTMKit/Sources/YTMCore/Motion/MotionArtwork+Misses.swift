@@ -39,11 +39,7 @@ extension MotionArtwork {
 
     func recordMiss(_ key: String, now: Date = .now) async {
         await ensureMissesLoaded(now: now)
-        // Drop expired entries before LRU eviction discards a fresh one
-        if misses.count >= Self.missLimit, misses.peek(key) == nil {
-            misses.removeAll { _, date in !Self.isFreshMiss(date, now: now) }
-        }
-        misses.set(now, for: key)
+        misses.set(now, for: key) { !Self.isFreshMiss($0, now: now) }
         scheduleMissSave()
     }
 
@@ -93,21 +89,6 @@ extension MotionArtwork {
     private func missSnapshot() -> [String: Date] {
         misses.keys.reduce(into: [:]) { result, key in
             if let date = misses.peek(key) { result[key] = date }
-        }
-    }
-
-    /// Cancels any debounce delay and waits for pending miss-cache writes to land on disk
-    func flushPendingMisses() async {
-        missSaveTask?.cancel()
-        missSaveTask = nil
-        while true {
-            if let saving = missSaving {
-                await saving.value
-            } else if missSavedGeneration != missGeneration {
-                startMissFlush()
-            } else {
-                return
-            }
         }
     }
 

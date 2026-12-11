@@ -230,11 +230,11 @@ import Testing
     }
 
     @Test func cropsBannersAndBuildsCanonicalKeys() {
-        #expect(Thumbnail.cropped("https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj", width: 1152, height: 896)
+        #expect(ImagePipeline.requested("https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj", edge: 896, maxWidth: 1152)
             == "https://lh3.googleusercontent.com/abc=w1152-h896-p-l80-rj")
-        #expect(Thumbnail.cropped("https://yt3.ggpht.com/xyz=s800-c-k-no-rj", width: 768, height: 512)
+        #expect(ImagePipeline.requested("https://yt3.ggpht.com/xyz=s800-c-k-no-rj", edge: 512, maxWidth: 768)
             == "https://yt3.ggpht.com/xyz=w768-h512-p-l80-rj")
-        #expect(Thumbnail.cropped("https://i.ytimg.com/vi/x/hqdefault.jpg", width: 768, height: 512)
+        #expect(ImagePipeline.requested("https://i.ytimg.com/vi/x/hqdefault.jpg", edge: 512, maxWidth: 768)
             == "https://i.ytimg.com/vi/x/hqdefault.jpg")
 
         let expected = "https://lh3.googleusercontent.com/abc"

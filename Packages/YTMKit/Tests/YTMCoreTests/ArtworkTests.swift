@@ -107,6 +107,10 @@ private actor RequestRecorder {
 }
 
 @Suite struct ImagePipelineTests {
+    private func isWide(_ url: String) -> Bool {
+        Thumbnail.fifeIndex(in: url).map { Thumbnail.isWide(normalised: url, eq: $0) } ?? false
+    }
+
     @Test func asksForTheSizeDrawnAndCropsBannersServerSide() {
         let square = "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"
         #expect(ImagePipeline.requestURL(square, edge: 240)?.absoluteString == "https://lh3.googleusercontent.com/abc=w240-h240-l80-rj")
@@ -118,8 +122,8 @@ private actor RequestRecorder {
             == "https://yt3.ggpht.com/avatar=w128-h128-c-l80-rj")
 
         let banner = "https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj"
-        #expect(ImagePipeline.isWide(banner))
-        #expect(ImagePipeline.isWide("https://yt3.ggpht.com/abc=w1440-h600-p-l90-rj"))
+        #expect(isWide(banner))
+        #expect(isWide("https://yt3.ggpht.com/abc=w1440-h600-p-l90-rj"))
         #expect(ImagePipeline.requestURL(banner, edge: 360)?.absoluteString == "https://lh3.googleusercontent.com/abc=h360-l80-rj")
         #expect(ImagePipeline.requestURL(banner, edge: 1020, maxWidth: 1179)?.absoluteString
             == "https://lh3.googleusercontent.com/abc=w1216-h1024-p-l80-rj")
@@ -138,14 +142,14 @@ private actor RequestRecorder {
     }
 
     @Test func thumbnailFastPathMatchesResizableHostsAndRejectsEdgeCases() {
-        #expect(Thumbnail.isResizableHost("https://LH3.GOOGLEUSERCONTENT.COM/abc=w120-h120"))
-        #expect(Thumbnail.isResizableHost("https://googleusercontent.com/abc=w120-h120"))
-        #expect(Thumbnail.isResizableHost("https://ggpht.com/avatar=s88"))
-        #expect(Thumbnail.isResizableHost("//yt3.GGPHT.com:443/avatar=s88"))
-        #expect(!Thumbnail.isResizableHost("https://evilgoogleusercontent.com/a=w120"))
-        #expect(!Thumbnail.isResizableHost("https://googleusercontent.com.evil.com/a=w120"))
-        #expect(!Thumbnail.isResizableHost("https://.googleusercontent.com/a=w120"))
-        #expect(!Thumbnail.isResizableHost("https://i.ytimg.com/vi/x/hqdefault.jpg"))
+        #expect(Thumbnail.fifeIndex(in: "https://LH3.GOOGLEUSERCONTENT.COM/abc=w120-h120") != nil)
+        #expect(Thumbnail.fifeIndex(in: "https://googleusercontent.com/abc=w120-h120") != nil)
+        #expect(Thumbnail.fifeIndex(in: "https://ggpht.com/avatar=s88") != nil)
+        #expect(Thumbnail.fifeIndex(in: "//yt3.GGPHT.com:443/avatar=s88") != nil)
+        #expect(Thumbnail.fifeIndex(in: "https://evilgoogleusercontent.com/a=w120") == nil)
+        #expect(Thumbnail.fifeIndex(in: "https://googleusercontent.com.evil.com/a=w120") == nil)
+        #expect(Thumbnail.fifeIndex(in: "https://.googleusercontent.com/a=w120") == nil)
+        #expect(Thumbnail.fifeIndex(in: "https://i.ytimg.com/vi/x/hqdefault.jpg") == nil)
 
         #expect(Thumbnail.fifeIndex(in: "https://lh3.googleusercontent.com/abc=w120-h120") != nil)
         #expect(Thumbnail.fifeIndex(in: "https://lh3.googleusercontent.com/abc=") == nil)
@@ -160,21 +164,21 @@ private actor RequestRecorder {
             == "https://lh3.googleusercontent.com/a=w240-h240-c-l80-rj")
         #expect(Thumbnail.resized("https://lh3.googleusercontent.com/a=w120-h120-cc-l90-rj", edge: 240)
             == "https://lh3.googleusercontent.com/a=w240-h240-l80-rj")
-        #expect(ImagePipeline.isWide("https://LH3.GOOGLEUSERCONTENT.COM/a=w1440-h600"))
-        #expect(!ImagePipeline.isWide("https://lh3.googleusercontent.com/a=w600-h600-l90-rj"))
+        #expect(isWide("https://LH3.GOOGLEUSERCONTENT.COM/a=w1440-h600"))
+        #expect(!isWide("https://lh3.googleusercontent.com/a=w600-h600-l90-rj"))
     }
 
     @Test func snapsSquareSizesToThreeCanonicalTiers() {
         #expect(ImagePipeline.smallEdge == 128)
         #expect(ImagePipeline.cardEdge == 384)
-        #expect(ImagePipeline.playerEdge == 800)
+        #expect(ImagePipeline.playerEdge == 1080, "Now Playing's 3x artwork is never drawn upscaled")
         for edge in [64, 90, 128, 168] {
             #expect(ImagePipeline.canonicalEdge(for: edge) == ImagePipeline.smallEdge)
         }
         for edge in [169, 216, 288, 337, 384, 468, 480] {
             #expect(ImagePipeline.canonicalEdge(for: edge) == ImagePipeline.cardEdge)
         }
-        for edge in [481, 544, 768, 800, 1080] {
+        for edge in [481, 544, 768, 800, 1062, 1080, 1290] {
             #expect(ImagePipeline.canonicalEdge(for: edge) == ImagePipeline.playerEdge)
         }
     }
@@ -345,7 +349,7 @@ private actor RequestRecorder {
         cache.storeCachedResponse(CachedURLResponse(response: response, data: largeJPEG, userInfo: nil, storagePolicy: .allowed), for: URLRequest(url: largeURL))
         _ = try #require(cache.cachedResponse(for: URLRequest(url: largeURL)))
 
-        // `cachedOnDisk` and `image(for:)` both downsample locally from the cached 800 px tier
+        // `cachedOnDisk` and `image(for:)` both downsample locally from the cached player tier
         let diskSmall = try #require(await pipeline.cachedOnDisk(for: cover, pixelEdge: ImagePipeline.smallEdge))
         #expect((diskSmall.width, diskSmall.height) == (128, 128))
         let card = try #require(await pipeline.image(for: cover, pixelEdge: 468))

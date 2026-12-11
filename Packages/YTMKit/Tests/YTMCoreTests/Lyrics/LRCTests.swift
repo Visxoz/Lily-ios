@@ -54,24 +54,24 @@ import Testing
     @Test func prefersSyncedLyrics() {
         let data = answer(#""instrumental":false,"plainLyrics":"Alpha\nBeta","syncedLyrics":"[00:13.13]Alpha\n[00:16.56]\n[00:27.16]Beta""#)
         let expected = Lyrics(lines: ["Alpha", "♪", "Beta"], starts: [13.13, 16.56, 27.16], source: "Source: LRCLIB")
-        #expect(LRCLIB.lyrics(data, for: track) == expected)
+        #expect(LRCLIB.lookup(data, for: track) == .lyrics(expected))
     }
 
     @Test func fallsBackToPlainLyrics() {
         let data = answer(#""instrumental":false,"plainLyrics":"Alpha\n\nBeta\n","syncedLyrics":null"#)
-        #expect(LRCLIB.lyrics(data, for: track) == Lyrics(lines: ["Alpha", "", "Beta"], source: "Source: LRCLIB"))
+        #expect(LRCLIB.lookup(data, for: track) == .lyrics(Lyrics(lines: ["Alpha", "", "Beta"], source: "Source: LRCLIB")))
     }
 
     @Test func anInstrumentalIsNone() {
-        #expect(LRCLIB.lyrics(answer(#""instrumental":true,"plainLyrics":null,"syncedLyrics":null"#), for: track) == nil)
-        #expect(LRCLIB.lyrics(answer(#""instrumental":true,"plainLyrics":"","syncedLyrics":"[00:00.00]""#), for: track) == nil)
+        #expect(LRCLIB.lookup(answer(#""instrumental":true,"plainLyrics":null,"syncedLyrics":null"#), for: track) == .instrumental)
+        #expect(LRCLIB.lookup(answer(#""instrumental":true,"plainLyrics":"","syncedLyrics":"[00:00.00]""#), for: track) == .instrumental)
     }
 
     @Test func anotherSongIsNone() {
         var other = track
         other.title = "Another Tune Entirely"
-        #expect(LRCLIB.lyrics(answer(#""instrumental":false,"plainLyrics":"Alpha","syncedLyrics":"[00:01.00]Alpha""#), for: other) == nil)
-        #expect(LRCLIB.lyrics(Data("<html></html>".utf8), for: track) == nil, "not JSON")
+        #expect(LRCLIB.lookup(answer(#""instrumental":false,"plainLyrics":"Alpha","syncedLyrics":"[00:01.00]Alpha""#), for: other) == .miss)
+        #expect(LRCLIB.lookup(Data("<html></html>".utf8), for: track) == .miss, "not JSON")
     }
 
     @Test func searchesForTheFirstTimedRecordOfTheSong() {

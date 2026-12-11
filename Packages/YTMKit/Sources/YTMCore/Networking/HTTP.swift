@@ -15,9 +15,7 @@ package enum HTTP {
         // Built-in artwork, such as Liked music's.
         "gstatic.com",
     ]
-    /// On these hosts only: Last.fm's API and sign-in page, ListenBrainz's API, Discord's API and avatar CDN,
-    /// Apple Music's and Spotify's players, APIs and clips, Deezer's search, Tidal's API and clips, the lyrics sites,
-    /// and GitHub's API for Lily's releases
+    /// Exact hosts only: scrobblers, Discord, Apple Music, Spotify, Deezer, Tidal, the lyrics sites and GitHub's API
     private static let hosts: Set<String> = [
         "ws.audioscrobbler.com", "www.last.fm", "api.listenbrainz.org", "api.github.com",
         "discord.com", "cdn.discordapp.com",
@@ -68,6 +66,11 @@ package enum HTTP {
     /// youtube.com or a subdomain: the only hosts sent or let set the account's cookies.
     static func isYouTube(_ host: String?) -> Bool {
         host.map { HostAllowlist.isHost($0, within: "youtube.com") } ?? false
+    }
+
+    /// `request` if a redirect to it may be followed, else nil
+    static func allowedRedirect(_ request: URLRequest) -> URLRequest? {
+        request.url.map { isAllowed($0) } == true ? request : nil
     }
 
     /// Nothing is cached and no cookie is kept: the signed-in Cookie header is set per request from the Keychain.
@@ -148,9 +151,7 @@ package enum HTTP {
             await sign(&signed)
             do {
                 let (data, response) = try await session.data(for: signed)
-                guard let http = response as? HTTPURLResponse else {
-                    throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
-                }
+                guard let http = response as? HTTPURLResponse else { throw YTMError.unreadable }
                 await answered(http)
                 let refused = isStrayRefusal(status: http.statusCode, body: data)
                 refusals?.answered(refused: refused)
@@ -176,7 +177,7 @@ package enum HTTP {
     /// Checks the host and sends `If-None-Match` when given a valid ETag, failing with 413 past `limit`
     static func conditionalData(
         for request: URLRequest, etag: String?, session: URLSession = api,
-        allowing extra: String? = nil, limit: Int? = nil
+        delegate: (any URLSessionTaskDelegate)? = nil, allowing extra: String? = nil, limit: Int? = nil
     ) async throws -> ConditionalData {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
         var request = request
@@ -184,36 +185,35 @@ package enum HTTP {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         do {
-            if let limit {
-                let (bytes, response) = try await session.bytes(for: request)
-                var finished = false
-                // Ends the download only on error or early stop, preserving keep-alive on 304 and EOF
-                defer { if !finished { bytes.task.cancel() } }
-                let (http, notModified) = try checkedConditional(response)
-                if notModified {
-                    finished = true
-                    return .notModified(http)
-                }
-                guard let data = try await body(of: bytes, limit: limit) else { throw YTMError(status: 413) }
-                finished = true
-                return .modified(data, http)
+            guard let limit else {
+                let (data, response) = try await session.data(for: request, delegate: delegate)
+                return try await conditional(response) { data }
             }
-            let (data, response) = try await session.data(for: request)
-            let (http, notModified) = try checkedConditional(response)
-            if notModified { return .notModified(http) }
-            return .modified(data, http)
+            let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+            do {
+                // A 304 is left to end by itself, keeping the connection alive
+                return try await conditional(response) {
+                    guard let data = try await whole(bytes, limit: limit) else { throw YTMError(status: 413) }
+                    return data
+                }
+            } catch {
+                bytes.task.cancel()
+                throw error
+            }
         } catch let error as URLError {
             throw surfaced(error)
         }
     }
 
-    private static func checkedConditional(_ response: URLResponse) throws -> (http: HTTPURLResponse, notModified: Bool) {
-        guard let http = response as? HTTPURLResponse else {
-            throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
-        }
-        if http.statusCode == 304 { return (http, true) }
+    /// `body` read only for a 2xx, failing on any status but 304
+    private static func conditional(
+        _ response: URLResponse, body: () async throws -> Data
+    ) async throws -> ConditionalData {
+        guard let http = response as? HTTPURLResponse else { throw YTMError.unreadable }
+        if http.statusCode == 304 { return .notModified(http) }
         guard (200..<300).contains(http.statusCode) else { throw YTMError(status: http.statusCode) }
-        return (http, false)
+        let data = try await body()
+        return .modified(data, http)
     }
 
     /// Not retried, `allowing` admits one more host but not its redirects
@@ -237,15 +237,15 @@ package enum HTTP {
         }
     }
 
-    /// Streams response chunks directly after validating status, `allowing` admitting one more host but not its redirects
+    /// Streams response chunks directly after validating status
     package static func chunks(
-        for request: URLRequest, session: URLSession = api, allowing extra: String? = nil,
+        for request: URLRequest, session: URLSession = api,
         answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> AsyncThrowingStream<Data, any Error> {
-        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
+        guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
         let task = session.dataTask(with: request)
-        let delegate = ChunkStreamDelegate(stream: continuation, extra: extra, answered: answered)
+        let delegate = ChunkStreamDelegate(stream: continuation, answered: answered)
         task.delegate = delegate
         continuation.onTermination = { termination in
             if case .cancelled = termination { task.cancel() }
@@ -289,11 +289,15 @@ package enum HTTP {
     static func body(
         of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, limit: Int
     ) async throws -> Data? {
-        let stream = try await bytes(for: request, session: session, allowing: extra)
+        try await whole(bytes(for: request, session: session, allowing: extra), limit: limit)
+    }
+
+    /// `body(of:limit:)`, its download ended unless read to the end
+    private static func whole(_ stream: URLSession.AsyncBytes, limit: Int) async throws -> Data? {
         var finished = false
         defer { if !finished { stream.task.cancel() } }
         let data = try await body(of: stream, limit: limit)
-        if data != nil { finished = true }
+        finished = data != nil
         return data
     }
 
@@ -327,6 +331,13 @@ package enum HTTP {
         } catch let error as URLError {
             throw surfaced(error)
         }
+    }
+
+    /// To the host asked only, any status returned and every failure a `URLError` for the caller to word
+    static func unredirected(_ request: URLRequest, session: URLSession = api) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await session.data(for: request, delegate: NoRedirects.shared)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http)
     }
 
     /// Failures worded without their URL
@@ -403,16 +414,10 @@ private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Senda
 
     private let state = Mutex<State>(.initial)
     private let stream: AsyncThrowingStream<Data, any Error>.Continuation
-    private let extra: String?
     private let answered: @Sendable (HTTPURLResponse) -> Void
 
-    init(
-        stream: AsyncThrowingStream<Data, any Error>.Continuation,
-        extra: String?,
-        answered: @escaping @Sendable (HTTPURLResponse) -> Void
-    ) {
+    init(stream: AsyncThrowingStream<Data, any Error>.Continuation, answered: @escaping @Sendable (HTTPURLResponse) -> Void) {
         self.stream = stream
-        self.extra = extra
         self.answered = answered
     }
 
@@ -458,14 +463,14 @@ private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Senda
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        completionHandler(request.url.map { HTTP.isAllowed($0) } == true ? request : nil)
+        completionHandler(HTTP.allowedRedirect(request))
     }
 
     func urlSession(
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        if let url = response.url, !HTTP.isAllowed(url, allowing: extra) {
+        if let url = response.url, !HTTP.isAllowed(url) {
             failWaiting(YTMError.blocked)
             completionHandler(.cancel)
             return
@@ -514,7 +519,7 @@ private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Senda
             }
         }
         if let waiting = outcome.waiting {
-            let failure = mapped ?? YTMError(.network, String(localized: "The server's answer couldn't be read."))
+            let failure = mapped ?? YTMError.unreadable
             waiting.resume(throwing: failure)
             stream.finish(throwing: failure)
         } else if outcome.streaming {
@@ -546,7 +551,7 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? {
-        request.url.map { HTTP.isAllowed($0) } == true ? request : nil
+        HTTP.allowedRedirect(request)
     }
 }
 
@@ -610,6 +615,7 @@ final class PercentReport: Sendable {
 extension YTMError {
     public static let blocked = YTMError(.refused, String(localized: "The app blocked a request to a site it doesn't use."))
     package static let offline = YTMError(.network, String(localized: "You're offline."))
+    static let unreadable = YTMError(.network, String(localized: "The server's answer couldn't be read."))
 
     init(_ error: URLError) {
         let message = switch error.code {
@@ -626,6 +632,7 @@ extension YTMError {
             String(localized: "The connection failed.")
         }
         self.init(.network, message)
+        constrained = error.networkUnavailableReason == .constrained
     }
 
     /// A redirect only gets here when `RedirectGuard` refused to follow it.

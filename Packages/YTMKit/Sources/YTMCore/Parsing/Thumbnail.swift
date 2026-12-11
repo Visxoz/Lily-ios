@@ -18,11 +18,6 @@ enum Thumbnail {
         url.hasPrefix("//") ? "https:" + url : url
     }
 
-    static func isResizableHost(_ url: String) -> Bool {
-        guard let (host, _) = authority(in: url.utf8, before: url.utf8.endIndex) else { return false }
-        return isResizableHostSlice(host)
-    }
-
     /// Index of the trailing `=...` FIFE parameter suffix on a resizable Google host, ignoring query strings
     static func fifeIndex(in url: String) -> String.Index? {
         let utf8 = url.utf8
@@ -88,13 +83,6 @@ enum Thumbnail {
         let crop = first == UInt8(ascii: "s") || hasCropFlag(in: utf8, from: start)
         let suffix = crop ? "=w\(edge)-h\(edge)-c-l\(quality)-rj" : "=w\(edge)-h\(edge)-l\(quality)-rj"
         return "\(normalised[..<eq])\(suffix)"
-    }
-
-    /// Rewrites a Google FIFE URL to a server-side face-aware crop at `width` by `height`
-    static func cropped(_ url: String, width: Int, height: Int) -> String {
-        let url = normalised(url)
-        guard let eq = fifeIndex(in: url) else { return url }
-        return cropped(normalised: url, eq: eq, width: width, height: height)
     }
 
     /// Rewrites a FIFE URL to a server-side face-aware crop using a pre-resolved `eq` index

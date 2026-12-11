@@ -221,14 +221,12 @@ public enum Rating: String, Codable, Hashable, Sendable {
 public struct PlaylistOption: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
-    public var thumbnail: String?
     /// The song is in it already.
     public var contains: Bool
 
-    public init(id: String, title: String, thumbnail: String? = nil, contains: Bool = false) {
+    public init(id: String, title: String, contains: Bool = false) {
         self.id = id
         self.title = title
-        self.thumbnail = thumbnail
         self.contains = contains
     }
 }
@@ -389,6 +387,8 @@ public struct YTMError: Error, Hashable, Sendable, CustomStringConvertible {
     public var message: String
     /// The HTTP status, when the failure was one.
     public var status: Int?
+    /// Refused by Low Data Mode, which a request off constrained networks can expect
+    package var constrained = false
 
     public init(_ kind: Kind, _ message: String, status: Int? = nil) {
         self.kind = kind

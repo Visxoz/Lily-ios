@@ -356,14 +356,9 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         #expect(try tall(albums(elsewhere, album("SOS", by: "SZA", video: "sos")), album: "SOS", artist: "SZA") == "https://mvod.itunes.apple.com/sos/tall.m3u8")
     }
 
-    private func base64URL(_ text: String) -> String {
-        Data(text.utf8).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-
     private func token(kid: String, issuer: String, expires: Int) -> String {
         [#"{"alg":"ES256","typ":"JWT","kid":"\#(kid)"}"#, #"{"iss":"\#(issuer)","iat":1793900708,"exp":\#(expires)}"#]
-            .map(base64URL).joined(separator: ".") + ".MEUCIQDx-_sig"
+            .map { Data($0.utf8).base64URLEncodedString() }.joined(separator: ".") + ".MEUCIQDx-_sig"
     }
 
     @Test func picksTheWebPlayersTokenFromTheScript() throws {
@@ -423,12 +418,13 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         #expect(!AppleMusicCatalogue.shouldBackOff(after: constrained))
         #expect(AppleMusicCatalogue.shouldBackOff(after: URLError(.timedOut)))
 
-        #expect(SpotifyCanvas.shouldBackOffNetwork(after: YTMError(URLError(.timedOut))))
-        #expect(SpotifyCanvas.shouldBackOffNetwork(after: YTMError(status: 503)))
-        #expect(!SpotifyCanvas.shouldBackOffNetwork(after: YTMError.offline))
-        #expect(!SpotifyCanvas.shouldBackOffNetwork(after: YTMError(status: 429)))
-        #expect(!SpotifyCanvas.shouldBackOffNetwork(after: constrained))
-        #expect(!SpotifyCanvas.shouldBackOffNetwork(after: CancellationError()))
+        #expect(MotionLookup.shouldBackOffNetwork(after: YTMError(URLError(.timedOut))))
+        #expect(MotionLookup.shouldBackOffNetwork(after: YTMError(status: 503)))
+        #expect(!MotionLookup.shouldBackOffNetwork(after: YTMError.offline))
+        #expect(!MotionLookup.shouldBackOffNetwork(after: YTMError(status: 429)))
+        #expect(!MotionLookup.shouldBackOffNetwork(after: constrained))
+        #expect(!MotionLookup.shouldBackOffNetwork(after: HTTP.surfaced(constrained)), "a surfaced refusal keeps its reason")
+        #expect(!MotionLookup.shouldBackOffNetwork(after: CancellationError()))
     }
 
     @Test func streamsScriptPathAcrossChunkSeamsAndStopsEarly() async throws {
@@ -609,18 +605,31 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         }
     }
 
+    /// `misses.json` once a save satisfying `landed` has reached disk, nil if none does within five seconds
+    private func savedMisses(in folder: URL, until landed: ([String: Date]) -> Bool) async -> [String: Date]? {
+        let file = folder.appending(path: "misses.json")
+        for _ in 0..<250 {
+            if let data = try? Data(contentsOf: file),
+               let saved = try? JSONDecoder().decode([String: Date].self, from: data),
+               landed(saved) {
+                return saved
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
     @Test func persistsNegativeLookupsAcrossInstancesAndExpiresTTL() async throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
         let now = Date.now
-        let first = MotionArtwork(directory: folder, storefront: "us")
+        let first = MotionArtwork(directory: folder, storefront: "us", missSaveDelay: .milliseconds(10))
         await first.recordMiss("MPREb_missed", now: now)
-        await first.flushPendingMisses()
+        _ = try #require(await savedMisses(in: folder) { $0["MPREb_missed"] != nil })
 
         let missesFile = folder.appending(path: "misses.json")
-        #expect(FileManager.default.fileExists(atPath: missesFile.path(percentEncoded: false)))
 
         // Fresh instance loads persisted miss and skips network lookup
         let second = MotionArtwork(directory: folder, storefront: "us")
@@ -650,21 +659,19 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         defer { try? FileManager.default.removeItem(at: folder) }
 
         let now = Date.now
-        let motion = MotionArtwork(directory: folder, storefront: "us")
+        let motion = MotionArtwork(directory: folder, storefront: "us", missSaveDelay: .milliseconds(50))
         for index in 0..<MotionArtwork.missLimit {
             await motion.recordMiss("k\(index)", now: now)
         }
         // Touch k0 so k1 becomes the least recently used key
         #expect(await motion.isMissed("k0", now: now))
         await motion.recordMiss("overflow", now: now)
-        await motion.flushPendingMisses()
 
         #expect(await motion.isMissed("k0", now: now))
         #expect(!(await motion.isMissed("k1", now: now)))
         #expect(await motion.isMissed("overflow", now: now))
 
-        let data = try Data(contentsOf: folder.appending(path: "misses.json"))
-        let saved = try JSONDecoder().decode([String: Date].self, from: data)
+        let saved = try #require(await savedMisses(in: folder) { $0["overflow"] != nil })
         #expect(saved.count == MotionArtwork.missLimit)
         #expect(saved["k0"] != nil && saved["k1"] == nil && saved["overflow"] != nil)
     }
@@ -735,12 +742,7 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         await motion.recordMiss("m3")
         #expect(!FileManager.default.fileExists(atPath: missesFile.path(percentEncoded: false)))
 
-        for _ in 0..<100 {
-            if FileManager.default.fileExists(atPath: missesFile.path(percentEncoded: false)) { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let data = try Data(contentsOf: missesFile)
-        let saved = try JSONDecoder().decode([String: Date].self, from: data)
+        let saved = try #require(await savedMisses(in: folder) { _ in true })
         #expect(Set(saved.keys) == ["m1", "m2", "m3"])
     }
 }

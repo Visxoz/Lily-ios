@@ -10,15 +10,15 @@ import UniformTypeIdentifiers
 public final class ImagePipeline: Sendable {
     public static let shared = ImagePipeline()
 
-    /// Now Playing, album headers and lock screen artwork
-    public static let playerEdge = 800
+    /// Now Playing (the phone's width less its margins, at 3x), album headers, lock screen and widget artwork
+    public static let playerEdge = 1080
     /// Cards, grids and speed dial tiles
     public static let cardEdge = 384
     /// Rows, mini player and small badges
     public static let smallEdge = 128
     static let canonicalTiers = [smallEdge, cardEdge, playerEdge]
 
-    /// In bytes: enough for a Home feed's cards and the player's 800-pixel copy to outlast a scroll.
+    /// In bytes: enough for a Home feed's cards and the player's 1080-pixel copy to outlast a scroll.
     static let memoryLimit = 96 << 20
     /// In the background nothing draws, so room for the playing song's player and row copies and the next song's,
     /// which Now Playing decodes for the lock screen
@@ -96,14 +96,14 @@ public final class ImagePipeline: Sendable {
     }
 
     /// Without fetching or touching disk
-    public func cachedImage(for url: String, pixelEdge: Int = smallEdge, maxWidth: Int? = nil) -> CGImage? {
+    public func cachedImage(for url: String, pixelEdge: Int, maxWidth: Int? = nil) -> CGImage? {
         let (edge, cut) = Self.resolve(pixelEdge, maxWidth: maxWidth)
         return memory[Self.key(url, edge, maxWidth: cut)]
     }
 
     /// Decodes from memory, offline artwork or disk cache at `pixelEdge` or any larger tier without touching the wire
     @concurrent
-    public func cachedOnDisk(for url: String, pixelEdge: Int = smallEdge) async -> CGImage? {
+    public func cachedOnDisk(for url: String, pixelEdge: Int) async -> CGImage? {
         let edge = Self.canonicalEdge(for: pixelEdge)
         let key = Self.key(url, edge)
         if let image = memory[key] { return image }
@@ -385,33 +385,22 @@ public final class ImagePipeline: Sendable {
     static func mediaData(
         for request: URLRequest, stale: StaleCopy?, delegate: ArtworkDelegate, cache: URLCache
     ) async throws -> Data {
-        guard let url = request.url, HTTP.isAllowed(url) else { throw YTMError.blocked }
+        guard let url = request.url else { throw YTMError.blocked }
         let cacheRequest = URLRequest(url: url)
         var wireRequest = request
-        if let stale {
-            wireRequest.cachePolicy = .reloadIgnoringLocalCacheData
-            if let etag = stale.etag, ETagStore.isValid(etag) {
-                wireRequest.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        if stale != nil { wireRequest.cachePolicy = .reloadIgnoringLocalCacheData }
+        switch try await HTTP.conditionalData(for: wireRequest, etag: stale?.etag, session: HTTP.media, delegate: delegate) {
+        case .notModified(let http):
+            guard let stale else { throw YTMError(status: 304) }
+            if let refreshed = refreshedResponse(from: stale, notModified: http) {
+                cache.storeCachedResponse(refreshed, for: cacheRequest)
             }
-        }
-        do {
-            let (data, response) = try await HTTP.media.data(for: wireRequest, delegate: delegate)
-            guard let http = response as? HTTPURLResponse else {
-                throw YTMError(.network, String(localized: "The server's answer couldn't be read."))
-            }
-            if http.statusCode == 304, let stale {
-                if let refreshed = refreshedResponse(from: stale, notModified: http) {
-                    cache.storeCachedResponse(refreshed, for: cacheRequest)
-                }
-                return stale.data
-            }
-            guard (200..<300).contains(http.statusCode) else { throw YTMError(status: http.statusCode) }
-            if stale != nil || wireRequest.cachePolicy == .reloadIgnoringLocalCacheData {
+            return stale.data
+        case .modified(let data, let http):
+            if wireRequest.cachePolicy == .reloadIgnoringLocalCacheData {
                 cache.storeCachedResponse(CachedURLResponse(response: http, data: data), for: cacheRequest)
             }
             return data
-        } catch let error as URLError {
-            throw HTTP.surfaced(error)
         }
     }
 
@@ -432,13 +421,6 @@ public final class ImagePipeline: Sendable {
             return "\(normalised[..<eq])=h\(edge)-l\(Thumbnail.quality)-rj"
         }
         return Thumbnail.resized(normalised: normalised, eq: eq, edge: edge)
-    }
-
-    /// A Google FIFE URL's size, as `=w1440-h600-p-l90-rj`, names a width and height that differ.
-    static func isWide(_ url: String) -> Bool {
-        let normalised = Thumbnail.normalised(url)
-        guard let eq = Thumbnail.fifeIndex(in: normalised) else { return false }
-        return Thumbnail.isWide(normalised: normalised, eq: eq)
     }
 
     /// Shorter side at most `edge`, orientation applied, decoded now rather than on first draw; then cut to

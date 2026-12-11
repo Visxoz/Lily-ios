@@ -53,9 +53,9 @@ extension YTMusic {
         Page(header: header, sections: [Section.cards("", cards, layout: .grid)].compactMap(\.self))
     }
 
-    /// Library as it last loaded, shown at once on the next start; the caller keeps it to the account it is for.
-    public func saveLibrary(_ page: Page) {
-        store.save(page, to: .library)
+    /// Library as last loaded for the account the caller keeps it to, `fetchedAt` keeping an edited copy's age
+    public func saveLibrary(_ page: Page, fetchedAt: Date? = nil) {
+        store.save(page, to: .library, modifiedAt: fetchedAt)
     }
 
     @concurrent

@@ -34,7 +34,15 @@ final class APICache: Sendable {
         case notRunning
     }
 
+    /// A rating is the signed-in account's, so a join never crosses an account change
+    private struct RatingKey: Hashable, Sendable {
+        let account: UInt64
+        let videoId: String
+    }
+
     private struct State: Sendable {
+        /// Bumped by `clearAccountState`, so calls the old account started are not joined
+        var account: UInt64 = 0
         var lyricsBrowseIds = LRUCache<String, String?>(limit: 256)
         var timedLyrics = LRUCache<String, Lyrics?>(limit: 32)
         var credits = LRUCache<String, [Credit]>(limit: 64)
@@ -43,7 +51,7 @@ final class APICache: Sendable {
     }
 
     private let state = Mutex(State())
-    private let ratingInFlight = Joined<String, RatingShare>()
+    private let ratingInFlight = Joined<RatingKey, RatingShare>()
     private let lyricsBrowseIdInFlight = Joined<String, String?>()
     private let androidLyricsInFlight = Joined<String, YTMusic.AndroidLyricsOutcome>()
 
@@ -53,7 +61,7 @@ final class APICache: Sendable {
     }
 
     func storeLyricsBrowseId(_ browseId: String?, for videoId: String) {
-        state.withLock { _ = $0.lyricsBrowseIds.set(browseId, for: videoId) }
+        state.withLock { $0.lyricsBrowseIds.set(browseId, for: videoId) }
     }
 
     /// Nil means uncached, `.some(nil)` means YouTube answered with no lyrics available
@@ -62,7 +70,7 @@ final class APICache: Sendable {
     }
 
     func storeTimedLyrics(_ lyrics: Lyrics?, for browseId: String) {
-        state.withLock { _ = $0.timedLyrics.set(lyrics, for: browseId) }
+        state.withLock { $0.timedLyrics.set(lyrics, for: browseId) }
     }
 
     func credits(for videoId: String, language: String) -> [Credit]? {
@@ -70,7 +78,7 @@ final class APICache: Sendable {
     }
 
     func storeCredits(_ list: [Credit], for videoId: String, language: String) {
-        state.withLock { _ = $0.credits.set(list, for: "\(language)|\(videoId)") }
+        state.withLock { $0.credits.set(list, for: "\(language)|\(videoId)") }
     }
 
     func suggestions(for query: String, locale: ContentLocale) -> [String]? {
@@ -78,7 +86,7 @@ final class APICache: Sendable {
     }
 
     func storeSuggestions(_ list: [String], for query: String, locale: ContentLocale) {
-        state.withLock { _ = $0.suggestions.set(list, for: Self.suggestionKey(query, locale: locale)) }
+        state.withLock { $0.suggestions.set(list, for: Self.suggestionKey(query, locale: locale)) }
     }
 
     func searchShelf(
@@ -99,7 +107,7 @@ final class APICache: Sendable {
         _ page: Page, query: String, kind: SearchKind, locale: ContentLocale, now: ContinuousClock.Instant = .now
     ) {
         let key = SearchShelfKey(query: query, kind: kind, locale: locale)
-        state.withLock { _ = $0.searchShelves.set(TimedPage(page: page, at: now), for: key) }
+        state.withLock { $0.searchShelves.set(TimedPage(page: page, at: now), for: key) }
     }
 
     /// Shares one authenticated `/next` rating call per video and lets concurrent lyrics lookups harvest its browse ID
@@ -109,7 +117,7 @@ final class APICache: Sendable {
     ) async throws -> Rating {
         while true {
             try Task.checkCancellation()
-            let shared = try await ratingInFlight.value(for: videoId) {
+            let shared = try await ratingInFlight.value(for: ratingKey(videoId)) {
                 do {
                     return .rating(.success(try await fetch()))
                 } catch is CancellationError {
@@ -138,7 +146,7 @@ final class APICache: Sendable {
                 return cached
             }
             // Join an in-flight rating `/next` when one is already running, never starting one
-            let shared = try? await self.ratingInFlight.value(for: videoId) { .notRunning }
+            let shared = try? await self.ratingInFlight.value(for: self.ratingKey(videoId)) { .notRunning }
             if case .rating(.success(let outcome)) = shared, let browseId = outcome.browseId {
                 return browseId
             }
@@ -169,7 +177,11 @@ final class APICache: Sendable {
 
     /// Drops cached API answers synchronously when locale or account changes
     func clearAccountState() {
-        state.withLock { $0 = State() }
+        state.withLock { $0 = State(account: $0.account &+ 1) }
+    }
+
+    private func ratingKey(_ videoId: String) -> RatingKey {
+        RatingKey(account: state.withLock { $0.account }, videoId: videoId)
     }
 
     private static func suggestionKey(_ query: String, locale: ContentLocale) -> String {

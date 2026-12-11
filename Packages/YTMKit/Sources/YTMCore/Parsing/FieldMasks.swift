@@ -131,19 +131,22 @@ enum FieldMasks {
     // MARK: - Home, Explore & Browse
 
     private static func makeBrowse(authenticated: Bool) -> String {
-        let list = authenticated ? homeSectionList : sectionList
-        return "\(context(authenticated: authenticated)),"
-            + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer\(list),"
-            + "continuationContents.sectionListContinuation\(list)"
+        "\(context(authenticated: authenticated)),"
+            + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer"
+            + (authenticated ? homeSectionList : sectionList)
     }
 
     private static let browseAuthenticated = makeBrowse(authenticated: true)
     private static let browseUnauthenticated = makeBrowse(authenticated: false)
 
-    /// Single-column section-list browse pages and continuations, omitting sign-out tracking when signed out
+    /// Single-column section-list first pages with their continuation token, omitting sign-out tracking when signed out
     static func browse(authenticated: Bool) -> String {
         authenticated ? browseAuthenticated : browseUnauthenticated
     }
+
+    /// Signed-in Home's later pages, the only section-list continuations fetched with this shape
+    static let homeContinuation =
+        "\(context(authenticated: true)),continuationContents.sectionListContinuation\(homeSectionList)"
 
     /// Moods & genres grid chips alone
     static let moodsAndGenres =

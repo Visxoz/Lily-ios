@@ -213,16 +213,11 @@ actor SpotifyCanvas {
             // Back off on parse, mid-request and non-429 server errors so a flaky link won't keep pulling the 4.6 MB script
             if error.kind == .parse {
                 failed = .now
-            } else if Self.shouldBackOffNetwork(after: error) {
+            } else if MotionLookup.shouldBackOffNetwork(after: error) {
                 networkFailed = (at: .now, error: error)
             }
             throw error
         }
-    }
-
-    /// Back off on mid-request and non-429 server errors, never local offline or rate-limit holds
-    static func shouldBackOffNetwork(after error: any Error) -> Bool {
-        MotionLookup.shouldBackOffNetwork(after: error)
     }
 
     /// Reads the durable config file, migrating a valid legacy copy from Caches once if found

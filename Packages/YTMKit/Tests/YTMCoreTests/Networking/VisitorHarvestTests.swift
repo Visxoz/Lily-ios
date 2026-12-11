@@ -63,28 +63,22 @@ import Testing
         #expect(await issuer.fetches == 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func forgetCancelsStaleRefreshAndNeverRepopulates() async {
+    @Test(.timeLimit(.minutes(1))) func forgetLetsWaitersFinishAndNeverRepopulates() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "ytm-harvest-forget-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = FileStore(directory: dir)
-        store.save(Saved(value: "old", fetched: .now.addingTimeInterval(-2 * 86_400)), to: .visitor)
         let (started, didStart) = AsyncStream.makeStream(of: Void.self)
-        let (cancelled, didCancel) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
         let visitor = VisitorData(store: store) {
             didStart.yield()
-            await withTaskCancellationHandler {
-                try? await Task.sleep(for: .seconds(10))
-            } onCancel: {
-                didCancel.yield()
-            }
-            return "stale_refresh"
+            for await _ in released { break }
+            return "old_account"
         }
-        #expect(await visitor.cachedValue() == "old")
+        async let waiter = visitor.value()
         for await _ in started { break }
         await visitor.forget()
-        for await _ in cancelled { break }
-        // Give the cancelled refresh a moment to unwind without repopulating
-        try? await Task.sleep(for: .milliseconds(20))
+        release.yield()
+        #expect(try await waiter == "old_account", "an account change never fails a request already waiting")
         #expect(await visitor.cachedValue() == nil)
         #expect(store.load(Saved.self, from: .visitor) == nil)
 
@@ -107,7 +101,7 @@ import Testing
     @Test func fieldMasksKeepRequiredPathsAndRespectSchema() {
         let browse = FieldMasks.browse(authenticated: true)
         #expect(browse.contains("responseContext(visitorData,serviceTrackingParams)"))
-        #expect(browse.contains("sectionListContinuation"))
+        #expect(FieldMasks.homeContinuation.contains("sectionListContinuation"))
         // Keep buttons and continuation items out of plain music shelves
         let shelfRange = browse.range(of: "musicShelfRenderer(")
         let gridRange = browse.range(of: "gridRenderer(")

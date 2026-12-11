@@ -86,10 +86,7 @@ actor POTokens {
         guard generation == self.generation else { throw BotGuardFailure.refused }
         let now = ContinuousClock.now
         if now - minter.built > Self.trial { failures = 0 }
-        if tokens.count >= tokens.limit {
-            tokens.removeAll { _, token in token.expires <= now }
-        }
-        tokens.set(Token(value: value, expires: minter.expires), for: videoId)
+        tokens.set(Token(value: value, expires: minter.expires), for: videoId) { $0.expires <= now }
         closeWhenIdle()
         return value
     }

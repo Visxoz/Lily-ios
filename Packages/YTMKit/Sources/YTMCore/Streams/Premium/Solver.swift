@@ -43,21 +43,14 @@ enum Solver {
         private let queue: DispatchQueue
         private let idleTimeout: Duration
         private let timeLimit: Duration
-        private let onEvict: (@Sendable () -> Void)?
         private let memoryPressure: any DispatchSourceMemoryPressure
         private var warmed: Warmed?
         private var idleEvict: DispatchWorkItem?
 
-        init(
-            idleTimeout: Duration = Solver.idleTimeout,
-            timeLimit: Duration = Solver.timeLimit,
-            label: String = "Lily.Solver",
-            onEvict: (@Sendable () -> Void)? = nil
-        ) {
+        init(idleTimeout: Duration = Solver.idleTimeout, timeLimit: Duration = Solver.timeLimit) {
             self.idleTimeout = idleTimeout
             self.timeLimit = timeLimit
-            self.onEvict = onEvict
-            let queue = DispatchQueue(label: label, qos: .userInitiated)
+            let queue = DispatchQueue(label: "Lily.Solver", qos: .userInitiated)
             self.queue = queue
             let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
             memoryPressure = source
@@ -93,16 +86,6 @@ enum Solver {
             }
         }
 
-        /// Drops any cached context right away, handy for tests mirroring eviction
-        func evict() async {
-            await withCheckedContinuation { continuation in
-                queue.async {
-                    self.evictNow()
-                    continuation.resume()
-                }
-            }
-        }
-
         /// Queues an eviction without waiting, safe to call from the main actor
         func drop() {
             queue.async { [weak self] in
@@ -113,9 +96,7 @@ enum Solver {
         private func evictNow() {
             idleEvict?.cancel()
             idleEvict = nil
-            guard warmed != nil else { return }
             warmed = nil
-            onEvict?()
         }
 
         private func scheduleEviction() {

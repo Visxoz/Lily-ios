@@ -48,12 +48,9 @@ public final class PageStore: Sendable {
         }
     }
 
-    /// Whole pages only, a long playlist's first batch would stand in as a shorter one
-    public func save(_ page: Page, for route: Route) {
-        save(page, for: route, fetchedAt: .now)
-    }
-
-    func save(_ page: Page, for route: Route, fetchedAt: Date) {
+    /// Whole pages only, a long playlist's first batch would stand in as a shorter one. `fetchedAt` is the copy's own,
+    /// so an edit saved later never renews it
+    public func save(_ page: Page, for route: Route, fetchedAt: Date = .now) {
         guard page.more == nil, let url = url(route) else { return }
         let envelope = SavedPage(fetchedAt: fetchedAt, page: page.kept)
         queue.async { [directory, limit] in
