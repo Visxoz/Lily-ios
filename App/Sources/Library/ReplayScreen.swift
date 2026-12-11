@@ -50,26 +50,31 @@ private struct ReplayContent: View {
                     if let summary {
                         let minutes = Text("\(summary.minutes) minutes listened").fontWeight(.bold)
                         let plays = Text(Formatting.plays(summary.plays)).foregroundStyle(theme.textSecondary)
-                        (summary.plays == 0 ? Text("Nothing played yet") : Text(joining: [minutes, Text(verbatim: "  •  "), plays]))
+                        let line = if summary.partial {
+                            minutes
+                        } else if summary.plays == 0 {
+                            Text("Nothing played yet")
+                        } else {
+                            Text(joining: [minutes, Text(verbatim: "  •  "), plays])
+                        }
+                        line
                             .scaledFont(14)
                             .foregroundStyle(theme.text)
+                        if summary.partial {
+                            Text("Top songs aren't kept this far back, so only time listened shows here.")
+                                .scaledFont(13)
+                                .foregroundStyle(theme.textSecondary)
+                        }
                     }
                     PeriodRow(
                         menu: ChoiceMenu(
                             label: "Period",
-                            choices: replay.stats.periods(now: .now, calendar: calendar).map { ($0, "\(Self.title($0, current: current, calendar: calendar))") },
-                            // Blank until the new period loads, never stale numbers
-                            selection: Binding { period } set: {
-                                if $0 != period {
-                                    summary = nil
-                                    extras = nil
-                                }
-                                chosen = $0
-                            }
+                            choices: Self.choices(period, stats: replay.stats, current: current, calendar: calendar),
+                            selection: Binding { period } set: { choose($0, over: period) }
                         ),
                         story: story,
                         replay: replay
-                    )
+                    ) { choose(.days($0), over: period) }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.top, 8)
@@ -105,6 +110,47 @@ private struct ReplayContent: View {
         }
     }
 
+    /// Blank until the new period loads, never stale numbers
+    private func choose(_ new: ReplayPeriod, over period: ReplayPeriod) {
+        if new != period {
+            summary = nil
+            extras = nil
+        }
+        chosen = new
+    }
+
+    /// Recent days first, then months and years, and a picked range that's none of them last
+    private static func choices(
+        _ period: ReplayPeriod, stats: ReplayStats, current: ReplayMonth, calendar: Calendar
+    ) -> [(value: ReplayPeriod, title: LocalizedStringResource)] {
+        let now = Date.now
+        func days(_ from: Date?, _ through: Date?) -> ReplayDays? {
+            guard let from, let through else { return nil }
+            return ReplayDays(from: from, through: through, calendar: calendar)
+        }
+        func back(_ count: Int, from date: Date?) -> Date? {
+            date.flatMap { calendar.date(byAdding: .day, value: -count, to: $0) }
+        }
+        let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start
+        let recent: [(days: ReplayDays?, title: LocalizedStringResource)] = [
+            (days(now, now), "Today"),
+            (days(back(1, from: now), back(1, from: now)), "Yesterday"),
+            (days(week, now), "This week"),
+            (days(back(7, from: week), back(1, from: week)), "Last week"),
+        ]
+        var choices: [(value: ReplayPeriod, title: LocalizedStringResource)] = []
+        // This week is just today on its first day
+        for (range, title) in recent {
+            if let range, !choices.contains(where: { $0.value == .days(range) }) { choices.append((.days(range), title)) }
+        }
+        let periods: [(value: ReplayPeriod, title: LocalizedStringResource)] = stats.periods(now: now, calendar: calendar).map {
+            ($0, "\(Self.title($0, current: current, calendar: calendar))")
+        }
+        choices += periods
+        if !choices.contains(where: { $0.value == period }) { choices.append((period, "\(Self.title(period, current: current, calendar: calendar))")) }
+        return choices
+    }
+
     private static func sections(_ summary: ReplaySummary) -> [YTMCore.Section] {
         [
             YTMCore.Section.tracks(String(localized: "Top songs"), summary.songs, mode: .section),
@@ -121,6 +167,8 @@ private struct ReplayContent: View {
         case .month(let month):
             calendar.date(from: DateComponents(year: month.year, month: month.month))?.formatted(.dateTime.month(.wide).year()) ?? ""
         case .year(let year): String(year)
+        case .days(let days) where days.from == days.through: days.from.formatted(date: .abbreviated, time: .omitted)
+        case .days(let days): (days.from..<days.through).formatted(.interval.day().month(.abbreviated).year())
         }
     }
 }
@@ -131,8 +179,10 @@ private struct PeriodRow: View {
     /// A year with plays, the only kind with a story
     let story: (year: Int, summary: ReplaySummary)?
     let replay: ReplayStore
+    let pick: (ReplayDays) -> Void
 
     @State private var playing = false
+    @State private var picking = false
 
     var body: some View {
         // Stacked when a long translation at a large text size won't fit in a row
@@ -140,6 +190,7 @@ private struct PeriodRow: View {
             HStack(spacing: 8) { pills }
             VStack(alignment: .leading, spacing: 8) { pills }
         }
+        .sheet(isPresented: $picking) { ReplayRangeSheet(pick: pick) }
         // Closed should the story go
         .fullScreenCover(isPresented: Binding { playing && story != nil } set: { playing = $0 }) {
             if let story { ReplayStory(year: story.year, summary: story.summary, replay: replay) }
@@ -150,6 +201,7 @@ private struct PeriodRow: View {
 
     @ViewBuilder private var pills: some View {
         menu
+        PillButton(title: "Choose dates", small: true) { picking = true }
         if story != nil {
             PillButton(title: "Play your story", primary: true, small: true) { playing = true }
         }

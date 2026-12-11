@@ -68,7 +68,8 @@ struct ReplayStory: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area = $0 }
         // Not a Group, so a change of layout restarts no task below
         ZStack {
-            if #available(iOS 27.1, *), Fold.isSplit(sizeClass, isWide: size.width > size.height) {
+            // Only a fold needs it off centre; a landscape iPad centres it
+            if #available(iOS 27.1, *), app.hasHinge, Fold.isSplit(sizeClass, isWide: size.width > size.height) {
                 // To one side of the fold, the other left to the colours
                 ArrangementView { column } secondary: { Color.clear }
                     .arrangementViewStyle(.split)
