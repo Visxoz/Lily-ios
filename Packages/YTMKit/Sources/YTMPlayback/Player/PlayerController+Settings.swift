@@ -155,6 +155,10 @@ extension PlayerController {
             showSegments()
             if let current { fetchSegments(for: current) }
         }
+        // The lines shown carry both forms, so they swap with no fetch
+        if old.fillCensoredLyrics != new.fillCensoredLyrics, case .loaded(let shown) = lyrics {
+            lyrics = .loaded(shown.filling(new.fillCensoredLyrics))
+        }
     }
 
     /// Reaches the engine only with a correction saved

@@ -43,6 +43,8 @@ final class FakeMusic: MusicService {
         var lyricsOnHold = false
         /// Each site's lyrics by video ID, for choosing by hand
         var lyricsSources: [String: [LyricsSource: Lyrics]] = [:]
+        /// Search results picked by hand, by record ID
+        var records: [String: Lyrics] = [:]
         /// Captured parameters for wire-byte tests
         var lyricsCalls: [(id: String, duration: Int?)] = []
         var lyricsSourcesCalls: [(id: String, existing: Lyrics?, duration: Int?)] = []
@@ -243,6 +245,11 @@ final class FakeMusic: MusicService {
         return state.withLock { $0.lyricsSources[song.id] ?? [:] }.filter { sources.contains($0.key) }
     }
 
+    func lyrics(record: String, from source: LyricsSource) async -> Lyrics? {
+        log("record \(source.rawValue) \(record)")
+        return state.withLock { $0.records[record] }
+    }
+
     func lyricsSources(for song: Track, existing: Lyrics?) async -> [LyricsSource: Lyrics] {
         state.withLock { $0.lyricsSourcesCalls.append((song.id, existing, song.duration)) }
         var found = await lyrics(for: song, from: Set(LyricsSource.allCases))
@@ -321,6 +328,7 @@ final class FakeMusic: MusicService {
     var beatModel: URL?
     var cacheLimitBytes = Int64.max
     var isMuted = false
+    var fade: Float = 1
     var speed = 1.0
     var reverb: AVAudioUnitReverbPreset?
     private(set) var played: [(item: AudioItem, from: Double, paused: Bool)] = []
@@ -354,6 +362,8 @@ final class FakeMusic: MusicService {
         removedCopies.append(key)
         cached[key] = nil
     }
+
+    func playingFormat(of _: String) async -> PlayingFormat? { nil }
 
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool) {
         played.append((item, seconds, paused))
@@ -402,11 +412,15 @@ final class FakeMusic: MusicService {
     }
 }
 
-actor FakeScrobbler: Scrobbling {
+actor FakeScrobbler: Scrobbling, Loving {
     nonisolated let name = "Fake"
     nonisolated let accessRevoked = AsyncStream<Void> { _ in }
     private(set) var nowPlaying: [String] = []
     private(set) var scrobbled: [String] = []
+    private(set) var loved: [String] = []
+    /// Set if a love started before the last one ended
+    private(set) var overlapped = false
+    private var loving = false
 
     func nowPlaying(_ track: Track) async {
         nowPlaying.append(track.id)
@@ -414,5 +428,14 @@ actor FakeScrobbler: Scrobbling {
 
     func scrobble(_ track: Track, startedAt: Date) async {
         scrobbled.append(track.id)
+    }
+
+    func love(_ track: Track, _ loved: Bool) async {
+        if loving { overlapped = true }
+        loving = true
+        self.loved.append("\(loved ? "love" : "unlove") \(track.id)")
+        // Stands in for the request, letting another call in if one was sent alongside
+        await Task.yield()
+        loving = false
     }
 }

@@ -22,6 +22,7 @@ protocol MusicService: Sendable {
     func songVersion(of video: Track) async throws -> Track?
     func lyrics(for song: Track, excluding wrong: Set<LyricsSource>) async throws -> Lyrics?
     func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics]
+    func lyrics(record: String, from source: LyricsSource) async -> Lyrics?
     func lyricsSources(for song: Track, existing: Lyrics?) async -> [LyricsSource: Lyrics]
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool
     func sung(videoId: String) async throws -> [Range<Double>]?
@@ -56,6 +57,7 @@ extension YTMusic: MusicService {
     var beatModel: URL? { get set }
     var cacheLimitBytes: Int64 { get set }
     var isMuted: Bool { get set }
+    var fade: Float { get set }
     var speed: Double { get set }
     var reverb: AVAudioUnitReverbPreset? { get set }
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool)
@@ -70,6 +72,7 @@ extension YTMusic: MusicService {
     func rebuild()
     nonisolated func cachedRecords(prefix: String) async -> [Data]
     func removeCachedCopy(_ key: String)
+    func playingFormat(of id: String) async -> PlayingFormat?
 }
 
 extension AudioPlayer: AudioOutput {}
@@ -82,4 +85,9 @@ protocol Scrobbling: Sendable {
     func scrobble(_ track: Track, startedAt: Date) async
 }
 
-extension ScrobbleService: Scrobbling {}
+/// Last.fm, the only service with loves
+protocol Loving: Sendable {
+    func love(_ track: Track, _ loved: Bool) async
+}
+
+extension ScrobbleService: Scrobbling, Loving {}

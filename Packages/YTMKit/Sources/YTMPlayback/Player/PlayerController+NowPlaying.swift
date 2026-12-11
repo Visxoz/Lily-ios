@@ -17,13 +17,18 @@ extension PlayerController {
             if rating == .dislike { skip(past: id) }
         }
         let music = music
-        Task { [weak self] in
+        // In tap order, so loves follow it; a finished task frees the one it waited on
+        let previous = settings.value.lastFMLove ? lastRating : nil
+        lastRating = Task { [weak self] in
+            await previous?.value
             let result = await Result { try await music.rate(videoId: id, rating) }
             guard let self else { return }
             switch result {
             case .success:
                 libraryRevision += 1
                 downloads.rated(track, rating)
+                // A song not playing may have been liked unseen, so any other rating unloves it, harmless if it wasn't
+                if rating == .like || before == .like || !playing { recorder.love(track, rating == .like) }
                 let message = switch (rating, before) {
                 case (.like, _): String(localized: "Added to your liked songs")
                 case (.dislike, _): String(localized: "Disliked")
@@ -129,7 +134,7 @@ extension PlayerController {
         }
         if let cached = lyricsCache.value(for: id), cached.picked == lyricsPicks[id].untimed {
             lyricsFor = id
-            lyrics = cached.lyrics.map(LyricsState.loaded) ?? .unavailable
+            lyrics = cached.lyrics.map { loaded($0) } ?? .unavailable
             return true
         }
         return false
@@ -225,7 +230,7 @@ extension PlayerController {
             return
         }
         if let cached = lyricsCache.value(for: id), cached.picked == picked {
-            lyrics = cached.lyrics.map(LyricsState.loaded) ?? .unavailable
+            lyrics = cached.lyrics.map { loaded($0) } ?? .unavailable
             return
         }
         // A provisional answer stays up while asked again, `present` clears it for another song
@@ -270,7 +275,7 @@ extension PlayerController {
             lyricsLoad = nil
             switch fetched {
             case .success(let found):
-                lyrics = found.lyrics.map(LyricsState.loaded) ?? .unavailable
+                lyrics = found.lyrics.map { self.loaded($0) } ?? .unavailable
                 // Provisional or a picked source's none, which may be a failure, so asked again when shown
                 if found.provisional || found.lyrics == nil && fetchedPick.source != nil { lyricsFor = nil }
             case .failure(let error):

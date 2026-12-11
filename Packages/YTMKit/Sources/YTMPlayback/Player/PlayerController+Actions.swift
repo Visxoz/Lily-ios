@@ -35,6 +35,11 @@ extension PlayerController {
     /// `hidingListened` as the rows shown are.
     public func play(_ section: TrackSection, at index: Int, rest: Page? = nil, hidingListened: Bool = false) {
         guard section.tracks.indices.contains(index) else { return }
+        // Tapping a song keeps the queue: it goes in after the one playing and plays now
+        if settings.value.tapKeepsQueue, let current = queue.currentIndex {
+            _ = enqueue([section.tracks[index]], next: true)
+            return jump(to: current + 1)
+        }
         switch section.mode {
         case .section:
             if play(section.tracks, startAt: index), let rest { continuePlaylist(rest, hidingListened: hidingListened) }
@@ -126,6 +131,18 @@ extension PlayerController {
         }
     }
 
+    /// A song known by its ID alone, as a link gives it: a download plays at once, offline too, else its radio, which leads with it
+    public func play(songId: String) async {
+        if let track = downloads.index.songs[songId]?.track { return startRadio(from: track) }
+        let music = music
+        await load({ try await music.radio(videoId: songId) }, radio: true) { player, tracks in
+            guard let start = tracks.firstIndex(where: { $0.id == songId }) else {
+                return player.say(String(localized: "YouTube couldn't find that song."))
+            }
+            player.play([tracks[start]] + player.radioPicks(Array(tracks[(start + 1)...])), startAt: 0)
+        }
+    }
+
     /// Plays `track` and queues its radio, alone for an upload or episode
     public func startRadio(from track: Track) {
         // Shuffled, if on, so the radio is shuffled in as it arrives.
@@ -169,22 +186,32 @@ extension PlayerController {
     }
 
     private func insert(_ tracks: [Track], next: Bool) {
-        guard let first = tracks.first else { return }
+        guard !tracks.isEmpty else { return }
         let starting = queue.isEmpty
-        queue.enqueue(tracks, next: next)
+        let added = enqueue(tracks, next: next)
+        guard let first = added.first else { return say(String(localized: "Already in the queue")) }
         if starting {
             forgetCurrentRefusal()
             startCurrent()
             return
         }
         queueEdited()
-        let message = switch (next, tracks.count) {
+        let message = switch (next, added.count) {
         case (true, 1): String(localized: "“\(first.title)” plays next")
         case (true, let count): String(localized: "\(count) songs play next")
         case (false, 1): String(localized: "Added “\(first.title)” to the queue")
         case (false, let count): String(localized: "Added \(count) songs to the queue")
         }
         say(message)
+    }
+
+    /// With Avoid duplicates on, songs already waiting are left out or, for Play next, moved up
+    private func enqueue(_ tracks: [Track], next: Bool) -> [Track] {
+        guard settings.value.avoidQueueDuplicates else {
+            queue.enqueue(tracks, next: next)
+            return tracks
+        }
+        return queue.enqueueUnique(tracks, next: next)
     }
 
     /// Past half the track, within 45 s of its end, or 30 s heard when the length is unknown

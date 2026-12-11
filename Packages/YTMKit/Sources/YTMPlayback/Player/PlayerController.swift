@@ -66,6 +66,8 @@ public struct MotionClip: Sendable {
     }
     /// Lyrics sources and timing set by hand, for every song
     var lyricsPicks = LyricsPicks()
+    /// Unset while their file was locked at launch, so a backup leaves them out
+    @ObservationIgnored var lyricsPicksLoaded = false
     /// Nil until `start` reads them, and while their file is locked
     @ObservationIgnored var automix: AutomixMemory?
     /// So launch and a return to the app never decode it twice
@@ -92,6 +94,8 @@ public struct MotionClip: Sendable {
     }
     /// Nil while the song loads.
     public internal(set) var stream: ResolvedStream?
+    /// By item, the client a refused URL's refresh swapped in, as `stream` keeps the first one's
+    var refreshedClients: [String: String?] = [:]
     /// Whether the account plays Premium streams, as found so far.
     public internal(set) var premiumStatus = PremiumStatus.unknown
     /// Bumped when the account's library changes from here, so the app can load cached library pages afresh.
@@ -104,8 +108,12 @@ public struct MotionClip: Sendable {
     public internal(set) var output: OutputDevice?
     /// Automix's beat model, absent until the launch check finds it
     public internal(set) var beatModel = BeatModelState.absent
+    /// The Cast device playing in the phone's place, nil while the phone plays
+    public internal(set) var casting: Casting?
+    @ObservationIgnored var castLink: CastLink?
+    @ObservationIgnored var castOpening: Task<Void, Never>?
     /// Low Power Mode or a hot phone, only ever set with the system hooked up
-    var savingPower = false {
+    public internal(set) var savingPower = false {
         didSet { powerChanged(lifted: oldValue && !savingPower) }
     }
     /// Reduce Motion enabled, turns off animated art so no motion clips are fetched
@@ -122,7 +130,8 @@ public struct MotionClip: Sendable {
     /// Where the song has got to, in seconds. Cheap; not observed.
     public var currentTime: Double {
         // Until it sounds the engine's clock may still be the last song's
-        playback.started ? audio.currentTime : playback.heldPosition
+        if let castLink { return castLink.now }
+        return playback.started ? audio.currentTime : playback.heldPosition
     }
 
     /// How far the song has downloaded from where it plays, from 0 to 1. Not observed, so pull it as `currentTime` is.
@@ -194,6 +203,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let segmentSaving = Debounce()
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
+    /// The latest rating sent, which the next waits on while Last.fm loves are on
+    @ObservationIgnored var lastRating: Task<Void, Never>?
     /// Block AI music's failed loads in a row
     @ObservationIgnored var aiArtistsFailures = 0
     /// Block AI music's next load, nil while off or loading
@@ -273,14 +284,14 @@ public struct MotionClip: Sendable {
     ) {
         self.init(
             music: api, settings: settings, history: history, scrobbling: [ScrobbleService.lastFM, ScrobbleService.listenBrainz],
-            audio: audio, store: .shared, system: true
+            lastFM: ScrobbleService.lastFM, audio: audio, store: .shared, system: true
         )
     }
 
     /// `system` hooks up Now Playing, the remote commands and the audio session; tests leave them out.
     init(
         music: any MusicService, settings: SettingsStore, history: LocalHistory, scrobbling: [any Scrobbling],
-        audio: any AudioOutput, store: FileStore, system: Bool
+        lastFM: any Loving, audio: any AudioOutput, store: FileStore, system: Bool
     ) {
         self.music = music
         self.settings = settings
@@ -296,7 +307,7 @@ public struct MotionClip: Sendable {
         lyricsDiskCache = LyricsCache(directory: cacheDirectory.appending(path: "lyrics", directoryHint: .isDirectory))
         songVersionsFile = cacheDirectory.appending(path: "song-versions.json", directoryHint: .notDirectory)
         replay = ReplayStore(store: store)
-        recorder = PlayRecorder(history: history, replay: replay, settings: settings, music: music, scrobbling: scrobbling)
+        recorder = PlayRecorder(history: history, replay: replay, settings: settings, music: music, scrobbling: scrobbling, lastFM: lastFM)
         (toasts, toastSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
         (segmentSkips, segmentSkipSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         downloads = Downloads(
@@ -329,7 +340,7 @@ public struct MotionClip: Sendable {
         }
         gapless.sung.keep([])
         prefetcher.clear()
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, afterStart, sessionResume, skipping.timer, prefetchPending, artworkPrefetch, guessing, versionLookup] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, afterStart, sessionResume, skipping.timer, prefetchPending, artworkPrefetch, guessing, versionLookup, castOpening, castLink?.listening, castLink?.loading, castLink?.syncing] {
             task?.cancel()
         }
         for ahead in lyricsAhead.values { ahead.task.cancel() }
@@ -368,7 +379,10 @@ public struct MotionClip: Sendable {
         followSettings()
         // From the kept copy however old, so the first plays leave them out
         loadAIArtists(asked: false, after: launchLoad)
-        lyricsPicks = await picks
+        if let read = await picks {
+            lyricsPicks = read
+            lyricsPicksLoaded = true
+        }
         await automixRead
         if let read = await episodesRead {
             episodes = read
@@ -392,7 +406,8 @@ public struct MotionClip: Sendable {
     private func updateTicking() {
         ticking?.cancel()
         ticking = nil
-        guard isPlaying else { return }
+        // The receiver keeps its own time while casting
+        guard isPlaying, castLink == nil else { return }
         ticking = Task { [weak self] in
             while true {
                 do {
@@ -494,22 +509,32 @@ public struct MotionClip: Sendable {
     /// headers, as googlevideo checks them. The engine can't import YTMCore, so every URL passes the allowlist here.
     func audioItem(for track: Track, stream: ResolvedStream) throws(YTMError) -> AudioItem {
         itemSerial += 1
+        let id = "\(track.id)#\(itemSerial)"
         let (key, bytes) = (DownloadedSong.key(videoId: track.id, itag: stream.itag), stream.contentLength)
         return try Self.audioItem(
-            id: "\(track.id)#\(itemSerial)", videoId: track.id, upload: track.isUpload, stream: stream,
+            id: id, videoId: track.id, upload: track.isUpload, stream: stream,
             chooser: chooser, quality: streamQuality, signedIn: signedIn, local: downloads.holds(stream.url) || files.holds(stream.url),
             record: { Self.record(of: stream) }, analyses: automix?.analyses(for: key, bytes: bytes),
             analysed: { [weak self] analyses in
                 Task { @MainActor in self?.keepAnalyses(analyses, for: key, bytes: bytes) }
+            },
+            refreshed: { [weak self] client in
+                Task { @MainActor in self?.keepRefreshedClient(client, for: id) }
             }
         )
+    }
+
+    /// Only the playing and queued items' are kept, so items long gone don't pile up
+    private func keepRefreshedClient(_ client: String?, for item: String) {
+        refreshedClients = refreshedClients.filter { $0.key == playback.itemID || $0.key == gapless.queued?.itemID }
+        refreshedClients[item] = client
     }
 
     /// `local` for a downloaded song's own file or the user's, the URLs the allowlist doesn't cover.
     nonisolated static func audioItem(
         id: String, videoId: String, upload: Bool, stream: ResolvedStream, chooser: StreamChooser, quality: AudioQuality,
         signedIn: Bool, local: Bool, record: (@Sendable () -> Data?)? = nil, analyses: AutomixAnalyses? = nil,
-        analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil
+        analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil, refreshed: (@Sendable (String?) -> Void)? = nil
     ) throws(YTMError) -> AudioItem {
         guard local || HostAllowlist.allows(stream.url) else { throw YTMError.blocked }
         // YouTube's loudness against its reference level, turned down or up while normalising.
@@ -532,6 +557,7 @@ public struct MotionClip: Sendable {
                     let lmt = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "lmt" }?.value
                     guard lmt == String(sabr.lastModified) else { throw Self.otherFile }
                 }
+                refreshed?(fresh.client ?? fresh.webClient)
                 return (url: fresh.url, headers: fresh.headers, fetch: chooser.sabrFetch(for: fresh))
             },
             record: record,

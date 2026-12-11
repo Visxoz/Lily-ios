@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import Testing
 import YTMAudio
 @testable import YTMCore
 @testable import YTMPlayback
@@ -30,7 +31,7 @@ final class ObservedChange: Sendable {
         settings = SettingsStore(store: store)
         history = LocalHistory(store: store)
         player = PlayerController(
-            music: music, settings: settings, history: history, scrobbling: scrobblers, audio: audio, store: store, system: false
+            music: music, settings: settings, history: history, scrobbling: scrobblers, lastFM: scrobblers[0], audio: audio, store: store, system: false
         )
         // No pauses or settle waits in tests unless a test explicitly sets one
         player.downloads.lyrics.pause = .zero
@@ -99,6 +100,18 @@ final class ObservedChange: Sendable {
         player.onTick()
         await settle()
     }
+}
+
+/// A store whose `file` holds `value` but can't be read, as on a locked phone, until `unlock`
+func lockedStore<Value: Codable & Equatable & Sendable>(_ value: Value, in file: StoreFile) throws -> (FileStore, unlock: () throws -> Void) {
+    let directory = URL.temporaryDirectory.appending(path: "ytm-locked-\(UUID().uuidString)")
+    let store = FileStore(directory: directory)
+    store.save(value, to: file)
+    #expect(store.load(Value.self, from: file) == value)
+    let path = directory.appending(path: file.rawValue + ".json").path(percentEncoded: false)
+    let permissions = { (mode: Int) in try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+    try permissions(0)
+    return (store, { try permissions(0o644) })
 }
 
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {

@@ -9,18 +9,11 @@ private func episode(_ id: String, show: String? = "PLshow") -> Track {
 
 /// Its episodes file unreadable as a locked one is, until `unlock`
 private func lockedStore() throws -> (FileStore, unlock: () throws -> Void) {
-    let directory = URL.temporaryDirectory.appending(path: "ytm-episodes-\(UUID().uuidString)")
-    let store = FileStore(directory: directory)
     var memory = EpisodeMemory()
     memory.leave(episode("e"), at: 600, length: 3600)
     memory.setSpeed(1.3, forShow: "PLshow")
     memory.setSpeed(1.2, forShow: "PLother")
-    store.save(memory, to: .episodes)
-    #expect(store.load(EpisodeMemory.self, from: .episodes) == memory)
-    let path = directory.appending(path: "episodes.json").path(percentEncoded: false)
-    let permissions = { (mode: Int) in try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
-    try permissions(0)
-    return (store, { try permissions(0o644) })
+    return try lockedStore(memory, in: .episodes)
 }
 
 @MainActor
