@@ -7,7 +7,7 @@ public enum LyricsSource: String, CaseIterable, Codable, Sendable {
     case spicyLyrics = "spicy"
     case lrcRed = "binimum"
     case qqMusic = "qq"
-    case kugou, lrclib
+    case kugou, lrclib, netease, captions
 
     public var name: String {
         switch self {
@@ -18,6 +18,8 @@ public enum LyricsSource: String, CaseIterable, Codable, Sendable {
         case .qqMusic: "QQ Music"
         case .kugou: "KuGou"
         case .lrclib: "LRCLIB"
+        case .netease: "NetEase Cloud Music"
+        case .captions: "YouTube captions"
         }
     }
 
@@ -45,32 +47,36 @@ public struct LyricsPick: Codable, Equatable, Sendable {
     public var tenths: Int
     /// Sites reported wrong for the song, which Automatic skips
     public var wrong: Set<LyricsSource>
+    /// A search result picked by hand, by its ID at `source`
+    public var record: String?
 
-    public init(source: LyricsSource? = nil, tenths: Int = 0, wrong: Set<LyricsSource> = []) {
+    public init(source: LyricsSource? = nil, tenths: Int = 0, wrong: Set<LyricsSource> = [], record: String? = nil) {
         self.source = source
         self.tenths = tenths
         self.wrong = wrong
+        self.record = record
     }
 
-    /// Older saves have no reports
+    /// Older saves have no reports or records
     public init(from decoder: any Decoder) throws {
         let file = try decoder.container(keyedBy: CodingKeys.self)
         source = try file.decodeIfPresent(LyricsSource.self, forKey: .source)
         tenths = try file.decode(Int.self, forKey: .tenths)
         wrong = try file.decodeIfPresent(Set<LyricsSource>.self, forKey: .wrong) ?? []
+        record = try file.decodeIfPresent(String.self, forKey: .record)
     }
 
     public var seconds: Double { Double(tenths) / 10 }
 
     /// What it fetches, the timing aside
-    public var untimed: LyricsPick { LyricsPick(source: source, wrong: wrong) }
+    public var untimed: LyricsPick { LyricsPick(source: source, wrong: wrong, record: record) }
 }
 
 /// Each song's pick by video ID, the most recently set first
-public struct LyricsPicks: Codable, Sendable {
+public struct LyricsPicks: Codable, Equatable, Sendable {
     static let limit = 300
 
-    private struct Song: Codable, Sendable {
+    private struct Song: Codable, Equatable, Sendable {
         let id: String
         var pick: LyricsPick
     }
@@ -88,5 +94,10 @@ public struct LyricsPicks: Codable, Sendable {
             songs.insert(Song(id: id, pick: newValue), at: 0)
             if songs.count > Self.limit { songs.removeLast(songs.count - Self.limit) }
         }
+    }
+
+    /// Puts `newer`'s picks first, a reset to automatic in it not carried over
+    package mutating func merge(_ newer: LyricsPicks) {
+        for song in newer.songs.reversed() { self[song.id] = song.pick }
     }
 }

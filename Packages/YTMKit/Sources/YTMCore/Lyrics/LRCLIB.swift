@@ -59,6 +59,36 @@ enum LRCLIB {
         return plain
     }
 
+    /// Records under the names typed in, whatever song is playing, as they're picked by hand
+    static func search(title: String, artist: String) async throws -> [LyricsSearch.Result] {
+        guard let data = try await LyricsSite.get(host, "/api/search", ["track_name": title, "artist_name": artist.isEmpty ? nil : artist])
+        else { return [] }
+        return results(data)
+    }
+
+    /// Each record with lyrics, in the site's order
+    static func results(_ data: Data) -> [LyricsSearch.Result] {
+        guard let json = try? JSON(data: data) else { return [] }
+        return json.array.compactMap { record in
+            guard let id = record["id"].int, let title = record["trackName"].string,
+                  let lyrics = lyrics(synced: record["syncedLyrics"].string, plain: record["plainLyrics"].string)
+            else { return nil }
+            return LyricsSearch.Result(
+                source: .lrclib, record: String(id), title: title, artist: record["artistName"].string ?? "",
+                duration: record["duration"].double.map { Int($0.rounded()) }, lyrics: lyrics
+            )
+        }
+    }
+
+    /// The record picked, by its ID
+    static func lyrics(record: String) async throws -> Lyrics? {
+        // The path's built from a saved ID, so only digits get in
+        guard !record.isEmpty, record.allSatisfy(\.isASCIIDigit),
+              let data = try await LyricsSite.get(host, "/api/get/\(record)"), let json = try? JSON(data: data)
+        else { return nil }
+        return lyrics(synced: json["syncedLyrics"].string, plain: json["plainLyrics"].string)
+    }
+
     private static func lookup(_ json: JSON, for track: Track) -> Lookup {
         guard let title = json["trackName"].string, let artist = json["artistName"].string,
               LyricsMatch.sameSong(track, title: title, artist: artist, duration: json["duration"].double)

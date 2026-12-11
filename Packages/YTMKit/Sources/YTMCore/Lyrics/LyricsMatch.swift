@@ -246,8 +246,8 @@ enum LyricsMatch {
 
     /// Lower case, without accents, with full-width forms made plain and Chinese in Simplified characters, as
     /// "ROSÉ" is "rose" and 周杰倫 is 周杰伦.
-    private static func folded(_ text: some StringProtocol) -> String {
-        simplified(text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil))
+    static func folded(_ text: some StringProtocol) -> String {
+        simplified(text.folded)
     }
 
     /// Traditional Chinese characters in their Simplified forms, which the Chinese sites file names under.

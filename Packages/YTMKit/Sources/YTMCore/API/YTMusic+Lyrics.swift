@@ -3,7 +3,7 @@ import Foundation
 extension YTMusic {
     /// Lyrics found while a site was on hold or the hub's pass on its way are incomplete, not worth keeping
     public func lyricsHeld(since start: ContinuousClock.Instant) -> Bool {
-        ([LyricsHub.host, LrcRed.host, LRCLIB.host] + KuGou.hosts).contains { ThirdParty.shared.isHeld($0, at: start) }
+        ([LyricsHub.host, LrcRed.host, LRCLIB.host, NetEase.host] + KuGou.hosts).contains { ThirdParty.shared.isHeld($0, at: start) }
             || HubPass.shared.missed(since: start)
     }
 
@@ -11,7 +11,10 @@ extension YTMusic {
     @concurrent
     package func lyrics(for track: Track, excluding wrong: Set<LyricsSource> = []) async throws -> Lyrics? {
         // A music video's timing is its own, which other sites' songs needn't share.
-        guard !track.isVideo else { return try await wrong.contains(.youtube) ? nil : youtubeLyrics(videoId: track.id) }
+        guard !track.isVideo else {
+            if !wrong.contains(.youtube), let own = try await youtubeLyrics(videoId: track.id) { return own }
+            return try await captions(videoId: track.id, excluding: wrong)
+        }
         let (track, next) = try await withLength(track)
         async let sites = Self.otherSites(for: track, excluding: wrong)
         // Asked even when reported wrong as only its failure shows the network is down, then neither shown nor checked against
@@ -24,17 +27,44 @@ extension YTMusic {
         async let kugou = plan.kugou && !wrong.contains(.kugou) ? Self.asked(.kugou, for: track) : nil
         async let lrclib = plan.lrclib && !wrong.contains(.lrclib) ? Self.asked(.lrclib, for: track) : nil
         async let lrcRed = plan.lrcRed && !wrong.contains(.lrcRed) ? Self.asked(.lrcRed, for: track) : nil
-        others += await [kugou, lrclib].compactMap { Lyrics.checked($0, against: own) }
+        async let netease = plan.netease && !wrong.contains(.netease) ? Self.asked(.netease, for: track) : nil
+        others += await [kugou, lrclib, netease].compactMap { Lyrics.checked($0, against: own) }
         if let late = Lyrics.checked(await lrcRed, against: own) { apple.append(late) }
         // The other sites fold a cancellation into nil, which mustn't pass for their having none.
         try Task.checkCancellation()
-        return Lyrics.chosen(youtube: own, apple: apple, others: others)
+        // Every source is in hand here, so censored words cost no extra request to fill
+        if let chosen = Lyrics.chosen(youtube: own, apple: apple, others: others) {
+            return chosen.uncensored(from: [own].compactMap(\.self) + apple + others)
+        }
+        return try await captions(videoId: track.id, excluding: wrong)
+    }
+
+    /// The video's captions, only once nothing else has the song; a failure is none, but a cancellation isn't
+    private func captions(videoId: String, excluding wrong: Set<LyricsSource>) async throws -> Lyrics? {
+        guard !wrong.contains(.captions) else { return nil }
+        let found = await youtubeCaptions(videoId: videoId)
+        try Task.checkCancellation()
+        return found
+    }
+
+    /// One trimmed `player` call for the track list, then the chosen track; visionOS gets them without a PO token.
+    /// Held to seconds like the other sites, as the panel waits on it
+    func youtubeCaptions(videoId: String) async -> Lyrics? {
+        await LyricsSite.within(.seconds(6)) {
+            let player = try await self.innerTube.post(
+                "player", body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true], client: .visionOS,
+                authenticated: false, retries: 0, fieldMask: FieldMasks.captionTracks
+            )
+            guard let url = Captions.track(in: player, languages: Locale.preferredLanguages) else { return nil }
+            return Captions.lyrics(try await HTTP.data(for: URLRequest(url: url)).0)
+        }
     }
 
     struct WaveTwoPlan: Equatable, Sendable {
         let kugou: Bool
         let lrclib: Bool
         let lrcRed: Bool
+        let netease: Bool
     }
 
     static func waveTwoPlan(own: Lyrics?, agreed: [Lyrics], answered: Set<String>) -> WaveTwoPlan {
@@ -45,7 +75,8 @@ extension YTMusic {
         let wantsLines = !hasSynced && !answered.contains("lrclib")
         // The hub stops at word timing before checking it, so lrc.red runs here when word timing is still needed
         let wantsLrcRed = wantsWords && !answered.contains("binimum")
-        return WaveTwoPlan(kugou: wantsWords, lrclib: wantsLines, lrcRed: wantsLrcRed)
+        // NetEase has line timing alone, and the hub never asks it
+        return WaveTwoPlan(kugou: wantsWords, lrclib: wantsLines, lrcRed: wantsLrcRed, netease: !hasSynced)
     }
 
     /// Unchecked as chosen by hand, reusing hub events for lrc.red and LRCLIB while fetching KuGou KRC directly
@@ -63,14 +94,23 @@ extension YTMusic {
             needed.remove(source)
         }
         guard !needed.isEmpty else { return found }
-        let (track, next) = needed == [.youtube] ? (song, nil) : ((try? await withLength(song)) ?? (song, nil))
-        let fetched = await Self.fetchSources(
+        // Only the other sites need the length
+        let (track, next) = needed.isSubset(of: [.youtube, .captions]) ? (song, nil) : ((try? await withLength(song)) ?? (song, nil))
+        let wantsCaptions = needed.contains(.captions)
+        // A song's captions cost a player call and a download, so they're only asked once no real lyrics turn up
+        async let videoCaptions = wantsCaptions && track.isVideo ? await youtubeCaptions(videoId: track.id) : nil
+        var fetched = await Self.fetchSources(
             for: track,
-            needed: needed,
+            needed: needed.subtracting([.captions]),
             hub: { await LyricsHub.lyrics(for: $0, awaiting: $1) },
             direct: { await Self.asked($0, for: $1) },
             youtube: { try? await self.youtubeLyrics(videoId: track.id, next: next) }
         )
+        if track.isVideo {
+            fetched[.captions] = await videoCaptions
+        } else if wantsCaptions, found.isEmpty, fetched.isEmpty {
+            fetched[.captions] = await youtubeCaptions(videoId: track.id)
+        }
         return found.merging(fetched) { _, new in new }
     }
 
@@ -85,7 +125,8 @@ extension YTMusic {
         let fromHub = needed.intersection(LyricsSource.hubOnly)
         // Hub KuGou is line-synced LRC, so keep it out of hub reuse and fetch word-synced KRC directly alongside
         let hubReused = needed.subtracting([.youtube, .kugou])
-        let hubAwaited = needed.subtracting([.youtube])
+        // The hub never answers for these, so it isn't kept waiting on them
+        let hubAwaited = needed.subtracting([.youtube, .netease, .captions])
         async let hubTask = fromHub.isEmpty ? nil : hub(track, Set(hubAwaited.map(\.rawValue)))
         async let kugouTask = needed.contains(.kugou) ? direct(.kugou, track) : nil
         async let ownTask = needed.contains(.youtube) ? youtube() : nil
@@ -111,10 +152,18 @@ extension YTMusic {
         return found
     }
 
-    /// Every source's lyrics for the source picker, reusing `existing` when already loaded
+    /// Each source's lyrics for the source picker, a song's captions only if no site has it, reusing `existing` when loaded
     @concurrent
     public func lyricsSources(for song: Track, existing: Lyrics? = nil) async -> [LyricsSource: Lyrics] {
-        await lyrics(for: song, from: Set(LyricsSource.allCases), existing: existing)
+        let found = await lyrics(for: song, from: Set(LyricsSource.allCases), existing: existing)
+        let all = Array(found.values)
+        return found.mapValues { $0.uncensored(from: all) }
+    }
+
+    /// A search result picked by hand, asked for again by its ID once it's no longer cached
+    @concurrent
+    package func lyrics(record: String, from source: LyricsSource) async -> Lyrics? {
+        await LyricsSearch.lyrics(record: record, from: source)
     }
 
     /// Direct sites still worth querying after keeping `existing` and whatever the hub already streamed
@@ -126,10 +175,10 @@ extension YTMusic {
         return directable.filter { source in
             guard found[source] == nil else { return false }
             return switch source {
-            case .kugou: true
+            case .kugou, .netease: true
             case .lrcRed: !LrcRed.searchesAsGiven(track) || !answered.contains(source.rawValue)
             case .lrclib: !LRCLIB.searchesAsGiven(track) || !answered.contains(source.rawValue)
-            case .youtube, .betterLyrics, .spicyLyrics, .qqMusic: false
+            case .youtube, .betterLyrics, .spicyLyrics, .qqMusic, .captions: false
             }
         }
     }
@@ -140,7 +189,8 @@ extension YTMusic {
         case .kugou: await LyricsSite.within(.seconds(4)) { try await KuGou.lyrics(for: track) }
         case .lrclib: await LyricsSite.within(.seconds(7)) { try await LRCLIB.lyrics(for: track) }
         case .lrcRed: await LyricsSite.within(.seconds(6)) { try await LrcRed.lyrics(for: track) }
-        case .youtube, .betterLyrics, .spicyLyrics, .qqMusic: nil
+        case .netease: await LyricsSite.within(.seconds(4)) { try await NetEase.lyrics(for: track) }
+        case .youtube, .betterLyrics, .spicyLyrics, .qqMusic, .captions: nil
         }
     }
 
