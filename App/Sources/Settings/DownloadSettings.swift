@@ -12,7 +12,8 @@ struct DownloadSettings: View {
         SettingRow(
             label: "Download quality",
             detail: "High downloads 256 kbps Opus with YouTube Premium. Songs downloaded already keep theirs.",
-            stacked: true
+            stacked: true,
+            keywords: "bitrate offline"
         ) {
             ChoicePills(
                 choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")],
@@ -49,11 +50,12 @@ struct DownloadSettings: View {
 
 private struct AudioCacheRow: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.settingPlace) private var indexing
     @State private var size: Int64?
 
     var body: some View {
         let limit = app.settings.value.audioCacheBytes
-        SettingRow(label: "Audio cache", detail: detail) {
+        SettingRow(label: "Audio cache", detail: detail, keywords: "storage space") {
             HStack(spacing: 12) {
                 ChoiceMenu(
                     label: "Cache size", choices: Settings.audioCacheSizes.map { ($0, "\(Formatting.fileSize($0))") },
@@ -69,7 +71,8 @@ private struct AudioCacheRow: View {
                 .disabled(size == 0)
             }
         }
-        .task { size = await app.audio.cacheSizeBytes }
+        // Settings search's hidden copy needs no size, so skips the walk
+        .task { if indexing == nil { size = await app.audio.cacheSizeBytes } }
     }
 
     private var detail: LocalizedStringResource {

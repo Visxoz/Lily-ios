@@ -8,11 +8,18 @@ struct DownloadBadge: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.downloadsSection) private var section
 
     var body: some View {
         if app.player.files.holds(videoId) {
             IconView(icon: .note, size: 14, colour: theme.textSecondary)
                 .accessibilityLabel("Your file")
+        } else if section == .failed, let reason = app.player.downloads.failure(of: videoId) {
+            // Ahead of the byline, the way an episode's date is
+            Text(verbatim: "\(reason) •")
+                .scaledFont(13, weight: .medium)
+                .foregroundStyle(theme.accent)
+                .accessibilityLabel(reason)
         } else {
             badge
         }
@@ -20,7 +27,7 @@ struct DownloadBadge: View {
 
     @ViewBuilder private var badge: some View {
         switch app.player.downloads.state(of: videoId) {
-        case .none:
+        case .none, .incomplete:
             EmptyView()
         case .waiting:
             ProgressRing(fraction: 0, size: 14)
@@ -74,6 +81,8 @@ private struct DownloadStateIcon: View {
             case .waiting: ProgressRing(fraction: 0, size: size - 2)
             case .downloading(let fraction): ProgressRing(fraction: fraction, size: size - 2)
             case .downloaded: IconView(icon: .downloaded, size: size, colour: theme.accent)
+            // Greyed, as some songs couldn't download
+            case .incomplete: IconView(icon: .downloaded, size: size, colour: theme.textSecondary)
             }
         }
         .frame(width: frame, height: frame)
@@ -103,9 +112,15 @@ struct DownloadButton: View {
         .buttonStyle(.icon)
         .accessibilityLabel(state == .none ? "Download" : "Remove download")
         .confirmationDialog("Remove this download?", isPresented: $confirming, titleVisibility: .visible) {
-            Button(state == .downloaded ? "Remove download" : "Stop downloading", role: .destructive) { downloads.remove(route) }
+            Button(state == .downloaded || state == .incomplete ? "Remove download" : "Stop downloading", role: .destructive) {
+                downloads.remove(route)
+            }
         } message: {
-            Text("Songs also downloaded on their own stay.")
+            if state == .incomplete {
+                Text("Some songs couldn't download and will be tried again later. Songs also downloaded on their own stay.")
+            } else {
+                Text("Songs also downloaded on their own stay.")
+            }
         }
     }
 }
@@ -124,7 +139,7 @@ struct TrackDownloadButton: View {
             switch state {
             case .none: downloads.download(track)
             case .waiting, .downloading: app.showToast("Already downloading")
-            case .downloaded: app.showToast(yours ? "It plays from your file" : "Already downloaded")
+            case .downloaded, .incomplete: app.showToast(yours ? "It plays from your file" : "Already downloaded")
             }
         } label: {
             DownloadStateIcon(state: state, size: 22, frame: 40)
@@ -137,7 +152,7 @@ struct TrackDownloadButton: View {
         switch state {
         case .none: "Download"
         case .waiting, .downloading: "Downloading"
-        case .downloaded: "Downloaded"
+        case .downloaded, .incomplete: "Downloaded"
         }
     }
 }
@@ -147,19 +162,45 @@ struct TrackDownloadItem: View {
     let track: Track
 
     @Environment(AppModel.self) private var app
+    @Environment(\.downloadsSection) private var section
 
     var body: some View {
         let (downloads, files) = (app.player.downloads, app.player.files)
         if files.has(track.id) {
             Button("Remove file", role: .destructive) { files.remove(track.id) }
         }
-        // A file playing stands in for a download, one wanted all the same can still be removed
+        // A file playing stands in for a download, one wanted all the same can still be removed. Only a failed song offers both.
         if downloads.offersDownload(track.id) {
-            Button("Download") { downloads.download(track) }
-        } else if downloads.canRemove(track.id) {
+            Button(downloads.failure(of: track.id) == nil ? "Download" : "Retry download") { downloads.download(track) }
+        }
+        if downloads.canRemove(track.id) {
             Button("Remove download", role: .destructive) { downloads.remove(track) }
         }
+        if section == .failed {
+            Button("Clear, try again later") { downloads.clearFailure(of: track.id) }
+        }
+        // The playing song may be reading its copy
+        if section == .saved, !app.isPlaying(track) {
+            Button("Remove from saved", role: .destructive) { app.player.removeSaved(track) }
+        }
     }
+}
+
+/// The Downloads page's sections whose rows get actions of their own
+enum DownloadsSection {
+    case failed, saved
+
+    init?(_ section: YTMCore.Section) {
+        switch section.title {
+        case Downloads.failedTitle: self = .failed
+        case Downloads.savedTitle: self = .saved
+        default: return nil
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var downloadsSection: DownloadsSection?
 }
 
 struct CardDownloadItem: View {
