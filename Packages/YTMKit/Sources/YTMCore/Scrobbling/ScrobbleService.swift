@@ -134,6 +134,17 @@ public actor ScrobbleService {
         }
     }
 
+    /// Last.fm only, sent once and dropped on failure, as a missed love isn't worth a queue
+    public func love(_ track: Track, _ loved: Bool) async {
+        guard case .lastFM(let keys) = client, let session, let play = Play(track, at: .now) else { return }
+        let generation = generation
+        do {
+            try await LastFMAPI.love(play, loved, session: session, keys: keys)
+        } catch {
+            failed(error, generation: generation)
+        }
+    }
+
     /// The Last.fm account's scrobbles in `window`, `progress` given pages read and pages in all
     public func scrobbles(in window: DateInterval, progress: @Sendable (Int, Int) async -> Void) async throws -> ListeningHistory {
         let signedOut = YTMError(.notSignedIn, String(localized: "Connect Last.fm in Settings first."))

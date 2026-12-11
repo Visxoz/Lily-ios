@@ -115,6 +115,11 @@ enum LastFMAPI {
         return ignored(try await call("track.scrobble", params, keys: keys))
     }
 
+    static func love(_ play: Play, _ loved: Bool, session: Session, keys: Keys) async throws {
+        let params: Params = [("sk", session.key), ("artist", play.artist), ("track", play.track)]
+        _ = try await call(loved ? "track.love" : "track.unlove", params, keys: keys)
+    }
+
     /// Each name followed by `suffix`, as `[0]` in a batch.
     private static func append(_ play: Play, suffix: String, to params: inout Params) {
         params.append(("artist" + suffix, play.artist))
