@@ -31,7 +31,9 @@ nonisolated enum Metrics {
     static let chipHeight: CGFloat = 96
     static let chipGap: CGFloat = 12
 
-    static let headerArt: CGFloat = 256
+    /// Larger in an iPad's wide window, whose half of the screen would dwarf the phone's
+    @MainActor
+    static func headerArt(wide: Bool) -> CGFloat { wide && Fold.isPad ? 384 : 256 }
     static let bannerHeight: CGFloat = 340
     static let actionsHeight: CGFloat = 80
     static let topResultArt: CGFloat = 96

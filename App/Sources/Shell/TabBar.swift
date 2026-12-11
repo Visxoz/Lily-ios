@@ -143,7 +143,7 @@ struct TabBar: View {
     /// An iPad's regular width, where the bar would sit mid-screen out of either thumb's reach; never a phone's, the
     /// Duo's wide inner display included
     static func isRail(_ sizeClass: UserInterfaceSizeClass?) -> Bool {
-        sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
+        sizeClass == .regular && Fold.isPad
     }
 
     /// Not the Duo's, which keeps the system's column, nor over the keyboard

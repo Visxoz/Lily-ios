@@ -50,6 +50,8 @@ struct NowPlayingScreen: View {
             }
         }
         .padding(.bottom, 8)
+        // Nothing here is typed into, and a search left behind would still hold the keyboard's room
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .onGeometryChange(for: Shape.self) { proxy in
             Shape(isWide: proxy.size.width > proxy.size.height, isStood: Fold.isStood(proxy), measured: true)
         } action: { shape = $0 }

@@ -38,8 +38,8 @@ struct PageHeaderView: View {
     private nonisolated static let actionsSpace = "actions"
 
     /// The page samples its tint at this size (and a banner's width) too, so the decode is shared.
-    static func artEdge(_ header: PageHeader, topInset: CGFloat) -> CGFloat {
-        header.banner ? Metrics.bannerHeight + topInset : Metrics.headerArt
+    static func artEdge(_ header: PageHeader, topInset: CGFloat, wide: Bool) -> CGFloat {
+        header.banner ? Metrics.bannerHeight + topInset : Metrics.headerArt(wide: wide)
     }
 
     var body: some View {
@@ -59,7 +59,7 @@ struct PageHeaderView: View {
                         iconTile(icon)
                     } else if hasArt {
                         ArtworkView(
-                            url: header.thumbnail, size: Self.artEdge(header, topInset: topInset), radius: 10,
+                            url: header.thumbnail, size: Self.artEdge(header, topInset: topInset, wide: isWide), radius: 10,
                             pixelEdge: ImagePipeline.playerEdge, shadow: (theme.shadowDeep, 28, 14)
                         )
                     }
@@ -89,7 +89,7 @@ struct PageHeaderView: View {
     }
 
     private func iconTile(_ icon: Icon) -> some View {
-        let edge = Metrics.headerArt
+        let edge = Metrics.headerArt(wide: isWide)
         return RoundedRectangle(cornerRadius: 10)
             .fill(theme.accentGradient)
             .shadow(color: theme.shadowDeep, radius: 28, y: 14)
@@ -99,7 +99,7 @@ struct PageHeaderView: View {
     }
 
     private var banner: some View {
-        let height = Self.artEdge(header, topInset: topInset)
+        let height = Self.artEdge(header, topInset: topInset, wide: isWide)
         return ZStack(alignment: .bottomLeading) {
             // Not loaded before the width, so no uncut decode lands in the cache
             ArtworkImage(

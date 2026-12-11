@@ -89,11 +89,14 @@ struct PageContent: View {
         ZStack {
             if #available(iOS 27.1, *), let split = splitHeader {
                 ArrangementView {
-                    // At the foot of its half, under the thumb, unless it is too tall to fit.
+                    // At the foot of its half, under the thumb, or mid-height on an iPad's taller one, unless too tall to fit
                     ViewThatFits(in: .vertical) {
-                        headerView(split, source: source, bannerWidth: bannerWidth).frame(maxHeight: .infinity, alignment: .bottom)
+                        headerView(split, source: source, bannerWidth: bannerWidth)
+                            .frame(maxHeight: .infinity, alignment: Fold.isPad ? .center : .bottom)
                         ScrollView { headerView(split, source: source, bannerWidth: bannerWidth) }
                     }
+                    // Only the tracks beside it are searched, so the header keeps its room under a keyboard
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
                 } secondary: {
                     scroller(header, source: source, bannerWidth: bannerWidth, searched: searched)
                 }
@@ -463,7 +466,7 @@ struct PageContent: View {
         if header.banner {
             // Wait for the measured width so ImagePipeline asks Google FIFE for a server-side smart crop
             guard let bannerWidth else { return nil }
-            let rawHeight = max(Int((PageHeaderView.artEdge(header, topInset: frame.top) * displayScale).rounded(.up)), ImagePipeline.smallEdge)
+            let rawHeight = max(Int((PageHeaderView.artEdge(header, topInset: frame.top, wide: isWide) * displayScale).rounded(.up)), ImagePipeline.smallEdge)
             let heightPixels = ImagePipeline.quantised(rawHeight)
             return TintSource(url: url, pixels: heightPixels, width: bannerWidth)
         }

@@ -1,12 +1,13 @@
 <div align="center">
 
-<img src="docs/banner.svg" width="100%" alt="Lily: a native YouTube Music client for iPhone">
+<img src="docs/banner.svg" width="100%" alt="Lily: a native YouTube Music client for iPhone and iPad">
 
 <br>
 
 [![Release](https://img.shields.io/github/v/release/Visxoz/Lily-ios?style=flat&labelColor=18181b&color=d65db1&label=release)](https://github.com/Visxoz/Lily-ios/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Visxoz/Lily-ios/total?style=flat&labelColor=18181b&color=d65db1&label=downloads)](https://github.com/Visxoz/Lily-ios/releases)
 [![iOS 26](https://img.shields.io/badge/iOS-26-0a84ff?style=flat&labelColor=18181b&logo=apple&logoColor=white)](#install)
+[![iPadOS 26](https://img.shields.io/badge/iPadOS-26-0a84ff?style=flat&labelColor=18181b&logo=apple&logoColor=white)](#at-home-on-ipad)
 [![Licence](https://img.shields.io/github/license/Visxoz/Lily-ios?style=flat&labelColor=18181b&color=3f3f46&label=licence)](LICENSE)
 
 <br>
@@ -29,7 +30,7 @@ New to sideloading? **[Here's how to get set up](#new-to-sideloading)**.
 
 <br>
 
-**[Why Lily](#why-lily)** · **[Looks](#make-it-yours)** · **[iPhone Duo](#made-for-iphone-duo)** · **[Install](#install)** · **[Your account](#your-account)** · **[Under the hood](#under-the-hood)**
+**[Why Lily](#why-lily)** · **[Looks](#make-it-yours)** · **[iPad](#at-home-on-ipad)** · **[iPhone Duo](#made-for-iphone-duo)** · **[Install](#install)** · **[Your account](#your-account)** · **[Under the hood](#under-the-hood)**
 
 </div>
 
@@ -84,6 +85,12 @@ Swift and SwiftUI from top to bottom, with no web wrapper, in eleven languages. 
 
 <img src="docs/looks.svg" width="100%" alt="Three looks, Black, Dark and Light, and nine accents: Lily's orchid, Red, Orange, Green, Teal, Blue, Purple, Pink, or one from the artwork">
 
+## At home on iPad
+
+<img src="docs/ipad-shots.svg" width="100%" alt="iPad in landscape, with Now Playing beside its lyrics, and the Currents album beside its tracks with the tab rail down the left edge and the mini player along the bottom">
+
+Lily runs on iPad in any orientation. The tabs sit in a rail down the left edge and the mini player runs along the bottom, both under your thumbs, and in landscape the player sits beside its lyrics or queue and albums beside their tracks. The side-by-side layouts need iPadOS 27.1 or later.
+
 ## Made for iPhone Duo
 
 <img src="docs/duo-shots.svg" width="100%" alt="iPhone Duo open, with Now Playing beside its lyrics and the Currents album beside its tracks, and stood half open, with the artwork on the upright half and the controls on the flat half">
@@ -96,7 +103,7 @@ Open it up and every screen is laid out again for its two halves: the player bes
 <details>
 <summary>New to sideloading?</summary>
 
-You'll need one of these stores on your iPhone first:
+You'll need one of these stores on your iPhone or iPad first:
 
 - **SideStore** ([setup guide](https://docs.sidestore.io/docs/installation/prerequisites)) or **AltStore** ([Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) · [Mac](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos)): you need a free Apple ID, and a computer only for setup. After that they refresh apps from your phone over Wi-Fi with a VPN app on; for AltStore, set up [Remote AltServer](https://faq.altstore.io/altstore-classic/remote-altservers) first. Use AltStore Classic: AltStore PAL only installs apps notarised by Apple.
 - **Zeus** ([getzeus.app](https://getzeus.app/)): also works with a free Apple ID (or your own certificate), and refreshes apps on your phone over Wi-Fi with LocalDevVPN.
@@ -104,7 +111,7 @@ You'll need one of these stores on your iPhone first:
 
 </details>
 
-1. On your iPhone, tap **Add to AltStore**, **Add to SideStore**, **Add to Zeus** or **Add to Feather** at the top of this page.
+1. On your iPhone or iPad, tap **Add to AltStore**, **Add to SideStore**, **Add to Zeus** or **Add to Feather** at the top of this page.
 2. Your store opens and adds Lily's source. Install Lily from it.
 3. That's it: Lily works signed out straight away, and new versions show up in your store as updates.
 
@@ -173,7 +180,7 @@ scripts/build-ipa.sh     # build/Lily.ipa, unsigned
 scripts/lint.sh          # the lint CI runs
 ```
 
-Or open `Lily.xcodeproj` and run it on the iPhone simulator. Last.fm needs an [API account](https://www.last.fm/api/account/create): put its key and secret in `Config/Secrets.xcconfig` as `LASTFM_API_KEY = …` and `LASTFM_API_SECRET = …`.
+Or open `Lily.xcodeproj` and run it on the iPhone or iPad simulator. Last.fm needs an [API account](https://www.last.fm/api/account/create): put its key and secret in `Config/Secrets.xcconfig` as `LASTFM_API_KEY = …` and `LASTFM_API_SECRET = …`.
 
 Every release is built by [GitHub Actions](.github/workflows/release.yml) from main, never on anyone's computer. To check a download came from there, run `gh attestation verify Lily.ipa --repo Visxoz/Lily-ios --signer-workflow Visxoz/Lily-ios/.github/workflows/release.yml`.
 
@@ -181,7 +188,7 @@ Every release is built by [GitHub Actions](.github/workflows/release.yml) from m
 
 ## Licence
 
-Lily for iPhone is a port of [Lily for Windows](https://github.com/Visxoz/lily) and, like it, free software under the [GNU General Public License, version 3](LICENSE).
+Lily for iPhone and iPad is a port of [Lily for Windows](https://github.com/Visxoz/lily) and, like it, free software under the [GNU General Public License, version 3](LICENSE).
 
 Lyrics come partly from [Better Lyrics](https://github.com/better-lyrics/better-lyrics)' lyrics hub. Thanks to Better Lyrics for it. Headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq).
 

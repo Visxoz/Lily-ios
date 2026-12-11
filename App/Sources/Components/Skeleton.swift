@@ -65,12 +65,12 @@ struct PageSkeleton: View {
     var body: some View {
         ZStack {
             if #available(iOS 27.1, *), isSplit {
-                // `PageContent`'s halves: the header at the foot of its own, the tracks beside it.
+                // `PageContent`'s halves: the header where it puts it in its own, the tracks beside it.
                 ArrangementView {
                     VStack(alignment: .leading, spacing: 0) {
-                        HeaderBones(art: true)
+                        HeaderBones(art: true, wide: isWide)
                     }
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .frame(maxHeight: .infinity, alignment: Fold.isPad ? .center : .bottom)
                 } secondary: {
                     VStack(alignment: .leading, spacing: 0) {
                         tracks
@@ -110,7 +110,7 @@ struct PageSkeleton: View {
                 // An uploaded artist's page is a list of songs
                 case .album, .playlist, .podcast, .history, .librarySongs, .libraryUploads, .localPlaylist,
                      .artist where route.isUpload:
-                    HeaderBones(art: true)
+                    HeaderBones(art: true, wide: isWide)
                     tracks
                 case .artist:
                     BannerBones()
@@ -178,11 +178,13 @@ struct PageSkeleton: View {
 private struct HeaderBones: View {
     let art: Bool
     var label = true
+    var wide = false
 
     var body: some View {
         VStack(spacing: 20) {
             if art {
-                Bone(width: Metrics.headerArt, height: Metrics.headerArt, radius: 10)
+                let edge = Metrics.headerArt(wide: wide)
+                Bone(width: edge, height: edge, radius: 10)
             }
             HeaderTextBones(label: label, details: art, centred: art)
                 .frame(maxWidth: .infinity, alignment: art ? .center : .leading)

@@ -13,4 +13,6 @@ enum Fold {
         guard #available(iOS 27.1, *), proxy.size.height > proxy.size.width else { return false }
         return proxy.reservedRegions(kind: .division).contains { $0.isActive && $0.frame.width > $0.frame.height }
     }
+
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 }
