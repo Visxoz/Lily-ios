@@ -1,4 +1,5 @@
 import SwiftUI
+import YTMCore
 
 struct AccountButton: View {
     /// Its tap area outside a toolbar, which sizes its own
@@ -44,15 +45,19 @@ struct AccountButton: View {
 
 struct AccountPhoto: View {
     let size: CGFloat
+    /// Another signed-in login's, rather than the active account's
+    var other: SignedInAccount?
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
 
     var body: some View {
+        let signedIn = other != nil || app.isSignedIn
+        let photo = other != nil ? other?.account?.photo : app.account?.photo
         ZStack {
-            Circle().fill(app.isSignedIn ? theme.accent : theme.ink.opacity(0.3))
-            IconView(icon: .account, size: size * 0.69, colour: app.isSignedIn ? theme.onColour : theme.text)
-            if app.isSignedIn, let photo = app.account?.photo {
+            Circle().fill(signedIn ? theme.accent : theme.ink.opacity(0.3))
+            IconView(icon: .account, size: size * 0.69, colour: signedIn ? theme.onColour : theme.text)
+            if signedIn, let photo {
                 ArtworkImage(url: photo, edge: size, placeholder: false)
                     .clipShape(Circle())
             }

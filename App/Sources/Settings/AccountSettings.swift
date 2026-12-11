@@ -4,10 +4,11 @@ import YTMCore
 struct AccountSettings: View {
     @Environment(AppModel.self) private var app
     @State private var crashReports: [URL] = []
+    @State private var accounts: [SignedInAccount] = []
 
     var body: some View {
         @Bindable var settings = app.settings
-        AccountRow()
+        AccountRow(accounts: $accounts)
             // On a row always shown, so the empty reports row takes no room
             .task { crashReports = await CrashReports.files() }
         let paused = settings.value.historyPaused
@@ -16,15 +17,17 @@ struct AccountSettings: View {
             ToggleRow(
                 label: "Pause history",
                 detail: "Songs you play aren't added to your history, here or on YouTube. Last.fm and ListenBrainz still get them.",
+                keywords: "privacy incognito",
                 isOn: $settings.value.historyPaused
             )
             if app.isSignedIn {
-                ToggleRow(
-                    label: "YouTube history",
-                    detail: "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them.",
-                    isOn: $settings.value.youtubeHistory
-                )
-                .disabled(paused)
+                // YouTube would file a brand channel's plays under the login's own channel, so none are sent
+                let onBrandChannel = accounts.first(where: \.isActive)?.page != nil
+                let detail: LocalizedStringResource = onBrandChannel
+                    ? "YouTube doesn't take plays from here for a brand channel, so its history isn't changed."
+                    : "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them."
+                ToggleRow(label: "YouTube history", detail: detail, isOn: $settings.value.youtubeHistory)
+                    .disabled(paused || onBrandChannel)
                 SettingRow(
                     label: "Plays count after",
                     detail: "How long a song must play before it joins Home's Speed dial. Half of a shorter song is enough.",
@@ -38,6 +41,7 @@ struct AccountSettings: View {
         SettingSection(title: "Scrobbling") {
             LastFMRow()
             ListenBrainzRow()
+            ScrobbleOptionRows()
         }
         SettingSection(title: "Discord") {
             DiscordRow()
@@ -54,7 +58,8 @@ struct AccountSettings: View {
             }
             SettingRow(
                 label: "Is playback working?",
-                detail: "Tests YouTube's streams, the Premium player and the lyrics hub from this phone, to share with a bug report."
+                detail: "Tests YouTube's streams, the Premium player and the lyrics hub from this phone, to share with a bug report.",
+                keywords: "diagnostics troubleshoot not playing"
             ) {
                 PillLink(title: "Test", page: .selfTest)
             }
@@ -131,12 +136,81 @@ private struct Installer {
     .filter { UIApplication.shared.canOpenURL($0.link) }
 }
 
+/// The active account, its channels, the other signed-in logins and adding one.
 private struct AccountRow: View {
     @Environment(AppModel.self) private var app
+    /// Kept by Settings, whose YouTube history row reads it too
+    @Binding var accounts: [SignedInAccount]
+    @Environment(\.settingPlace) private var indexing
 
     var body: some View {
-        HStack(spacing: 12) {
+        let current = accounts.first(where: \.isActive)
+        // Another login's count as none, so a switch clears them at once
+        let channels = app.channels.flatMap { $0.login == current?.id ? $0.list : nil } ?? []
+        VStack(alignment: .leading, spacing: 18) {
+            active
             if app.isSignedIn {
+                if channels.count > 1, let current { channelRow(channels, page: current.page) }
+                ForEach(accounts.filter { !$0.isActive }) { other in
+                    otherRow(other)
+                }
+                SettingRow(label: "Add account", detail: "Sign in to another Google account to switch between them here.") {
+                    PillButton(title: "Add", small: true) { app.sheet = .signIn }
+                }
+            }
+        }
+        // Again once the account loads, so the list has its name
+        .task(id: app.account) { accounts = await app.api.auth.accounts }
+        .onChange(of: current?.id, initial: true) { _, login in
+            if let login { app.loadChannels(for: login) }
+        }
+    }
+
+    private func channelRow(_ channels: [AccountChannel], page: String?) -> some View {
+        let name = channels.first { $0.page == page }?.account.name ?? ""
+        return SettingRow(label: "Channel", detail: "Your library, playlists and likes are this channel's.") {
+            Menu {
+                Picker(
+                    "Channel",
+                    selection: Binding(get: { page }, set: { picked in Task { await app.chooseChannel(picked) } })
+                ) {
+                    ForEach(channels) { Text(verbatim: $0.account.name).tag($0.page) }
+                }
+            } label: {
+                PillLabel(title: "\(name)", small: true)
+            }
+            .accessibilityLabel("Channel")
+            .accessibilityValue(name)
+        }
+    }
+
+    private func otherRow(_ other: SignedInAccount) -> some View {
+        HStack(spacing: 12) {
+            // Settings search's hidden copy loads no photos
+            if indexing == nil {
+                AccountPhoto(size: 40, other: other)
+                    .accessibilityHidden(true)
+            }
+            let name = other.account?.name ?? String(localized: "another account")
+            SettingRow(label: "\(name)") {
+                HStack(spacing: 8) {
+                    PillButton(title: "Switch", small: true) { Task { await app.switchAccount(to: other.id) } }
+                        .accessibilityLabel("Switch to \(name)")
+                    PillButton(title: "Remove", small: true) {
+                        Task {
+                            await app.removeAccount(other.id)
+                            accounts = await app.api.auth.accounts
+                        }
+                    }
+                    .accessibilityLabel("Remove \(name)")
+                }
+            }
+        }
+    }
+
+    private var active: some View {
+        HStack(spacing: 12) {
+            if app.isSignedIn, indexing == nil {
                 AccountPhoto(size: 40)
                     .accessibilityHidden(true)
             }
@@ -149,7 +223,7 @@ private struct AccountRow: View {
                 detail: detail
             ) {
                 if app.isSignedIn {
-                    PillButton(title: "Sign out", small: true) { Task { await app.signOut() } }
+                    PillButton(title: "Sign out", small: true) { Task { await app.removeAccount() } }
                 } else {
                     PillButton(title: "Sign in", small: true) { app.sheet = .signIn }
                 }
