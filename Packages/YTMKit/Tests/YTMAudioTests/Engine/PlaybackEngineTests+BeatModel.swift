@@ -182,6 +182,31 @@ extension PlaybackEngineTests {
         #expect(untouched, "nothing analysed or kept for a track gone")
     }
 
+    @Test func dropsAnAnswerFromBeforeTheBeatsWereReset() async throws {
+        let files = try stretched()
+        let playback = OfflinePlayback(files: files)
+        let one = try AudioItem.fixture("one", in: files)
+        let two = try AudioItem.fixture("two", in: files)
+        playback.engine.send { $0.beatTracker = Silent() }
+        playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
+        playback.engine.send { $0.setNext(two, .automix, session: 1) }
+        for _ in 0..<300 where await playback.state({ $0.producing?.beatTasks.isEmpty != false }) {
+            _ = await playback.render(seconds: 0.1)
+        }
+        let asks = await playback.state { engine -> [Task<Void, Never>] in
+            guard let track = engine.producing, let rate = track.sampleRate else { return [] }
+            let tasks = track.beatTasks
+            track.resetBeats(modelling: true)
+            // As the new model's replan would ask
+            track.beatAsks[.tail] = Track.BeatAsk(meter: Automix.Meter(rate: rate, frames: 0), frames: 0, voice: nil, tone: nil, heard: true, start: 0)
+            return tasks
+        }
+        try #require(!asks.isEmpty, "the tail asked")
+        for ask in asks { await ask.value }
+        let kept = await playback.state { $0.producing?.beatAsks[.tail] != nil && $0.producing?.analyses.tail == nil }
+        #expect(kept, "the new ask stands and the old model's answer is not kept")
+    }
+
     @Test func refreshesUnmodelledAnalysesWhenBeatModelArrivesBeforePlanning() async throws {
         let files = try stretched()
         let plain = try AudioItem.fixture("one", in: files)

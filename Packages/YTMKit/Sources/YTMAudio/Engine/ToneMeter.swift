@@ -153,19 +153,6 @@ final class ToneMeter {
         }
     }
 
-    func add(_ channels: Crossfade.Channels, count: Int) {
-        var done = 0
-        while done < count {
-            let run = min(count - done, length - filled)
-            Crossfade.mono((channels.left + done, channels.right + done), count: run, into: samples + filled)
-            (done, filled) = (done + run, filled + run)
-            guard filled == length else { continue }
-            transform()
-            samples.update(from: samples + length / 2, count: length / 2)
-            filled = length / 2
-        }
-    }
-
     /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
     func add(mono: UnsafePointer<Float>, count: Int) {
         var done = 0

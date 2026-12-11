@@ -43,25 +43,13 @@ actor BeatTracker: BeatTracking {
         let started = Date.now
         let (frames, bands) = (BeatMel.windowFrames, BeatMel.bands)
         let (input, provider) = try reusableInput(frames: frames, bands: bands)
-        input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, strides in
-            if strides[1] == bands, strides[2] == 1, buffer.count >= mel.count {
-                _ = buffer.update(fromContentsOf: mel)
-            } else if strides[2] == 1, let dst = buffer.baseAddress {
-                // Copy row-by-row when ANE pads row strides while keeping bands contiguous
-                mel.withUnsafeBufferPointer { src in
-                    guard let srcBase = src.baseAddress else { return }
-                    for frame in 0..<frames {
-                        (dst + frame * strides[1]).update(from: srcBase + frame * bands, count: bands)
-                    }
-                }
-            } else {
-                for frame in 0..<frames {
-                    for band in 0..<bands {
-                        buffer[frame * strides[1] + band * strides[2]] = mel[frame * bands + band]
-                    }
-                }
-            }
+        // Made by `reusableInput` in C order so contiguous, else the window goes unpredicted rather than misread
+        let copied = input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, strides in
+            guard strides[1] == bands, strides[2] == 1, buffer.count >= mel.count else { return false }
+            _ = buffer.update(fromContentsOf: mel)
+            return true
         }
+        guard copied else { throw Unavailable() }
         let output = try model.prediction(from: provider)
         guard let logits = output.featureValue(for: "logits")?.multiArrayValue, logits.dataType == .float32,
               logits.shape.map(\.intValue) == [1, 2, frames] else { throw Unavailable() }

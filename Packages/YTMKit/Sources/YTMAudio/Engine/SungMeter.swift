@@ -49,17 +49,6 @@ final class SungMeter: NSObject, SNResultsObserving {
         do { try analyser.add(request, withObserver: self) } catch { return nil }
     }
 
-    func add(_ channels: Crossfade.Channels, count: Int) {
-        guard let analyser else { return }
-        for start in stride(from: 0, to: count, by: Self.capacity) {
-            let run = min(count - start, Self.capacity)
-            Crossfade.mono((channels.left + start, channels.right + start), count: run, into: mono)
-            buffer.frameLength = AVAudioFrameCount(run)
-            analyser.analyze(buffer, atAudioFramePosition: fed)
-            fed += AVAudioFramePosition(run)
-        }
-    }
-
     /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
     func add(mono source: UnsafePointer<Float>, count: Int) {
         guard let analyser else { return }

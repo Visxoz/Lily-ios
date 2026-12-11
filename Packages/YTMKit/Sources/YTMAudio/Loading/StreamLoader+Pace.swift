@@ -10,6 +10,8 @@ extension StreamLoader {
 
         struct State: Sendable {
             var paced: Bool
+            /// The file's length, 0 while unknown
+            var total: Int64 = 0
             var playbackByte: Int64 = 0
             var neededByte: Int64 = 0
             var paused = false
@@ -29,10 +31,19 @@ extension StreamLoader {
                     base < StreamLoader.initialRangeLength ? StreamLoader.pauseCushion : base + StreamLoader.pauseCushion
                 } else if base < StreamLoader.startThreshold {
                     StreamLoader.secondRangeLength
-                } else {
+                } else if base < StreamLoader.burstAfter {
                     base + StreamLoader.playCushion
+                } else {
+                    refillEnd(ahead: base + StreamLoader.playCushion)
                 }
                 return max(allowed, neededByte)
+            }
+
+            /// The next `refillLength` multiple past the low-water mark; a seek past `burstAfter` refills straight to it
+            private func refillEnd(ahead: Int64) -> Int64 {
+                let end = (ahead / StreamLoader.refillLength + 1) * StreamLoader.refillLength
+                // A refill that would leave less than another takes the end too, so the length is known a refill early
+                return total > 0 && end + StreamLoader.refillLength > total ? total : end
             }
 
             func shouldWait(for start: Int64) -> Bool {
@@ -47,8 +58,8 @@ extension StreamLoader {
 
         private let state: Mutex<State>
 
-        init(paced: Bool) {
-            state = Mutex(State(paced: paced))
+        init(paced: Bool, total: Int64 = 0) {
+            state = Mutex(State(paced: paced, total: total))
         }
 
         var isPaced: Bool { state.withLock(\.paced) }

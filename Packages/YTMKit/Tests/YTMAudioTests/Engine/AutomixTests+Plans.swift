@@ -643,8 +643,7 @@ extension AutomixTests {
             let left = (0..<frames).map { draw() * gain(Double($0) / srcRate) }
             let right = (0..<frames).map { draw() * gain(Double($0) / srcRate) }
             var meter = Automix.Meter(rate: srcRate, frames: frames)
-            let held = StereoBuffer(left, right)
-            withExtendedLifetime(held) { meter.add(held.channels, count: held.count) }
+            Fixtures.feed(Fixtures.downmix(left, right), piece: frames) { meter.add(mono: $0, count: $1) }
             return meter.analysis(frames: meter.frames, seed: seed, voice: voice, tone: tone)
         }
         let seed = Automix.Beats(period: 60 / 120 * srcRate, first: 0.13 * srcRate, downbeat: 0.63 * srcRate)

@@ -18,7 +18,7 @@ extension Track {
         }
     }
 
-    /// The meters a window is fed to, sharing one mono downmix buffer across meter, voice and tone
+    /// The meters a window is fed to, sharing one mono downmix buffer across meter, voice, tone and the beat model
     private struct Meters {
         var meter: Automix.Meter
         let sung: SungMeter?
@@ -30,16 +30,19 @@ extension Track {
             (sung, tone) = (SungMeter(rate: rate), ToneMeter(rate: rate))
         }
 
-        mutating func add(_ channels: Crossfade.Channels, count: Int) {
+        /// Downmixes `count` frames once for the beat model's `mel`, the meters taking the `metered` of them
+        mutating func add(_ channels: Crossfade.Channels, count: Int, metered: Range<Int>, mel: BeatMel?) {
             guard count > 0 else { return }
             if mono.count < count { mono = [Float](repeating: 0, count: count) }
             mono.withUnsafeMutableBufferPointer { buffer in
                 guard let base = buffer.baseAddress else { return }
                 Crossfade.mono(channels, count: count, into: base)
-                let read = UnsafePointer(base)
-                meter.add(mono: read, count: count)
-                sung?.add(mono: read, count: count)
-                tone?.add(mono: read, count: count)
+                mel?.add(mono: base, count: count)
+                guard !metered.isEmpty else { return }
+                let (read, taken) = (UnsafePointer(base + metered.lowerBound), metered.count)
+                meter.add(mono: read, count: taken)
+                sung?.add(mono: read, count: taken)
+                tone?.add(mono: read, count: taken)
             }
         }
 
@@ -93,10 +96,9 @@ extension Track {
         var meters = Meters(rate: rate, frames: Int(limit + frames))
         let mel = modelling ? BeatMel(rate: rate, seconds: Double(length - from) / rate) : nil
         guard let end = nativeSoundEnd(limit: limit, measuring: measured, { channels, count, start in
-            mel?.add(channels, count: count)
             // The meters take their own window alone, so the planner's is as it is without the model
             let skip = Int(min(max(meterFrom - start, 0), Int64(count)))
-            meters.add((channels.left + skip, channels.right + skip), count: count - skip)
+            meters.add(channels, count: count, metered: skip..<count, mel: mel)
         }) else { return nil }
         foundEnd = end
         // The 30 s whose last frame is centred at or before the sound end
@@ -134,8 +136,7 @@ extension Track {
         var fed = 0
         guard scan(from: startFrame, { channels, count, _ in
             let taken = min(count, total - fed)
-            meters.add(channels, count: min(taken, wanted - meters.meter.frames))
-            mel?.add(channels, count: taken)
+            meters.add(channels, count: taken, metered: 0..<max(min(taken, wanted - meters.meter.frames), 0), mel: mel)
             fed += taken
             return fed < total
         }) else {

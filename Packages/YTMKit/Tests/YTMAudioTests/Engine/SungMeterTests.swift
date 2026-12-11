@@ -31,7 +31,7 @@ struct SungMeterTests {
     @Test func hearsNoVoiceInNoise() throws {
         let meter = try #require(SungMeter(rate: Fixtures.rate))
         let noise = Fixtures.noise(frames: 10 * Int(Fixtures.rate), seed: 7)
-        Fixtures.feed(noise, piece: 20_000) { meter.add($0, count: $1) }
+        Fixtures.feed(noise, piece: 20_000) { meter.add(mono: $0, count: $1) }
         #expect(meter.voice(within: noise.count) == .unsung)
         // Each 1 s window half a second on, all in before the voice is read
         #expect(abs(meter.windows.count - 19) <= 1, "\(meter.windows.count) windows")

@@ -8,9 +8,14 @@ final class StreamLoader {
     /// Cold-start paced ranges step 256 KiB, 512 KiB, 1 MiB so quick skips fetch less while keeping the 1 MiB boundary
     static let initialRangeLength: Int64 = 256 << 10
     static let secondRangeLength: Int64 = 512 << 10
-    /// Playback byte past which read-ahead widens from 512 KiB to 1.5 MiB
+    /// Playback byte past which read-ahead widens from 512 KiB to `playCushion`
     static let startThreshold: Int64 = 256 << 10
+    /// Read-ahead kept until `burstAfter`, then the low-water mark that starts a refill
     static let playCushion: Int64 = 1_536 << 10
+    /// Playback byte, a minute or two in, past which read-ahead refills in bursts, so an early skip costs no more
+    static let burstAfter: Int64 = 2 << 20
+    /// Refills end on multiples of this, so a settled song wakes the radio once or twice rather than every MiB
+    static let refillLength: Int64 = 4 << 20
     static let pauseCushion: Int64 = 256 << 10
     /// Bytes pre-fetched for a queued next track until it starts decoding or playing
     static let upcomingLimit: Int64 = 1 << 20
@@ -52,7 +57,6 @@ final class StreamLoader {
         url = item.url
         headers = item.headers
         fetch = item.fetch
-        pace = Pace(paced: paced)
         do {
             // A downloaded song plays from its own file, which the cache never holds.
             if let file = item.url.isFileURL ? item.url : cache.completeFile(for: item.cacheKey, length: item.contentLength) {
@@ -73,6 +77,7 @@ final class StreamLoader {
         } catch {
             throw .storage
         }
+        pace = Pace(paced: paced, total: held.total)
         if !item.url.isFileURL { cache.hold(item.cacheKey) }
     }
 
@@ -90,8 +95,8 @@ final class StreamLoader {
     var total: Int64 { held.total }
     /// Bytes on disk from the start of the file.
     var available: Int64 { held.runEnd(from: 0) }
-    /// Long files sought past their start skip wrapping back to download the prefix
-    var skipsPrefix: Bool { !held.wrapsBefore(readingAt: readPosition) }
+    /// A long file sought past its start, which may play out on the seek run before the prefix, fetched last, arrives
+    var skipsPrefix: Bool { held.total > HeldBlocks.skipPrefixOver && readPosition > HeldBlocks.skipPrefixAfter }
 
     func runEnd(from offset: Int64) -> Int64 {
         held.runEnd(from: offset)
@@ -157,16 +162,7 @@ final class StreamLoader {
         while total <= 0 || available < total {
             guard !Task.isCancelled else { return nil }
             let currentRead = readPosition
-            let wrap = held.wrapsBefore(readingAt: currentRead)
-            guard let start = held.nextRange(readingAt: currentRead, wrapBefore: wrap) else {
-                // Every byte from the seek point to the end is held on a long file, wait only in case the user seeks back
-                ahead = nil
-                if pace.isPaced {
-                    await pace.wait { $0.paced && $0.readPosition == currentRead }
-                    continue
-                }
-                return nil
-            }
+            guard let start = held.nextRange(readingAt: currentRead) else { break }
             let (allowed, shouldWait) = pace.decision(for: start)
             if shouldWait {
                 ahead = nil
@@ -228,8 +224,7 @@ final class StreamLoader {
                         // A seek out of the range is fetched now, not once the range ends, the block keeps what it has.
                         // A fetch's gap counts as a megabyte on from where it is
                         let range = !isFetch ? start..<end : at..<min(at + Self.rangeLength, end)
-                        let nextWrap = held.wrapsBefore(readingAt: readPosition)
-                        if total > 0, held.nextRange(readingAt: readPosition, wrapBefore: nextWrap).map({ !range.contains($0) }) ?? true {
+                        if total > 0, held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
                             break
                         }
                         if deferAhead, at - start >= Self.aheadAfter {
@@ -350,8 +345,7 @@ final class StreamLoader {
         // Dropped next time round should the reader have moved by then
         var after = held
         after.put(at: at, count: end - at)
-        let wrap = after.wrapsBefore(readingAt: readPosition)
-        guard let next = after.nextRange(readingAt: readPosition, wrapBefore: wrap) else { return nil }
+        guard let next = after.nextRange(readingAt: readPosition) else { return nil }
         let paced = pace.isPaced
         if paced, pace.shouldWait(for: next) { return nil }
         return (next, request(next..<Self.rangeEnd(from: next, total: total, paced: paced), from: source))

@@ -5,7 +5,7 @@ import Testing
 /// `samples` in mono through a mel at `rate`, 1,001 frames at a time as decoders hand them unevenly
 private func mel(_ samples: [Float], rate: Double) throws -> BeatMel {
     let mel = try #require(BeatMel(rate: rate, seconds: Double(samples.count) / rate))
-    Fixtures.feed(samples) { mel.add($0, count: $1) }
+    Fixtures.feed(samples) { mel.add(mono: $0, count: $1) }
     mel.finish()
     return mel
 }

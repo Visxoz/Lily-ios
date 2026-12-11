@@ -23,16 +23,10 @@ extension Stretch {
             let leftReal, leftImag, rightReal, rightImag: UnsafeMutablePointer<Float>
         }
 
-        /// Immutable DFT setups shared across decks so blends never recreate them
-        private struct SharedDFT: @unchecked Sendable {
-            let forward: vDSP_DFT_Setup
-            let inverse: vDSP_DFT_Setup
-        }
-
-        private static let sharedDFT: SharedDFT? = {
+        private static let sharedDFT: (forward: SharedDFT, inverse: SharedDFT)? = {
             guard let forward = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(size), .FORWARD),
                   let inverse = vDSP_DFT_zrop_CreateSetup(forward, vDSP_Length(size), .INVERSE) else { return nil }
-            return SharedDFT(forward: forward, inverse: inverse)
+            return (SharedDFT(setup: forward), SharedDFT(setup: inverse))
         }()
 
         private let curve: Stretch
@@ -80,7 +74,7 @@ extension Stretch {
         init?(curve: Stretch, input: Input, rate: Double) {
             let (n, half) = (Self.size, Self.half)
             guard let dft = Self.sharedDFT, let onsets = Onsets(input: input, rate: rate) else { return nil }
-            let (forward, inverse) = (dft.forward, dft.inverse)
+            let (forward, inverse) = (dft.forward.setup, dft.inverse.setup)
             arena = Arena([n, n, n, n] + Array(repeating: half, count: 19) + [n, n])
             let s = arena.slices
             (window, synthesis, frameLeft, frameRight, packedReal, packedImag) = (s[0], s[1], s[2], s[3], s[4], s[5])

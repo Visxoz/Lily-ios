@@ -25,7 +25,6 @@ final class BeatMel {
     private var base = 0
     private var count = 0
     private var next = 0
-    private var mono: [Float] = []
     /// One frame windowed, its spectrum's halves, its magnitudes and its bands
     private let frame: UnsafeMutablePointer<Float>
     private let real: UnsafeMutablePointer<Float>
@@ -63,14 +62,10 @@ final class BeatMel {
 
     var frames: Int { mel.count / Self.bands }
 
-    func add(_ channels: Crossfade.Channels, count: Int) {
+    /// Takes the mono `Track.Meters` already downmixed
+    func add(mono: UnsafePointer<Float>, count: Int) {
         guard count > 0 else { return }
-        if mono.count < count { mono = [Float](repeating: 0, count: count) }
-        mono.withUnsafeMutableBufferPointer { mono in
-            guard let mono = mono.baseAddress else { return }
-            Crossfade.mono(channels, count: count, into: mono)
-            if let resampler { resampler.add(mono, count: count, take) } else { take(mono, count) }
-        }
+        if let resampler { resampler.add(mono, count: count, take) } else { take(mono, count) }
     }
 
     /// The input has ended, its last frames reflected past the end as torch pads them

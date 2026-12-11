@@ -24,11 +24,7 @@ func analysed(
 ) -> Automix.Analysis {
     let (left, right) = split(samples)
     var meter = Automix.Meter(rate: rate, frames: left.count)
-    for at in stride(from: 0, to: left.count, by: piece) {
-        let range = at..<(at + min(piece, left.count - at))
-        let held = StereoBuffer(Array(left[range]), Array(right[range]))
-        withExtendedLifetime(held) { meter.add(held.channels, count: held.count) }
-    }
+    Fixtures.feed(Fixtures.downmix(left, right), piece: piece) { meter.add(mono: $0, count: $1) }
     return meter.analysis(frames: frames ?? meter.frames, seed: seed, voice: voice, tone: tone)
 }
 

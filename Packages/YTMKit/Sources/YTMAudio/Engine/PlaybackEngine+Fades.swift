@@ -103,8 +103,8 @@ extension PlaybackEngine {
                 } catch {
                     answer = (nil, false)
                 }
-                // A prediction under way still answers after a cancel
-                guard !track.isCancelled else { return }
+                // A prediction under way still answers after its track is gone or `resetBeats` asked afresh
+                guard !Task.isCancelled else { return }
                 let seeded = track.answered(window, seed: answer.seed, modelled: answer.modelled)
                 guard track === producing || track === next else { return }
                 // A plan made on the onsets is made again with the beats while what is scheduled stops short of its

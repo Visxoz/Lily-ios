@@ -12,7 +12,7 @@ struct ToneMeterTests {
     /// Mono through a meter in uneven pieces as decoders hand them
     private func measured(_ samples: [Float], rate: Double = Fixtures.rate) throws -> Automix.Tone? {
         let meter = try #require(ToneMeter(rate: rate))
-        Fixtures.feed(samples) { meter.add($0, count: $1) }
+        Fixtures.feed(samples) { meter.add(mono: $0, count: $1) }
         return meter.tone()
     }
 

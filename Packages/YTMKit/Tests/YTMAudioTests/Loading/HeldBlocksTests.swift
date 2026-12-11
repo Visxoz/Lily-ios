@@ -40,21 +40,13 @@ struct HeldBlocksTests {
         #expect(held.nextRange(readingAt: 3 * megabyte) == megabyte + 5, "only ever on from the start")
     }
 
-    @Test func longFileSeekPastPrefixDoesNotWrapAround() {
+    @Test func longFileSoughtPastItsStartFetchesThePrefixOnceTheTailIsHeld() {
         var long = HeldBlocks(total: 14 * megabyte)
-        #expect(!long.wrapsBefore(readingAt: 3 * megabyte), "over 12 MiB sought past 2 MiB skips prefix")
-        #expect(long.wrapsBefore(readingAt: megabyte), "near the start still wraps")
-        for block in 3..<14 {
+        for block in 3..<13 {
             fill(&long, Int64(block))
         }
-        #expect(long.nextRange(readingAt: 3 * megabyte, wrapBefore: long.wrapsBefore(readingAt: 3 * megabyte)) == nil)
-        #expect(long.nextRange(readingAt: 0, wrapBefore: long.wrapsBefore(readingAt: 0)) == 0, "seeking back to 0 fetches prefix")
-
-        var song = HeldBlocks(total: 12 * megabyte)
-        #expect(song.wrapsBefore(readingAt: 3 * megabyte), "at or under 12 MiB keeps wrapping")
-        for block in 3..<12 {
-            fill(&song, Int64(block))
-        }
-        #expect(song.nextRange(readingAt: 3 * megabyte, wrapBefore: song.wrapsBefore(readingAt: 3 * megabyte)) == 0)
+        #expect(long.nextRange(readingAt: 3 * megabyte) == 13 * megabyte, "the tail first")
+        fill(&long, 13)
+        #expect(long.nextRange(readingAt: 3 * megabyte) == 0, "then the prefix, so the file completes and is cached")
     }
 }

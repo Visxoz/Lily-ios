@@ -48,14 +48,27 @@ enum Fixtures {
         }
     }
 
-    /// `samples` in both channels handed to `add` `piece` frames at a time, unevenly as decoders hand them
-    static func feed(_ samples: [Float], piece: Int = 1_001, into add: (Crossfade.Channels, Int) -> Void) {
-        let held = StereoBuffer(samples)
-        withExtendedLifetime(held) {
-            for start in stride(from: 0, to: held.count, by: piece) {
-                add((held.channels.left + start, held.channels.right + start), min(piece, held.count - start))
+    /// Mono `samples`, as `Track.Meters` downmixes them, handed to `add` `piece` frames at a time, unevenly as decoders hand them
+    static func feed(_ samples: [Float], piece: Int = 1_001, into add: (UnsafePointer<Float>, Int) -> Void) {
+        samples.withUnsafeBufferPointer { samples in
+            guard let base = samples.baseAddress else { return }
+            for start in stride(from: 0, to: samples.count, by: piece) {
+                add(base + start, min(piece, samples.count - start))
             }
         }
+    }
+
+    /// Two channels downmixed by the helper `Track.Meters` uses
+    static func downmix(_ left: [Float], _ right: [Float]) -> [Float] {
+        let held = StereoBuffer(left, right)
+        var mono = [Float](repeating: 0, count: held.count)
+        withExtendedLifetime(held) {
+            mono.withUnsafeMutableBufferPointer { mono in
+                guard let base = mono.baseAddress else { return }
+                Crossfade.mono(held.channels, count: mono.count, into: base)
+            }
+        }
+        return mono
     }
 
     /// Every pitch class alike, so no key

@@ -37,7 +37,7 @@ final class Resampler {
     private let output: UnsafeMutablePointer<Float>
     private let list: UnsafeMutableAudioBufferListPointer
     /// The input the converter takes next, valid through one `add`
-    private var input: (samples: UnsafeMutablePointer<Float>?, count: Int) = (nil, 0)
+    private var input: (samples: UnsafePointer<Float>?, count: Int) = (nil, 0)
     private var ended = false
     private static let capacity = 4_096
 
@@ -55,7 +55,7 @@ final class Resampler {
     }
 
     /// Resamples `count` frames, handing `body` each run out
-    func add(_ samples: UnsafeMutablePointer<Float>, count: Int, _ body: (UnsafePointer<Float>, Int) -> Void) {
+    func add(_ samples: UnsafePointer<Float>, count: Int, _ body: (UnsafePointer<Float>, Int) -> Void) {
         guard count > 0, !ended else { return }
         input = (samples, count)
         drain(body)
@@ -107,7 +107,7 @@ final class Resampler {
         let taken = min(input.count, max(Int(count.pointee), 1), resamplerMaxPackets)
         data.pointee.mNumberBuffers = 1
         data.pointee.mBuffers = AudioBuffer(
-            mNumberChannels: 1, mDataByteSize: UInt32(taken * MemoryLayout<Float>.size), mData: samples
+            mNumberChannels: 1, mDataByteSize: UInt32(taken * MemoryLayout<Float>.size), mData: UnsafeMutableRawPointer(mutating: samples)
         )
         count.pointee = UInt32(taken)
         let remaining = input.count - taken

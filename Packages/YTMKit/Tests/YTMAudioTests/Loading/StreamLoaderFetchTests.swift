@@ -162,7 +162,7 @@ struct StreamLoaderFetchTests {
             }
         )
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let driver = try FetchDriver(item: item, directory: directory, paced: true)
+        let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
         for _ in 0..<200 where probe.counts.saved == 0 {
@@ -180,7 +180,7 @@ struct StreamLoaderFetchTests {
         let fetches = Fetches(file)
         let item = try item(fetches, length: file.count)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let driver = try FetchDriver(item: item, directory: directory, paced: true)
+        let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
         for _ in 0..<200 where await driver.available() < StreamLoader.initialRangeLength {
@@ -280,28 +280,4 @@ private final class DrainProbe: Sendable {
 
     func recordSaved() { state.withLock { $0.saved += 1 } }
     func recordCancelled() { state.withLock { $0.cancelled += 1 } }
-}
-
-private actor FetchDriver {
-    private let cache: AudioCache
-    private let loader: StreamLoader
-    private var task: Task<AudioFailure?, Never>?
-
-    init(item: AudioItem, directory: URL, paced: Bool = true) throws {
-        cache = AudioCache(.init(directory: directory, limit: 16 << 20))
-        loader = try StreamLoader(item: item, cache: cache, paced: paced)
-    }
-
-    func start(source: any ByteSource, onBytes: @escaping @Sendable (Data) -> Void = { _ in }) {
-        task = Task {
-            await loader.run(source: source, onBytes: onBytes)
-        }
-    }
-
-    func setPaused(_ paused: Bool) { loader.setPaused(paused) }
-    func setUpcomingCap(_ cap: Int64?) { loader.setUpcomingCap(cap) }
-    func demand(upTo byte: Int64) { loader.demand(upTo: byte) }
-    func available() -> Int64 { loader.available }
-    func cancel() { task?.cancel() }
-    func finish() async -> AudioFailure? { await task?.value }
 }

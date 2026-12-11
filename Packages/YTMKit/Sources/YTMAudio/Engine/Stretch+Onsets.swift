@@ -1,6 +1,11 @@
 import Accelerate
 
 extension Stretch {
+    /// An immutable DFT setup shared across decks so blends never recreate it
+    struct SharedDFT: @unchecked Sendable {
+        let setup: vDSP_DFT_Setup
+    }
+
     /// Finds onsets ahead of the vocoder on a fixed input grid, so they never depend on how output is asked for
     final class Onsets {
         private static let size = 512
@@ -12,11 +17,6 @@ extension Stretch {
         private static let fineStep = 16
         /// Flux a peak must pass to count
         private static let threshold: Float = 2
-
-        /// Immutable DFT setup shared across onset trackers so blends never recreate it
-        private struct SharedDFT: @unchecked Sendable {
-            let setup: vDSP_DFT_Setup
-        }
 
         private static let sharedDFT = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(size), .FORWARD).map(SharedDFT.init)
 

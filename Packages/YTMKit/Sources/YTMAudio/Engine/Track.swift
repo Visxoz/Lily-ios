@@ -403,7 +403,7 @@ final class Track {
         }
     }
 
-    /// A seek run's packets lie in the bytes held from its start, long files that skip the prefix finish on the run
+    /// A seek run's packets lie in the bytes held from its start, a long file finishes on the run should its prefix be late
     private var decodingState: PacketDecoder.SourceState {
         guard let run = seekRun else { return state }
         let available = loader.runEnd(from: run.start)

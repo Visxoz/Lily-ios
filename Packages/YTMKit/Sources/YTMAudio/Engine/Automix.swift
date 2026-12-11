@@ -185,23 +185,14 @@ enum Automix {
             high.reserveCapacity(capacity / hop + 1)
         }
 
-        mutating func add(_ channels: Crossfade.Channels, count: Int) {
-            accumulate(count: count) { (channels.left[$0] + channels.right[$0]) * 0.5 }
-        }
-
         /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
         mutating func add(mono: UnsafePointer<Float>, count: Int) {
-            accumulate(count: count) { mono[$0] }
-        }
-
-        @inline(__always)
-        private mutating func accumulate(count: Int, _ sample: (Int) -> Float) {
             var (bands, sums, inHop) = (self.bands, self.sums, self.inHop)
             var done = 0
             while done < count {
                 let run = min(count - done, hop - inHop)
                 for frame in done..<(done + run) {
-                    let x = sample(frame)
+                    let x = mono[frame]
                     let filtered = bands.step(SIMD2<Float>(repeating: x))
                     let highs = x - filtered.y
                     sums.all += x * x
