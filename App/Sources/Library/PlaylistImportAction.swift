@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import YTMCore
 
-/// Imports a CSV or a Spotify playlist
+/// Imports a CSV, M3U or text file, or a Spotify playlist
 struct ImportPlaylistButton: View {
     @Environment(AppModel.self) private var app
     @State private var choosing = false
@@ -10,6 +10,8 @@ struct ImportPlaylistButton: View {
 
     /// Far above any real export
     nonisolated private static let maxBytes = 10_000_000
+    /// M3U8 may have no type of its own, so it's asked for by extension
+    private static let types: [UTType] = [.commaSeparatedText, .m3uPlaylist, .plainText] + [UTType(filenameExtension: "m3u8")].compactMap(\.self)
 
     var body: some View {
         PillButton(title: "Import", small: true) {
@@ -23,7 +25,7 @@ struct ImportPlaylistButton: View {
             Button("From a file") { picking = true }
             Button("From Spotify") { app.sheet = .importFromSpotify }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText]) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: Self.types) { result in
             Task { await open(result) }
         }
     }
@@ -43,7 +45,11 @@ struct ImportPlaylistButton: View {
         guard let data = try PickedFile.data(at: url, limit: maxBytes) else {
             throw YTMError(.refused, String(localized: "The file is too big to be a playlist."))
         }
-        let (rows, cut) = ImportRow.rows(in: data)
+        let (rows, cut) = switch url.pathExtension.lowercased() {
+        case "csv": ImportRow.rows(in: data)
+        case "m3u", "m3u8": ImportRow.lines(in: data, m3u: true)
+        default: ImportRow.lines(in: data, m3u: false)
+        }
         return PlaylistFile(name: url.deletingPathExtension().lastPathComponent, rows: rows, cut: cut)
     }
 }

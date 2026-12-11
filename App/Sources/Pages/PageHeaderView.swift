@@ -236,6 +236,9 @@ struct PageHeaderView: View {
                         if let artist = card.artist { BlockItem(artist: artist) }
                     }
                     LinkItems(link: link, title: header.title)
+                    if case .playlist(let id)? = model?.route {
+                        PlaylistExportItems(title: header.title) { [api = app.api] in try await api.wholePlaylistTracks(id) }
+                    }
                     if let edit {
                         Button("Rename") { edit(.rename) }
                         Button("Remove duplicates") {
