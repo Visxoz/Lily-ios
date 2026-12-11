@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Greeting: View {
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Redraws on each return, so a night away doesn't leave yesterday's
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,8 +21,8 @@ struct Greeting: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .padding(.horizontal, Metrics.pagePadding)
-        // Clear of the account button over it
-        .padding(.trailing, AccountButton.inlineEdge + 8)
+        // Clear of the account button over it, which an iPad's rail holds instead
+        .padding(.trailing, TabBar.isRail(sizeClass) ? 0 : AccountButton.inlineEdge + 8)
         // Grows down with larger text, not up under the clock
         .frame(minHeight: Metrics.greetingHeight, alignment: .bottomLeading)
     }

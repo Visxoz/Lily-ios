@@ -18,38 +18,43 @@ struct MiniPlayer: View {
     /// Names it as the source Now Playing's zoom grows out of.
     let tab: AppTab
     let transition: Namespace.ID
+    /// Along an iPad's whole bottom edge below the pages, its buttons at the trailing end under a thumb, and never shrunk
+    var docked = false
 
     @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
     /// The finger's distance across, zero at rest
     @State private var drag: CGFloat = 0
     @State private var skips = 0
 
     var body: some View {
         if let track = app.player.current, Self.shown(on: tab, in: app) {
-            let compact = TabBar.shown(on: tab, in: app) && app.navigation(for: tab).compact
+            let compact = !docked && TabBar.shown(on: tab, in: app) && app.navigation(for: tab).compact
             let height = compact ? TabBar.compactSize : Self.height
+            let shape = docked ? AnyShape(Rectangle()) : AnyShape(Capsule())
             HStack(spacing: 12) {
                 ArtworkView(url: track.thumbnail, size: compact ? Self.compactArt : Self.art, radius: compact ? 6 : 8)
                 CompactTransport(playSize: compact ? 34 : 42, skipping: !compact) {
                     MiniTitle(track: track, drag: $drag)
                 }
             }
-            .padding(.leading, compact ? 8 : 10)
-            .padding(.trailing, 8)
+            .padding(.leading, docked ? Metrics.pagePadding : compact ? 8 : 10)
+            .padding(.trailing, docked ? Metrics.pagePadding : 8)
             // Two lines of the largest text overflow the compact height
             .dynamicTypeSize(...(compact ? DynamicTypeSize.xLarge : .xxxLarge))
             .frame(height: height)
-            // Inside the capsule, clear of its rounded ends.
-            .overlay(alignment: .bottom) {
+            // Inside the capsule, clear of its rounded ends, or along the docked bar's top edge
+            .overlay(alignment: docked ? .top : .bottom) {
                 MiniProgress()
-                    .padding(.horizontal, compact ? 24 : 28)
-                    .padding(.bottom, compact ? 3 : 4)
+                    .padding(.horizontal, docked ? 0 : compact ? 24 : 28)
+                    .padding(.bottom, docked ? 0 : compact ? 3 : 4)
             }
-            .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .background { if docked { theme.panel.ignoresSafeArea(edges: .bottom) } }
+            .contentShape(shape)
+            .glassEffect(docked ? .identity : .regular.interactive(), in: shape)
             // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
             // on the last frame.
-            .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: height / 2)) }
+            .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: docked ? 0 : height / 2)) }
             .onTapGesture { app.sheet = .nowPlaying }
             .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
             .haptic(.skip, trigger: skips)
@@ -60,8 +65,8 @@ struct MiniPlayer: View {
             }
             // Laid out at full height either way, so compacting moves nothing else
             .frame(height: Self.height)
-            .padding(.horizontal, compact ? Self.compactMargin : TabBar.margin)
-            .padding(.bottom, Self.bottomGap)
+            .padding(.horizontal, docked ? 0 : compact ? Self.compactMargin : TabBar.margin)
+            .padding(.bottom, docked ? 0 : Self.bottomGap)
             .offset(y: compact ? Self.compactDrop : 0)
             .animation(Theme.normal, value: compact)
         }

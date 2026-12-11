@@ -32,16 +32,42 @@ struct TabBar: View {
     static let compactSize: CGFloat = 48
     static let margin: CGFloat = 20
     static let spacing: CGFloat = 10
+    private static let railWidth: CGFloat = 88
+    private static let railItem: CGFloat = 60
 
     /// The tab in view, as each tab has its own bar
     let tab: AppTab
+    /// Down an iPad's leading edge, under the thumb that holds it, and never shrunk
+    var rail = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @Namespace private var glass
 
     var body: some View {
-        if Self.shown(on: tab, in: app) {
+        if rail {
+            VStack(spacing: 6) {
+                // Scrolls only in a window too short for them all
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(AppTab.pages + [.search], id: \.self) { item($0).frame(height: Self.railItem) }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                AccountButton(inline: true)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
+            .frame(width: Self.railWidth)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+            .background { theme.panel.ignoresSafeArea() }
+            // One group read after the page, as the bar below it was, and a side column has no need to dodge the keyboard
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(-1)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+        } else if Self.shown(on: tab, in: app) {
             let compact = app.navigation(for: tab).compact
             GlassEffectContainer(spacing: Self.spacing) {
                 HStack(spacing: Self.spacing) {
@@ -87,6 +113,7 @@ struct TabBar: View {
     private func item(_ page: AppTab) -> some View {
         let selected = page == tab
         let colour = selected ? theme.accent : theme.text
+        let shape = rail ? AnyShape(.rect(cornerRadius: 16)) : AnyShape(Capsule())
         return Button { select(page) } label: {
             VStack(spacing: 2) {
                 IconView(icon: page.icon(selected: selected), colour: colour)
@@ -97,9 +124,9 @@ struct TabBar: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if selected { Capsule().fill(theme.ink.opacity(0.1)) }
+                if selected { shape.fill(theme.ink.opacity(0.1)) }
             }
-            .contentShape(Capsule())
+            .contentShape(shape)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -111,6 +138,12 @@ struct TabBar: View {
         } else {
             app.tab = target
         }
+    }
+
+    /// An iPad's regular width, where the bar would sit mid-screen out of either thumb's reach; never a phone's, the
+    /// Duo's wide inner display included
+    static func isRail(_ sizeClass: UserInterfaceSizeClass?) -> Bool {
+        sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
     }
 
     /// Not the Duo's, which keeps the system's column, nor over the keyboard

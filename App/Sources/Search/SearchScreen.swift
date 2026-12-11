@@ -7,6 +7,7 @@ struct SearchScreen: View {
     private static let suggestionLimit = 8
 
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
     /// Typed since focusing the field, so suggestions replace the recent searches.
     @State private var typed = false
@@ -49,7 +50,8 @@ struct SearchScreen: View {
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
                         SearchField(query: $query, isSearching: $app.isSearching, focusRequests: focusRequests) { search(query) }
-                        AccountButton(inline: true)
+                        // An iPad's rail has it
+                        if !TabBar.isRail(sizeClass) { AccountButton(inline: true) }
                     }
                 }
                 .padding(.bottom, 4)
@@ -97,7 +99,8 @@ struct SearchScreen: View {
     private var suggestKey: String? {
         guard app.isSearching, !showsRecent else { return nil }
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        return trimmed.count >= Self.suggestFrom ? trimmed : nil
+        // A pasted link is opened on submit, never sent off for suggestions
+        return trimmed.count >= Self.suggestFrom && LinkDestination(trimmed) == nil ? trimmed : nil
     }
 
     private func suggest(_ query: String?) async {
@@ -119,6 +122,8 @@ struct SearchScreen: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         app.isSearching = false
+        // A pasted link opens or plays rather than going to YouTube as words
+        if let link = LinkDestination(trimmed) { return app.open(link) }
         query = trimmed
         app.history.recordSearch(trimmed)
         app.navigation(for: .search).routes.removeAll()

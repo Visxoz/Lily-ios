@@ -8,6 +8,7 @@ struct TabRoot<Content: View>: View {
     let content: Content
 
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Home's room where a display has no status bar above, kept clamped so other tabs never redraw
     @State private var topRoom: CGFloat = 0
 
@@ -18,22 +19,36 @@ struct TabRoot<Content: View>: View {
     }
 
     var body: some View {
-        @Bindable var navigation = app.navigation(for: tab)
+        let navigation = app.navigation(for: tab)
         let home = tab == .home
         // Search has its own bar, and Home's greeting starts at the top
         let ownBar = home || tab == .search
-        NavigationStack(path: $navigation.routes) {
+        // The rail and docked player sit beside the pages, not over them, and the rail holds the account button
+        let rail = TabBar.isRail(sizeClass)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if rail { TabBar(tab: tab, rail: true) }
+                stack(navigation: navigation, home: home, ownBar: ownBar, rail: rail)
+            }
+            if rail { MiniPlayer(tab: tab, transition: transition, docked: true) }
+        }
+        .modifier(UnderNowPlaying())
+    }
+
+    private func stack(navigation: TabNavigation, home: Bool, ownBar: Bool, rail: Bool) -> some View {
+        @Bindable var navigation = navigation
+        return NavigationStack(path: $navigation.routes) {
             content
                 .modifier(BarRoom(tab: tab))
                 .toolbar {
-                    // Search's sits beside its field, Home's beside its greeting
-                    if !ownBar {
+                    // Search's sits beside its field, Home's beside its greeting, an iPad's in its rail
+                    if !ownBar, !rail {
                         ToolbarItem(placement: .topBarTrailing) { AccountButton() }
                     }
                 }
                 .toolbarVisibility(ownBar ? .hidden : .automatic, for: .navigationBar)
                 .overlay(alignment: .topTrailing) {
-                    if home {
+                    if home, !rail {
                         AccountButton(inline: true)
                             .padding(.trailing, Metrics.pagePadding)
                             // Read first, as the toolbar's was
@@ -71,12 +86,13 @@ struct TabRoot<Content: View>: View {
         .overlay(alignment: .bottom) { ToastView() }
         // Keeps the toast clear of the bar, the pages keep their own room
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                MiniPlayer(tab: tab, transition: transition)
-                TabBar(tab: tab)
+            if !rail {
+                VStack(spacing: 0) {
+                    MiniPlayer(tab: tab, transition: transition)
+                    TabBar(tab: tab)
+                }
             }
         }
-        .modifier(UnderNowPlaying())
     }
 }
 
@@ -95,13 +111,15 @@ private struct BarRoom: ViewModifier {
     let tab: AppTab
 
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     func body(content: Content) -> some View {
         let player = MiniPlayer.shown(on: tab, in: app) ? MiniPlayer.room : 0
         let bar = TabBar.shown(on: tab, in: app) ? TabBar.height : 0
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: player + bar)
+                // Beside a rail nothing floats over the page
+                Color.clear.frame(height: TabBar.isRail(sizeClass) ? 0 : player + bar)
             }
             // Per page, as a pushed page would bring the system's back
             .toolbarVisibility(app.hasHinge ? .automatic : .hidden, for: .tabBar)
