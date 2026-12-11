@@ -7,7 +7,7 @@ struct DiscordRow: View {
 
     var body: some View {
         let buttonTitle: LocalizedStringResource = app.discordUser != nil ? "Manage" : "Set up"
-        SettingRow(label: "Rich Presence", detail: detail) {
+        SettingRow(label: "Rich Presence", detail: detail, keywords: "Discord status") {
             PillLink(title: buttonTitle, page: .discord)
         }
     }
@@ -31,13 +31,17 @@ struct DiscordRow: View {
 
 struct DiscordScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.settingPlace) private var indexing
 
     var body: some View {
         @Bindable var settings = app.settings
         let signedOut = app.discordUser == nil
         let off = signedOut || !settings.value.discordEnabled
         SettingScreen(title: "Discord") {
-            DiscordPreviewCard()
+            // Settings search's hidden copy skips the live preview
+            if indexing == nil {
+                DiscordPreviewCard()
+            }
             DiscordAccountSection()
             SettingSection(title: "Presence") {
                 ToggleRow(
@@ -92,8 +96,8 @@ struct DiscordScreen: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
-        .onAppear { app.setDiscordSettingsVisible(true) }
-        .onDisappear { app.setDiscordSettingsVisible(false) }
+        .onAppear { if indexing == nil { app.setDiscordSettingsVisible(true) } }
+        .onDisappear { if indexing == nil { app.setDiscordSettingsVisible(false) } }
     }
 
     private func displayDetail(_ style: DiscordDisplayStyle) -> LocalizedStringResource {
@@ -177,6 +181,7 @@ private struct DiscordConnectedRow: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.settingPlace) private var indexing
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -193,8 +198,11 @@ private struct DiscordConnectedRow: View {
 
     private var identity: some View {
         HStack(spacing: 12) {
-            DiscordAvatar(url: user.avatarURL?.absoluteString, status: app.settings.value.discordStatus, size: 44)
-                .accessibilityHidden(true)
+            // Settings search's hidden copy loads no avatar
+            if indexing == nil {
+                DiscordAvatar(url: user.avatarURL?.absoluteString, status: app.settings.value.discordStatus, size: 44)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(user.displayName)
                     .scaledFont(15, weight: .semibold)

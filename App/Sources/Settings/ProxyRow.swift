@@ -4,6 +4,7 @@ import YTMCore
 /// The user's own proxy. Every session takes the one saved as it is made, so a change applies from Lily's next start.
 struct ProxyRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.settingPlace) private var indexing
     /// Nil while the Keychain is read.
     @State private var saved: (address: String?, pending: Bool)?
     @State private var text = ""
@@ -12,7 +13,7 @@ struct ProxyRow: View {
 
     var body: some View {
         let shown: LocalizedStringResource = failure.isEmpty ? detail : "\(failure)"
-        SettingRow(label: "Proxy", detail: shown, detailRoom: detail, stacked: true) {
+        SettingRow(label: "Proxy", detail: shown, detailRoom: detail, stacked: true, keywords: "VPN SOCKS network") {
             HStack(spacing: 12) {
                 TextField("Proxy address", text: $text, prompt: Text(saved?.address ?? "http://host:port").foregroundStyle(theme.textDim))
                     .keyboardType(.URL)
@@ -28,7 +29,8 @@ struct ProxyRow: View {
                 }
             }
         }
-        .task { saved = await Proxy.saved() }
+        // Settings search's hidden copy needs no address, so skips the Keychain
+        .task { if indexing == nil { saved = await Proxy.saved() } }
         .onChange(of: text) { failure = "" }
     }
 

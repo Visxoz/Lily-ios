@@ -8,14 +8,14 @@ struct SoundSettings: View {
         @Bindable var settings = app.settings
         SettingRow(
             label: "Normalise volume", detail: Self.normaliseDetail(settings.value.normalise), detailRoom: Self.normaliseRoom,
-            stacked: true
+            stacked: true, keywords: "loudness level normalize"
         ) {
             ChoicePills(choices: [(Normalise.off, "Off"), (.quiet, "Quiet"), (.normal, "Normal")], selection: $settings.value.normalise)
         }
-        SettingRow(label: "Equaliser", detail: EqualiserScreen.summary(settings.value)) {
+        SettingRow(label: "Equaliser", detail: EqualiserScreen.summary(settings.value), keywords: "EQ equalizer bass treble") {
             PillLink(title: "Adjust", page: .equaliser)
         }
-        SettingRow(label: "Headphone correction", detail: HeadphoneScreen.summary(settings.value, on: app.player.output)) {
+        SettingRow(label: "Headphone correction", detail: HeadphoneScreen.summary(settings.value, on: app.player.output), keywords: "AutoEq earphones") {
             PillLink(title: "Choose", page: .headphones)
         }
         SettingRow(label: "Reverb", detail: "Plays the music as if in a room, a hall or a cathedral.") {
@@ -23,7 +23,7 @@ struct SoundSettings: View {
         }
         SettingSection(title: "Stereo") {
             let balance = Self.balanceDetail(settings.value.balance)
-            SettingRow(label: "Balance", detail: "\(balance)") {
+            SettingRow(label: "Balance", detail: "\(balance)", keywords: "left right pan") {
                 BarSlider(value: Double(settings.value.balance + 1) / 2, valueText: balance, changed: setBalance, committed: setBalance)
                     .frame(width: 160)
                     .accessibilityLabel("Balance")
@@ -50,7 +50,7 @@ struct SoundSettings: View {
         app.settings.value.balance = snapped
     }
 
-    private static func balanceDetail(_ balance: Float) -> String {
+    static func balanceDetail(_ balance: Float) -> String {
         guard balance != 0 else { return String(localized: "Centre") }
         let percent = Double(abs(balance)).formatted(.percent.precision(.fractionLength(0)))
         return balance < 0 ? String(localized: "Left \(percent)") : String(localized: "Right \(percent)")

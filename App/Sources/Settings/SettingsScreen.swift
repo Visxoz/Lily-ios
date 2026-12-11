@@ -4,37 +4,30 @@ struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var tab = 0
+    @State private var path: [SettingsPage] = []
+    @State private var query = ""
+    @State private var searching = false
+    @State private var focus: SettingFocus?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    SettingsTabs(selection: $tab)
-                    switch tab {
-                    case 0: PlaybackSettings()
-                    case 1: SoundSettings()
-                    case 2: DownloadSettings()
-                    case 3: AppearanceSettings()
-                    default: AccountSettings()
+                    if query.allSatisfy(\.isWhitespace) {
+                        SettingsTabs(selection: $tab)
+                        Self.tabContent(tab)
+                    } else {
+                        SettingsSearchResults(query: query, choose: choose)
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
             }
+            .scrollsToSettingFocus(onPage: false)
             .background(theme.menu)
             .navigationTitle("Settings")
-            .navigationDestination(for: SettingsPage.self) { page in
-                switch page {
-                case .equaliser: EqualiserScreen()
-                case .headphones: HeadphoneScreen()
-                case .blockedArtists: BlockedArtistsScreen()
-                case .hiddenFromSpeedDial: HiddenFromSpeedDialScreen()
-                case .playerButtons: PlayerButtonsScreen()
-                case .contentRegion: RegionScreen()
-                case .selfTest: SelfTestScreen()
-                case .discord: DiscordScreen()
-                }
-            }
+            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always))
+            .navigationDestination(for: SettingsPage.self) { Self.pageContent($0) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { dismiss() }
@@ -42,19 +35,59 @@ struct SettingsScreen: View {
                 }
             }
         }
+        .environment(\.settingFocus, focus)
+        // A new search or going back ends the last pick's scroll
+        .onChange(of: query) { if !query.isEmpty { focus = nil } }
+        .onChange(of: path) { if path.isEmpty { focus = nil } }
         // Else the bar title keeps its old colour
         .preferredColorScheme(theme.colorScheme)
+    }
+
+    @ViewBuilder static func tabContent(_ tab: Int) -> some View {
+        switch tab {
+        case 0: PlaybackSettings()
+        case 1: SoundSettings()
+        case 2: DownloadSettings()
+        case 3: AppearanceSettings()
+        default: AccountSettings()
+        }
+    }
+
+    @ViewBuilder static func pageContent(_ page: SettingsPage) -> some View {
+        switch page {
+        case .equaliser: EqualiserScreen()
+        case .headphones: HeadphoneScreen()
+        case .blockedArtists: BlockedArtistsScreen()
+        case .hiddenFromSpeedDial: HiddenFromSpeedDialScreen()
+        case .playerButtons: PlayerButtonsScreen()
+        case .contentRegion: RegionScreen()
+        case .selfTest: SelfTestScreen()
+        case .discord: DiscordScreen()
+        }
+    }
+
+    private func choose(_ entry: SettingEntry) {
+        query = ""
+        searching = false
+        switch entry.place.target {
+        case .tab(let index):
+            tab = index
+            focus = SettingFocus(title: entry.title, onPage: false)
+        case .page(let page):
+            path = [page]
+            focus = SettingFocus(title: entry.title, onPage: true)
+        }
     }
 }
 
 /// One row, scrolling sideways where the titles do not fit
-private struct SettingsTabs: View {
+struct SettingsTabs: View {
     @Binding var selection: Int
     @Environment(\.theme) private var theme
     @Namespace private var underline
     @State private var hidden = Hidden()
 
-    private static let titles: [LocalizedStringResource] = ["Playback", "Sound", "Downloads", "Appearance", "Account"]
+    static let titles: [LocalizedStringResource] = ["Playback", "Sound", "Downloads", "Appearance", "Account"]
 
     /// Titles lying past each edge of the scrolling row
     private struct Hidden: Equatable {
@@ -133,7 +166,7 @@ private struct SettingsTabs: View {
     }
 }
 
-enum SettingsPage: Hashable {
+nonisolated enum SettingsPage: Hashable {
     case equaliser
     case headphones
     case blockedArtists

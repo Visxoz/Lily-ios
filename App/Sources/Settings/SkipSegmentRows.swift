@@ -9,7 +9,7 @@ struct SkipSegmentRows: View {
     var body: some View {
         SettingSection(title: "SponsorBlock") {
             ForEach(SegmentCategory.allCases, id: \.self) { category in
-                ToggleRow(label: category.title, detail: category.detail, isOn: isOn(category))
+                ToggleRow(label: category.title, detail: category.detail, keywords: "SponsorBlock skip", isOn: isOn(category))
             }
             SettingRow(label: "Parts from SponsorBlock", detail: "Its volunteers mark them, shared under CC BY-NC-SA 4.0. Only the start of a scrambled form of the video's ID is sent.") {
                 if let site = Self.site {

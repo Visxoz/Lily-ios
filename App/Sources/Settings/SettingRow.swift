@@ -7,19 +7,35 @@ struct SettingRow<Control: View>: View {
     /// rows below.
     var detailRoom: LocalizedStringResource?
     var stacked = false
+    /// Words search also finds the row by, where its label alone wouldn't be found
+    var keywords: LocalizedStringResource?
     @ViewBuilder let control: Control
 
     @Environment(\.theme) private var theme
+    @Environment(\.settingPlace) private var place
 
     var body: some View {
+        let title = String(localized: label)
+        if let place {
+            // Settings search's hidden copy reads only this
+            Color.clear.frame(width: 0, height: 0)
+                .preference(key: SettingIndex.self, value: [SettingEntry(title: title, keywords: keywords.map { String(localized: $0) }, place: place)])
+        } else {
+            row(title)
+        }
+    }
+
+    private func row(_ title: String) -> some View {
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(spacing: 24))
-        layout {
+        return layout {
             VStack(alignment: .leading, spacing: 2) {
-                Text(plain: label)
+                // Search scrolls to the row by it
+                Text(title)
                     .scaledFont(15, weight: .semibold)
                     .foregroundStyle(theme.text)
+                    .id(title)
                 if let detail {
                     // One cell for both, so it is as tall as the taller.
                     ZStack(alignment: .topLeading) {
@@ -39,21 +55,28 @@ struct SettingRow<Control: View>: View {
 
 /// A Settings subscreen, rows in one column
 struct SettingScreen<Content: View>: View {
-    let title: LocalizedStringKey
+    let title: LocalizedStringResource
     @ViewBuilder let content: Content
 
     @Environment(\.theme) private var theme
+    @Environment(\.settingPlace) private var place
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) { content }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+        if let place {
+            // Settings search's hidden copy: only the rows, named after this page
+            content.environment(\.settingPlace, SettingPlace(target: place.target, name: String(localized: title)))
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+            }
+            .scrollsToSettingFocus(onPage: true)
+            .scrollBounceBehavior(.basedOnSize)
+            .background(theme.menu)
+            .navigationTitle(Text(plain: title))
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(theme.menu)
-        .navigationTitle(title)
     }
 }
 
@@ -118,10 +141,11 @@ private struct SettingField: ViewModifier {
 struct ToggleRow: View {
     let label: LocalizedStringResource
     var detail: LocalizedStringResource?
+    var keywords: LocalizedStringResource?
     @Binding var isOn: Bool
 
     var body: some View {
-        SettingRow(label: label, detail: detail) {
+        SettingRow(label: label, detail: detail, keywords: keywords) {
             Toggle(isOn: $isOn) { Text(plain: label) }
                 .labelsHidden()
         }
