@@ -9,13 +9,14 @@ struct AppearanceSettings: View {
         let accent = settings.value.accent
         let accentDetail: LocalizedStringResource = accent == .artwork ? "Follows the artwork of the song playing." : "\(accent.name)"
         let regionTitle: LocalizedStringResource = settings.value.contentRegion.map { "\(RegionScreen.name(for: $0))" } ?? "Automatic"
-        SettingRow(label: "Theme", stacked: true) {
+        SettingRow(label: "Theme", stacked: true, keywords: "dark mode light mode") {
             ChoicePills(choices: [(Look.dark, "Dark"), (.light, "Light"), (.black, "Black"), (.system, "System")], selection: $settings.value.look)
         }
         SettingRow(
             label: "Accent colour",
             detail: accentDetail,
-            stacked: true
+            stacked: true,
+            keywords: "color tint"
         ) {
             HStack(spacing: 6) {
                 ForEach(Accent.allCases, id: \.self) { choice in
@@ -41,8 +42,12 @@ struct AppearanceSettings: View {
             ToggleRow(
                 label: "Haptics",
                 detail: "A tap as you play, skip and use the player's controls.",
+                keywords: "vibration",
                 isOn: $settings.value.haptics
             )
+            SettingRow(label: "Keep screen on", detail: "While music plays with the player or its lyrics open. Not in Low Power Mode or while the phone is hot.", stacked: true, keywords: "auto-lock awake display") {
+                ChoicePills(choices: [(KeepAwake.never, "Never"), (.player, "Player"), (.lyrics, "Lyrics"), (.both, "Both")], selection: $settings.value.keepScreenOn)
+            }
             if app.hasHinge {
                 ToggleRow(
                     label: "Fold to scrub",
@@ -51,7 +56,11 @@ struct AppearanceSettings: View {
                 )
             }
         }
+        LyricsRows()
         SettingSection(title: "Browsing") {
+            SettingRow(label: "Start tab", detail: "The tab Lily opens on.", stacked: true) {
+                ChoicePills(choices: StartTab.allCases.map { ($0, AppTab($0).title) }, selection: $settings.value.startTab)
+            }
             swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
             swipeRow("Swipe left on a song", $settings.value.swipeLeft)
             ToggleRow(
@@ -104,6 +113,7 @@ struct AppearanceSettings: View {
 
 private struct SpotifyRow: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.settingPlace) private var indexing
     /// Nil while it is read.
     @State private var signedIn: Bool?
 
@@ -131,8 +141,8 @@ private struct SpotifyRow: View {
                 EmptyView()
             }
         }
-        // Settings closes for the sign-in sheet, so this reads again once it is back.
-        .task { await refresh() }
+        // Settings closes for the sign-in sheet, so this reads again once it is back; search's hidden copy needs no answer
+        .task { if indexing == nil { await refresh() } }
     }
 
     private func refresh() async {
