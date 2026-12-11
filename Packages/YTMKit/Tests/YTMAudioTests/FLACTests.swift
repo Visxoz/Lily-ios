@@ -10,6 +10,7 @@ struct FLACTests {
         let whole = try Fixtures.parse(file, piece: file.count)
         let format = try #require(whole.format)
         #expect(format.description.mFormatID == kAudioFormatFLAC && format.sampleRate == rate && format.description.mChannelsPerFrame == 2)
+        #expect(format.bitDepth == bits)
         #expect(format.leadingFrames == 0 && whole.trailingFrames == 0 && format.duration == 30_000 / rate)
         // Fixed blocks counted from the first, the last shorter and ending the file
         let block = Int(try #require(whole.packets.entries.first).frames)

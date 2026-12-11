@@ -47,14 +47,22 @@ struct SourceFormat {
     /// Lossless rates outside these leave the engine's buffers empty or huge
     static let losslessRates = 8_000...384_000
 
-    /// The source depth AudioToolbox's lossless decoders take as their flags
+    /// The source depths AudioToolbox's lossless decoders take, as their flags
+    private static let losslessDepths: [(bits: Int, flags: AudioFormatFlags)] = [
+        (16, AudioFormatFlags(kAppleLosslessFormatFlag_16BitSourceData)),
+        (20, AudioFormatFlags(kAppleLosslessFormatFlag_20BitSourceData)),
+        (24, AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData)),
+    ]
+
     static func losslessFlags(bits: Int) throws -> AudioFormatFlags {
-        switch bits {
-        case 16: AudioFormatFlags(kAppleLosslessFormatFlag_16BitSourceData)
-        case 20: AudioFormatFlags(kAppleLosslessFormatFlag_20BitSourceData)
-        case 24: AudioFormatFlags(kAppleLosslessFormatFlag_24BitSourceData)
-        default: throw AudioFailure.unsupported
-        }
+        guard let flags = losslessDepths.first(where: { $0.bits == bits })?.flags else { throw AudioFailure.unsupported }
+        return flags
+    }
+
+    /// Only lossless files have one, read back off their flags
+    var bitDepth: Int? {
+        guard framesDecodeAlone else { return nil }
+        return Self.losslessDepths.first { $0.flags == description.mFormatFlags }?.bits
     }
 
     var sampleRate: Double { description.mSampleRate }

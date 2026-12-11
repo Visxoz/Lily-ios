@@ -83,7 +83,7 @@ final class AudioGraph {
         }
     }
 
-    /// 0 muted, 1 otherwise.
+    /// 0 muted, 1 full, in between while the sleep timer fades.
     func setLevel(_ level: Float) {
         self.level = level
         applyVolume()

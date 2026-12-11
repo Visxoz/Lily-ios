@@ -39,10 +39,17 @@ import Network
 
     /// Silences the app's own output; the level otherwise is the system volume's alone.
     public var isMuted = false {
-        didSet {
-            let level: Float = isMuted ? 0 : 1
-            engine.send { $0.setLevel(level) }
-        }
+        didSet { sendLevel() }
+    }
+
+    /// From 0 to 1, scales the level for the sleep timer's fade; mute still wins
+    public var fade: Float = 1 {
+        didSet { sendLevel() }
+    }
+
+    private func sendLevel() {
+        let level = isMuted ? 0 : fade
+        engine.send { $0.setLevel(level) }
     }
 
     /// Keeps the pitch, and positions, lengths and fades stay in song time
@@ -216,6 +223,11 @@ import Network
 
     public var cacheSizeBytes: Int64 {
         get async { await engine.cacheSize() }
+    }
+
+    /// Of the item `play` or `setNext` was given with `id`, nil before its header's read or once it's gone
+    public func playingFormat(of id: String) async -> PlayingFormat? {
+        await engine.playingFormat(of: id)
     }
 
     public func clearCache() async {

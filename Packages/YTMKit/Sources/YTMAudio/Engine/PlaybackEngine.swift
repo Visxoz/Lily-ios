@@ -300,6 +300,21 @@ actor PlaybackEngine {
         seek(to: clock.position(), session: session)
     }
 
+    /// Nil until the item's header is read, or once it's gone
+    func playingFormat(of id: String) -> PlayingFormat? {
+        // Heard, or next while a gapless join or blend hands over
+        guard let track = [heard, producing, next].compactMap({ $0 }).first(where: { $0.item.id == id }), let decoder = track.decoder else {
+            return nil
+        }
+        // A track held means `play` already made the graph
+        let outputRate = graph.engine.outputNode.outputFormat(forBus: 0).sampleRate
+        return PlayingFormat(
+            sampleRate: decoder.sampleRate, channels: decoder.channelCount, bitDepth: track.source?.format?.bitDepth,
+            fromCopy: track.loader.playsCopy, gain: normalise.map { Self.normalised(track.loudnessGain, by: $0) },
+            outputRate: outputRate > 0 ? outputRate : nil
+        )
+    }
+
     func cacheSize() -> Int64 {
         cache.size()
     }
