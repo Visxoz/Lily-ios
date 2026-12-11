@@ -23,7 +23,8 @@ import YTMCore
             let store = store
             loading = Task { [weak self] in
                 let read = await Self.read(store)
-                guard let self else { return }
+                // A restore came during the read
+                guard let self, !Task.isCancelled else { return }
                 guard let read else {
                     loading = nil
                     return
@@ -42,6 +43,21 @@ import YTMCore
         let result = change(&library)
         store.save(library, to: .locals)
         return result
+    }
+
+    /// Nil while the file is locked
+    func backup() async -> LocalLibrary? {
+        await load()
+        return loaded ? library : nil
+    }
+
+    /// A backup's in place of the phone's, saved at once
+    func restore(_ backup: LocalLibrary) {
+        loading?.cancel()
+        loading = nil
+        loaded = true
+        library = backup
+        store.save(library, to: .locals)
     }
 
     /// Nil while the file is locked, empty for none or one set aside
