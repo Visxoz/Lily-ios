@@ -30,5 +30,24 @@ enum StreamChecks {
                 }
             }
         }
+
+        // A Cast receiver fetches the URL itself: its own User-Agent, none of our headers, and ranges of its choosing
+        await report.check("stream as a Cast receiver") { findings in
+            for song in Live.songs.prefix(2) {
+                let stream = try await Live.api.stream(videoId: song.id, quality: .high)
+                guard stream.sabr == nil else { findings.fail("\(song.title): no plain URL to cast"); continue }
+                for range in ["bytes=0-", "bytes=\(stream.contentLength / 2)-"] {
+                    var request = URLRequest(url: stream.url)
+                    request.setValue(castReceiverAgent, forHTTPHeaderField: "User-Agent")
+                    request.setValue(range, forHTTPHeaderField: "Range")
+                    let (data, response) = try await HTTP.data(for: request)
+                    findings.expect(response.statusCode == 206, "\(song.title): \(response.statusCode) for \(range)")
+                    findings.note("\(song.title): \(response.statusCode), \(data.count >> 10) KB for \(range)")
+                }
+            }
+        }
     }
+
+    private static let castReceiverAgent =
+        "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 CrKey/1.56.500000"
 }
