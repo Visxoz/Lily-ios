@@ -10,7 +10,8 @@ struct NowPlayingWidget: Widget {
         }
         .configurationDisplayName("Now Playing")
         .description("The song playing in Lily, with its controls.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        // Extra large is iPad's alone, laid out as medium is
+        .supportedFamilies([.systemSmall, .systemMedium, .systemExtraLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -25,16 +26,18 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
     func placeholder(in context: Context) -> NowPlayingEntry { NowPlayingEntry() }
 
     func getSnapshot(in context: Context, completion: @escaping (NowPlayingEntry) -> Void) {
-        completion(entry())
+        completion(entry(context.family))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
-        completion(Timeline(entries: [entry()], policy: .never))
+        completion(Timeline(entries: [entry(context.family)], policy: .never))
     }
 
-    private func entry() -> NowPlayingEntry {
+    private func entry(_ family: WidgetFamily) -> NowPlayingEntry {
         guard let folder = NowPlayingSnapshot.folder, let song = NowPlayingSnapshot.saved else { return NowPlayingEntry() }
-        let artwork = song.artwork.flatMap { UIImage(contentsOfFile: folder.appending(path: $0).path(percentEncoded: false)) }
+        // The Lock Screen ones show no art, so they don't decode it
+        let shown = [.systemSmall, .systemMedium, .systemExtraLarge].contains(family) ? song.artwork : nil
+        let artwork = shown.flatMap { UIImage(contentsOfFile: folder.appending(path: $0).path(percentEncoded: false)) }
         return NowPlayingEntry(song: song, artwork: artwork)
     }
 }
@@ -57,7 +60,24 @@ struct NowPlayingView: View {
 
     @ViewBuilder private var content: some View {
         if let song = entry.song {
-            if family == .systemSmall {
+            switch family {
+            case .accessoryInline:
+                Label(song.title, systemImage: song.isPlaying ? "play.fill" : "pause.fill")
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    if let timing = song.timing { progress(timing).progressViewStyle(.circular) }
+                    playPause(song, circled: false).font(.title2)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+            case .accessoryRectangular:
+                VStack(alignment: .leading, spacing: 0) {
+                    titles(song, font: .headline)
+                    Spacer(minLength: 0)
+                    bar(song)
+                }
+            case .systemSmall:
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
                         artwork
@@ -70,7 +90,7 @@ struct NowPlayingView: View {
                     Spacer(minLength: 0)
                     bar(song)
                 }
-            } else {
+            default:
                 HStack(spacing: 14) {
                     artwork
                         .aspectRatio(1, contentMode: .fit)
@@ -85,12 +105,24 @@ struct NowPlayingView: View {
                 }
             }
         } else {
-            VStack(spacing: 6) {
-                Image(systemName: "music.note").font(.title)
-                Text("Not playing").font(.subheadline)
+            switch family {
+            case .accessoryInline:
+                Label("Not playing", systemImage: "music.note")
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    Image(systemName: "music.note").font(.title2)
+                }
+                .accessibilityElement()
+                .accessibilityLabel("Not playing")
+            default:
+                VStack(spacing: 6) {
+                    Image(systemName: "music.note").font(.title)
+                    Text("Not playing").font(.subheadline)
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -122,7 +154,7 @@ struct NowPlayingView: View {
     private func controls(_ song: NowPlayingSnapshot) -> some View {
         HStack(spacing: 0) {
             skip(PreviousSongIntent(), "Previous song", symbol: "backward.fill", at: .leading)
-            playPause(song)
+            playPause(song, circled: true).font(.system(size: 46))
             skip(NextSongIntent(), "Next song", symbol: "forward.fill", at: .trailing)
         }
         .labelStyle(.iconOnly)
@@ -139,35 +171,36 @@ struct NowPlayingView: View {
         }
     }
 
-    /// The disc's glyph is a hole, so it stays legible when a tinted home screen recolours it
+    /// Circled on the Home Screen so a tint keeps the glyph's hole, bare on the Lock Screen inside the ring
     /// No invalidatableContent, with it a tap opened the app instead of running the intent
-    private func playPause(_ song: NowPlayingSnapshot) -> some View {
-        Group {
-            if song.isPlaying {
-                Button(intent: PauseIntent()) { Label("Pause", systemImage: "pause.circle.fill") }
-            } else {
-                Button(intent: PlayIntent()) { Label("Play", systemImage: "play.circle.fill") }
-            }
+    @ViewBuilder private func playPause(_ song: NowPlayingSnapshot, circled: Bool) -> some View {
+        let shape = circled ? ".circle.fill" : ".fill"
+        if song.isPlaying {
+            Button(intent: PauseIntent()) { Label("Pause", systemImage: "pause" + shape) }
+        } else {
+            Button(intent: PlayIntent()) { Label("Play", systemImage: "play" + shape) }
         }
-        .font(.system(size: 46))
     }
 
     /// Runs on by itself while playing, from the span the app wrote
+    private func progress(_ timing: NowPlayingSnapshot.Timing) -> some View {
+        Group {
+            if let paused = timing.paused {
+                ProgressView(value: paused.timeIntervalSince(timing.start), total: timing.end.timeIntervalSince(timing.start))
+            } else {
+                ProgressView(timerInterval: timing.start...timing.end, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+            }
+        }
+        .tint(.primary)
+        .accessibilityLabel("Position")
+    }
+
     @ViewBuilder private func bar(_ song: NowPlayingSnapshot) -> some View {
         if let timing = song.timing {
             let span = timing.start...timing.end
             VStack(spacing: 4) {
-                Group {
-                    if let paused = timing.paused {
-                        ProgressView(value: paused.timeIntervalSince(timing.start), total: timing.end.timeIntervalSince(timing.start))
-                    } else {
-                        ProgressView(timerInterval: span, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                    }
-                }
-                .progressViewStyle(.linear)
-                .tint(.primary)
-                .accessibilityLabel("Position")
-                if family == .systemMedium, let total = timing.total {
+                progress(timing).progressViewStyle(.linear)
+                if family == .systemMedium || family == .systemExtraLarge, let total = timing.total {
                     HStack {
                         Text(timerInterval: span, pauseTime: timing.paused, countsDown: false)
                         Text(verbatim: total).layoutPriority(1)
