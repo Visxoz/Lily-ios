@@ -25,6 +25,7 @@ struct SleepTimerMenu: View {
             ForEach(Self.minutes, id: \.self) { minutes in
                 Button("\(minutes) minutes") { player.setSleepTimer(.at(.now.addingTimeInterval(Double(minutes) * 60))) }
             }
+            Button("Custom…") { app.pickSleepTime() }
             Button("End of song") { player.setSleepTimer(.endOfSong) }
             ForEach(Self.songs, id: \.self) { songs in
                 Button("\(songs) songs") { player.setSleepTimer(.songs(songs)) }
