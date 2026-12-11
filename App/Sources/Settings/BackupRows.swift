@@ -2,17 +2,35 @@ import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 import YTMCore
+import YTMPlayback
 
 /// Settings to a file and back, on this phone or another
 struct BackupRows: View {
     @Environment(AppModel.self) private var app
     @State private var backup: BackupFile?
     @State private var importing = false
-    @State private var restoring: Settings?
+    @State private var restoring: (settings: Settings, extra: BackupData?)?
+    /// Ticked for this backup alone, none at first so it holds settings as before
+    @State private var sections: Set<BackupSection> = []
 
     var body: some View {
-        SettingRow(label: "Back up settings", detail: "Saves your settings to a file. Your sign-ins stay out of it.") {
-            PillButton(title: "Back up", small: true) { Task { await backUp() } }
+        SettingRow(label: "Back up settings", detail: "Saves your settings, and anything you tick, to a file. Your sign-ins stay out of it.", keywords: "export") {
+            Menu {
+                ForEach(BackupSection.allCases, id: \.self) { section in
+                    Toggle(isOn: Binding(
+                        get: { sections.contains(section) },
+                        set: { if $0 { sections.insert(section) } else { sections.remove(section) } }
+                    )) {
+                        Text(plain: section.title)
+                    }
+                    // Stays open so several can be ticked
+                    .menuActionDismissBehavior(.disabled)
+                }
+                Divider()
+                Button("Back up") { Task { await backUp() } }
+            } label: {
+                PillLabel(title: "Back up", small: true)
+            }
         }
         .fileExporter(
             isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } }),
@@ -25,7 +43,7 @@ struct BackupRows: View {
             case .failure(let error): app.showToast("\(sentence(for: error))")
             }
         }
-        SettingRow(label: "Restore settings", detail: "Applies a backup's settings. Any it doesn't have stay as they are.") {
+        SettingRow(label: "Restore settings", detail: "Applies a backup's settings. Any it doesn't have stay as they are.", keywords: "import") {
             PillButton(title: "Restore", small: true) { importing = true }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -39,17 +57,24 @@ struct BackupRows: View {
             Button("Cancel", role: .cancel) {}
             Button("Restore") {
                 // What restoring keeps is the session's now, the rest the backup lacks is as when picked
-                app.settings.value = app.settings.value.restoring(restored)
+                app.settings.value = app.settings.value.restoring(restored.settings)
+                restored.extra?.restore(player: app.player, locals: app.locals)
                 app.showToast("Settings restored")
             }
-        } message: { _ in
-            Text("Your settings will change to the backup's. Any it doesn't have stay as they are.")
+        } message: { restored in
+            let replaced = restored.extra?.sections.map { String(localized: $0.title) } ?? []
+            if replaced.isEmpty {
+                Text("Your settings will change to the backup's. Any it doesn't have stay as they are.")
+            } else {
+                Text("Your settings will change to the backup's. Any it doesn't have stay as they are. Replaced with the backup's too: \(replaced.formatted(.list(type: .and))).")
+            }
         }
     }
 
     private func backUp() async {
         do {
-            let data = try await offMain { [settings = app.settings.value] in try SettingsBackup.data(of: settings) }
+            let extra = await sections.isEmpty ? nil : BackupData(sections, player: app.player, locals: app.locals)
+            let data = try await offMain { [settings = app.settings.value] in try SettingsBackup.data(of: settings, with: extra) }
             let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
             backup = BackupFile(name: String(localized: "Lily settings \(day).json"), data: data)
         } catch {
@@ -59,12 +84,24 @@ struct BackupRows: View {
 
     private func read(_ picked: Result<URL, any Error>) async {
         do {
-            // Backups are a few KB, past 1 MB isn't one
+            // Settings alone are a few KB, Replay's stats can run to megabytes
             restoring = try await offMain { [settings = app.settings.value] in
-                try SettingsBackup.settings(from: PickedFile.data(at: picked.get(), limit: 1_000_000) ?? Data(), over: settings)
+                try SettingsBackup.read(PickedFile.data(at: picked.get(), limit: 50_000_000) ?? Data(), over: settings, with: BackupData.self)
             }
         } catch {
             app.showToast("\(sentence(for: error))")
+        }
+    }
+}
+
+extension BackupSection {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .locals: "Playlists on this phone"
+        case .replay: "Replay stats"
+        case .lyrics: "Lyrics picked by hand"
+        case .versions: "Versions picked by hand"
+        case .episodes: "Where episodes were left"
         }
     }
 }
