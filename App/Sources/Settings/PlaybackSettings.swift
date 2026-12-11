@@ -9,7 +9,7 @@ struct PlaybackSettings: View {
         @Bindable var settings = app.settings
         qualityRow("Audio quality on Wi-Fi", $settings.value.quality)
         qualityRow("Audio quality on mobile data", $settings.value.meteredQuality)
-        SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true) {
+        SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true, keywords: "tempo rate") {
             ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted() + "×")") }, selection: $settings.value.speed)
         }
         SettingSection(title: "Transitions") {
@@ -61,6 +61,18 @@ struct PlaybackSettings: View {
             )
         }
         SkipSegmentRows()
+        SettingSection(title: "Queue") {
+            ToggleRow(
+                label: "Avoid duplicates in the queue",
+                detail: "Add to queue skips songs already waiting in the queue, and Play next moves them up rather than adding them twice.",
+                isOn: $settings.value.avoidQueueDuplicates
+            )
+            ToggleRow(
+                label: "Tapping a song keeps the queue",
+                detail: "A song you tap in a list plays at once, put in after the one playing, and the rest of the queue stays as it was.",
+                isOn: $settings.value.tapKeepsQueue
+            )
+        }
         SettingSection(title: "Radio and autoplay") {
             ToggleRow(
                 label: "Autoplay",
@@ -128,7 +140,7 @@ struct PlaybackSettings: View {
     }
 
     private func qualityRow(_ label: LocalizedStringResource, _ quality: Binding<AudioQuality>) -> some View {
-        SettingRow(label: label, detail: qualityDetail(quality.wrappedValue), stacked: true) {
+        SettingRow(label: label, detail: qualityDetail(quality.wrappedValue), stacked: true, keywords: "bitrate kbps") {
             ChoicePills(choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")], selection: quality)
         }
     }
