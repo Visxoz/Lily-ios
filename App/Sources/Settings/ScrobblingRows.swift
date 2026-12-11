@@ -43,6 +43,22 @@ struct ListenBrainzRow: View {
     }
 }
 
+/// Shared by both services
+struct ScrobbleOptionRows: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var settings = app.settings
+        SettingRow(
+            label: "Scrobble after",
+            detail: "How much of a song must play before it's scrobbled. Four minutes is always enough.",
+            stacked: true
+        ) {
+            ChoicePills(choices: Settings.scrobblePercents.map { ($0, "\($0)%") }, selection: $settings.value.scrobblePercent)
+        }
+    }
+}
+
 /// The app, not this row, waits while an account connects, so leaving Settings doesn't stop it.
 private struct ScrobblingRow<Connect: View>: View {
     private enum Phase: Equatable {
@@ -65,7 +81,10 @@ private struct ScrobblingRow<Connect: View>: View {
 
     var body: some View {
         let connecting = app.isConnecting(service)
-        SettingRow(label: "\(service.name)", detail: detail(connecting), stacked: stacked && !connecting && phase == .signedOut) {
+        SettingRow(
+            label: "\(service.name)", detail: detail(connecting), stacked: stacked && !connecting && phase == .signedOut,
+            keywords: "scrobble scrobbling"
+        ) {
             if connecting {
                 PillButton(title: "Cancel", small: true) { app.cancelConnect(service) }
             } else if case .connected = phase {
@@ -81,6 +100,15 @@ private struct ScrobblingRow<Connect: View>: View {
         }
         // Read again as a wait starts or ends, which it may do while the row is gone.
         .task(id: connecting) { phase = await service.username.map(Phase.connected) ?? .signedOut }
+        // Loves are Last.fm's alone and need its account
+        if service === ScrobbleService.lastFM, case .connected = phase {
+            @Bindable var settings = app.settings
+            ToggleRow(
+                label: "Love liked songs on Last.fm",
+                detail: "Liking a song loves it on Last.fm, and removing the like unloves it.",
+                isOn: $settings.value.lastFMLove
+            )
+        }
     }
 
     private func detail(_ connecting: Bool) -> LocalizedStringResource {
