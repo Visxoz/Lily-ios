@@ -12,12 +12,12 @@ extension YTMusic {
         return try Renderers.queue(in: next, language: locale.hl)
     }
 
-    /// 50 tracks, without the song itself, which callers queue first.
+    /// The song itself then about 50 more, as its watch link opens; callers already holding it drop it as a repeat.
     @concurrent
     public func radio(videoId: String) async throws -> [Track] {
         let locale = innerTube.currentLocale()
         let next = try await innerTube.next(
-            ["playlistId": "RDAMVM" + videoId, "params": Self.radioParams],
+            ["videoId": videoId, "playlistId": "RDAMVM" + videoId, "params": Self.radioParams],
             authenticated: false, fieldMask: FieldMasks.radio(authenticated: false), locale: locale
         )
         let tracks = try Renderers.queue(in: next, language: locale.hl)
