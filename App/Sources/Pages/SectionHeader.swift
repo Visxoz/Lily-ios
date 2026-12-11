@@ -23,6 +23,7 @@ struct SectionHeader: View {
     @Environment(\.importsPlaylists) private var importsPlaylists
     @Environment(\.sortedList) private var sortedList
     @Environment(\.filtersReleases) private var filtersReleases
+    @Environment(\.downloadsSection) private var downloadsSection
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -50,6 +51,9 @@ struct SectionHeader: View {
             }
             // Level with the pills, whose words sit on the title's baseline about 5 pt under their middle
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            if downloadsSection == .failed {
+                PillButton(title: "Retry all", small: true) { app.player.downloads.retryFailed() }
+            }
             if let more = more ?? seeAll {
                 PillButton(title: "More", small: true) { app.open(more) }
             }

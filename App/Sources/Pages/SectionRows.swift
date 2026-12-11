@@ -6,12 +6,15 @@ struct SectionRows: View {
     let section: YTMCore.Section
     /// The page's width inside its padding.
     let width: CGFloat
+    /// The rows a search over the page leaves, by index, nil for all of them
+    var rows: [Int]?
 
     @Environment(\.libraryLayout) private var libraryLayout
     /// Set on the Library page alone, whose previews the layout may cut short
     @Environment(\.sortedList) private var preview
 
     var body: some View {
+        let section = shownSection
         let cut = libraryLayout?.preview(section, list: preview, width: width)
         if !section.title.isEmpty {
             // Podcasts always link on, as their page holds episodes too
@@ -23,8 +26,11 @@ struct SectionRows: View {
                 TrackColumns()
                     .padding(.horizontal, Metrics.pagePadding)
             }
-            ForEach(tracks.tracks.indices, id: \.self) { index in
-                SectionTrack(section: tracks, index: index)
+            // Kept whole with each row's own index, so a tap, drag or number still goes by the full list
+            if let rows {
+                ForEach(rows, id: \.self) { SectionTrack(section: tracks, index: $0) }
+            } else {
+                ForEach(tracks.tracks.indices, id: \.self) { SectionTrack(section: tracks, index: $0) }
             }
         case .cards(let cards):
             switch cards.layout {
@@ -57,6 +63,13 @@ struct SectionRows: View {
                 EmptyView()
             }
         }
+    }
+
+    /// Cards narrowed to those found, as unlike songs they go by nothing but themselves
+    private var shownSection: YTMCore.Section {
+        guard let rows, case .cards(var cards) = section else { return section }
+        cards.cards = rows.map { cards.cards[$0] }
+        return .cards(cards)
     }
 }
 
