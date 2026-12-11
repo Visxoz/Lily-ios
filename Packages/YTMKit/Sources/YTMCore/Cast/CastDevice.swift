@@ -1,0 +1,81 @@
+import Foundation
+import Network
+
+/// A Cast device found on the local network
+public struct CastDevice: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    let endpoint: NWEndpoint
+
+    init?(_ result: NWBrowser.Result) {
+        guard case .service(let service, _, _, _) = result.endpoint else { return nil }
+        let txt: NWTXTRecord? = if case .bonjour(let record) = result.metadata { record } else { nil }
+        // "id" stays put across renames, "fn" is the name people gave it
+        id = txt?["id"] ?? service
+        name = txt?["fn"] ?? service
+        endpoint = result.endpoint
+    }
+
+    /// Cast devices by name, kept up to date while iterated: browsing stops as the iteration does, so it runs
+    /// only while the picker shows
+    public static func browse() -> AsyncStream<[CastDevice]> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { found in
+            let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_googlecast._tcp", domain: nil), using: NWParameters())
+            browser.browseResultsChangedHandler = { results, _ in
+                // A device on two interfaces shows up twice
+                var seen = Set<String>()
+                let devices = results.compactMap(CastDevice.init).filter { seen.insert($0.id).inserted }
+                found.yield(devices.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+            }
+            found.onTermination = { _ in browser.cancel() }
+            browser.start(queue: CastSession.queue)
+        }
+    }
+}
+
+/// A song as the Default Media Receiver plays it, straight from googlevideo
+public struct CastItem: Sendable {
+    let url: URL
+    let contentType: String
+    let title: String
+    let artist: String
+    let album: String?
+    let artwork: URL?
+    let duration: Double?
+
+    /// Nil for a stream a receiver can't fetch by itself: SABR's, which has no plain URL, or one off the allowlist
+    public init?(track: Track, stream: ResolvedStream) {
+        guard stream.sabr == nil, HTTP.isAllowed(stream.url) else { return nil }
+        switch stream.codec {
+        case .opus: contentType = "audio/webm"
+        case .aac: contentType = "audio/mp4"
+        case .flac, .alac: return nil
+        }
+        url = stream.url
+        title = track.title
+        artist = track.artistNames
+        album = track.album?.name
+        artwork = track.thumbnail.flatMap { ImagePipeline.requestURL($0, edge: Self.artworkEdge) }
+        duration = track.seconds > 0 ? track.seconds : stream.duration
+    }
+
+    /// Whether `status` is about this song, told by the URL it went with so the URL itself stays in here
+    public func isCurrent(in status: CastMediaStatus) -> Bool {
+        status.contentId == url.absoluteString
+    }
+
+    /// Big enough for a TV's player screen
+    private static let artworkEdge = 720
+
+    /// A QueueItem, URL as contentId as every receiver reads it there; `autoplay` false loads it paused
+    func json(autoplay: Bool = true) -> [String: Any] {
+        var metadata: [String: Any] = ["metadataType": 3, "title": title, "artist": artist]
+        if let album { metadata["albumName"] = album }
+        if let artwork { metadata["images"] = [["url": artwork.absoluteString]] }
+        var media: [String: Any] = [
+            "contentId": url.absoluteString, "streamType": "BUFFERED", "contentType": contentType, "metadata": metadata,
+        ]
+        if let duration { media["duration"] = duration }
+        return ["media": media, "autoplay": autoplay]
+    }
+}
