@@ -66,6 +66,8 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var isPremium: Bool
     /// The plain-URL client it came from, if one, so a refresh it refuses too can ask it last.
     public var client: String?
+    /// The web client the Premium path got it from, kept apart from `client` as refreshes and cut-offs key on that
+    public var webClient: String?
     /// What it was resolved to play as, nil for an upload or a copy kept before this was recorded
     public var asked: StreamAsk?
     /// Set when `url` is SABR's, which streams the file by request rather than by range; nil once kept

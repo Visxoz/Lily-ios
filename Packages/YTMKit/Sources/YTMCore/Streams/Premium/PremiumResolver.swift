@@ -56,10 +56,12 @@ struct PremiumResolver: Sendable {
                     (\(format.bitrate / 1000) kbps) of \(itags, privacy: .public); request \(requested - started, privacy: .public), \
                     unscramble \(clock.now - requested, privacy: .public)
                     """)
-                return .stream(makeStream(
+                var stream = makeStream(
                     format, url: url, userAgent: ClientProfile.browserUserAgent, response: response,
                     isPremium: Self.premiumItags.contains(format.itag)
-                ))
+                )
+                stream.webClient = client.name
+                return .stream(stream)
             }
         }
         // Reversed so the last client's answer wins
