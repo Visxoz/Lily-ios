@@ -518,7 +518,7 @@ private struct RowSearchField: ViewModifier {
         if enabled {
             // In the bar, clear of the tab bar and mini player at the foot
             content
-                .searchable(text: $query, placement: .navigationBarDrawer)
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
                 .scrollDismissesKeyboard(.immediately)
         } else {
             content

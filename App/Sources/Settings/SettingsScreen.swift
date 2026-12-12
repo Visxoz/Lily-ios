@@ -24,6 +24,7 @@ struct SettingsScreen: View {
                 .padding(.vertical, 12)
             }
             .scrollsToSettingFocus(onPage: false)
+            .scrollDismissesKeyboard(.immediately)
             .background(theme.menu)
             .navigationTitle("Settings")
             .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always))
