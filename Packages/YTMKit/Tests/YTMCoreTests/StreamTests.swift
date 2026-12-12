@@ -191,7 +191,20 @@ import Testing
         let (stream, failing) = try await firstStream(both, delays: ["VISIONOS": .seconds(60)], hedgeAfter: .milliseconds(20))
         #expect(stream.client == "IOS_PRODUCER" && failing == ["VISIONOS"], "the silent one is cancelled and counts against it")
 
-        let (first, unanswered) = try await firstStream(["VISIONOS": playable], delays: ["VISIONOS": .milliseconds(50)], hedgeAfter: .milliseconds(10))
+        // Answers only once the next client is asked, however late a busy runner fires the hedge
+        let hedged = AsyncStream<Void>.makeStream()
+        let (first, unanswered) = try await StreamResolver.firstStream(
+            of: ClientProfile.plainStreamClients, maxKbps: nil, itag: nil, hedgeAfter: .milliseconds(10)
+        ) { client in
+            guard client.name == "VISIONOS" else {
+                hedged.continuation.yield()
+                throw YTMError(.network, "No connection.")
+            }
+            for await _ in hedged.stream { break }
+            // Lets the next client's failure land first
+            try await Task.sleep(for: .milliseconds(50))
+            return playable
+        }
         #expect(first.client == "VISIONOS" && unanswered == ["IOS_PRODUCER"], "a late first answer still wins")
         let pending = try await firstStream(both, delays: ["VISIONOS": .milliseconds(50), "IOS_PRODUCER": .seconds(60)], hedgeAfter: .milliseconds(10))
         #expect(pending.failing == nil, "one still asking when the first answers isn't held against it")
