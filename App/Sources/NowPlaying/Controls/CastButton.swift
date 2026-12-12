@@ -27,6 +27,8 @@ private struct CastPicker: View {
 
     @Environment(AppModel.self) private var app
     @State private var devices: [CastDevice] = []
+    /// The list's own height, so the popover fits its rows
+    @State private var height: CGFloat = 280
 
     var body: some View {
         let player = app.player
@@ -49,7 +51,12 @@ private struct CastPicker: View {
                 Text("Looking for Cast devices on this Wi-Fi…").foregroundStyle(.secondary)
             }
         }
-        .frame(idealWidth: 300, idealHeight: 280)
+        .frame(idealWidth: 300, idealHeight: height)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            min(geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom, 360)
+        } action: {
+            height = $1
+        }
         .task {
             for await found in CastDevice.browse() { devices = found }
         }

@@ -10,6 +10,8 @@ struct SleepTimerSheet: View {
     @Environment(\.theme) private var theme
     @State private var hours = 1
     @State private var minutes = 0
+    /// The sheet's height around its content, nav bar and safe areas included
+    @State private var height: CGFloat?
 
     var body: some View {
         let total = hours * 60 + minutes
@@ -25,11 +27,17 @@ struct SleepTimerSheet: View {
                 }
                 .disabled(!(1...Self.longest).contains(total))
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding([.horizontal, .bottom], 24)
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height + proxy.safeAreaInsets.top
+            } action: {
+                height = $0
+            }
             .sheetChrome("Sleep timer", dismiss: dismiss, theme: theme)
         }
-        .presentationDetents([.medium])
+        // Fits its content, so big text never clips Start
+        .presentationDetents([height.map(PresentationDetent.height) ?? .medium])
     }
 
     /// Clipped, or side by side wheels catch each other's swipes
@@ -43,7 +51,9 @@ struct SleepTimerSheet: View {
             Text(plain: label)
         }
         .pickerStyle(.wheel)
+        // Two rows either side, as more leaves blank rows above a low pick
         .frame(maxWidth: .infinity)
+        .frame(height: 150)
         .clipped()
     }
 }
