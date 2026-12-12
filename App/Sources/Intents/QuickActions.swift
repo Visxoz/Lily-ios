@@ -1,4 +1,5 @@
 import UIKit
+import YTMCore
 
 /// Home Screen quick actions reach a SwiftUI app only through UIKit's delegates
 final class AppDelegate: NSObject, UIApplicationDelegate {
@@ -14,6 +15,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func applicationWillTerminate(_ application: UIApplication) {
         let group = DispatchGroup()
         AppModel.shared.beginEndingDiscordOnTerminate(in: group)
+        // A swipe-kill while playing in the background, so Replay keeps its unsaved plays
+        AppModel.shared.player.persistSession()
+        FileStore.shared.finishSaves(in: group)
         _ = group.wait(timeout: .now() + 1.5)
     }
 }

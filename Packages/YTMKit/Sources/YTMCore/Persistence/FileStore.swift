@@ -120,6 +120,12 @@ public final class FileStore: Sendable {
         }
     }
 
+    /// Leaves `group` once every save queued so far is written
+    public func finishSaves(in group: DispatchGroup) {
+        group.enter()
+        queue.async { group.leave() }
+    }
+
     /// Overtakes queued saves, any copy set aside going too
     public func remove(_ file: StoreFile) {
         _ = nextTicket(for: file)
