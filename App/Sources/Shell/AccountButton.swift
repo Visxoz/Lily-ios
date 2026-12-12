@@ -58,7 +58,7 @@ struct AccountPhoto: View {
             Circle().fill(signedIn ? theme.accent : theme.ink.opacity(0.3))
             IconView(icon: .account, size: size * 0.69, colour: signedIn ? theme.onColour : theme.text)
             if signedIn, let photo {
-                ArtworkImage(url: photo, edge: size, placeholder: false)
+                ArtworkImage(url: photo, edge: size, placeholder: false, keeps: true)
                     .clipShape(Circle())
             }
         }
