@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Release notes from the commit subjects since the last release: feat under Top Features, fix and
-# perf under Changelog, and the rest left out, as they change nothing a user sees. Markdown for the
+# Release notes from the commit subjects since the last release, scoped or not: feat under Top Features,
+# fix and perf under Changelog, and the rest left out, as they change nothing a user sees. Markdown for the
 # GitHub release, or with --plain, the plain text that AltStore, SideStore, Zeus and Feather show under
 # What's New. Run by .github/workflows/release.yml, from the commit being released.
 #
@@ -25,11 +25,12 @@ if [[ -n $previous ]]; then
   subjects=$(git log --reverse --format=%s "$previous..HEAD")
 fi
 
-# Each subject as a sentence, with its type taken off and a full stop added.
+# Each subject as a sentence, with its type and scope taken off, a capital put on and a full stop added.
 section() {
   local lines
   lines=$(printf '%s\n' "$subjects" | grep -E "^($2): " \
-    | sed -E -e 's/^[a-z]+: //' -e 's/([^.!?])$/\1./' -e "s/^/$bullet/" || true)
+    | sed -E -e 's/^[a-z]+(\([a-z]+\))?: //' -e 's/([^.!?])$/\1./' \
+    | awk -v bullet="$bullet" '{ print bullet toupper(substr($0, 1, 1)) substr($0, 2) }' || true)
   if [[ -z $lines ]]; then
     return 0
   fi
@@ -44,15 +45,16 @@ section() {
 # Images are read from the release's own tag, so old notes keep the artwork they shipped with.
 assets=https://raw.githubusercontent.com/$repo/v$version/docs
 if [[ -z $plain ]]; then
-  printf '<img src="%s/banner.svg" width="100%%" alt="Lily: a native YouTube Music client for iPhone">\n\n' "$assets"
+  printf '<img src="%s/banner.svg" width="100%%" alt="Lily: a native YouTube Music client for iPhone and iPad">\n\n' "$assets"
 fi
 
 found=
 if [[ -z $previous ]]; then
   printf 'The first release of Lily.\n\n'
 else
-  section 'Top Features' feat
-  section Changelog 'fix|perf'
+  # A feature is named once, by what the app or widget shows; the package's share of it is left out.
+  section 'Top Features' 'feat(\((app|widget)\))?'
+  section Changelog '(fix|perf)(\([a-z]+\))?'
   if [[ -z $found ]]; then
     printf 'Changes behind the scenes, with nothing new to see.\n\n'
   fi
