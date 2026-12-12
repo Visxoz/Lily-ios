@@ -84,7 +84,6 @@ struct SettingsScreen: View {
 struct SettingsTabs: View {
     @Binding var selection: Int
     @Environment(\.theme) private var theme
-    @Namespace private var underline
     @State private var hidden = Hidden()
 
     static let titles: [LocalizedStringResource] = ["Playback", "Sound", "Downloads", "Appearance", "Account"]
@@ -136,13 +135,12 @@ struct SettingsTabs: View {
         HStack(spacing: spread ? 0 : 24) {
             ForEach(Self.titles.indices, id: \.self) { index in
                 if spread, index > 0 { Spacer(minLength: 12) }
-                tab(index, spread: spread).id(index)
+                tab(index).id(index)
             }
         }
     }
 
-    /// Each layout has its own underline, as ViewThatFits builds both
-    private func tab(_ index: Int, spread: Bool) -> some View {
+    private func tab(_ index: Int) -> some View {
         let active = selection == index
         return Button {
             selection = index
@@ -154,10 +152,8 @@ struct SettingsTabs: View {
                 .fixedSize()
                 .frame(height: 44)
                 .overlay(alignment: .bottom) {
-                    if active {
-                        Capsule().fill(theme.accent).frame(height: 3)
-                            .matchedGeometryEffect(id: spread, in: underline)
-                    }
+                    // Appears in place, a slide across far tabs crosses every title between
+                    if active { Capsule().fill(theme.accent).frame(height: 3).transition(.identity) }
                 }
                 .contentShape(Rectangle())
         }
