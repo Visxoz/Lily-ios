@@ -66,18 +66,28 @@ enum LRCLIB {
         return results(data)
     }
 
-    /// Each record with lyrics, in the site's order
+    /// Each record with lyrics, in the site's order, the first of any that would list alike
     static func results(_ data: Data) -> [LyricsSearch.Result] {
         guard let json = try? JSON(data: data) else { return [] }
+        var listed = Set<Listing>()
         return json.array.compactMap { record in
             guard let id = record["id"].int, let title = record["trackName"].string,
                   let lyrics = lyrics(synced: record["syncedLyrics"].string, plain: record["plainLyrics"].string)
             else { return nil }
-            return LyricsSearch.Result(
-                source: .lrclib, record: String(id), title: title, artist: record["artistName"].string ?? "",
-                duration: record["duration"].double.map { Int($0.rounded()) }, lyrics: lyrics
-            )
+            let artist = record["artistName"].string ?? ""
+            let duration = record["duration"].double.map { Int($0.rounded()) }
+            // Popular songs are uploaded many times over
+            guard listed.insert(Listing(title: title, artist: artist, duration: duration, synced: lyrics.isSynced)).inserted else { return nil }
+            return LyricsSearch.Result(source: .lrclib, record: String(id), title: title, artist: artist, duration: duration, lyrics: lyrics)
         }
+    }
+
+    /// What a search row shows
+    private struct Listing: Hashable {
+        let title: String
+        let artist: String
+        let duration: Int?
+        let synced: Bool
     }
 
     /// The record picked, by its ID

@@ -17,6 +17,16 @@ import Testing
         #expect(LRCLIB.results(Data("{}".utf8)).isEmpty)
     }
 
+    @Test func listsRepeatUploadsOnce() {
+        let records = Data(#"""
+            [{"id":1,"trackName":"Song","artistName":"Band","duration":200.2,"syncedLyrics":"[00:01.00]A"},
+             {"id":2,"trackName":"Song","artistName":"Band","duration":199.8,"syncedLyrics":"[00:01.00]B"},
+             {"id":3,"trackName":"Song","artistName":"Band","duration":200,"plainLyrics":"A"},
+             {"id":4,"trackName":"Song","artistName":"Band","duration":263,"syncedLyrics":"[00:01.00]A"}]
+            """#.utf8)
+        #expect(LRCLIB.results(records).map(\.id) == ["lrclib/1", "lrclib/3", "lrclib/4"], "only rows that read differently")
+    }
+
     @Test func startsFromTheNamesTheSitesFileSongsUnder() {
         let track = Track(id: "a", title: "Song (Official Video)", artists: [ArtistRef(id: nil, name: "Band - Topic")], duration: 200)
         let names = LyricsSearch.names(of: track)
