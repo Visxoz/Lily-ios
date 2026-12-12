@@ -45,8 +45,6 @@ struct ArtworkImage: View {
     var placeholderColour: Color?
     /// Shows only art already in memory, skipping disk and network fetches
     var cachedOnly = false
-    /// Holds its copy while off screen: for a lone image a press can hide for a frame, long after the cache let it go
-    var keeps = false
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.theme) private var theme
@@ -86,7 +84,7 @@ struct ArtworkImage: View {
         .task(id: LoadKey(key: key, cachedOnly: cachedOnly)) { await load(key, cachedOnly: cachedOnly) }
         // A lazy list can keep its rows' state once scrolled past, so a long one would hold every row's art beyond
         // the memory cache's budget; shown again, the cache's copy draws on the first frame.
-        .onDisappear { if !keeps { loaded = nil } }
+        .onDisappear { loaded = nil }
     }
 
     private var resolvedWidth: Int? {

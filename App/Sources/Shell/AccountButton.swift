@@ -23,6 +23,8 @@ struct AccountButton: View {
         let edge = inline ? Self.inlineEdge : nil
         return Button { app.sheet = .settings } label: {
             AccountPhoto(size: 36)
+                // One layer, or a press dims the photo on its own and bares the placeholder under it
+                .compositingGroup()
                 .overlay(alignment: .topTrailing) {
                     if app.hasUpdate {
                         // Ringed, so it shows against the accent fill of a photo still loading.
@@ -58,7 +60,7 @@ struct AccountPhoto: View {
             Circle().fill(signedIn ? theme.accent : theme.ink.opacity(0.3))
             IconView(icon: .account, size: size * 0.69, colour: signedIn ? theme.onColour : theme.text)
             if signedIn, let photo {
-                ArtworkImage(url: photo, edge: size, placeholder: false, keeps: true)
+                ArtworkImage(url: photo, edge: size, placeholder: false)
                     .clipShape(Circle())
             }
         }
