@@ -3,13 +3,19 @@ import Foundation
 
 /// Runs a non-Sendable StreamLoader on one actor, matching how PlaybackEngine drives it
 actor LoaderDriver {
+    private let directory: URL
     private let cache: AudioCache
     private let loader: StreamLoader
     private var task: Task<AudioFailure?, Never>?
 
     init(item: AudioItem, directory: URL, limit: Int64 = 1 << 20, paced: Bool = true) throws {
+        self.directory = directory
         cache = AudioCache(.init(directory: directory, limit: limit))
         loader = try StreamLoader(item: item, cache: cache, paced: paced)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     func start(

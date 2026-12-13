@@ -3,11 +3,7 @@ import Testing
 @testable import YTMCore
 
 struct ReplayDaysTests {
-    private let calendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        return calendar
-    }()
+    private let calendar = gmtCalendar
 
     private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast
@@ -101,5 +97,31 @@ struct ReplayDaysTests {
         #expect(mine?.songs.map(\.id) == ["a", "b"])
         #expect(stats.artist(id: "UCz", name: "Y", top: 5)?.rank == 1, "by name when the ID was never seen")
         #expect(stats.artist(id: "UCz", name: "Z", top: 5) == nil)
+    }
+
+    @Test func dayNumberMatchesCalendarAcrossLeapYearsPre2001DSTAndNonGregorian() {
+        func reference(_ year: Int, _ month: Int, _ day: Int, calendar: Calendar) -> Int? {
+            let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+            return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
+                .flatMap { calendar.dateComponents([.day], from: start, to: $0).day }
+        }
+        var ny = Calendar(identifier: .gregorian)
+        ny.timeZone = TimeZone(identifier: "America/New_York") ?? .gmt
+        let japanese = Calendar(identifier: .japanese)
+        let samples = [
+            (2024, 2, 29), (2024, 3, 1), (2024, 3, 10), (2024, 11, 3),
+            (2001, 1, 1), (2000, 12, 31), (2000, 12, 30), (2000, 2, 29),
+            (1999, 12, 31), (1970, 1, 1), (1969, 12, 31), (1900, 2, 28),
+        ]
+        for cal in [calendar, ny] {
+            for (y, m, d) in samples {
+                #expect(ReplayStats.dayNumber(year: y, month: m, day: d, calendar: cal) == reference(y, m, d, calendar: cal), "\(y)-\(m)-\(d)")
+            }
+        }
+        // Invalid calendar dates still match Calendar's own resolution without crashing
+        for (y, m, d) in [(2023, 2, 29), (2024, 4, 31), (2024, 0, 1), (2024, 13, 1)] {
+            #expect(ReplayStats.dayNumber(year: y, month: m, day: d, calendar: calendar) == reference(y, m, d, calendar: calendar))
+        }
+        #expect(ReplayStats.dayNumber(year: 6, month: 6, day: 15, calendar: japanese) == reference(6, 6, 15, calendar: japanese))
     }
 }

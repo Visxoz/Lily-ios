@@ -58,12 +58,7 @@ import Testing
         for _ in 0..<3 {
             try await connectThenClose(flapFactory) { clock.withLock { $0 += .seconds(1) } }
         }
-        let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline {
-            if case .failed = await flapService.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        guard case .failed = await flapService.state else {
+        guard await DiscordTestHarness.waitForFailed(on: flapService) else {
             Issue.record("Expected give-up after repeated short-lived sessions")
             return
         }

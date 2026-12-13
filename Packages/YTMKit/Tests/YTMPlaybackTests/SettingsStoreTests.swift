@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import YTMCore
 @testable import YTMPlayback
@@ -33,5 +34,35 @@ struct SettingsStoreTests {
         await settings.load()
         #expect(settings.isLoaded)
         #expect(settings.value == saved)
+    }
+
+    @Test func stripedObservationIsolatesUnrelatedIDsAndNotifiesMatchingAndAll() {
+        let striped = StripedObservation()
+        let fired = ObservedChange()
+        withObservationTracking {
+            striped.observe("target-song-id")
+        } onChange: {
+            fired.mark()
+        }
+        striped.notify("target-song-id")
+        #expect(fired.happened)
+
+        let batchFired = ObservedChange()
+        withObservationTracking {
+            striped.observe("batch-song-id")
+        } onChange: {
+            batchFired.mark()
+        }
+        striped.notify(["other-1", "batch-song-id", "batch-song-id"])
+        #expect(batchFired.happened)
+
+        let allFired = ObservedChange()
+        withObservationTracking {
+            striped.observe("any-song-id")
+        } onChange: {
+            allFired.mark()
+        }
+        striped.notifyAll()
+        #expect(allFired.happened)
     }
 }

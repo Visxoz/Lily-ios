@@ -293,7 +293,7 @@ import Testing
                 return .resolved(timed)
             }
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(45))
         firstAndroid.cancel()
         await #expect(throws: CancellationError.self) { try await firstAndroid.value }
         await androidGate.open()
@@ -318,7 +318,7 @@ import Testing
                 return "MPLYt_fallback"
             }
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(45))
         await ratingGate.open()
         #expect(try await ratingTask.value == .like)
         #expect(try await joinedLyrics.value == "MPLYt_join")
@@ -357,7 +357,7 @@ import Testing
                 return "MPLYt_own"
             }
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(45))
         await failGate.open()
         await #expect(throws: YTMError.self) { try await failingRating.value }
         #expect(try await fallbackLyrics.value == "MPLYt_own")
@@ -380,7 +380,7 @@ import Testing
                 return "MPLYt_fallback"
             }
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(45))
         cancellingRating.cancel()
         await #expect(throws: CancellationError.self) { try await cancellingRating.value }
         await cancelRatingGate.open()
@@ -403,7 +403,7 @@ import Testing
                 return "MPLYt_two"
             }
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(45))
         firstBrowse.cancel()
         await #expect(throws: CancellationError.self) { try await firstBrowse.value }
         await browseGate.open()

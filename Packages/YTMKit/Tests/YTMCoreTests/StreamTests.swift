@@ -99,7 +99,7 @@ import Testing
         #expect(try stream(response(dubbed, dubbedOmittedDefault, original)).itag == 250)
     }
 
-    /// The wire form: base64url protobuf of repeated `{1: key, 2: value}` pairs
+    /// The wire form, base64url protobuf of repeated `{1, key, 2, value}` pairs
     private func xtags(_ pairs: [(String, String)]) -> String {
         var wire = Data()
         for (key, value) in pairs {
@@ -124,7 +124,7 @@ import Testing
     }
 
     @Test func readsTagsAsYouTubeSendsThem() throws {
-        // YouTube's own tag for a compressed variant: {1: {1: "drc", 2: "1"}}
+        // YouTube's own tag for a compressed variant, field 1 holding drc = 1
         #expect(xtags([("drc", "1")]) == "CggKA2RyYxIBMQ")
         let json = try JSON(data: Data(track("drc", isDefault: true, tags: "CggKA2RyYxIBMQ").utf8))
         let drc = try #require(Format(json: json))

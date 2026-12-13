@@ -56,11 +56,7 @@ private final class FakeOAuthURLProtocol: URLProtocol {
 }
 
 @Suite(.serialized) struct DiscordOAuthTests {
-    private func stubSession() -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [FakeOAuthURLProtocol.self]
-        return URLSession(configuration: config)
-    }
+    private func stubSession() -> URLSession { ephemeralStubSession(for: FakeOAuthURLProtocol.self) }
 
     private func formParams(from body: String) -> [String: String] {
         var result: [String: String] = [:]

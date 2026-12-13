@@ -216,13 +216,13 @@ import Testing
             },
             loadSession: { saved.withLock { $0 } },
             saveSession: { session in saved.withLock { $0 = session } },
-            config: DiscordTestHarness.fastConfig()
+            config: DiscordTestHarness.fastConfig(shutdownTimeout: .milliseconds(60))
         )
         await service.signOut()
         #expect(await service.state == .signedOut)
         try await revokeStarted.next()
         // Outlast shutdownTimeout, which used to cancel the revoke
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(100))
         releaseRevoke.push(())
         let revokeWasCancelled = try await revokeFinished.next()
         #expect(!revokeWasCancelled)

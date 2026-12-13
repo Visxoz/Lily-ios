@@ -222,7 +222,7 @@ import Testing
     @Test func eachAccountKeepsItsOwnPinsAndFoldersAcrossSwitches() throws {
         let (lily, brand) = (Account(name: "Lily", handle: "@lily"), Account(name: "Lily Music", handle: "@lilymusic"))
         let mix = Card(kind: .playlist, id: "PL1", title: "Mix")
-        // Today's file: one account's pins and folders, which stay that account's
+        // Today's file, one account's pins and folders, which stay that account's
         let folder = #"{"id": "\#(UUID())", "name": "Chill", "playlists": [{"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}]}"#
         var phone = try settings(#"{"pinned": [{"kind": "playlist", "id": "PL1", "title": "Mix", "subtitle": ""}], "folders": [\#(folder)], "pinsAccount": {"name": "Lily", "handle": "@lily"}}"#)
         let (lilysPins, lilysFolders) = (phone.pinned, phone.folders)

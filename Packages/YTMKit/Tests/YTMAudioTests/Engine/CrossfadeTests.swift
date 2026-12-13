@@ -32,7 +32,7 @@ struct CrossfadeTests {
             let half = Automix.faded(curve, 0.5)
             #expect(abs(half.rise - half.fall) < 1e-6, "\(curve)")
         }
-        // Equal power keeps the power whole; the others keep the level whole.
+        // Equal power keeps the power whole, the others keep the level whole.
         for t: Float in [0.1, 0.3, 0.7] {
             let power = Automix.faded(.equalPower, t)
             #expect(abs(power.rise * power.rise + power.fall * power.fall - 1) < 1e-5)

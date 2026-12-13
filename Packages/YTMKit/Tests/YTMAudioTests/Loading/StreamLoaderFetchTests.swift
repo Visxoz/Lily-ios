@@ -165,8 +165,8 @@ struct StreamLoaderFetchTests {
         let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
-        for _ in 0..<200 where probe.counts.saved == 0 {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<500 where probe.counts.saved == 0 {
+            try await Task.sleep(for: .milliseconds(1))
         }
         #expect(await driver.available() == StreamLoader.initialRangeLength)
         let counts = probe.counts
@@ -183,18 +183,18 @@ struct StreamLoaderFetchTests {
         let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
-        for _ in 0..<200 where await driver.available() < StreamLoader.initialRangeLength {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<500 where await driver.available() < StreamLoader.initialRangeLength {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(12))
         #expect(fetches.asked == [0..<StreamLoader.initialRangeLength])
 
         // Demanding 1 byte past available must floor the fetch to the next paced range, never 1 byte
         await driver.demand(upTo: StreamLoader.initialRangeLength + 1)
-        for _ in 0..<200 where await driver.available() < StreamLoader.secondRangeLength {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<500 where await driver.available() < StreamLoader.secondRangeLength {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(12))
         #expect(
             fetches.asked == [
                 0..<StreamLoader.initialRangeLength,
@@ -205,15 +205,15 @@ struct StreamLoaderFetchTests {
         // Past 1 MiB under upcomingCap, demanding 1 byte still fetches a full 1 MiB range
         await driver.setUpcomingCap(StreamLoader.upcomingLimit)
         await driver.setPaused(false)
-        for _ in 0..<200 where await driver.available() < megabyte {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<500 where await driver.available() < megabyte {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(12))
         await driver.demand(upTo: megabyte + 1)
-        for _ in 0..<200 where await driver.available() < 2 * megabyte {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<500 where await driver.available() < 2 * megabyte {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(12))
         #expect(fetches.asked.last == megabyte..<2 * megabyte)
         await driver.cancel()
         _ = await driver.finish()

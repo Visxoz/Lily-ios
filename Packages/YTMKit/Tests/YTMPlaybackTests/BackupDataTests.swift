@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import YTMCore
 @testable import YTMPlayback
@@ -27,6 +28,7 @@ struct BackupDataTests {
 
     @Test func lyricsPicksLockedAtLaunchAreLeftOut() async throws {
         let directory = URL.temporaryDirectory.appending(path: "ytm-backup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
         var picks = LyricsPicks()
         picks["a"] = LyricsPick(wrong: [.youtube])
@@ -48,10 +50,8 @@ struct BackupDataTests {
         phone.player.replay.add(song("a"), plays: 1, seconds: 200, startedAt: .now)
         phone.player.lyricsPicks["a"] = LyricsPick(wrong: [.youtube])
         phone.player.versionPicks?.pick(song("live"), for: song("b"))
-        phone.player.episodes.leave(
-            Track(id: "e", title: "Episode", artists: [ArtistRef(id: nil, name: "Show")], duration: 3600, episode: "", showId: "PLshow"),
-            at: 600, length: 3600
-        )
+        let episode = Track(id: "e", title: "Episode", artists: [ArtistRef(id: nil, name: "Show")], duration: 3600, episode: "", showId: "PLshow")
+        phone.player.episodes.leave(episode, at: 600, length: 3600)
         let ticked = await BackupData(Set(BackupSection.allCases), player: phone.player, locals: locals)
         let file = try SettingsBackup.data(of: Settings(), with: ticked)
 
@@ -61,8 +61,15 @@ struct BackupDataTests {
         otherLocals.edit { $0.create("Theirs", with: songs("z")) }
         let read = try #require(try SettingsBackup.read(file, over: Settings(), with: BackupData.self).extra)
         #expect(read.sections == BackupSection.allCases)
+        let episodeChanged = ObservedChange()
+        withObservationTracking {
+            _ = other.player.hasPlace(episode)
+        } onChange: {
+            episodeChanged.mark()
+        }
         read.restore(player: other.player, locals: otherLocals)
 
+        #expect(episodeChanged.happened, "restoring episodes notifies views observing episode state")
         #expect(otherLocals.library.playlists.map(\.title) == ["Mine"])
         #expect(other.store.load(LocalLibrary.self, from: .locals) == otherLocals.library, "saved at once")
         #expect(await other.player.replay.backup()?.isEmpty == false)

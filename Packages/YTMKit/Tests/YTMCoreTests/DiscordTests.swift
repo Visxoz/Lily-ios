@@ -336,12 +336,8 @@ private final class FakeDiscordURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
-@Suite struct DiscordAPITests {
-    private func stubSession() -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [FakeDiscordURLProtocol.self]
-        return URLSession(configuration: config)
-    }
+@Suite(.serialized) struct DiscordAPITests {
+    private func stubSession() -> URLSession { ephemeralStubSession(for: FakeDiscordURLProtocol.self) }
 
     @Test func fetchesCurrentUserWithBearerHeaderOnly() async throws {
         let session = stubSession()
@@ -427,7 +423,7 @@ private final class FakeDiscordURLProtocol: URLProtocol {
         cache.record(.failed, for: "a", at: start)
         #expect(cache.cooldownEnd(at: start) == start + DiscordAssetCache.failureCooldown)
 
-        // A transient failure leaves the art waiting; a definite bad answer means text alone for that URL only
+        // A transient failure leaves the art waiting, a definite bad answer means text alone for that URL only
         cache.record(.unusable, for: "bad", at: start)
         let afterFailure = [cache.artwork(for: "a"), cache.artwork(for: "bad"), cache.artwork(for: "other")]
         #expect(afterFailure == [.unknown, .textOnly, .unknown])

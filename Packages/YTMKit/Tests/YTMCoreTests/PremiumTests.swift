@@ -86,7 +86,7 @@ private func trimmed(_ player: String) throws -> String {
         #expect(throws: YTMError.self) { try trimmed("not a player") }
     }
 
-    /// A closer the tokenizer's guesses leave at the top level fails the
+    /// A closer the tokeniser's guesses leave at the top level fails the
     /// trim rather than trapping on a statement that consumes nothing.
     @Test func rejectsAStrayCloserAtTheTopLevel() {
         for closer in [")", "]"] {
@@ -95,7 +95,7 @@ private func trimmed(_ player: String) throws -> String {
         }
     }
 
-    /// The player declares its names in one `var` list; naming a scrambler
+    /// The player declares its names in one `var` list, naming a scrambler
     /// there must not keep everything else the list names.
     @Test func declaringANameIsNotUsingIt() throws {
         let player = """
@@ -299,7 +299,7 @@ private func trimmed(_ player: String) throws -> String {
         var flagIter = flags.makeAsyncIterator()
         #expect(await flagIter.next() == false, "suspect refresh stays allowed on Low Data Mode")
 
-        // Stale saved copy on launch: speculative prepare opts out, on-demand playback stays allowed
+        // Stale saved copy on launch, speculative prepare opts out, on-demand playback stays allowed
         let staleDir = URL.temporaryDirectory.appending(path: "ytm-ldm-stale-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staleDir) }
         let staleStore = FileStore(directory: staleDir)
@@ -427,11 +427,11 @@ private func trimmed(_ player: String) throws -> String {
     }
 
     @Test func evictsTheWarmedContextAfterGoingIdle() async throws {
-        let runner = Solver.Runner(idleTimeout: .milliseconds(500))
+        let runner = Solver.Runner(idleTimeout: .milliseconds(80))
         #expect(try await runner.solve(Self.countingScript, n: "a", signature: nil) == Solver.Solution(n: "1:a", signature: nil))
         #expect(try await runner.solve(Self.countingScript, n: "b", signature: nil) == Solver.Solution(n: "2:b", signature: nil))
         // Well past the timeout, so its eviction is queued ahead of the next solve
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .milliseconds(250))
         #expect(
             try await runner.solve(Self.countingScript, n: "c", signature: nil) == Solver.Solution(n: "1:c", signature: nil),
             "idle timeout drops the context"

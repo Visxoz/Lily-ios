@@ -315,7 +315,7 @@ import Testing
         )
         let socket = try await connect(service, factory, track: DiscordTestHarness.sampleTrack())
         _ = await socket.nextSent(op: 3)
-        // Parking the sign-in's clear frame holds open its window: the new generation with the old session
+        // Parking the sign-in's clear frame holds open its window, the new generation with the old session
         socket.setSendHook { text in
             guard let json = try? JSON(data: Data(text.utf8)), json["op"].int == 3, json["d", "activities"].array.isEmpty else { return }
             clearParked.push(())
@@ -366,7 +366,7 @@ import Testing
         )
         let socket = try await connect(service, factory, track: DiscordTestHarness.sampleTrack(thumbnail: "https://i.ytimg.com/vi/claim/hqdefault.jpg"))
         #expect(try await asked.next() == "old.tok")
-        // The failed refresh is a transient failure: the claim stays, and the retry after the cooldown may refresh
+        // The failed refresh is a transient failure, the claim stays, and the retry after the cooldown may refresh
         #expect(await retryIsWaiting(service))
         #expect(await service.assetCache.usedRefresh == false)
         #expect(await service.assetCache.refused == false)
@@ -446,7 +446,7 @@ import Testing
         #expect(try await asked.next() == art)
         #expect(await retryIsWaiting(service), "the retry is waiting out its cooldown")
 
-        // The socket drops mid-cooldown: the retry goes with it and nothing is asked while offline
+        // The socket drops mid-cooldown, the retry goes with it and nothing is asked while offline
         first.failWithClose(4000)
         let second = try #require(await factory.nextSocket())
         #expect(await service.assetLookup == nil, "no lookup or retry wait is left to fire while disconnected")
@@ -533,7 +533,7 @@ import Testing
         #expect(cleared["d", "activities"].array.isEmpty, "the previous song is not left up as stale")
         #expect(await retryIsWaiting(service))
 
-        // A second short of the cooldown nothing is retried; at the cooldown the retry goes out
+        // A second short of the cooldown nothing is retried, at the cooldown the retry goes out
         clock.withLock { $0 += DiscordAssetCache.failureCooldown - .seconds(1) }
         await service.applyLatestState()
         #expect(await service.assetLookup?.retryAt != nil)
@@ -732,13 +732,8 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func repeatedRefreshTapsCoalesceWithinTheSendInterval() async throws {
-        let factory = DiscordTestHarness.FakeSocketFactory()
-        let service = DiscordPresenceService(
-            socketFactory: factory,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig(minSendInterval: .milliseconds(300))
+        let (service, factory, _) = DiscordTestHarness.makeService(
+            config: DiscordTestHarness.fastConfig(minSendInterval: .milliseconds(80))
         )
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let socket = try #require(await factory.nextSocket())
@@ -751,34 +746,22 @@ import Testing
         for _ in 0..<3 { await service.retry() }
         let refreshed = try #require(await socket.nextSent(op: 3))
         #expect(refreshed["d", "activities"][0]["details"].string == "Borderline")
-        #expect(ContinuousClock.now - firstSentAt >= .milliseconds(200), "refresh must wait out minSendInterval")
-        try? await Task.sleep(for: .milliseconds(400))
+        #expect(ContinuousClock.now - firstSentAt >= .milliseconds(50), "refresh must wait out minSendInterval")
+        try? await Task.sleep(for: .milliseconds(120))
         #expect(socket.sentOp3Count == 2, "three taps send one refresh")
         await service.clearAndDisconnect()
     }
 
     @Test(.timeLimit(.minutes(1))) func closeCode4000BacksOffPreAndPostReady() async throws {
         // 1. Pre-READY 4000 backs off with minBackoff and stops after maxPreReadyFailures
-        let preFactory = DiscordTestHarness.FakeSocketFactory()
-        let preService = DiscordPresenceService(
-            socketFactory: preFactory,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
+        let (preService, preFactory, _) = DiscordTestHarness.makeService()
         let preStart = ContinuousClock.now
         await preService.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         for _ in 0..<3 {
             let sock = try #require(await preFactory.nextSocket())
             sock.failWithClose(4000)
         }
-        let preDeadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < preDeadline {
-            if case .failed = await preService.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        guard case .failed = await preService.state else {
+        guard await DiscordTestHarness.waitForFailed(on: preService) else {
             Issue.record("Expected failed state after 3 pre-READY 4000 closes")
             return
         }
@@ -904,7 +887,7 @@ import Testing
         let firstBg = Task { await service.sceneDidChange(active: false) }
         try? await Task.sleep(for: .milliseconds(30))
 
-        // Overlapping background call cancels firstBg's waitTask; firstBg must not flush early
+        // Overlapping background call cancels firstBg's waitTask, firstBg must not flush early
         let secondBg = Task { await service.sceneDidChange(active: false) }
         await firstBg.value
         #expect(await service.state == .connected, "cancelled waitTask must not expire pause grace early")
@@ -919,24 +902,13 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func fatalFailurePreservedAcrossTrackChangesAndWatcherStopsWhenConnectedOrBackgrounded() async throws {
         // 1. Fatal 4010 is preserved when track changes
-        let fatalFactory = DiscordTestHarness.FakeSocketFactory()
-        let fatalService = DiscordPresenceService(
-            socketFactory: fatalFactory,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
+        let (fatalService, fatalFactory, _) = DiscordTestHarness.makeService()
         await fatalService.update(track: DiscordTestHarness.sampleTrack(id: "track111111"), preferences: DiscordPreferences(enabled: true))
         let fatalSock = try #require(await fatalFactory.nextSocket())
         fatalSock.failWithClose(4010)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline {
-            if case .failed = await fatalService.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(await DiscordTestHarness.waitForFailed(on: fatalService))
         await fatalService.update(track: DiscordTestHarness.sampleTrack(id: "track222222"), preferences: DiscordPreferences(enabled: true))
-        try? await Task.sleep(for: .milliseconds(40))
+        try? await Task.sleep(for: .milliseconds(25))
         #expect(fatalFactory.urls.count == 1, "track advance must not retry after fatal close code")
         if case .failed = await fatalService.state {
             // Expected
@@ -945,15 +917,7 @@ import Testing
         }
 
         // 2. NWPathMonitor is stopped while connected, armed on foreground gaveUp, and stopped when backgrounded
-        let connFactory = DiscordTestHarness.FakeSocketFactory()
-        let connWatcher = DiscordTestHarness.FakeNetworkWatcher()
-        let connService = DiscordPresenceService(
-            socketFactory: connFactory,
-            networkWatcher: connWatcher,
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
+        let (connService, connFactory, connWatcher) = DiscordTestHarness.makeService()
         await connService.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await connFactory.nextSocket())
         s1.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
@@ -963,21 +927,11 @@ import Testing
         #expect(!connWatcher.isRunning, "NWPathMonitor must stay stopped while connected")
         await connService.clearAndDisconnect()
 
-        let failFactory = DiscordTestHarness.FakeSocketFactory(failFirst: 3)
-        let failWatcher = DiscordTestHarness.FakeNetworkWatcher()
-        let failService = DiscordPresenceService(
-            socketFactory: failFactory,
-            networkWatcher: failWatcher,
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
+        let (failService, _, failWatcher) = DiscordTestHarness.makeService(
+            factory: DiscordTestHarness.FakeSocketFactory(failFirst: 3)
         )
         await failService.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
-        let failDeadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < failDeadline {
-            if case .failed = await failService.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(await DiscordTestHarness.waitForFailed(on: failService))
         #expect(failWatcher.isRunning, "NWPathMonitor stays armed in foreground after non-fatal gaveUp")
         await failService.sceneDidChange(active: false)
         #expect(!failWatcher.isRunning, "NWPathMonitor must stop in background after gaveUp")

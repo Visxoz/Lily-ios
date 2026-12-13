@@ -1,10 +1,12 @@
-import AVFoundation
+import Foundation
 import Testing
 @testable import YTMAudio
 
 struct PlaybackEngineTests {
-    let first = Fixtures.signal(frames: 48_000, silence: 200)
-    private let second = Fixtures.signal(frames: 48_000).map { -$0 }
+    private static let firstSamples = Fixtures.signal(frames: 48_000, silence: 200)
+    private static let secondSamples = Fixtures.signal(frames: 48_000).map { -$0 }
+    var first: [Float] { Self.firstSamples }
+    private var second: [Float] { Self.secondSamples }
 
     /// The engine renders the same samples the decoder gives, past the start's fade-in.
     func expectSame(_ output: ArraySlice<Float>, _ expected: ArraySlice<Float>, _ comment: Comment) {
@@ -22,10 +24,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func followsOnWithNoGap() async throws {
-        let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
+        let (playback, files, one, two) = try OfflinePlayback.pair(first, second)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         let output = await playback.heard(seconds: 2.5)
@@ -62,7 +61,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func crossfadesWithEqualPower() async throws {
-        // The first ends in silence, which is cut; the second's leading silence is cut too.
+        // The first ends in silence, which is cut, the second's leading silence is cut too.
         // The first is longer than the engine schedules ahead, so the fade is planned in time.
         let ending = Fixtures.signal(frames: 228_000) + Array(repeating: 0, count: 12_000)
         let files = ["one": try Fixtures.opusWebM(ending), "two": try Fixtures.opusWebM(Fixtures.signal(frames: 48_000, silence: 2_000))]
@@ -75,7 +74,7 @@ struct PlaybackEngineTests {
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
         // The fade ends where the first item's sound does, and brings in the second's first
-        // sound; the codec rings on a little past the one and leads the other.
+        // sound, the codec rings on a little past the one and leads the other.
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
         let lead = incoming.leadingSound
         #expect(abs(end - 228_000) < 1_000 && abs(lead - 2_000) < 300)
@@ -156,10 +155,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func dropsTheNextWhenASeekFollowsTheSwitch() async throws {
-        let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
+        let (playback, _, one, two) = try OfflinePlayback.pair(first, second)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         while await playback.state({ $0.producing === $0.heard }) {
@@ -191,6 +187,7 @@ struct PlaybackEngineTests {
 
     @Test func pausesWithAFadeAndResumesWhereItLeftOff() async throws {
         let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
+        playback.engine.send { $0.pauseRamp = .milliseconds(40) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.heard(seconds: 0.5)
         // In one go on the engine's queue, so the output's delayed stop lands after the fade however busy the
@@ -204,7 +201,9 @@ struct PlaybackEngineTests {
         let half = playback.held + Int(PauseFade.seconds * Fixtures.rate) / 2 - 1
         #expect(largestError(fade[(half - 50)...(half + 50)], decoded[(before.count + half - 50)...].lazy.map { $0 / 4 }) < 0.01, "a quarter half way")
         #expect(fade.suffix(100).allSatisfy { $0 == 0 }, "silent once the fade has passed")
-        try await Task.sleep(for: .milliseconds(400))
+        for _ in 0..<250 where await playback.state({ $0.playerRunning }) {
+            try await Task.sleep(for: .milliseconds(2))
+        }
         playback.engine.send { $0.resume() }
         let after = await playback.heard(seconds: 0.3)
         #expect(peak(after[..<48]) < 0.01, "fading back in from nothing")
@@ -262,16 +261,16 @@ struct PlaybackEngineTests {
     }
 
     @Test func pausingNearTheEndStaysOnTheSong() async throws {
-        let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
-        let playback = OfflinePlayback(files: files)
-        let one = try AudioItem.fixture("one", in: files)
-        let two = try AudioItem.fixture("two", in: files)
+        let (playback, _, one, two) = try OfflinePlayback.pair(first, second)
+        playback.engine.send { $0.pauseRamp = .milliseconds(40) }
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .gapless, session: 1) }
         _ = await playback.render(seconds: 0.3)
         playback.engine.send { $0.pause() }
         // Past the fade, when the stopped output reports all it had scheduled as played.
-        try await Task.sleep(for: .milliseconds(450))
+        for _ in 0..<250 where await playback.state({ $0.playerRunning }) {
+            try await Task.sleep(for: .milliseconds(2))
+        }
         let (heard, running) = await playback.state { ($0.heard?.item.id, $0.playerRunning) }
         #expect(!running, "the output stopped")
         #expect(heard == "one", "neither crossed into the next nor finished while paused")
@@ -340,7 +339,7 @@ struct PlaybackEngineTests {
         for _ in 0..<1_000 where await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(half) {
             try await Task.sleep(for: .milliseconds(1))
         }
-        // A skip to the queued item: the engine stops, then plays it.
+        // A skip to the queued item, the engine stops, then plays it.
         playback.engine.send { $0.stop(session: 2, keepingOutput: true) }
         playback.engine.send { $0.play(next, from: 0, paused: false, session: 3) }
         let output = await playback.heard(seconds: 0.5)
@@ -375,15 +374,15 @@ struct PlaybackEngineTests {
     @Test func preparedOutputStopsWhenIdleAfterKeepingOutput() async throws {
         let playback = OfflinePlayback(files: [:])
         let stillRunning = await playback.state { engine -> Bool in
-            engine.prepareIdleAfter = .milliseconds(80)
+            engine.prepareIdleAfter = .milliseconds(30)
             engine.prepare()
             engine.stop(session: 1, keepingOutput: true)
             engine.prepare()
             return engine.graph.engine.isRunning
         }
         #expect(stillRunning)
-        for _ in 0..<100 where await playback.state({ $0.graph.engine.isRunning }) {
-            try await Task.sleep(for: .milliseconds(10))
+        for _ in 0..<250 where await playback.state({ $0.graph.engine.isRunning }) {
+            try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await playback.state { !$0.graph.engine.isRunning }, "second prepare still shuts down when idle")
     }
@@ -391,18 +390,18 @@ struct PlaybackEngineTests {
     @Test func stalePrepareTimerDoesNotCutPauseRampShort() async throws {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 96_000))
         await playback.state { engine in
-            engine.prepareIdleAfter = .milliseconds(250)
-            engine.pauseRamp = .milliseconds(300)
+            engine.prepareIdleAfter = .milliseconds(60)
+            engine.pauseRamp = .milliseconds(250)
             engine.prepare()
         }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)
         playback.engine.send { $0.pause() }
         // Past the stale prepare timer, still inside pause's ramp
-        try await Task.sleep(for: .milliseconds(330))
+        try await Task.sleep(for: .milliseconds(90))
         #expect(await playback.state { $0.graph.engine.isRunning }, "stale prepare timer left pause's ramp alone")
-        for _ in 0..<60 where await playback.state({ $0.graph.engine.isRunning }) {
-            try await Task.sleep(for: .milliseconds(10))
+        for _ in 0..<400 where await playback.state({ $0.graph.engine.isRunning }) {
+            try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await playback.state { !$0.graph.engine.isRunning }, "pause stops output once its ramp finishes")
     }
@@ -414,14 +413,14 @@ struct PlaybackEngineTests {
             (url: missing, headers: [:], fetch: nil)
         }
         let runningAfterFailure = await playback.state { engine -> Bool in
-            engine.prepareIdleAfter = .milliseconds(80)
+            engine.prepareIdleAfter = .milliseconds(30)
             engine.prepare()
             engine.play(item, from: 0, paused: false, session: 1)
             return engine.graph.engine.isRunning
         }
         #expect(runningAfterFailure)
-        for _ in 0..<100 where await playback.state({ $0.graph.engine.isRunning }) {
-            try await Task.sleep(for: .milliseconds(10))
+        for _ in 0..<250 where await playback.state({ $0.graph.engine.isRunning }) {
+            try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await playback.state { !$0.graph.engine.isRunning }, "failed open still shuts the prepared output down")
     }

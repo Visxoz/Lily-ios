@@ -10,6 +10,7 @@ private final class EventLog: Sendable {
 final class OfflinePlayback: Sendable {
     let engine: PlaybackEngine
     let rate: Double
+    private let cacheDirectory: URL
     private let received = EventLog()
     private let relay: Task<Void, Never>
 
@@ -21,7 +22,9 @@ final class OfflinePlayback: Sendable {
     init(source: any ByteSource, rate: Double = Fixtures.rate) {
         self.rate = rate
         let (stream, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)
-        let cache = AudioCache.Location(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), limit: 64 << 20)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-offline-\(UUID().uuidString)")
+        cacheDirectory = directory
+        let cache = AudioCache.Location(directory: directory, limit: 64 << 20)
         engine = PlaybackEngine(output: .offline(sampleRate: rate), source: source, cache: cache, events: sink)
         relay = Task { [received] in
             for await stamped in stream {
@@ -32,13 +35,29 @@ final class OfflinePlayback: Sendable {
 
     deinit {
         relay.cancel()
-        engine.send { $0.shutDown() }
+        let directory = cacheDirectory
+        engine.send {
+            $0.shutDown()
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     /// `samples` alone as Opus in WebM
     static func single(_ samples: [Float], loudnessDB: Float = 0) throws -> (playback: OfflinePlayback, file: Data, item: AudioItem) {
         let file = try Fixtures.opusWebM(samples)
         return try (OfflinePlayback(files: ["one": file]), file, AudioItem.fixture("one", length: file.count, loudnessDB: loudnessDB))
+    }
+
+    /// Two items as Opus in WebM, ready to queue one into two
+    static func pair(
+        _ first: [Float], _ second: [Float], loudnessDB: (Float, Float) = (0, 0)
+    ) throws -> (playback: OfflinePlayback, files: [String: Data], one: AudioItem, two: AudioItem) {
+        let files = ["one": try Fixtures.opusWebM(first), "two": try Fixtures.opusWebM(second)]
+        return try (
+            OfflinePlayback(files: files), files,
+            AudioItem.fixture("one", in: files, loudnessDB: loudnessDB.0),
+            AudioItem.fixture("two", in: files, loudnessDB: loudnessDB.1)
+        )
     }
 
     var events: [AudioEvent] { received.events.withLock { $0 } }

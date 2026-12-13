@@ -25,11 +25,7 @@ protocol StubbedSuite {
 
 /// Answers each request with the suite's next reply, a 500 once they run out
 final class StubServer<Suite: StubbedSuite>: URLProtocol {
-    static var session: URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [Self.self]
-        return URLSession(configuration: config)
-    }
+    static var session: URLSession { ephemeralStubSession(for: Self.self) }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -49,3 +45,17 @@ final class StubServer<Suite: StubbedSuite>: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+/// Ephemeral session backed by a single test `URLProtocol` subclass
+func ephemeralStubSession(for protocolClass: URLProtocol.Type) -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [protocolClass]
+    return URLSession(configuration: config)
+}
+
+/// Shared Gregorian GMT calendar for deterministic date-based tests
+let gmtCalendar: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return calendar
+}()

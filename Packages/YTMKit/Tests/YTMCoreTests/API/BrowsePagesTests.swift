@@ -62,14 +62,20 @@ import Testing
                 throw YTMError(.network, "Offline")
             }
         }
+        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
+        let (release, doRelease) = AsyncStream.makeStream(of: Void.self)
         let fetch: @Sendable () async throws -> Int = {
-            try await Task.sleep(for: .milliseconds(50))
+            didStart.yield()
+            for await _ in release { break }
             return await counter.next()
         }
-        async let first = cache.value(for: "en", fetch)
-        async let second = cache.value(for: "en", fetch)
-        let values = try await [first, second]
-        #expect(values == [2, 2], "the failure was not kept; the two callers shared one fetch")
+        let first = Task { try await cache.value(for: "en", fetch) }
+        for await _ in started { break }
+        let second = Task { try await cache.value(for: "en", fetch) }
+        try await Task.sleep(for: .milliseconds(35))
+        doRelease.yield()
+        let values = try await [first.value, second.value]
+        #expect(values == [2, 2], "the failure was not kept, the two callers shared one fetch")
         #expect(try await cache.value(for: "en", fetch) == 2)
         #expect(await counter.calls == 2)
     }
@@ -514,6 +520,33 @@ private func ids(_ page: Page) -> [[String]] {
         #expect(throws: YTMError.self, "every shelf empty") {
             try YTMusic.scopedPage(try json(response(tab(selected: true, bare))), query: "q", language: "en")
         }
+    }
+
+    @Test func librarySortMatchesFoundationCollationForNonDecomposableAndNumericTitles() {
+        let names = [
+            "Item 10", "Item 2", "Straße", "Strasse", "Æther", "Aether",
+            "Beyoncé", "BEYONCE", "øslo", "oslo", "İstanbul", "Istanbul", "Alpha", "",
+        ]
+        let tracks = names.enumerated().map { index, title in
+            Track(id: "v\(index)", title: title, artists: [ArtistRef(id: nil, name: title)])
+        }
+        let page = Page(sections: [.tracks(TrackSection(title: "Songs", tracks: tracks, mode: .section))])
+        let sortedByTitle = page.sorted(ListSort(id: "t", by: .title, reversed: false))
+        guard case .tracks(let shown)? = sortedByTitle.sections.first else {
+            Issue.record("expected track section")
+            return
+        }
+        let locale = Locale.current
+        let expected = tracks.enumerated().sorted { a, b in
+            let order = a.element.title.compare(
+                b.element.title,
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric],
+                locale: locale
+            )
+            return order == .orderedSame ? a.offset < b.offset : order == .orderedAscending
+        }
+        .map(\.element.id)
+        #expect(shown.tracks.map(\.id) == expected)
     }
 
     @Test func onlyLibraryAndUploadsAreScoped() {

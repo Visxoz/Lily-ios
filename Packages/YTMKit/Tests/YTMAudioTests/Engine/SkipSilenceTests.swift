@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 import Testing
 @testable import YTMAudio
 
@@ -6,8 +6,8 @@ import Testing
 struct SkipSilenceTests {
     private static let gap = [Float](repeating: 0, count: 24_000)
     /// Longer than the engine schedules ahead, so its end is known before it plays, with a quiet gap inside
-    private let one = Fixtures.signal(frames: 120_000, silence: 9_600) + Self.gap + Fixtures.signal(frames: 108_000) + Self.gap
-    private let two = Fixtures.signal(frames: 48_000, silence: 4_800).map { -$0 }
+    private static let one = Fixtures.signal(frames: 120_000, silence: 9_600) + gap + Fixtures.signal(frames: 108_000) + gap
+    private static let two = Fixtures.signal(frames: 48_000, silence: 4_800).map { -$0 }
 
     private static func sounding(_ samples: [Float]) -> Range<Int> {
         let first = samples.firstIndex { abs($0) >= Crossfade.silence } ?? 0
@@ -26,7 +26,7 @@ struct SkipSilenceTests {
     }
 
     @Test func cutsBothEdgesKeepingTheGapInside() async throws {
-        let files = ["one": try Fixtures.opusWebM(one), "two": try Fixtures.opusWebM(two)]
+        let files = ["one": try Fixtures.opusWebM(Self.one), "two": try Fixtures.opusWebM(Self.two)]
         let decodedOne = try DecodableFile("one", in: files).decode()
         let decodedTwo = try DecodableFile("two", in: files).decode()
         let (first, second) = (Self.sounding(decodedOne), Self.sounding(decodedTwo))
@@ -43,7 +43,7 @@ struct SkipSilenceTests {
     }
 
     @Test func playsAnAllSilentItemRatherThanFailIt() async throws {
-        let files = ["one": try Fixtures.opusWebM(two), "two": try Fixtures.opusWebM([Float](repeating: 0, count: 96_000))]
+        let files = ["one": try Fixtures.opusWebM(Self.two), "two": try Fixtures.opusWebM([Float](repeating: 0, count: 96_000))]
         let playback = try playing(files)
         _ = await playback.render(seconds: 4)
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])

@@ -42,7 +42,7 @@ import Testing
         let text = "[00:01.00]<00:02.00>Back <00:01.00>wards\n[00:03.00][00:09.00]<00:03.00>Twice <00:03.50>sung\n[00:05.00]<00:05.00>Fine <0x:05.50>still\n[00:06.00]Too <00:05.50>soon"
         let lyrics = LRC.lyrics(text, source: "")
         #expect(lyrics?.lines == ["Back wards", "Twice sung", "Fine <0x:05.50>still", "Too soon", "Twice sung"])
-        // A bad stamp is text, leaving one stamp that times nothing; a word before its line is backwards.
+        // A bad stamp is text, leaving one stamp that times nothing, a word before its line is backwards.
         #expect(lyrics?.words.isEmpty == true)
     }
 
@@ -134,5 +134,14 @@ import Testing
         }
         #expect(fallbackPaths == ["/api/get", "/api/search"])
         #expect(recovered == Lyrics(lines: ["Alpha"], starts: [1], source: "Source: LRCLIB"))
+    }
+
+    @Test func lrcParsesShortAndColonFractionsRejectsFourDigitsAndPreservesLeadingWhitespaceUTF8Words() {
+        let text = "[00:01.5]One digit\n[00:02:25]Colon fraction\n[00:03.1234]Too many\n[00:04.00]<00:04.00>  <00:04.50>東京 <00:05.00>夜"
+        let lyrics = LRC.lyrics(text, source: "test")
+        #expect(lyrics?.lines == ["One digit", "Colon fraction", "東京 夜"])
+        #expect(lyrics?.starts == [1.5, 2.25, 4.0])
+        #expect(lyrics?.words.count == 3)
+        #expect(lyrics?.words[2].map(\.text) == ["東京 ", "夜"])
     }
 }

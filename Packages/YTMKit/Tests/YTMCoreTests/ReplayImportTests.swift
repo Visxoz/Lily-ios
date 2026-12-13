@@ -3,11 +3,7 @@ import Testing
 @testable import YTMCore
 
 struct ReplayImportTests {
-    private let calendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        return calendar
-    }()
+    private let calendar = gmtCalendar
 
     private func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)) ?? .distantPast

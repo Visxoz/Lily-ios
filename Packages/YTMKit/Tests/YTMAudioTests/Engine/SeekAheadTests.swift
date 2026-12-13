@@ -127,4 +127,40 @@ struct SeekAheadTests {
         }
         #expect(allowedAfterSeek > later.offset + StreamLoader.pauseCushion, "seek inside active run updates playbackByte from run packets")
     }
+
+    @Test func packetIndexCheckpointsRemoveLastAndOffsetSearch() throws {
+        var index = PacketIndex(firstFrame: 100)
+        // First 260 packets uniform, then 300 variable-frame packets spanning multiple 256-packet checkpoints
+        var expectedStart: Int64 = 100
+        var starts: [Int64] = []
+        for i in 0..<560 {
+            let frames = i < 260 ? 960 : (400 + (i % 7) * 113)
+            starts.append(expectedStart)
+            try index.append(offset: Int64(i * 100), size: 80, frames: frames)
+            expectedStart += Int64(frames)
+        }
+        #expect(index.count == 560 && index.frames == expectedStart - 100)
+        for probe in [0, 1, 255, 256, 259, 260, 300, 511, 512, 559] {
+            let found = index.packet(holding: starts[probe])
+            #expect(found?.index == probe && found?.start == starts[probe])
+            #expect(index.start(of: probe) == starts[probe])
+            #expect(index.index(ofOffset: UInt32(probe * 100)) == probe)
+        }
+        #expect(index.start(of: -1) == 100)
+        #expect(index.start(of: 560) == expectedStart)
+        #expect(index.packet(holding: 99) == nil && index.packet(holding: expectedStart) == nil)
+        #expect(index.index(ofOffset: 99_999) == nil)
+
+        // Pop across the 512 checkpoint boundary, then down to empty
+        for _ in 0..<50 { index.removeLast() }
+        #expect(index.count == 510 && index.start(of: 509) == starts[509])
+        #expect(index.packet(holding: starts[509])?.index == 509)
+        while index.count > 0 { index.removeLast() }
+        #expect(index.frames == 0 && index.start(of: 0) == 100 && index.packet(holding: 100) == nil)
+
+        // Unordered offset fallback still locates packets accurately
+        try index.append(offset: 500, size: 40, frames: 960)
+        try index.append(offset: 200, size: 40, frames: 960)
+        #expect(index.index(ofOffset: 200) == 1 && index.index(ofOffset: 500) == 0)
+    }
 }

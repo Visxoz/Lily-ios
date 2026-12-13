@@ -1,4 +1,5 @@
 import AVFoundation
+import Synchronization
 import Testing
 @testable import YTMAudio
 
@@ -22,17 +23,46 @@ enum Fixtures {
         source.packets.entries.map { [Int($0.offset), Int($0.size), Int($0.frames)] }
     }
 
+    private struct SignalKey: Hashable {
+        let frames: Int
+        let silence: Int
+    }
+
+    private struct OpusKey: Hashable {
+        let count: Int
+        let hash: UInt64
+        let chunked: Bool
+        let cues: Bool
+        let filler: Int
+    }
+
+    private static let signalCache = Mutex<[SignalKey: [Float]]>([:])
+    private static let opusCache = Mutex<[OpusKey: Data]>([:])
+
+    private static func hashSamples(_ samples: [Float]) -> UInt64 {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for sample in samples {
+            hash ^= UInt64(sample.bitPattern)
+            hash &*= 1_099_511_628_211
+        }
+        return hash
+    }
+
     /// A tone that changes pitch every 10 ms and starts after `silence`
     /// frames, so any frame lost, repeated or shifted shows.
     static func signal(frames: Int, silence: Int = 0) -> [Float] {
-        (0..<frames).map { frame in
+        let key = SignalKey(frames: frames, silence: silence)
+        if let cached = signalCache.withLock({ $0[key] }) { return cached }
+        let built = (0..<frames).map { frame -> Float in
             guard frame >= silence else { return 0 }
             let step = Double(frame / 480 % 7 + 2)
             return Float(0.4 * sin(Double(frame) * step * 0.01))
         }
+        signalCache.withLock { $0[key] = built }
+        return built
     }
 
-    /// Seeded white noise, steady and without a beat; at a quarter of full scale, as Opus overshoots on noise and
+    /// Seeded white noise, steady and without a beat, at a quarter of full scale, as Opus overshoots on noise and
     /// louder would reach the limiter.
     static func noise(frames: Int, seed: UInt32) -> [Float] {
         let draw = white(seed)
@@ -138,6 +168,14 @@ enum Fixtures {
     /// The signal as Opus in WebM, its length set by DiscardPadding on the last block, `chunked` sizes Segment and Clusters unknown as live encoders do
     /// `cues` writes a Cluster a second, each led by `filler` bytes of Void to span blocks, and Cues before them a millisecond late as YouTube's are
     static func opusWebM(_ samples: [Float], chunked: Bool = false, cues: Bool = false, filler: Int = 0) throws -> Data {
+        let key = OpusKey(count: samples.count, hash: hashSamples(samples), chunked: chunked, cues: cues, filler: filler)
+        if let cached = opusCache.withLock({ $0[key] }) { return cached }
+        let built = try buildOpusWebM(samples, chunked: chunked, cues: cues, filler: filler)
+        opusCache.withLock { $0[key] = built }
+        return built
+    }
+
+    private static func buildOpusWebM(_ samples: [Float], chunked: Bool, cues: Bool, filler: Int) throws -> Data {
         let encoded = try encode(samples, format: kAudioFormatOpus)
         let padding = encoded.packets.count * 960 - encoded.leadingFrames - samples.count
         var head = Array("OpusHead".utf8) + [1, 2]
@@ -329,7 +367,7 @@ final class StereoBuffer {
 }
 
 extension Automix.Mixer {
-    /// Mixes the blend's frames from `position`, each side at a steady gain, as the engine mixes a buffer; a nil side
+    /// Mixes the blend's frames from `position`, each side at a steady gain, as the engine mixes a buffer, a nil side
     /// has ended.
     func mixed(_ incoming: StereoBuffer?, _ outgoing: StereoBuffer?, at position: Int = 0, gains: (Float, Float) = (1, 1)) -> (left: [Float], right: [Float]) {
         let count = incoming?.count ?? outgoing?.count ?? 0

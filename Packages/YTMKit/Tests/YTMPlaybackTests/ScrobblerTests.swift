@@ -153,7 +153,7 @@ struct ScrobblerTests {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             if await scrobbler.nowPlaying == expected { return }
-            try await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(for: .milliseconds(2))
         }
     }
 
@@ -171,7 +171,7 @@ struct ScrobblerTests {
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "skipping cancels track a and debounces track b")
 
         // Skip to c with a short settle delay and wait for it to send
-        rig.player.recorder.nowPlayingDelay = .milliseconds(40)
+        rig.player.recorder.nowPlayingDelay = .milliseconds(20)
         rig.player.next()
         await rig.settle()
         await rig.soundStarts()
@@ -188,8 +188,8 @@ struct ScrobblerTests {
 
         // Pause before delay expires, timer cancels and nothing sends while paused
         rig.player.setPaused(true)
-        rig.player.recorder.nowPlayingDelay = .milliseconds(40)
-        try await Task.sleep(for: .milliseconds(80))
+        rig.player.recorder.nowPlayingDelay = .milliseconds(20)
+        try await Task.sleep(for: .milliseconds(40))
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty, "never sends while paused")
 
@@ -201,7 +201,7 @@ struct ScrobblerTests {
         // Pausing and resuming again after it already sent sends nothing extra
         rig.player.setPaused(true)
         rig.player.setPaused(false)
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(40))
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent at most once per play")
     }
@@ -216,12 +216,12 @@ struct ScrobblerTests {
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
 
         // Reloaded as after a media services reset, inside the debounce
-        rig.player.recorder.nowPlayingDelay = .milliseconds(40)
+        rig.player.recorder.nowPlayingDelay = .milliseconds(20)
         rig.player.restartCurrent()
         await rig.settle()
         await rig.soundStarts()
         try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(40))
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent once for the play")
         #expect(rig.music.calls.filter { $0 == "report a" }.count == 1, "the restart is not a second play")

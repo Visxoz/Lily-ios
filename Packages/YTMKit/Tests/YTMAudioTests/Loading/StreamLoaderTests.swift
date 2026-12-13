@@ -435,7 +435,7 @@ struct StreamLoaderTests {
     @Test func playbackRefillsInBurstsOnlyOnceSettledIntoTheSong() {
         let megabyte = StreamLoader.rangeLength
         let pace = StreamLoader.Pace(paced: true, total: 40 * megabyte)
-        // An early skip costs what it did before bursts: 512 KiB, then 1.5 MiB ahead
+        // An early skip costs what it did before bursts, 512 KiB, then 1.5 MiB ahead
         let early: [(byte: Int64, allowed: Int64)] = [
             (0, 512 << 10), (128 << 10, 512 << 10), (256 << 10, 1_792 << 10), (512 << 10, 2 * megabyte),
             (megabyte, 2_560 << 10), (1_536 << 10, 3 * megabyte), (2 * megabyte - 1, 3_584 << 10 - 1),
@@ -494,21 +494,32 @@ struct StreamLoaderTests {
         return counts
     }
 
+    private func pacedFixture(
+        megabytes: Int64, piece: Int = 65_536
+    ) throws -> (data: Data, source: RecordingByteSource<Range<Int64>>, driver: LoaderDriver) {
+        let large = Data((0..<Int(megabytes * StreamLoader.rangeLength)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let item = try AudioItem.fixture("song", length: large.count)
+        let source = RecordingByteSource(MemoryByteSource(files: ["song": large], piece: piece)) { $2 }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let driver = try LoaderDriver(item: item, directory: directory, paced: true)
+        return (large, source, driver)
+    }
+
+    private func waitSettled(_ reached: () async -> Bool) async throws {
+        for _ in 0..<2_000 where await !reached() {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        try await Task.sleep(for: .milliseconds(15))
+    }
+
     @Test func pausedShortFileSeekNearEndDoesNotBackfillPrefix() async throws {
         let megabyte = StreamLoader.rangeLength
         let total = 4 * megabyte
-        let large = Data((0..<Int(total)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
-        let item = try AudioItem.fixture("song", length: Int(total))
-        let source = RecordingByteSource(MemoryByteSource(files: ["song": large], piece: 65_536)) { $2 }
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let driver = try LoaderDriver(item: item, directory: directory, paced: true)
+        let (_, source, driver) = try pacedFixture(megabytes: 4)
         await driver.setPaused(true)
         await driver.setReadPosition(3 * megabyte + 50_000)
         await driver.start(source: source)
-        for _ in 0..<400 where await driver.runEnd(from: 3 * megabyte) < total {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitSettled { await driver.runEnd(from: 3 * megabyte) >= total }
         #expect(source.noted == [3 * megabyte..<total], "paused seek downloads its block without backfilling prefix")
         #expect(await driver.available() == 0)
 
@@ -520,18 +531,11 @@ struct StreamLoaderTests {
 
     @Test func coldStartPlaybackBelowThresholdHoldsAtSecondRangeLength() async throws {
         let megabyte = StreamLoader.rangeLength
-        let large = Data((0..<Int(4 * megabyte)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
-        let item = try AudioItem.fixture("song", length: large.count)
-        let source = RecordingByteSource(MemoryByteSource(files: ["song": large], piece: 65_536)) { $2 }
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let driver = try LoaderDriver(item: item, directory: directory, paced: true)
+        let (_, source, driver) = try pacedFixture(megabytes: 4)
         // Simulates PlaybackEngine.fill() decoding the first 3.5 s while playbackByte is still below startThreshold
         await driver.setPlaybackByte(128 << 10)
         await driver.start(source: source)
-        for _ in 0..<200 where await driver.available() < StreamLoader.secondRangeLength {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitSettled { await driver.available() >= StreamLoader.secondRangeLength }
         #expect(
             source.noted == [
                 0..<StreamLoader.initialRangeLength,
@@ -543,30 +547,19 @@ struct StreamLoaderTests {
 
         // Explicit demand still overrides the cold-start cap
         await driver.demand(upTo: StreamLoader.secondRangeLength + 1)
-        for _ in 0..<200 where await driver.available() < megabyte {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitSettled { await driver.available() >= megabyte }
         #expect(await driver.available() == megabyte)
         await driver.cancel()
         _ = await driver.finish()
     }
 
     @Test func pausedStartBelowInitialRangeHoldsAtPauseCushion() async throws {
-        let megabyte = StreamLoader.rangeLength
-        let large = Data((0..<Int(4 * megabyte)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
-        let item = try AudioItem.fixture("song", length: large.count)
-        let source = RecordingByteSource(MemoryByteSource(files: ["song": large], piece: 65_536)) { $2 }
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let driver = try LoaderDriver(item: item, directory: directory, paced: true)
+        let (_, source, driver) = try pacedFixture(megabytes: 4)
         await driver.setPaused(true)
         // Simulates one decoded buffer while paused
         await driver.setPlaybackByte(64 << 10)
         await driver.start(source: source)
-        for _ in 0..<200 where await driver.available() < StreamLoader.initialRangeLength {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitSettled { await driver.available() >= StreamLoader.initialRangeLength }
         #expect(
             source.noted == [0..<StreamLoader.initialRangeLength],
             "paused start below initialRangeLength holds at 256 KiB instead of downloading 512 KiB"
@@ -575,10 +568,7 @@ struct StreamLoaderTests {
 
         // Explicit demand still wakes past the paused cap
         await driver.demand(upTo: StreamLoader.initialRangeLength + 1)
-        for _ in 0..<200 where await driver.available() < StreamLoader.secondRangeLength {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitSettled { await driver.available() >= StreamLoader.secondRangeLength }
         #expect(await driver.available() == StreamLoader.secondRangeLength)
         await driver.cancel()
         _ = await driver.finish()

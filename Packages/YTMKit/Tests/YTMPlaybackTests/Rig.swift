@@ -16,22 +16,39 @@ final class ObservedChange: Sendable {
     }
 }
 
+/// Removes a temporary test folder once the owning `Rig` goes away
+private final class TempFolder: Sendable {
+    let url: URL
+
+    init() {
+        url = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 @MainActor struct Rig {
     let music = FakeMusic()
     let audio = FakeAudio()
     /// Two, as Last.fm and ListenBrainz.
     let scrobblers = [FakeScrobbler(), FakeScrobbler()]
+    private let tempFolder: TempFolder?
     let store: FileStore
     let settings: SettingsStore
     let history: LocalHistory
     let player: PlayerController
 
-    init(store: FileStore = FileStore(directory: .temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)"))) {
-        self.store = store
-        settings = SettingsStore(store: store)
-        history = LocalHistory(store: store)
+    init(store: FileStore? = nil) {
+        let folder = store == nil ? TempFolder() : nil
+        tempFolder = folder
+        let resolvedStore = store ?? FileStore(directory: folder?.url ?? .temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)"))
+        self.store = resolvedStore
+        settings = SettingsStore(store: resolvedStore)
+        history = LocalHistory(store: resolvedStore)
         player = PlayerController(
-            music: music, settings: settings, history: history, scrobbling: scrobblers, lastFM: scrobblers[0], audio: audio, store: store, system: false
+            music: music, settings: settings, history: history, scrobbling: scrobblers, lastFM: scrobblers[0], audio: audio, store: resolvedStore, system: false
         )
         // No pauses or settle waits in tests unless a test explicitly sets one
         player.downloads.lyrics.pause = .zero

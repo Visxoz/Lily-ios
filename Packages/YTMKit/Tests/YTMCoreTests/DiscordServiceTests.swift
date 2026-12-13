@@ -195,6 +195,7 @@ enum DiscordTestHarness {
         pauseGraceForeground: Duration = .milliseconds(80),
         pauseGraceBackground: Duration = .milliseconds(40),
         idleDisconnectDelay: Duration = .milliseconds(40),
+        shutdownTimeout: Duration = .milliseconds(300),
         refreshBuffer: Duration = .seconds(3600),
         minSendInterval: Duration = .milliseconds(10),
         stableConnection: Duration = .zero
@@ -210,7 +211,7 @@ enum DiscordTestHarness {
             rateLimitCooldown: rateLimitCooldown,
             minBackoff: .milliseconds(15),
             maxBackoff: .milliseconds(40),
-            shutdownTimeout: .milliseconds(300),
+            shutdownTimeout: shutdownTimeout,
             refreshBuffer: refreshBuffer,
             maxPreReadyFailures: 3,
             invalidSessionDelay: { .milliseconds(15) },
@@ -218,6 +219,22 @@ enum DiscordTestHarness {
             stableConnection: stableConnection,
             backoffJitter: { $0 }
         )
+    }
+
+    static func makeService(
+        factory: FakeSocketFactory = FakeSocketFactory(),
+        watcher: FakeNetworkWatcher = FakeNetworkWatcher(),
+        session: DiscordPresenceService.Session? = sampleSession(),
+        config: DiscordPresenceService.Config = fastConfig()
+    ) -> (service: DiscordPresenceService, factory: FakeSocketFactory, watcher: FakeNetworkWatcher) {
+        let service = DiscordPresenceService(
+            socketFactory: factory,
+            networkWatcher: watcher,
+            loadSession: { session },
+            saveSession: { _ in },
+            config: config
+        )
+        return (service, factory, watcher)
     }
 
     static func sampleUser() -> DiscordUser {
@@ -262,12 +279,16 @@ enum DiscordTestHarness {
     static func waitForState(
         _ expected: DiscordConnectionState, on service: DiscordPresenceService, timeout: Duration = .seconds(2)
     ) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if await service.state == expected { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+        await waitUntil(timeout: timeout) { await service.state == expected }
+    }
+
+    static func waitForFailed(
+        on service: DiscordPresenceService, timeout: Duration = .seconds(2)
+    ) async -> Bool {
+        await waitUntil(timeout: timeout) {
+            if case .failed = await service.state { return true }
+            return false
         }
-        return await service.state == expected
     }
 
     /// For state no fake can signal, with a generous limit so a loaded CI run doesn't flake
@@ -275,7 +296,7 @@ enum DiscordTestHarness {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if await condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(2))
         }
         return await condition()
     }
@@ -390,7 +411,7 @@ enum DiscordTestHarness {
             preferences: DiscordPreferences(enabled: true)
         )
 
-        // First socket: Identify -> READY -> the song with its image -> op 7 Reconnect
+        // First socket, Identify -> READY -> the song with its image -> op 7 Reconnect
         let s1 = try #require(await factory.nextSocket())
         s1.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         _ = await s1.nextSent(op: 2)
@@ -400,7 +421,7 @@ enum DiscordTestHarness {
         #expect(shown["d", "activities"][0]["assets", "large_image"].string == "mp:external/resume")
         s1.push(#"{"op":7}"#)
 
-        // Second socket: connects to resume URL, sends op 6 Resume, receives RESUMED + replays presence, then op 9 false
+        // Second socket, connects to resume URL, sends op 6 Resume, receives RESUMED + replays presence, then op 9 false
         let s2 = try #require(await factory.nextSocket())
         #expect(factory.urls.last?.absoluteString == "wss://resume.discord.gg/?v=10&encoding=json")
         s2.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
@@ -415,7 +436,7 @@ enum DiscordTestHarness {
         #expect(replayed["d", "activities"][0]["assets", "large_image"].string == "mp:external/resume")
         s2.push(#"{"op":9,"d":false}"#)
 
-        // Third socket: session cleared, falls back to default gateway and fresh op 2 Identify
+        // Third socket, session cleared, falls back to default gateway and fresh op 2 Identify
         let s3 = try #require(await factory.nextSocket())
         #expect(factory.urls.last?.absoluteString == DiscordGateway.defaultURL?.absoluteString)
         s3.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)

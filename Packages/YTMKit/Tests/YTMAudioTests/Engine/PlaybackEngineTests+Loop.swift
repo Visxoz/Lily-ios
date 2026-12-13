@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
-/// A-B loops: each lap exactly as long as the loop, with what followed its end faded out under its start
+/// A-B loops, each lap exactly as long as the loop, with what followed its end faded out under its start
 extension PlaybackEngineTests {
     /// 5 s at -6 dB, so a tail left at another gain shows
     private static let gain = pow(10, Float(-6) / 20)
@@ -16,7 +16,7 @@ extension PlaybackEngineTests {
         try DecodableFile(file).decode(from: Int64(frame)).map { $0 * gain }
     }
 
-    /// From `at`, laps of `lap`'s first `length` frames, each fading out what ran on before it: `before` for the
+    /// From `at`, laps of `lap`'s first `length` frames, each fading out what ran on before it, `before` for the
     /// first, the lap's own run past its end after
     private func expectLaps(_ output: [Float], from at: Int, length: Int, lap: [Float], before: ArraySlice<Float>, _ comment: Comment) {
         let fade = Int(PlaybackEngine.fadeInSeconds * Fixtures.rate)

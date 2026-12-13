@@ -391,12 +391,12 @@ private func gunzip(_ data: Data) -> Data? {
         ])
 
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: start))
-        // Within 24 hours: zero network calls
+        // Within 24 hours, zero network calls
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: start.addingTimeInterval(3_600)))
         #expect(await !AppRelease.hasUpdate(current: "1.2.0", cacheFile: cache, session: session, now: start.addingTimeInterval(3_600)))
         #expect(Self.stub.seenRequests.withLock(\.self).count == 1)
 
-        // Past 24 hours: sends If-None-Match and refreshes timestamp on 304
+        // Past 24 hours, sends If-None-Match and refreshes timestamp on 304
         let nextDay = start.addingTimeInterval(25 * 3_600)
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay))
         #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay.addingTimeInterval(600)))
@@ -520,6 +520,7 @@ private func gunzip(_ data: Data) -> Data? {
     }
 }
 
+// Unchecked Sendable, only moved across threads under ChunkStub.pendingError's Mutex
 private struct HeldChunkError: @unchecked Sendable {
     let stub: ChunkStub
     let error: URLError
@@ -657,6 +658,44 @@ private final class ChunkStub: URLProtocol {
         let githubFile = try #require(URL(string: "https://raw.githubusercontent.com/org/repo/main/a.txt"))
         await #expect(throws: YTMError.blocked) {
             _ = try await HTTP.chunks(for: URLRequest(url: githubFile), session: session)
+        }
+    }
+
+    @Test func boundedBodyEnforcesExactLimitContentLengthAndCancellation() async throws {
+        let url = try #require(URL(string: "https://music.youtube.com/bounded"))
+        ChunkStub.reset([
+            .chunks(status: 200, headers: ["Content-Length": "5"], parts: [Data("123".utf8), Data("45".utf8)]),
+            .chunks(status: 200, headers: [:], parts: [Data("123".utf8), Data("456".utf8)]),
+            .chunks(status: 200, headers: ["Content-Length": "10"], parts: [Data("0123456789".utf8)]),
+            .holdAfterFirst(Data("part".utf8)),
+        ])
+        let exact = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
+        #expect(exact == Data("12345".utf8), "exact limit succeeds")
+        let chunkOverflow = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
+        #expect(chunkOverflow == nil, "chunked overflow past limit returns nil")
+        let headerOverflow = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
+        #expect(headerOverflow == nil, "oversized Content-Length aborts early")
+
+        let task = Task { try await HTTP.body(of: URLRequest(url: url), session: session, limit: 100) }
+        try await Task.sleep(for: .milliseconds(25))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
+
+    @Test func hostAllowlistHandlesCaseLeadingDotsEmptyAndNonASCII() {
+        let cases: [(host: String, domain: String, expected: Bool)] = [
+            ("music.youtube.com", "YOUTUBE.COM", true),
+            ("YOUTUBE.COM", "youtube.com", true),
+            ("evilyoutube.com", "youtube.com", false),
+            (".youtube.com", "youtube.com", true),
+            ("", "youtube.com", false),
+            ("youtube.com", "", false),
+            ("café.youtube.com", "youtube.com", true),
+            ("CAFÉ.YOUTUBE.COM", "youtube.com", true),
+            ("youtube.com", "café.com", false),
+        ]
+        for entry in cases {
+            #expect(HostAllowlist.isHost(entry.host, within: entry.domain) == entry.expected, "\(entry.host) in \(entry.domain)")
         }
     }
 }

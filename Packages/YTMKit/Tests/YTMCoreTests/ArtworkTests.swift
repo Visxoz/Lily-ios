@@ -663,4 +663,37 @@ private actor RequestRecorder {
         #expect(kept?.url == allowed)
         #expect(dropped == nil, "disallowed redirect host is blocked")
     }
+
+    @Test func parseHTTPDateCoversAllMonthsLeapYearsWeekdaysAndInvalidDates() {
+        let valid = [
+            "Mon, 01 Jan 2024 00:00:00 GMT",
+            "Thu, 29 Feb 2024 23:59:59 GMT",
+            "Tue, 29 Feb 2000 12:30:45 GMT",
+            "Fri, 15 Mar 2024 08:15:00 GMT",
+            "Sat, 30 Apr 2024 09:00:00 GMT",
+            "Wed, 01 May 2024 10:00:00 GMT",
+            "Sun, 30 Jun 2024 11:00:00 GMT",
+            "Mon, 04 Jul 2024 12:00:00 GMT",
+            "Thu, 15 Aug 2024 13:00:00 GMT",
+            "Sun, 01 Sep 2024 14:00:00 GMT",
+            "Thu, 31 Oct 2024 15:00:00 GMT",
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Tue, 31 Dec 2024 23:59:59 GMT",
+        ]
+        for text in valid {
+            let expected = try? Date(text, strategy: HTTP.date)
+            #expect(ImagePipeline.parseHTTPDate(text) == expected, "\(text)")
+        }
+        let invalid = [
+            "XXX, 06 Nov 1994 08:49:37 GMT",
+            "Wed, 29 Feb 2023 12:00:00 GMT",
+            "Tue, 31 Apr 2024 12:00:00 GMT",
+            "Mon, 01 Jan 2024 24:00:00 GMT",
+            "not a date",
+            "",
+        ]
+        for text in invalid {
+            #expect(ImagePipeline.parseHTTPDate(text) == nil, "\(text)")
+        }
+    }
 }

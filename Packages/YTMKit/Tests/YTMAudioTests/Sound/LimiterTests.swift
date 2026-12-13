@@ -96,4 +96,29 @@ struct LimiterTests {
         #expect(quiet(-20) == PlaybackEngine.maxBoost)
         #expect(PlaybackEngine.normalised(gain(6), by: nil) == 1)
     }
+
+    @Test func quietDelayPathStaysExactAcrossNonZeroRingPositionsAndBlockSizes() {
+        var limiter = limiter()
+        defer { limiter.deallocate() }
+        let held = Limiter.delay(rate: Self.rate)
+        // Uneven chunk sizes exercise frames < held (wrapping ringAt), frames == held, frames > held with non-zero ringAt, and 4096-frame blocks
+        let sizes = [30, 512, held, 70, 60, 4_096, 17, 1_024, held]
+        let total = sizes.reduce(0, +)
+        let inputL = (0..<total).map { Float(sin(Double($0) * 0.17) * 0.6) }
+        let inputR = (0..<total).map { Float(cos(Double($0) * 0.23) * 0.6) }
+        var outL: [Float] = []
+        var outR: [Float] = []
+        var cursor = 0
+        for size in sizes {
+            var l = Array(inputL[cursor..<(cursor + size)])
+            var r = Array(inputR[cursor..<(cursor + size)])
+            Fixtures.stereo(&l, &r) { limiter.process($0, $1) }
+            outL += l
+            outR += r
+            cursor += size
+        }
+        #expect(outL[..<held].allSatisfy { $0 == 0 } && outR[..<held].allSatisfy { $0 == 0 })
+        #expect(outL[held...] == inputL[..<(total - held)])
+        #expect(outR[held...] == inputR[..<(total - held)])
+    }
 }

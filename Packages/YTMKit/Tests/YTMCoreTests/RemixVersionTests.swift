@@ -46,7 +46,9 @@ import Testing
     }
 
     @Test func savesTheDaysCheckEvenWhenItFindsNothing() {
-        let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-remix-\(UUID().uuidString)"))
+        let dir = URL.temporaryDirectory.appending(path: "ytm-remix-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
         RemixVersion.seedIfNeeded(store: store)
         RemixVersion.learn(nil, store: store)
         let saved = store.load(RemixVersion.Saved.self, from: .clientVersion)
