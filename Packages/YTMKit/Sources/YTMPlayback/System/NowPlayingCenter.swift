@@ -81,8 +81,20 @@ import AppKit
         }
         showSkips(false)
         commands.likeCommand.localizedTitle = String(localized: "Like")
-        commands.likeCommand.addTarget(on: player) { $0.rate(.like) }
-        setLike(isLiked: false, enabled: false)
+        commands.dislikeCommand.localizedTitle = String(localized: "Dislike")
+        for (command, rating) in [(commands.likeCommand, Rating.like), (commands.dislikeCommand, .dislike)] {
+            command.addTarget(on: player, reading: { ($0 as? MPFeedbackCommandEvent)?.isNegative }) { player, negative in
+                if NowPlayingCenter.rates(current: player.rating, asked: rating, negative: negative) { player.rate(rating) }
+            }
+        }
+        setRating(.none, enabled: false)
+        commands.changeShuffleModeCommand.addTarget(
+            on: player, reading: { ($0 as? MPChangeShuffleModeCommandEvent)?.shuffleType }
+        ) { $0.setShuffle(NowPlayingCenter.shuffleMode($1, from: $0.settings.value.shuffle)) }
+        commands.changeRepeatModeCommand.addTarget(
+            on: player, reading: { ($0 as? MPChangeRepeatModeCommandEvent).flatMap { NowPlayingCenter.repeatMode($0.repeatType) } }
+        ) { $0.setRepeat($1) }
+        showModes(of: player.settings.value)
     }
 
     isolated deinit {
@@ -191,10 +203,60 @@ import AppKit
         commands.nextTrackCommand.isEnabled = !episode
     }
 
-    func setLike(isLiked: Bool, enabled: Bool) {
+    func setRating(_ rating: Rating, enabled: Bool) {
         guard publishToSystem else { return }
         commands.likeCommand.isEnabled = enabled
-        commands.likeCommand.isActive = isLiked
+        commands.likeCommand.isActive = rating == .like
+        commands.dislikeCommand.isEnabled = enabled
+        commands.dislikeCommand.isActive = rating == .dislike
+    }
+
+    /// Set only on a change, as playback publishes often and a shuffled play skips `apply`
+    func showModes(of settings: Settings) {
+        guard publishToSystem else { return }
+        let shuffle = Self.shuffleType(settings.shuffle), repeating = Self.repeatType(settings.repeatMode)
+        if commands.changeShuffleModeCommand.currentShuffleType != shuffle {
+            commands.changeShuffleModeCommand.currentShuffleType = shuffle
+        }
+        if commands.changeRepeatModeCommand.currentRepeatType != repeating {
+            commands.changeRepeatModeCommand.currentRepeatType = repeating
+        }
+    }
+
+    /// The system asks to set or clear the rating, and `rate` toggles, so a rating already as asked stays
+    nonisolated static func rates(current: Rating, asked: Rating, negative: Bool) -> Bool {
+        (current == asked) == negative
+    }
+
+    /// Smart Shuffle has no system equivalent, so it shows as shuffling items
+    nonisolated static func shuffleType(_ mode: ShuffleMode) -> MPShuffleType {
+        mode == .off ? .off : .items
+    }
+
+    /// Any shuffle the system asks for keeps Smart Shuffle, only off ends it
+    nonisolated static func shuffleMode(_ type: MPShuffleType, from current: ShuffleMode) -> ShuffleMode {
+        switch type {
+        case .off: .off
+        case .items, .collections: current == .off ? .on : current
+        @unknown default: current
+        }
+    }
+
+    nonisolated static func repeatType(_ mode: RepeatMode) -> MPRepeatType {
+        switch mode {
+        case .off: .off
+        case .all: .all
+        case .one: .one
+        }
+    }
+
+    nonisolated static func repeatMode(_ type: MPRepeatType) -> RepeatMode? {
+        switch type {
+        case .off: .off
+        case .all: .all
+        case .one: .one
+        @unknown default: nil
+        }
     }
 
     // Nonisolated, MediaPlayer asks for the image on its own queue, and a closure made on the main actor would trap

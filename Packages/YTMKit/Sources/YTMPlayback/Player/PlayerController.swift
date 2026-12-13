@@ -90,7 +90,7 @@ public struct MotionClip: Sendable {
     public internal(set) var segments: [SkipSegment] = []
     /// How the account rated the song playing; `.none` signed out.
     public internal(set) var rating = Rating.none {
-        didSet { nowPlaying?.setLike(isLiked: rating == .like, enabled: signedIn) }
+        didSet { nowPlaying?.setRating(rating, enabled: signedIn) }
     }
     /// Nil while the song loads.
     public internal(set) var stream: ResolvedStream?
@@ -172,7 +172,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var versionPicks: VersionPicks?
     @ObservationIgnored var heard = HeardSongs()
     @ObservationIgnored var signedIn = false {
-        didSet { if signedIn != oldValue { nowPlaying?.setLike(isLiked: rating == .like, enabled: signedIn) } }
+        didSet { if signedIn != oldValue { nowPlaying?.setRating(rating, enabled: signedIn) } }
     }
     /// The settings last put into effect, to tell what a change changed.
     @ObservationIgnored var applied: Settings?
@@ -470,6 +470,8 @@ public struct MotionClip: Sendable {
     /// `position` is for a seek the engine has yet to carry out.
     func publishPlayback(at position: Double? = nil) {
         nowPlaying?.setPlayback(playing: isPlaying, advancing: isAdvancing, elapsed: position ?? currentTime)
+        // A shuffled play sets the mode without `apply`
+        nowPlaying?.showModes(of: settings.value)
     }
 
     func say(_ message: String) {

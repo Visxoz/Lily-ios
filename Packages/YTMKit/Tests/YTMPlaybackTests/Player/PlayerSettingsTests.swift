@@ -308,4 +308,48 @@ struct PlayerSettingsTests {
         await delayed.settle()
         #expect(sungAsked(delayed) == ["sung a", "sung s"], "swapped song asked, video never asked")
     }
+
+    @Test func shuffleAndRepeatSetStraightToAModeAsCyclingWould() async throws {
+        let rig = await started()
+        rig.music.set { $0.anyRadio = (0..<12).map { song("r\($0)") } }
+        let own = (0..<20).map { song("\($0)") }
+        rig.player.play(own)
+        await rig.settle()
+        rig.player.setShuffle(.smart)
+        await rig.settle()
+        #expect(rig.settings.value.shuffle == .smart)
+        #expect(rig.player.queue.current?.id == "0" && !rig.player.queue.recommendedIndices.isEmpty, "shuffled with recommendations")
+        rig.player.setShuffle(.on)
+        #expect(rig.player.queue.recommendedIndices.isEmpty, "recommendations taken out, still shuffled")
+        rig.player.setShuffle(.off)
+        #expect(rig.player.queue.items.map(\.id) == own.map(\.id), "the order restored")
+        rig.player.setRepeat(.one)
+        #expect(rig.settings.value.repeatMode == .one && rig.player.applied?.repeatMode == .one)
+        rig.player.setRepeat(.off)
+        #expect(rig.player.applied?.repeatMode == .off)
+    }
+
+    @Test func shuffleAndRepeatMapToTheSystemsModes() {
+        #expect(NowPlayingCenter.shuffleType(.off) == .off)
+        #expect(NowPlayingCenter.shuffleType(.on) == .items)
+        #expect(NowPlayingCenter.shuffleType(.smart) == .items, "the system has no Smart Shuffle")
+        #expect(NowPlayingCenter.shuffleMode(.items, from: .smart) == .smart, "kept, as Smart Shuffle is shuffling")
+        #expect(NowPlayingCenter.shuffleMode(.collections, from: .smart) == .smart)
+        #expect(NowPlayingCenter.shuffleMode(.items, from: .off) == .on)
+        #expect(NowPlayingCenter.shuffleMode(.collections, from: .off) == .on)
+        #expect(NowPlayingCenter.shuffleMode(.items, from: .on) == .on)
+        #expect(NowPlayingCenter.shuffleMode(.off, from: .smart) == .off)
+        for mode in RepeatMode.allCases {
+            #expect(NowPlayingCenter.repeatMode(NowPlayingCenter.repeatType(mode)) == mode)
+        }
+        #expect(NowPlayingCenter.repeatType(.one) == .one && NowPlayingCenter.repeatType(.all) == .all)
+    }
+
+    @Test func theSystemsLikeAndDislikeRateOnlyWhenTheRatingMustChange() {
+        #expect(NowPlayingCenter.rates(current: .none, asked: .like, negative: false))
+        #expect(!NowPlayingCenter.rates(current: .like, asked: .like, negative: false), "already liked")
+        #expect(NowPlayingCenter.rates(current: .like, asked: .like, negative: true), "rated again to clear it")
+        #expect(!NowPlayingCenter.rates(current: .none, asked: .like, negative: true), "nothing to clear")
+        #expect(NowPlayingCenter.rates(current: .like, asked: .dislike, negative: false))
+    }
 }

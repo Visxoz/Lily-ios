@@ -12,20 +12,30 @@ extension PlayerController {
     }
 
     public func cycleShuffle() {
-        settings.value.shuffle = switch settings.value.shuffle {
+        let next: ShuffleMode = switch settings.value.shuffle {
         case .off: .on
         case .on: .smart
         case .smart: .off
         }
+        setShuffle(next)
+    }
+
+    public func setShuffle(_ mode: ShuffleMode) {
+        settings.value.shuffle = mode
         apply(settings.value)
     }
 
     public func cycleRepeat() {
-        settings.value.repeatMode = switch settings.value.repeatMode {
+        let next: RepeatMode = switch settings.value.repeatMode {
         case .off: .all
         case .all: .one
         case .one: .off
         }
+        setRepeat(next)
+    }
+
+    public func setRepeat(_ mode: RepeatMode) {
+        settings.value.repeatMode = mode
         apply(settings.value)
     }
 
@@ -142,6 +152,7 @@ extension PlayerController {
         }
         if old.shuffle != new.shuffle || old.repeatMode != new.repeatMode {
             queueEdited()
+            nowPlaying?.showModes(of: new)
         }
         if old.blockedArtists != new.blockedArtists || old.blockedSongs != new.blockedSongs {
             // Only those just blocked, so a song chosen by one blocked before stays.
