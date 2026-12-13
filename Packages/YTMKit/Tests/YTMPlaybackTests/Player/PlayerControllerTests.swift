@@ -302,7 +302,7 @@ struct PlayerControllerTests {
             $0.ratings["b"] = .dislike
         }
         await rig.player.start()
-        await rig.play(songs("a", "b", "c"))
+        await rig.play(songs("a", "b", "c"), startAt: 0)
         await rig.player.ratingLoad?.value
         await rig.settle()
         #expect(rig.player.current?.id == "a", "picked")
@@ -314,6 +314,20 @@ struct PlayerControllerTests {
         await rig.settle()
         #expect(rig.player.current?.id == "c")
         #expect(rig.player.queue.items.map(\.id) == ["a", "c"])
+    }
+
+    @Test(arguments: [false, true]) func aDislikeFoundAsTheFirstSongPlaysSkipsItUnlessItsRowWasTapped(tapped: Bool) async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .dislike
+        }
+        await rig.player.start()
+        rig.settings.value.skipDisliked = true
+        await rig.play(songs("a", "b"), startAt: tapped ? 0 : nil)
+        await rig.player.ratingLoad?.value
+        await rig.settle()
+        #expect(rig.player.current?.id == (tapped ? "a" : "b"), "the Play button picks nothing by hand")
     }
 
     /// Liked, then unliked behind the app's Undo, which sends nothing yet

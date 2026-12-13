@@ -26,6 +26,8 @@ extension PlayerController {
         let shuffling = settings.value.shuffle != .off
         let start = index ?? (shuffling ? queue.randomBelow(tracks.count) : 0)
         replaceQueue(with: tracks, start: start, shuffle: shuffling)
+        // Play and Shuffle start a song nobody chose, so a late dislike or AI label still skips it
+        if index == nil { pickedId = nil }
         startCurrent(blending: true)
         return true
     }
