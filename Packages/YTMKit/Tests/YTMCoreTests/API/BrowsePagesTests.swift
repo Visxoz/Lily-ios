@@ -317,6 +317,25 @@ private func ids(_ page: Page) -> [[String]] {
         #expect(ids(loading.sorted([.songs: .artist], on: .librarySongs)) == [["1", "2", "3"]], "then sort once whole")
     }
 
+    @Test func listSortsPutMissingValuesLastAndReverseWhole() {
+        func song(_ id: String, _ album: (String, Int)?, _ duration: Int?) -> Track {
+            Track(id: id, title: id, album: album.map { AlbumRef(id: "", name: $0.0) }, duration: duration, trackNumber: album?.1)
+        }
+        var page = Page(sections: [Section.tracks("", [
+            song("a", ("Beta", 2), 200), song("b", nil, nil), song("c", ("alpha", 1), 100), song("d", ("Beta", 1), 200),
+        ], mode: .section)].compactMap(\.self))
+        func order(_ by: LibrarySort, reversed: Bool = false) -> String {
+            ids(page.sorted(ListSort(id: "PL", by: by, reversed: reversed)))[0].joined()
+        }
+        #expect(order(.added) == "abcd")
+        #expect(order(.added, reversed: true) == "dcba")
+        #expect(order(.album) == "cdab")
+        #expect(order(.duration) == "cadb", "ties keep the list's order")
+        #expect(order(.duration, reversed: true) == "bdac")
+        page.more = .tracks(token: "t")
+        #expect(order(.album) == "abcd", "still loading")
+    }
+
     @Test func namesTheLetterReachedOnlyInAlphabeticalLists() {
         let songs = [
             Track(id: "1", title: "Ärger", artists: [ArtistRef(id: nil, name: "Muse")]),
@@ -436,9 +455,9 @@ private func ids(_ page: Page) -> [[String]] {
         """#)
         let tracks = YTMusic.historyTracks(in: page)
         #expect(tracks.map(\.historyToken) == ["T1", nil])
-        #expect(YTMusic.historyToken("AB9zfp-_+/=") == "AB9zfp-_+/=")
-        #expect(YTMusic.historyToken("A\"B") == nil && YTMusic.historyToken("") == nil && YTMusic.historyToken(nil) == nil)
-        #expect(YTMusic.historyToken(String(repeating: "A", count: 1_025)) == nil, "too long")
+        #expect(YTMusic.feedbackToken("AB9zfp-_+/=") == "AB9zfp-_+/=")
+        #expect(YTMusic.feedbackToken("A\"B") == nil && YTMusic.feedbackToken("") == nil && YTMusic.feedbackToken(nil) == nil)
+        #expect(YTMusic.feedbackToken(String(repeating: "A", count: 1_025)) == nil, "too long")
 
         var history = Page(header: PageHeader(title: "History"), sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
         let removed = history.takeHistoryRow("T1")
@@ -453,8 +472,51 @@ private func ids(_ page: Page) -> [[String]] {
     }
 
     @Test func onlyAnAnswerSayingSoIsARefusal() throws {
-        #expect(YTMusic.historyRemoved(try json(#"{"feedbackResponses":[{"isProcessed":true}]}"#)))
-        #expect(YTMusic.historyRemoved(try json("{}")))
-        #expect(!YTMusic.historyRemoved(try json(#"{"feedbackResponses":[{"isProcessed":false}]}"#)))
+        #expect(YTMusic.feedbackProcessed(try json(#"{"feedbackResponses":[{"isProcessed":true}]}"#)))
+        #expect(YTMusic.feedbackProcessed(try json("{}")))
+        #expect(!YTMusic.feedbackProcessed(try json(#"{"feedbackResponses":[{"isProcessed":false}]}"#)))
+    }
+}
+
+@Suite struct ScopedSearchTests {
+    private func response(_ tabs: String) -> String {
+        #"{"contents":{"tabbedSearchResultsRenderer":{"tabs":[\#(tabs)]}}}"#
+    }
+
+    private func tab(selected: Bool, _ shelves: String) -> String {
+        #"{"tabRenderer":{"selected":\#(selected),"content":{"sectionListRenderer":{"contents":[\#(shelves)]}}}}"#
+    }
+
+    @Test func readsTheSelectedScopeShelfByShelf() throws {
+        func card(_ id: String, _ pageType: String) -> String {
+            #"{"musicResponsiveListItemRenderer":{"navigationEndpoint":\#(browse(id, pageType)),"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"\#(id)"}]}}}]}}"#
+        }
+        let songs = #"{"musicShelfRenderer":{"title":{"runs":[{"text":"Songs"}]},"contents":[\#(row(1))]}}"#
+        let albums = #"{"musicShelfRenderer":{"title":{"runs":[{"text":"Albums"}]},"contents":[\#(card("MPREb_a", "MUSIC_PAGE_TYPE_ALBUM"))]}}"#
+        let artists = #"{"musicShelfRenderer":{"title":{"runs":[{"text":"Artists"}]},"contents":[\#(card("MPLAUCa", "MUSIC_PAGE_TYPE_LIBRARY_ARTIST"))]}}"#
+        let other = #"{"musicShelfRenderer":{"title":{"runs":[{"text":"Elsewhere"}]},"contents":[\#(row(9))]}}"#
+        let page = try YTMusic.scopedPage(
+            try json(response(tab(selected: false, other) + "," + tab(selected: true, [songs, albums, artists].joined(separator: ",")))),
+            query: "q", language: "en"
+        )
+        guard page.sections.count == 3, case .tracks(let tracks) = page.sections[0], case .cards(let albumCards) = page.sections[1],
+              case .cards(let artistCards) = page.sections[2]
+        else {
+            Issue.record("expected a song shelf then two card shelves")
+            return
+        }
+        #expect(tracks.title == "Songs" && tracks.tracks.map(\.id) == ["v1"] && tracks.mode == .radio)
+        #expect(albumCards.title == "Albums" && albumCards.cards.map(\.id) == ["MPREb_a"])
+        #expect(artistCards.title == "Artists" && artistCards.cards.map(\.id) == ["UCa"] && artistCards.cards.map(\.kind) == [.artist])
+        #expect(page.more == nil)
+        #expect(throws: YTMError.self) { try YTMusic.scopedPage(try json(response(tab(selected: true, ""))), query: "q", language: "en") }
+        let bare = #"{"musicShelfRenderer":{"title":{"runs":[{"text":"Songs"}]},"contents":[]}}"#
+        #expect(throws: YTMError.self, "every shelf empty") {
+            try YTMusic.scopedPage(try json(response(tab(selected: true, bare))), query: "q", language: "en")
+        }
+    }
+
+    @Test func onlyLibraryAndUploadsAreScoped() {
+        #expect(SearchKind.allCases.filter(\.scoped) == [.library, .uploads])
     }
 }

@@ -57,7 +57,12 @@ extension Renderers {
     /// A browse or search response's section list, whichever layout it came in.
     static func sectionList(in response: JSON) -> JSON {
         let contents = response["contents"]
-        let tab = { (renderer: JSON) in renderer["tabs"][0]["tabRenderer", "content", "sectionListRenderer"] }
+        // The selected tab, else the first: a library search answers with several
+        let tab = { (renderer: JSON) in
+            let tabs = renderer["tabs"].array
+            let picked = tabs.first { $0["tabRenderer", "selected"].bool == true } ?? tabs.first ?? .missing
+            return picked["tabRenderer", "content", "sectionListRenderer"]
+        }
         for candidate in [
             tab(contents["singleColumnBrowseResultsRenderer"]),
             contents["twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"],

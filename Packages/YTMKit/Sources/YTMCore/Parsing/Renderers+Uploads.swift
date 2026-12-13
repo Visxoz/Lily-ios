@@ -24,9 +24,7 @@ extension Renderers {
 
     /// The selected tab's shelf or grid, at times in an item section
     static func uploadsShelf(in response: JSON) -> JSON {
-        let tabs = response["contents", "singleColumnBrowseResultsRenderer", "tabs"].array.map { $0["tabRenderer"] }
-        let tab = tabs.first(where: { $0["selected"].bool == true }) ?? tabs.first ?? .missing
-        return tab["content", "sectionListRenderer", "contents"].array.lazy
+        sectionList(in: response)["contents"].array.lazy
             .flatMap { [$0] + $0["itemSectionRenderer", "contents"].array }
             .map { $0.first("musicShelfRenderer", "gridRenderer") }
             .first(where: \.exists) ?? .missing

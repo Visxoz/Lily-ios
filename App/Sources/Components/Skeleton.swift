@@ -132,7 +132,7 @@ struct PageSkeleton: View {
                 case .moodsAndGenres:
                     HeaderBones(art: false, label: false)
                     SectionBones(layouts: [.chips])
-                case .search(_, nil):
+                case .search(_, nil), .search(_, .library?), .search(_, .uploads?):
                     SectionBones(layouts: [nil])
                 case .search(_, .songs?), .search(_, .videos?), .search(_, .episodes?):
                     tracks
@@ -144,7 +144,7 @@ struct PageSkeleton: View {
                 case .charts:
                     HeaderBones(art: false, label: false)
                     SectionBones(layouts: [.carousel, .carousel])
-                case .home:
+                case .home, .homeMood:
                     // Sized by the real one, so the page lands without a jump at any text size
                     Greeting().hidden().overlay(alignment: .bottomLeading) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -153,7 +153,12 @@ struct PageSkeleton: View {
                         }
                         .padding(.horizontal, Metrics.pagePadding)
                     }
-                    if app.isSignedIn {
+                    // Room for the live pills laid over the bones
+                    HomeChips().hidden()
+                    if route != .home {
+                        // A mood's shelves are its own, mostly carousels
+                        SectionBones(layouts: [.carousel, .carousel, .carousel])
+                    } else if app.isSignedIn {
                         SectionBones(layouts: YTMusic.homeShelves.map(\.layout))
                     } else {
                         // The charts, as `publicHome` orders them: Trending, New releases, Top artists, genres.
@@ -167,6 +172,15 @@ struct PageSkeleton: View {
         }
         .scrollDisabled(true)
         .skeleton()
+        .overlay(alignment: .topLeading) {
+            // Out of the skeleton so the pills stay tappable and steady while a mood loads, as on Windows
+            if route.isHome {
+                VStack(alignment: .leading, spacing: 0) {
+                    Greeting().hidden()
+                    HomeChips()
+                }
+            }
+        }
     }
 
     private var isAlbum: Bool {

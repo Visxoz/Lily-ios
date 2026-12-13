@@ -52,6 +52,57 @@ extension AppModel {
         }
     }
 
+    /// `track`'s library state, known only for the playing song
+    func songLibrary(of track: Track) -> SongLibrary? {
+        guard let known = songLibrary, known.id == track.id, known.generation == accountGeneration else { return nil }
+        return known.library
+    }
+
+    /// Asked as the song changes, so its menus can offer to save or remove it; trusted for a minute
+    func followSongLibrary(of track: Track?) async {
+        guard let track, isSignedIn, !track.isEpisode, !track.isUpload, !libraryEdits.contains(track.id) else { return }
+        let generation = accountGeneration
+        if let known = songLibrary, known.id == track.id, known.generation == generation, known.at.duration(to: .now) < .seconds(60) {
+            return
+        }
+        guard let library = try? await api.songLibrary(videoId: track.id), !Task.isCancelled, generation == accountGeneration,
+              !libraryEdits.contains(track.id)
+        else { return }
+        songLibrary = (track.id, generation, library, .now)
+    }
+
+    /// Shown at once, and put back should YouTube refuse
+    func toggleSongLibrary(_ track: Track) {
+        guard var known = songLibrary, known.id == track.id, known.generation == accountGeneration,
+              libraryEdits.insert(track.id).inserted
+        else { return }
+        let (token, wasSaved, generation) = (known.library.toggle, known.library.saved, known.generation)
+        known.library.saved = !wasSaved
+        songLibrary = known
+        Task { [api] in
+            let failure: (any Error)?
+            do {
+                try await api.setSongLibrary(token: token)
+                failure = nil
+            } catch {
+                failure = error
+            }
+            libraryEdits.remove(track.id)
+            guard generation == accountGeneration else { return }
+            if songLibrary?.id == track.id {
+                songLibrary?.library.saved = failure == nil ? !wasSaved : wasSaved
+                songLibrary?.at = .now
+            }
+            if let failure {
+                let reason = sentence(for: failure)
+                showToast(wasSaved ? "Couldn't remove it from your library: \(reason)" : "Couldn't save it to your library: \(reason)")
+                return
+            }
+            librarySongsChanged()
+            showToast(wasSaved ? "Removed from your library" : "Saved to your library")
+        }
+    }
+
     /// Updates the matching shelf in the cached Library page in place where possible, avoiding a 5-shelf wipe
     private func updateLibraryShelf(for route: Route, header: PageHeader, list: Route?, id: String, added: Bool) {
         guard let list, let libraryList = LibraryList(list) else {

@@ -101,15 +101,19 @@ extension Renderers {
         }
     }
 
-    /// Playlists lose `VL`, shows lose `MPSP` to leave their episodes' playlist
+    static let libraryArtistPrefix = "MPLA"
+
+    /// Playlists lose `VL`, shows lose `MPSP` to leave their episodes' playlist, library artists `MPLA` to open their own page
     static func page(_ endpoint: JSON) -> (kind: PageKind, id: String)? {
         guard let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty,
-              // An uploaded artist whatever its page type, as Uploaded artists would otherwise drop it
-              let kind = id.hasPrefix(uploadedArtistPrefix) ? PageKind.artist : PageKind(pageType: pageType(endpoint))
+              // An uploaded or library artist whatever its page type, as their shelves would otherwise drop them
+              let kind = id.hasPrefix(uploadedArtistPrefix) || id.hasPrefix(libraryArtistPrefix)
+                  ? PageKind.artist : PageKind(pageType: pageType(endpoint))
         else { return nil }
         switch kind {
         case .playlist: return (kind, playlistId(id))
         case .podcast: return id.hasPrefix(showPrefix) ? (kind, String(id.dropFirst(showPrefix.count))) : nil
+        case .artist where id.hasPrefix(libraryArtistPrefix): return (kind, String(id.dropFirst(libraryArtistPrefix.count)))
         case .album, .artist: return (kind, id)
         }
     }

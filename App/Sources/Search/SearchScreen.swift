@@ -74,6 +74,8 @@ struct SearchScreen: View {
             if app.isSearching { typed = true }
         }
         .onChange(of: app.hidesPodcasts) { filter = 0 }
+        // The account's kinds come last, so only a pick among them falls off the end
+        .onChange(of: app.isSignedIn) { if filter > kinds.count { filter = 0 } }
         .onChange(of: app.requestedSearch, initial: true) { _, asked in
             guard let asked else { return }
             app.requestedSearch = nil
@@ -82,9 +84,11 @@ struct SearchScreen: View {
         .task(id: suggestKey) { await suggest(suggestKey) }
     }
 
-    /// Shows and episodes leave with podcasts hidden
+    /// Shows and episodes leave with podcasts hidden, and the account's own kinds signed out
     private var kinds: [SearchKind] {
-        app.hidesPodcasts ? SearchKind.allCases.filter { $0 != .podcasts && $0 != .episodes } : SearchKind.allCases
+        SearchKind.allCases.filter { kind in
+            kind.scoped ? app.isSignedIn : !(app.hidesPodcasts && (kind == .podcasts || kind == .episodes))
+        }
     }
 
     private var filters: [LocalizedStringResource] {

@@ -64,15 +64,30 @@ extension YTMusic {
 }
 
 extension Section {
-    mutating func append(_ items: [JSON], context: ItemContext) {
-        guard !items.isEmpty else { return }
+    /// Search pages repeat items YouTube already sent, so `unique` adds only unseen ids; false when nothing went in.
+    @discardableResult
+    mutating func append(_ items: [JSON], context: ItemContext, unique: Bool = false) -> Bool {
+        guard !items.isEmpty else { return false }
         switch self {
         case .tracks(var section):
-            section.tracks += Renderers.tracks(items, context: context)
+            let added = Self.add(Renderers.tracks(items, context: context), to: &section.tracks, unique: unique)
             self = .tracks(section)
+            return added
         case .cards(var section):
-            section.cards += Renderers.cards(items, context: context)
+            let added = Self.add(Renderers.cards(items, context: context), to: &section.cards, unique: unique)
             self = .cards(section)
+            return added
         }
+    }
+
+    private static func add<Item: Identifiable>(_ new: [Item], to list: inout [Item], unique: Bool) -> Bool {
+        let count = list.count
+        if unique {
+            var seen = Set(list.map(\.id))
+            list += new.filter { seen.insert($0.id).inserted }
+        } else {
+            list += new
+        }
+        return list.count > count
     }
 }

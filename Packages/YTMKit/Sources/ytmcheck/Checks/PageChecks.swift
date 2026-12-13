@@ -84,7 +84,8 @@ enum PageChecks {
 
         await report.check("page search by kind") { findings in
             // A few steps of each kind show its list goes on; walking one to its end would take dozens of requests.
-            for kind in SearchKind.allCases {
+            // Signed out, so the account's own kinds are left out
+            for kind in SearchKind.allCases where !kind.scoped {
                 var page = try await Live.api.page(.search("daft punk", kind))
                 let count = { (page: Page) in page.tracks("").count + page.cards("").count }
                 let first = count(page)

@@ -50,8 +50,11 @@ enum FieldMasks {
         "flexColumns.musicResponsiveListItemFlexColumnRenderer.text\(text),"
             + "fixedColumns.musicResponsiveListItemFixedColumnRenderer.text\(textPlain),"
             + "thumbnail\(thumbRenderer),\(rowBadges),playlistItemData(videoId,playlistSetVideoId),"
-            + "navigationEndpoint.\(browseEp),\(playNav).\(watchTrackEp)"
+            + "navigationEndpoint.\(browseEp),\(playNav).\(watchTrackEp),\(likeStatus)"
     }
+
+    // The account's like on each row, which only signed-in replies carry
+    private static let likeStatus = "menu.menuRenderer.topLevelButtons.likeButtonRenderer.likeStatus"
 
     private static let listItem = "musicResponsiveListItemRenderer(\(listItemBase(text: textNav)))"
     // Signed-in Home reads watchEndpoint.playlistId on flexColumns to spot Song mixes
@@ -109,17 +112,18 @@ enum FieldMasks {
         "playlistPanelVideoRenderer("
         + "videoId,title\(textPlain),longBylineText\(textBrowse),lengthText\(textPlain),"
         + "\(thumbs),badges.musicInlineBadgeRenderer.icon.iconType,"
-        + "navigationEndpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType)"
+        + "navigationEndpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType,\(likeStatus))"
     private static let panelLength = "playlistPanelVideoRenderer(videoId,lengthText\(textPlain))"
     private static let watchNextTab =
         "contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs.tabRenderer"
-    private static let watchNextTabsEndpoint = "\(watchNextTab).endpoint.\(browseEp)"
+    // Keeps `unselectable` so greyed-out tabs are skipped
+    private static let watchNextTabsEndpoint = "\(watchNextTab)(unselectable,endpoint.\(browseEp))"
     private static let plainLyricsBody =
         "sectionListRenderer.contents.musicDescriptionShelfRenderer(description\(textPlain),footer\(textPlain)),messageRenderer"
 
     private static func watchNextPanel(_ item: String) -> String {
         "\(watchNextTab)("
-            + "endpoint.\(browseEp),"
+            + "unselectable,endpoint.\(browseEp),"
             + "content.musicQueueRenderer.content.playlistPanelRenderer.contents("
             + "\(item),playlistPanelVideoWrapperRenderer.primaryRenderer.\(item)))"
     }
@@ -143,6 +147,11 @@ enum FieldMasks {
     static func browse(authenticated: Bool) -> String {
         authenticated ? browseAuthenticated : browseUnauthenticated
     }
+
+    /// Signed-in Home's first page with the mood chips over it; a mood's own feed lists them unread, so takes `browse`
+    static let homeFeed =
+        String(browseAuthenticated.dropLast())
+        + ",header.chipCloudRenderer.chips.chipCloudChipRenderer(text\(textPlain),navigationEndpoint.browseEndpoint(browseId,params)))"
 
     /// Signed-in Home's later pages, the only section-list continuations fetched with this shape
     static let homeContinuation =
@@ -373,11 +382,19 @@ enum FieldMasks {
         + "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicCardShelfRenderer("
         + "title\(textPlain),subtitle\(textBrowse),thumbnail\(thumbRenderer),onTap.\(browseEp))"
 
+    private static func makeSearchFiltered(authenticated: Bool) -> String {
+        context(authenticated: authenticated)
+            + ",contents.tabbedSearchResultsRenderer.tabs.tabRenderer(selected,content.sectionListRenderer.contents"
+            + ".musicShelfRenderer(title\(textPlain),\(contData),contents(\(listItem),\(multiRow))))"
+    }
+
+    private static let searchFilteredAuthenticated = makeSearchFiltered(authenticated: true)
+    private static let searchFilteredUnauthenticated = makeSearchFiltered(authenticated: false)
+
     /// Filtered search shelf for one `SearchKind`
-    static let searchFiltered =
-        "responseContext.visitorData,"
-        + "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
-        + ".musicShelfRenderer(title\(textPlain),\(contData),contents(\(listItem),\(multiRow)))"
+    static func searchFiltered(authenticated: Bool) -> String {
+        authenticated ? searchFilteredAuthenticated : searchFilteredUnauthenticated
+    }
 
     /// Continuation batch for `/search` (SearchResponse has no onResponseReceivedActions)
     static let searchContinuation =
@@ -475,7 +492,7 @@ enum FieldMasks {
         authenticated ? radioAuthenticated : radioUnauthenticated
     }
 
-    /// Lyrics tab browse ID alone from `/next`
+    /// The Lyrics and Related tabs' browse IDs alone from `/next`
     static let lyricsNext = watchNextTabsEndpoint
 
     /// Lyrics tab browse ID plus the queue item's length from `/next`
@@ -490,6 +507,9 @@ enum FieldMasks {
 
     /// Plain lyrics fallback from `WEB_REMIX /browse`
     static let plainLyrics = "contents(\(plainLyricsBody))"
+
+    /// A song's Related tab, its shelves at the answer's root
+    static let related = "contents.sectionListRenderer\(sectionList)"
 
     /// A video's caption tracks alone from `/player`
     static let captionTracks = "captions.playerCaptionsTracklistRenderer.captionTracks(baseUrl,languageCode,kind)"
@@ -517,6 +537,15 @@ enum FieldMasks {
     /// `browse/edit_playlist` status and refusal actions without `playlistEditResults`
     static let editPlaylistResponse = "responseContext.serviceTrackingParams,status,actions"
 
-    /// History removal feedback response
+    /// What a feedback token's post answers, for history removals and library toggles
     static let feedbackResponse = "responseContext.serviceTrackingParams,feedbackResponses.isProcessed"
+
+    private static let libraryToggle =
+        "playlistPanelVideoRenderer.menu.menuRenderer.items.toggleMenuServiceItemRenderer(defaultIcon.iconType,isToggled,"
+        + "defaultServiceEndpoint.feedbackEndpoint.feedbackToken,toggledServiceEndpoint.feedbackEndpoint.feedbackToken)"
+
+    /// A song's library toggle from `music/get_queue`, plain or wrapped
+    static let songLibrary =
+        "responseContext.serviceTrackingParams,queueDatas.content(\(libraryToggle),"
+        + "playlistPanelVideoWrapperRenderer.primaryRenderer.\(libraryToggle))"
 }

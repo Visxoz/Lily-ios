@@ -78,7 +78,7 @@ import Testing
         #expect(track.artists == [ArtistRef(id: nil, name: "The Lanterns")], "an upload artist's page isn't an artist page")
         #expect(track.album?.id == "FEmusic_library_privately_owned_release_detailb_po_y")
         #expect(track.thumbnail?.hasPrefix("https://i9.ytimg.com/vi_locker/up1/") == true)
-        guard case .tracks(let next, _, let fetched)? = page.more else { throw Unexpected() }
+        guard case .tracks(let next, _, let fetched, _)? = page.more else { throw Unexpected() }
         #expect(next == "NEXT" && fetched == 1)
     }
 
@@ -197,7 +197,7 @@ import Testing
         #expect(page.headerTracks.count == 1, "the Shuffle all row isn't a song")
         let track = try #require(page.headerTracks.first)
         #expect(track.isUpload && track.uploadEntity == "t_po_CICr2crg7OWpchDpjPjrBA")
-        guard case .tracks(let next, _, _)? = page.more else { throw Unexpected() }
+        guard case .tracks(let next, _, _, _)? = page.more else { throw Unexpected() }
         #expect(next == "NEXT")
         #expect(page.kept.headerTracks.allSatisfy { $0.uploadEntity == nil }, "never saved")
         let plain = try json(songRow)

@@ -12,7 +12,7 @@ extension YTMusic {
         async let albums = try? searchShelf(query, .albums, retries: 0, cacheChip: true)
         async let playlists = try? searchShelf(query, .playlists, retries: 0, cacheChip: true)
         let sections = try await [top, songs, videos, artists, albums, playlists].compactMap(\.self)
-        guard !sections.isEmpty else { throw YTMError(.notFound, String(localized: "No results for \u{201C}\(query)\u{201D}")) }
+        guard !sections.isEmpty else { throw YTMError(.notFound, Self.noResults(query)) }
         return Page(sections: sections)
     }
 
@@ -29,6 +29,16 @@ extension YTMusic {
     /// One kind in full: reuses a fresh chip cached by "All" when available, else fetches the first batch now
     func searchPage(_ query: String, _ kind: SearchKind) async throws -> Page {
         let locale = innerTube.currentLocale()
+        // The account's own matches change with its library, so only the app's page cache keeps them
+        if kind.scoped {
+            let response = try await accountRequest("Sign in to see your library and history.") {
+                try await innerTube.post(
+                    "search", body: ["query": query, "params": kind.params], authenticated: true,
+                    fieldMask: FieldMasks.searchFiltered(authenticated: true), locale: locale
+                )
+            }
+            return try Self.scopedPage(response, query: query, language: locale.hl)
+        }
         if let cached = apiCache.searchShelf(query: query, kind: kind, locale: locale) {
             return cached
         }
@@ -43,10 +53,24 @@ extension YTMusic {
             case .playlists: String(localized: "No playlists for \u{201C}\(query)\u{201D}")
             case .podcasts: String(localized: "No podcasts for \u{201C}\(query)\u{201D}")
             case .episodes: String(localized: "No episodes for \u{201C}\(query)\u{201D}")
+            case .library, .uploads: Self.noResults(query)
             }
             throw YTMError(.notFound, message)
         }
         return Self.chipPage(for: section, shelf: shelf)
+    }
+
+    private static func noResults(_ query: String) -> String {
+        String(localized: "No results for \u{201C}\(query)\u{201D}")
+    }
+
+    /// A shelf per section and only the first page, as YouTube's few shelves here rarely go on
+    static func scopedPage(_ response: JSON, query: String, language: String) throws -> Page {
+        let sections = Renderers.sections(
+            Renderers.sectionList(in: response), context: ItemContext(language: language), mode: .radio, layout: .carousel
+        )
+        guard !sections.isEmpty else { throw YTMError(.notFound, noResults(query)) }
+        return Page(sections: sections)
     }
 
     static func chipPage(for section: Section, shelf: JSON) -> Page {
@@ -60,8 +84,9 @@ extension YTMusic {
         guard let batch else { return (page, false) }
         var page = page
         page.more = nil
-        page.sections[0].append(batch.items, context: ItemContext(language: language))
-        if let next = batch.token, !batch.items.isEmpty, stepsLeft > 1 {
+        // A batch of only repeats ends it, else a looping continuation pages forever
+        let added = page.sections[0].append(batch.items, context: ItemContext(language: language), unique: true)
+        if let next = batch.token, added, stepsLeft > 1 {
             page.more = .search(token: next, stepsLeft: stepsLeft - 1)
         }
         return (page, true)
@@ -78,7 +103,7 @@ extension YTMusic {
         let locale = locale ?? innerTube.currentLocale()
         let response = try await innerTube.post(
             "search", body: ["query": query, "params": kind.params], authenticated: false,
-            retries: retries, fieldMask: FieldMasks.searchFiltered, locale: locale
+            retries: retries, fieldMask: FieldMasks.searchFiltered(authenticated: false), locale: locale
         )
         return parseSearchShelf(response, query: query, kind: kind, layout: layout, locale: locale, cacheChip: cacheChip)
     }
@@ -114,6 +139,10 @@ extension YTMusic {
 
 public enum SearchKind: String, Codable, CaseIterable, Sendable {
     case songs, videos, artists, albums, playlists, podcasts, episodes
+    /// The account's own matches, shelved as YouTube groups them
+    case library, uploads
+
+    public var scoped: Bool { self == .library || self == .uploads }
 
     var params: String {
         switch self {
@@ -126,6 +155,8 @@ public enum SearchKind: String, Codable, CaseIterable, Sendable {
         // The others' tail leaves these unfiltered
         case .podcasts: "EgWKAQJQAWoMEA4QChADEAQQCRAF"
         case .episodes: "EgWKAQJIAWoMEA4QChADEAQQCRAF"
+        case .library: "agIYBA%3D%3D"
+        case .uploads: "agIYAw%3D%3D"
         }
     }
 
@@ -138,6 +169,8 @@ public enum SearchKind: String, Codable, CaseIterable, Sendable {
         case .playlists: String(localized: "Playlists")
         case .podcasts: String(localized: "Podcasts")
         case .episodes: String(localized: "Episodes")
+        case .library: String(localized: "Library")
+        case .uploads: String(localized: "Uploads")
         }
     }
 }
