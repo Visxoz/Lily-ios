@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import YTMCore
 
@@ -20,6 +21,7 @@ import Testing
         #expect(address(" socks5h://user:secret@proxy.example:1080 ") == "socks5h://proxy.example:1080", "no password shown")
         #expect(address("https://[::1]:3128") == "https://[::1]:3128")
         #expect(address("http://proxy") == "http://proxy:80")
+        #expect(address("proxy.lan:3128/") == "http://proxy.lan:3128")
         #expect(address("HTTPS://Proxy.Example") == "https://proxy.example:443")
         #expect(address("http://prøxy.lan:8080") == "http://xn--prxy-hra.lan:8080", "punycode, as on Windows")
     }
@@ -38,6 +40,40 @@ import Testing
         #expect(refusal("socks5://prøxy.lan:1080") == notAnAddress, "not a URI")
         #expect(refusal("socks5://pr%C3%B8xy.lan:1080") == notAnAddress)
         #expect(refusal("http://proxy:65536") == notAnAddress)
+    }
+
+    @Test func refusesAPathOrABareHostWithoutAPort() {
+        let notAnAddress = "That isn't a proxy address, like http://127.0.0.1:8080."
+        let noPort = "The address needs a port, like :1080."
+        #expect(refusal("proxy.lan") == noPort, "no port assumed without a scheme")
+        #expect(refusal("proxy:0") == noPort)
+        #expect(refusal("http://proxy:0") == noPort)
+        for typed in ["ftp:/bad", "proxy:0x50", "proxy:99999", "socks5://my proxy", "http://proxy:8080/path", "http://proxy:8080?a", "socks5://proxy:1080#a"] {
+            #expect(refusal(typed) == notAnAddress, "\(typed)")
+        }
+    }
+
+    @Test func readsTheSavedChoice() throws {
+        #expect(try Proxy.read(nil) == .system)
+        #expect(try Proxy.read(Data(Proxy.direct.utf8)) == .direct)
+        #expect(refusal(Proxy.direct) != nil, "older builds ignore it, so follow iOS")
+        let custom = try Proxy.read(Data("socks5://user:pw@127.0.0.1:1080".utf8))
+        #expect(custom.choice == .custom("socks5://127.0.0.1:1080"), "no password shown")
+    }
+
+    @Test func offSkipsIOSProxyAndSystemLeavesIt() throws {
+        func applied(_ mode: Proxy.Mode) -> URLSessionConfiguration {
+            let config = URLSessionConfiguration.ephemeral
+            mode.apply(to: config)
+            return config
+        }
+        let direct = applied(.direct)
+        #expect(direct.connectionProxyDictionary?.isEmpty == true, "empty, not nil, so iOS's proxy is skipped")
+        #expect(direct.proxyConfigurations.isEmpty)
+        let system = applied(.system)
+        #expect(system.connectionProxyDictionary == nil)
+        #expect(system.proxyConfigurations.isEmpty)
+        #expect(applied(.custom(try Proxy.parse("socks5://127.0.0.1:1080"))).proxyConfigurations.count == 1)
     }
 
     @Test func keepsTheCredentialsForTheConnectionOnly() throws {

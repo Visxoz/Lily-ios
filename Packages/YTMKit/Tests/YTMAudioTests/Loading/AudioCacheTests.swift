@@ -105,7 +105,7 @@ struct AudioCacheTests {
         for name in [key, "a-b-249"] + kept {
             try Data(count: 10).write(to: playCache.appending(path: name))
         }
-        let downloader = AudioDownloader(directory: directory, playCache: playCache, proxies: { [] })
+        let downloader = AudioDownloader(directory: directory, playCache: playCache, proxy: { _ in })
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback"))
         let item = AudioItem(
             id: key, url: url, headers: [:], contentLength: 10, cacheKey: key, loudnessDB: 0, refresh: { _ in (url: url, headers: [:], fetch: nil) }
@@ -127,7 +127,7 @@ struct AudioCacheTests {
         defer { try? FileManager.default.removeItem(at: playCache) }
         try Data(count: 64).write(to: playCache.appending(path: "vid-251"))
         try Data(count: 32).write(to: playCache.appending(path: "vid-249"))
-        let downloader = AudioDownloader(directory: directory, playCache: playCache, proxies: { [] })
+        let downloader = AudioDownloader(directory: directory, playCache: playCache, proxy: { _ in })
         #expect(await !downloader.adoptPlayCache(cacheKey: "vid-251", contentLength: 65), "mismatched length is not adopted")
         #expect(!AudioCache.isWhole(downloader.file(for: "vid-251"), length: 64))
         #expect(await downloader.adoptPlayCache(cacheKey: "vid-251", contentLength: 64))

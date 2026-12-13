@@ -368,7 +368,7 @@ struct YourFilesTests {
         #expect(unread.player.downloads.lyrics.saved == ["a", "b", "stray"])
 
         // A phone with files alone has no downloads index, yet reads them offline and sweeps the rest
-        try FileManager.default.removeItem(at: rig.store.downloads.deletingLastPathComponent().appending(path: "downloads.json"))
+        try FileManager.default.removeItem(at: rig.store.downloads.deletingLastPathComponent().appending(path: "downloads.json.unreadable"))
         let next = await started(Rig(store: rig.store))
         let downloads = next.player.downloads
         downloads.follow(online: false, metered: false)

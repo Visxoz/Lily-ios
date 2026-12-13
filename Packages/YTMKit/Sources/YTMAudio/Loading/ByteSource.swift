@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import Synchronization
 
 protocol ByteSource: Sendable {
@@ -17,12 +16,12 @@ enum ByteSourceError: Error, Equatable {
 }
 
 final class HTTPByteSource: ByteSource {
-    /// Asked for at the first request rather than when made, as reading them may touch the Keychain.
-    private let proxies: @Sendable () -> [ProxyConfiguration]
+    /// Called at the first request rather than when made, as reading the proxy may touch the Keychain.
+    private let proxy: @Sendable (URLSessionConfiguration) -> Void
     private let made = Mutex<URLSession?>(nil)
 
-    init(proxies: @escaping @Sendable () -> [ProxyConfiguration] = { [] }) {
-        self.proxies = proxies
+    init(proxy: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
+        self.proxy = proxy
     }
 
     /// The audio cache keeps the files, so nothing is cached or remembered here.
@@ -36,7 +35,7 @@ final class HTTPByteSource: ByteSource {
             configuration.httpShouldSetCookies = false
             // Idle time, first byte included, reset per packet, so a stalled range retries sooner
             configuration.timeoutIntervalForRequest = 10
-            configuration.proxyConfigurations = proxies()
+            proxy(configuration)
             let session = URLSession(configuration: configuration)
             made = session
             return session

@@ -71,7 +71,7 @@ struct YourFile: Codable, Sendable {
         self.toasts = toasts
         self.downloads = downloads
         // Never downloads, only names, copies and sweeps the files
-        audio = AudioDownloader(directory: store.files.appending(path: "Audio", directoryHint: .isDirectory)) { [] }
+        audio = AudioDownloader(directory: store.files.appending(path: "Audio", directoryHint: .isDirectory)) { _ in }
     }
 
     /// Plays from its file, not one failing this session

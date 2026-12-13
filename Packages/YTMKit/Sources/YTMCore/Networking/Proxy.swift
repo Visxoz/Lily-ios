@@ -2,9 +2,37 @@ import Foundation
 import Network
 import os
 
-/// The user's own HTTP or SOCKS5 proxy, kept in the Keychain as its address may hold a password. Without one, every
-/// session follows the proxy set in iOS.
-public enum Proxy {
+/// The user's own HTTP or SOCKS5 proxy, or none at all, kept in the Keychain as its address may hold a password.
+/// Without a choice, every session follows the proxy set in iOS.
+public enum Proxy: Sendable {
+    /// What the user picks: a custom address is the one typed to save, and the one shown, without any password.
+    public enum Choice: Equatable, Sendable {
+        case system, direct
+        case custom(String)
+    }
+
+    enum Mode: Equatable, Sendable {
+        case system, direct
+        case custom(Address)
+
+        var choice: Choice {
+            switch self {
+            case .system: .system
+            case .direct: .direct
+            case .custom(let proxy): .custom(proxy.shown)
+            }
+        }
+
+        func apply(to config: URLSessionConfiguration) {
+            switch self {
+            case .system: break
+            // Empty rather than nil, which is what skips iOS's proxy
+            case .direct: config.connectionProxyDictionary = [:]
+            case .custom(let proxy): config.proxyConfigurations = [Proxy.configuration(for: proxy)]
+            }
+        }
+    }
+
     struct Address: Equatable, Sendable {
         let scheme: String
         /// Without an IPv6 address's brackets.
@@ -20,54 +48,66 @@ public enum Proxy {
     }
 
     private static let keychainKey = "proxy"
+    /// Saved for no proxy at all, which older builds refuse as an address and so follow iOS, as Windows does.
+    static let direct = "direct://"
     private static let log = Logger(subsystem: "Lily", category: "proxy")
 
     /// Read once, by the first session made, as each takes it then: a new one applies from the next start.
-    static let inUse: Address? = {
-        guard let saved = Keychain.data(for: keychainKey) else { return nil }
+    static let inUse: Mode = {
         do throws(YTMError) {
-            let proxy = try parse(String(decoding: saved, as: UTF8.self))
-            log.info("connecting through the proxy at \(proxy.shown)")
-            return proxy
+            let mode = try read(Keychain.data(for: keychainKey))
+            switch mode {
+            case .system: break
+            case .direct: log.info("connecting without a proxy")
+            case .custom(let proxy): log.info("connecting through the proxy at \(proxy.shown)")
+            }
+            return mode
         } catch {
             log.warning("ignoring the saved proxy: \(error.message, privacy: .public)")
-            return nil
+            return .system
         }
     }()
 
-    /// For every session and the sign-in page; empty without the user's own, so iOS's applies. The first read touches
-    /// the Keychain, so never on the main actor.
-    public static var configurations: [ProxyConfiguration] {
-        inUse.map { [configuration(for: $0)] } ?? []
+    static func read(_ saved: Data?) throws(YTMError) -> Mode {
+        guard let saved else { return .system }
+        let text = String(decoding: saved, as: UTF8.self)
+        return try text == direct ? .direct : .custom(parse(text))
     }
 
-    /// `configurations` for the main actor's web views.
+    /// For every session. The first call touches the Keychain, so never on the main actor.
+    public static func apply(to config: URLSessionConfiguration) {
+        inUse.apply(to: config)
+    }
+
+    /// For the main actor's web views, which can't go direct, so follow iOS but for a custom proxy.
     @concurrent
     public static func loadConfigurations() async -> [ProxyConfiguration] {
-        configurations
+        if case .custom(let proxy) = inUse { [configuration(for: proxy)] } else { [] }
     }
 
-    /// The proxy saved, without any password, and whether it waits for the next start.
+    /// The choice saved, and whether it waits for the next start.
     @concurrent
-    public static func saved() async -> (address: String?, pending: Bool) {
-        let proxy = Keychain.data(for: keychainKey).flatMap { try? parse(String(decoding: $0, as: UTF8.self)) }
-        return (proxy?.shown, proxy != inUse)
+    public static func saved() async -> (choice: Choice, pending: Bool) {
+        let mode = (try? read(Keychain.data(for: keychainKey))) ?? .system
+        return (mode.choice, mode != inUse)
     }
 
-    /// For the next start, or none when `text` is empty. Returns its address without any password, and whether it
-    /// differs from the one in use, credentials included.
+    /// For the next start. Returns it as shown, and whether it differs from the one in use, credentials included.
     @concurrent
-    public static func save(_ text: String) async throws(YTMError) -> (address: String?, pending: Bool) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let proxy: Address?
-        if text.isEmpty {
-            guard Keychain.set(nil, for: keychainKey) else { throw YTMError(.refused, String(localized: "Couldn't clear the saved proxy.")) }
-            proxy = nil
-        } else {
-            proxy = try parse(text)
-            guard Keychain.set(Data(text.utf8), for: keychainKey) else { throw YTMError(.refused, String(localized: "Couldn't save the proxy.")) }
+    public static func save(_ choice: Choice) async throws(YTMError) -> (choice: Choice, pending: Bool) {
+        let mode: Mode
+        let saved: Data?
+        switch choice {
+        case .system: (mode, saved) = (.system, nil)
+        case .direct: (mode, saved) = (.direct, Data(direct.utf8))
+        case .custom(let text): (mode, saved) = (.custom(try parse(text)), Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
         }
-        return (proxy?.shown, proxy != inUse)
+        guard Keychain.set(saved, for: keychainKey) else {
+            throw saved == nil
+                ? YTMError(.refused, String(localized: "Couldn't clear the saved proxy."))
+                : YTMError(.refused, String(localized: "Couldn't save the proxy."))
+        }
+        return (mode.choice, mode != inUse)
     }
 
     /// HTTP, HTTPS or SOCKS5, with a host and a port. Without a scheme, HTTP.
@@ -77,8 +117,9 @@ public enum Proxy {
         let notAnAddress: LocalizedStringResource = text.contains("@")
             ? "That isn't a proxy address. Write @, # or / in a user name or password as %40, %23 or %2F."
             : "That isn't a proxy address, like http://127.0.0.1:8080."
+        let bare = !text.contains("://")
         // As on Windows, a sign-in's spaces and stray @ are encoded, and a host outside ASCII becomes punycode.
-        guard let parts = URLComponents(string: text.contains("://") ? text : "http://" + text),
+        guard let parts = URLComponents(string: bare ? "http://" + text : text),
               let scheme = parts.scheme?.lowercased() else { throw YTMError(.refused, String(localized: notAnAddress)) }
         var host = parts.encodedHost ?? ""
         // Windows' parser refuses an empty host outright, but for a bare socks5:// or socks5h://.
@@ -90,8 +131,13 @@ public enum Proxy {
         }
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         guard !host.isEmpty else { throw YTMError(.refused, String(localized: "The address needs a host.")) }
-        // SOCKS has no port to assume.
-        guard let port = parts.port ?? ["http": 80, "https": 443][scheme] else {
+        // A host with a space or the like is typed words, not an address missing its port, as on Windows.
+        guard parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/", parts.query == nil, parts.fragment == nil,
+              !(parts.host ?? "").unicodeScalars.contains(where: { $0.isASCII && !CharacterSet.urlHostAllowed.contains($0) }) else {
+            throw YTMError(.refused, String(localized: notAnAddress))
+        }
+        // SOCKS has no port to assume, nor does a bare address, as ftp:/x would read as host ftp on port 80.
+        guard let port = bare ? parts.port : parts.port ?? ["http": 80, "https": 443][scheme], port > 0 else {
             throw YTMError(.refused, String(localized: "The address needs a port, like :1080."))
         }
         // A URI can't hold a percent-encoded host, and only http and https turn one outside ASCII into punycode.

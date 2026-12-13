@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import Synchronization
 
 /// Every URL taken from a response, and every redirect, is checked with `isAllowed`, so a hostile or broken response
@@ -112,7 +111,7 @@ package enum HTTP {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        config.proxyConfigurations = Proxy.configurations
+        Proxy.apply(to: config)
         return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }
 

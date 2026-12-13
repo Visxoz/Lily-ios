@@ -69,7 +69,12 @@ extension YTMusic {
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         let (_, response) = try await HTTP.data(for: request)
-        let detail = "\(response.statusCode)" + (Proxy.inUse == nil ? "" : ", proxy")
+        let via = switch Proxy.inUse {
+        case .system: ""
+        case .direct: ", direct"
+        case .custom: ", proxy"
+        }
+        let detail = "\(response.statusCode)" + via
         return SelfTest.Outcome(passed: true, words: String(localized: "Reached YouTube."), detail: detail)
     }
 

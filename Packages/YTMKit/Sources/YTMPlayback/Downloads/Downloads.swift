@@ -91,6 +91,10 @@ import YTMCore
     @ObservationIgnored private(set) var held = true
     /// So what it holds is known
     @ObservationIgnored private var indexRead = false
+    /// Read with no set-aside copy beside it, whose songs' lyrics may still be on the phone
+    @ObservationIgnored private var indexWhole = false
+    /// Locked at launch, so saving would write an empty index over every song, and nothing downloads until it's read
+    @ObservationIgnored private(set) var indexHeld = false
     /// The index and the user's files were read whole, so kept lyrics and artwork no song names may be swept
     @ObservationIgnored private var sweeps = false
     /// Finished songs save the index at most every 10 s, as it holds every song and a big download
@@ -125,9 +129,7 @@ import YTMCore
         self.toasts = toasts
         self.playAudio = playAudio
         lyrics = DownloadedLyrics(in: store.downloads)
-        audio = AudioDownloader(directory: store.downloads.appending(path: "Audio", directoryHint: .isDirectory)) {
-            Proxy.configurations
-        }
+        audio = AudioDownloader(directory: store.downloads.appending(path: "Audio", directoryHint: .isDirectory), proxy: Proxy.apply(to:))
     }
 
     isolated deinit {
@@ -219,11 +221,21 @@ import YTMCore
             collectionSynced.removeAll()
             saveCollectionSync()
         }
+        // A set-aside index's songs go too, so its copy, their audio and the sweeps' hold can
+        let freesAside = indexRead && !indexWhole
+        if freesAside {
+            indexWhole = true
+            sweeps = files.whole
+        }
         changed()
+        guard freesAside else { return }
+        store.save(index, to: .downloads, droppingSetAside: true)
+        let audio = audio
+        Task { await audio.removeAll(except: []) }
     }
 
-    /// Nothing downloaded or on its way.
-    public var isEmpty: Bool { wanted.isEmpty && index.songs.isEmpty }
+    /// Nothing downloaded or on its way, nor a set-aside index's songs, so Remove all can still free them
+    public var isEmpty: Bool { wanted.isEmpty && index.songs.isEmpty && !(indexRead && !indexWhole) }
 
     /// Songs on the phone, nil until the index is read so an unread one never reads as none
     public var downloadedTracks: [Track]? {
@@ -310,22 +322,47 @@ import YTMCore
         async let savedRead = Self.read(store, audio)
         async let syncedRead = Self.readCollectionSync(from: collectionSyncFile)
         let saved = await savedRead
+        indexHeld = saved == nil
         collectionSynced = await syncedRead
-        if let saved {
-            index = saved
-            collectionArtworkDue = Set(index.collections.compactMap(\.thumbnail))
-            // Clears files left by downloads cut short. Only after a good read, as an unreadable
-            // index's songs are still on the phone.
+        if let saved { adopt(saved) }
+        await files.load()
+        await sweep()
+        watchNetwork()
+    }
+
+    /// Read again on return should the index have been locked at launch
+    public func loadIndex() async {
+        guard indexHeld, var saved = await Self.read(store, audio), indexHeld else { return }
+        // Keeps what was picked while locked, never yet written
+        let (singles, routes) = (Set(saved.index.singles.map(\.id)), Set(saved.index.collections.map(\.route)))
+        saved.index.singles.insert(contentsOf: index.singles.filter { !singles.contains($0.id) }, at: 0)
+        saved.index.collections.insert(contentsOf: index.collections.filter { !routes.contains($0.route) }, at: 0)
+        adopt(saved)
+        // Joins its read, as it was likely locked too
+        await files.load()
+        await sweep()
+        saveNow()
+        resume()
+    }
+
+    private func adopt(_ saved: (index: DownloadIndex, whole: Bool)) {
+        indexHeld = false
+        index = saved.index
+        collectionArtworkDue = Set(index.collections.compactMap(\.thumbnail))
+        // Clears files left by downloads cut short, but not beside a set-aside index, whose songs are still on the phone
+        if saved.whole {
             let (audio, keys) = (audio, Set(index.songs.values.map(\.key)))
             Task { await audio.removeAll(except: keys) }
         }
-        await files.load()
-        // Kept for the user's files too, so swept only once both lists are read whole
-        indexRead = saved != nil
-        sweeps = indexRead && files.whole
+        indexRead = true
+        indexWhole = saved.whole
+    }
+
+    /// Kept for the user's files too, so swept only once both lists are read whole
+    private func sweep() async {
+        sweeps = indexWhole && files.whole
         await lyrics.load(keeping: sweeps ? Set(index.songs.keys).union(files.files.keys) : nil)
         letGo([])
-        watchNetwork()
     }
 
     func settingsChanged(from old: Settings, to new: Settings) {
@@ -374,7 +411,7 @@ import YTMCore
             letGo(unwanted.map(\.track.id))
         }
         if saving || !unwanted.isEmpty { saveNow() }
-        guard canDownload, !held, !outOfRoom, resting == nil else { return }
+        guard canDownload, !held, !indexHeld, !outOfRoom, resting == nil else { return }
         for track in wanted {
             guard active.count < Self.simultaneous else { break }
             if index.songs[track.id] == nil, active[track.id] == nil, failed[track.id] == nil, !files.holds(track.id) { start(track) }
@@ -393,7 +430,7 @@ import YTMCore
     /// Their kept lyrics and artwork go unless a download or the user's file still needs them
     func letGo(_ ids: [String]) {
         // Only once both lists are read, as an unread one's songs may still need them
-        if indexRead, files.loaded { lyrics.remove(ids.filter { index.songs[$0] == nil && !files.has($0) }) }
+        if indexWhole, files.loaded { lyrics.remove(ids.filter { index.songs[$0] == nil && !files.has($0) }) }
         guard sweeps else { return }
         let (artwork, folder) = (keptArtwork, store.downloads)
         Task { await ImagePipeline.shared.keepOnly(artwork, in: folder) }
@@ -496,6 +533,7 @@ import YTMCore
 
     func saveNow() {
         indexSaving.cancel()
+        guard !indexHeld else { return }
         store.save(index, to: .downloads)
     }
 
@@ -616,14 +654,14 @@ import YTMCore
         toasts.yield(message)
     }
 
-    /// Off the main actor, as the index may be large. The folder is kept out of backups, as the songs
-    /// can be downloaded again; songs whose files are gone, as after a restore, are dropped to do so.
+    /// Off the main actor, as the index may be large; out of backups, so songs whose files are gone are dropped.
+    /// Nil while locked, and not whole beside a set-aside copy, whose songs' audio must stay.
     @concurrent
-    private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> DownloadIndex? {
+    private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (index: DownloadIndex, whole: Bool)? {
         store.downloads.keepOutOfBackups()
         // None yet is a good read, as a phone with the user's files alone has none
-        guard var index = store.load(DownloadIndex.self, from: .downloads) else { return store.exists(.downloads) ? nil : DownloadIndex() }
+        guard var index = store.loadSettingAside(DownloadIndex.self, from: .downloads, or: DownloadIndex()) else { return nil }
         index.songs = index.songs.filter { audio.file(for: $0.value.key).exists }
-        return index
+        return (index, !store.isSetAside(.downloads))
     }
 }

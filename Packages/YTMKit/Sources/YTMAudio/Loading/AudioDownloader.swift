@@ -1,5 +1,4 @@
 import Foundation
-import Network
 
 /// Keeps songs on the phone for good, outside the play cache and its cap.
 public actor AudioDownloader {
@@ -13,15 +12,15 @@ public actor AudioDownloader {
     private lazy var cache = AudioCache(.init(directory: directory, limit: .max))
     private let source: any ByteSource
 
-    /// `proxies` is asked for at the first download, off the main actor.
-    public init(directory: URL, proxies: @escaping @Sendable () -> [ProxyConfiguration]) {
-        self.init(directory: directory, playCache: AudioCache.defaultDirectory, proxies: proxies)
+    /// `proxy` sets up the session at the first download, off the main actor.
+    public init(directory: URL, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
+        self.init(directory: directory, playCache: AudioCache.defaultDirectory, proxy: proxy)
     }
 
-    init(directory: URL, playCache: URL, proxies: @escaping @Sendable () -> [ProxyConfiguration]) {
+    init(directory: URL, playCache: URL, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
         self.directory = directory
         self.playCache = playCache
-        source = HTTPByteSource(proxies: proxies)
+        source = HTTPByteSource(proxy: proxy)
     }
 
     public nonisolated func file(for key: String) -> URL {
