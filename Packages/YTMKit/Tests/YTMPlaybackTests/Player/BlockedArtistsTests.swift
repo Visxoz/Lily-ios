@@ -234,6 +234,82 @@ struct BlockedArtistsTests {
         #expect(rig.player.queue.items.map(\.id) == ["a", "b", "d"])
     }
 
+    @Test func turningBlockAIOnAsksYouTubeAboutTheSongComingUpButNotTheOnePlaying() async throws {
+        let rig = await started()
+        try keepAIList(in: rig)
+        rig.music.set { $0.aiTagged = ["b", "c"] }
+        await rig.play(songs("a", "b", "c"))
+        rig.player.next()
+        await rig.settle()
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        await rig.player.aiArtistsLoad?.value
+        while let lookup = rig.player.aiTagLookups.values.first { await lookup.task.value }
+        await rig.settle()
+        #expect(rig.player.current?.id == "b" && rig.player.isPlaying, "not skipped")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
+        #expect(rig.music.calls.filter { $0.hasPrefix("aiTag ") } == ["aiTag c"])
+    }
+
+    @Test func turningBlockAIOnInLowDataModeAsksNothingAboutTheSongComingUp() async throws {
+        let rig = await started()
+        try keepAIList(in: rig)
+        rig.music.set { $0.aiTagged = ["b"] }
+        await rig.play(songs("a", "b"))
+        rig.player.downloads.follow(online: true, metered: false, constrained: true)
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        await rig.player.aiArtistsLoad?.value
+        await rig.settle()
+        #expect(rig.player.aiTagLookups.isEmpty)
+        #expect(!rig.music.calls.contains { $0.hasPrefix("aiTag ") })
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
+    }
+
+    @Test func anAnswerAskedForBeforeBlockAIWentOffAndOnAgainChangesNothing() async throws {
+        let rig = await started()
+        try keepAIList(in: rig)
+        rig.music.set {
+            $0.aiTagged = ["b"]
+            $0.held = ["aiTag b"]
+        }
+        await rig.play(songs("a", "b"))
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        let stale = try #require(rig.player.aiTagLookups["b"]?.task)
+        rig.settings.value.blockAI = false
+        rig.player.apply(rig.settings.value)
+        // Low Data Mode, so going on again asks nothing afresh
+        rig.player.downloads.follow(online: true, metered: false, constrained: true)
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        await rig.player.aiArtistsLoad?.value
+        rig.music.release("aiTag b")
+        await stale.value
+        await rig.settle()
+        #expect(rig.player.aiTagLookups.isEmpty)
+        #expect(!rig.settings.isAITagged(song("b")))
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
+    }
+
+    @Test func turningBlockAIOnJudgesTheVersionPickedForTheSongComingUp() async throws {
+        let rig = await started()
+        try keepAIList(in: rig)
+        rig.music.set { $0.aiTagged = ["o"] }
+        rig.player.pickVersion(song("v", video: true), for: song("o"))
+        // Before first sound, so nothing has swapped the pick in yet
+        rig.player.play(songs("a", "o"), startAt: 0)
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "o"])
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        await rig.player.aiArtistsLoad?.value
+        while let lookup = rig.player.aiTagLookups.values.first { await lookup.task.value }
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "v"])
+        #expect(!rig.music.calls.contains("aiTag o"))
+    }
+
     @Test func aListThatFailedAsBlockAIWentOnTakesItsSongsOutOnceItLoads() async throws {
         let rig = await started().play([aiSong("a"), song("b"), aiSong("c"), song("d")])
         // On without a load, as after one failed with no copy kept

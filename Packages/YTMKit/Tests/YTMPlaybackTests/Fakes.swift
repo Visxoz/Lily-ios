@@ -53,6 +53,8 @@ final class FakeMusic: MusicService {
         var loudness: [String: Double] = [:]
         var sung: [String: [Range<Double>]] = [:]
         var markers: [String: Markers] = [:]
+        /// Songs YouTube labels AI
+        var aiTagged: Set<String> = []
         var segments: [String: [SkipSegment]] = [:]
         var songVersions: [String: Track] = [:]
         /// Playlists and albums as `page` and `loadStep` serve them, a batch at a time.
@@ -270,6 +272,13 @@ final class FakeMusic: MusicService {
         await waitWhileHeld("markers \(videoId)")
         if state.withLock({ $0.failing.contains("markers \(videoId)") }) { throw YTMError(.network, "No connection.") }
         return state.withLock { $0.markers[videoId] } ?? Markers(replays: nil, chapters: [])
+    }
+
+    func isAITagged(videoId: String) async throws -> Bool {
+        log("aiTag \(videoId)")
+        await waitWhileHeld("aiTag \(videoId)")
+        if state.withLock({ $0.failing.contains("aiTag \(videoId)") }) { throw YTMError(.network, "No connection.") }
+        return state.withLock { $0.aiTagged.contains(videoId) }
     }
 
     func loudness(videoId: String) async throws -> Double? {

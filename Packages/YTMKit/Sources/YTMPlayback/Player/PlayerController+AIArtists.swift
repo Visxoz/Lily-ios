@@ -10,17 +10,79 @@ extension PlayerController {
         loadAIArtists(asked: false)
     }
 
-    /// Off forgets the list until it is back on
+    /// Off forgets the list and YouTube's labels until it is back on, on asks about the song coming up, not the one playing
     func blockAIChanged(to on: Bool) {
         aiArtistsPurgeOwed = on
         guard !on else {
             loadAIArtists(asked: true)
+            // Ahead of time, so not in Low Data Mode or while saving power, as prefetching isn't
+            if !downloads.constrained, !savingPower, let next = queue.peekNext(repeat: repeatMode), next.id != current?.id {
+                // The version picked by hand plays, so it is the one judged
+                checkAITag(of: withPickedVersion(next))
+            }
             return
         }
         aiArtistsLoad?.cancel()
         settings.listed = nil
         aiArtistsFailures = 0
         aiArtistsDue = nil
+        for lookup in aiTagLookups.values { lookup.task.cancel() }
+        aiTagLookups.removeAll()
+        settings.tagged.removeAll()
+        aiUntagged.removeAll()
+    }
+
+    /// Asks once a session whether YouTube labels a song AI, a video by the known song version that would play in its place.
+    /// True when it took `entry` out at once, so nothing more is fetched for it
+    @discardableResult
+    func checkAITag(of entry: Track) -> Bool {
+        guard settings.value.blockAI, !entry.isUpload, !entry.isEpisode,
+              let song = entry.isVideo ? songVersions.knownSong(for: entry.id) : entry, !song.isVideo,
+              aiUntagged.value(for: song.id) == nil,
+              // A video that stays itself is judged as itself, which is never asked about
+              !entry.isVideo || maySwap(entry),
+              !song.isBy(anyOf: settings.value.sparedArtists),
+              !entry.isVideo || !entry.isBy(anyOf: settings.value.sparedArtists)
+        else { return false }
+        let id = song.id
+        // A video coming up after its song was found AI goes without asking again
+        let found = settings.tagged.contains(id)
+        guard !found || !settings.tagged.contains(entry.id) else { return false }
+        // Blocked some other way, the song never replaces the video, which plays as itself
+        guard found || !entry.isVideo || !settings.blocked.has(song) else { return false }
+        if aiTagLookups[id] != nil {
+            aiTagLookups[id]?.ids.insert(entry.id)
+            return false
+        }
+        let ids: Set = [id, entry.id]
+        if found {
+            tagAI(ids)
+            // The video stays should it be picked by hand
+            return !holdsPicked(ids)
+        }
+        // A version picked by hand plays whatever it is, as does a song picked by hand
+        guard downloads.online != false, !isPickedVersion(id), !holdsPicked(ids) else { return false }
+        let music = music
+        let task = Task { [weak self] in
+            let result = await Result { try await music.isAITagged(videoId: id) }
+            // A cancelled lookup leaves the map alone, as one started since may be in it
+            guard let self, !Task.isCancelled, let ids = aiTagLookups.removeValue(forKey: id)?.ids,
+                  settings.value.blockAI else { return }
+            switch result {
+            // A version picked by hand meanwhile plays whatever it is
+            case .success(true): if !isPickedVersion(id) { tagAI(ids) }
+            case .success(false): aiUntagged.set((), for: id)
+            case .failure(let error): Logger.playback.debug("could not ask whether the song is AI: \(sentence(for: error), privacy: .public)")
+            }
+        }
+        aiTagLookups[id] = (task: task, ids: ids)
+        return false
+    }
+
+    /// Tags first, so what refills the queue leaves them out too
+    private func tagAI(_ ids: Set<String>) {
+        settings.tagged.formUnion(ids)
+        leaveOutFound(Blocked(spared: settings.value.sparedArtists, tagged: ids), of: ids)
     }
 
     /// `asked` tells a waiting user of failure, a stale copy serves at once, refetched after `ready`

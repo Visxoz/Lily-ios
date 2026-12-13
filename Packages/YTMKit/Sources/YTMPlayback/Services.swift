@@ -27,6 +27,7 @@ protocol MusicService: Sendable {
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool
     func sung(videoId: String) async throws -> [Range<Double>]?
     func markers(videoId: String, includeChapters: Bool) async throws -> Markers
+    func isAITagged(videoId: String) async throws -> Bool
     func loudness(videoId: String) async throws -> Double?
     func skipSegments(videoId: String, categories: Set<SegmentCategory>) async throws -> [SkipSegment]
     func rating(videoId: String) async throws -> Rating

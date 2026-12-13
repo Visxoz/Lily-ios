@@ -163,9 +163,7 @@ extension PlayerController {
               let peeked = queue.peekNext(repeat: repeatMode) else { return }
         // Never swaps the song playing, as on repeat
         let next = peeked.id == current?.id ? peeked : withPickedVersion(peeked)
-        // A video picked by hand or downloaded stays as is
-        let shouldSwap = next.isVideo && next.id != current?.id && !isPickedVersion(next.id) && localStream(next.id) == nil
-        if shouldSwap {
+        if maySwap(next) {
             if let song = songVersion(for: next.id) {
                 cancelPrefetchLyrics(except: song.id)
                 prefetchSongVersion(of: next, song)
@@ -208,7 +206,11 @@ extension PlayerController {
         keep: @escaping @MainActor (PlayerController) -> Bool = { _ in true }
     ) {
         // Before the guards, as a download needs no resolve but may still have parts to skip
-        if !guess { fetchSegments(for: track) }
+        if !guess {
+            // Never the song playing, as on repeat-one, which only its own start judges
+            guard track.id == current?.id || !checkAITag(of: track) else { return }
+            fetchSegments(for: track)
+        }
         // The engine holds the queued song's stream; one that failed to open resolves afresh.
         guard localStream(track.id) == nil, heldStream(track.id) == nil,
               gapless.queued?.trackID != track.id || gapless.queuedFailed else { return }

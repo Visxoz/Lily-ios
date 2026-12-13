@@ -106,6 +106,17 @@ extension PlayerController {
         removeEntries { $0.id == playing.id }
     }
 
+    /// A block found late, as a dislike or YouTube's AI label, leaves the queue alone should `ids` hold the song picked by hand
+    func leaveOutFound(_ blocked: Blocked, of ids: Set<String>) {
+        downloads.leaveOut(blocked)
+        if !holdsPicked(ids) { leaveOutBlocked(blocked) }
+    }
+
+    /// Whether `ids` hold the song last chosen by hand
+    func holdsPicked(_ ids: Set<String>) -> Bool {
+        pickedId.map { ids.contains($0) } == true
+    }
+
     /// Drops the radio autoplay queued or is fetching from a song rejected, with Smart Shuffle's picks put in since.
     func dropAutoplayRadio(of id: String) {
         guard let radio = autoplayed, radio.seed == id else { return }

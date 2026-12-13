@@ -153,6 +153,8 @@ extension PlayerController {
     }
 
     func prefetchSongVersion(of video: Track, _ song: Track) {
+        // Starts the song's lookup with the video's ID attached, so a yes takes the video out too
+        guard !checkAITag(of: video) else { return }
         // A song held in memory, on disk or as a download needs no resolve, so it plays in the video's place at once
         if prefetcher.has(song.id) || localStream(song.id) != nil || heldStream(song.id) != nil {
             if putSongVersion(song, for: video.id), let kept = prefetcher.kept(song.id) {
@@ -194,6 +196,11 @@ extension PlayerController {
     private func fallbackToVideo(_ video: Track) {
         guard queue.peekNext(repeat: repeatMode)?.id == video.id else { return }
         prefetchResolvedNext(video)
+    }
+
+    /// A video picked by hand, downloaded or playing stays as is
+    func maySwap(_ video: Track) -> Bool {
+        video.isVideo && video.id != current?.id && !isPickedVersion(video.id) && localStream(video.id) == nil
     }
 
     /// The video's known song version unless the video was picked by hand or the song is blocked, so the video plays

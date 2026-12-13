@@ -130,6 +130,8 @@ extension PlayerController {
             // The engine drops it as the song loads
             (loopStart, loopEnd) = (nil, nil)
             cancelPrefetchLyrics(except: track.id)
+            // Even in Low Data Mode, as the user asked for the block. Not a video, whose known AI song would skip it mid-start
+            if !track.isVideo { checkAITag(of: track) }
             if immediate {
                 loadRating(of: track.id)
             } else {
@@ -409,9 +411,7 @@ extension PlayerController {
                 if found != listed || settings.ratings[id] != nil { settings.ratings[id] = found }
                 if found == .dislike, settings.value.skipDisliked {
                     // Catches songs whose rows didn't say, unless picked by hand
-                    let blocked = Blocked(songs: [id])
-                    downloads.leaveOut(blocked)
-                    if id != pickedId { leaveOutBlocked(blocked) }
+                    leaveOutFound(Blocked(songs: [id]), of: [id])
                 }
             case .failure(let error): Logger.playback.debug("could not load the song's rating: \(sentence(for: error), privacy: .public)")
             }

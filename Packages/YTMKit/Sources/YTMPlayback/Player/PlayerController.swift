@@ -220,6 +220,11 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var aiArtistsDue: ContinuousClock.Instant?
     /// Set as Block AI music goes on, loads and retries purge until a fresh list
     @ObservationIgnored var aiArtistsPurgeOwed = false
+    /// AI label lookups by song, with the IDs a positive answer blocks: the song and any video it stands in for
+    @ObservationIgnored var aiTagLookups: [String: (task: Task<Void, Never>, ids: Set<String>)] = [:]
+    /// Songs YouTube doesn't label AI, failures are never kept
+    @ObservationIgnored var aiUntagged = LRUCache<String, Void>(limit: aiUntaggedLimit)
+    static let aiUntaggedLimit = 512
     @ObservationIgnored private var itemSerial: UInt64 = 0
     @ObservationIgnored private var hasStarted = false
 
@@ -353,6 +358,7 @@ public struct MotionClip: Sendable {
             task?.cancel()
         }
         for ahead in lyricsAhead.values { ahead.task.cancel() }
+        for lookup in aiTagLookups.values { lookup.task.cancel() }
         toastSink.finish()
         segmentSkipSink.finish()
     }
