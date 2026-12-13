@@ -5,6 +5,8 @@ import Network
 public struct CastDevice: Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
+    /// What it is, such as "Nest Hub", nil when it doesn't say or it's no more than the name
+    public let model: String?
     let endpoint: NWEndpoint
 
     init?(_ result: NWBrowser.Result) {
@@ -12,7 +14,10 @@ public struct CastDevice: Identifiable, Hashable, Sendable {
         let txt: NWTXTRecord? = if case .bonjour(let record) = result.metadata { record } else { nil }
         // "id" stays put across renames, "fn" is the name people gave it
         id = txt?["id"] ?? service
-        name = txt?["fn"] ?? service
+        let name = txt?["fn"] ?? service
+        let model = txt?["md"]
+        self.name = name
+        self.model = model?.isEmpty == false && model != name ? model : nil
         endpoint = result.endpoint
     }
 

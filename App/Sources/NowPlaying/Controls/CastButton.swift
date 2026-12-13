@@ -41,9 +41,16 @@ private struct CastPicker: View {
             }
             ForEach(devices) { device in
                 let chosen = player.casting?.device.id == device.id
-                Button(device.name) {
+                Button {
                     if !chosen { player.startCasting(to: device) }
                     done()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: device.name)
+                        if let model = device.model {
+                            Text(verbatim: model).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
