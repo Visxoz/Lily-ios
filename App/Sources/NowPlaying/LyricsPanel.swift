@@ -74,6 +74,7 @@ private struct LyricsLines: View {
     @State private var picked: ClosedRange<Int>?
     /// The share sheet is on its way, its artwork maybe still loading
     @State private var opening = false
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private static let resumeAfter = Duration.seconds(3)
     private static let margin: CGFloat = 16
@@ -82,6 +83,31 @@ private struct LyricsLines: View {
     /// Taller than a line, so lines fade before the edge
     private static let topFadeHeight: CGFloat = 48
     private static let topFade = LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+    /// Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms
+    private static let rightToLeftScripts: [ClosedRange<UInt32>] = [0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFC]
+    /// Seconds a break must last for dots, as many files put a brief blank line between stanzas
+    private static let minimumInterlude = 4.0
+
+    /// Whether most lines' first letter is in a right-to-left script
+    private static func readsRightToLeft(_ lines: [String]) -> Bool {
+        var lettered = 0, rightToLeft = 0
+        for line in lines {
+            guard let letter = line.unicodeScalars.first(where: { $0.properties.isAlphabetic }) else { continue }
+            lettered += 1
+            if rightToLeftScripts.contains(where: { $0.contains(letter.value) }) { rightToLeft += 1 }
+        }
+        return rightToLeft * 2 > lettered
+    }
+
+    /// A synced break's span to the next line, which its dots fill across
+    private func interlude(at index: Int) -> Range<Double>? {
+        guard lyrics.isSynced, Lyrics.isBreak(lyrics.lines[index]),
+            !lyrics.hasBackground || Lyrics.isBreak(lyrics.background[index])
+        else { return nil }
+        let start = lyrics.starts[index]
+        let end = index + 1 < lyrics.starts.count ? lyrics.starts[index + 1] : lyrics.lineEnd(index)
+        return end - start >= Self.minimumInterlude ? start..<end : nil
+    }
 
     var body: some View {
         let settings = app.settings.value
@@ -145,6 +171,8 @@ private struct LyricsLines: View {
         let wordSynced = lyrics.isWordSynced
         let background = lyrics.hasBackground
         let backgroundWordSynced = lyrics.isBackgroundWordSynced
+        // From the lines shown; the body redraws once a line, not with the playhead
+        let rightToLeft = Self.readsRightToLeft(translatedOnly && !translations.isEmpty ? translations : lyrics.lines)
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(lyrics.lines.indices, id: \.self) { index in
@@ -162,6 +190,7 @@ private struct LyricsLines: View {
                         background: background ? lyrics.background[index] : "",
                         backgroundWords: backgroundWordSynced && sung ? lyrics.backgroundWords[index] : [],
                         trailing: lyrics.trailing.contains(index),
+                        interlude: interlude(at: index),
                         lit: picked == nil ? !synced || index == current : isPicked,
                         // Only the lit line fills by the clock, so a nudge redraws it alone
                         offset: sung ? offset : 0
@@ -206,6 +235,8 @@ private struct LyricsLines: View {
             .padding(.horizontal, NowPlayingScreen.padding)
             .padding(.vertical, Self.margin)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Lines only, so leading and duet sides mirror but the controls stay put
+            .environment(\.layoutDirection, rightToLeft ? .rightToLeft : layoutDirection)
         }
         .contentMargins(.bottom, picked == nil ? 0 : Self.barRoom, for: .scrollContent)
         .scrollPosition($position, anchor: .center)
@@ -316,17 +347,34 @@ private struct LyricLine: View {
     let background: String, backgroundWords: [Lyrics.Word]
     /// A duet's second singer, on the trailing edge
     let trailing: Bool
+    /// A synced break's span, drawn as dots that fill across it
+    let interlude: Range<Double>?
     let lit: Bool
     /// Seconds the words fill later, earlier below zero
     let offset: Double
 
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let edge: Alignment = trailing ? .trailing : .leading
         VStack(alignment: edge.horizontal, spacing: 4) {
             Group {
-                if words.isEmpty, backgroundWords.isEmpty {
+                if let interlude {
+                    // Only the lit break fills, and without motion it simply lights
+                    Group {
+                        if lit, !reduceMotion {
+                            Playhead(interval: 1.0 / 30) { time in
+                                dots(filled: (time - offset - interlude.lowerBound) / (interlude.upperBound - interlude.lowerBound) * 3)
+                            }
+                        } else {
+                            dots(filled: 3)
+                        }
+                    }
+                    // One element for the dots, so VoiceOver can still reach the break to seek; outside the clock
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Instrumental")
+                } else if words.isEmpty, backgroundWords.isEmpty {
                     sung(Text(text), Text(background))
                 } else {
                     let line = SungText(text, words: words), behind = SungText(background, words: backgroundWords)
@@ -359,6 +407,19 @@ private struct LyricLine: View {
                 .scaledFont(18, weight: .bold)
                 .foregroundStyle(theme.textSecondary)
         }
+    }
+
+    /// Three dots lighting in turn as `filled` runs from 0 to 3
+    private func dots(filled: Double) -> some View {
+        HStack(spacing: 8) {
+            ForEach(0..<3, id: \.self) { dot in
+                Circle()
+                    .fill(theme.text)
+                    .opacity(SungFill.dim + (1 - SungFill.dim) * min(max(filled - Double(dot), 0), 1))
+                    .frame(width: 10, height: 10)
+            }
+        }
+        .frame(height: 28)
     }
 
     private func extra(_ text: String) -> some View {
