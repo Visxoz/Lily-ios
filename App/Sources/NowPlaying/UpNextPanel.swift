@@ -63,7 +63,7 @@ struct UpNextPanel: View, Equatable {
             Spacer()
             if editing {
                 Group {
-                    PanelAction(title: "Play next") { app.player.playNext(queueOffsets: offsets(selection)) }
+                    PanelAction(title: "Play next") { playNext(selection) }
                     PanelAction(title: "Remove") { remove(selection) }
                 }
                 .disabled(selection.isEmpty)
@@ -85,14 +85,11 @@ struct UpNextPanel: View, Equatable {
 
     private func list(_ queue: Queue<Track>) -> some View {
         let currentId = queue.currentIndex.map { queue.entries[$0].id }
-        // Songs the user queued right under the one playing get a heading
-        let queuedId = queue.currentIndex.map { $0 + 1 }.flatMap {
-            queue.entries.indices.contains($0) && queue.entries[$0].isQueued ? queue.entries[$0].id : nil
-        }
+        let nextId = queue.currentIndex.map { $0 + 1 }.flatMap { queue.entries.indices.contains($0) ? queue.entries[$0].id : nil }
         return ScrollViewReader { proxy in
             List(selection: $selection) {
                 ForEach(queue.entries) { entry in
-                    row(entry, current: entry.id == currentId, heading: entry.id == queuedId)
+                    row(entry, current: entry.id == currentId, next: entry.id == nextId)
                 }
                 .onMove { app.player.moveQueue(fromOffsets: $0, toOffset: $1) }
             }
@@ -113,9 +110,10 @@ struct UpNextPanel: View, Equatable {
         }
     }
 
-    private func row(_ entry: Queue<Track>.Entry, current: Bool, heading: Bool) -> some View {
+    private func row(_ entry: Queue<Track>.Entry, current: Bool, next: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if heading {
+            // Songs the user queued right under the one playing get a heading
+            if next && entry.isQueued {
                 Text("Next in queue")
                     .scaledFont(13, weight: .bold)
                     .foregroundStyle(theme.textSecondary)
@@ -141,8 +139,19 @@ struct UpNextPanel: View, Equatable {
                 Button("Remove", role: .destructive) { remove([entry.id]) }
             }
         }
+        // Not on the song already next, which wouldn't move
+        .swipeActions(edge: .leading) {
+            if !current && !next {
+                Button {
+                    playNext([entry.id])
+                } label: {
+                    Label { Text("Play next") } icon: { Image(icon: .next) }
+                }
+                .tint(theme.accent)
+            }
+        }
         .contextMenu {
-            Button("Play next") { app.player.playNext(queueOffsets: offsets([entry.id])) }
+            Button("Play next") { playNext([entry.id]) }
                 .disabled(current)
             Button("Remove from queue") { remove([entry.id]) }
                 .disabled(current)
@@ -151,6 +160,10 @@ struct UpNextPanel: View, Equatable {
             if let artist = entry.item.artists.first { BlockItem(artist: artist) }
             TrackLibraryMenu(track: entry.item)
         }
+    }
+
+    private func playNext(_ ids: Set<Queue<Track>.Entry.ID>) {
+        app.player.playNext(queueOffsets: offsets(ids))
     }
 
     private func remove(_ ids: Set<Queue<Track>.Entry.ID>) {
