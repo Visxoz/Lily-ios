@@ -35,6 +35,8 @@ nonisolated struct SungWord: TextAttribute {
 /// Draws each word dim, then lit from its start as far as it has been sung.
 nonisolated struct SungFill: TextRenderer {
     static let dim = 0.5
+    /// The fill's soft edge as a share of the word, so it neither pops in nor snaps off
+    private static let edge = 0.06
 
     let time: Double
 
@@ -51,13 +53,19 @@ nonisolated struct SungFill: TextRenderer {
                 unsung.draw(run)
                 if fraction > 0 {
                     let bounds = run.typographicBounds.rect
-                    let width = bounds.width * fraction
-                    // From the right in right-to-left scripts; thrice the run's height, so accents are not cut.
-                    let lit = CGRect(
-                        x: run.layoutDirection == .rightToLeft ? bounds.maxX - width : bounds.minX, y: bounds.minY - bounds.height,
-                        width: width, height: bounds.height * 3)
+                    // Thrice the run's height, so accents are not cut; from the right in right-to-left scripts.
+                    let tall = CGRect(x: bounds.minX, y: bounds.minY - bounds.height, width: bounds.width, height: bounds.height * 3)
+                    let rtl = run.layoutDirection == .rightToLeft
+                    let lit = fraction * (1 + Self.edge)
+                    let mask = Gradient(stops: [.init(color: .black, location: max(0, lit - Self.edge)), .init(color: .clear, location: min(1, lit))])
                     var sung = context
-                    sung.clip(to: Path(lit))
+                    sung.clipToLayer {
+                        $0.fill(
+                            Path(tall),
+                            with: .linearGradient(
+                                mask, startPoint: CGPoint(x: rtl ? tall.maxX : tall.minX, y: tall.midY),
+                                endPoint: CGPoint(x: rtl ? tall.minX : tall.maxX, y: tall.midY)))
+                    }
                     sung.draw(run)
                 }
             }

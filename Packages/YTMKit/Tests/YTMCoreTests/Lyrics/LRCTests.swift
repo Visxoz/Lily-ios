@@ -14,9 +14,35 @@ import Testing
         #expect(LRC.lyrics("\u{FEFF}[00:01.00]One", source: "")?.lines == ["One"], "a byte order mark")
     }
 
-    @Test func dropsWordStamps() {
+    private func words(_ words: (String, Double, Double)...) -> [Lyrics.Word] {
+        words.map { Lyrics.Word(text: $0.0, start: $0.1, end: $0.2) }
+    }
+
+    @Test func timesWordsByTheirStamps() {
         let lyrics = LRC.lyrics("[00:01.00]<00:01.00>Alpha <00:01.40>beta<00:02.00>\n[00:02.00] <00:02.00> Gamma <00:02.50> delta\n[00:03.00]a <3 b", source: "")
         #expect(lyrics?.lines == ["Alpha beta", "Gamma delta", "a <3 b"])
+        // No end stamp, so the last word runs to the next line.
+        #expect(lyrics?.words == [words(("Alpha ", 1, 1.4), ("beta", 1.4, 2)), words(("Gamma ", 2, 2.5), ("delta", 2.5, 3)), []])
+        // An end stamp after trailing space sits past the trimmed text.
+        let trailing = LRC.lyrics("[00:01.00]<00:01.00>Alpha <00:01.40>beta <00:02.00>", source: "")
+        #expect(trailing?.lines == ["Alpha beta"])
+        #expect(trailing?.words == [words(("Alpha ", 1, 1.4), ("beta", 1.4, 2))])
+    }
+
+    @Test func plainLRCHasNoWords() {
+        #expect(LRC.lyrics("[00:01.00]Alpha beta\n[00:02.00]a <3 b", source: "")?.words.isEmpty == true)
+    }
+
+    @Test func wordsKeepTheTextBeforeThemAndTheOffset() {
+        let lyrics = LRC.lyrics("[offset:500]\n[00:02.00]Oh, <00:02.50>yeah<00:03.00><00:03.50> now<00:04.00>", source: "")
+        #expect(lyrics == Lyrics(lines: ["Oh, yeah now"], starts: [1.5], words: [words(("Oh, ", 1.5, 2), ("yeah", 2, 2.5), (" now", 3, 3.5))]))
+    }
+
+    @Test func malformedWordStampsFallBackToTheLine() {
+        let text = "[00:01.00]<00:02.00>Back <00:01.00>wards\n[00:03.00][00:09.00]<00:03.00>Twice <00:03.50>sung\n[00:05.00]<00:05.00>Fine <0x:05.50>still\n[00:06.00]Too <00:05.50>soon"
+        let lyrics = LRC.lyrics(text, source: "")
+        #expect(lyrics?.lines == ["Back wards", "Twice sung", "Fine <0x:05.50>still", "Too soon", "Twice sung"])
+        // A bad stamp is text, leaving one stamp that times nothing; a word before its line is backwards.
         #expect(lyrics?.words.isEmpty == true)
     }
 
