@@ -42,6 +42,33 @@ import Testing
         #expect(LinkDestination("lily://open?url=lily%3A%2F%2Fwatch%3Fv%3DdQw4w9WgXcQ") == nil, "never nested")
     }
 
+    @Test func startTimes() {
+        for (text, start) in [
+            ("https://youtu.be/dQw4w9WgXcQ?t=90", 90),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s", 90),
+            (" https://music.youtube.com/watch?v=dQw4w9WgXcQ&t=1h0m5s ", 3_605),
+            ("https://youtu.be/dQw4w9WgXcQ?t=90s", 90),
+            ("https://youtu.be/dQw4w9WgXcQ?t=1m30", 90),
+            ("https://youtu.be/dQw4w9WgXcQ?t=junk", 0),
+            ("https://youtu.be/dQw4w9WgXcQ?t=m", 0),
+            ("https://youtu.be/dQw4w9WgXcQ?t=99999999999", 0),
+            ("lily://open?url=https://youtu.be/dQw4w9WgXcQ&t=90", 90),
+            ("lily://open?url=https://youtu.be/dQw4w9WgXcQ%3Ft%3D30&t=90", 30),
+            ("lily://open?url=https://youtu.be/dQw4w9WgXcQ&t=junk", 0),
+            ("lily://play/dQw4w9WgXcQ?t=90", 90),
+        ] {
+            #expect(LinkDestination(text) == .song("dQw4w9WgXcQ", start: start), "\(text)")
+        }
+    }
+
+    @Test func playLinks() {
+        #expect(LinkDestination("lily://play/dQw4w9WgXcQ") == song)
+        #expect(LinkDestination("lily://play/dQw4w9WgXcQ/") == song)
+        for text in ["https://music.youtube.com/play/dQw4w9WgXcQ", "lily://play/dQw4w9WgXcQ/x", "lily://play/dQw4w9WgXc", "lily://play"] {
+            #expect(LinkDestination(text) == nil, "\(text)")
+        }
+    }
+
     @Test func rejectsEverythingElse() {
         for text in [
             "", "never gonna give you up", "dQw4w9WgXcQ", "music.youtube.com", "https://music.youtube.com/watch",

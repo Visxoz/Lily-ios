@@ -27,6 +27,8 @@ extension AppModel {
 
     /// The one way in for quick actions and intents, returning any refusal
     func perform(_ action: AppAction) async -> LocalizedStringResource? {
+        pendingActions += 1
+        defer { pendingActions -= 1 }
         // On a cold launch, waits for the restored song and recent searches
         for await restored in Observations({ self.isRestored }) where restored { break }
         guard !Task.isCancelled else { return nil }
@@ -61,7 +63,7 @@ extension AppModel {
     /// A song plays, a page opens on the tab in view
     func open(_ link: LinkDestination) {
         switch link {
-        case .song(let id): Task { await player.play(songId: id) }
+        case .song(let id, let start): Task { await player.play(songId: id, at: start) }
         case .page(let route): open(route)
         }
     }

@@ -34,6 +34,81 @@ struct DownloadsTests {
         #expect(downloads.canRemove("a"))
     }
 
+    /// A store whose downloads index holds `bytes`, with one song's audio beside it
+    private func storeWithIndex(_ bytes: String) throws -> (FileStore, index: URL, song: URL) {
+        let directory = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
+        let store = FileStore(directory: directory)
+        let folder = store.downloads.appending(path: "Audio", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let song = folder.appending(path: "a-251")
+        try Data("audio".utf8).write(to: song)
+        let index = directory.appending(path: "downloads.json")
+        try Data(bytes.utf8).write(to: index)
+        return (store, index, song)
+    }
+
+    @Test func anUndecodableIndexIsSetAsideAndItsSongsKept() async throws {
+        let (store, index, song) = try storeWithIndex("not json")
+        defer { try? FileManager.default.removeItem(at: index.deletingLastPathComponent()) }
+        let rig = await started(Rig(store: store))
+        rig.player.downloads.saveNow()
+        await rig.yieldToTasks()
+        #expect(store.isSetAside(.downloads))
+        // A later launch still lists its downloads, for Spotlight
+        let next = await started(Rig(store: store))
+        #expect(next.player.downloads.downloadedTracks != nil)
+        #expect(FileManager.default.fileExists(atPath: song.path(percentEncoded: false)), "its songs may still be listed in it")
+    }
+
+    @Test func aLockedIndexIsNeverSavedOver() async throws {
+        let (store, index, song) = try storeWithIndex("locked")
+        defer { try? FileManager.default.removeItem(at: index.deletingLastPathComponent()) }
+        let path = index.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        let rig = await started(Rig(store: store))
+        rig.player.downloads.saveNow()
+        await rig.yieldToTasks()
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        // Also waits for any queued save
+        #expect(!store.isSetAside(.downloads))
+        #expect(try String(contentsOf: index, encoding: .utf8) == "locked")
+        #expect(FileManager.default.fileExists(atPath: song.path(percentEncoded: false)))
+    }
+
+    @Test func removingAllFreesASetAsideIndexsSongs() async throws {
+        let (store, index, song) = try storeWithIndex("not json")
+        defer { try? FileManager.default.removeItem(at: index.deletingLastPathComponent()) }
+        let rig = await started(Rig(store: store))
+        #expect(!rig.player.downloads.isEmpty, "Remove all stays offered")
+        rig.player.downloads.removeAll()
+        #expect(rig.player.downloads.isEmpty)
+        await rig.yieldToTasks()
+        // Queues behind the downloader's removal
+        await rig.player.downloads.refreshSaved()
+        #expect(!store.isSetAside(.downloads))
+        #expect(!FileManager.default.fileExists(atPath: song.path(percentEncoded: false)))
+    }
+
+    @Test func anIndexLockedAtLaunchIsReadOnReturn() async throws {
+        let (store, index, _) = try storeWithIndex("")
+        defer { try? FileManager.default.removeItem(at: index.deletingLastPathComponent()) }
+        store.save(DownloadIndex(songs: ["a": downloaded(song("a"))], singles: [song("a")]), to: .downloads)
+        let path = index.path(percentEncoded: false)
+        #expect(store.exists(.downloads))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        let rig = await started(Rig(store: store))
+        let downloads = rig.player.downloads
+        downloads.download(song("b"))
+        await downloads.loadIndex()
+        #expect(downloads.downloadedTracks == nil, "still locked")
+        #expect(downloads.progress["b"] == nil, "nothing downloads until it's read")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        await downloads.loadIndex()
+        #expect(downloads.downloadedTracks?.map(\.id) == ["a"])
+        #expect(downloads.index.singles.map(\.id) == ["b", "a"], "what was picked while locked is kept")
+        #expect(store.load(DownloadIndex.self, from: .downloads)?.singles.count == 2)
+    }
+
     @Test func aDownloadedSongPlaysItsFileWithoutAskingYouTube() async {
         let rig = await started()
         rig.player.downloads.index.singles = [song("a")]
@@ -43,6 +118,26 @@ struct DownloadsTests {
         #expect(rig.playing?.url.isFileURL == true)
         #expect(rig.playing?.cacheKey == "a-251")
         #expect(!rig.music.calls.contains { $0.hasSuffix(" a") && ($0.hasPrefix("stream") || $0.hasPrefix("premium")) })
+    }
+
+    @Test func aSongLinkStartsWhereItSaysDownloadedOrNot() async {
+        let offline = await started()
+        offline.player.downloads.index.songs = ["a": downloaded(song("a"))]
+        await offline.player.play(songId: "a", at: 30)
+        await offline.settle()
+        #expect(offline.player.current?.id == "a" && offline.player.currentTime == 30)
+
+        let online = await started()
+        online.music.set { $0.radios["a"] = songs("a", "b") }
+        await online.player.play(songId: "a", at: 30)
+        await online.settle()
+        #expect(online.player.current?.id == "a" && online.player.currentTime == 30, "not before the radio replaces the queue")
+
+        let plain = await started()
+        plain.music.set { $0.radios["a"] = songs("a", "b") }
+        await plain.player.play(songId: "a")
+        await plain.settle()
+        #expect(plain.player.current?.id == "a" && plain.player.currentTime == 0 && plain.audio.seeks.isEmpty)
     }
 
     @Test func aRemovedDownloadIsAskedForAgainNotPlayedFromItsOldFile() async {

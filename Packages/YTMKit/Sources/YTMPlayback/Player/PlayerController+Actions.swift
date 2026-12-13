@@ -131,15 +131,23 @@ extension PlayerController {
         }
     }
 
-    /// A song known by its ID alone, as a link gives it: a download plays at once, offline too, else its radio, which leads with it
-    public func play(songId: String) async {
-        if let track = downloads.index.songs[songId]?.track { return startRadio(from: track) }
-        let music = music
-        await load({ try await music.radio(videoId: songId) }, radio: true) { player, tracks in
-            guard let start = tracks.firstIndex(where: { $0.id == songId }) else {
-                return player.say(String(localized: "YouTube couldn't find that song."))
+    /// A song known by its ID alone, as a link gives it: a download plays at once, offline too, else its radio, which leads with it.
+    /// `seconds` is the link's `t=`.
+    public func play(songId: String, at seconds: Int = 0) async {
+        // Only once it plays, so a failed radio leaves the song you're hearing where it was
+        func skipIn(_ player: PlayerController) { if seconds > 0 { player.seek(to: Double(seconds)) } }
+        if let track = downloads.index.songs[songId]?.track {
+            startRadio(from: track)
+            skipIn(self)
+        } else {
+            let music = music
+            await load({ try await music.radio(videoId: songId) }, radio: true) { player, tracks in
+                guard let start = tracks.firstIndex(where: { $0.id == songId }) else {
+                    return player.say(String(localized: "YouTube couldn't find that song."))
+                }
+                player.play([tracks[start]] + player.radioPicks(Array(tracks[(start + 1)...])), startAt: 0)
+                skipIn(player)
             }
-            player.play([tracks[start]] + player.radioPicks(Array(tracks[(start + 1)...])), startAt: 0)
         }
     }
 
@@ -227,6 +235,8 @@ extension PlayerController {
               !playback.extending, autoplayTriedGeneration != playback.generation,
               let seed = queue.current, seed.seedsRadio, exhaustedAutoplaySeed != seed.id,
               readyForAutoplayRadio(at: position ?? currentTime) else { return }
+        // Waits out a removal's Undo, unless the song's nearly done so the radio lands in time
+        if holdsUndo, playback.duration - (position ?? currentTime) > 15 { return }
         autoplayTriedGeneration = playback.generation
         queueRadio(of: seed.id, forAutoplay: true)
     }
