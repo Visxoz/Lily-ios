@@ -60,7 +60,18 @@ extension Renderers {
 
     /// Rows and queue items carry it in badges, song tiles in subtitleBadges
     static func isExplicit(_ badges: [JSON]) -> Bool {
-        badges.contains { $0["musicInlineBadgeRenderer", "icon", "iconType"].string == "MUSIC_EXPLICIT_BADGE" }
+        badges.contains { iconType($0) == "MUSIC_EXPLICIT_BADGE" }
+    }
+
+    /// YouTube's AI label in an `ANDROID_MUSIC /next` answer, icon and English text both, so no other info badge counts
+    static func isAITagged(next: JSON) -> Bool {
+        next["playerOverlays", "playerOverlayRenderer", "subtitleBadges"].array.contains {
+            iconType($0) == "INFO_OUTLINE" && $0["musicInlineBadgeRenderer", "label", "runs"][0]["text"].string == "AI"
+        }
+    }
+
+    private static func iconType(_ badge: JSON) -> String? {
+        badge["musicInlineBadgeRenderer", "icon", "iconType"].string
     }
 
     static func columnText(_ column: JSON) -> JSON {

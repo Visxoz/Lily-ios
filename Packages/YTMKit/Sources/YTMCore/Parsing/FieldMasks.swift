@@ -495,6 +495,9 @@ enum FieldMasks {
     /// The Lyrics and Related tabs' browse IDs alone from `/next`
     static let lyricsNext = watchNextTabsEndpoint
 
+    /// The song's subtitle badges from `ANDROID_MUSIC /next`, where YouTube labels AI songs
+    static let aiTag = "playerOverlays.playerOverlayRenderer.subtitleBadges.musicInlineBadgeRenderer(icon.iconType,label.runs.text)"
+
     /// Lyrics tab browse ID plus the queue item's length from `/next`
     static let lyricsNextWithLength = watchNextPanel(panelLength)
 

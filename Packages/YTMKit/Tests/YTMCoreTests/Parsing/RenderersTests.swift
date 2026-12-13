@@ -144,6 +144,23 @@ private let homePage = #"""
         #expect(!String(decoding: clean, as: UTF8.self).contains("explicit"), "older builds decode it")
     }
 
+    @Test func readsYouTubesAILabelOnlyWithItsIconAndEnglishText() throws {
+        func tagged(_ badges: [(icon: String, label: String?)]) throws -> Bool {
+            let list = badges.map { badge in
+                let label = badge.label.map { #","label":{"runs":[{"text":"\#($0)"}]}"# } ?? ""
+                return #"{"musicInlineBadgeRenderer":{"icon":{"iconType":"\#(badge.icon)"}\#(label)}}"#
+            }
+            let next = #"{"playerOverlays":{"playerOverlayRenderer":{"subtitleBadges":[\#(list.joined(separator: ","))]}}}"#
+            return Renderers.isAITagged(next: try json(next))
+        }
+        #expect(try tagged([("INFO_OUTLINE", "AI")]))
+        #expect(try tagged([("MUSIC_EXPLICIT_BADGE", nil), ("INFO_OUTLINE", "AI")]), "after the explicit badge")
+        #expect(try !tagged([("MUSIC_EXPLICIT_BADGE", nil)]))
+        #expect(!Renderers.isAITagged(next: try json(#"{"playerOverlays":{"playerOverlayRenderer":{}}}"#)))
+        #expect(try !tagged([("INFO_OUTLINE", "KI")]), "asked in English, so another language is something else")
+        #expect(try !tagged([("OTHER_BADGE", "AI")]), "the text alone isn't enough")
+    }
+
     @Test func readsARowsLikeAndSavesItOnlyWhenSet() throws {
         func rating(_ status: String) throws -> Rating? {
             let row = try json(#"""
