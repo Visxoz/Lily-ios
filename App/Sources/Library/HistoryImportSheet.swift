@@ -160,6 +160,7 @@ private struct HistoryMatches: View {
 
     @Environment(AppModel.self) private var app
     @State private var matches = Matches()
+    @State private var choosing: ImportChoice?
 
     var body: some View {
         ImportSheet(title: "Import history", confirm: "Add", matches: matches, rows: { rows }, action: add) {
@@ -171,9 +172,13 @@ private struct HistoryMatches: View {
                     .padding(.bottom, 12)
             }
             ForEach(rows.indices, id: \.self) { index in
-                MatchRow(index: index, track: rows[index].track, row: rows[index], matches: matches)
+                MatchRow(
+                    index: index, track: rows[index].track, row: rows[index], matches: matches,
+                    choose: { choosing = ImportChoice(id: index) }
+                )
             }
         }
+        .modifier(SongPicking(choosing: $choosing, matches: matches, rows: { rows }, track: { rows[$0].track }))
     }
 
     /// Songs not found still add their time

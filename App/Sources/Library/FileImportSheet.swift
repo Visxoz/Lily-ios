@@ -9,7 +9,7 @@ struct FileImportSheet: View {
     @Environment(AppModel.self) private var app
     @State private var matches = Matches()
     /// The file whose song is picked by hand
-    @State private var choosing: Choosing?
+    @State private var choosing: ImportChoice?
 
     private var rows: [ImportRow?] { picked.songs.map(\.row) }
 
@@ -25,20 +25,11 @@ struct FileImportSheet: View {
                     index: index, track: song.track, row: song.row, matches: matches,
                     unsearched: !song.fetched ? .notDownloaded : !playable ? .unplayable : song.held ? .alreadyAdded : .noMatch,
                     files: rows,
-                    choose: playable && !song.held ? { choosing = Choosing(id: index) } : nil
+                    choose: playable && !song.held ? { choosing = ImportChoice(id: index) } : nil
                 )
             }
         }
-        .sheet(item: $choosing) { file in
-            SongPickerSheet(file: picked.songs[file.id].track) { matches.choose($0, at: file.id, in: rows) }
-                .preferredColorScheme(app.theme.colorScheme)
-                .cappedTypeSize()
-        }
-    }
-
-    /// A file by its place in the pick
-    private struct Choosing: Identifiable {
-        let id: Int
+        .modifier(SongPicking(choosing: $choosing, matches: matches, rows: { rows }, track: { picked.songs[$0].track }))
     }
 
     /// Each song once, from the file keeping it

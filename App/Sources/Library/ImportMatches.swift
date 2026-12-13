@@ -107,12 +107,37 @@ struct MatchRow: View {
         }
         .accessibilityLabel([shown.title, shown.artistNames, file ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityValue(Text(plain: found.label))
-        .accessibilityHint(tappable ? Text("Searches for this file's song.") : Text(verbatim: ""))
+        .accessibilityHint(tappable ? Text("Searches for this song.") : Text(verbatim: ""))
     }
 
     private func state(_ row: ImportRow) -> RowState {
         if matches.missed.contains(row) { return .noMatch }
         return matches.failed.contains(row) ? .failed : .searching
+    }
+}
+
+/// A row by its place, whose song is picked by hand
+struct ImportChoice: Identifiable {
+    let id: Int
+}
+
+/// Opens the song picker for the row being chosen
+struct SongPicking: ViewModifier {
+    @Binding var choosing: ImportChoice?
+    let matches: Matches
+    /// Read only on a pick, as in `ImportSheet`
+    let rows: () -> [ImportRow?]
+    /// The row's song as the import has it
+    let track: (Int) -> Track
+
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $choosing) { row in
+            SongPickerSheet(file: track(row.id)) { matches.choose($0, at: row.id, in: rows()) }
+                .preferredColorScheme(app.theme.colorScheme)
+                .cappedTypeSize()
+        }
     }
 }
 

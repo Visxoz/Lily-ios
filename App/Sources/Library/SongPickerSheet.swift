@@ -1,9 +1,9 @@
 import SwiftUI
 import YTMCore
 
-/// A file's song picked by hand, so unlike a found one its length may differ from the file's
+/// An imported song picked by hand, so unlike a found one its length may differ from the import's
 struct SongPickerSheet: View {
-    /// As the file has it
+    /// As the import has it, its length shown only when known
     let file: Track
     let pick: (Track) -> Void
 
@@ -38,7 +38,7 @@ struct SongPickerSheet: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let length = file.duration.map(Formatting.duration) {
-                        Text("Your file is \(length) long.")
+                        Text("The song to match is \(length) long.")
                             .settingNote()
                             .padding(.horizontal, Metrics.pagePadding)
                             .padding(.vertical, 12)

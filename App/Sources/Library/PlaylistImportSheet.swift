@@ -9,6 +9,7 @@ struct PlaylistImportSheet: View {
     @Environment(\.theme) private var theme
     @State private var name: String
     @State private var matches = Matches()
+    @State private var choosing: ImportChoice?
 
     init(file: PlaylistFile) {
         self.file = file
@@ -27,9 +28,13 @@ struct PlaylistImportSheet: View {
                 .padding(.horizontal, Metrics.pagePadding)
             ImportStatus(cut: file.cut, count: file.rows.count, matches: matches)
             ForEach(file.rows.indices, id: \.self) { index in
-                MatchRow(index: index, track: file.rows[index].track, row: file.rows[index], matches: matches)
+                MatchRow(
+                    index: index, track: file.rows[index].track, row: file.rows[index], matches: matches,
+                    choose: { choosing = ImportChoice(id: index) }
+                )
             }
         }
+        .modifier(SongPicking(choosing: $choosing, matches: matches, rows: { file.rows }, track: { file.rows[$0].track }))
     }
 
     private func create() {
