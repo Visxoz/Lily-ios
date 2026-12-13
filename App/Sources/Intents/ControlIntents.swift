@@ -27,3 +27,16 @@ nonisolated struct OpenSearchIntent: AppIntent {
         return .result()
     }
 }
+
+nonisolated struct OpenDownloadsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Downloads"
+    static let supportedModes: IntentModes = .foreground(.immediate)
+    static let isDiscoverable = false
+
+    @MainActor func perform() async throws -> some IntentResult {
+        #if !WIDGET
+        try await run(.downloads)
+        #endif
+        return .result()
+    }
+}

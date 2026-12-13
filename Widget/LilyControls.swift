@@ -8,6 +8,8 @@ struct LilyWidgets: WidgetBundle {
         NowPlayingWidget()
         PlayPauseControl()
         SearchControl()
+        NextSongControl()
+        DownloadsControl()
     }
 }
 
@@ -46,5 +48,29 @@ struct SearchControl: ControlWidget {
         }
         .displayName("Search")
         .description("Opens search in Lily.")
+    }
+}
+
+struct NextSongControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "NextSong") {
+            ControlWidgetButton(action: NextSongIntent()) {
+                Label("Next song", systemImage: "forward.fill")
+            }
+        }
+        .displayName("Next song")
+        .description("Skips to the next song in Lily.")
+    }
+}
+
+struct DownloadsControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "Downloads") {
+            ControlWidgetButton(action: OpenDownloadsIntent()) {
+                Label("Downloads", systemImage: "arrow.down.circle")
+            }
+        }
+        .displayName("Downloads")
+        .description("Opens your downloads in Lily.")
     }
 }
