@@ -8,6 +8,8 @@ extension SwipeAction {
         case .playNext: .next
         case .addToQueue: .queue
         case .like: .thumbUp
+        case .saveToPlaylist: .saveToPlaylist
+        case .download: .download
         }
     }
 }
@@ -41,16 +43,14 @@ struct TrackSwipe: ViewModifier {
     @State private var swipes = 0
 
     func body(content: Content) -> some View {
-        let chosen = sides
-        let left = chosen.left
-        let right = chosen.right
-        if left == nil, right == nil {
+        let chosen = sides(swiped: false)
+        if chosen.left == nil, chosen.right == nil {
             content
         } else {
             content
                 .offset(x: SidewaysPan.resisted(drag, within: Self.reach * 1.5))
                 .background {
-                    if drag != 0, let icon = (drag < 0 ? left : right)?.icon {
+                    if drag != 0, let icon = swipe(drag)?.icon {
                         // Aligned on the icon so it keeps its side while fading out
                         IconView(icon: icon, size: 22, colour: abs(drag) < Self.reach ? theme.textSecondary : theme.accent)
                             .opacity(min(abs(drag) / Self.reach, 1))
@@ -63,27 +63,39 @@ struct TrackSwipe: ViewModifier {
                     SidewaysPan(
                         // Clearly sideways only, so a diagonal flick while scrolling queues nothing
                         begins: { velocity, from in
-                            abs(velocity.x) > 2 * abs(velocity.y)
-                                && (velocity.x < 0 ? left != nil : right != nil && from >= Self.backSwipeEdge)
+                            abs(velocity.x) > 2 * abs(velocity.y) && swipe(velocity.x) != nil
+                                && (velocity.x < 0 || from >= Self.backSwipeEdge)
                         },
-                        moved: { x in drag = (x < 0 ? left : right) == nil ? 0 : x },
-                        ended: { x, _ in ended(x < 0 ? left : right, past: abs(x) >= Self.reach) }
+                        moved: { x in drag = swipe(x) == nil ? 0 : x },
+                        ended: { x, _ in ended(swipe(x), past: abs(x) >= Self.reach) }
                     )
                 )
                 .haptic(.impact, trigger: swipes)
         }
     }
 
+    /// The swipe the way `x` points, Download decided now so the row only follows downloads while dragged
+    private func swipe(_ x: CGFloat) -> Swipe? {
+        let live = sides(swiped: true)
+        return x < 0 ? live.left : live.right
+    }
+
     /// An episode marks itself listened on the first side songs leave free, right then left
-    private var sides: (left: Swipe?, right: Swipe?) {
-        let (left, right) = (offered(app.swipes.left), offered(app.swipes.right))
+    private func sides(swiped: Bool) -> (left: Swipe?, right: Swipe?) {
+        let (left, right) = (offered(app.swipes.left, swiped: swiped), offered(app.swipes.right, swiped: swiped))
         guard track.isEpisode else { return (left, right) }
         return right == nil ? (left, Swipe.listened) : (left ?? Swipe.listened, right)
     }
 
-    /// Like only signed in, as the menu offers it
-    private func offered(_ action: SwipeAction) -> Swipe? {
-        action == SwipeAction.none || action == .like && !app.isSignedIn ? nil : .song(action)
+    /// Like only signed in and Download only while not had or on its way, as the menu offers them
+    private func offered(_ action: SwipeAction, swiped: Bool) -> Swipe? {
+        switch action {
+        case .none: nil
+        case .like: app.isSignedIn ? .song(action) : nil
+        // Taken as offered at rest, as asking would redraw every row at each download's step
+        case .download: !swiped || app.player.downloads.offersDownload(track.id) ? .song(action) : nil
+        case .playNext, .addToQueue, .saveToPlaylist: .song(action)
+        }
     }
 
     private func ended(_ swipe: Swipe?, past: Bool) {
@@ -97,6 +109,8 @@ struct TrackSwipe: ViewModifier {
             // The same rating again takes it back, which a swipe showing Like mustn't
             guard app.rating(of: track) != .like else { return }
             app.rate(track, .like)
+        case .song(.saveToPlaylist): app.addToPlaylist(track)
+        case .song(.download): app.player.downloads.download(track)
         case .listened:
             // Marks only, as the swipe shows a tick
             guard !app.player.isListened(track) else { return }

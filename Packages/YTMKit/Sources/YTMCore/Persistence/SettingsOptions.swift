@@ -71,7 +71,7 @@ public enum PlayerAction: String, Codable, CaseIterable, Sendable {
 
 /// What swiping a song row does
 public enum SwipeAction: String, Codable, CaseIterable, Sendable {
-    case none, playNext, addToQueue, like
+    case none, playNext, addToQueue, like, saveToPlaylist, download
 
     public var name: String {
         switch self {
@@ -79,6 +79,8 @@ public enum SwipeAction: String, Codable, CaseIterable, Sendable {
         case .playNext: String(localized: "Play next")
         case .addToQueue: String(localized: "Add to queue")
         case .like: String(localized: "Like")
+        case .saveToPlaylist: String(localized: "Save to playlist")
+        case .download: String(localized: "Download")
         }
     }
 }
