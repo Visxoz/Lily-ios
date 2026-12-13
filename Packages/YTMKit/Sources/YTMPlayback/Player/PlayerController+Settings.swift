@@ -35,6 +35,11 @@ extension PlayerController {
     /// Call after signing in or out. Dropping the saved Home, the old account's, is the caller's job.
     public func accountDidChange() async {
         recorder.forgetWatch()
+        // The old account's, which the app sends before switching
+        heldUnlikes.removeAll()
+        settings.ratings = [:]
+        // Drops the old account's lookup too, so it can't refill the map
+        resetRating(to: nil)
         premiumStatus = .unknown
         settings.value.premiumAccount = false
         settings.value.noPremium = false
@@ -96,12 +101,14 @@ extension PlayerController {
         if audio.isMuted != new.muted { audio.isMuted = new.muted }
         let level = Self.level(new.normalise)
         if audio.normalise != level { audio.normalise = level }
-        if audio.crossfeed != new.crossfeed { audio.crossfeed = new.crossfeed }
+        let crossfeed = Self.crossfeed(new.crossfeed)
+        if audio.crossfeed != crossfeed { audio.crossfeed = crossfeed }
         if audio.widen != new.widen { audio.widen = new.widen }
         if audio.mono != new.mono { audio.mono = new.mono }
         if audio.balance != new.balance { audio.balance = new.balance }
         let reverb = Self.reverb(new.reverb)
         if audio.reverb != reverb { audio.reverb = reverb }
+        if audio.reverbMix != new.reverbMix { audio.reverbMix = new.reverbMix }
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
         if audio.skipSilence != new.skipSilence { audio.skipSilence = new.skipSilence }
         if audio.cacheLimitBytes != new.audioCacheBytes { audio.cacheLimitBytes = new.audioCacheBytes }
@@ -146,6 +153,7 @@ extension PlayerController {
         }
         if old.blockAI != new.blockAI { blockAIChanged(to: new.blockAI) }
         if old.explicitFilter == .off, new.explicitFilter != .off { leaveOut(Blocked(explicit: true)) }
+        if !old.skipDisliked, new.skipDisliked { leaveOut(Blocked(disliked: settings.ratings)) }
         if !followQuality(), old.transition != new.transition {
             // A song queued, or being queued, with the old setting is queued again.
             dropQueuedNext()
@@ -174,6 +182,16 @@ extension PlayerController {
         case .off: nil
         case .quiet: 0.5
         case .normal: 1
+        }
+    }
+
+    /// G, the feed's share of a side's lows: 9.5, 4.5 (bs2b's default) and 3 dB under the direct side's.
+    private static func crossfeed(_ crossfeed: Crossfeed) -> Float {
+        switch crossfeed {
+        case .off: 0
+        case .light: 0.250_9
+        case .medium: 0.373_3
+        case .strong: 0.414_5
         }
     }
 

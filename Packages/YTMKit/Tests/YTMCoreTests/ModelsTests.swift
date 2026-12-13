@@ -36,6 +36,19 @@ import Testing
     #expect(none.leavingOutExplicit() == none)
 }
 
+@Test func leavesDislikedSongsOutWithThisSessionsRatingFirst() {
+    var listed = Track(id: "listed", title: "")
+    listed.rating = .dislike
+    let rated = Track(id: "rated", title: "")
+    let clean = Track(id: "clean", title: "")
+    var ratings: [String: Rating] = ["rated": .dislike]
+    #expect([listed, rated, clean].leavingOut(Blocked(disliked: ratings)).map(\.id) == ["clean"])
+    // Taken back this session, or the setting off, lets it through
+    ratings["listed"] = Rating.none
+    #expect(!Blocked(disliked: ratings).has(listed))
+    #expect(!Blocked().has(listed) && !Blocked(disliked: [:]).isEmpty, "on with nothing rated still reads rows")
+}
+
 @Test func badgesPremiumFormatsAtTheirNominalBitrate() throws {
     let url = try #require(URL(string: "https://r1.googlevideo.com/x"))
     func badge(_ itag: Int, _ codec: AudioCodec, _ bitrate: Int) -> String {

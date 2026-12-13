@@ -48,7 +48,7 @@ struct PlayerControllerTests {
         await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
         await rig.tick(at: 176)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true, "queued earlier by the fade and the silence it may cut")
-        #expect(rig.audio.nextTransition == .crossfade(6))
+        #expect(rig.audio.nextTransition == .crossfade(6, .equalPower))
     }
 
     @Test func previousRestartsAfterThreeSecondsAsANewPlay() async {
@@ -244,6 +244,126 @@ struct PlayerControllerTests {
         #expect(rig.music.calls.filter { $0.hasPrefix("rate") }.sorted() == ["rate a DISLIKE", "rate a INDIFFERENT", "rate a LIKE"])
     }
 
+    @Test func likingASongNotPlayingThatItsRowShowsLikedTakesItBack() async {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        await rig.player.start()
+        rig.player.play(songs("a"))
+        await rig.settle()
+        var liked = song("b")
+        liked.rating = .like
+        rig.player.rate(.like, track: liked)
+        #expect(rig.settings.rating(of: liked) == Rating.none, "this session's rating beats the row's")
+        rig.player.rate(.dislike, track: liked)
+        #expect(rig.settings.rating(of: liked) == .dislike)
+        await rig.settle()
+        #expect(rig.music.calls.filter { $0.hasPrefix("rate") }.sorted() == ["rate b DISLIKE", "rate b INDIFFERENT"])
+        #expect(rig.player.current?.id == "a", "only the playing song is skipped")
+    }
+
+    @Test(arguments: [true, false]) func dislikingAQueuedSongLeavesItOutOnlyWhenSkipping(skip: Bool) async {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        await rig.player.start()
+        rig.settings.value.skipDisliked = skip
+        rig.player.apply(rig.settings.value)
+        rig.player.play(songs("a", "b", "c"))
+        await rig.settle()
+        rig.player.rate(.dislike, track: song("b"))
+        #expect(rig.player.queue.items.map(\.id) == (skip ? ["a", "c"] : ["a", "b", "c"]))
+        #expect(rig.player.current?.id == "a")
+    }
+
+    @Test func turningOnSkipDislikedLeavesOutQueuedDislikesButNotThePlayingSong() async {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        await rig.player.start()
+        rig.settings.value.skipDisliked = false
+        rig.player.apply(rig.settings.value)
+        var listed = song("b")
+        listed.rating = .dislike
+        var undone = song("d")
+        undone.rating = .dislike
+        rig.player.play([song("a"), listed, song("c"), undone])
+        await rig.settle()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c", "d"], "nothing left out while off")
+        rig.settings.ratings = ["a": .dislike, "c": .dislike, "d": Rating.none]
+        rig.settings.value.skipDisliked = true
+        rig.player.apply(rig.settings.value)
+        #expect(rig.player.queue.items.map(\.id) == ["a", "d"])
+        #expect(rig.player.current?.id == "a")
+    }
+
+    @Test func aDislikeFoundAsASongPlaysSkipsItUnlessPickedByHand() async {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .dislike
+            $0.ratings["b"] = .dislike
+        }
+        await rig.player.start()
+        await rig.play(songs("a", "b", "c"))
+        await rig.player.ratingLoad?.value
+        await rig.settle()
+        #expect(rig.player.current?.id == "a", "picked")
+        #expect(rig.settings.ratings["a"] == .dislike, "kept, as its row didn't say")
+        rig.player.next()
+        await rig.settle()
+        await rig.soundStarts()
+        await rig.player.ratingLoad?.value
+        await rig.settle()
+        #expect(rig.player.current?.id == "c")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "c"])
+    }
+
+    /// Liked, then unliked behind the app's Undo, which sends nothing yet
+    private func heldUnlike() async -> Rig {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = true }
+        await rig.player.start()
+        rig.player.play(songs("a", "b"))
+        await rig.settle()
+        rig.player.rate(.like)
+        await rig.settle()
+        rig.player.heldUnlikes["a"] = UUID()
+        rig.player.showRating(.none, of: "a")
+        return rig
+    }
+
+    @Test func aRatingLookupKeepsAHeldUnlike() async {
+        let rig = await heldUnlike()
+        rig.music.set { $0.ratings["a"] = .like }
+        rig.player.loadRating(of: "a")
+        await rig.player.ratingLoad?.value
+        #expect(rig.player.rating == Rating.none)
+        #expect(rig.settings.ratings["a"] == Rating.none)
+    }
+
+    @Test func likingAgainDropsAHeldUnlikeWithNoRequest() async {
+        let rig = await heldUnlike()
+        rig.player.rate(.like)
+        await rig.settle()
+        #expect(rig.player.rating == .like)
+        #expect(rig.player.heldUnlikes.isEmpty)
+        #expect(rig.music.calls.filter { $0.hasPrefix("rate") } == ["rate a LIKE"], "YouTube still has the like")
+        rig.player.say("end")
+        var said: [String] = []
+        for await toast in rig.player.toasts {
+            if toast == "end" { break }
+            said.append(toast)
+        }
+        #expect(said.filter { $0 == "Added to your liked songs" }.count == 2, "the first like's and the held one's")
+    }
+
+    @Test func dislikingOverAHeldUnlikeSendsOnlyTheDislike() async {
+        let rig = await heldUnlike()
+        rig.player.rate(.dislike)
+        await rig.settle()
+        #expect(rig.player.heldUnlikes.isEmpty)
+        #expect(rig.player.current?.id == "b")
+        #expect(rig.music.calls.filter { $0.hasPrefix("rate") } == ["rate a LIKE", "rate a DISLIKE"])
+    }
+
     @Test func dislikingTheLastSongDropsTheRadioAutoplayQueuedFromIt() async {
         let rig = Rig()
         rig.music.set {
@@ -348,6 +468,8 @@ struct PlayerControllerTests {
             change(&$0)
         }
         await rig.player.start()
+        // Else the disliked entry goes as the radio lands, as a blocked one does
+        rig.settings.value.skipDisliked = false
         rig.player.startRadio(from: song("a"))
         await rig.soundStartsUnsettled()
         rig.player.rate(.dislike)
@@ -493,12 +615,14 @@ struct PlayerControllerTests {
 
     @Test func headphoneSettingsReachTheAudio() async {
         let rig = await started()
-        rig.settings.value.crossfeed = true
+        rig.settings.value.crossfeed = .strong
+        rig.settings.value.reverbMix = 0.8
         rig.settings.value.widen = true
         rig.settings.value.mono = true
         rig.settings.value.balance = -0.25
         rig.player.apply(rig.settings.value)
-        #expect(rig.audio.crossfeed && rig.audio.widen && rig.audio.mono && rig.audio.balance == -0.25)
+        #expect(rig.audio.crossfeed == 0.414_5 && rig.audio.widen && rig.audio.mono && rig.audio.balance == -0.25)
+        #expect(rig.audio.reverbMix == 0.8)
     }
 
     @Test func turnsQuietSongsUp() throws {
@@ -663,6 +787,8 @@ struct PlayerControllerTests {
             $0.lyrics["b"] = Lyrics(lines: ["lb"])
         }
         _ = await started(rig)
+        // Else b, reached by Next rather than picked, is skipped once its dislike loads
+        rig.settings.value.skipDisliked = false
         rig.player.afterStartDelay = .milliseconds(40)
         rig.player.showsLyrics = true
         rig.player.play(songs("a", "b"))

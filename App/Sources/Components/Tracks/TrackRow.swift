@@ -92,6 +92,7 @@ struct TrackRowLabel: View {
                     .foregroundStyle(playing ? theme.accent : dimmed ? theme.textDim : theme.text)
                 HStack(spacing: 4) {
                     DownloadBadge(videoId: track.id)
+                    LikedMark(track: track)
                     if track.isEpisode { EpisodeMark(episode: track) }
                     Text(track.byline)
                         .scaledFont(13)
@@ -122,6 +123,21 @@ struct TrackRowLabel: View {
         }
         .padding(.horizontal, Metrics.rowPadding)
         .frame(height: Metrics.rowHeight)
+    }
+}
+
+/// Apart so a rating redraws this alone rather than every row.
+private struct LikedMark: View {
+    let track: Track
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if app.isSignedIn, app.rating(of: track) == .like {
+            IconView(icon: .thumbUpFilled, size: 14, colour: theme.accent)
+                .accessibilityLabel("Liked")
+        }
     }
 }
 

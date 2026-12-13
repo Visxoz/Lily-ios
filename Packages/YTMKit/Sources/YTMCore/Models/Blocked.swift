@@ -41,20 +41,27 @@ public struct Blocked: Sendable {
     let explicit: Bool
     /// Video IDs
     let songs: Set<String>
+    /// This session's ratings, which beat a row's own, while disliked songs are skipped; nil when they aren't
+    let disliked: [String: Rating]?
 
-    public init(artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = []) {
+    public init(
+        artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = [],
+        disliked: [String: Rating]? = nil
+    ) {
         self.artists = artists
         self.listed = listed
         self.explicit = explicit
         self.songs = songs
+        self.disliked = disliked
     }
 
-    public var isEmpty: Bool { artists.isEmpty && listed == nil && !explicit && songs.isEmpty }
+    public var isEmpty: Bool { artists.isEmpty && listed == nil && !explicit && songs.isEmpty && disliked == nil }
 
     /// Cheap when nothing is blocked
     public func has(_ track: Track) -> Bool {
         if explicit && track.isExplicit { return true }
         if songs.contains(track.id) { return true }
+        if let disliked, (disliked[track.id] ?? track.rating) == .dislike { return true }
         if track.isBy(anyOf: artists) { return true }
         guard let listed else { return false }
         return track.artists.contains { listed.has($0.name) }

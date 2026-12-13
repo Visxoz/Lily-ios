@@ -3,46 +3,88 @@ import os
 import YTMCore
 
 extension PlayerController {
-    /// Rates `track` (nil for the one playing), or takes the rating back if the playing song already had it.
+    /// Rates `track` (nil for the one playing), or takes the rating back if it already had it.
     /// Disliking the playing song skips it. Signed in only.
-    public func rate(_ rating: Rating, track: Track? = nil) {
+    public func rate(_ requested: Rating, track: Track? = nil) {
         guard let track = track ?? current else { return }
         let id = track.id
         let playing = id == current?.id
-        let before = playing ? self.rating : .none
-        let rating = rating == before ? .none : rating
-        if playing {
-            ratingGeneration += 1
-            self.rating = rating
-            if rating == .dislike { skip(past: id) }
+        // YouTube still has the like a held unlike took, so liking again just drops that
+        let held = heldUnlikes.removeValue(forKey: id) != nil
+        if held, requested == .like {
+            putBackRating(.like, over: .none, of: id)
+            // Replaces the unlike's toast, whose Undo no longer applies
+            return say(String(localized: "Added to your liked songs"))
         }
-        let music = music
-        // In tap order, so loves follow it; a finished task frees the one it waited on
-        let previous = settings.value.lastFMLove ? lastRating : nil
-        lastRating = Task { [weak self] in
-            await previous?.value
-            let result = await Result { try await music.rate(videoId: id, rating) }
+        let before: Rating = held ? .like : playing ? self.rating : settings.rating(of: track)
+        let rating = requested == before ? .none : requested
+        settings.ratings[id] = rating
+        // Before the skip, so it lands on a song kept
+        if rating == .dislike, settings.value.skipDisliked { leaveOut(Blocked(songs: [id])) }
+        if playing { showRating(rating, of: id) }
+        let sent = sendRating(rating, of: track, before: before, playing: playing)
+        Task { [weak self] in
+            let error = await sent.value
             guard let self else { return }
-            switch result {
-            case .success:
-                libraryRevision += 1
-                downloads.rated(track, rating)
-                // A song not playing may have been liked unseen, so any other rating unloves it, harmless if it wasn't
-                if rating == .like || before == .like || !playing { recorder.love(track, rating == .like) }
-                let message = switch (rating, before) {
-                case (.like, _): String(localized: "Added to your liked songs")
-                case (.dislike, _): String(localized: "Disliked")
-                case (.none, .dislike): String(localized: "Dislike removed")
-                case (.none, .none): String(localized: "Rating removed")
-                case (.none, .like): String(localized: "Removed from your liked songs")
-                }
-                say(message)
-            case .failure(let error):
-                // Undone on the player, unless it has moved on.
-                if current?.id == id, self.rating == rating { self.rating = before }
-                say(String(localized: "Couldn't rate the song: \(sentence(for: error))"))
+            if let error {
+                putBackRating(before, over: rating, of: id)
+                return say(String(localized: "Couldn't rate the song: \(sentence(for: error))"))
             }
+            let message = switch (rating, before) {
+            case (.like, _): String(localized: "Added to your liked songs")
+            case (.dislike, _): String(localized: "Disliked")
+            case (.none, .dislike): String(localized: "Dislike removed")
+            case (.none, .none): String(localized: "Rating removed")
+            case (.none, .like): String(localized: "Removed from your liked songs")
+            }
+            say(message)
         }
+    }
+
+    /// Shows `rating` on `id` at once, skipping it when it's playing and disliked
+    public func showRating(_ rating: Rating, of id: String) {
+        if settings.ratings[id] != rating { settings.ratings[id] = rating }
+        guard id == current?.id else { return }
+        ratingGeneration += 1
+        self.rating = rating
+        if rating == .dislike { skip(past: id) }
+    }
+
+    /// Undone unless rated again meanwhile, and on the player unless it has moved on
+    public func putBackRating(_ before: Rating, over rating: Rating, of id: String) {
+        guard settings.ratings[id] == rating else { return }
+        settings.ratings[id] = before
+        if current?.id == id, self.rating == rating { self.rating = before }
+    }
+
+    /// Shows what this session or the song's list knows while its own lookup waits, the old account's never
+    func resetRating(to track: Track?) {
+        ratingGeneration += 1
+        let known: Rating = signedIn ? track.map { settings.rating(of: $0) } ?? Rating.none : Rating.none
+        if rating != known { rating = known }
+        ratingLoad?.cancel()
+    }
+
+    /// Sends `rating` in tap order, so loves follow it, answering YouTube's refusal; a finished task frees the one it waited on
+    public func sendRating(_ rating: Rating, of track: Track, before: Rating, playing: Bool) -> Task<(any Error)?, Never> {
+        let music = music
+        let previous = settings.value.lastFMLove ? lastRating : nil
+        let sent = Task { [weak self] () -> (any Error)? in
+            _ = await previous?.value
+            do {
+                try await music.rate(videoId: track.id, rating)
+            } catch {
+                return error
+            }
+            guard let self else { return nil }
+            libraryRevision += 1
+            downloads.rated(track, rating)
+            // A song not playing may have been liked unseen, so any other rating unloves it, harmless if it wasn't
+            if rating == .like || before == .like || !playing { recorder.love(track, rating == .like) }
+            return nil
+        }
+        lastRating = sent
+        return sent
     }
 
     /// After signing in to Spotify or out, which changes what moving art a song has.
@@ -85,14 +127,14 @@ extension PlayerController {
         persistSoon()
         if newSong {
             exhaustedAutoplaySeed = nil
+            // The engine drops it as the song loads
+            (loopStart, loopEnd) = (nil, nil)
             cancelPrefetchLyrics(except: track.id)
             if immediate {
                 loadRating(of: track.id)
             } else {
-                // Clear the old song's rating now, then fetch the new one once sound starts
-                ratingGeneration += 1
-                if rating != .none { rating = .none }
-                ratingLoad?.cancel()
+                // Drop the old song's rating now, then fetch the new one once sound starts
+                resetRating(to: track)
                 owedRating = signedIn ? ratingGeneration : nil
             }
             lyricsLoad?.cancel()
@@ -349,17 +391,28 @@ extension PlayerController {
     }
 
     func loadRating(of id: String) {
-        ratingGeneration += 1
-        if rating != .none { rating = .none }
-        ratingLoad?.cancel()
+        let track = current?.id == id ? current : nil
+        resetRating(to: track)
         guard signedIn else { return }
+        let listed = track?.rating ?? Rating.none
         let generation = ratingGeneration
         let music = music
         ratingLoad = Task { [weak self] in
             let result = await Result { try await music.rating(videoId: id) }
             guard let self, ratingGeneration == generation else { return }
             switch result {
-            case .success(let found): if rating != found { rating = found }
+            case .success(let asked):
+                // YouTube still has the like a held unlike took
+                let found = heldUnlikes[id] == nil ? asked : Rating.none
+                if rating != found { rating = found }
+                // Kept only when its list was wrong, so the map stays small
+                if found != listed || settings.ratings[id] != nil { settings.ratings[id] = found }
+                if found == .dislike, settings.value.skipDisliked {
+                    // Catches songs whose rows didn't say, unless picked by hand
+                    let blocked = Blocked(songs: [id])
+                    downloads.leaveOut(blocked)
+                    if id != pickedId { leaveOutBlocked(blocked) }
+                }
             case .failure(let error): Logger.playback.debug("could not load the song's rating: \(sentence(for: error), privacy: .public)")
             }
         }

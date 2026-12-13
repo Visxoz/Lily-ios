@@ -57,6 +57,9 @@ struct MiniPlayer: View {
             .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: docked ? 0 : height / 2)) }
             .onTapGesture { app.sheet = .nowPlaying }
             .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
+            // Long press likes or queues the song without opening Now Playing
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu { TrackMenu(track: track) }
             .haptic(.skip, trigger: skips)
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }

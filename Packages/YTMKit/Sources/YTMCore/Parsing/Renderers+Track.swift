@@ -54,6 +54,7 @@ extension Renderers {
         if context.entries { track.setVideoId = renderer["playlistItemData", "playlistSetVideoId"].string }
         if track.isUpload { track.uploadEntity = uploadEntity(in: renderer) }
         track.published = dated?.day
+        track.rating = Rating(menu: renderer["menu"])
         return track
     }
 

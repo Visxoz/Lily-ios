@@ -144,6 +144,31 @@ private let homePage = #"""
         #expect(!String(decoding: clean, as: UTF8.self).contains("explicit"), "older builds decode it")
     }
 
+    @Test func readsARowsLikeAndSavesItOnlyWhenSet() throws {
+        func rating(_ status: String) throws -> Rating? {
+            let row = try json(#"""
+            {"playlistItemData":{"videoId":"TjsfgUkT0eg"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}],
+             "menu":{"menuRenderer":{"topLevelButtons":[{"buttonRenderer":{}},{"likeButtonRenderer":{"likeStatus":"\#(status)"}}]}}}
+            """#)
+            return Renderers.track(row)?.rating
+        }
+        #expect(try rating("LIKE") == .like)
+        #expect(try rating("DISLIKE") == .dislike)
+        #expect(try rating("INDIFFERENT") == Rating.none)
+        let bare = try json(#"{"playlistItemData":{"videoId":"v1"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}]}"#)
+        #expect(Renderers.track(bare)?.rating == Rating.none, "no like button, no rating")
+        let panel = try json(#"""
+        {"videoId":"TjsfgUkT0eg","title":{"runs":[{"text":"Track"}]},
+         "menu":{"menuRenderer":{"topLevelButtons":[{"likeButtonRenderer":{"likeStatus":"LIKE"}}]}}}
+        """#)
+        #expect(Renderers.queueTrack(panel, language: InnerTube.english)?.rating == .like, "a queue item's too")
+
+        var track = Track(id: "v1", title: "Track")
+        #expect(!String(decoding: try JSONEncoder().encode(track), as: UTF8.self).contains("rated"), "no rating, nothing saved")
+        track.rating = .dislike
+        #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(track)).rating == .dislike)
+    }
+
     @Test func composesCardSubtitlesAsYTMNative() throws {
         let album = try json(#"""
         {"flexColumns":[

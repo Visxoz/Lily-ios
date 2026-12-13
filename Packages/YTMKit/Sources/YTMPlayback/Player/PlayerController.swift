@@ -110,6 +110,9 @@ public struct MotionClip: Sendable {
     public internal(set) var beatModel = BeatModelState.absent
     /// The Cast device playing in the phone's place, nil while the phone plays
     public internal(set) var casting: Casting?
+    /// The A-B loop's edges on the current song, set one at a time; it laps once it has an end
+    public internal(set) var loopStart: Double?
+    public internal(set) var loopEnd: Double?
     @ObservationIgnored var castLink: CastLink?
     @ObservationIgnored var castOpening: Task<Void, Never>?
     /// Low Power Mode or a hot phone, only ever set with the system hooked up
@@ -199,12 +202,18 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var autoplayTriedGeneration: UInt64?
     /// Seed whose autoplay radio returned zero new tracks, so Next tap doesn't ask again
     @ObservationIgnored var exhaustedAutoplaySeed: String?
+    /// A queue removal's Undo, which autoplay and Smart Shuffle wait out rather than refuse it
+    @ObservationIgnored var undoHold: (revision: Int, until: ContinuousClock.Instant)?
     @ObservationIgnored var skipping = SegmentSkipping()
     @ObservationIgnored let segmentSaving = Debounce()
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
     @ObservationIgnored var ratingGeneration: UInt64 = 0
     /// The latest rating sent, which the next waits on while Last.fm loves are on
-    @ObservationIgnored var lastRating: Task<Void, Never>?
+    @ObservationIgnored var lastRating: Task<(any Error)?, Never>?
+    /// Unlikes waiting out the app's Undo, by video ID, so rating the song again settles them
+    @ObservationIgnored public var heldUnlikes: [String: UUID] = [:]
+    /// The song last chosen by hand, which a dislike found later never skips
+    @ObservationIgnored var pickedId: String?
     /// Block AI music's failed loads in a row
     @ObservationIgnored var aiArtistsFailures = 0
     /// Block AI music's next load, nil while off or loading
@@ -423,7 +432,8 @@ public struct MotionClip: Sendable {
     func onTick() {
         syncPremiumStatus()
         guard let position = countHeard() else { return }
-        if current?.isEpisode == true { keepEpisodeEachMinute() }
+        if let current, EpisodeMemory.keeps(current, length: playback.duration) { keepEpisodeEachMinute() }
+        if undoHold != nil, !holdsUndo { undoHoldEnded() }
         updateGapless(at: position)
         extendWithRadioIfEnding(at: position)
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)
@@ -591,9 +601,11 @@ public struct MotionClip: Sendable {
         playback.extending = false
     }
 
-    /// A chosen song gets a real try despite a refusal within the hour
+    /// A chosen song gets a real try despite a refusal within the hour, or a dislike found as it plays
     func forgetCurrentRefusal() {
-        if let id = queue.current?.id { chooser.forgetRefusal(of: id) }
+        guard let id = queue.current?.id else { return }
+        chooser.forgetRefusal(of: id)
+        pickedId = id
     }
 }
 

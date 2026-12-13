@@ -51,9 +51,11 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     private var explicit: Bool?
     /// An episode's day, which a show's sort goes by, saved only when known
     var published: Date?
+    /// The account's rating as its list said, saved only when set; this session's ratings beat it
+    private var rated: Rating?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode, showId, explicit, published
+        case id, title, artists, album, duration, thumbnail, trackNumber, isVideo, upload, episode, showId, explicit, published, rated
     }
 
     public init(
@@ -79,6 +81,11 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     public var isUpload: Bool { upload == true }
 
     public var isExplicit: Bool { explicit == true }
+
+    public var rating: Rating {
+        get { rated ?? Rating.none }
+        set { rated = newValue == .none ? nil : newValue }
+    }
 
     /// Never scrobbled, counted in Replay or seeding a radio
     public var isEpisode: Bool { episode != nil }

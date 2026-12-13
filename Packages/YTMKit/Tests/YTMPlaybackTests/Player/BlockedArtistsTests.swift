@@ -273,6 +273,8 @@ struct BlockedArtistsTests {
     @Test func turningBlockAIOffForgetsTheList() async throws {
         let rig = Rig()
         try keepAIList(in: rig)
+        // Off, as skipping disliked songs, on by default, is a block of its own
+        rig.settings.value.skipDisliked = false
         rig.settings.value.blockAI = true
         await rig.player.start()
         await rig.player.aiArtistsLoad?.value
