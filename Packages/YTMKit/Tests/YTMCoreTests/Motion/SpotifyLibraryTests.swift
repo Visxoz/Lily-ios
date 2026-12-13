@@ -147,3 +147,43 @@ import Testing
         #expect(empty.items.isEmpty && !empty.cut, "an empty playlist is no failure")
     }
 }
+
+// MARK: - Links
+
+private let id = "37i9dQZF1DXcBWIGoYBM5M"
+
+extension SpotifyLibraryTests {
+    @Test(arguments: [
+        "https://open.spotify.com/playlist/\(id)",
+        "https://open.spotify.com/playlist/\(id)?si=a1b2c3d4e5f6",
+        "https://open.spotify.com/intl-de/playlist/\(id)?si=x",
+        "spotify:playlist:\(id)",
+        "  \n https://open.spotify.com/playlist/\(id)\t ",
+    ])
+    func readsAPlaylistLink(_ link: String) {
+        #expect(SpotifyPlaylist.uri(link: link) == "spotify:playlist:\(id)")
+    }
+
+    @Test(arguments: [
+        "https://open.spotify.com/album/\(id)",
+        "https://open.spotify.com/track/\(id)",
+        "https://open.spotify.com/playlist/\(id.dropLast())",
+        "https://open.spotify.com/playlist/\(id)A",
+        "spotify:playlist:\(id.dropLast())",
+        "https://example.com/playlist/\(id)",
+        "https://open.spotify.com.example.com/playlist/\(id)",
+        "http://open.spotify.com/playlist/\(id)",
+        "https://spotify.link/AbCdEfGhIjK",
+        "spotify:album:\(id)",
+        "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5-",
+        "",
+    ])
+    func passesOverAnythingButAPlaylistLink(_ link: String) {
+        #expect(SpotifyPlaylist.uri(link: link) == nil)
+    }
+
+    @Test func namesALinkedPlaylistAsAsked() throws {
+        let linked = try #require(SpotifyPlaylist(link: "spotify:playlist:\(id)", name: "Shared"))
+        #expect(linked == SpotifyPlaylist(uri: "spotify:playlist:\(id)", name: "Shared", count: nil))
+    }
+}

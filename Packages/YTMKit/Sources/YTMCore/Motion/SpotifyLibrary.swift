@@ -10,6 +10,34 @@ public struct SpotifyPlaylist: Hashable, Identifiable, Sendable {
     public var id: String { uri }
 }
 
+extension SpotifyPlaylist {
+    /// A shared playlist from a pasted link, which names it no further
+    public init?(link text: String, name: String) {
+        guard let uri = Self.uri(link: text) else { return nil }
+        self.init(uri: uri, name: name, count: nil)
+    }
+
+    /// An `open.spotify.com/playlist/` link or `spotify:playlist:` URI as the URI, nil for anything else
+    static func uri(link text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "spotify:playlist:"
+        let id: Substring
+        if text.hasPrefix(prefix) {
+            id = text.dropFirst(prefix.count)
+        } else {
+            // `spotify.link` short links are passed over, as resolving one asks a host outside the allowlist
+            guard let link = URLComponents(string: text), link.scheme == "https", link.host == "open.spotify.com" else { return nil }
+            var path = link.path.split(separator: "/")[...]
+            if path.first?.hasPrefix("intl-") == true { path = path.dropFirst() }
+            guard path.count == 2, path.first == "playlist", let last = path.last else { return nil }
+            id = last
+        }
+        guard id.utf8.count == 22, id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) })
+        else { return nil }
+        return prefix + id
+    }
+}
+
 extension MotionArtwork {
     public func spotifyPlaylists() async throws -> [SpotifyPlaylist] {
         try await canvas.playlists()

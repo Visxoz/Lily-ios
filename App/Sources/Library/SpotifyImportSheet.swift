@@ -17,6 +17,24 @@ struct SpotifyImportSheet: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .sheetChrome("Import playlist", dismiss: dismiss, theme: theme)
+                .toolbar {
+                    // Signed in once the library has loaded
+                    if let playlists {
+                        ToolbarItem(placement: .primaryAction) {
+                            if let chosen, !playlists.contains(chosen) {
+                                ProgressView()
+                                    .tint(theme.textSecondary)
+                            } else {
+                                // The system's own button pastes without the Allow Paste alert
+                                PasteButton(payloadType: String.self) { strings in
+                                    Task { @MainActor in paste(strings.first ?? "") }
+                                }
+                                .labelStyle(.iconOnly)
+                                .disabled(chosen != nil)
+                            }
+                        }
+                    }
+                }
         }
         .presentationDetents([.medium, .large])
         .task { await load() }
@@ -77,6 +95,16 @@ struct SpotifyImportSheet: View {
         await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
             playlists = try await MotionArtwork.shared.spotifyPlaylists()
         }
+    }
+
+    /// A shared playlist read as a listed one is, named for the import sheet to rename
+    private func paste(_ link: String) {
+        // A row tapped since the paste began keeps its read
+        guard chosen == nil else { return }
+        guard let linked = SpotifyPlaylist(link: link, name: String(localized: "Spotify playlist")) else {
+            return app.showToast("Copy a Spotify playlist link first")
+        }
+        chosen = linked
     }
 
     private func read() async {
