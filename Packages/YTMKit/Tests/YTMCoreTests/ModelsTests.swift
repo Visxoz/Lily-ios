@@ -49,6 +49,14 @@ import Testing
     #expect(!Blocked().has(listed) && !Blocked(disliked: [:]).isEmpty, "on with nothing rated still reads rows")
 }
 
+@Test func leavesSongsYouTubeLabelsAIOutUnlessTheirArtistIsSpared() {
+    let artist = ArtistRef(id: "UC1", name: "Aria Vale")
+    let tagged = Track(id: "t", title: "", artists: [artist])
+    let blocked = Blocked(tagged: ["t"])
+    #expect(!blocked.isEmpty && blocked.has(tagged) && !blocked.has(Track(id: "c", title: "", artists: [artist])))
+    #expect(!Blocked(spared: [artist], tagged: ["t"]).has(tagged))
+}
+
 @Test func badgesPremiumFormatsAtTheirNominalBitrate() throws {
     let url = try #require(URL(string: "https://r1.googlevideo.com/x"))
     func badge(_ itag: Int, _ codec: AudioCodec, _ bitrate: Int) -> String {

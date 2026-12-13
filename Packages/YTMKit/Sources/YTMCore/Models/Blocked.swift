@@ -43,12 +43,14 @@ public struct Blocked: Sendable {
     let songs: Set<String>
     /// This session's ratings, which beat a row's own, while disliked songs are skipped; nil when they aren't
     let disliked: [String: Rating]?
-    /// Exempt from `listed` alone, so one blocked by hand stays blocked
+    /// Exempt from `listed` and `tagged` alone, so one blocked by hand stays blocked
     let spared: [ArtistRef]
+    /// Video IDs YouTube labels AI
+    let tagged: Set<String>
 
     public init(
         artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = [],
-        disliked: [String: Rating]? = nil, spared: [ArtistRef] = []
+        disliked: [String: Rating]? = nil, spared: [ArtistRef] = [], tagged: Set<String> = []
     ) {
         self.artists = artists
         self.listed = listed
@@ -56,9 +58,12 @@ public struct Blocked: Sendable {
         self.songs = songs
         self.disliked = disliked
         self.spared = spared
+        self.tagged = tagged
     }
 
-    public var isEmpty: Bool { artists.isEmpty && listed == nil && !explicit && songs.isEmpty && disliked == nil }
+    public var isEmpty: Bool {
+        artists.isEmpty && listed == nil && !explicit && songs.isEmpty && disliked == nil && tagged.isEmpty
+    }
 
     /// Cheap when nothing is blocked
     public func has(_ track: Track) -> Bool {
@@ -66,6 +71,7 @@ public struct Blocked: Sendable {
         if songs.contains(track.id) { return true }
         if let disliked, (disliked[track.id] ?? track.rating) == .dislike { return true }
         if track.isBy(anyOf: artists) { return true }
+        if tagged.contains(track.id), !track.isBy(anyOf: spared) { return true }
         guard let listed else { return false }
         return track.artists.contains { artist in listed.has(artist.name) && !isSpared(artist) }
     }
