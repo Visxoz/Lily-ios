@@ -30,6 +30,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var crossfade = false
     /// Long enough to blend two songs, short enough to keep most of an ending.
     public var crossfadeSeconds = 6.0
+    public var crossfadeCurve: CrossfadeCurve = .equalPower
     /// Blends tracks by their sound, in place of the crossfade.
     public var automix = false
     /// Skips blend briefly rather than cut
@@ -42,6 +43,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var pauseOnUnplug = true
     /// Pauses at zero system volume, staying paused until Play
     public var pauseAtZeroVolume = false
+    /// Opening Lily plays the last song from where it stopped
+    public var resumeOnOpen = false
     /// Songs played lately kept on the phone, past which the least recently played go.
     public var audioCacheBytes: Int64 = 500_000_000
     /// One of `speeds`, keeping the pitch
@@ -64,12 +67,14 @@ public struct Settings: Codable, Equatable, Sendable {
     public var equaliserPresets: [EqualiserPreset] = []
     /// By output device, oldest first
     public var headphoneProfiles: [HeadphoneProfile] = []
-    public var crossfeed = false
+    public var crossfeed: Crossfeed = .off
     public var widen = false
     public var mono = false
     /// From -1, the left side alone, to 1, the right.
     public var balance: Float = 0
     public var reverb: Reverb = .off
+    /// How much of the reverb's space is heard, 0 to 1, with 0.5 its own level
+    public var reverbMix: Float = 0.5
     /// Report songs played to the signed-in account's YouTube history.
     public var youtubeHistory = true
     /// Neither history records plays, scrobbling carries on
@@ -81,6 +86,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Liking a song loves it on Last.fm, unliking unloves it
     public var lastFMLove = false
     public var ratingButtons = true
+    /// Disliked songs are left out of what plays unless picked by hand
+    public var skipDisliked = true
     public var playerButtons: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
     public var look: Look = .black
     public var accent: Accent = .lily
@@ -131,6 +138,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var albumsByArtist = false
     /// Each Library list's order, Recently added until chosen
     public var librarySorts: [LibraryList: LibrarySort] = [:]
+    /// Playlists' and albums' song orders by ID, latest first, at most `maxListSorts`
+    public private(set) var listSorts: [ListSort] = []
+    static let maxListSorts = 100
     public var libraryLayout = LibraryLayout.grid
     /// Shows listed oldest first by playlist ID, the rest newest first
     public var oldestFirstShows: Set<String> = []
@@ -302,6 +312,14 @@ public struct Settings: Codable, Equatable, Sendable {
         return pinning
     }
 
+    /// Remembers `id`'s order first, dropping the oldest past the cap; its own order is just forgotten
+    public mutating func setListSort(_ id: String, by sort: LibrarySort, reversed: Bool) {
+        listSorts.removeAll { $0.id == id }
+        guard sort != .added || reversed else { return }
+        listSorts.insert(ListSort(id: id, by: sort, reversed: reversed), at: 0)
+        if listSorts.count > Self.maxListSorts { listSorts.removeLast(listSorts.count - Self.maxListSorts) }
+    }
+
     /// By handle, as two accounts of one person may share a name; by name only between accounts without channels.
     private static func same(_ a: Account, _ b: Account) -> Bool {
         a.handle == nil && b.handle == nil ? a.name == b.name : a.handle == b.handle
@@ -329,6 +347,7 @@ public struct Settings: Codable, Equatable, Sendable {
         }
         file.read(&crossfade, .crossfade)
         file.read(&crossfadeSeconds, .crossfadeSeconds)
+        file.read(&crossfadeCurve, .crossfadeCurve)
         // Outside the lengths offered, the nearer end of them.
         crossfadeSeconds = min(max(crossfadeSeconds, Self.crossfadeLengths[0]), Self.crossfadeLengths[Self.crossfadeLengths.count - 1])
         file.read(&automix, .automix)
@@ -338,6 +357,7 @@ public struct Settings: Codable, Equatable, Sendable {
         if let categories: [SegmentCategory] = file.readEach(.skipSegments) { skipSegments = Set(categories) }
         file.read(&pauseOnUnplug, .pauseOnUnplug)
         file.read(&pauseAtZeroVolume, .pauseAtZeroVolume)
+        file.read(&resumeOnOpen, .resumeOnOpen)
         file.read(&audioCacheBytes, .audioCacheBytes) { Self.audioCacheSizes.contains($0) }
         file.read(&speed, .speed) { Self.speeds.contains($0) }
         file.read(&autoplay, .autoplay)
@@ -360,17 +380,24 @@ public struct Settings: Codable, Equatable, Sendable {
             headphoneProfiles = Array(profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles))
         }
         file.read(&crossfeed, .crossfeed)
+        // Older versions kept it as on or off, which is Medium or Off.
+        if let on = try? file.decodeIfPresent(Bool.self, forKey: .crossfeed) {
+            crossfeed = on ? .medium : .off
+        }
         file.read(&widen, .widen)
         file.read(&mono, .mono)
         file.read(&balance, .balance)
         balance = min(max(balance, -1), 1)
         file.read(&reverb, .reverb)
+        file.read(&reverbMix, .reverbMix)
+        reverbMix = min(max(reverbMix, 0), 1)
         file.read(&youtubeHistory, .youtubeHistory)
         file.read(&historyPaused, .historyPaused)
         file.read(&playCountsAfter, .playCountsAfter) { Self.playCountDelays.contains($0) }
         file.read(&scrobblePercent, .scrobblePercent) { Self.scrobblePercents.contains($0) }
         file.read(&lastFMLove, .lastFMLove)
         file.read(&ratingButtons, .ratingButtons)
+        file.read(&skipDisliked, .skipDisliked)
         // Over the cap, the first shown
         if let actions: [PlayerAction] = file.readEach(.playerButtons) {
             playerButtons = Set(PlayerAction.allCases.filter(actions.contains).prefix(Self.maxPlayerButtons))
@@ -422,6 +449,13 @@ public struct Settings: Codable, Equatable, Sendable {
         // Before the sorts it ordered Library's albums too, read from the file alone, never a restore's base
         if !file.contains(.librarySorts), (try? file.decodeIfPresent(Bool.self, forKey: .albumsByArtist)) == true {
             librarySorts[.albums] = .artist
+        }
+        // Orders lists don't offer, their own and repeated IDs dropped
+        if let sorts: [ListSort] = file.readEach(.listSorts) {
+            var seen = Set<String>()
+            listSorts = Array(sorts.filter {
+                LibrarySort.listSorts.contains($0.by) && ($0.by != .added || $0.reversed) && seen.insert($0.id).inserted
+            }.prefix(Self.maxListSorts))
         }
         file.read(&libraryLayout, .libraryLayout)
         file.read(&oldestFirstShows, .oldestFirstShows)

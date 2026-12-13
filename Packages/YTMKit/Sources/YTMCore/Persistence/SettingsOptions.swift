@@ -85,7 +85,10 @@ public enum SwipeAction: String, Codable, CaseIterable, Sendable {
 
 /// A Library list's order, Recently added being YouTube's own
 public enum LibrarySort: String, Codable, CaseIterable, Sendable {
-    case added, title, artist, year
+    case added, title, artist, year, album, duration
+
+    /// What a playlist's or album's songs offer, Default being its own order
+    public static let listSorts: [LibrarySort] = [.added, .title, .artist, .album, .duration]
 
     public var name: String {
         switch self {
@@ -93,8 +96,22 @@ public enum LibrarySort: String, Codable, CaseIterable, Sendable {
         case .title: String(localized: "A to Z")
         case .artist: String(localized: "Artist")
         case .year: String(localized: "Release year")
+        case .album: String(localized: "Album")
+        case .duration: String(localized: "Duration")
         }
     }
+
+    /// On a playlist or album, whose own order isn't when its songs were added
+    public var listName: String {
+        self == .added ? String(localized: "Default") : name
+    }
+}
+
+/// A playlist's or album's song order, kept only when not its own
+public struct ListSort: Codable, Hashable, Sendable {
+    public let id: String
+    public let by: LibrarySort
+    public let reversed: Bool
 }
 
 /// Skip leaves explicit songs out of what plays as blocked artists are, Hide takes them off pages too
@@ -139,6 +156,35 @@ public enum Reverb: String, Codable, CaseIterable, Sendable {
         case .room: String(localized: "Room")
         case .hall: String(localized: "Hall")
         case .cathedral: String(localized: "Cathedral")
+        }
+    }
+}
+
+/// How much of each side's bass is fed into the other, weakest first
+public enum Crossfeed: String, Codable, CaseIterable, Sendable {
+    case off, light, medium, strong
+
+    public var name: String {
+        switch self {
+        case .off: String(localized: "Off")
+        // Own keys, as the theme's "Light" translates as a colour
+        case .light: String(localized: "crossfeed.light", defaultValue: "Light", comment: "Crossfeed strength")
+        case .medium: String(localized: "crossfeed.medium", defaultValue: "Medium", comment: "Crossfeed strength")
+        case .strong: String(localized: "crossfeed.strong", defaultValue: "Strong", comment: "Crossfeed strength")
+        }
+    }
+}
+
+/// How a crossfade trades one song's level for the next's
+public enum CrossfadeCurve: String, Codable, CaseIterable, Sendable {
+    case equalPower = "equalpower"
+    case linear, smooth
+
+    public var name: String {
+        switch self {
+        case .equalPower: String(localized: "Equal power")
+        case .linear: String(localized: "Linear")
+        case .smooth: String(localized: "Smooth")
         }
     }
 }

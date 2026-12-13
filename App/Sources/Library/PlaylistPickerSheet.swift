@@ -112,9 +112,10 @@ struct PlaylistPickerSheet: View {
             (title: playlist.title, run: {
                 // YouTube's IDs are never UUIDs
                 if let local = UUID(uuidString: playlist.id) { return try app.addLocally(tracks, to: local) }
-                try await app.api.addMissing(to: playlist.id, videoIds: ids)
+                let added = try await app.api.addMissing(to: playlist.id, videoIds: ids)
                 // Shown afresh, with the song, when next opened.
                 app.forget(.playlist(playlist.id))
+                app.recount(playlist.id, by: added, art: tracks.first { !$0.isUpload }?.thumbnail)
             })
         }
         if let new {

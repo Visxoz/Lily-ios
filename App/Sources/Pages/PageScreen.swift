@@ -9,7 +9,10 @@ struct PageScreen: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        PageBody(route: route, app: app)
+        // A mood chip swaps Home's feed in place, each with its own model
+        let shown = route == .home && app.isSignedIn ? app.homeMood.map(Route.homeMood) ?? route : route
+        PageBody(route: shown, app: app)
+            .id(shown)
     }
 }
 
@@ -65,9 +68,17 @@ private struct PageBody: View {
                 model.rearrange(in: app)
                 model.drainIfNeeded(in: app)
             }
+            .onChange(of: app.listSort(on: route)) {
+                model.rearrange(in: app)
+                model.drainIfNeeded(in: app)
+            }
             // Marks read only while hiding, as they change each minute an episode plays
             .onChange(of: hiddenListened) { model.rearrange(in: app) }
             .onChange(of: startedEpisodes) { model.rearrange(in: app) }
+            // Here, not in the model, as its init runs mid-body; kept over a mood's feed, which lists none
+            .onChange(of: route == .home ? model.page?.chips : nil, initial: true) { _, chips in
+                if let chips, !chips.isEmpty, chips != app.homeChips { app.homeChips = chips }
+            }
             .toolbar { toolbarItems }
     }
 
@@ -162,6 +173,9 @@ private struct PageBody: View {
         if route.listsNewReleases && route != .explore && app.isSignedIn {
             ToolbarItem(placement: .topBarTrailing) { ReleasesMenu { Image(icon: .filter) } }
         }
+        if let id = sortableList {
+            ToolbarItem(placement: .topBarTrailing) { ListSortMenu(id: id, sort: app.listSort(on: route)) }
+        }
         if let show, model.sortsOldestFirst {
             ToolbarItem(placement: .topBarTrailing) { EpisodeSortMenu(show: show) }
         }
@@ -173,6 +187,12 @@ private struct PageBody: View {
     /// A show's playlist ID, nil on other pages so they never read the shows' orders
     private var show: String? {
         if case .podcast(let id) = route { id } else { nil }
+    }
+
+    /// A playlist's or album's ID while it has songs to order
+    private var sortableList: String? {
+        guard let id = route.listID, case .tracks(let shown)? = model.page?.sections.first, shown.tracks.count > 1 else { return nil }
+        return id
     }
 
     private var oldestFirst: Bool? {
@@ -210,6 +230,30 @@ private struct EpisodeSortMenu: View {
                 app.settings.value.oldestFirstShows = shows
             }
         ) { _ in Image(icon: .sort) }
+    }
+}
+
+/// A playlist's or album's song order, kept in Settings by its ID; a new order starts unreversed
+private struct ListSortMenu: View {
+    let id: String
+    let sort: ListSort?
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let by = sort?.by ?? .added
+        Menu {
+            Picker(selection: Binding { by } set: { if $0 != by { app.settings.value.setListSort(id, by: $0, reversed: false) } }) {
+                ForEach(LibrarySort.listSorts, id: \.self) { Text($0.listName).tag($0) }
+            } label: {
+                Text("Sort by")
+            }
+            Toggle("Reverse order", isOn: Binding { sort?.reversed == true } set: { app.settings.value.setListSort(id, by: by, reversed: $0) })
+        } label: {
+            Image(icon: .sort)
+        }
+        .accessibilityLabel("Sort by")
+        .accessibilityValue(sort?.reversed == true ? String(localized: "\(by.listName), reversed") : by.listName)
     }
 }
 

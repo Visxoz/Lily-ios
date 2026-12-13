@@ -221,6 +221,21 @@ extension Page {
         return page
     }
 
+    /// A playlist's or album's songs, its first section, in the order chosen once whole
+    public func sorted(_ sort: ListSort) -> Page {
+        guard more == nil, case .tracks(var shown)? = sections.first else { return self }
+        if sort.by != .added {
+            shown.tracks = sort.by.sorted(
+                shown.tracks[...], title: \.title, artist: \.artistNames, year: { _ in nil }, album: { $0.album?.name ?? "" },
+                trackNumber: \.trackNumber, length: \.duration
+            )
+        }
+        if sort.reversed { shown.tracks.reverse() }
+        var page = self
+        page.sections[0] = .tracks(shown)
+        return page
+    }
+
     /// The letter reached a fraction of the way down the lone whole list of a page, only in A to Z or artist order
     public func letter(at fraction: Double, sorts: [LibraryList: LibrarySort], on route: Route) -> String? {
         guard fraction.isFinite, more == nil, sections.count == 1, let section = sections.first, section.more == nil,
@@ -245,24 +260,41 @@ private extension LibrarySort {
         return String(first).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current).uppercased()
     }
 
-    /// By title, by artist then title, or newest then by artist, none named or dated last, whatever the case, accents
-    /// or width and numbers by value, so BEYONCE and Beyoncé tie and fall to the title
+    /// By title, artist, year, album or length, missing keys last, folded so BEYONCE and Beyoncé tie; ties keep the list's order
     func sorted<Item>(
-        _ items: ArraySlice<Item>, title: (Item) -> String, artist: (Item) -> String, year: (Item) -> Int?
+        _ items: ArraySlice<Item>, title: (Item) -> String, artist: (Item) -> String, year: (Item) -> Int?,
+        album: (Item) -> String = { _ in "" }, trackNumber: (Item) -> Int? = { _ in nil }, length: (Item) -> Int? = { _ in nil }
     ) -> [Item] {
         let locale = Locale.current
         func compare(_ a: String, _ b: String) -> ComparisonResult {
             a.compare(b, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric], locale: locale)
         }
-        // Each key read once, the artist only where it counts
-        return items.map { (title: title($0), artist: self == .title ? "" : artist($0), year: self == .year ? year($0) : nil, item: $0) }
-            .sorted { a, b in
-                if a.year != b.year { return (a.year ?? .min) > (b.year ?? .min) }
-                if a.artist.isEmpty != b.artist.isEmpty { return b.artist.isEmpty }
-                let order = compare(a.artist, b.artist)
-                return order == .orderedSame ? compare(a.title, b.title) == .orderedAscending : order == .orderedAscending
+        // Each key read once, and only where it counts
+        return items.enumerated().map { at, item in
+            let named = switch self {
+            case .artist, .year: artist(item)
+            case .album: album(item)
+            case .added, .title, .duration: ""
             }
-            .map(\.item)
+            let number = switch self {
+            case .album: trackNumber(item)
+            case .duration: length(item)
+            case .added, .title, .artist, .year: Int?.none
+            }
+            let titled = self == .album || self == .duration ? "" : title(item)
+            return (title: titled, named: named, year: self == .year ? year(item) : nil, number: number, at: at, item: item)
+        }
+        .sorted { a, b in
+            if a.year != b.year { return (a.year ?? .min) > (b.year ?? .min) }
+            if a.named.isEmpty != b.named.isEmpty { return b.named.isEmpty }
+            let order = compare(a.named, b.named)
+            if order != .orderedSame { return order == .orderedAscending }
+            if a.number != b.number { return (a.number ?? .max) < (b.number ?? .max) }
+            let titles = compare(a.title, b.title)
+            // Sorting isn't promised stable
+            return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
+        }
+        .map(\.item)
     }
 }
 

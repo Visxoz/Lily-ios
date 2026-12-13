@@ -44,6 +44,24 @@ import Testing
         #expect(try roundTripped(sorted) == sorted)
     }
 
+    @Test func listSortsKeepTheLatestAndForgetTheDefault() throws {
+        let read = try settings(#"""
+        {"listSorts": [{"id": "PLa", "by": "title", "reversed": true}, {"id": "PLb", "by": "year", "reversed": false},
+         {"id": "PLa", "by": "artist", "reversed": false}, {"id": 5}, {"id": "PLc", "by": "added", "reversed": false}]}
+        """#)
+        #expect(read.listSorts == [ListSort(id: "PLa", by: .title, reversed: true)], "repeats, bad entries and orders lists lack dropped")
+        var kept = Settings()
+        for n in 0...Settings.maxListSorts { kept.setListSort("PL\(n)", by: .duration, reversed: false) }
+        #expect(kept.listSorts.count == Settings.maxListSorts)
+        #expect(kept.listSorts.first?.id == "PL\(Settings.maxListSorts)")
+        #expect(!kept.listSorts.contains { $0.id == "PL0" }, "oldest gone")
+        kept.setListSort("PL5", by: .added, reversed: false)
+        #expect(!kept.listSorts.contains { $0.id == "PL5" } && kept.listSorts.count == Settings.maxListSorts - 1)
+        kept.setListSort("PL5", by: .added, reversed: true)
+        #expect(kept.listSorts.first == ListSort(id: "PL5", by: .added, reversed: true), "its own order reversed is kept")
+        #expect(try roundTripped(kept) == kept)
+    }
+
     @Test func fillsMissingFieldsWithDefaults() throws {
         let read = try settings(#"{"look": "dark", "accent": "artwork", "shuffle": "smart"}"#)
         #expect(read.look == .dark && read.accent == .artwork && read.shuffle == .smart)
@@ -53,6 +71,8 @@ import Testing
         #expect(!read.albumsByArtist && read.librarySorts.isEmpty, "YouTube's order until chosen")
         #expect(try settings(#"{"albumsByArtist": true}"#).albumsByArtist)
         #expect(read.pauseOnUnplug, "on until turned off")
+        #expect(!read.resumeOnOpen, "off until turned on")
+        #expect(try settings(#"{"resumeOnOpen": true}"#).resumeOnOpen)
         #expect(read.haptics, "on until turned off")
         #expect(try !settings(#"{"haptics": false}"#).haptics)
         #expect(read.newReleases == .everyone, "everyone's until chosen")
@@ -73,7 +93,8 @@ import Testing
         #expect(swipes.swipeRight == SwipeAction.like && swipes.swipeLeft == SwipeAction.addToQueue, "only an offered one is kept")
         #expect(read.animatedArt == .wifi)
         #expect(try settings(#"{"animatedArt": "on"}"#).animatedArt == .on)
-        #expect(!read.crossfeed && !read.widen && !read.mono && read.balance == 0)
+        #expect(read.crossfeed == .off && !read.widen && !read.mono && read.balance == 0)
+        #expect(read.reverbMix == 0.5 && read.crossfadeCurve == .equalPower)
         #expect(Settings.crossfadeLengths.contains(read.crossfadeSeconds), "a length Settings offers")
         #expect(try roundTripped(read) == read)
     }
@@ -114,6 +135,24 @@ import Testing
         #expect(Settings().reverb == .off)
         #expect(try settings(#"{"reverb": "hall"}"#).reverb == .hall)
         #expect(try settings(#"{"reverb": "cave"}"#).reverb == .off, "not offered")
+        #expect(try settings(#"{"reverbMix": 0.8}"#).reverbMix == 0.8)
+        #expect(try settings(#"{"reverbMix": 3}"#).reverbMix == 1)
+        #expect(try settings(#"{"reverbMix": -1}"#).reverbMix == 0)
+    }
+
+    @Test func readsCrossfeedFromOlderVersions() throws {
+        #expect(try settings(#"{"crossfeed": false}"#).crossfeed == .off)
+        #expect(try settings(#"{"crossfeed": true}"#).crossfeed == .medium)
+        #expect(try settings(#"{"crossfeed": "light"}"#).crossfeed == .light)
+        var strong = Settings()
+        strong.crossfeed = .strong
+        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(strong)).crossfeed == .strong, "and its own")
+    }
+
+    @Test func keepsOnlyACrossfadeCurveSettingsOffers() throws {
+        #expect(try settings(#"{"crossfadeCurve": "smooth"}"#).crossfadeCurve == .smooth)
+        #expect(try settings(#"{"crossfadeCurve": "equalpower"}"#).crossfadeCurve == .equalPower)
+        #expect(try settings(#"{"crossfadeCurve": "sine"}"#).crossfadeCurve == .equalPower, "not offered")
     }
 
     @Test func keepsOnlyASpeedSettingsOffers() throws {

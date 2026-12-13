@@ -240,7 +240,7 @@ struct PageHeaderView: View {
                         PlaylistExportItems(title: header.title) { [api = app.api] in try await api.wholePlaylistTracks(id) }
                     }
                     if let edit {
-                        Button("Rename") { edit(.rename) }
+                        Button("Edit") { edit(.edit) }
                         Button("Remove duplicates") {
                             if let model, let count = app.duplicateCount(in: model) { edit(.duplicates(count)) }
                         }
