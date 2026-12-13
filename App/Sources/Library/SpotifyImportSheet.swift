@@ -3,12 +3,27 @@ import YTMCore
 
 /// The Spotify library's playlists, the one picked handed to the import sheet as a file's rows are
 struct SpotifyImportSheet: View {
+    private enum Selection: Equatable {
+        case listed(SpotifyPlaylist)
+        case pasted(SpotifyPlaylist)
+
+        var playlist: SpotifyPlaylist {
+            switch self {
+            case .listed(let playlist), .pasted(let playlist): playlist
+            }
+        }
+
+        var isPasted: Bool {
+            if case .pasted = self { true } else { false }
+        }
+    }
+
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var playlists: [SpotifyPlaylist]?
     /// Its songs read while set
-    @State private var chosen: SpotifyPlaylist?
+    @State private var chosen: Selection?
 
     private static let rowHeight: CGFloat = 48
 
@@ -19,9 +34,9 @@ struct SpotifyImportSheet: View {
                 .sheetChrome("Import playlist", dismiss: dismiss, theme: theme)
                 .toolbar {
                     // Signed in once the library has loaded
-                    if let playlists {
+                    if playlists != nil {
                         ToolbarItem(placement: .primaryAction) {
-                            if let chosen, !playlists.contains(chosen) {
+                            if chosen?.isPasted == true {
                                 ProgressView()
                                     .tint(theme.textSecondary)
                             } else {
@@ -44,19 +59,16 @@ struct SpotifyImportSheet: View {
     @ViewBuilder
     private var content: some View {
         if let playlists {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(playlists) { playlist in
-                        row(playlist)
-                    }
-                    if playlists.isEmpty {
-                        Text("You have no playlists on Spotify.")
-                            .scaledFont(14)
-                            .foregroundStyle(theme.textSecondary)
-                            .padding(12)
-                    }
+            PickerList {
+                ForEach(playlists) { playlist in
+                    row(playlist)
                 }
-                .padding(.horizontal, 12)
+                if playlists.isEmpty {
+                    Text("You have no playlists on Spotify.")
+                        .scaledFont(14)
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(12)
+                }
             }
         } else {
             ProgressView()
@@ -66,14 +78,14 @@ struct SpotifyImportSheet: View {
     }
 
     private func row(_ playlist: SpotifyPlaylist) -> some View {
-        Button { chosen = playlist } label: {
+        Button { chosen = .listed(playlist) } label: {
             HStack(spacing: 12) {
                 Text(plain: "\(playlist.name)")
                     .scaledFont(14)
                     .foregroundStyle(theme.text)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if chosen == playlist {
+                if chosen == .listed(playlist) {
                     ProgressView()
                         .tint(theme.textSecondary)
                 } else if let count = playlist.count {
@@ -104,24 +116,24 @@ struct SpotifyImportSheet: View {
         guard let linked = SpotifyPlaylist(link: link, name: String(localized: "Spotify playlist")) else {
             return app.showToast("Copy a Spotify playlist link first")
         }
-        chosen = linked
+        chosen = .pasted(linked)
     }
 
     private func read() async {
-        guard let chosen else { return }
+        guard let playlist = chosen?.playlist else { return }
         do {
-            let (rows, cut) = try await MotionArtwork.shared.spotifyRows(of: chosen)
+            let (rows, cut) = try await MotionArtwork.shared.spotifyRows(of: playlist)
             // Closed as the last page landed
             guard !Task.isCancelled else { return }
             guard !rows.isEmpty else {
-                app.showToast("Found no songs in \u{201C}\(chosen.name)\u{201D}")
-                self.chosen = nil
+                app.showToast("Found no songs in \u{201C}\(playlist.name)\u{201D}")
+                chosen = nil
                 return
             }
-            app.sheet = .importPlaylist(PlaylistFile(name: chosen.name, rows: rows, cut: cut))
+            app.sheet = .importPlaylist(PlaylistFile(name: playlist.name, rows: rows, cut: cut))
         } catch let error where !Task.isCancelled {
             app.showToast("\(sentence(for: error))")
-            self.chosen = nil
+            chosen = nil
         } catch {
             // Closed while reading
         }

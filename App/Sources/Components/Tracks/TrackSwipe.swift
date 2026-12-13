@@ -38,8 +38,17 @@ struct TrackSwipe: ViewModifier {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    /// Non-observed drag cache so `begins` and direction tracking trigger no extra redraws
+    private final class SwipeState {
+        var sign = 0
+        var swipe: Swipe?
+    }
+
     /// The finger's distance across, zero at rest
     @State private var drag: CGFloat = 0
+    /// Updated only when the shown swipe icon changes while dragging
+    @State private var activeIcon: Icon?
+    @State private var state = SwipeState()
     @State private var swipes = 0
 
     func body(content: Content) -> some View {
@@ -50,7 +59,7 @@ struct TrackSwipe: ViewModifier {
             content
                 .offset(x: SidewaysPan.resisted(drag, within: Self.reach * 1.5))
                 .background {
-                    if drag != 0, let icon = swipe(drag)?.icon {
+                    if drag != 0, let icon = activeIcon {
                         // Aligned on the icon so it keeps its side while fading out
                         IconView(icon: icon, size: 22, colour: abs(drag) < Self.reach ? theme.textSecondary : theme.accent)
                             .opacity(min(abs(drag) / Self.reach, 1))
@@ -63,11 +72,32 @@ struct TrackSwipe: ViewModifier {
                     SidewaysPan(
                         // Clearly sideways only, so a diagonal flick while scrolling queues nothing
                         begins: { velocity, from in
-                            abs(velocity.x) > 2 * abs(velocity.y) && swipe(velocity.x) != nil
-                                && (velocity.x < 0 || from >= Self.backSwipeEdge)
+                            guard abs(velocity.x) > 2 * abs(velocity.y),
+                                  velocity.x < 0 || from >= Self.backSwipeEdge,
+                                  let resolved = swipe(velocity.x)
+                            else { return false }
+                            state.sign = velocity.x < 0 ? -1 : 1
+                            state.swipe = resolved
+                            return true
                         },
-                        moved: { x in drag = swipe(x) == nil ? 0 : x },
-                        ended: { x, _ in ended(swipe(x), past: abs(x) >= Self.reach) }
+                        moved: { x in
+                            let sign = x < 0 ? -1 : (x > 0 ? 1 : 0)
+                            if sign != 0, sign != state.sign {
+                                state.sign = sign
+                                state.swipe = swipe(x)
+                            }
+                            let nextIcon = state.swipe?.icon
+                            if activeIcon != nextIcon { activeIcon = nextIcon }
+                            drag = state.swipe == nil ? 0 : x
+                        },
+                        ended: { x, _ in
+                            state.sign = 0
+                            state.swipe = nil
+                            if activeIcon != nil { activeIcon = nil }
+                            let past = abs(x) >= Self.reach
+                            // Checked live on release in case a download finished mid-drag
+                            ended(past ? swipe(x) : nil, past: past)
+                        }
                     )
                 )
                 .haptic(.impact, trigger: swipes)
@@ -76,6 +106,9 @@ struct TrackSwipe: ViewModifier {
 
     /// The swipe the way `x` points, Download decided now so the row only follows downloads while dragged
     private func swipe(_ x: CGFloat) -> Swipe? {
+        if !track.isEpisode {
+            return offered(x < 0 ? app.swipes.left : app.swipes.right, swiped: true)
+        }
         let live = sides(swiped: true)
         return x < 0 ? live.left : live.right
     }

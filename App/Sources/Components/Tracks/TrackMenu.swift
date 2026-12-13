@@ -94,7 +94,7 @@ struct TrackLibraryMenu: View {
         // Signed out, to the phone's own playlists
         Button("Save to playlist") { app.addToPlaylist(track) }
         if app.isSignedIn {
-            PinItem(card: Card(song: track))
+            if app.canPin { PinItem(card: Card(song: track)) }
             if let ownPlaylist {
                 Button("Remove from playlist") { app.removeFromPlaylist(track, in: ownPlaylist) }
             }

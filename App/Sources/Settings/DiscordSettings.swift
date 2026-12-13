@@ -16,7 +16,7 @@ struct DiscordRow: View {
         guard let user = app.discordUser else {
             return "Shows what you're listening to on your Discord profile."
         }
-        if !app.settings.value.discordEnabled {
+        if !app.discordPreferences.enabled {
             return "Connected as \(user.displayName), off."
         }
         return switch app.discordState {
@@ -51,15 +51,7 @@ struct DiscordScreen: View {
                 )
                 .disabled(signedOut)
                 SettingRow(label: "Show in status", detail: displayDetail(settings.value.discordDisplay), stacked: true) {
-                    ChoicePills(
-                        choices: [
-                            (DiscordDisplayStyle.song, "Song"),
-                            (.artist, "Artist"),
-                            (.app, "Lily"),
-                            (.youtubeMusic, "YouTube Music")
-                        ],
-                        selection: $settings.value.discordDisplay
-                    )
+                    ChoicePills(choices: Self.displayChoices, selection: $settings.value.discordDisplay)
                 }
                 .disabled(off)
                 ToggleRow(
@@ -83,10 +75,7 @@ struct DiscordScreen: View {
             }
             SettingSection(title: "Customise") {
                 SettingRow(label: "Status", detail: "Your Discord availability while Lily is connected.", stacked: true) {
-                    ChoicePills(
-                        choices: [(DiscordStatus.online, "Online"), (.idle, "Idle"), (.dnd, "Do Not Disturb")],
-                        selection: $settings.value.discordStatus
-                    )
+                    ChoicePills(choices: Self.statusChoices, selection: $settings.value.discordStatus)
                 }
                 .disabled(off)
                 DiscordAppNameRow(name: $settings.value.discordAppName)
@@ -99,6 +88,14 @@ struct DiscordScreen: View {
         .onAppear { if indexing == nil { app.setDiscordSettingsVisible(true) } }
         .onDisappear { if indexing == nil { app.setDiscordSettingsVisible(false) } }
     }
+
+    private static let displayChoices = SettingChoices<DiscordDisplayStyle>([
+        (.song, "Song"),
+        (.artist, "Artist"),
+        (.app, "Lily"),
+        (.youtubeMusic, "YouTube Music")
+    ])
+    private static let statusChoices = SettingChoices<DiscordStatus>([(.online, "Online"), (.idle, "Idle"), (.dnd, "Do Not Disturb")])
 
     private func displayDetail(_ style: DiscordDisplayStyle) -> LocalizedStringResource {
         switch style {
@@ -200,7 +197,7 @@ private struct DiscordConnectedRow: View {
         HStack(spacing: 12) {
             // Settings search's hidden copy loads no avatar
             if indexing == nil {
-                DiscordAvatar(url: user.avatarURL?.absoluteString, status: app.settings.value.discordStatus, size: 44)
+                DiscordAvatar(url: user.avatarURL?.absoluteString, size: 44)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -212,7 +209,7 @@ private struct DiscordConnectedRow: View {
                     .scaledFont(13)
                     .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
-                DiscordStatusLabel(state: app.discordState, enabled: app.settings.value.discordEnabled)
+                DiscordStatusLabel(state: app.discordState, enabled: app.discordPreferences.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -221,7 +218,7 @@ private struct DiscordConnectedRow: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            if app.settings.value.discordEnabled {
+            if app.discordPreferences.enabled {
                 if app.discordState == .connected {
                     PillButton(title: "Refresh", small: true) { app.retryDiscord() }
                 } else if case .failed = app.discordState {
@@ -236,7 +233,6 @@ private struct DiscordConnectedRow: View {
 
 private struct DiscordAvatar: View {
     let url: String?
-    let status: DiscordStatus
     let size: CGFloat
 
     @Environment(\.theme) private var theme
@@ -253,11 +249,21 @@ private struct DiscordAvatar: View {
         .background(theme.highlight)
         .clipShape(Circle())
         .overlay(alignment: .bottomTrailing) {
-            Circle()
-                .fill(theme.discordStatus(status))
-                .stroke(theme.menu, lineWidth: 2)
-                .frame(width: 12, height: 12)
+            DiscordStatusDot()
         }
+    }
+}
+
+/// Own view, so status or unrelated settings edits redraw only this dot
+private struct DiscordStatusDot: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Circle()
+            .fill(theme.discordStatus(app.settings.value.discordStatus))
+            .stroke(theme.menu, lineWidth: 2)
+            .frame(width: 12, height: 12)
     }
 }
 

@@ -32,7 +32,7 @@ struct TabRoot<Content: View>: View {
             }
             if rail { MiniPlayer(tab: tab, transition: transition, docked: true) }
         }
-        .modifier(UnderNowPlaying())
+        .modifier(UnderNowPlaying(tab: tab))
     }
 
     private func stack(navigation: TabNavigation, home: Bool, ownBar: Bool, rail: Bool) -> some View {
@@ -79,9 +79,7 @@ struct TabRoot<Content: View>: View {
                     .modifier(BarRoom(tab: tab))
                 }
         }
-        .onGeometryChange(for: CGFloat.self) { [home] in
-            home ? max(0, Metrics.pagePadding - $0.safeAreaInsets.top) : 0
-        } action: { topRoom = $0 }
+        .modifier(HomeTopRoom(active: home, topRoom: $topRoom))
         .environment(\.tabNavigation, navigation)
         .overlay(alignment: .bottom) { ToastView() }
         // Keeps the toast clear of the bar, the pages keep their own room
@@ -96,12 +94,31 @@ struct TabRoot<Content: View>: View {
     }
 }
 
-/// iOS may keep drawing the tab under Now Playing, so its clocks rest, a view of its own so only this redraws
-private struct UnderNowPlaying: ViewModifier {
-    @Environment(AppModel.self) private var app
+/// Watches safe area only on Home, avoiding 4 idle geometry observers on the other tabs
+private struct HomeTopRoom: ViewModifier {
+    let active: Bool
+    @Binding var topRoom: CGFloat
 
     func body(content: Content) -> some View {
-        content.environment(\.offPage, app.nowPlayingShown)
+        if active {
+            content.onGeometryChange(for: CGFloat.self) {
+                max(0, Metrics.pagePadding - $0.safeAreaInsets.top)
+            } action: { topRoom = $0 }
+        } else {
+            content
+        }
+    }
+}
+
+/// Pauses tab clocks under Now Playing, on inactive tabs and while backgrounded
+private struct UnderNowPlaying: ViewModifier {
+    let tab: AppTab
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content.environment(\.offPage, app.nowPlayingShown || app.tab != tab || scenePhase == .background)
     }
 }
 

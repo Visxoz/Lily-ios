@@ -16,35 +16,25 @@ struct SpeedDial: View {
     static let gap: CGFloat = 5
     static let radius: CGFloat = 10
 
-    /// The die ends the last page, as YouTube's does
-    private enum Tile {
-        case card(Card)
-        case die
-    }
-
     var body: some View {
         let pageWidth = min(width, Self.maxPageWidth)
         let cell = (pageWidth - CGFloat(Self.columns - 1) * Self.gap) / CGFloat(Self.columns)
-        let pages = Self.pages(of: cards)
-        // Every page as tall as a full one, so the dots stay put; a lone page as tall as its rows.
-        let rows = pages.count > 1 ? 3 : Self.rows(pages.first?.count ?? 0)
+        // The die ends the last page, as YouTube's does
+        let totalTiles = cards.isEmpty ? 0 : cards.count + 1
+        let pageCount = (totalTiles + Self.perPage - 1) / Self.perPage
+        // Every page as tall as a full one, so the dots stay put, a lone page as tall as its rows
+        let rows = pageCount > 1 ? 3 : Self.rows(totalTiles)
         VStack(spacing: 16) {
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 2 * Metrics.pagePadding) {
-                    ForEach(pages.indices, id: \.self) { index in
-                        Grid(horizontalSpacing: Self.gap, verticalSpacing: Self.gap) {
-                            ForEach(0..<Self.rows(pages[index].count), id: \.self) { row in
-                                GridRow {
-                                    ForEach(pages[index].indices.dropFirst(row * Self.columns).prefix(Self.columns), id: \.self) { slot in
-                                        tile(pages[index][slot], size: cell)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(width: pageWidth, height: CGFloat(rows) * cell + CGFloat(max(rows - 1, 0)) * Self.gap, alignment: .topLeading)
-                        .id(index)
-                    }
-                }
+                SpeedDialPages(
+                    cards: cards,
+                    totalTiles: totalTiles,
+                    pageCount: pageCount,
+                    rows: rows,
+                    pageWidth: pageWidth,
+                    cell: cell
+                )
+                .equatable()
                 .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
@@ -54,8 +44,8 @@ struct SpeedDial: View {
             // Room after the last page for it to scroll to the front, so its dot can light.
             .contentMargins(.trailing, Metrics.pagePadding + width - pageWidth, for: .scrollContent)
             .scrollClipDisabled()
-            if pages.count > 1 {
-                PageDots(count: pages.count, current: min(page ?? 0, pages.count - 1))
+            if pageCount > 1 {
+                PageDots(count: pageCount, current: min(page ?? 0, pageCount - 1))
             }
         }
         .padding(.bottom, 8)
@@ -63,22 +53,48 @@ struct SpeedDial: View {
         .onChange(of: cards) { page = 0 }
     }
 
-    @ViewBuilder
-    private func tile(_ tile: Tile, size: CGFloat) -> some View {
-        switch tile {
-        case .card(let card): SpeedDialTile(card: card, size: size)
-        case .die: SpeedDialDie(cards: cards, size: size)
-        }
-    }
-
-    private static func pages(of cards: [Card]) -> [[Tile]] {
-        var tiles = cards.map(Tile.card)
-        if !tiles.isEmpty { tiles.append(.die) }
-        return stride(from: 0, to: tiles.count, by: perPage).map { Array(tiles[$0..<min($0 + perPage, tiles.count)]) }
-    }
-
-    private static func rows(_ count: Int) -> Int {
+    static func rows(_ count: Int) -> Int {
         (count + columns - 1) / columns
+    }
+}
+
+/// Equatable so horizontal page swipes redraw only the dots
+private struct SpeedDialPages: View, Equatable {
+    private static let columns = 3
+    private static let perPage = 9
+
+    let cards: [Card]
+    let totalTiles: Int
+    let pageCount: Int
+    let rows: Int
+    let pageWidth: CGFloat
+    let cell: CGFloat
+
+    var body: some View {
+        let pageHeight = CGFloat(rows) * cell + CGFloat(max(rows - 1, 0)) * SpeedDial.gap
+        LazyHStack(alignment: .top, spacing: 2 * Metrics.pagePadding) {
+            ForEach(0..<pageCount, id: \.self) { index in
+                let start = index * Self.perPage
+                let count = min(Self.perPage, totalTiles - start)
+                Grid(horizontalSpacing: SpeedDial.gap, verticalSpacing: SpeedDial.gap) {
+                    ForEach(0..<SpeedDial.rows(count), id: \.self) { row in
+                        let rowStart = start + row * Self.columns
+                        let rowEnd = min(rowStart + Self.columns, start + count)
+                        GridRow {
+                            ForEach(rowStart..<rowEnd, id: \.self) { slot in
+                                if slot < cards.count {
+                                    SpeedDialTile(card: cards[slot], size: cell)
+                                } else {
+                                    SpeedDialDie(cards: cards, size: cell)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(width: pageWidth, height: pageHeight, alignment: .topLeading)
+                .id(index)
+            }
+        }
     }
 }
 
@@ -124,10 +140,8 @@ private struct SpeedDialTile: View {
             .background(card.kind == .artist ? Color.black : theme.elevated)
             .clipShape(RoundedRectangle(cornerRadius: SpeedDial.radius))
             .overlay {
-                if let track = card.track, app.isPlaying(track) {
-                    RoundedRectangle(cornerRadius: SpeedDial.radius + 3)
-                        .strokeBorder(theme.text, lineWidth: 2)
-                        .padding(-3)
+                if let track = card.track {
+                    SpeedDialPlayingRing(trackId: track.id)
                 }
             }
             .contentShape(Rectangle())
@@ -138,6 +152,22 @@ private struct SpeedDialTile: View {
         .contextMenu {
             CardMenu(card: card)
             Button("Remove from Speed dial", role: .destructive) { app.hideFromSpeedDial(card) }
+        }
+    }
+}
+
+/// Apart so changing songs redraws only the ring rather than every tile
+private struct SpeedDialPlayingRing: View {
+    let trackId: String
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if app.player.current?.id == trackId {
+            RoundedRectangle(cornerRadius: SpeedDial.radius + 3)
+                .strokeBorder(theme.text, lineWidth: 2)
+                .padding(-3)
         }
     }
 }

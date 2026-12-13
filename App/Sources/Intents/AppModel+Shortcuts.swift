@@ -31,19 +31,23 @@ extension AppModel {
         pendingActions += 1
         defer { pendingActions -= 1 }
         // On a cold launch, waits for the restored song and recent searches
-        for await restored in Observations({ self.isRestored }) where restored { break }
+        if !isRestored {
+            for await restored in Observations({ self.isRestored }) where restored { break }
+        }
         guard !Task.isCancelled else { return nil }
         switch action {
         case .search(let phrase):
-            sheet = nil
-            tab = .search
-            navigation(for: .search).routes.removeAll()
+            if sheet != nil { sheet = nil }
+            if tab != .search { tab = .search }
+            let stack = navigation(for: .search)
+            if !stack.routes.isEmpty { stack.routes.removeAll() }
             requestedSearch = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
             return nil
         case .downloads:
-            sheet = nil
-            tab = .library
-            navigation(for: .library).routes = [.downloads]
+            if sheet != nil { sheet = nil }
+            if tab != .library { tab = .library }
+            let stack = navigation(for: .library)
+            if stack.routes != [.downloads] { stack.routes = [.downloads] }
             return nil
         case .link(let link):
             open(link)

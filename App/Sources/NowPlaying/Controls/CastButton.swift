@@ -61,8 +61,8 @@ private struct CastPicker: View {
         .frame(idealWidth: 300, idealHeight: height)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             min(geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom, 360)
-        } action: {
-            height = $1
+        } action: { _, next in
+            if abs(height - next) > 0.5 { height = next }
         }
         .task {
             for await found in CastDevice.browse() { devices = found }

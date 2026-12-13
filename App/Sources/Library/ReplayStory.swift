@@ -10,7 +10,37 @@ struct ReplayStory: View {
     private static let tapTime: TimeInterval = 0.3
 
     private enum Page {
-        case minutes, topSong, songs, artist, artists, albums, month, summary
+        case minutes
+        case topSong
+        case songs
+        case artist
+        case artists
+        case albums
+        case month
+        case summary
+    }
+
+    /// Frozen on open, so plays landing meanwhile move no page and body never rebuilds slices
+    private struct Snapshot {
+        let summary: ReplaySummary
+        let months: [Int]
+        let pages: [Page]
+        let topSongs: [Card]
+        let topArtists: [Card]
+        let topAlbums: [Card]
+    }
+
+    /// Only horizontal bounds matter for taps, so slide-up animation fires no change
+    private nonisolated struct HorizontalSpan: Equatable {
+        let minX: CGFloat
+        let width: CGFloat
+    }
+
+    /// Kept outside @State observation so geometry and press timing trigger no redraws
+    private final class GestureBox {
+        var minX: CGFloat = 0
+        var width: CGFloat = 0
+        var pressed = Date.now
     }
 
     /// Restarted by any reset of the page time, even one keeping the page
@@ -28,13 +58,11 @@ struct ReplayStory: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// As it opened, so plays landing meanwhile move no page
-    @State private var summary: ReplaySummary
-    @State private var months: [Int]
+    @State private var frozen: Snapshot
     @State private var artwork: CGImage?
     @State private var mesh: [RGB]?
     @State private var page = 0
     @State private var held = false
-    @State private var pressed = Date.now
     /// Reset by SwiftUI should the system take the touch, which never ends the drag
     @GestureState private var touching = false
     /// On this page before the last pause
@@ -43,19 +71,25 @@ struct ReplayStory: View {
     @State private var since = Date.now
     /// Running as the bar and countdown see it, changed only with shown and since so no frame mixes old and new
     @State private var ticking = false
-    @State private var size = CGSize.zero
-    /// The column's frame in the window, its left third going back
-    @State private var area = CGRect.zero
+    @State private var isWide = false
+    @State private var gesture = GestureBox()
 
     init(year: Int, summary: ReplaySummary, replay: ReplayStore) {
         self.year = year
-        _summary = State(initialValue: summary)
-        _months = State(initialValue: replay.stats.minutesByMonth(of: year))
+        let months = replay.stats.minutesByMonth(of: year)
+        _frozen = State(initialValue: Snapshot(
+            summary: summary,
+            months: months,
+            pages: Self.pages(summary, months: months),
+            topSongs: summary.songs.prefix(Self.top).map(Card.init(song:)),
+            topArtists: Array(summary.artists.prefix(Self.top)),
+            topAlbums: Array(summary.albums.prefix(Self.top))
+        ))
     }
 
     var body: some View {
         let theme = LyricCard.theme
-        let pages = Self.pages(summary, months: months)
+        let pages = frozen.pages
         let last = pages.count - 1
         let running = !held && !voiceOver && scenePhase == .active && page < last
         let column = ZStack {
@@ -65,11 +99,17 @@ struct ReplayStory: View {
                 .transition(.opacity)
         }
         .padding(.horizontal, 24)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area = $0 }
+        .onGeometryChange(for: HorizontalSpan.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            return HorizontalSpan(minX: frame.minX, width: frame.width)
+        } action: { span in
+            gesture.minX = span.minX
+            gesture.width = span.width
+        }
         // Not a Group, so a change of layout restarts no task below
         ZStack {
-            // Only a fold needs it off centre; a landscape iPad centres it
-            if #available(iOS 27.1, *), app.hasHinge, Fold.isSplit(sizeClass, isWide: size.width > size.height) {
+            // Only a fold needs it off centre, a landscape iPad centres it
+            if #available(iOS 27.1, *), app.hasHinge, Fold.isSplit(sizeClass, isWide: isWide) {
                 // To one side of the fold, the other left to the colours
                 ArrangementView { column } secondary: { Color.clear }
                     .arrangementViewStyle(.split)
@@ -90,7 +130,7 @@ struct ReplayStory: View {
             if running { since = .now } else if ticking { shown += Date.now.timeIntervalSince(since) }
             ticking = running
         }
-        .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide = $0 }
         // Siri or a change of account moves the app on behind it
         .onChange(of: app.tab) { dismiss() }
         .overlay(alignment: .top) {
@@ -131,21 +171,21 @@ struct ReplayStory: View {
     private func content(_ page: Page) -> some View {
         switch page {
         case .minutes:
-            StoryMinutes(year: year, minutes: summary.minutes)
+            StoryMinutes(year: year, minutes: frozen.summary.minutes)
         case .topSong:
-            if let song = summary.songs.first { StoryTopSong(track: song, plays: summary.topSongPlays) }
+            if let song = frozen.summary.songs.first { StoryTopSong(track: song, plays: frozen.summary.topSongPlays) }
         case .songs:
-            StoryRanked(title: "Top songs", cards: summary.songs.prefix(Self.top).map(Card.init(song:)))
+            StoryRanked(title: "Top songs", cards: frozen.topSongs)
         case .artist:
-            if let artist = summary.artists.first { StoryTopArtist(artist: artist) }
+            if let artist = frozen.summary.artists.first { StoryTopArtist(artist: artist) }
         case .artists:
-            StoryRanked(title: "Top artists", cards: Array(summary.artists.prefix(Self.top)))
+            StoryRanked(title: "Top artists", cards: frozen.topArtists)
         case .albums:
-            StoryRanked(title: "Top albums", cards: Array(summary.albums.prefix(Self.top)))
+            StoryRanked(title: "Top albums", cards: frozen.topAlbums)
         case .month:
-            StoryMonths(year: year, minutes: months)
+            StoryMonths(year: year, minutes: frozen.months)
         case .summary:
-            StorySummary(year: year, summary: summary, artwork: artwork, mesh: mesh)
+            StorySummary(year: year, summary: frozen.summary, artwork: artwork, mesh: mesh)
         }
     }
 
@@ -171,18 +211,20 @@ struct ReplayStory: View {
             .onChanged { _ in
                 // Once a press, not on every move
                 guard !held else { return }
-                pressed = .now
+                gesture.pressed = .now
                 held = true
             }
             .onEnded { drag in
                 // Not `drag.time`, a still finger's is when it landed
-                let tapped = Date.now.timeIntervalSince(pressed) < Self.tapTime
+                let tapped = Date.now.timeIntervalSince(gesture.pressed) < Self.tapTime
                 held = false
                 let move = drag.translation
+                let minX = gesture.minX
+                let width = gesture.width
                 if move.height > 80, move.height > abs(move.width) {
                     dismiss()
-                } else if tapped, abs(move.width) < 10, abs(move.height) < 10, area.minX...area.maxX ~= drag.location.x {
-                    go(to: drag.location.x < area.minX + area.width / 3 ? page - 1 : page + 1, of: count)
+                } else if tapped, abs(move.width) < 10, abs(move.height) < 10, minX...(minX + width) ~= drag.location.x {
+                    go(to: drag.location.x < minX + width / 3 ? page - 1 : page + 1, of: count)
                 }
             }
     }
@@ -196,7 +238,7 @@ struct ReplayStory: View {
 
     /// The top song's small artwork for the card and its colours behind
     private func load() async {
-        guard let image = await LyricCard.artwork(summary.songs.first?.thumbnail), !Task.isCancelled else { return }
+        guard let image = await LyricCard.artwork(frozen.summary.songs.first?.thumbnail), !Task.isCancelled else { return }
         artwork = image
         let colours = await ArtworkColours.of(image)
         withAnimation(reduceMotion ? nil : Theme.normal) { mesh = colours.mesh }

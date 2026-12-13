@@ -20,26 +20,48 @@ enum Spotlight {
     /// Long enough that a burst of finished downloads rewrites the list once
     static let settle = Duration.seconds(10)
     private nonisolated static let batchSize = 500
+    private nonisolated static let zeroByte: [UInt8] = [0]
 
-    /// One rewrite at a time, so a sign-out's clear never lands after the next account's list
-    private static var queue: Task<Void, Never>?
+    fileprivate nonisolated enum Payload: Sendable {
+        case items([Item])
+        case tracks([Track])
+    }
+
+    /// Monotonic stamp so rapid updates coalesce in exact order
+    private static var nextSequence: UInt64 = 0
 
     static func show(_ items: [Item], in list: List) {
-        queue = Task { [previous = queue] in
-            await previous?.value
-            await replace(items, in: list)
+        nextSequence &+= 1
+        let sequence = nextSequence
+        Task(priority: .utility) {
+            await SpotlightQueue.shared.enqueue(.items(items), in: list, sequence: sequence)
+        }
+    }
+
+    /// Maps downloaded tracks off the main actor before indexing
+    static func showDownloads(_ tracks: [Track]) {
+        nextSequence &+= 1
+        let sequence = nextSequence
+        Task(priority: .utility) {
+            await SpotlightQueue.shared.enqueue(.tracks(tracks), in: .downloads, sequence: sequence)
         }
     }
 
     /// Rewritten only when it differs from last time, the digest kept as the index's own state so a system reset reindexes
     @concurrent
-    private nonisolated static func replace(_ items: [Item], in list: List) async {
+    fileprivate nonisolated static func replace(_ payload: Payload, in list: List) async {
         guard CSSearchableIndex.isIndexingAvailable() else { return }
+        let raw: [Item] = switch payload {
+        case .items(let items): items
+        case .tracks(let tracks): tracks.map { Item(link: $0.link, title: $0.title, subtitle: $0.byline) }
+        }
         // Sorted, as downloads come from a dictionary whose order changes every launch
-        let items = items.sorted { $0.link < $1.link }
+        let items = raw.sorted { $0.link < $1.link }
         var hash = SHA256()
         for item in items {
-            for part in [item.link, item.title, item.subtitle] { hash.update(data: Data((part + "\u{0}").utf8)) }
+            feed(item.link, into: &hash)
+            feed(item.title, into: &hash)
+            feed(item.subtitle, into: &hash)
         }
         let digest = Data(hash.finalize())
         let index = CSSearchableIndex(name: list.rawValue)
@@ -49,7 +71,13 @@ enum Spotlight {
         try? await index.endBatch(withClientState: digest)
     }
 
-    /// Kept synchronous: awaiting each call inside an open batch could wait on the batch's own end, and the end reports for the lot
+    private nonisolated static func feed(_ text: String, into hash: inout SHA256) {
+        var copy = text
+        copy.withUTF8 { hash.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        hash.update(data: zeroByte)
+    }
+
+    /// Kept synchronous as awaiting inside an open batch could wait on the batch's own end, and the end reports for the lot
     private nonisolated static func queueBatch(_ items: [Item], in list: List, on index: CSSearchableIndex) {
         let type: UTType = list == .playlists ? .playlist : .audio
         index.beginBatch()
@@ -94,16 +122,50 @@ extension AppModel {
 
     /// Keeps downloaded songs in Spotlight for as long as the app runs
     func indexDownloads() async {
-        for await restored in Observations({ self.isRestored }) where restored { break }
+        if !isRestored {
+            for await restored in Observations({ self.isRestored }) where restored { break }
+        }
+        // Let launch UI and resume playback settle before checking Spotlight's digest
+        do {
+            try await Task.sleep(for: .seconds(2))
+        } catch {
+            return
+        }
         let downloads = player.downloads
         for await tracks in Observations({ downloads.downloadedTracks }) {
             guard let tracks else { continue }
-            Spotlight.show(tracks.map { Spotlight.Item(link: $0.link, title: $0.title, subtitle: $0.byline) }, in: .downloads)
+            Spotlight.showDownloads(tracks)
             do {
                 try await Task.sleep(for: Spotlight.settle)
             } catch {
                 return
             }
         }
+    }
+}
+
+/// Coalesces Spotlight updates per list off the main actor so bursts index only the newest snapshot
+private actor SpotlightQueue {
+    static let shared = SpotlightQueue()
+
+    private var latestSequence: [Spotlight.List: UInt64] = [:]
+    private var pending: [Spotlight.List: Spotlight.Payload] = [:]
+    private var running: Set<Spotlight.List> = []
+
+    func enqueue(_ payload: Spotlight.Payload, in list: Spotlight.List, sequence: UInt64) {
+        if let latest = latestSequence[list], sequence < latest { return }
+        latestSequence[list] = sequence
+        pending[list] = payload
+        guard running.insert(list).inserted else { return }
+        Task(priority: .utility) {
+            await self.drain(list)
+        }
+    }
+
+    private func drain(_ list: Spotlight.List) async {
+        while let payload = pending.removeValue(forKey: list) {
+            await Spotlight.replace(payload, in: list)
+        }
+        running.remove(list)
     }
 }

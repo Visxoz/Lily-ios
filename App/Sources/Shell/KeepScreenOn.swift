@@ -10,10 +10,10 @@ struct KeepScreenOn: ViewModifier {
         content.onChange(of: awake, initial: true) { UIApplication.shared.isIdleTimerDisabled = $1 }
     }
 
-    /// Settings read last, so most of the time this doesn't watch them at all
+    /// Mirrored setting read last, so unrelated settings edits never wake this
     private var awake: Bool {
         guard scenePhase == .active, app.player.isPlaying, !app.player.savingPower, app.nowPlayingShown else { return false }
-        return switch app.settings.value.keepScreenOn {
+        return switch app.keepScreenOn {
         case .never: false
         case .player: !app.player.showsLyrics
         case .lyrics: app.player.showsLyrics

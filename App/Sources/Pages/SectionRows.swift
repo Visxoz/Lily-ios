@@ -12,6 +12,9 @@ struct SectionRows: View {
     @Environment(\.libraryLayout) private var libraryLayout
     /// Set on the Library page alone, whose previews the layout may cut short
     @Environment(\.sortedList) private var preview
+    @Environment(\.restOfList) private var rest
+    /// Holds the latest section and pending batches so new batches never re-diff visible rows
+    @State private var playBox = SectionPlayBox()
 
     var body: some View {
         let section = shownSection
@@ -22,15 +25,36 @@ struct SectionRows: View {
         }
         switch section {
         case .tracks(let tracks):
+            let _ = playBox.update(section: tracks, rest: rest)
             if tracks.title.isEmpty {
                 TrackColumns()
                     .padding(.horizontal, Metrics.pagePadding)
             }
             // Kept whole with each row's own index, so a tap, drag or number still goes by the full list
             if let rows {
-                ForEach(rows, id: \.self) { SectionTrack(section: tracks, index: $0) }
+                ForEach(rows, id: \.self) { index in
+                    let track = tracks.tracks[index]
+                    SectionTrack(
+                        box: playBox,
+                        track: track,
+                        index: index,
+                        number: tracks.numbered ? track.trackNumber ?? index + 1 : index + 1,
+                        numbered: tracks.numbered
+                    )
+                    .equatable()
+                }
             } else {
-                ForEach(tracks.tracks.indices, id: \.self) { SectionTrack(section: tracks, index: $0) }
+                ForEach(tracks.tracks.indices, id: \.self) { index in
+                    let track = tracks.tracks[index]
+                    SectionTrack(
+                        box: playBox,
+                        track: track,
+                        index: index,
+                        number: tracks.numbered ? track.trackNumber ?? index + 1 : index + 1,
+                        numbered: tracks.numbered
+                    )
+                    .equatable()
+                }
             }
         case .cards(let cards):
             switch cards.layout {
@@ -82,20 +106,43 @@ extension LibraryLayout {
     }
 }
 
-private struct SectionTrack: View {
-    let section: TrackSection
+/// Non-observed holder updated in place by `SectionRows`, keeping `SectionTrack` light and equatable
+private final class SectionPlayBox {
+    var section: TrackSection?
+    var rest: (page: Page, hidesListened: Bool)?
+
+    func update(section: TrackSection, rest: (page: Page, hidesListened: Bool)?) {
+        self.section = section
+        self.rest = rest
+    }
+
+    func play(at index: Int, in app: AppModel) {
+        guard let section else { return }
+        app.player.play(section, at: index, rest: rest?.page, hidingListened: rest?.hidesListened == true)
+    }
+}
+
+private struct SectionTrack: View, Equatable {
+    let box: SectionPlayBox
+    let track: Track
     let index: Int
+    let number: Int
+    let numbered: Bool
 
     @Environment(AppModel.self) private var app
-    @Environment(\.restOfList) private var rest
+
+    static func == (lhs: SectionTrack, rhs: SectionTrack) -> Bool {
+        lhs.box === rhs.box
+            && lhs.track == rhs.track
+            && lhs.index == rhs.index
+            && lhs.number == rhs.number
+            && lhs.numbered == rhs.numbered
+    }
 
     var body: some View {
-        let track = section.tracks[index]
-        TrackRow(
-            track: track,
-            number: section.numbered ? track.trackNumber ?? index + 1 : index + 1,
-            numbered: section.numbered
-        ) { app.player.play(section, at: index, rest: rest?.page, hidingListened: rest?.hidesListened == true) }
+        TrackRow(track: track, number: number, numbered: numbered) {
+            box.play(at: index, in: app)
+        }
         .modifier(EntryDrag(track: track, index: index))
         .padding(.horizontal, Metrics.pagePadding)
     }

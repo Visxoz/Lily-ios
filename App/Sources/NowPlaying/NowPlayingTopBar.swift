@@ -28,12 +28,7 @@ struct NowPlayingTopBar: View {
                 // Outside the actions, so a Block button on the player row leaves it here
                 BlockSongItem(track: track)
                 if track.isEpisode, track.showId != nil {
-                    let player = app.player
-                    Picker("Speed for this podcast", selection: Binding(get: { player.showSpeed }, set: { player.setShowSpeed($0) })) {
-                        Text("As in Settings").tag(Double?.none)
-                        ForEach(Settings.speeds, id: \.self) { Text(verbatim: $0.formatted() + "×").tag(Double?.some($0)) }
-                    }
-                    .pickerStyle(.menu)
+                    EpisodeSpeedPicker()
                 }
             } label: {
                 IconView(icon: .more, size: 22, colour: colour)
@@ -53,10 +48,7 @@ struct NowPlayingTopBar: View {
         // A menu can't hold a route picker
         case .airPlay: EmptyView()
         // Its device list can't open from a menu, but a cast whose button was taken off can still be stopped
-        case .cast:
-            if let casting = app.player.casting {
-                Button("Stop casting to \(casting.device.name)", role: .destructive) { app.player.stopCasting() }
-            }
+        case .cast: StopCastItem()
         case .lyrics: Button(action.name(for: track)) { open(.lyrics) }
         case .upNext: Button(action.name) { open(.upNext) }
         case .saveToPlaylist: Button(action.name) { app.addToPlaylist(track) }
@@ -74,6 +66,30 @@ struct NowPlayingTopBar: View {
         case .share: Button(action.name) { app.share(track.link, title: track.title) }
         case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
         }
+    }
+}
+
+/// Isolated so Cast volume or state updates never redraw the top bar
+private struct StopCastItem: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let casting = app.player.casting {
+            Button("Stop casting to \(casting.device.name)", role: .destructive) { app.player.stopCasting() }
+        }
+    }
+}
+
+private struct EpisodeSpeedPicker: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let player = app.player
+        Picker("Speed for this podcast", selection: Binding(get: { player.showSpeed }, set: { player.setShowSpeed($0) })) {
+            Text("As in Settings").tag(Double?.none)
+            ForEach(Settings.speeds, id: \.self) { Text(verbatim: $0.formatted() + "×").tag(Double?.some($0)) }
+        }
+        .pickerStyle(.menu)
     }
 }
 

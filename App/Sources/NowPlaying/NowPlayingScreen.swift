@@ -22,6 +22,11 @@ struct NowPlayingScreen: View {
         var measured = false
     }
 
+    private nonisolated struct PagerScroll: Equatable {
+        var paging = false
+        var artworkGone = false
+    }
+
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,13 +34,10 @@ struct NowPlayingScreen: View {
     @State private var page: Page? = .artwork
     @State private var tab = PanelTab.upNext
     @State private var shape = Shape()
-    /// Off the artwork page, which the fixed clip can't follow
-    @State private var paging = false
-    /// The artwork page wholly scrolled away, so its clocks rest
-    @State private var artworkGone = false
+    /// Off the artwork page, and when the artwork page has wholly scrolled away so its clocks rest
+    @State private var pagerScroll = PagerScroll()
 
     var body: some View {
-        @Bindable var app = app
         VStack(spacing: 0) {
             if let track = app.player.current {
                 if #available(iOS 27.1, *), layout == .stand {
@@ -55,16 +57,15 @@ struct NowPlayingScreen: View {
         .onGeometryChange(for: Shape.self) { proxy in
             Shape(isWide: proxy.size.width > proxy.size.height, isStood: Fold.isStood(proxy), measured: true)
         } action: { shape = $0 }
-        // Each layout starts at the artwork; stood, a tab left on lyrics would open them.
+        // Each layout starts at the artwork, stood a tab left on lyrics would open them
         .onChange(of: layout) {
             page = .artwork
             // A pager gone mid-swipe never says it stopped.
-            paging = false
-            artworkGone = false
+            pagerScroll = PagerScroll()
             if $1 == .stand { tab = .upNext }
         }
         // The clip is dark or bright whatever the look, so the bar and status bar over it are light, as in Apple Music.
-        .preferredColorScheme(tallMotionShown ? .dark : app.theme.colorScheme)
+        .modifier(NowPlayingScheme(overClip: tallMotionShown))
         .background {
             NowPlayingBackground()
             ZStack {
@@ -79,9 +80,8 @@ struct NowPlayingScreen: View {
         }
         // On the panel, or stood lyrics, a pull down goes back to the artwork rather than closing the screen.
         .interactiveDismissDisabled((page == .panel && layout != .sideBySide) || (layout == .stand && lyricsShown))
-        // In the look's own scheme, not the dark one over the clip.
-        .sheet(item: $app.nowPlayingSheet) { SheetContent(sheet: $0).preferredColorScheme(app.theme.colorScheme) }
-        .sheet(item: $app.lyricShare) { LyricShareSheet(shared: $0).preferredColorScheme(app.theme.colorScheme).cappedTypeSize() }
+        // Apart so opening or closing a sheet never redraws Now Playing
+        .modifier(NowPlayingSheets())
         .onAppear { app.nowPlayingShown = true }
         .onDisappear {
             app.nowPlayingShown = false
@@ -111,7 +111,7 @@ struct NowPlayingScreen: View {
     }
 
     private var tallMotionShown: Bool {
-        tallClip != nil && page == .artwork && !paging
+        tallClip != nil && page == .artwork && !pagerScroll.paging
     }
 
     private var lyricsShown: Bool {
@@ -119,18 +119,20 @@ struct NowPlayingScreen: View {
     }
 
     private func pager(_ track: Track) -> some View {
-        ScrollView {
+        let backgrounded = scenePhase == .background
+        return ScrollView {
             VStack(spacing: 0) {
                 // Each page hidden from VoiceOver while off screen, so it reads one set of controls.
-                artworkPage(track, open: show)
+                ArtworkPageView(track: track, moves: false, stillHidden: tallMotionShown, open: show)
+                    .equatable()
                     .containerRelativeFrame(.vertical)
                     .accessibilityHidden(page != .artwork)
-                    .environment(\.offPage, artworkGone)
+                    .environment(\.offPage, pagerScroll.artworkGone || backgrounded)
                     .id(Page.artwork)
                 panelPage(track, select: show)
                     .containerRelativeFrame(.vertical)
                     .accessibilityHidden(page != .panel)
-                    .environment(\.offPage, !paging)
+                    .environment(\.offPage, !pagerScroll.paging || backgrounded)
                     .id(Page.panel)
             }
             .scrollTargetLayout()
@@ -139,23 +141,27 @@ struct NowPlayingScreen: View {
         .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
         // The page counts as shown once past halfway, so a swipe down from the panel stays one page until it settles.
         .scrollPosition(id: $page, anchor: .center)
-        // Off the artwork page, not merely touched or dragged by the zoom's close, which leaves the pager still.
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 0.5 } action: { paging = $1 }
-        // Pages are equal height, so the artwork is gone past half
-        .onScrollGeometryChange(for: Bool.self) {
-            $0.contentSize.height > 0 && $0.contentOffset.y + $0.contentInsets.top > $0.contentSize.height / 2 - 0.5
-        } action: { artworkGone = $1 }
+        // One geometry check tracks leaving the artwork page and scrolling past its halfway mark
+        .onScrollGeometryChange(for: PagerScroll.self) { geometry in
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            return PagerScroll(
+                paging: offset > 0.5,
+                artworkGone: geometry.contentSize.height > 0 && offset > geometry.contentSize.height / 2 - 0.5
+            )
+        } action: { pagerScroll = $1 }
         .scrollIndicators(.hidden)
     }
 
     @available(iOS 27.1, *)
     private func sideBySide(_ track: Track) -> some View {
         ArrangementView {
-            artworkPage(track, open: select)
+            ArtworkPageView(track: track, moves: true, stillHidden: false, open: select)
+                .equatable()
         } secondary: {
             SidePanel(tab: tab, isShown: true, select: select, close: nil)
         }
         .arrangementViewStyle(.split)
+        .environment(\.offPage, scenePhase == .background)
     }
 
     /// Stood, the upright half is out of reach, so every control is on the flat one.
@@ -176,14 +182,15 @@ struct NowPlayingScreen: View {
                 VStack(spacing: 0) {
                     NowPlayingTopBar(track: track, open: standSelect)
                     Spacer(minLength: 0)
-                    controls(track, open: standSelect)
+                    NowPlayingControls(track: track, open: standSelect)
                 }
             }
         }
         .arrangementViewStyle(.split)
+        .environment(\.offPage, scenePhase == .background)
     }
 
-    /// Lyrics swap in for the artwork above, and back again; the queue and Related open below.
+    /// Lyrics swap in for the artwork above and back again, the queue and Related open below
     private func standSelect(_ next: PanelTab) {
         withAnimation(Theme.normal) {
             if next == .lyrics {
@@ -194,27 +201,6 @@ struct NowPlayingScreen: View {
                 page = .panel
             }
         }
-    }
-
-    private func artworkPage(_ track: Track, open: @escaping (PanelTab) -> Void) -> some View {
-        VStack(spacing: 0) {
-            LargeArtwork(track: track, moves: layout != .pager, stillHidden: tallMotionShown)
-                .accessibilityAction(named: "Up next") { open(.upNext) }
-                .padding(.vertical, 12)
-                .padding(.horizontal, Self.padding)
-            controls(track, open: open)
-        }
-    }
-
-    private func controls(_ track: Track, open: @escaping (PanelTab) -> Void) -> some View {
-        VStack(spacing: 0) {
-            TrackTitle(track: track, compact: false)
-            Scrubber()
-                .padding(.top, 12)
-            TransportControls()
-            PlayerOptions(track: track, open: open)
-        }
-        .padding(.horizontal, Self.padding)
     }
 
     private func panelPage(_ track: Track, select: @escaping (PanelTab) -> Void) -> some View {
@@ -278,14 +264,73 @@ private struct CompactControls: View {
     }
 }
 
-/// Apple Music's way: the whole width at the top, under the bar, fading into the background below.
+/// Equatable so switching panel tabs never redraws the artwork or controls
+private struct ArtworkPageView: View, Equatable {
+    let track: Track
+    let moves: Bool
+    let stillHidden: Bool
+    let open: (PanelTab) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.track == rhs.track && lhs.moves == rhs.moves && lhs.stillHidden == rhs.stillHidden
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LargeArtwork(track: track, moves: moves, stillHidden: stillHidden)
+                .accessibilityAction(named: "Up next") { open(.upNext) }
+                .padding(.vertical, 12)
+                .padding(.horizontal, NowPlayingScreen.padding)
+            NowPlayingControls(track: track, open: open)
+        }
+    }
+}
+
+private struct NowPlayingControls: View {
+    let track: Track
+    let open: (PanelTab) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TrackTitle(track: track, compact: false)
+            Scrubber()
+                .padding(.top, 12)
+            TransportControls()
+            PlayerOptions(track: track, open: open)
+        }
+        .padding(.horizontal, NowPlayingScreen.padding)
+    }
+}
+
+private struct NowPlayingScheme: ViewModifier {
+    let overClip: Bool
+
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(overClip ? .dark : app.theme.colorScheme)
+    }
+}
+
+private struct NowPlayingSheets: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        @Bindable var app = app
+        content
+            // In the look's own scheme, not the dark one over the clip
+            .sheet(item: $app.nowPlayingSheet) { SheetContent(sheet: $0).preferredColorScheme(app.theme.colorScheme) }
+            .sheet(item: $app.lyricShare) { LyricShareSheet(shared: $0).preferredColorScheme(app.theme.colorScheme).cappedTypeSize() }
+    }
+}
+
+/// Apple Music's way, the whole width at the top, under the bar, fading into the background below
 private struct TallMotion: View {
     let clip: MotionClip
     let active: Bool
     /// Off the page, the player and its buffers go, made again from the file on return.
     let onPage: Bool
 
-    @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     /// The video has drawn, and fades in over its first frame only to hide the frame's lower resolution.
     @State private var drawn = false
@@ -307,12 +352,7 @@ private struct TallMotion: View {
                     .scaledToFill()
                 // Likewise in the background.
                 if let file = clip.file, onPage, scenePhase != .background {
-                    LoopingVideo(url: file, playing: active && app.player.isPlaying && scenePhase == .active) {
-                        drawn = true
-                    }
-                    .opacity(drawn ? 1 : 0)
-                    .animation(MotionArtworkView.fade, value: drawn)
-                    .onDisappear { drawn = false }
+                    TallMotionVideo(file: file, active: active && scenePhase == .active, drawn: $drawn)
                 }
             }
             // A shorter screen, as iPhone Duo's outer one, crops it rather than run it under the controls.
@@ -326,6 +366,24 @@ private struct TallMotion: View {
         .animation(MotionArtworkView.fade, value: active)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Reads `isPlaying` alone so play and pause never rebuild the tall motion mask or still frame
+private struct TallMotionVideo: View {
+    let file: URL
+    let active: Bool
+    @Binding var drawn: Bool
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        LoopingVideo(url: file, playing: active && app.player.isPlaying) {
+            drawn = true
+        }
+        .opacity(drawn ? 1 : 0)
+        .animation(MotionArtworkView.fade, value: drawn)
+        .onDisappear { drawn = false }
     }
 }
 

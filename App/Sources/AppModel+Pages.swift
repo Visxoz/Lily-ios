@@ -35,6 +35,9 @@ extension AppModel {
     static let pageCacheSize = 36
     /// Earlier builds' Home key, now for every saved page, so Home saved by them in the same locale still serves
     private nonisolated static let savedPagesLocaleKey = "Lily.homeCacheLocale"
+    private nonisolated static let savedPagesPrefsSetKey = "Lily.homeCachePrefsSet"
+    private nonisolated static let savedPagesLangKey = "Lily.homeCacheLang"
+    private nonisolated static let savedPagesRegionKey = "Lily.homeCacheRegion"
     private static let log = Logger(subsystem: "Lily", category: "pages")
 
     /// Per-route cache lifetimes in seconds, pulled from disk without hitting the wire while fresh
@@ -105,8 +108,8 @@ extension AppModel {
                     self.admit(page, for: route, fetchedAt: fetchedAt)
                 } else {
                     self.cache(page, for: route)
-                    if route == .home { self.prefetchHomeArt(page) }
                 }
+                if route == .home { self.prefetchHomeArt(page) }
             }
             return page
         }
@@ -124,7 +127,7 @@ extension AppModel {
     /// The order chosen for a playlist's or album's songs, nil for its own
     func listSort(on route: Route) -> ListSort? {
         guard let id = route.listID else { return nil }
-        return listSorts.first { $0.id == id }
+        return listSortByID[id]
     }
 
     /// True when the phone rather than YouTube orders the list, so batches still to come can't simply follow it
@@ -145,7 +148,7 @@ extension AppModel {
     }
 
     /// The expired page refreshed whole, as only a whole one is kept once expired, so a list never shrinks under the
-    /// reader; nil on failure, kept unless forgotten or edited meanwhile
+    /// reader, nil on failure, kept unless forgotten or edited meanwhile
     func refreshPage(_ route: Route, since version: UInt64) async -> Page? {
         if let refresh = pageRefreshes[route] { return await refresh.value }
         let generation = pageGeneration
@@ -180,8 +183,8 @@ extension AppModel {
         return await refresh.value
     }
 
-    /// A page cut short by a failed step is dropped from the cache, so the next visit asks again.
-    /// Leaving the screen doesn't cancel it; a step of a page refreshed meanwhile never lands.
+    /// A page cut short by a failed step is dropped from the cache, so the next visit asks again
+    /// Leaving the screen doesn't cancel it, a step of a page refreshed meanwhile never lands
     func fetchMore(of page: Page, for route: Route) async throws -> (page: Page, whole: Bool)? {
         let generation = pageGeneration
         let since = pageCache[route]?.version
@@ -264,8 +267,8 @@ extension AppModel {
     /// After the player changed the account's library by rating a song, Library too as its Songs and Liked music count show it
     func libraryChanged() {
         for route in [Route.likedSongs, .libraryPlaylists] { forget(route) }
-        // A like saves the song, so expire the playing one's state: asked again, but its menu item stays meanwhile
-        songLibrary?.at = .now - .seconds(60)
+        // A like saves the song, so expire the playing one's state, asked again while its menu item stays meanwhile
+        songLibraryAt = .now - .seconds(60)
         librarySongsChanged()
     }
 
@@ -277,7 +280,7 @@ extension AppModel {
         FileStore.shared.remove(.libraryArtists)
     }
 
-    /// Stands in while YouTube keeps refusing the feed, read off the main actor; nil signed out.
+    /// Stands in while YouTube keeps refusing the feed, read off the main actor, nil signed out
     func homeStandIn() async -> Page? {
         guard isSignedIn else { return nil }
         return await api.homeStandIn()
@@ -315,22 +318,36 @@ extension AppModel {
         guard let modified = FileStore.shared.modifiedAt(.home) else { return nil }
         let age = Date.now.timeIntervalSince(modified)
         guard age >= 0, age < freshFor(.home) else { return nil }
-        let locale = FileStore.shared.load(SavedHomeLocale.self, from: .settings)
-        let current = pagesLocale(language: locale?.contentLanguage, region: locale?.contentRegion)
-        guard UserDefaults.standard.string(forKey: savedPagesLocaleKey) == current else { return nil }
+        let defaults = UserDefaults.standard
+        let current: String
+        if defaults.bool(forKey: savedPagesPrefsSetKey) {
+            current = pagesLocale(language: defaults.string(forKey: savedPagesLangKey), region: defaults.string(forKey: savedPagesRegionKey))
+        } else {
+            let locale = FileStore.shared.load(SavedHomeLocale.self, from: .settings)
+            current = pagesLocale(language: locale?.contentLanguage, region: locale?.contentRegion)
+        }
+        guard defaults.string(forKey: savedPagesLocaleKey) == current else { return nil }
         guard let saved = FileStore.shared.load(Page.self, from: .home), !saved.sections.isEmpty, saved.more == nil else { return nil }
         return (saved, modified)
     }
 
     /// Drops the pages saved in another locale, as after a device language change between launches, answering whether
-    /// it did; with none recorded yet the locale is only recorded
+    /// it did, with none recorded yet the locale is only recorded
     func dropSavedPagesOfOtherLocale(language: String?, region: String?) -> Bool {
+        let defaults = UserDefaults.standard
         let current = Self.pagesLocale(language: language, region: region)
-        let saved = UserDefaults.standard.string(forKey: Self.savedPagesLocaleKey)
+        let saved = defaults.string(forKey: Self.savedPagesLocaleKey)
+        if !defaults.bool(forKey: Self.savedPagesPrefsSetKey)
+            || defaults.string(forKey: Self.savedPagesLangKey) != language
+            || defaults.string(forKey: Self.savedPagesRegionKey) != region {
+            defaults.set(language, forKey: Self.savedPagesLangKey)
+            defaults.set(region, forKey: Self.savedPagesRegionKey)
+            defaults.set(true, forKey: Self.savedPagesPrefsSetKey)
+        }
         guard saved != current else { return false }
         if saved != nil { api.forgetSavedContentPages() }
-        // After the removals are queued; UserDefaults saves lazily, so a kill between them leaves the old key
-        UserDefaults.standard.set(current, forKey: Self.savedPagesLocaleKey)
+        // After the removals are queued, UserDefaults saves lazily, so a kill between them leaves the old key
+        defaults.set(current, forKey: Self.savedPagesLocaleKey)
         return saved != nil
     }
 
@@ -365,13 +382,26 @@ extension AppModel {
     }
 
     private func admit(_ page: Page, for route: Route, fetchedAt: Date) {
-        // Expired pages are kept to show while they reload, but not those left half-loaded, which load afresh.
-        pageCache = pageCache.filter { $0.value.isFresh(for: $0.key) || $0.value.page.more == nil }
+        // Expired pages are kept to show while they reload, but not those left half-loaded, which load afresh
+        var expired: [Route] = []
+        for (key, entry) in pageCache where entry.page.more != nil && !entry.isFresh(for: key) {
+            expired.append(key)
+        }
+        for key in expired { pageCache[key] = nil }
         pageCache[route] = nil
         // True access-LRU, never evicting a route currently being refreshed
-        while pageCache.count >= Self.pageCacheSize,
-              let oldest = pageCache.filter({ pageRefreshes[$0.key] == nil }).min(by: { $0.value.accessedAt < $1.value.accessedAt })?.key {
-            pageCache[oldest] = nil
+        while pageCache.count >= Self.pageCacheSize {
+            var oldestKey: Route?
+            var oldestAt: ContinuousClock.Instant?
+            for (key, entry) in pageCache where pageRefreshes[key] == nil {
+                if let current = oldestAt {
+                    if entry.accessedAt < current { (oldestKey, oldestAt) = (key, entry.accessedAt) }
+                } else {
+                    (oldestKey, oldestAt) = (key, entry.accessedAt)
+                }
+            }
+            guard let oldestKey else { break }
+            pageCache[oldestKey] = nil
         }
         pageCache[route] = CachedPage(page: page, fetchedAt: fetchedAt, version: nextPageVersion(), accessedAt: .now)
     }

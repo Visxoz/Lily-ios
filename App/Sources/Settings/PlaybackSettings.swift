@@ -7,10 +7,10 @@ struct PlaybackSettings: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        qualityRow("Audio quality on Wi-Fi", $settings.value.quality)
-        qualityRow("Audio quality on mobile data", $settings.value.meteredQuality)
+        AudioQualityRow(label: "Audio quality on Wi-Fi", quality: $settings.value.quality)
+        AudioQualityRow(label: "Audio quality on mobile data", quality: $settings.value.meteredQuality)
         SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true, keywords: "tempo rate") {
-            ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted() + "×")") }, selection: $settings.value.speed)
+            ChoicePills(choices: Self.speedChoices, selection: $settings.value.speed)
         }
         SettingSection(title: "Transitions") {
             ToggleRow(
@@ -24,13 +24,7 @@ struct PlaybackSettings: View {
                 SettingRow(label: "Crossfade", detail: "Fades each track into the next. Tracks of an album played in order still run straight on.") {
                     HStack(spacing: 12) {
                         if settings.value.crossfade {
-                            Menu {
-                                ForEach(Settings.crossfadeLengths, id: \.self) { seconds in
-                                    Button { settings.value.crossfadeSeconds = seconds } label: { Text(plain: Self.length(seconds)) }
-                                }
-                            } label: {
-                                PillLabel(title: Self.length(settings.value.crossfadeSeconds), small: true)
-                            }
+                            ChoiceMenu(label: "Crossfade", choices: Self.crossfadeLengthChoices, selection: $settings.value.crossfadeSeconds)
                         }
                         Toggle("Crossfade", isOn: $settings.value.crossfade)
                             .labelsHidden()
@@ -39,7 +33,7 @@ struct PlaybackSettings: View {
                 if settings.value.crossfade {
                     SettingRow(label: "Crossfade curve", detail: "How one song's volume gives way to the next's.") {
                         ChoiceMenu(
-                            label: "Crossfade curve", choices: CrossfadeCurve.allCases.map { ($0, "\($0.name)") },
+                            label: "Crossfade curve", choices: Self.crossfadeCurveChoices,
                             selection: $settings.value.crossfadeCurve
                         )
                     }
@@ -99,7 +93,7 @@ struct PlaybackSettings: View {
             )
             SettingRow(label: "Longest radio song", detail: "Radios and autoplay leave out songs longer than this.") {
                 ChoiceMenu(
-                    label: "Longest radio song", choices: Settings.radioLengths.map { ($0, Self.minutes($0)) },
+                    label: "Longest radio song", choices: Self.radioLengthChoices,
                     selection: $settings.value.radioMaxMinutes
                 )
             }
@@ -143,13 +137,16 @@ struct PlaybackSettings: View {
                 detail: "Skip leaves songs YouTube marks explicit out of what plays unless you pick one yourself. Hide takes them off pages too.",
                 stacked: true
             ) {
-                ChoicePills(
-                    choices: [(ExplicitFilter.off, "Off"), (.skip, "Skip"), (.hide, "Hide")],
-                    selection: $settings.value.explicitFilter
-                )
+                ChoicePills(choices: Self.explicitChoices, selection: $settings.value.explicitFilter)
             }
         }
     }
+
+    private static let speedChoices = SettingChoices(Settings.speeds.map { ($0, LocalizedStringResource("\($0.formatted() + "×")")) })
+    private static let crossfadeLengthChoices: [(value: Double, title: LocalizedStringResource)] = Settings.crossfadeLengths.map { ($0, length($0)) }
+    private static let crossfadeCurveChoices: [(value: CrossfadeCurve, title: LocalizedStringResource)] = CrossfadeCurve.allCases.map { ($0, "\($0.name)") }
+    private static let radioLengthChoices: [(value: Int, title: LocalizedStringResource)] = Settings.radioLengths.map { ($0, minutes($0)) }
+    private static let explicitChoices = SettingChoices<ExplicitFilter>([(.off, "Off"), (.skip, "Skip"), (.hide, "Hide")])
 
     private static func length(_ seconds: Double) -> LocalizedStringResource {
         "\(seconds.formatted()) s"
@@ -158,14 +155,22 @@ struct PlaybackSettings: View {
     private static func minutes(_ minutes: Int) -> LocalizedStringResource {
         minutes == 0 ? "No limit" : "\(minutes) min"
     }
+}
 
-    private func qualityRow(_ label: LocalizedStringResource, _ quality: Binding<AudioQuality>) -> some View {
-        SettingRow(label: label, detail: qualityDetail(quality.wrappedValue), stacked: true, keywords: "bitrate kbps") {
-            ChoicePills(choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")], selection: quality)
+/// Own view, so Premium status resolving redraws only the quality rows
+private struct AudioQualityRow: View {
+    let label: LocalizedStringResource
+    @Binding var quality: AudioQuality
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        SettingRow(label: label, detail: detail, stacked: true, keywords: "bitrate kbps") {
+            ChoicePills(choices: SettingChoices<AudioQuality>.quality, selection: $quality)
         }
     }
 
-    private func qualityDetail(_ quality: AudioQuality) -> LocalizedStringResource {
+    private var detail: LocalizedStringResource {
         switch quality {
         case .low: "About 50 kbps, a third of the data of Normal. For a metered connection."
         case .normal: "About 130 kbps, as YouTube Music plays without Premium."

@@ -2,42 +2,15 @@ import SwiftUI
 import YTMCore
 
 struct AccountSettings: View {
-    @Environment(AppModel.self) private var app
+    @Environment(\.settingPlace) private var indexing
     @State private var crashReports: [URL] = []
     @State private var accounts: [SignedInAccount] = []
 
     var body: some View {
-        @Bindable var settings = app.settings
         AccountRow(accounts: $accounts)
-            // On a row always shown, so the empty reports row takes no room
-            .task { crashReports = await CrashReports.files() }
-        let paused = settings.value.historyPaused
-        SettingSection(title: "History") {
-            // First, as it turns off the rows below
-            ToggleRow(
-                label: "Pause history",
-                detail: "Songs you play aren't added to your history, here or on YouTube. Last.fm and ListenBrainz still get them.",
-                keywords: "privacy incognito",
-                isOn: $settings.value.historyPaused
-            )
-            if app.isSignedIn {
-                // YouTube would file a brand channel's plays under the login's own channel, so none are sent
-                let onBrandChannel = accounts.first(where: \.isActive)?.page != nil
-                let detail: LocalizedStringResource = onBrandChannel
-                    ? "YouTube doesn't take plays from here for a brand channel, so its history isn't changed."
-                    : "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them."
-                ToggleRow(label: "YouTube history", detail: detail, isOn: $settings.value.youtubeHistory)
-                    .disabled(paused || onBrandChannel)
-                SettingRow(
-                    label: "Plays count after",
-                    detail: "How long a song must play before it joins Home's Speed dial. Half of a shorter song is enough.",
-                    stacked: true
-                ) {
-                    ChoicePills(choices: Settings.playCountDelays.map { ($0, "\($0) s") }, selection: $settings.value.playCountsAfter)
-                }
-                .disabled(paused)
-            }
-        }
+            // On a row always shown, so the empty reports row takes no room, search skips the disk scan
+            .task { if indexing == nil { crashReports = await CrashReports.files() } }
+        HistorySection(accounts: accounts)
         SettingSection(title: "Scrobbling") {
             LastFMRow()
             ListenBrainzRow()
@@ -70,6 +43,46 @@ struct AccountSettings: View {
     }
 }
 
+/// Own view, so history edits redraw only this section
+private struct HistorySection: View {
+    let accounts: [SignedInAccount]
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var settings = app.settings
+        let paused = settings.value.historyPaused
+        SettingSection(title: "History") {
+            // First, as it turns off the rows below
+            ToggleRow(
+                label: "Pause history",
+                detail: "Songs you play aren't added to your history, here or on YouTube. Last.fm and ListenBrainz still get them.",
+                keywords: "privacy incognito",
+                isOn: $settings.value.historyPaused
+            )
+            if app.isSignedIn {
+                // YouTube would file a brand channel's plays under the login's own channel, so none are sent
+                let onBrandChannel = accounts.first(where: \.isActive)?.page != nil
+                let detail: LocalizedStringResource = onBrandChannel
+                    ? "YouTube doesn't take plays from here for a brand channel, so its history isn't changed."
+                    : "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them."
+                ToggleRow(label: "YouTube history", detail: detail, isOn: $settings.value.youtubeHistory)
+                    .disabled(paused || onBrandChannel)
+                SettingRow(
+                    label: "Plays count after",
+                    detail: "How long a song must play before it joins Home's Speed dial. Half of a shorter song is enough.",
+                    stacked: true
+                ) {
+                    ChoicePills(choices: Self.playCountChoices, selection: $settings.value.playCountsAfter)
+                }
+                .disabled(paused)
+            }
+        }
+    }
+
+    private static let playCountChoices = SettingChoices(Settings.playCountDelays.map { ($0, LocalizedStringResource("\($0) s")) })
+}
+
 /// Its own view, so the update check's answer redraws only this row.
 private struct VersionRow: View {
     let version: String
@@ -77,6 +90,7 @@ private struct VersionRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @Environment(\.openURL) private var openURL
+    @Environment(\.settingPlace) private var indexing
     @State private var notes: (version: String, text: String)?
     @State private var showsNotes = false
 
@@ -88,8 +102,9 @@ private struct VersionRow: View {
                     .buttonStyle(PressScale(scale: 0.95))
             }
         }
+        // Settings search's hidden copy needs no release notes
         .task(id: app.hasUpdate) {
-            if app.hasUpdate { notes = await AppRelease.notes() }
+            if indexing == nil, app.hasUpdate { notes = await AppRelease.notes() }
         }
         .sheet(isPresented: $showsNotes) {
             if let notes {
@@ -166,18 +181,20 @@ private struct AccountRow: View {
             active
             if app.isSignedIn {
                 if channels.count > 1, let current { channelRow(channels, page: current.page) }
-                ForEach(accounts.filter { !$0.isActive }) { other in
-                    otherRow(other)
+                ForEach(accounts) { other in
+                    if !other.isActive {
+                        otherRow(other)
+                    }
                 }
                 SettingRow(label: "Add account", detail: "Sign in to another Google account to switch between them here.") {
                     PillButton(title: "Add", small: true) { app.sheet = .signIn }
                 }
             }
         }
-        // Again once the account loads, so the list has its name
-        .task(id: app.account) { accounts = await app.api.auth.accounts }
+        // Again once the account loads, so the list has its name, search skips auth and channel fetches
+        .task(id: app.account) { if indexing == nil { accounts = await app.api.auth.accounts } }
         .onChange(of: current?.id, initial: true) { _, login in
-            if let login { app.loadChannels(for: login) }
+            if indexing == nil, let login { app.loadChannels(for: login) }
         }
     }
 

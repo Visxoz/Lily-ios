@@ -26,12 +26,24 @@ struct UpNextPanel: View, Equatable {
     var body: some View {
         let queue = app.player.queue
         VStack(spacing: 0) {
-            if !actionsBelow { header(count: queue.count) }
+            if !actionsBelow {
+                UpNextHeader(
+                    count: queue.count, editing: editing, selectedCount: selection.count,
+                    playNext: { playNext(selection) }, remove: { remove(selection) }, done: stopSelecting,
+                    select: { editMode = .active }, clear: clearUpcoming
+                )
+            }
             // Only the list fades, not the actions
             list(queue).mask(SidePanel.fade)
-            if actionsBelow { header(count: queue.count) }
+            if actionsBelow {
+                UpNextHeader(
+                    count: queue.count, editing: editing, selectedCount: selection.count,
+                    playNext: { playNext(selection) }, remove: { remove(selection) }, done: stopSelecting,
+                    select: { editMode = .active }, clear: clearUpcoming
+                )
+            }
         }
-        // Picks stay with their entries through an edit; a new queue, whose entries are all new, lets them go.
+        // Picks stay with their entries through an edit, a new queue lets them go
         .onChange(of: queue.revision) {
             guard !selection.isEmpty else { return }
             selection.formIntersection(app.player.queue.entries.lazy.map(\.id))
@@ -40,47 +52,8 @@ struct UpNextPanel: View, Equatable {
 
     private var editing: Bool { editMode.isEditing }
 
-    private func header(count: Int) -> some View {
-        let selected: LocalizedStringKey? = editing && !selection.isEmpty ? "\(selection.count) selected" : nil
-        // Count alone when the name won't fit
-        return ViewThatFits(in: .horizontal) {
-            headerRow(selected ?? "Queue  •  \(count) songs", count: count)
-            headerRow(selected ?? "\(count) songs", count: count)
-        }
-        .frame(height: 44)
-        .padding(.horizontal, NowPlayingScreen.padding)
-        .animation(Theme.fast, value: editing)
-    }
-
-    private func headerRow(_ title: LocalizedStringKey, count: Int) -> some View {
-        HStack(spacing: 14) {
-            Text(title)
-                .scaledFont(15, weight: .bold)
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
-                // Count first, actions shrink
-                .layoutPriority(1)
-            Spacer()
-            if editing {
-                Group {
-                    PanelAction(title: "Play next") { playNext(selection) }
-                    PanelAction(title: "Remove") { remove(selection) }
-                }
-                .disabled(selection.isEmpty)
-                IconButton(icon: .close, size: 28, iconSize: 16) { stopSelecting() }
-                    .accessibilityLabel("Done selecting")
-            } else {
-                if app.isSignedIn {
-                    PanelAction(title: "Save") { app.saveQueueAsPlaylist() }
-                }
-                if count > 1 {
-                    PanelAction(title: "Select") { editMode = .active }
-                    PanelAction(title: "Clear") {
-                        if let taken = app.player.clearUpcoming() { offerUndo("Queue cleared", taken) }
-                    }
-                }
-            }
-        }
+    private func clearUpcoming() {
+        if let taken = app.player.clearUpcoming() { offerUndo("Queue cleared", taken) }
     }
 
     private func list(_ queue: Queue<Track>) -> some View {
@@ -111,25 +84,15 @@ struct UpNextPanel: View, Equatable {
     }
 
     private func row(_ entry: Queue<Track>.Entry, current: Bool, next: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Songs the user queued right under the one playing get a heading
-            if next && entry.isQueued {
-                Text("Next in queue")
-                    .scaledFont(13, weight: .bold)
-                    .foregroundStyle(theme.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 10)
-                    .accessibilityAddTraits(.isHeader)
+        UpNextRowContent(
+            track: entry.item, current: current, recommended: entry.isRecommended,
+            showsHeading: next && entry.isQueued, editing: editing
+        ) {
+            if let index = app.player.queue.entries.firstIndex(where: { $0.id == entry.id }) {
+                app.player.jump(to: index)
             }
-            Button {
-                if let index = offsets([entry.id]).first { app.player.jump(to: index) }
-            } label: {
-                QueueRow(track: entry.item, current: current, recommended: entry.isRecommended)
-            }
-            .buttonStyle(RowPress())
-            // While selecting, a tap picks the row, which the list does.
-            .allowsHitTesting(!editing)
         }
+        .equatable()
         // Inset so the artwork lines up with the header, inside its own 8 points.
         .listRowInsets(EdgeInsets(top: 0, leading: NowPlayingScreen.padding - 8, bottom: 0, trailing: NowPlayingScreen.padding - 8))
         .listRowBackground(selection.contains(entry.id) ? theme.hover : Color.clear)
@@ -186,6 +149,98 @@ struct UpNextPanel: View, Equatable {
     private func stopSelecting() {
         editMode = .inactive
         selection.removeAll()
+    }
+}
+
+private struct UpNextHeader: View {
+    let count: Int
+    let editing: Bool
+    let selectedCount: Int
+    let playNext: () -> Void
+    let remove: () -> Void
+    let done: () -> Void
+    let select: () -> Void
+    let clear: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let selected: LocalizedStringKey? = editing && selectedCount > 0 ? "\(selectedCount) selected" : nil
+        // Count alone when the name won't fit
+        ViewThatFits(in: .horizontal) {
+            row(selected ?? "Queue  •  \(count) songs")
+            row(selected ?? "\(count) songs")
+        }
+        .frame(height: 44)
+        .padding(.horizontal, NowPlayingScreen.padding)
+        .animation(Theme.fast, value: editing)
+    }
+
+    private func row(_ title: LocalizedStringKey) -> some View {
+        HStack(spacing: 14) {
+            Text(title)
+                .scaledFont(15, weight: .bold)
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                // Count first, actions shrink
+                .layoutPriority(1)
+            Spacer()
+            if editing {
+                Group {
+                    PanelAction(title: "Play next", action: playNext)
+                    PanelAction(title: "Remove", action: remove)
+                }
+                .disabled(selectedCount == 0)
+                IconButton(icon: .close, size: 28, iconSize: 16, action: done)
+                    .accessibilityLabel("Done selecting")
+            } else {
+                if app.isSignedIn {
+                    PanelAction(title: "Save") { app.saveQueueAsPlaylist() }
+                }
+                if count > 1 {
+                    PanelAction(title: "Select", action: select)
+                    PanelAction(title: "Clear", action: clear)
+                }
+            }
+        }
+    }
+}
+
+/// Equatable so skips and selection edits redraw only the affected rows
+private struct UpNextRowContent: View, Equatable {
+    let track: Track
+    let current: Bool
+    let recommended: Bool
+    let showsHeading: Bool
+    let editing: Bool
+    let jump: () -> Void
+
+    @Environment(\.theme) private var theme
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.track == rhs.track && lhs.current == rhs.current && lhs.recommended == rhs.recommended
+            && lhs.showsHeading == rhs.showsHeading && lhs.editing == rhs.editing
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Songs the user queued right under the one playing get a heading
+            if showsHeading {
+                Text("Next in queue")
+                    .scaledFont(13, weight: .bold)
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Button(action: jump) {
+                QueueRow(track: track, current: current, recommended: recommended)
+            }
+            .buttonStyle(RowPress())
+            // While selecting, a tap picks the row, which the list does
+            .allowsHitTesting(!editing)
+        }
     }
 }
 

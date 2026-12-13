@@ -2,16 +2,21 @@ import SwiftUI
 import YTMCore
 
 /// Songs, playlists and artists like the one playing, asked for once per song and only while on screen
-struct RelatedPanel: View {
+struct RelatedPanel: View, Equatable {
     let isShown: Bool
     /// For a pull down past the top of the list
     let close: () -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.offPage) private var offPage
     @State private var loaded: (id: String, sections: [YTMCore.Section])?
     /// Stops asking until Try again or the next show, so a failure isn't retried on every redraw
     @State private var failedId: String?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isShown == rhs.isShown
+    }
 
     var body: some View {
         // Only songs YouTube makes a radio from have a Related tab
@@ -20,10 +25,10 @@ struct RelatedPanel: View {
         let ask = isShown && !failed ? id : nil
         Group {
             if let id, let loaded, loaded.id == id, !loaded.sections.isEmpty {
-                list(loaded.sections)
+                list(loaded.sections, id: id)
             } else if id != nil, loaded?.id != id, !failed {
                 // An unseen skeleton would pulse forever, draining battery
-                if isShown {
+                if isShown, !offPage {
                     VStack(alignment: .leading, spacing: 0) {
                         SectionBones(layouts: [nil])
                     }
@@ -49,13 +54,14 @@ struct RelatedPanel: View {
         .onChange(of: isShown) { if !$1 { failedId = nil } }
     }
 
-    private func list(_ sections: [YTMCore.Section]) -> some View {
+    private func list(_ sections: [YTMCore.Section], id: String) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(sections.indices, id: \.self) { SectionRows(section: sections[$0], width: 0) }
             }
             .padding(.vertical, 8)
         }
+        .id(id)
         .onScrollPhaseChange { old, new, context in
             if pulledPastTop(old, new, context.geometry) { close() }
         }

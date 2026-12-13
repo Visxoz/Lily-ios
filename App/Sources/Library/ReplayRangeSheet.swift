@@ -4,16 +4,23 @@ import YTMCore
 /// Any two days up to today, either way round
 struct ReplayRangeSheet: View {
     let pick: (ReplayDays) -> Void
+    private let kept: ClosedRange<Date>
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
-    @State private var from = Date.now
-    @State private var through = Date.now
+    @State private var from: Date
+    @State private var through: Date
 
-    var body: some View {
+    init(pick: @escaping (ReplayDays) -> Void) {
+        self.pick = pick
         let now = Date.now
         // Nothing older is kept, and the bound keeps building the range to a few dozen months
-        let kept = ReplayStats.oldestKept(now: now, calendar: .autoupdatingCurrent)...now
+        kept = ReplayStats.oldestKept(now: now, calendar: .autoupdatingCurrent)...now
+        _from = State(initialValue: now)
+        _through = State(initialValue: now)
+    }
+
+    var body: some View {
         NavigationStack {
             Form {
                 DatePicker("From", selection: $from, in: kept, displayedComponents: .date)

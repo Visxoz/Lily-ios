@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import YTMCore
 import YTMPlayback
 
@@ -34,18 +35,20 @@ struct PageContent: View {
     /// How long a loaded page takes to fade in over its skeleton (`PageScreen`).
     static let arrival = 0.45
 
-    /// So a page opened again starts in its colour. Keyed by URL and a banner's width, which its frost is cut to; the
+    /// So a page opened again starts in its colour. Keyed by URL and a banner's width, which its frost is cut to, the
     /// height isn't known until the header is measured, and doesn't change it.
     private static var backdrops: [String: PageBackdrop] = [:]
+    private static var memoryObserver: (any NSObjectProtocol)?
     /// YTMCore's title for Library's playlists
     private static let playlistsTitle = String(localized: "Playlists")
     /// YTMCore's title for an artist's albums
     private static let albumsTitle = String(localized: "Albums")
 
-    /// The scroll view's width, the bar's height over it, and the column iPhone Duo keeps its tabs in down one side.
+    /// The scroll view's width, its top and bottom safe areas, and the column iPhone Duo keeps its tabs in down one side
     private nonisolated struct Frame: Equatable {
         var width: CGFloat = 0
         var top: CGFloat = 0
+        var bottom: CGFloat = 0
         var side: CGFloat = 0
     }
 
@@ -85,7 +88,8 @@ struct PageContent: View {
         let header = shownHeader
         let bannerWidth = bannerPixelWidth(header)
         let source = tintSource(header, bannerWidth: bannerWidth)
-        let searched = searchedSections
+        let activeSearch = route.searchesRows && !query.isEmpty
+        let searched = activeSearch ? searchedSections : []
         // Not a Group, so a change of layout doesn't restart the tasks below.
         ZStack {
             if #available(iOS 27.1, *), let split = splitHeader {
@@ -128,9 +132,13 @@ struct PageContent: View {
         // Initial too, so a model outliving its view never keeps draining for a cleared field
         .onChange(of: query.isEmpty, initial: true) { _, empty in
             model?.searching = !empty
-            if !empty { model?.drainIfNeeded(in: app) }
+            if empty {
+                if matches != nil { matches = nil }
+            } else {
+                model?.drainIfNeeded(in: app)
+            }
         }
-        .task(id: SearchKey(query: query, sections: searched)) { await search(searched) }
+        .task(id: SearchKey(query: activeSearch ? query : "", sections: searched)) { await search(searched) }
         .task(id: source) {
             // Cleared, as a refreshed search may lose its top artist
             guard let source else {
@@ -144,15 +152,15 @@ struct PageContent: View {
             }
             if let found = await ArtworkColours.backdrop(url: source.url, pixelEdge: source.pixels, maxWidth: source.width) {
                 backdrop = found
-                // Emptied once full rather than evicted one by one: past 64 pages, a revisit only fades in again.
-                if Self.backdrops.count >= 64 { Self.backdrops.removeAll() }
-                Self.backdrops[source.key] = found
+                Self.cacheBackdrop(found, for: source.key)
             }
         }
         // First-viewport cards prefetch off-main, cancelled when the view disappears or its route changes
         .task(id: PrefetchKey(route: route, cards: cardCount, replacements: model?.replacements ?? 0)) { await prefetchArt() }
-        .task {
+        .task(id: page.more != nil) {
+            guard page.more != nil, !arrived else { return }
             try? await Task.sleep(for: .seconds(Self.arrival))
+            guard !Task.isCancelled else { return }
             arrived = true
         }
         .environment(\.showsPinBadges, route.showsPinBadges)
@@ -273,6 +281,7 @@ struct PageContent: View {
                     FoldersRow()
                 }
                 let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
+                let reorderPlaylist = ownPlaylist != nil && app.listSort(on: route) == nil ? ownPlaylist : nil
                 // Loaded whole, as a step landing after a delete would bring the row back
                 let uploadRows = app.isSignedIn && page.more == nil && route.listsUploadedSongs ? model : nil
                 let rest = model?.rest(in: app)
@@ -280,8 +289,9 @@ struct PageContent: View {
                 ForEach(shownRows, id: \.id) { shown in
                     let index = shown.id.index
                     SectionRows(section: page.sections[index], width: width, rows: shown.rows)
-                        // Its own songs are the first section's; any after are YouTube's suggestions.
+                        // Its own songs are the first section's, any after are YouTube's suggestions
                         .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
+                        .environment(\.reorderPlaylist, index == 0 ? reorderPlaylist : nil)
                         .environment(\.uploadRows, index == 0 ? uploadRows : nil)
                         .environment(\.restOfList, index == 0 ? rest : nil)
                         .environment(\.importsPlaylists, index == playlists)
@@ -338,10 +348,9 @@ struct PageContent: View {
                 }
             }
         }
-        // The mask stands in for the scroll view's clip, past the sides only while Now Playing shrinks the screen
-        // and past top and bottom otherwise, so the safe area easing in on a tab's first page doesn't clip the tint
+        // Hardware rectangular clip standing in for the scroll view's clip, avoiding an offscreen mask pass
         .scrollClipDisabled()
-        .mask { PastEdgesMask() }
+        .modifier(PastEdgesClip(top: frame.top, bottom: frame.bottom))
         .scrollPosition($position)
         // Off while searching, as its letters go by the whole list
         .modifier(FastScroller(position: $position, enabled: page.wantsFastScroller(on: route) && !searching) { page.letter(at: $0, sorts: app.librarySorts, on: route) })
@@ -350,7 +359,7 @@ struct PageContent: View {
         // Beside the header, the tracks' half alone.
         .onGeometryChange(for: Frame.self) { proxy in
             Frame(
-                width: proxy.size.width, top: proxy.safeAreaInsets.top,
+                width: proxy.size.width, top: proxy.safeAreaInsets.top, bottom: proxy.safeAreaInsets.bottom,
                 side: max(proxy.safeAreaInsets.leading, proxy.safeAreaInsets.trailing)
             )
         } action: { measured in
@@ -360,7 +369,8 @@ struct PageContent: View {
             frame = measured
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top > Metrics.stickyTitleAfter
+            guard page.header != nil else { return false }
+            return geometry.contentOffset.y + geometry.contentInsets.top > Metrics.stickyTitleAfter
         } action: { _, shown in
             sticky.shown = shown
         }
@@ -390,8 +400,8 @@ struct PageContent: View {
         }
     }
 
-    /// What a search goes through: the page's sections, then while Library is searched its own rows, as `libraryFound` reads
-    /// them; folders and this phone's playlists go as cards by name alone, never drawn as such
+    /// What a search goes through, the page's sections, then while Library is searched its own rows as `libraryFound`
+    /// reads them, folders and this phone's playlists go as cards by name alone, never drawn as such
     private var searchedSections: [YTMCore.Section] {
         guard route == .library, !query.isEmpty else { return page.sections }
         let library = app.locals.library
@@ -409,14 +419,34 @@ struct PageContent: View {
     /// What a search left of Library's pins, folders, this phone's playlists, saved albums and saved playlists, nil
     /// while nothing is searched
     private func libraryFound(in searched: [YTMCore.Section]) -> [[Int]]? {
+        guard let matches, searched.count >= page.sections.count + 5 else { return nil }
         let first = page.sections.count
-        return matches.map { found in (first..<first + 5).map { found.rows($0, in: searched) } }
+        return (first..<first + 5).map { matches.rows($0, in: searched) }
     }
 
     /// Off the main actor, as reading 5,000 rows in Latin takes a while the first time
     private func search(_ sections: [YTMCore.Section]) async {
-        guard let typed = RowQuery(query) else {
+        let text = query
+        guard !sections.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             if matches != nil { matches = nil }
+            return
+        }
+        // Short pause on large lists so rapid typing doesn't churn searches
+        var rowCount = 0
+        for section in sections {
+            switch section {
+            case .tracks(let s): rowCount += s.tracks.count
+            case .cards(let s): rowCount += s.cards.count
+            }
+            if rowCount > 200 { break }
+        }
+        if rowCount > 200 {
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+        }
+        let typed = await offMain { RowQuery(text) }
+        guard let typed, !Task.isCancelled else {
+            if !Task.isCancelled, matches != nil { matches = nil }
             return
         }
         let search: RowSearch
@@ -427,6 +457,19 @@ struct PageContent: View {
             rowSearch = search
         }
         if let found = await search.matches(typed, in: sections), !Task.isCancelled { matches = found }
+    }
+
+    private static func cacheBackdrop(_ found: PageBackdrop, for key: String) {
+        if memoryObserver == nil {
+            memoryObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+            ) { _ in
+                Task { @MainActor in PageContent.backdrops.removeAll() }
+            }
+        }
+        // Emptied once full rather than evicted one by one, past 24 pages a revisit only fades in again
+        if backdrops.count >= 24 { backdrops.removeAll() }
+        backdrops[key] = found
     }
 
     private var canPlay: Bool {
@@ -531,6 +574,40 @@ private struct RowSearchField: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Clips the scroll view with a rectangular shape rather than an alpha mask, keeping 120 Hz scrolling off-screen free
+private struct PastEdgesClip: ViewModifier {
+    let top: CGFloat
+    let bottom: CGFloat
+
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        let expanded = PastEdges.shown(in: app)
+        content.clipShape(
+            PastEdgesRect(
+                horizontal: expanded ? PastEdges.width : 0,
+                top: expanded ? top : PageTint.overscroll,
+                bottom: expanded ? bottom : PageTint.overscroll
+            )
+        )
+    }
+}
+
+private nonisolated struct PastEdgesRect: Shape {
+    let horizontal: CGFloat
+    let top: CGFloat
+    let bottom: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(
+            x: rect.minX - horizontal,
+            y: rect.minY - top,
+            width: rect.width + 2 * horizontal,
+            height: rect.height + top + bottom
+        ))
     }
 }
 

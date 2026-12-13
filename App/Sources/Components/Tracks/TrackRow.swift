@@ -14,43 +14,70 @@ struct TrackRow: View {
     var body: some View {
         if let selection, selection.isActive {
             // A tap picks the song, with no menu, swipes or drag to act on it alone
-            let picked = selection.contains(track)
-            button(picked: picked) { selection.toggle(track) }
-                .background { if picked { RoundedRectangle(cornerRadius: 6).fill(theme.hover) } }
-                .accessibilityAddTraits(picked ? .isSelected : [])
+            SelectableTrackRow(track: track, number: number, numbered: numbered, selection: selection)
         } else {
             row
         }
     }
 
-    private func button(picked: Bool? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            TrackRowLabel(track: track, number: number, numbered: numbered, picked: picked)
+    private var row: some View {
+        Button(action: play) {
+            TrackRowLabel(track: track, number: number, numbered: numbered)
+                .equatable()
                 .contentShape(Rectangle())
         }
         .buttonStyle(RowPress())
-    }
-
-    private var row: some View {
-        button(action: play)
-            .overlay(alignment: .trailing) {
-                Menu {
-                    TrackMenu(track: track)
-                } label: {
-                    IconView(icon: .more, size: 20, colour: theme.textSecondary)
-                        .frame(width: Metrics.rowMore, height: Metrics.rowHeight)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("More options")
-                .padding(.trailing, Metrics.rowPadding + (track.duration == nil ? 0 : Metrics.rowDuration))
+        .overlay(alignment: .trailing) {
+            Menu {
+                TrackMenu(track: track)
+            } label: {
+                IconView(icon: .more, size: 20, colour: theme.textSecondary)
+                    .frame(width: Metrics.rowMore, height: Metrics.rowHeight)
+                    .contentShape(Rectangle())
             }
-            .modifier(TrackSwipe(track: track))
-            .contextMenu { TrackMenu(track: track) }
+            .accessibilityLabel("More options")
+            .padding(.trailing, Metrics.rowPadding + (track.duration == nil ? 0 : Metrics.rowDuration))
+        }
+        .modifier(TrackSwipe(track: track))
+        .contextMenu { TrackMenu(track: track) }
+    }
+}
+
+/// Keeps selection state out of the row label, so toggling one song skips artwork and badges
+private struct SelectableTrackRow: View {
+    let track: Track
+    let number: Int
+    let numbered: Bool
+    let selection: TrackSelection
+
+    var body: some View {
+        Button { selection.toggle(track) } label: {
+            TrackRowLabel(track: track, number: number, numbered: numbered, selection: selection)
+                .equatable()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress())
+        .modifier(SelectionHighlight(track: track, selection: selection))
+    }
+}
+
+/// Apart so toggling one song redraws only the highlight and accessibility trait
+private struct SelectionHighlight: ViewModifier {
+    let track: Track
+    let selection: TrackSelection
+
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        let picked = selection.contains(track)
+        content
+            .background { if picked { RoundedRectangle(cornerRadius: 6).fill(theme.hover) } }
+            .accessibilityAddTraits(picked ? .isSelected : [])
     }
 }
 
 /// A song row's look, without its button, menu or swipes
-struct TrackRowLabel: View {
+struct TrackRowLabel: View, Equatable {
     let track: Track
     let number: Int
     let numbered: Bool
@@ -60,36 +87,32 @@ struct TrackRowLabel: View {
     var note: String?
     /// Picked or not, nil when not picking
     var picked: Bool?
+    /// Live selection for page rows, read only by the leading tick
+    var selection: TrackSelection?
 
-    @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
 
+    static func == (lhs: TrackRowLabel, rhs: TrackRowLabel) -> Bool {
+        lhs.track == rhs.track
+            && lhs.number == rhs.number
+            && lhs.numbered == rhs.numbered
+            && lhs.dimmed == rhs.dimmed
+            && lhs.note == rhs.note
+            && lhs.picked == rhs.picked
+            && lhs.selection === rhs.selection
+    }
+
     var body: some View {
-        let playing = app.isPlaying(track)
         HStack(spacing: Metrics.rowSpacing) {
-            Group {
-                if let picked {
-                    PickMark(picked: picked)
-                } else if playing {
-                    PlayingEqualizer()
-                } else {
-                    Text(number, format: .number.grouping(.never))
-                        .scaledFont(15)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.45)
-                }
-            }
-            .frame(width: Metrics.rowNumber)
+            TrackRowLeading(track: track, number: number, picked: picked, selection: selection)
+                .frame(width: Metrics.rowNumber)
 
             if !numbered {
                 ArtworkView(url: track.thumbnail, size: Metrics.rowArt)
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .scaledFont(15, weight: .medium)
-                    .foregroundStyle(playing ? theme.accent : dimmed ? theme.textDim : theme.text)
+                TrackRowTitle(trackId: track.id, title: track.title, dimmed: dimmed)
                 HStack(spacing: 4) {
                     DownloadBadge(videoId: track.id)
                     LikedMark(track: track)
@@ -126,6 +149,52 @@ struct TrackRowLabel: View {
     }
 }
 
+/// Apart so song changes and selection taps redraw only the leading slot
+private struct TrackRowLeading: View {
+    private static let plainNumber = IntegerFormatStyle<Int>.number.grouping(.never)
+
+    let track: Track
+    let number: Int
+    let picked: Bool?
+    let selection: TrackSelection?
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let selection {
+            PickMark(picked: selection.contains(track))
+        } else if let picked {
+            PickMark(picked: picked)
+        } else if app.player.current?.id == track.id {
+            PlayingEqualizer()
+        } else {
+            Text(number, format: Self.plainNumber)
+                .scaledFont(15)
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+        }
+    }
+}
+
+/// Apart so song changes redraw only the title colour rather than the whole row
+private struct TrackRowTitle: View {
+    let trackId: String
+    let title: String
+    let dimmed: Bool
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let playing = app.player.current?.id == trackId
+        Text(title)
+            .scaledFont(15, weight: .medium)
+            .foregroundStyle(playing ? theme.accent : dimmed ? theme.textDim : theme.text)
+    }
+}
+
 /// Apart so a rating redraws this alone rather than every row.
 private struct LikedMark: View {
     let track: Track
@@ -147,9 +216,10 @@ struct PlayingEqualizer: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.offPage) private var offPage
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Equalizer(active: app.player.isPlaying && !offPage, colour: colour)
+        Equalizer(active: app.player.isPlaying && !offPage && scenePhase != .background, colour: colour)
     }
 }
 

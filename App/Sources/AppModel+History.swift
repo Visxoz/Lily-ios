@@ -33,20 +33,22 @@ extension AppModel {
         let generation = accountGeneration
         // A fresh key, the same thing may be taken again while this timer runs
         let key = UUID()
-        heldEdits[key] = (routes, { [self] in
+        let timer = Task { [weak self] in
+            // A second past the toast, so its Undo never comes after the request
+            try? await Task.sleep(for: Self.toastFor + .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.startSend(key)
+        }
+        heldEdits[key] = (routes, timer, { [self] in
             guard generation == accountGeneration else { return }
             await settleEdit(request, of: generation, failure: failure, held: true, undo: {
                 putBackLocal()
                 putBack(true)
             }, applied: applied)
         })
-        Task {
-            // A second past the toast, so its Undo never comes after the request
-            try? await Task.sleep(for: Self.toastFor + .seconds(1))
-            startSend(key)
-        }
         showToast(message) { [self] in
-            guard heldEdits.removeValue(forKey: key) != nil else { return }
+            guard let held = heldEdits.removeValue(forKey: key) else { return }
+            held.timer.cancel()
             putBackLocal()
             if generation == accountGeneration { putBack(false) }
         }
@@ -69,22 +71,15 @@ extension AppModel {
             return
         }
         // A page waits a while at most, the sends carrying on
-        let (waited, wake) = AsyncStream<Void>.makeStream()
-        Task {
+        await Self.waitWithTimeout(.seconds(3)) {
             for task in sending { await task.value }
-            wake.finish()
         }
-        let timer = Task {
-            try? await Task.sleep(for: .seconds(3))
-            wake.finish()
-        }
-        for await _ in waited {}
-        timer.cancel()
     }
 
     /// Moves a held edit to the sending ones, whatever sent it
     private func startSend(_ key: UUID) {
         guard let held = heldEdits.removeValue(forKey: key) else { return }
+        held.timer.cancel()
         // Given back once the last send is answered, or on expiry, as iOS ends an app still holding on
         if heldTime == .invalid {
             heldTime = UIApplication.shared.beginBackgroundTask(withName: "Edits") { [weak self] in

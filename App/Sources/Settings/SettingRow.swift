@@ -1,4 +1,5 @@
 import SwiftUI
+import YTMCore
 
 struct SettingRow<Control: View>: View {
     let label: LocalizedStringResource
@@ -25,31 +26,40 @@ struct SettingRow<Control: View>: View {
         }
     }
 
+    @ViewBuilder
     private func row(_ title: String) -> some View {
-        let layout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 24))
-        return layout {
-            VStack(alignment: .leading, spacing: 2) {
-                // Search scrolls to the row by it
-                Text(title)
-                    .scaledFont(15, weight: .semibold)
-                    .foregroundStyle(theme.text)
-                    .id(title)
-                if let detail {
-                    // One cell for both, so it is as tall as the taller.
-                    ZStack(alignment: .topLeading) {
-                        if let detailRoom { Text(plain: detailRoom).hidden() }
-                        Text(plain: detail)
-                            .foregroundStyle(theme.textSecondary)
-                    }
-                    .scaledFont(13)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
+        if stacked {
+            VStack(alignment: .leading, spacing: 10) {
+                header(title)
+                control
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control
+        } else {
+            HStack(spacing: 24) {
+                header(title)
+                control
+            }
         }
+    }
+
+    private func header(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Search scrolls to the row by it
+            Text(title)
+                .scaledFont(15, weight: .semibold)
+                .foregroundStyle(theme.text)
+                .id(title)
+            if let detail {
+                // One cell for both, so it is as tall as the taller.
+                ZStack(alignment: .topLeading) {
+                    if let detailRoom { Text(plain: detailRoom).hidden() }
+                    Text(plain: detail)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                .scaledFont(13)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -63,7 +73,7 @@ struct SettingScreen<Content: View>: View {
 
     var body: some View {
         if let place {
-            // Settings search's hidden copy: only the rows, named after this page
+            // Settings search's hidden copy, only the rows, named after this page
             content.environment(\.settingPlace, SettingPlace(target: place.target, name: String(localized: title)))
         } else {
             ScrollView {
@@ -152,17 +162,42 @@ struct ToggleRow: View {
     }
 }
 
+/// Prebuilt choices for pills, kept static so renders never rebuild the title array
+struct SettingChoices<Value: Hashable> {
+    let items: [(value: Value, title: LocalizedStringResource)]
+    let titles: [LocalizedStringResource]
+
+    init(_ items: [(value: Value, title: LocalizedStringResource)]) {
+        self.items = items
+        titles = items.map(\.title)
+    }
+}
+
+extension SettingChoices where Value == AudioQuality {
+    static let quality = Self([(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")])
+}
+
 struct ChoicePills<Value: Hashable>: View {
-    let choices: [(value: Value, title: LocalizedStringResource)]
+    let choices: SettingChoices<Value>
     @Binding var selection: Value
+
+    init(choices: SettingChoices<Value>, selection: Binding<Value>) {
+        self.choices = choices
+        _selection = selection
+    }
+
+    init(choices: [(value: Value, title: LocalizedStringResource)], selection: Binding<Value>) {
+        self.choices = SettingChoices(choices)
+        _selection = selection
+    }
 
     var body: some View {
         PillGroup(
-            titles: choices.map(\.title),
+            titles: choices.titles,
             selection: Binding {
-                choices.firstIndex { $0.value == selection } ?? 0
+                choices.items.firstIndex { $0.value == selection } ?? 0
             } set: {
-                selection = choices[$0].value
+                selection = choices.items[$0].value
             }
         )
     }

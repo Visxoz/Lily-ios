@@ -41,6 +41,8 @@ struct DownloadBadge: View {
 }
 
 struct ProgressRing: View {
+    private static let percentFormat = FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0)).rounded(rule: .down)
+
     let fraction: Double
     let size: CGFloat
     /// Nil for a download's
@@ -62,7 +64,7 @@ struct ProgressRing: View {
         .padding(line / 2)
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel(label ?? (fraction > 0 ? Text("Downloading, \(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))") : Text("Waiting to download")))
+        .accessibilityLabel(label ?? (fraction > 0 ? Text("Downloading, \(fraction, format: Self.percentFormat)") : Text("Waiting to download")))
     }
 }
 

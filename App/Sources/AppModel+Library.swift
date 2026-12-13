@@ -58,17 +58,21 @@ extension AppModel {
         return known.library
     }
 
-    /// Asked as the song changes, so its menus can offer to save or remove it; trusted for a minute
+    /// Asked as the song changes, so its menus can offer to save or remove it, trusted for a minute
     func followSongLibrary(of track: Track?) async {
         guard let track, isSignedIn, !track.isEpisode, !track.isUpload, !libraryEdits.contains(track.id) else { return }
         let generation = accountGeneration
-        if let known = songLibrary, known.id == track.id, known.generation == generation, known.at.duration(to: .now) < .seconds(60) {
+        if let known = songLibrary, let at = songLibraryAt, known.id == track.id, known.generation == generation,
+           at.duration(to: .now) < .seconds(60) {
             return
         }
         guard let library = try? await api.songLibrary(videoId: track.id), !Task.isCancelled, generation == accountGeneration,
               !libraryEdits.contains(track.id)
         else { return }
-        songLibrary = (track.id, generation, library, .now)
+        songLibraryAt = .now
+        if songLibrary?.id != track.id || songLibrary?.generation != generation || songLibrary?.library != library {
+            songLibrary = (track.id, generation, library)
+        }
     }
 
     /// Shown at once, and put back should YouTube refuse
@@ -90,8 +94,9 @@ extension AppModel {
             libraryEdits.remove(track.id)
             guard generation == accountGeneration else { return }
             if songLibrary?.id == track.id {
-                songLibrary?.library.saved = failure == nil ? !wasSaved : wasSaved
-                songLibrary?.at = .now
+                let next = failure == nil ? !wasSaved : wasSaved
+                if songLibrary?.library.saved != next { songLibrary?.library.saved = next }
+                songLibraryAt = .now
             }
             if let failure {
                 let reason = sentence(for: failure)
@@ -162,9 +167,9 @@ extension AppModel {
     }
 
     private static func albumYear(in meta: String) -> String? {
-        guard let first = meta.components(separatedBy: " • ").first?.trimmingCharacters(in: .whitespaces),
-              first.utf8.count == 4, first.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 })
-        else { return nil }
+        let head = meta.range(of: " • ").map { meta[..<$0.lowerBound] } ?? meta[...]
+        let first = head.trimmingCharacters(in: .whitespaces)
+        guard first.utf8.count == 4, first.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
         return first
     }
 
@@ -187,7 +192,7 @@ extension AppModel {
     }
 
     func isBlocked(_ artist: ArtistRef) -> Bool {
-        blocked.contains(where: artist.matches)
+        blockedIndex.contains(artist)
     }
 
     func blockTitle(_ artist: ArtistRef) -> String {
@@ -200,7 +205,7 @@ extension AppModel {
 
     /// One still held by the AI list before one spared, none blocked by hand as sparing can't unblock it
     func aiListedArtist(of track: Track) -> ArtistRef? {
-        guard settings.value.blockAI else { return nil }
+        guard blockAI else { return nil }
         let open = track.artists.filter { !isBlocked($0) }
         if let held = open.first(where: { settings.isAIListed($0) && !isSpared($0) }) { return held }
         // YouTube's own label is spared by any one artist, so the spared one is offered back first
@@ -210,7 +215,7 @@ extension AppModel {
     }
 
     func isSpared(_ artist: ArtistRef) -> Bool {
-        settings.value.sparedArtists.contains(where: artist.matches)
+        sparedIndex.contains(artist)
     }
 
     func spareTitle(_ artist: ArtistRef) -> String {
@@ -255,7 +260,7 @@ extension AppModel {
     }
 
     func isPinned(_ card: Card) -> Bool {
-        pinned.contains(where: card.matches)
+        pinnedKeys.contains(PinKey(kind: card.kind, id: card.id))
     }
 
     func togglePin(_ card: Card) {

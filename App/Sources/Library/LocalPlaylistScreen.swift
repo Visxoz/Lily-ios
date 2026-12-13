@@ -6,9 +6,6 @@ struct LocalPlaylistScreen: View {
     let id: UUID
 
     @Environment(AppModel.self) private var app
-    @State private var renaming = false
-    @State private var deleting = false
-    @State private var name = ""
     /// Deleted here, so the page leaving shows nothing rather than a missing playlist
     @State private var deleted = false
 
@@ -16,22 +13,32 @@ struct LocalPlaylistScreen: View {
         if let playlist = app.locals.library.playlist(id) {
             content(playlist)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { menu(playlist) }
-                }
-                .alert("Rename playlist", isPresented: $renaming) {
-                    TextField("Title", text: $name)
-                        .onSubmit(rename)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Save", action: rename)
-                }
-                .alert("Delete playlist", isPresented: $deleting) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Delete", role: .destructive) {
-                        deleted = true
-                        app.deleteLocal(playlist)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        RenameDeleteMenu(
+                            currentName: playlist.title,
+                            renameTitle: "Rename playlist",
+                            field: "Title",
+                            deleteTitle: "Delete playlist",
+                            deleteMessage: "Delete \u{201C}\(playlist.title)\u{201D} from this phone? This can't be undone.",
+                            onRename: { app.renameLocal(id, to: $0) },
+                            onDelete: {
+                                deleted = true
+                                app.deleteLocal(playlist)
+                            }
+                        ) {
+                            EmptyView()
+                        } after: {
+                            // A copy, this one stays on the phone
+                            if app.isSignedIn, !playlist.tracks.isEmpty {
+                                Button("Save to YouTube") {
+                                    app.savePlaylist { [player = app.player] in await player.savePlaylist(playlist.title, songs: playlist.tracks) }
+                                }
+                            }
+                            if !playlist.tracks.isEmpty {
+                                PlaylistExportItems(title: playlist.title) { [tracks = playlist.tracks] in tracks }
+                            }
+                        }
                     }
-                } message: {
-                    Text("Delete \u{201C}\(playlist.title)\u{201D} from this phone? This can't be undone.")
                 }
         } else if !deleted {
             PageStatus(phase: .empty("This playlist isn't on this phone."), tint: Theme.routeTint(.localPlaylist(id)))
@@ -53,32 +60,6 @@ struct LocalPlaylistScreen: View {
                 .environment(\.localPlaylist, id)
         }
     }
-
-    private func menu(_ playlist: LocalPlaylist) -> some View {
-        Menu {
-            Button("Rename") {
-                name = playlist.title
-                renaming = true
-            }
-            // A copy, this one stays on the phone
-            if app.isSignedIn, !playlist.tracks.isEmpty {
-                Button("Save to YouTube") {
-                    app.savePlaylist { [player = app.player] in await player.savePlaylist(playlist.title, songs: playlist.tracks) }
-                }
-            }
-            if !playlist.tracks.isEmpty {
-                PlaylistExportItems(title: playlist.title) { [tracks = playlist.tracks] in tracks }
-            }
-            Button("Delete playlist", role: .destructive) { deleting = true }
-        } label: {
-            Image(icon: .more)
-        }
-        .accessibilityLabel("More")
-    }
-
-    private func rename() {
-        app.renameLocal(id, to: name)
-    }
 }
 
 /// Signed out Library's playlists and saved albums, its own view so an edit redraws these rows alone
@@ -90,7 +71,7 @@ struct LocalLibraryRows: View {
 
     var body: some View {
         let library = app.locals.library
-        let playlists = found.map { $0[0].map { library.playlists[$0] } } ?? library.playlists
+        let playlists = found.flatMap(\.first).map { $0.compactMap { library.playlists.indices.contains($0) ? library.playlists[$0] : nil } } ?? library.playlists
         VStack(alignment: .leading, spacing: 0) {
             if !playlists.isEmpty {
                 SectionHeader(title: String(localized: "Playlists on this phone"), more: nil)
@@ -104,16 +85,36 @@ struct LocalLibraryRows: View {
             }
             // Signed in, YouTube's library holds saves and these could not be taken out
             if !app.isSignedIn {
-                if let albums = YTMCore.Section.cards(String(localized: "Albums"), library.saves(of: .album), layout: .carousel), found?[1].isEmpty != true {
-                    SectionRows(section: albums, width: 0, rows: found?[1])
-                }
-                if let saved = YTMCore.Section.cards(String(localized: "Saved playlists"), library.saves(of: .playlist), layout: .carousel), found?[2].isEmpty != true {
-                    SectionRows(section: saved, width: 0, rows: found?[2])
+                let albumRows = found.flatMap { $0.count > 1 ? $0[1] : nil }
+                let savedRows = found.flatMap { $0.count > 2 ? $0[2] : nil }
+                let showAlbums = albumRows?.isEmpty != true
+                let showSaved = savedRows?.isEmpty != true
+                if showAlbums || showSaved {
+                    let (albums, saved) = Self.partition(library.saved, albums: showAlbums, playlists: showSaved)
+                    if let section = YTMCore.Section.cards(String(localized: "Albums"), albums, layout: .carousel) {
+                        SectionRows(section: section, width: 0, rows: albumRows)
+                    }
+                    if let section = YTMCore.Section.cards(String(localized: "Saved playlists"), saved, layout: .carousel) {
+                        SectionRows(section: section, width: 0, rows: savedRows)
+                    }
                 }
             }
         }
         // Again should the file have been locked at launch
         .task { await app.locals.load() }
+    }
+
+    private static func partition(_ cards: [Card], albums wantAlbums: Bool, playlists wantPlaylists: Bool) -> (albums: [Card], playlists: [Card]) {
+        var albums: [Card] = []
+        var playlists: [Card] = []
+        for card in cards {
+            if card.kind == .album, wantAlbums {
+                albums.append(card)
+            } else if card.kind == .playlist, wantPlaylists {
+                playlists.append(card)
+            }
+        }
+        return (albums, playlists)
     }
 }
 

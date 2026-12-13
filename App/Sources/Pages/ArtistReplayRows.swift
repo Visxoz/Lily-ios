@@ -13,6 +13,7 @@ struct ArtistReplayRows: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @State private var found: ReplayArtist?
+    @State private var songs: YTMCore.Section?
     /// The lazy stack reruns the task as it scrolls back in, so it's done once per artist
     @State private var done: String?
 
@@ -32,7 +33,7 @@ struct ArtistReplayRows: View {
                 .foregroundStyle(theme.text)
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.bottom, 8)
-                if let songs = YTMCore.Section.tracks(String(localized: "Your most played"), found.songs, mode: .section) {
+                if let songs {
                     SectionRows(section: songs, width: width)
                 }
             }
@@ -45,6 +46,7 @@ struct ArtistReplayRows: View {
             let read = await offMain { [stats = replay.stats, id, name, top = Self.top] in stats.artist(id: id, name: name, top: top) }
             if !Task.isCancelled {
                 found = read
+                songs = read.flatMap { YTMCore.Section.tracks(String(localized: "Your most played"), $0.songs, mode: .section) }
                 done = id
             }
         }

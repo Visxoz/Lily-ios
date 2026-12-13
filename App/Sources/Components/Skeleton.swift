@@ -32,11 +32,14 @@ extension View {
 
 private struct SkeletonPulse: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var due = false
 
     func body(content: Content) -> some View {
+        // Holds still during the 250 ms grace period and while backgrounded
+        let pulsing = due && !reduceMotion && scenePhase != .background
         content
-            .phaseAnimator(reduceMotion ? [1] : [1, 0.5]) { bones, opacity in
+            .phaseAnimator(pulsing ? [1, 0.5] : [1]) { bones, opacity in
                 // The pulse starts with the first layout, which would otherwise slide the bones in from the corner.
                 bones.transaction { $0.animation = nil }.opacity(opacity)
             } animation: { _ in
@@ -56,6 +59,8 @@ private struct SkeletonPulse: ViewModifier {
 
 /// Shaped as the route's page builder lays it out, so the page lands in place.
 struct PageSkeleton: View {
+    private static let homeShelfLayouts = YTMusic.homeShelves.map(\.layout)
+
     let route: Route
 
     @Environment(AppModel.self) private var app
@@ -65,7 +70,7 @@ struct PageSkeleton: View {
     var body: some View {
         ZStack {
             if #available(iOS 27.1, *), isSplit {
-                // `PageContent`'s halves: the header where it puts it in its own, the tracks beside it.
+                // `PageContent`'s halves, the header where it puts it in its own, the tracks beside it
                 ArrangementView {
                     VStack(alignment: .leading, spacing: 0) {
                         HeaderBones(art: true, wide: isWide)
@@ -153,13 +158,15 @@ struct PageSkeleton: View {
                         }
                         .padding(.horizontal, Metrics.pagePadding)
                     }
-                    // Room for the live pills laid over the bones
-                    HomeChips().hidden()
+                    // Room for the live pills laid over the bones, fixed 32 pt pill plus 16 pt vertical padding
+                    if app.isSignedIn, !app.homeChips.isEmpty {
+                        Color.clear.frame(height: 48)
+                    }
                     if route != .home {
                         // A mood's shelves are its own, mostly carousels
                         SectionBones(layouts: [.carousel, .carousel, .carousel])
                     } else if app.isSignedIn {
-                        SectionBones(layouts: YTMusic.homeShelves.map(\.layout))
+                        SectionBones(layouts: Self.homeShelfLayouts)
                     } else {
                         // The charts, as `publicHome` orders them: Trending, New releases, Top artists, genres.
                         SectionBones(layouts: [nil, .carousel])

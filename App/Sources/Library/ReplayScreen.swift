@@ -22,7 +22,7 @@ struct ReplayScreen: View {
 
 private struct ReplayContent: View {
     /// Songs, artists and albums each
-    private static let top = 10
+    nonisolated private static let top = 10
 
     let replay: ReplayStore
 
@@ -31,12 +31,29 @@ private struct ReplayContent: View {
     @State private var chosen: ReplayPeriod?
     /// Off the main actor, all time runs to thousands of songs
     @State private var summary: ReplaySummary?
+    @State private var sections: [YTMCore.Section] = []
     @State private var extras: ReplayExtras?
-    @State private var milestones: ReplayMilestones?
+    @State private var milestoneTiles: [MilestoneTile] = []
+    @State private var milestonesRevision: Int?
+    @State private var periodChoices: [(value: ReplayPeriod, title: LocalizedStringResource)] = []
+    @State private var choicesStamp: ChoicesStamp?
 
     private struct Shown: Hashable {
         let period: ReplayPeriod
         let revision: Int
+    }
+
+    private struct ChoicesStamp: Equatable {
+        let revision: Int
+        let day: Date
+    }
+
+    private nonisolated struct Loaded: Sendable {
+        let summary: ReplaySummary
+        let sections: [YTMCore.Section]
+        let extras: ReplayExtras
+        let milestoneTiles: [MilestoneTile]?
+        let choices: [(value: ReplayPeriod, title: LocalizedStringResource)]?
     }
 
     var body: some View {
@@ -44,6 +61,12 @@ private struct ReplayContent: View {
         let current = ReplayMonth(.now, calendar: calendar)
         let period = chosen ?? .month(current)
         let story: (year: Int, summary: ReplaySummary)? = if case .year(let year) = period, let summary, summary.plays > 0 { (year, summary) } else { nil }
+        // Instant single-item fallback before the off-main menu list lands
+        let menuChoices = if periodChoices.contains(where: { $0.value == period }) {
+            periodChoices
+        } else {
+            periodChoices + [(period, "\(Self.title(period, current: current, calendar: calendar))")]
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -69,7 +92,7 @@ private struct ReplayContent: View {
                     PeriodRow(
                         menu: ChoiceMenu(
                             label: "Period",
-                            choices: Self.choices(period, stats: replay.stats, current: current, calendar: calendar),
+                            choices: menuChoices,
                             selection: Binding { period } set: { choose($0, over: period) }
                         ),
                         story: story,
@@ -78,11 +101,11 @@ private struct ReplayContent: View {
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.top, 8)
-                if let summary {
+                if !sections.isEmpty {
                     // Width unused, keyed by title so a missing section moves none
-                    ForEach(Self.sections(summary), id: \.title) { SectionRows(section: $0, width: 0) }
+                    ForEach(sections, id: \.title) { SectionRows(section: $0, width: 0) }
                 }
-                ReplayExtrasView(extras: extras, milestones: milestones)
+                ReplayExtrasView(extras: extras, milestoneTiles: milestoneTiles)
                 ImportHistoryRow()
                     .padding(.top, 40)
                 ClearRow()
@@ -96,17 +119,34 @@ private struct ReplayContent: View {
         }
         .background(theme.panel)
         .task(id: Shown(period: period, revision: replay.revision)) {
-            let (found, more) = await offMain { [stats = replay.stats, top = Self.top] in
-                (stats.summary(of: period, top: top), ReplayExtras(stats, period: period))
+            let revision = replay.revision
+            let now = Date.now
+            let today = calendar.startOfDay(for: now)
+            let stamp = ChoicesStamp(revision: revision, day: today)
+            let needsMilestones = milestonesRevision != revision
+            let needsChoices = choicesStamp != stamp || !periodChoices.contains(where: { $0.value == period })
+            let loaded = await offMain { [stats = replay.stats] in
+                let found = stats.summary(of: period, top: Self.top)
+                return Loaded(
+                    summary: found,
+                    sections: Self.sections(found),
+                    extras: ReplayExtras(stats, period: period, now: now, calendar: calendar),
+                    milestoneTiles: needsMilestones ? ReplayExtras.milestoneTiles(stats.milestones(now: now, calendar: calendar, top: 3)) : nil,
+                    choices: needsChoices ? Self.choices(period, stats: stats, current: current, now: now, calendar: calendar) : nil
+                )
             }
-            if !Task.isCancelled {
-                summary = found
-                extras = more
+            guard !Task.isCancelled else { return }
+            summary = loaded.summary
+            sections = loaded.sections
+            extras = loaded.extras
+            if let tiles = loaded.milestoneTiles {
+                milestoneTiles = tiles
+                milestonesRevision = revision
             }
-        }
-        .task(id: replay.revision) {
-            let found = await offMain { [stats = replay.stats] in stats.milestones(now: .now, calendar: calendar, top: 3) }
-            if !Task.isCancelled { milestones = found }
+            if let choices = loaded.choices {
+                periodChoices = choices
+                choicesStamp = stamp
+            }
         }
     }
 
@@ -114,16 +154,16 @@ private struct ReplayContent: View {
     private func choose(_ new: ReplayPeriod, over period: ReplayPeriod) {
         if new != period {
             summary = nil
+            sections = []
             extras = nil
         }
         chosen = new
     }
 
     /// Recent days first, then months and years, and a picked range that's none of them last
-    private static func choices(
-        _ period: ReplayPeriod, stats: ReplayStats, current: ReplayMonth, calendar: Calendar
+    nonisolated private static func choices(
+        _ period: ReplayPeriod, stats: ReplayStats, current: ReplayMonth, now: Date, calendar: Calendar
     ) -> [(value: ReplayPeriod, title: LocalizedStringResource)] {
-        let now = Date.now
         func days(_ from: Date?, _ through: Date?) -> ReplayDays? {
             guard let from, let through else { return nil }
             return ReplayDays(from: from, through: through, calendar: calendar)
@@ -151,7 +191,7 @@ private struct ReplayContent: View {
         return choices
     }
 
-    private static func sections(_ summary: ReplaySummary) -> [YTMCore.Section] {
+    nonisolated private static func sections(_ summary: ReplaySummary) -> [YTMCore.Section] {
         [
             YTMCore.Section.tracks(String(localized: "Top songs"), summary.songs, mode: .section),
             YTMCore.Section.cards(String(localized: "Top artists"), summary.artists, layout: .carousel),
@@ -159,7 +199,7 @@ private struct ReplayContent: View {
         ].compactMap(\.self)
     }
 
-    private static func title(_ period: ReplayPeriod, current: ReplayMonth, calendar: Calendar) -> String {
+    nonisolated private static func title(_ period: ReplayPeriod, current: ReplayMonth, calendar: Calendar) -> String {
         switch period {
         case .month(current): String(localized: "This month")
         case .year(current.year): String(localized: "This year")

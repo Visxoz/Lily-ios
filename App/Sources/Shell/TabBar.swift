@@ -50,7 +50,7 @@ struct TabBar: View {
                 // Scrolls only in a window too short for them all
                 ScrollView {
                     VStack(spacing: 6) {
-                        ForEach(AppTab.pages + [.search], id: \.self) { item($0).frame(height: Self.railItem) }
+                        ForEach(AppTab.allCases, id: \.self) { item($0).frame(height: Self.railItem) }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -75,7 +75,12 @@ struct TabBar: View {
                         let page = tab == .search ? app.searchedFrom : tab
                         // A tap mid-scroll stops it, so this opens the bar a moment sooner, on Search it goes back
                         circle(page, size: Self.compactSize, id: "tabs") {
-                            if page == tab { app.navigation(for: tab).compact = false } else { select(page) }
+                            if page == tab {
+                                let nav = app.navigation(for: tab)
+                                if nav.compact { nav.compact = false }
+                            } else {
+                                select(page)
+                            }
                         }
                         Spacer(minLength: 0)
                     } else {
@@ -113,9 +118,8 @@ struct TabBar: View {
     private func item(_ page: AppTab) -> some View {
         let selected = page == tab
         let colour = selected ? theme.accent : theme.text
-        let shape = rail ? AnyShape(.rect(cornerRadius: 16)) : AnyShape(Capsule())
         return Button { select(page) } label: {
-            VStack(spacing: 2) {
+            let content = VStack(spacing: 2) {
                 IconView(icon: page.icon(selected: selected), colour: colour)
                 Text(plain: page.title)
                     .scaledFont(10, weight: .semibold)
@@ -123,10 +127,19 @@ struct TabBar: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                if selected { shape.fill(theme.ink.opacity(0.1)) }
+            if rail {
+                content
+                    .background {
+                        if selected { RoundedRectangle(cornerRadius: 16).fill(theme.ink.opacity(0.1)) }
+                    }
+                    .contentShape(.rect(cornerRadius: 16))
+            } else {
+                content
+                    .background {
+                        if selected { Capsule().fill(theme.ink.opacity(0.1)) }
+                    }
+                    .contentShape(Capsule())
             }
-            .contentShape(shape)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -138,13 +151,13 @@ struct TabBar: View {
             // At Search's root a second tap focuses the field instead
             if target == .search, navigation.routes.isEmpty { app.requestedSearch = "" }
             if target == .home { app.reselectedHome() }
-            navigation.routes.removeAll()
-        } else {
+            if !navigation.routes.isEmpty { navigation.routes.removeAll() }
+        } else if app.tab != target {
             app.tab = target
         }
     }
 
-    /// An iPad's regular width, where the bar would sit mid-screen out of either thumb's reach; never a phone's, the
+    /// An iPad's regular width, where the bar would sit mid-screen out of either thumb's reach, never a phone's, the
     /// Duo's wide inner display included
     static func isRail(_ sizeClass: UserInterfaceSizeClass?) -> Bool {
         sizeClass == .regular && Fold.isPad

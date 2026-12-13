@@ -23,7 +23,7 @@ nonisolated struct Theme: Equatable, Sendable {
     /// Text into a soft touch of the accent, for Home's greeting
     var greetingGradient: LinearGradient {
         LinearGradient(
-            stops: [.init(color: text, location: 0.4), .init(color: accent.mix(with: text, by: 0.45), location: 1)],
+            stops: [.init(color: text, location: 0.4), .init(color: greetingAccent, location: 1)],
             startPoint: .leading,
             endPoint: .trailing
         )
@@ -73,8 +73,14 @@ nonisolated struct Theme: Equatable, Sendable {
     let shadow = Color(rgb: .black).opacity(0.5)
     let shadowDeep = Color(rgb: .black).opacity(0.565)
 
-    /// Behind Home, a dark take on the accent; Lily's orchid gives #4d2140.
+    /// Behind Home, a dark take on the accent, Lily's orchid gives #4d2140
     private let homeTint: RGB
+    /// Precomputed end colour for `greetingGradient`, avoiding per-frame mixing
+    private let greetingAccent: Color
+
+    static func == (lhs: Theme, rhs: Theme) -> Bool {
+        lhs.look == rhs.look && lhs.followsSystem == rhs.followsSystem && lhs.accentRGB == rhs.accentRGB
+    }
 
     init(look: Look, accent: RGB, followsSystem: Bool = false) {
         let light = look == .light
@@ -86,13 +92,8 @@ nonisolated struct Theme: Equatable, Sendable {
         self.followsSystem = followsSystem
         self.accent = Color(rgb: accent)
         accentRGB = accent
-        var (hue, saturation, brightness, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        UIColor(red: accent.r, green: accent.g, blue: accent.b, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        var (r, g, b): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
-        UIColor(hue: (hue + 1 - 50.0 / 360).truncatingRemainder(dividingBy: 1), saturation: saturation, brightness: brightness * 0.88, alpha: 1)
-            .getRed(&r, green: &g, blue: &b, alpha: &alpha)
         // Capped, as blue turns to a cyan too bright for white
-        accentShadeRGB = ArtworkPalette.readable(RGB(r: r, g: g, b: b), look: .light)
+        accentShadeRGB = ArtworkPalette.readable(Self.shadedAccent(accent), look: .light)
         accentShade = Color(rgb: accentShadeRGB)
         panel = pick(0xffffff, 0x000000, 0x121212)
         elevated = pick(0xf0f0f0, 0x141414, 0x1f1f1f)
@@ -101,21 +102,62 @@ nonisolated struct Theme: Equatable, Sendable {
         ink = Color(rgb: light ? .black : .white)
         hover = ink.opacity(0.08)
         divider = ink.opacity(0.1)
-        text = Color(rgb: RGB(hex: light ? 0x0f0f0f : 0xffffff))
+        let textRGB = RGB(hex: light ? 0x0f0f0f : 0xffffff)
+        text = Color(rgb: textRGB)
         textSecondary = Color(rgb: RGB(hex: light ? 0x5c5c5c : 0xb3b3b3))
         textDim = Color(rgb: RGB(hex: light ? 0x8a8a8a : 0x7a7a7a))
         textInverse = Color(rgb: light ? .white : .black)
         error = Color(rgb: RGB(hex: light ? 0xc4002b : 0xff6b81))
         homeTint = accent.mixed(with: .black, weight: 0.36)
+        greetingAccent = Color(rgb: accent.mixed(with: textRGB, weight: 0.55))
     }
 
-    /// `artworkAccent` is the playing artwork's vivid colour, for the accent that follows it; `system` is the phone's
-    /// appearance, for the System look.
-    init(settings: Settings, artworkAccent: RGB?, system: ColorScheme) {
-        let followsSystem = settings.look == .system
-        let look = followsSystem ? (system == .light ? .light : .black) : settings.look
-        let accent = settings.accent.rgb.map(RGB.init(hex:)) ?? artworkAccent ?? Self.lily
+    /// Rotates hue by -50° and scales brightness by 0.88 without allocating `UIColor`
+    private static func shadedAccent(_ rgb: RGB) -> RGB {
+        let cMax = max(rgb.r, rgb.g, rgb.b)
+        let cMin = min(rgb.r, rgb.g, rgb.b)
+        let delta = cMax - cMin
+        let saturation = cMax > 0 ? delta / cMax : 0
+        var hue = 0.0
+        if delta > 0 {
+            if cMax == rgb.r {
+                hue = ((rgb.g - rgb.b) / delta).truncatingRemainder(dividingBy: 6) / 6
+                if hue < 0 { hue += 1 }
+            } else if cMax == rgb.g {
+                hue = ((rgb.b - rgb.r) / delta + 2) / 6
+            } else {
+                hue = ((rgb.r - rgb.g) / delta + 4) / 6
+            }
+        }
+        let shifted = (hue + 1 - 50.0 / 360).truncatingRemainder(dividingBy: 1)
+        let value = cMax * 0.88
+        let sector = shifted * 6
+        let index = Int(sector.rounded(.down)) % 6
+        let frac = sector - sector.rounded(.down)
+        let p = value * (1 - saturation)
+        let q = value * (1 - saturation * frac)
+        let t = value * (1 - saturation * (1 - frac))
+        switch index {
+        case 0: return RGB(r: value, g: t, b: p)
+        case 1: return RGB(r: q, g: value, b: p)
+        case 2: return RGB(r: p, g: value, b: t)
+        case 3: return RGB(r: p, g: q, b: value)
+        case 4: return RGB(r: t, g: p, b: value)
+        default: return RGB(r: value, g: p, b: q)
+        }
+    }
+
+    /// `artworkAccent` is the playing artwork's vivid colour, for the accent that follows it, `system` is the phone's
+    /// appearance, for the System look
+    init(look settingLook: Look, accent settingAccent: Accent, artworkAccent: RGB?, system: ColorScheme) {
+        let followsSystem = settingLook == .system
+        let look = followsSystem ? (system == .light ? .light : .black) : settingLook
+        let accent = settingAccent.rgb.map(RGB.init(hex:)) ?? artworkAccent ?? Self.lily
         self.init(look: look, accent: ArtworkPalette.readable(accent, look: look), followsSystem: followsSystem)
+    }
+
+    init(settings: Settings, artworkAccent: RGB?, system: ColorScheme) {
+        self.init(look: settings.look, accent: settings.accent, artworkAccent: artworkAccent, system: system)
     }
 
     var isLight: Bool { look == .light }
@@ -141,7 +183,7 @@ nonisolated struct Theme: Equatable, Sendable {
         }
     }
 
-    /// The tint of a page without artwork; nil for Home, Explore, History and Downloads, whose tint follows the accent.
+    /// The tint of a page without artwork, nil for Home, Explore, History and Downloads, whose tint follows the accent
     static func routeTint(_ route: Route) -> RGB? {
         switch route {
         case .home, .homeMood, .explore, .history, .downloads: nil

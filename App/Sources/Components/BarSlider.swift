@@ -30,6 +30,7 @@ struct BarSlider: View {
     static let touchHeight: CGFloat = 32
     static let barHeight: CGFloat = 4
     private static let knob: CGFloat = 12
+    private static let percentFormat = FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0))
 
     var body: some View {
         let shown = min(max(value, 0), 1)
@@ -37,8 +38,8 @@ struct BarSlider: View {
             if marks.isEmpty {
                 bar(shown)
             } else {
-                // Cut rather than painted, as the bar sits on the artwork's colours, and the knob left whole
-                bar(shown).mask { Gaps(marks: marks) }
+                // Clipped rather than masked, cutting chapter gaps without an offscreen pass
+                bar(shown).clipShape(Gaps(marks: marks))
             }
         }
         // So a slider that does nothing doesn't look as if it would.
@@ -47,12 +48,12 @@ struct BarSlider: View {
         .overlay(alignment: .leading) {
             Circle()
                 .fill(theme.text)
-                .shadow(color: theme.shadow, radius: 2)
+                .shadow(color: dragging ? theme.shadow : .clear, radius: dragging ? 2 : 0)
                 .frame(width: Self.knob, height: Self.knob)
                 .offset(x: width * shown - Self.knob / 2)
                 .opacity(dragging ? 1 : 0)
+                .animation(Theme.fast, value: dragging)
         }
-        .animation(Theme.fast, value: dragging)
         .frame(maxWidth: .infinity, minHeight: Self.touchHeight)
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
@@ -64,7 +65,7 @@ struct BarSlider: View {
             committed(shown)
         }
         .accessibilityElement()
-        .accessibilityValue(valueText.map { Text($0) } ?? Text(shown, format: .percent.precision(.fractionLength(0))))
+        .accessibilityValue(valueText.map { Text($0) } ?? Text(shown, format: Self.percentFormat))
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: committed(min(shown + step, 1))

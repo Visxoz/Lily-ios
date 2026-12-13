@@ -95,6 +95,8 @@ struct SortMenu<Label: View>: View {
     }
 }
 
+private let releasesChoices: [(NewReleases, LocalizedStringResource)] = NewReleases.allCases.map { ($0, "\($0.name)") }
+
 /// Whose new releases show, kept in Settings
 struct ReleasesMenu<Label: View>: View {
     @ViewBuilder let label: Label
@@ -103,7 +105,7 @@ struct ReleasesMenu<Label: View>: View {
 
     var body: some View {
         ChoiceMenu(
-            label: "Releases from", choices: NewReleases.allCases.map { ($0, "\($0.name)") },
+            label: "Releases from", choices: releasesChoices,
             selection: Binding { app.newReleases } set: { app.settings.value.newReleases = $0 }
         ) { _ in label }
     }

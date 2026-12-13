@@ -40,7 +40,12 @@ import YTMCore
     }
 
     func allPicked(in page: Page) -> Bool {
-        Self.keys(in: page).isSubset(of: keys)
+        for case .tracks(let section) in page.sections {
+            for track in section.tracks where !keys.contains(Self.key(track)) {
+                return false
+            }
+        }
+        return true
     }
 
     /// Picks every song the page shows, or none once all are, in one change so the rows redraw once
@@ -160,7 +165,9 @@ struct SelectionBar: View {
                 }
                 .accessibilityLabel("More options")
                 Group {
-                    download(tracks)
+                    SelectionDownloadButton(route: route, tracks: tracks, selection: selection) { question, run in
+                        removing = Removal(question: question, run: run)
+                    }
                     action(.saveToPlaylist, "Save to playlist") { app.addToPlaylist(tracks) }
                     if let removal = playlistRemoval(tracks) {
                         action(.delete, "Remove from playlist", asking: "Remove \(removal.count) songs from the playlist?", run: removal.run)
@@ -185,26 +192,14 @@ struct SelectionBar: View {
         }
     }
 
-    /// The Downloads page takes its songs off the phone, others download theirs
-    @ViewBuilder private func download(_ tracks: [Track]) -> some View {
-        let downloads = app.player.downloads
-        if route == .downloads {
-            // Songs an album or playlist holds go with it, not on their own
-            let removable = tracks.filter { downloads.canRemove($0.id) }
-            action(.delete, "Remove download", asking: "Remove \(removable.count) downloads?") { downloads.remove(removable) }
-                .disabled(removable.isEmpty)
-        } else {
-            let wanted = tracks.filter { downloads.offersDownload($0.id) }
-            action(.download, "Download") { downloads.download(wanted) }
-                .disabled(wanted.isEmpty)
-        }
-    }
-
     /// The account's own playlist or one on the phone, nil on other pages
     private func playlistRemoval(_ tracks: [Track]) -> (count: Int, run: () -> Void)? {
         if let model, app.ownPlaylist(model) != nil {
+            guard !tracks.isEmpty else { return (0, {}) }
             // The playlist's own entries, never its suggestions
-            let removable = page.headerTracks.filter { $0.setVideoId != nil && selection.contains($0) }
+            let removable = page.sections.count == 1
+                ? tracks.filter { $0.setVideoId != nil }
+                : page.headerTracks.filter { $0.setVideoId != nil && selection.contains($0) }
             return (removable.count, { app.removeFromPlaylist(removable, in: model) })
         }
         guard let localPlaylist else { return nil }
@@ -224,5 +219,36 @@ struct SelectionBar: View {
             }
         }
         .accessibilityLabel(Text(plain: label))
+    }
+}
+
+/// Apart so download updates redraw only this button rather than rescanning every row in `SelectionBar`
+private struct SelectionDownloadButton: View {
+    let route: Route
+    let tracks: [Track]
+    let selection: TrackSelection
+    let ask: (LocalizedStringResource, @escaping () -> Void) -> Void
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let downloads = app.player.downloads
+        if route == .downloads {
+            // Songs an album or playlist holds go with it, not on their own
+            let removable = tracks.filter { downloads.canRemove($0.id) }
+            IconButton(icon: .delete, size: 44, iconSize: 22) {
+                ask("Remove \(removable.count) downloads?") { downloads.remove(removable) }
+            }
+            .accessibilityLabel("Remove download")
+            .disabled(removable.isEmpty)
+        } else {
+            let wanted = tracks.filter { downloads.offersDownload($0.id) }
+            IconButton(icon: .download, size: 44, iconSize: 22) {
+                downloads.download(wanted)
+                selection.end()
+            }
+            .accessibilityLabel("Download")
+            .disabled(wanted.isEmpty)
+        }
     }
 }

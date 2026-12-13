@@ -16,7 +16,23 @@ extension AppModel {
                 player.playbackSpeed
             )
         }
-        for await _ in changes { showInWidget() }
+        var lastPlaying = player.isPlaying
+        defer { widgetDebounce.take()?.cancel() }
+        for await _ in changes {
+            let playing = player.isPlaying
+            // Flush play/pause flips and empty queue immediately, coalesce skip and buffering bursts to protect WidgetKit budget
+            if playing != lastPlaying || player.current == nil {
+                lastPlaying = playing
+                showInWidget()
+            } else {
+                widgetDebounce?.cancel()
+                widgetDebounce = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled else { return }
+                    self?.showInWidget()
+                }
+            }
+        }
     }
 
     /// Current playback time in seconds, holding a recent seek briefly until the engine's clock catches up
@@ -51,6 +67,7 @@ extension AppModel {
 
     /// Writes the player's state for the widget, returning the write unless nothing changed
     @discardableResult func showInWidget() -> Task<Void, Never>? {
+        widgetDebounce.take()?.cancel()
         let elapsed = currentPlaybackTime()
         let (playing, length) = (player.isPlaying, player.duration)
         let fetchArtwork = playing && !player.isBuffering
@@ -93,21 +110,43 @@ private actor WidgetFeed {
     private var fetch: (name: String, task: Task<Void, Never>)?
     /// What the play control last showed, nil so a run's first write sets it, as a run cut short leaves it playing
     private var controlPlaying: Bool?
+    /// Tracks the written artwork filename so subsequent swaps unlink in O(1) without scanning the folder
+    private var lastArtworkName: String?
+    private var sweptOldArtwork = false
+    /// Whether `shown` has been written for an installed widget, false when skipped while no widget was present
+    private var writtenForWidgets = false
+
+    private nonisolated static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
     nonisolated static func artworkName(_ url: String) -> String {
-        "Artwork-\(SHA256.hash(data: Data(url.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()).jpg"
+        var hasher = SHA256()
+        var copy = url
+        copy.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        let digest = hasher.finalize()
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(16)
+        for byte in digest.prefix(8) {
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 0x0f)])
+        }
+        return "Artwork-\(String(decoding: bytes, as: UTF8.self)).jpg"
     }
 
     func refreshWidgets() async {
         widgetGeneration &+= 1
         hasWidgets = nil
         widgetCheck = nil
-        guard await widgetsInstalled(), let song = shown, let url = shownURL, let name = song.artwork,
-              let folder = NowPlayingSnapshot.folder,
+        guard await widgetsInstalled(), let song = shown, let folder = NowPlayingSnapshot.folder else { return }
+        let file = folder.appending(path: NowPlayingSnapshot.file)
+        // Heal a snapshot skipped while no widget was installed, even when artwork is nil or already on disk
+        if !writtenForWidgets {
+            publishForWidget(song, url: shownURL, in: folder, file: file)
+            return
+        }
+        guard let url = shownURL, let name = song.artwork,
               !FileManager.default.fileExists(atPath: folder.appending(path: name).path(percentEncoded: false)),
               fetch == nil
         else { return }
-        let file = folder.appending(path: NowPlayingSnapshot.file)
         if let cached = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
             adopt(cached, for: song, named: name, in: folder, file: file)
             return
@@ -125,33 +164,44 @@ private actor WidgetFeed {
             fetch?.task.cancel()
             fetch = nil
         }
+        let installed = await widgetsInstalled()
+        guard generation == latest else { return }
         let file = folder.appending(path: NowPlayingSnapshot.file)
         guard let song else {
+            writtenForWidgets = installed
             try? FileManager.default.removeItem(at: file)
-            return reload()
+            return reload(installed: installed)
         }
+        if !installed {
+            writtenForWidgets = false
+            // Without a widget, only Control Center's PlayPause control reads this file and only for `isPlaying`
+            guard song.isPlaying != controlPlaying else { return }
+            var bare = song
+            bare.artwork = nil
+            write(bare, to: file, installed: false)
+            return
+        }
+        publishForWidget(song, url: url, in: folder, file: file)
+    }
+
+    private func publishForWidget(_ song: NowPlayingSnapshot, url: String?, in folder: URL, file: URL) {
+        writtenForWidgets = true
         guard let name = song.artwork, let url,
               !FileManager.default.fileExists(atPath: folder.appending(path: name).path(percentEncoded: false))
         else {
-            write(song, to: file)
+            write(song, to: file, installed: true)
             return
         }
         var bare = song
         bare.artwork = nil
-        let installed = await widgetsInstalled()
-        guard generation == latest else { return }
-        if !installed {
-            write(bare, to: file)
-            return
-        }
         if let cached = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
             fetch?.task.cancel()
             fetch = nil
-            if !adopt(cached, for: song, named: name, in: folder, file: file) { write(bare, to: file) }
+            if !adopt(cached, for: song, named: name, in: folder, file: file) { write(bare, to: file, installed: true) }
             return
         }
         // The text at once and the artwork once read or fetched, so a slow load holds back neither the title nor an intent
-        write(bare, to: file)
+        write(bare, to: file, installed: true)
         guard fetch == nil else { return }
         startArtworkLoad(named: name, url: url, folder: folder, file: file)
     }
@@ -221,23 +271,29 @@ private actor WidgetFeed {
         guard let jpeg = ImagePipeline.jpeg(image, square: Self.artworkEdge),
               (try? jpeg.write(to: folder.appending(path: name), options: .atomic)) != nil
         else { return false }
-        guard write(song, to: file) else { return true }
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
-        for old in files where old.hasPrefix("Artwork-") && old != name {
+        guard write(song, to: file, installed: true) else { return true }
+        if !sweptOldArtwork {
+            sweptOldArtwork = true
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
+            for old in files where old.hasPrefix("Artwork-") && old != name {
+                try? FileManager.default.removeItem(at: folder.appending(path: old))
+            }
+        } else if let old = lastArtworkName, old != name {
             try? FileManager.default.removeItem(at: folder.appending(path: old))
         }
+        lastArtworkName = name
         return true
     }
 
     @discardableResult
-    private func write(_ song: NowPlayingSnapshot, to file: URL) -> Bool {
+    private func write(_ song: NowPlayingSnapshot, to file: URL, installed: Bool) -> Bool {
         guard let data = try? encoder.encode(song), (try? data.write(to: file, options: .atomic)) != nil else { return false }
-        reload()
+        reload(installed: installed)
         return true
     }
 
-    private func reload() {
-        if hasWidgets != false {
+    private func reload(installed: Bool) {
+        if installed {
             WidgetCenter.shared.reloadTimelines(ofKind: NowPlayingSnapshot.kind)
         }
         let playing = shown?.isPlaying ?? false

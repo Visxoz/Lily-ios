@@ -8,6 +8,7 @@ import YTMPlayback
 struct BackupRows: View {
     @Environment(AppModel.self) private var app
     @State private var backup: BackupFile?
+    @State private var backingUp = false
     @State private var importing = false
     @State private var restoring: (settings: Settings, extra: BackupData?)?
     /// Ticked for this backup alone, none at first so it holds settings as before
@@ -28,6 +29,7 @@ struct BackupRows: View {
                 }
                 Divider()
                 Button("Back up") { Task { await backUp() } }
+                    .disabled(backingUp)
             } label: {
                 PillLabel(title: "Back up", small: true)
             }
@@ -72,6 +74,9 @@ struct BackupRows: View {
     }
 
     private func backUp() async {
+        guard !backingUp else { return }
+        backingUp = true
+        defer { backingUp = false }
         do {
             let extra = await sections.isEmpty ? nil : BackupData(sections, player: app.player, locals: app.locals)
             let data = try await offMain { [settings = app.settings.value] in try SettingsBackup.data(of: settings, with: extra) }

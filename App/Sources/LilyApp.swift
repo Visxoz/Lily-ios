@@ -20,7 +20,7 @@ struct LilyApp: App {
                 .environment(app)
                 .cappedTypeSize()
         }
-        // An iPad's keyboard; UIKit lets a text field take a bare Space before a menu's shortcut does
+        // An iPad's keyboard, UIKit lets a text field take a bare Space before a menu's shortcut does
         .commands {
             CommandMenu("Playback") {
                 shortcut("Play or Pause", .playPause, .space, modifiers: [])
@@ -37,22 +37,14 @@ struct LilyApp: App {
             switch phase {
             case .background:
                 app.player.persistSession()
+                app.showInWidget()
                 Task { await app.sendHeldEdits() }
                 // Asked for on every exit, as the last background allowance may have run out.
                 app.keepTransferring(app.isTransferring)
             case .active:
                 app.player.downloads.resume()
                 app.player.refreshAIArtistsIfDue()
-                // Read again if the phone was locked at launch
-                if !app.settings.isLoaded { Task { await app.loadSettings() } }
-                Task { await app.player.replay.load() }
-                Task { await app.player.files.load() }
-                Task { await app.player.downloads.loadIndex() }
-                Task { await app.player.loadEpisodes() }
-                Task { await app.player.loadLyricsPicks() }
-                Task { await app.player.loadAutomix() }
-                Task { await app.player.loadSegments() }
-                Task { await app.player.loadVersionPicks() }
+                app.reloadLockedStoresIfNeeded()
             default:
                 break
             }

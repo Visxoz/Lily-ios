@@ -5,7 +5,7 @@ import YTMCore
 struct WhatsNewSheet: View {
     let version: String
     let notes: String
-    /// Parsed once on appear, as the parent rebuilds this struct often
+    /// Parsed off the main actor, as the parent rebuilds this struct often
     @State private var sections: [(heading: String?, body: AttributedString)] = []
 
     @Environment(\.dismiss) private var dismiss
@@ -34,7 +34,10 @@ struct WhatsNewSheet: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onAppear { if sections.isEmpty { sections = AppRelease.sections(of: notes) } }
+            .task(id: notes) {
+                let parsed = await offMain { [notes] in AppRelease.sections(of: notes) }
+                if !Task.isCancelled { sections = parsed }
+            }
             .sheetChrome("What's new in Lily \(version)", dismiss: dismiss, theme: theme)
         }
         .presentationDetents([.medium, .large])

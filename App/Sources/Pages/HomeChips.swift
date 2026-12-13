@@ -1,7 +1,7 @@
 import SwiftUI
 import YTMCore
 
-/// Home's mood chips after All, which swap the feed in place; none signed out or before Home first lists them.
+/// Home's mood chips after All, which swap the feed in place, none signed out or before Home first lists them
 struct HomeChips: View {
     @Environment(AppModel.self) private var app
 

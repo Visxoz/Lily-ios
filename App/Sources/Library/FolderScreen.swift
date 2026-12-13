@@ -6,9 +6,6 @@ struct FolderScreen: View {
     let id: UUID
 
     @Environment(AppModel.self) private var app
-    @State private var renaming = false
-    @State private var deleting = false
-    @State private var name = ""
     /// Deleted here, so the page leaving shows nothing rather than a missing folder
     @State private var deleted = false
 
@@ -16,22 +13,24 @@ struct FolderScreen: View {
         if let folder = app.folder(id) {
             content(folder)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { menu(folder) }
-                }
-                .alert("Rename folder", isPresented: $renaming) {
-                    TextField("Name", text: $name)
-                        .onSubmit(rename)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Save", action: rename)
-                }
-                .alert("Delete folder", isPresented: $deleting) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Delete", role: .destructive) {
-                        deleted = true
-                        app.deleteFolder(folder)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        RenameDeleteMenu(
+                            currentName: folder.name,
+                            renameTitle: "Rename folder",
+                            field: "Name",
+                            deleteTitle: "Delete folder",
+                            deleteMessage: "Delete \u{201C}\(folder.name)\u{201D}? Its playlists stay in your library.",
+                            onRename: { app.renameFolder(id, to: $0) },
+                            onDelete: {
+                                deleted = true
+                                app.deleteFolder(folder)
+                            }
+                        ) {
+                            Button("Add playlists") { app.sheet = .fillFolder(id) }
+                        } after: {
+                            EmptyView()
+                        }
                     }
-                } message: {
-                    Text("Delete \u{201C}\(folder.name)\u{201D}? Its playlists stay in your library.")
                 }
         } else if !deleted {
             // Signed out or into another account meanwhile
@@ -53,23 +52,49 @@ struct FolderScreen: View {
             PageContent(page: YTMusic.cardsPage(header, cards), route: route)
         }
     }
+}
 
-    private func menu(_ folder: PlaylistFolder) -> some View {
+/// Own view, so typing in the rename alert or opening delete never recomputes the page
+struct RenameDeleteMenu<Before: View, After: View>: View {
+    let currentName: String
+    let renameTitle: LocalizedStringKey
+    let field: LocalizedStringKey
+    let deleteTitle: LocalizedStringKey
+    let deleteMessage: LocalizedStringResource
+    let onRename: (String) -> Void
+    let onDelete: () -> Void
+    @ViewBuilder let before: () -> Before
+    @ViewBuilder let after: () -> After
+
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var name = ""
+
+    var body: some View {
         Menu {
-            Button("Add playlists") { app.sheet = .fillFolder(id) }
+            before()
             Button("Rename") {
-                name = folder.name
+                name = currentName
                 renaming = true
             }
-            Button("Delete folder", role: .destructive) { deleting = true }
+            after()
+            Button(deleteTitle, role: .destructive) { deleting = true }
         } label: {
             Image(icon: .more)
         }
         .accessibilityLabel("More")
-    }
-
-    private func rename() {
-        app.renameFolder(id, to: name)
+        .alert(renameTitle, isPresented: $renaming) {
+            TextField(field, text: $name)
+                .onSubmit { onRename(name) }
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { onRename(name) }
+        }
+        .alert(deleteTitle, isPresented: $deleting) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive, action: onDelete)
+        } message: {
+            Text(deleteMessage)
+        }
     }
 }
 
@@ -81,7 +106,7 @@ struct FoldersRow: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let folders = found.map { $0.map { app.folders[$0] } } ?? app.folders
+        let folders = found.map { $0.compactMap { app.folders.indices.contains($0) ? app.folders[$0] : nil } } ?? app.folders
         if !folders.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 SectionHeader(title: String(localized: "Folders"), more: nil)

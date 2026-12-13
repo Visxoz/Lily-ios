@@ -26,6 +26,8 @@ private struct PageBody: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The app went to the background with the page on screen, so the next visit is a return to the app, not the page.
     @State private var backgrounded = false
+    /// Warmed track ID, kept so `PageBody` never observes block lists in `body`
+    @State private var warmedTrackID: String?
 
     /// A new account, music language or region, or a return from the background, as Home may have aged; Control Centre and the like leave the app
     /// in the foreground.
@@ -56,6 +58,7 @@ private struct PageBody: View {
     }
 
     var body: some View {
+        let listSort = app.listSort(on: route)
         // Split up, as one chain is too long for the type checker
         loaded
             .onChange(of: app.hidesExplicit) { model.rearrange(in: app) }
@@ -68,18 +71,18 @@ private struct PageBody: View {
                 model.rearrange(in: app)
                 model.drainIfNeeded(in: app)
             }
-            .onChange(of: app.listSort(on: route)) {
+            .onChange(of: listSort) {
                 model.rearrange(in: app)
                 model.drainIfNeeded(in: app)
             }
             // Marks read only while hiding, as they change each minute an episode plays
             .onChange(of: hiddenListened) { model.rearrange(in: app) }
             .onChange(of: startedEpisodes) { model.rearrange(in: app) }
-            // Here, not in the model, as its init runs mid-body; kept over a mood's feed, which lists none
+            // Here, not in the model, as its init runs mid-body, kept over a mood's feed which lists none
             .onChange(of: route == .home ? model.page?.chips : nil, initial: true) { _, chips in
                 if let chips, !chips.isEmpty, chips != app.homeChips { app.homeChips = chips }
             }
-            .toolbar { toolbarItems }
+            .toolbar { toolbarItems(listSort: listSort) }
     }
 
     private var loaded: some View {
@@ -128,13 +131,21 @@ private struct PageBody: View {
             if model.loadsWhole(in: app) { await model.loadMore(in: app) }
         }
         // After a pause, so flicking through pages warms nothing
-        .task(id: likelyTap?.id) {
-            guard let song = likelyTap, (try? await Task.sleep(for: Self.warmAfter)) != nil else { return }
+        .task(id: model.step) {
+            guard let song = likelyTap, song.id != warmedTrackID else { return }
+            guard (try? await Task.sleep(for: Self.warmAfter)) != nil else { return }
             // Shuffled Play starts anywhere, read here so other settings don't redraw the page
             guard route.isSearch || app.settings.value.shuffle == .off else { return }
+            if let previous = warmedTrackID { app.player.dropGuess(previous) }
+            warmedTrackID = song.id
             app.player.warmGuess(song)
         }
-        .onDisappear { if let id = likelyTap?.id { app.player.dropGuess(id) } }
+        .onDisappear {
+            if let id = warmedTrackID {
+                app.player.dropGuess(id)
+                warmedTrackID = nil
+            }
+        }
         // Read only where used, pins lead Library, folders take its playlists, its lists are sorted, and a saved
         // queue joins its playlists
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
@@ -162,7 +173,7 @@ private struct PageBody: View {
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
+    @ToolbarContentBuilder private func toolbarItems(listSort: ListSort?) -> some ToolbarContent {
         if route.listsUploads && app.isSignedIn {
             ToolbarItem(placement: .topBarTrailing) { UploadButton() }
         }
@@ -174,7 +185,7 @@ private struct PageBody: View {
             ToolbarItem(placement: .topBarTrailing) { ReleasesMenu { Image(icon: .filter) } }
         }
         if let id = sortableList {
-            ToolbarItem(placement: .topBarTrailing) { ListSortMenu(id: id, sort: app.listSort(on: route)) }
+            ToolbarItem(placement: .topBarTrailing) { ListSortMenu(id: id, sort: listSort) }
         }
         if let show, model.sortsOldestFirst {
             ToolbarItem(placement: .topBarTrailing) { EpisodeSortMenu(show: show) }
@@ -233,7 +244,7 @@ private struct EpisodeSortMenu: View {
     }
 }
 
-/// A playlist's or album's song order, kept in Settings by its ID; a new order starts unreversed
+/// A playlist's or album's song order, kept in Settings by its ID, a new order starts unreversed
 private struct ListSortMenu: View {
     let id: String
     let sort: ListSort?

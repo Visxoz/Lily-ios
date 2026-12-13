@@ -4,7 +4,7 @@ import YTMCore
 /// An imported song picked by hand, so unlike a found one its length may differ from the import's
 struct SongPickerSheet: View {
     /// As the import has it, its length shown only when known
-    let file: Track
+    let track: Track
     let pick: (Track) -> Void
 
     @Environment(AppModel.self) private var app
@@ -15,10 +15,10 @@ struct SongPickerSheet: View {
     @State private var searches = 0
     @State private var results: Result<[Track], any Error>?
 
-    init(file: Track, pick: @escaping (Track) -> Void) {
-        self.file = file
+    init(track: Track, pick: @escaping (Track) -> Void) {
+        self.track = track
         self.pick = pick
-        _query = State(initialValue: [file.title, file.artistNames].filter { !$0.isEmpty }.joined(separator: " "))
+        _query = State(initialValue: [track.title, track.artistNames].filter { !$0.isEmpty }.joined(separator: " "))
     }
 
     var body: some View {
@@ -37,7 +37,7 @@ struct SongPickerSheet: View {
         case .success(let songs):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let length = file.duration.map(Formatting.duration) {
+                    if let length = track.duration.map(Formatting.duration) {
                         Text("The song to match is \(length) long.")
                             .settingNote()
                             .padding(.horizontal, Metrics.pagePadding)
@@ -59,15 +59,7 @@ struct SongPickerSheet: View {
             .scrollDismissesKeyboard(.immediately)
         case .failure(let error):
             // Not PageStatus, whose Go to downloads would close the import
-            VStack(spacing: 20) {
-                Text(sentence(for: error))
-                    .scaledFont(15)
-                    .foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                PillButton(title: "Try again", primary: true) { searches += 1 }
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            RetryStatus(error: error) { searches += 1 }
         case nil:
             PageSkeleton(route: .search(query, .songs))
         }

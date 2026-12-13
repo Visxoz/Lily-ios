@@ -31,15 +31,15 @@ struct PageStatus: View {
                     }
                 }
                 .padding(48)
+                .onChange(of: app.player.downloads.online) { was, now in
+                    if was == false, now == true { retry() }
+                }
             case .empty(let message):
                 Message(text: String(localized: message))
                     .padding(48)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: app.player.downloads.online) { was, now in
-            if case .failed(_, let retry) = phase, was == false, now == true { retry() }
-        }
         .background(alignment: .top) {
             PageTint(colour: tint, top: 0)
                 .ignoresSafeArea(edges: .top)

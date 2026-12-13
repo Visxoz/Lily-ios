@@ -47,7 +47,7 @@ extension AppModel {
             failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
             send: { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
             putBack: { [self] _ in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
-            // The Library pages show each playlist's song count; the edited playlist stays cached against YouTube lag
+            // The Library pages show each playlist's song count, the edited playlist stays cached against YouTube lag
             applied: { [self] in recount(id, by: -1) }
         )
     }
@@ -128,7 +128,7 @@ extension AppModel {
         )
     }
 
-    /// Not shown until YouTube has it; only what changed goes, so a multi-line description left alone survives.
+    /// Not shown until YouTube has it, only what changed goes, so a multi-line description left alone survives
     func editPlaylistDetails(in model: PageModel, name: String, description: String) {
         guard let id = ownPlaylist(model), let header = model.page?.header else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -280,7 +280,7 @@ extension AppModel {
             let message = failure(sentence(for: error))
             // A held edit's refusal stays quiet while a later one's Undo shows, as toasting would cost it that Undo
             if held, let shown = toastEdit, toast != nil, heldEdits[shown] != nil {
-                return Self.editLog.notice("\(String(localized: message))")
+                return Self.editLog.notice("\(String(localized: message), privacy: .private)")
             }
             return showToast(message)
         }

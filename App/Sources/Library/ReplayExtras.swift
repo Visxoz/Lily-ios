@@ -1,70 +1,106 @@
 import SwiftUI
 import YTMCore
 
-/// Worked out off the main actor with the summary
-nonisolated struct ReplayExtras: Sendable {
-    /// Twenty four, nil for plays from before hours were kept
-    let clock: [Int]?
-    /// A month period's days, nil for others or with none kept
-    let days: (month: ReplayMonth, minutes: [Int])?
-    /// Seven, the phone's first weekday first, nil under two heard, as one bar only repeats the summary
-    let weekdays: [Int]?
-    /// Against as many days just before
-    let change: (change: Double, days: Int)?
+/// Precomputed chart data, built off the main actor
+nonisolated struct ReplayChartData: Equatable, Sendable {
+    let minutes: [Int]
+    let best: Int
+    let bestMinutes: Int
+    let peakTitle: String
+    let labels: [String]
+}
 
-    init(_ stats: ReplayStats, period: ReplayPeriod) {
-        let calendar = Calendar.autoupdatingCurrent
-        let clock = stats.minutesByHour(of: period)
-        self.clock = clock.contains { $0 > 0 } ? clock : nil
-        let weekdays = stats.minutesByWeekday(of: period, calendar: calendar)
-        self.weekdays = weekdays.count(where: { $0 > 0 }) > 1 ? weekdays : nil
-        change = stats.change(of: period, now: .now, calendar: calendar)
+/// Precomputed month grid data, built off the main actor
+nonisolated struct ReplayCalendarData: Equatable, Sendable {
+    let count: Int
+    let blanks: Int
+    let minutes: [Int]
+    let bestMinutes: Int
+    let peak: Double
+    let peakTitle: String
+    let weekdays: [String]
+    let dayLabels: [String]
+}
+
+/// Preformatted milestone card data, built off the main actor
+nonisolated struct MilestoneTile: Equatable, Sendable {
+    let value: String
+    let label: String
+}
+
+/// Worked out off the main actor with the summary
+nonisolated struct ReplayExtras: Equatable, Sendable {
+    /// Twenty four, nil for plays from before hours were kept
+    let clock: ReplayChartData?
+    /// A month period's days, nil for others or with none kept
+    let days: ReplayCalendarData?
+    /// Seven, the phone's first weekday first, nil under two heard, as one bar only repeats the summary
+    let weekdays: ReplayChartData?
+    /// Against as many days just before
+    let changeTile: MilestoneTile?
+
+    private static let hourStyle = Date.FormatStyle(timeZone: .gmt).hour()
+
+    init(_ stats: ReplayStats, period: ReplayPeriod, now: Date = .now, calendar: Calendar = .autoupdatingCurrent) {
+        let clockMinutes = stats.minutesByHour(of: period)
+        if clockMinutes.contains(where: { $0 > 0 }) {
+            let best = Self.bestIndex(in: clockMinutes)
+            let labels = (0..<clockMinutes.count).map { $0 % 6 == 0 ? Self.hour($0) : " " }
+            clock = ReplayChartData(
+                minutes: clockMinutes, best: best, bestMinutes: clockMinutes[best],
+                peakTitle: String(localized: "Most around \(Self.hour(best))"), labels: labels
+            )
+        } else {
+            clock = nil
+        }
+
+        let weekMinutes = stats.minutesByWeekday(of: period, calendar: calendar)
+        let shortSymbols = calendar.veryShortStandaloneWeekdaySymbols
+        if weekMinutes.count(where: { $0 > 0 }) > 1 {
+            let best = Self.bestIndex(in: weekMinutes)
+            let names = calendar.standaloneWeekdaySymbols
+            let labels = (0..<weekMinutes.count).map { calendar.weekday($0, of: shortSymbols) }
+            weekdays = ReplayChartData(
+                minutes: weekMinutes, best: best, bestMinutes: weekMinutes[best],
+                peakTitle: calendar.weekday(best, of: names), labels: labels
+            )
+        } else {
+            weekdays = nil
+        }
+
+        if let change = stats.change(of: period, now: now, calendar: calendar) {
+            let value = change.change.formatted(.percent.precision(.fractionLength(0)).sign(strategy: .always()))
+            changeTile = MilestoneTile(value: value, label: String(localized: "Against the \(change.days) days before"))
+        } else {
+            changeTile = nil
+        }
+
         if case .month(let month) = period {
-            let minutes = stats.minutesByDay(of: month)
-            days = minutes.contains { $0 > 0 } ? (month, minutes) : nil
+            let dayMinutes = stats.minutesByDay(of: month)
+            if dayMinutes.contains(where: { $0 > 0 }) {
+                let first = calendar.date(from: DateComponents(year: month.year, month: month.month))
+                let count = first.flatMap { calendar.range(of: .day, in: .month, for: $0)?.count } ?? dayMinutes.count
+                let blanks = first.map { (calendar.component(.weekday, from: $0) - calendar.firstWeekday + 7) % 7 } ?? 0
+                let peak = Double(max(dayMinutes.max() ?? 0, 1))
+                let best = Self.bestIndex(in: dayMinutes)
+                let bestDay = calendar.date(from: DateComponents(year: month.year, month: month.month, day: best + 1))
+                let peakTitle = bestDay?.formatted(.dateTime.weekday(.wide).day().month(.wide)) ?? ""
+                let weekdayHeaders = shortSymbols.indices.map { calendar.weekday($0, of: shortSymbols) }
+                let dayLabels = (1...max(count, 1)).map { $0.formatted() }
+                days = ReplayCalendarData(
+                    count: count, blanks: blanks, minutes: dayMinutes, bestMinutes: dayMinutes[best],
+                    peak: peak, peakTitle: peakTitle, weekdays: weekdayHeaders, dayLabels: dayLabels
+                )
+            } else {
+                days = nil
+            }
         } else {
             days = nil
         }
     }
-}
 
-/// Each part left out with nothing to show
-struct ReplayExtrasView: View {
-    let extras: ReplayExtras?
-    /// Apart, as they cover every month kept whatever the period
-    let milestones: ReplayMilestones?
-
-    var body: some View {
-        if let days = extras?.days {
-            SectionHeader(title: String(localized: "Calendar"), more: nil)
-            ReplayCalendar(month: days.month, minutes: days.minutes)
-        }
-        if let clock = extras?.clock {
-            SectionHeader(title: String(localized: "Listening clock"), more: nil)
-            ReplayClock(minutes: clock)
-        }
-        if let weekdays = extras?.weekdays {
-            SectionHeader(title: String(localized: "Days of the week"), more: nil)
-            ReplayWeek(minutes: weekdays)
-        }
-        let tiles: [MilestoneTiles.Tile] = (milestones.map(Self.tiles) ?? []) + (extras.map(Self.periodTiles) ?? [])
-        if !tiles.isEmpty {
-            SectionHeader(title: String(localized: "Milestones"), more: nil)
-            MilestoneTiles(tiles: tiles)
-        }
-    }
-
-    private static func periodTiles(_ extras: ReplayExtras) -> [MilestoneTiles.Tile] {
-        var tiles: [MilestoneTiles.Tile] = []
-        if let change = extras.change {
-            let value = change.change.formatted(.percent.precision(.fractionLength(0)).sign(strategy: .always()))
-            tiles.append(.init(value: value, label: String(localized: "Against the \(change.days) days before")))
-        }
-        return tiles
-    }
-
-    private static func tiles(_ milestones: ReplayMilestones) -> [MilestoneTiles.Tile] {
-        var tiles: [MilestoneTiles.Tile] = []
+    static func milestoneTiles(_ milestones: ReplayMilestones) -> [MilestoneTile] {
+        var tiles: [MilestoneTile] = []
         if let hours = milestones.hours {
             tiles.append(.init(value: String(localized: "\(hours) hours"), label: String(localized: "Listened")))
         }
@@ -84,6 +120,43 @@ struct ReplayExtrasView: View {
             tiles.append(.init(value: top.artist.title, label: String(localized: "Top artist of \(String(top.year))")))
         }
         return tiles
+    }
+
+    /// The first of any tie
+    private static func bestIndex(in minutes: [Int]) -> Int {
+        minutes.indices.max { minutes[$0] < minutes[$1] } ?? 0
+    }
+
+    /// In GMT, so a clock change day never skips an hour
+    private static func hour(_ hour: Int) -> String {
+        Date(timeIntervalSinceReferenceDate: Double(hour) * 3600).formatted(hourStyle)
+    }
+}
+
+/// Each part left out with nothing to show
+struct ReplayExtrasView: View, Equatable {
+    let extras: ReplayExtras?
+    /// Apart, as they cover every month kept whatever the period
+    let milestoneTiles: [MilestoneTile]
+
+    var body: some View {
+        if let days = extras?.days {
+            SectionHeader(title: String(localized: "Calendar"), more: nil)
+            ReplayCalendar(data: days)
+        }
+        if let clock = extras?.clock {
+            SectionHeader(title: String(localized: "Listening clock"), more: nil)
+            ReplayChart(data: clock, spacing: 3)
+        }
+        if let weekdays = extras?.weekdays {
+            SectionHeader(title: String(localized: "Days of the week"), more: nil)
+            ReplayChart(data: weekdays, spacing: 8)
+        }
+        let tiles = if let change = extras?.changeTile { milestoneTiles + [change] } else { milestoneTiles }
+        if !tiles.isEmpty {
+            SectionHeader(title: String(localized: "Milestones"), more: nil)
+            MilestoneTiles(tiles: tiles)
+        }
     }
 }
 
@@ -137,20 +210,16 @@ private struct PeakLine: View {
 }
 
 /// The most listened over its bars
-private struct ReplayChart: View {
+private struct ReplayChart: View, Equatable {
     private static let height: CGFloat = 100
 
-    let minutes: [Int]
+    let data: ReplayChartData
     let spacing: CGFloat
-    let title: (Int) -> String
-    let label: (Int) -> String
 
     var body: some View {
-        // The first of any tie
-        let best = minutes.indices.max { minutes[$0] < minutes[$1] } ?? 0
         VStack(alignment: .leading, spacing: 16) {
-            PeakLine(title: title(best), minutes: minutes[best])
-            ReplayBars(minutes: minutes, best: best, height: Self.height, spacing: spacing, label: label)
+            PeakLine(title: data.peakTitle, minutes: data.bestMinutes)
+            ReplayBars(minutes: data.minutes, best: data.best, height: Self.height, spacing: spacing) { data.labels[$0] }
                 // The busiest is read above
                 .accessibilityHidden(true)
         }
@@ -158,38 +227,10 @@ private struct ReplayChart: View {
     }
 }
 
-/// Minutes by hour of the day, midnight first
-private struct ReplayClock: View {
-    let minutes: [Int]
-
-    var body: some View {
-        ReplayChart(minutes: minutes, spacing: 3) { String(localized: "Most around \(Self.hour($0))") } label: {
-            $0 % 6 == 0 ? Self.hour($0) : " "
-        }
-    }
-
-    /// In GMT, so a clock change day never skips an hour
-    private static func hour(_ hour: Int) -> String {
-        Date(timeIntervalSinceReferenceDate: Double(hour) * 3600).formatted(Date.FormatStyle(timeZone: .gmt).hour())
-    }
-}
-
 extension Calendar {
     /// The symbol `index` days on from the first weekday
-    fileprivate func weekday(_ index: Int, of symbols: [String]) -> String {
+    nonisolated fileprivate func weekday(_ index: Int, of symbols: [String]) -> String {
         symbols[(firstWeekday - 1 + index) % symbols.count]
-    }
-}
-
-/// Minutes by weekday, the phone's first weekday first
-private struct ReplayWeek: View {
-    let minutes: [Int]
-
-    var body: some View {
-        let calendar = Calendar.autoupdatingCurrent
-        let names = calendar.standaloneWeekdaySymbols
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
-        ReplayChart(minutes: minutes, spacing: 8) { calendar.weekday($0, of: names) } label: { calendar.weekday($0, of: symbols) }
     }
 }
 
@@ -197,44 +238,35 @@ private struct ReplayWeek: View {
 private struct ReplayCalendar: View {
     /// So a wide display keeps a month short
     private static let widest: CGFloat = 420
+    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
 
-    let month: ReplayMonth
-    /// As far as the last day kept
-    let minutes: [Int]
+    let data: ReplayCalendarData
 
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let calendar = Calendar.autoupdatingCurrent
-        let first = calendar.date(from: DateComponents(year: month.year, month: month.month))
-        let count = first.flatMap { calendar.range(of: .day, in: .month, for: $0)?.count } ?? minutes.count
-        let blanks = first.map { (calendar.component(.weekday, from: $0) - calendar.firstWeekday + 7) % 7 } ?? 0
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
-        let peak = Double(max(minutes.max() ?? 0, 1))
-        let best = minutes.indices.max { minutes[$0] < minutes[$1] } ?? 0
-        let day = calendar.date(from: DateComponents(year: month.year, month: month.month, day: best + 1))
         VStack(alignment: .leading, spacing: 16) {
-            PeakLine(title: day?.formatted(.dateTime.weekday(.wide).day().month(.wide)) ?? "", minutes: minutes[best])
+            PeakLine(title: data.peakTitle, minutes: data.bestMinutes)
             VStack(spacing: 4) {
                 // Matches the grid's columns, as both share the width equally
                 HStack(spacing: 4) {
-                    ForEach(symbols.indices, id: \.self) { index in
-                        Text(calendar.weekday(index, of: symbols))
+                    ForEach(data.weekdays.indices, id: \.self) { index in
+                        Text(data.weekdays[index])
                             .scaledFont(11, weight: .semibold)
                             .foregroundStyle(theme.textSecondary)
                             .frame(maxWidth: .infinity)
                     }
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                LazyVGrid(columns: Self.columns, spacing: 4) {
                     // Below zero are the days before the first
-                    ForEach(-blanks..<count, id: \.self) { index in
-                        let heard = minutes.indices.contains(index) ? minutes[index] : 0
+                    ForEach(-data.blanks..<data.count, id: \.self) { index in
+                        let heard = data.minutes.indices.contains(index) ? data.minutes[index] : 0
                         RoundedRectangle(cornerRadius: 4)
-                            .fill(heard > 0 ? theme.accent.opacity(0.25 + 0.75 * Double(heard) / peak) : theme.ink.opacity(index < 0 ? 0 : 0.08))
+                            .fill(heard > 0 ? theme.accent.opacity(0.25 + 0.75 * Double(heard) / data.peak) : theme.ink.opacity(index < 0 ? 0 : 0.08))
                             .aspectRatio(1, contentMode: .fit)
                             .overlay {
                                 if index >= 0 {
-                                    Text((index + 1).formatted())
+                                    Text(data.dayLabels[index])
                                         .scaledFont(11, weight: .semibold)
                                         .foregroundStyle(heard > 0 ? theme.text : theme.textSecondary)
                                 }
@@ -251,17 +283,14 @@ private struct ReplayCalendar: View {
 }
 
 private struct MilestoneTiles: View {
-    struct Tile {
-        let value: String
-        let label: String
-    }
+    private static let columns = [GridItem(.adaptive(minimum: 150), spacing: 10)]
 
-    let tiles: [Tile]
+    let tiles: [MilestoneTile]
 
     @Environment(\.theme) private var theme
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], alignment: .leading, spacing: 10) {
+        LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 10) {
             ForEach(tiles.indices, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tiles[index].value)

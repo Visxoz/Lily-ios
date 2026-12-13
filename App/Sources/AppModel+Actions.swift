@@ -9,7 +9,7 @@ enum HeaderAction {
 }
 
 extension AppModel {
-    /// A card opens its page; a song card plays, with a radio after it.
+    /// A card opens its page, a song card plays with a radio after it
     func activate(_ card: Card) {
         guard let route = card.route else { return play(card) }
         switch route {
@@ -73,7 +73,7 @@ extension AppModel {
         player.current?.id == track.id
     }
 
-    /// How the account rated `track`: the playing song's as looked up, others as rated this session or listed.
+    /// How the account rated `track`, the playing song's as looked up, others as rated this session or listed
     func rating(of track: Track) -> Rating {
         isPlaying(track) ? player.rating : settings.rating(of: track)
     }

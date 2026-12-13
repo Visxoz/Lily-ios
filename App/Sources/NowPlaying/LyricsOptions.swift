@@ -47,18 +47,17 @@ struct LyricsOptions: View {
 
     @ViewBuilder
     private var options: some View {
-        let settings = app.settings
         let pick = app.player.lyricsPick
         if romanises {
-            Pill(title: "Romanisation", active: settings.value.lyricsRomanisation, compact: true) {
-                settings.value.lyricsRomanisation.toggle()
+            Pill(title: "Romanisation", active: app.lyricsRomanisation, compact: true) {
+                app.settings.value.lyricsRomanisation.toggle()
             }
         }
         if translates {
-            let translation = settings.value.lyricsTranslation
+            let translation = app.lyricsTranslation
             // Steps off, under each line, then in place of it
             Pill(title: translation == .only ? "Translation only" : "Translation", active: translation != .off, compact: true) {
-                settings.value.lyricsTranslation = switch translation {
+                app.settings.value.lyricsTranslation = switch translation {
                 case .off: .under
                 case .under: .only
                 case .only: .off
@@ -102,10 +101,10 @@ struct LyricsOptions: View {
             }
         } else {
             Spinner(size: 32)
-                .task {
+                .task(id: app.player.current?.id) {
                     guard let id = app.player.current?.id else { return }
                     let found = await app.player.lyricsSources()
-                    // Gone back before every site answered, so what came is partial
+                    // Gone back or skipped before every site answered, so what came is stale
                     guard !Task.isCancelled else { return }
                     sources = (id, found)
                 }

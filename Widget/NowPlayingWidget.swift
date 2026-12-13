@@ -1,4 +1,5 @@
 import AppIntents
+import ImageIO
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -35,10 +36,33 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
 
     private func entry(_ family: WidgetFamily) -> NowPlayingEntry {
         guard let folder = NowPlayingSnapshot.folder, let song = NowPlayingSnapshot.saved else { return NowPlayingEntry() }
-        // The Lock Screen ones show no art, so they don't decode it
-        let shown = [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge].contains(family) ? song.artwork : nil
-        let artwork = shown.flatMap { UIImage(contentsOfFile: folder.appending(path: $0).path(percentEncoded: false)) }
+        // The Lock Screen ones show no art, so they don't decode it, and Home Screen sizes downsample via ImageIO
+        let artwork = Self.artworkEdge(for: family).flatMap { edge in
+            song.artwork.flatMap { Self.decodeArtwork(at: folder.appending(path: $0), maxPixelEdge: edge) }
+        }
         return NowPlayingEntry(song: song, artwork: artwork)
+    }
+
+    private static func artworkEdge(for family: WidgetFamily) -> Int? {
+        switch family {
+        case .systemSmall: 144
+        case .systemMedium: 420
+        case .systemLarge, .systemExtraLarge: 512
+        default: nil
+        }
+    }
+
+    private static func decodeArtwork(at url: URL, maxPixelEdge: Int) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelEdge
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 

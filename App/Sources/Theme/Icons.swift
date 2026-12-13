@@ -1,7 +1,8 @@
+import os
 import SwiftUI
 
-/// Material Symbols paths on a 24×24 grid, all parsed once on the first draw.
-nonisolated enum Icon: CaseIterable, Sendable {
+/// Material Symbols paths on a 24×24 grid, parsed lazily on first draw
+nonisolated enum Icon: Int, CaseIterable, Sendable {
     case home, homeOutline, explore, library, search
     case play, pause, next, previous, replay, forward, shuffle, sparkle, `repeat`, repeatOne
     case volume, volumeLow, volumeOff
@@ -10,11 +11,9 @@ nonisolated enum Icon: CaseIterable, Sendable {
     case download, downloaded, pin, saveToPlaylist, inLibrary, airplay, cast, castConnected, bedtime, trendingUp, tune
     case album, link, share, block, folder, upload, chart, radar, sort, filter, delete
 
-    var path: Path { Self.paths[self] ?? Path() }
+    var path: Path { IconPathCache.shared.basePath(for: self) }
 
-    private static let paths: [Icon: Path] = Dictionary(uniqueKeysWithValues: allCases.map { ($0, SVGPath.parse($0.data)) })
-
-    private var data: String {
+    fileprivate var data: String {
         switch self {
         case .home: "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"
         case .homeOutline: "M12 5.69l5 4.5V18h-2v-6H9v6H7v-7.81l5-4.5M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z"
@@ -83,9 +82,61 @@ nonisolated struct IconShape: Shape {
     let icon: Icon
 
     func path(in rect: CGRect) -> Path {
-        icon.path.applying(
+        guard rect.width > 0, rect.height > 0 else { return Path() }
+        if rect.origin == .zero {
+            return IconPathCache.shared.scaledPath(for: icon, width: rect.width, height: rect.height)
+        }
+        return icon.path.applying(
             CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24)
         )
+    }
+}
+
+/// Lazy per-icon base path and bounded scaled-path cache, avoiding Frame-1 parse stalls and per-frame CGPath copies
+private nonisolated final class IconPathCache: Sendable {
+    static let shared = IconPathCache()
+    private static let maxScaledEntries = 256
+
+    private struct State: Sendable {
+        var base = [Path?](repeating: nil, count: Icon.allCases.count)
+        var scaled: [UInt64: Path] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func basePath(for icon: Icon) -> Path {
+        if let cached = state.withLock({ $0.base[icon.rawValue] }) { return cached }
+        let parsed = SVGPath.parse(icon.data)
+        return state.withLock { store in
+            if let existing = store.base[icon.rawValue] { return existing }
+            store.base[icon.rawValue] = parsed
+            return parsed
+        }
+    }
+
+    func scaledPath(for icon: Icon, width: CGFloat, height: CGFloat) -> Path {
+        if width == 24, height == 24 { return basePath(for: icon) }
+        guard let key = Self.cacheKey(icon: icon, width: width, height: height) else {
+            return basePath(for: icon).applying(CGAffineTransform(scaleX: width / 24, y: height / 24))
+        }
+        if let cached = state.withLock({ $0.scaled[key] }) { return cached }
+        let transformed = basePath(for: icon).applying(CGAffineTransform(scaleX: width / 24, y: height / 24))
+        return state.withLock { store in
+            if let existing = store.scaled[key] { return existing }
+            if store.scaled.count >= Self.maxScaledEntries { store.scaled.removeAll(keepingCapacity: true) }
+            store.scaled[key] = transformed
+            return transformed
+        }
+    }
+
+    private static func cacheKey(icon: Icon, width: CGFloat, height: CGFloat) -> UInt64? {
+        guard width <= 4096, height <= 4096 else { return nil }
+        let wScaled = width * 100
+        let hScaled = height * 100
+        let wRounded = wScaled.rounded()
+        let hRounded = hScaled.rounded()
+        guard abs(wScaled - wRounded) < 0.01, abs(hScaled - hRounded) < 0.01 else { return nil }
+        return (UInt64(icon.rawValue) << 48) | (UInt64(Int(wRounded)) << 24) | UInt64(Int(hRounded))
     }
 }
 

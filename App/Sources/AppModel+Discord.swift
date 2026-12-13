@@ -101,13 +101,13 @@ extension AppModel {
         Task { [weak self, updates = DiscordPresenceService.shared.stateUpdates] in
             for await state in updates {
                 guard let self else { return }
-                discordState = state
+                if discordState != state { discordState = state }
                 if state == .signedOut {
-                    discordUser = nil
+                    if discordUser != nil { discordUser = nil }
                 } else if discordUser == nil {
                     let generation = discordAuthGeneration
                     let user = await DiscordPresenceService.shared.user
-                    if discordAuthGeneration == generation, discordState != .signedOut { discordUser = user }
+                    if discordAuthGeneration == generation, discordState != .signedOut, discordUser != user { discordUser = user }
                 }
             }
         }
@@ -157,7 +157,7 @@ extension AppModel {
 
     private func syncDiscord() {
         let track = currentDiscordTrack()
-        let preferences = DiscordPreferences(settings: settings.value)
+        let preferences = discordPreferences
         enqueueDiscord { await DiscordPresenceService.shared.update(track: track, preferences: preferences) }
     }
 
@@ -301,7 +301,7 @@ extension AppModel {
 
     func retryDiscord() {
         let track = currentDiscordTrack()
-        let preferences = DiscordPreferences(settings: settings.value)
+        let preferences = discordPreferences
         enqueueDiscord {
             await DiscordPresenceService.shared.update(track: track, preferences: preferences)
             await DiscordPresenceService.shared.retry()

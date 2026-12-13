@@ -36,6 +36,11 @@ struct PageHeaderView: View {
     @State private var fit = ActionsFit()
 
     private nonisolated static let actionsSpace = "actions"
+    private static let frostFade = PageTint.fade(from: 0.2, to: 0.45, edge: .bottom)
+    private static let washFade = PageTint.fade(from: 0.15, to: 0.45, edge: .bottom)
+    private static let bottomFadeNarrow = PageTint.fade(from: 0.7)
+    private static let bottomFadeWide = PageTint.fade(from: 0.8)
+    private static let wideSideFade = PageTint.fade(from: 0.3, to: 0.6, edge: .leading)
 
     /// The page samples its tint at this size (and a banner's width) too, so the decode is shared.
     static func artEdge(_ header: PageHeader, topInset: CGFloat, wide: Bool) -> CGFloat {
@@ -114,8 +119,8 @@ struct PageHeaderView: View {
                         FrostedGlass(frosted: frosted)
                             // The banner's size, so fades measure it, not the overhanging image
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .mask(PageTint.fade(from: 0.2, to: 0.45, edge: .bottom))
-                            .mask(besideText)
+                            .mask(Self.frostFade)
+                            .modifier(WideSideMask(enabled: isWide, mask: Self.wideSideFade))
                             .transition(.opacity)
                     }
                 }
@@ -123,12 +128,12 @@ struct PageHeaderView: View {
                 // The page's colour behind the text, so bright or dark patches don't show through
                 .overlay {
                     LinearGradient(colors: [theme.panel.opacity(0), theme.panel.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                        .mask(PageTint.fade(from: 0.15, to: 0.45, edge: .bottom))
-                        .mask(besideText)
+                        .mask(Self.washFade)
+                        .modifier(WideSideMask(enabled: isWide, mask: Self.wideSideFade))
                 }
                 .clipped()
                 // Fades into the backdrop, so the songs below meet no edge
-                .mask(PageTint.fade(from: isWide ? 0.8 : 0.7))
+                .mask(isWide ? Self.bottomFadeWide : Self.bottomFadeNarrow)
                 .backgroundExtensionEffect(isEnabled: extendsBanner)
             // Subscribe beside the subscriber count, leaving the row below room for words
             HeaderText(header: header, foreground: theme.text, secondary: theme.textSecondary) {
@@ -139,11 +144,6 @@ struct PageHeaderView: View {
         }
         .frame(height: height)
         .padding(.top, -topInset)
-    }
-
-    /// On a wide screen, the banner's frost and wash only behind the text: right across, they read as a wall of blur.
-    private var besideText: LinearGradient {
-        isWide ? PageTint.fade(from: 0.3, to: 0.6, edge: .leading) : LinearGradient(colors: [.black], startPoint: .top, endPoint: .bottom)
     }
 
     private var hasArt: Bool {
@@ -190,7 +190,7 @@ struct PageHeaderView: View {
             ActionsMeasure(width: proxy.size.width, room: proxy.bounds(of: .named(Self.actionsSpace))?.width ?? proxy.size.width)
         } action: { measure in
             // Only a full size row says whether the icons fit, and one that fits changes nothing, so pages opened don't redraw the header
-            // shortcut: narrowed icons stay so after the row shortens until the room changes, measure the full size row apart if that shows
+            // Narrowed icons stay so after the row shortens until the room changes, measure the full size row apart if that shows
             if fit.narrow {
                 fit.room = measure.room
             } else if measure.width > measure.room + 0.5 {
@@ -282,6 +282,20 @@ struct PageHeaderView: View {
         Binding(get: { header.privacy ?? .private }, set: { privacy in
             if let model { app.setPrivacy(privacy, in: model) }
         })
+    }
+}
+
+/// On a wide screen the banner's frost and wash stay behind the text, skipped on portrait to avoid two offscreen masks
+private struct WideSideMask: ViewModifier {
+    let enabled: Bool
+    let mask: LinearGradient
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.mask(mask)
+        } else {
+            content
+        }
     }
 }
 

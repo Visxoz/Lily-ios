@@ -1,4 +1,5 @@
 import SwiftUI
+import YTMCore
 
 struct IconView: View {
     let icon: Icon
@@ -302,16 +303,40 @@ struct PillGroup: View {
     }
 }
 
+/// A compact sheet error with a retry pill, without PageStatus's Go to downloads
+struct RetryStatus: View {
+    let error: any Error
+    let retry: () -> Void
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text(sentence(for: error))
+                .scaledFont(15)
+                .foregroundStyle(theme.textSecondary)
+                .multilineTextAlignment(.center)
+            PillButton(title: "Try again", primary: true, action: retry)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct PressScale: ButtonStyle {
     var scale: CGFloat
     var animation = Theme.fast
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        let scaled = configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(animation, value: configuration.isPressed)
-            // An iPad pointer's lift, which a phone never shows
-            .hoverEffect()
+        // An iPad pointer's lift, skipped on iPhone so no pointer interaction sits on every row
+        if Fold.isPad {
+            scaled.hoverEffect()
+        } else {
+            scaled
+        }
     }
 }
 
@@ -321,11 +346,31 @@ extension ButtonStyle where Self == PressScale {
 }
 
 struct RowPress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        RowPressBody(configuration: configuration)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if Fold.isPad {
+            PadRowPressBody(configuration: configuration)
+        } else {
+            PhoneRowPressBody(configuration: configuration)
+        }
     }
 
-    private struct RowPressBody: View {
+    /// Skips hover tracking on iPhone so scrolling rows carry no hover recogniser
+    private struct PhoneRowPressBody: View {
+        let configuration: Configuration
+        @Environment(\.theme) private var theme
+
+        var body: some View {
+            configuration.label
+                .background {
+                    if configuration.isPressed {
+                        RoundedRectangle(cornerRadius: 6).fill(theme.hover)
+                    }
+                }
+                .animation(Theme.fast, value: configuration.isPressed)
+        }
+    }
+
+    private struct PadRowPressBody: View {
         let configuration: Configuration
         @Environment(\.theme) private var theme
         /// Under an iPad's pointer, as the desktop's rows light on hover
@@ -334,9 +379,11 @@ struct RowPress: ButtonStyle {
         var body: some View {
             let lit = configuration.isPressed || hovered
             configuration.label
-                .background(
-                    RoundedRectangle(cornerRadius: 6).fill(lit ? theme.hover : .clear)
-                )
+                .background {
+                    if lit {
+                        RoundedRectangle(cornerRadius: 6).fill(theme.hover)
+                    }
+                }
                 .animation(Theme.fast, value: lit)
                 .onHover { hovered = $0 }
         }

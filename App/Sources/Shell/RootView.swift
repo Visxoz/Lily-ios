@@ -10,12 +10,12 @@ struct RootView: View {
         // The Duo's system bar reports a second tap as the same tab set again
         TabView(selection: Binding { app.tab } set: {
             if $0 == .home, app.tab == .home { app.reselectedHome() }
-            app.tab = $0
+            if app.tab != $0 { app.tab = $0 }
         }) {
             Tab(value: AppTab.home) {
                 TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
             } label: {
-                TabLabel(tab: .home, selected: app.tab == .home)
+                HomeTabLabel()
             }
             Tab(value: AppTab.explore) {
                 TabRoot(tab: .explore, transition: transition) { PageScreen(route: .explore) }
@@ -36,14 +36,8 @@ struct RootView: View {
                 TabRoot(tab: .search, transition: transition) { SearchScreen() }
             }
         }
-        .sheet(item: presented { $0 != .nowPlaying }) { SheetContent(sheet: $0) }
-        // Full screen rather than a sheet, so a swipe down is the zoom's own close, not a slide away then a zoom.
-        .fullScreenCover(item: presented { $0 == .nowPlaying }) {
-            SheetContent(sheet: $0).navigationTransition(.zoom(sourceID: app.tab, in: transition))
-        }
-        .environment(\.theme, app.theme)
-        .preferredColorScheme(app.theme.preferredScheme)
-        .tint(app.theme.accent)
+        .modifier(RootSheets(transition: transition))
+        .modifier(RootTheme())
         .task { await app.followTheme() }
         .task { await app.followMirroredSettings() }
         // NSCache needn't let go of anything when memory runs short, so the artwork Back or a scroll would reuse goes.
@@ -58,6 +52,22 @@ struct RootView: View {
         .modifier(KeepScreenOn())
         .modifier(OpenLinks())
     }
+}
+
+/// Apart from RootView, so opening or closing any sheet never rebuilds the 5-tab tree
+private struct RootSheets: ViewModifier {
+    let transition: Namespace.ID
+
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: presented { $0 != .nowPlaying }) { SheetContent(sheet: $0) }
+            // Full screen rather than a sheet, so a swipe down is the zoom's own close, not a slide away then a zoom.
+            .fullScreenCover(item: presented { $0 == .nowPlaying }) {
+                SheetContent(sheet: $0).navigationTransition(.zoom(sourceID: app.tab, in: transition))
+            }
+    }
 
     private func presented(_ shows: @escaping (AppSheet) -> Bool) -> Binding<AppSheet?> {
         Binding {
@@ -65,6 +75,27 @@ struct RootView: View {
         } set: { sheet in
             if sheet == nil, let current = app.sheet, shows(current) { app.sheet = nil }
         }
+    }
+}
+
+/// Apart from RootView, so an artwork-accent change never rebuilds the 5-tab tree
+private struct RootTheme: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.theme, app.theme)
+            .preferredColorScheme(app.theme.preferredScheme)
+            .tint(app.theme.accent)
+    }
+}
+
+/// Reads `app.tab` locally so tab switches never invalidate `RootView`
+private struct HomeTabLabel: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        TabLabel(tab: .home, selected: app.tab == .home)
     }
 }
 
@@ -94,8 +125,9 @@ private struct FollowPlayer: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: app.player.current != nil, initial: true) { _, has in app.setHasCurrent(has) }
             .task(id: app.player.current?.thumbnail) { await app.followArtwork(of: app.player.current?.thumbnail) }
-            // Asked again on an account swap or a rating too, as both can change it; held while backgrounded as no menu can open
+            // Asked again on an account swap or a rating too, as both can change it, held while backgrounded as no menu can open
             .task(id: scenePhase == .background ? nil : app.player.current.map {
                 "\(app.accountGeneration) \(app.player.libraryRevision) \($0.id)"
             }) {
@@ -113,7 +145,9 @@ private struct FollowAppearance: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        content.onChange(of: colorScheme, initial: true) { app.appearance = colorScheme }
+        content.onChange(of: colorScheme, initial: true) {
+            if app.appearance != colorScheme { app.appearance = colorScheme }
+        }
     }
 }
 

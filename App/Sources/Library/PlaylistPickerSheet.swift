@@ -4,6 +4,13 @@ import YTMCore
 struct PlaylistPickerSheet: View {
     /// One song from its menu, or the songs picked on a page
     let tracks: [Track]
+    /// Each song once, as copies of one in a playlist share an ID and YouTube refuses an add naming one twice
+    private let ids: [String]
+
+    private struct FilterKey: Equatable {
+        let query: String
+        let loaded: Bool
+    }
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -11,11 +18,23 @@ struct PlaylistPickerSheet: View {
     @State private var playlists: [PlaylistOption]?
     /// Each playlist's search key, in the same order
     @State private var keys: [String] = []
+    /// Cached filtered list, so ticking playlists or typing a new name never refilters
+    @State private var shown: [PlaylistOption] = []
     @State private var query = ""
     /// Ticked to save to them all at once
     @State private var picked = Set<PlaylistOption.ID>()
     @State private var naming = false
     @State private var title = ""
+
+    init(tracks: [Track]) {
+        self.tracks = tracks
+        var seen = Set<String>()
+        seen.reserveCapacity(tracks.count)
+        var unique: [String] = []
+        unique.reserveCapacity(tracks.count)
+        for track in tracks where seen.insert(track.id).inserted { unique.append(track.id) }
+        ids = unique
+    }
 
     var body: some View {
         NavigationStack {
@@ -36,6 +55,7 @@ struct PlaylistPickerSheet: View {
         }
         .presentationDetents([.medium, .large])
         .task { await load() }
+        .task(id: FilterKey(query: query, loaded: playlists != nil)) { await filter() }
     }
 
     @ViewBuilder
@@ -48,8 +68,7 @@ struct PlaylistPickerSheet: View {
                     title = ""
                     naming = true
                 }
-                let found = shown(playlists)
-                ForEach(found) { playlist in
+                ForEach(shown) { playlist in
                     let pick: LocalizedStringResource? = picked.contains(playlist.id) ? "Picked" : nil
                     let tick: LocalizedStringResource? = playlist.contains ? has : pick
                     PickerRow(title: "\(playlist.title)", tick: tick) {
@@ -57,7 +76,7 @@ struct PlaylistPickerSheet: View {
                     }
                     .disabled(playlist.contains)
                 }
-                if found.isEmpty, !playlists.isEmpty {
+                if shown.isEmpty, !playlists.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .padding(.top, 24)
                 }
@@ -76,31 +95,56 @@ struct PlaylistPickerSheet: View {
         }
     }
 
-    /// Each song once, as copies of one in a playlist share an ID and YouTube refuses an add naming one twice
-    private var ids: [String] {
-        var seen = Set<String>()
-        return tracks.map(\.id).filter { seen.insert($0).inserted }
-    }
-
-    private func shown(_ playlists: [PlaylistOption]) -> [PlaylistOption] {
-        guard let typed = RowQuery(query) else { return playlists }
-        return zip(playlists, keys).filter { typed.matches($1) }.map { $0.0 }
+    private func filter() async {
+        guard let playlists else { return }
+        let text = query
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            shown = playlists
+            return
+        }
+        let filtered = await offMain { [keys] in
+            guard let typed = RowQuery(text) else { return playlists }
+            return zip(playlists, keys).compactMap { typed.matches($1) ? $0 : nil }
+        }
+        guard !Task.isCancelled else { return }
+        shown = filtered
     }
 
     private func load() async {
-        var loaded: [PlaylistOption]?
+        let loaded: [PlaylistOption]
+        let computedKeys: [String]
         if app.isSignedIn {
+            var fetched: [PlaylistOption]?
             await app.loadOrDismiss(dismiss, failure: { "Couldn't load your playlists: \($0)" }) {
-                loaded = try await app.api.playlists(adding: ids)
+                fetched = try await app.api.playlists(adding: ids)
             }
+            guard let fetched else { return }
+            let titles = fetched.map(\.title)
+            // Once, off the main actor, so typing only compares, shown with them so a search never flashes them unfiltered
+            computedKeys = await offMain { titles.map(RowQuery.key) }
+            loaded = fetched
         } else {
             await app.locals.load()
-            loaded = app.locals.library.options(adding: ids)
+            let library = app.locals.library
+            (loaded, computedKeys) = await offMain { [ids] in
+                let options = library.options(adding: ids)
+                return (options, options.map { RowQuery.key($0.title) })
+            }
         }
-        // Once, off the main actor, so typing only compares; shown with them, so a search never flashes them unfiltered
-        guard let loaded else { return }
-        let titles = loaded.map(\.title)
-        keys = await offMain { titles.map(RowQuery.key) }
+        guard !Task.isCancelled else { return }
+        let initial: [PlaylistOption]
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty {
+            initial = loaded
+        } else {
+            initial = await offMain {
+                guard let parsed = RowQuery(typed) else { return loaded }
+                return zip(loaded, computedKeys).compactMap { parsed.matches($1) ? $0 : nil }
+            }
+            guard !Task.isCancelled else { return }
+        }
+        keys = computedKeys
+        shown = initial
         playlists = loaded
     }
 
@@ -113,7 +157,7 @@ struct PlaylistPickerSheet: View {
                 // YouTube's IDs are never UUIDs
                 if let local = UUID(uuidString: playlist.id) { return try app.addLocally(tracks, to: local) }
                 let added = try await app.api.addMissing(to: playlist.id, videoIds: ids)
-                // Shown afresh, with the song, when next opened.
+                // Shown afresh, with the song, when next opened
                 app.forget(.playlist(playlist.id))
                 app.recount(playlist.id, by: added, art: tracks.first { !$0.isUpload }?.thumbnail)
             })

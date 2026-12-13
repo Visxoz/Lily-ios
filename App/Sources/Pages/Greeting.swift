@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct Greeting: View {
+    private static let dateFormat = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
+
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// Redraws on each return, so a night away doesn't leave yesterday's
@@ -9,7 +11,7 @@ struct Greeting: View {
     var body: some View {
         let now = Date.now
         VStack(alignment: .leading, spacing: 2) {
-            Text(now, format: .dateTime.weekday(.wide).day().month(.wide))
+            Text(now, format: Self.dateFormat)
                 .headerLabel(theme.textSecondary)
             // Across just the words, as the Text is only as wide as them
             Text(plain: Self.greeting(hour: Calendar.current.component(.hour, from: now)))

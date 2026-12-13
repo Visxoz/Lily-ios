@@ -140,9 +140,12 @@ private final class HistoryReading {
                     self?.phase = .reading(page: page, pages: pages)
                 }
             }
-            let ranked = await offMain { [history] in history.map { stats.importable($0, calendar: calendar) } }
-            if let ranked, !ranked.isEmpty {
-                phase = .ready(ranked, rows: Array(ranked.songs.prefix(ranked.searched)))
+            let prepared: (ListeningHistory, [ImportRow])? = await offMain { [history] in
+                guard let ranked = history.map({ stats.importable($0, calendar: calendar) }), !ranked.isEmpty else { return nil }
+                return (ranked, Array(ranked.songs.prefix(ranked.searched)))
+            }
+            if let (ranked, rows) = prepared {
+                phase = .ready(ranked, rows: rows)
             } else {
                 phase = .empty
             }
@@ -160,10 +163,9 @@ private struct HistoryMatches: View {
 
     @Environment(AppModel.self) private var app
     @State private var matches = Matches()
-    @State private var choosing: ImportChoice?
 
     var body: some View {
-        ImportSheet(title: "Import history", confirm: "Add", matches: matches, rows: { rows }, action: add) {
+        ImportSheet(title: "Import history", confirm: "Add", matches: matches, rows: { rows }, track: { rows[$0].track }, action: add) { choose in
             ImportStatus(cut: false, count: rows.count, matches: matches)
             if history.source != .spotify {
                 Text("These don't say how long you listened, so each play counts the whole song.")
@@ -171,19 +173,14 @@ private struct HistoryMatches: View {
                     .padding(.horizontal, Metrics.pagePadding)
                     .padding(.bottom, 12)
             }
-            ForEach(rows.indices, id: \.self) { index in
-                MatchRow(
-                    index: index, track: rows[index].track, row: rows[index], matches: matches,
-                    choose: { choosing = ImportChoice(id: index) }
-                )
-            }
+            ImportMatchRows(rows: rows, matches: matches, choose: choose)
         }
-        .modifier(SongPicking(choosing: $choosing, matches: matches, rows: { rows }, track: { rows[$0].track }))
     }
 
     /// Songs not found still add their time
     private func add() {
         var songs: [ImportRow: Track] = [:]
+        songs.reserveCapacity(rows.count)
         for (index, row) in rows.enumerated() { songs[row] = matches.song(at: index, row) }
         Task { [app, history, songs, replay = app.player.replay] in
             let message: LocalizedStringResource = switch await replay.add(history, songs: songs) {

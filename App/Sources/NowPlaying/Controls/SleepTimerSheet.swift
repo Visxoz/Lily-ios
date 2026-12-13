@@ -30,7 +30,7 @@ struct SleepTimerSheet: View {
             .padding([.horizontal, .bottom], 24)
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height + proxy.safeAreaInsets.top
+                ceil(proxy.size.height + proxy.safeAreaInsets.top)
             } action: {
                 height = $0
             }

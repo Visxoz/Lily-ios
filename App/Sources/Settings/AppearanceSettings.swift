@@ -10,7 +10,7 @@ struct AppearanceSettings: View {
         let accentDetail: LocalizedStringResource = accent == .artwork ? "Follows the artwork of the song playing." : "\(accent.name)"
         let regionTitle: LocalizedStringResource = settings.value.contentRegion.map { "\(RegionScreen.name(for: $0))" } ?? "Automatic"
         SettingRow(label: "Theme", stacked: true, keywords: "dark mode light mode") {
-            ChoicePills(choices: [(Look.dark, "Dark"), (.light, "Light"), (.black, "Black"), (.system, "System")], selection: $settings.value.look)
+            ChoicePills(choices: Self.lookChoices, selection: $settings.value.look)
         }
         SettingRow(
             label: "Accent colour",
@@ -25,7 +25,7 @@ struct AppearanceSettings: View {
             }
         }
         SettingRow(label: "Animated art", detail: "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music or Tidal cover. Stays still in Low Power Mode or while the phone is hot.", stacked: true) {
-            ChoicePills(choices: [(AnimatedArt.on, "On"), (.wifi, "Wi-Fi only"), (.off, "Off")], selection: $settings.value.animatedArt)
+            ChoicePills(choices: Self.animatedArtChoices, selection: $settings.value.animatedArt)
         }
         SpotifyRow()
         SettingSection(title: "Player") {
@@ -46,7 +46,7 @@ struct AppearanceSettings: View {
                 isOn: $settings.value.haptics
             )
             SettingRow(label: "Keep screen on", detail: "While music plays with the player or its lyrics open. Not in Low Power Mode or while the phone is hot.", stacked: true, keywords: "auto-lock awake display") {
-                ChoicePills(choices: [(KeepAwake.never, "Never"), (.player, "Player"), (.lyrics, "Lyrics"), (.both, "Both")], selection: $settings.value.keepScreenOn)
+                ChoicePills(choices: Self.keepAwakeChoices, selection: $settings.value.keepScreenOn)
             }
             if app.hasHinge {
                 ToggleRow(
@@ -59,7 +59,7 @@ struct AppearanceSettings: View {
         LyricsRows()
         SettingSection(title: "Browsing") {
             SettingRow(label: "Start tab", detail: "The tab Lily opens on.", stacked: true) {
-                ChoicePills(choices: StartTab.allCases.map { ($0, AppTab($0).title) }, selection: $settings.value.startTab)
+                ChoicePills(choices: Self.startTabChoices, selection: $settings.value.startTab)
             }
             swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
             swipeRow("Swipe left on a song", $settings.value.swipeLeft)
@@ -69,7 +69,7 @@ struct AppearanceSettings: View {
                 isOn: $settings.value.albumsByArtist
             )
             SettingRow(label: "Library layout", detail: "Compact and List show the first rows of each list, with More for the rest.", stacked: true) {
-                ChoicePills(choices: [(LibraryLayout.grid, "Grid"), (.compact, "Compact"), (.list, "List")], selection: $settings.value.libraryLayout)
+                ChoicePills(choices: Self.libraryLayoutChoices, selection: $settings.value.libraryLayout)
             }
             ToggleRow(
                 label: "Hide podcasts",
@@ -91,6 +91,13 @@ struct AppearanceSettings: View {
         }
     }
 
+    private static let lookChoices = SettingChoices<Look>([(.dark, "Dark"), (.light, "Light"), (.black, "Black"), (.system, "System")])
+    private static let animatedArtChoices = SettingChoices<AnimatedArt>([(.on, "On"), (.wifi, "Wi-Fi only"), (.off, "Off")])
+    private static let keepAwakeChoices = SettingChoices<KeepAwake>([(.never, "Never"), (.player, "Player"), (.lyrics, "Lyrics"), (.both, "Both")])
+    private static let startTabChoices = SettingChoices<StartTab>(StartTab.allCases.map { ($0, AppTab($0).title) })
+    private static let libraryLayoutChoices = SettingChoices<LibraryLayout>([(.grid, "Grid"), (.compact, "Compact"), (.list, "List")])
+    private static let swipeChoices: [(value: SwipeAction, title: LocalizedStringResource)] = SwipeAction.allCases.map { ($0, "\($0.name)") }
+
     private static let languageChoices: [(value: String?, title: LocalizedStringResource)] = {
         let languages = YouTubeLocale.contentLanguages
             .map { (code: $0, name: languageName($0)) }
@@ -106,7 +113,7 @@ struct AppearanceSettings: View {
 
     private func swipeRow(_ label: LocalizedStringResource, detail: LocalizedStringResource? = nil, _ selection: Binding<SwipeAction>) -> some View {
         SettingRow(label: label, detail: detail) {
-            ChoiceMenu(label: label, choices: SwipeAction.allCases.map { ($0, "\($0.name)") }, selection: selection)
+            ChoiceMenu(label: label, choices: Self.swipeChoices, selection: selection)
         }
     }
 }
@@ -141,7 +148,7 @@ private struct SpotifyRow: View {
                 EmptyView()
             }
         }
-        // Settings closes for the sign-in sheet, so this reads again once it is back; search's hidden copy needs no answer
+        // Settings closes for the sign-in sheet, so this reads again once it is back, search's hidden copy needs no answer
         .task { if indexing == nil { await refresh() } }
     }
 

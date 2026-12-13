@@ -1,5 +1,6 @@
 import SwiftUI
 import YTMCore
+import YTMPlayback
 
 /// As tall as the tab bar below it, so it's easy to reach, shrunk between the minimised bar's buttons while a page
 /// scrolls down
@@ -81,7 +82,7 @@ struct MiniPlayer: View {
     }
 
     static func shown(on tab: AppTab, in app: AppModel) -> Bool {
-        app.player.current != nil && !(tab == .search && app.isSearching)
+        app.hasCurrent && !(tab == .search && app.isSearching)
     }
 }
 
@@ -137,25 +138,89 @@ extension EnvironmentValues {
     @Entry var offPage = false
 }
 
-/// Polled every `interval`, never while paused, `held` or off the page
+/// Holds a seek target briefly while playing so async engine lag never snaps lyrics or playheads backwards
+final class SeekHold {
+    private var seenCount: Int?
+    private var seenPresentation: Int?
+    private var held: (to: Double, at: ContinuousClock.Instant)?
+
+    /// Records a seek right as it starts so views mounted on the same frame see the target
+    func record(seek: Seek, presentation: Int) {
+        seenPresentation = presentation
+        seenCount = seek.count
+        held = (seek.to, .now)
+    }
+
+    func reset(for player: PlayerController) {
+        seenPresentation = player.presentations
+        seenCount = player.lastSeek.count
+        held = nil
+    }
+
+    /// Gives the seek target a fresh grace window when resuming from a paused seek
+    func resumed() {
+        if let pending = held { held = (pending.to, .now) }
+    }
+
+    func time(for player: PlayerController) -> Double {
+        let now = player.currentTime
+        let (seek, presentation) = (player.lastSeek, player.presentations)
+        if seenPresentation == nil {
+            seenPresentation = presentation
+            seenCount = seek.count
+            return now
+        }
+        if presentation != seenPresentation {
+            seenPresentation = presentation
+            seenCount = seek.count
+            held = nil
+            return now
+        }
+        if seek.count != seenCount {
+            seenCount = seek.count
+            held = (seek.to, .now)
+        }
+        guard let pending = held else { return now }
+        // While paused the engine clock may never catch up until playback resumes
+        guard player.isPlaying else { return pending.to }
+        if abs(now - pending.to) < 0.25 || ContinuousClock.now - pending.at > .seconds(1) {
+            held = nil
+            return now
+        }
+        return pending.to
+    }
+}
+
+/// Polled every `interval`, never while paused, `held`, off the page or backgrounded
 struct Playhead<Content: View>: View {
     let interval: Double
     var held = false
+    /// Shared across a subtree when newly mounted children must see an in-flight seek on frame one
+    var seekHold: SeekHold?
     @ViewBuilder let content: (Double) -> Content
 
     @Environment(AppModel.self) private var app
     @Environment(\.offPage) private var offPage
-    /// The place last sought, shown while paused as the engine's clock may not have reached it and a paused playhead
-    /// is never pulled again.
-    @State private var sought: Double?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var ownHold = SeekHold()
+    /// Triggers a single draw while paused when a seek lands
+    @State private var seekTick = 0
 
     var body: some View {
         let player = app.player
-        TimelineView(.animation(minimumInterval: interval, paused: !player.isPlaying || held || offPage)) { _ in
-            content((player.isPlaying ? nil : sought) ?? player.currentTime)
+        let hold = seekHold ?? ownHold
+        // Read so a paused seek still pulls one fresh draw
+        let _ = seekTick
+        TimelineView(.animation(minimumInterval: interval, paused: !player.isPlaying || held || offPage || scenePhase == .background)) { _ in
+            content(hold.time(for: player))
         }
-        .onChange(of: player.lastSeek) { _, seek in sought = seek.to }
-        .onChange(of: player.isPlaying) { sought = nil }
-        .onChange(of: player.current?.id) { sought = nil }
+        .onChange(of: player.lastSeek) { _, seek in
+            hold.record(seek: seek, presentation: player.presentations)
+            seekTick += 1
+        }
+        .onChange(of: player.isPlaying) { _, playing in
+            if playing { hold.resumed() }
+        }
+        .onChange(of: player.presentations) { hold.reset(for: player) }
     }
 }

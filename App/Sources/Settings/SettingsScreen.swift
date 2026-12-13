@@ -8,20 +8,26 @@ struct SettingsScreen: View {
     @State private var query = ""
     @State private var searching = false
     @State private var focus: SettingFocus?
+    @State private var searchIndex = SettingsSearchIndex()
 
     var body: some View {
+        let blankQuery = query.allSatisfy(\.isWhitespace)
+        let indexing = searching || !blankQuery
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if query.allSatisfy(\.isWhitespace) {
+                    if blankQuery {
                         SettingsTabs(selection: $tab)
                         Self.tabContent(tab)
                     } else {
-                        SettingsSearchResults(query: query, choose: choose)
+                        SettingsSearchResults(query: query, index: searchIndex, choose: choose)
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
+            }
+            .background {
+                if indexing { SettingsIndexer(index: searchIndex) }
             }
             .scrollsToSettingFocus(onPage: false)
             .scrollDismissesKeyboard(.immediately)
@@ -40,6 +46,8 @@ struct SettingsScreen: View {
         // A new search or going back ends the last pick's scroll
         .onChange(of: query) { if !query.isEmpty { focus = nil } }
         .onChange(of: path) { if path.isEmpty { focus = nil } }
+        // Drop the cached index once search closes so idle Settings keeps nothing extra
+        .onChange(of: indexing) { if !indexing { searchIndex.reset() } }
         // Else the bar title keeps its old colour
         .preferredColorScheme(theme.colorScheme)
     }

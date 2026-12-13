@@ -4,7 +4,7 @@ import YTMAudio
 import YTMCore
 import YTMPlayback
 
-/// Everything here runs on the main actor; the services do their work off it.
+/// Everything here runs on the main actor, the services do their work off it
 @Observable
 final class AppModel {
     static let toastFor: Duration = .seconds(5)
@@ -75,24 +75,36 @@ final class AppModel {
     private(set) var pageGeneration = 0
     /// Signed-in Home's mood chips, kept from its feed so they stay over a mood's
     var homeChips: [HomeChip] = []
-    /// The mood chip Home shows the feed of, by its params; nil for Home's own
+    /// The mood chip Home shows the feed of, by its params, nil for Home's own
     var homeMood: String?
 
     private(set) var theme: Theme
     /// The window's appearance, which is the phone's whenever the System look is on.
     var appearance = ColorScheme.dark
+    /// Whether any track is queued, mirrored so TabRoot doesn't redraw every tab on each song change
+    private(set) var hasCurrent = false
     /// The account's pins, kept apart from the settings so only the views showing pins redraw as they change.
     private(set) var pinned: [Card] = []
+    /// Lookup keys for `pinned`, so `isPinned` is O(1)
+    private(set) var pinnedKeys: Set<PinKey> = []
     /// The account's playlist folders, kept apart likewise
     private(set) var folders: [PlaylistFolder] = []
     /// The IDs of the playlists in them, which Library leaves out
     private(set) var filed: Set<String> = []
     /// Artists blocked, kept apart from the settings for the same reason.
     private(set) var blocked: [ArtistRef] = []
+    /// Lookup index for `blocked`, so `isBlocked` is O(1)
+    private(set) var blockedIndex = ArtistIndex()
     /// Songs blocked, kept apart likewise
     private(set) var blockedSongs: [Card] = []
     /// Their IDs, so a row's check is a lookup
     private(set) var blockedSongIDs: Set<String> = []
+    /// Whether AI music blocking is on, kept apart so menus don't watch all settings
+    private(set) var blockAI = Settings().blockAI
+    /// Artists spared from the AI list, kept apart likewise
+    private(set) var sparedArtists: [ArtistRef] = []
+    /// Lookup index for `sparedArtists`, so `isSpared` is O(1)
+    private(set) var sparedIndex = ArtistIndex()
     /// Tiles taken off Speed dial, kept apart likewise
     private(set) var hiddenTiles: [Card] = []
     /// Their IDs, so Home's filter is a lookup
@@ -105,6 +117,8 @@ final class AppModel {
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
     /// Playlists' and albums' song orders, kept apart likewise
     private(set) var listSorts: [ListSort] = []
+    /// Keyed by playlist or album ID, so `listSort(on:)` is O(1)
+    private(set) var listSortByID: [String: ListSort] = [:]
     /// Layout of Library, kept apart likewise
     private(set) var libraryLayout = LibraryLayout.grid
     /// Shows listed oldest first, kept apart likewise
@@ -128,6 +142,12 @@ final class AppModel {
     private(set) var playerButtons = Settings().playerButtons
     /// Likewise, as every song row reads them
     private(set) var swipes = (left: Settings().swipeLeft, right: Settings().swipeRight)
+    /// Kept apart from Settings so Now Playing and KeepScreenOn don't watch unrelated edits
+    private(set) var keepScreenOn = Settings().keepScreenOn
+    private(set) var showsTimeRemaining = Settings().showsTimeRemaining
+    private(set) var muted = Settings().muted
+    private(set) var lyricsRomanisation = Settings().lyricsRomanisation
+    private(set) var lyricsTranslation = Settings().lyricsTranslation
     /// Counts playlists put in Library's cached pages, so a Library page on screen, as under Now Playing, shows one.
     var playlistsAdded = 0
     private(set) var artwork: ArtworkColours?
@@ -162,7 +182,9 @@ final class AppModel {
     /// and Delete from uploads hide meanwhile
     var libraryEdits: Set<String> = []
     /// Whether the playing song is in the library, by the account generation it was asked in
-    var songLibrary: (id: String, generation: Int, library: SongLibrary, at: ContinuousClock.Instant)?
+    var songLibrary: (id: String, generation: Int, library: SongLibrary)?
+    /// When `songLibrary` was last read, kept unobserved so expiring it redraws nothing
+    @ObservationIgnored var songLibraryAt: ContinuousClock.Instant?
     /// Set while a playlist export fetches and writes, so a second tap is ignored
     var exportingPlaylist = false
     /// The launch's Home load (from fresh disk cache or network), which the first load of Home takes over.
@@ -170,8 +192,8 @@ final class AppModel {
     /// First-screen Home artwork prefetch, cancelled on background or page drop
     @ObservationIgnored var homeArtPrefetch: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
-    /// Edits waiting out their Undo, each sending itself, with the pages whose load would bring back what they took
-    @ObservationIgnored var heldEdits: [UUID: (routes: Set<Route>, send: () async -> Void)] = [:]
+    /// Edits waiting out their Undo, each with its auto-send timer and pages whose load would bring back what they took
+    @ObservationIgnored var heldEdits: [UUID: (routes: Set<Route>, timer: Task<Void, Never>, send: () async -> Void)] = [:]
     /// The held edit whose Undo the toast offers, nil once another shows
     @ObservationIgnored var toastEdit: UUID?
     /// Held edits sent and not yet answered, which page loads and account changes wait on and `heldTime` lasts out
@@ -182,6 +204,8 @@ final class AppModel {
     @ObservationIgnored var heldTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
     @ObservationIgnored private var renewal: Task<Void, Never>?
+    @ObservationIgnored private var needsLockedStoreRetry = true
+    @ObservationIgnored private var lockedStoreReload: Task<Void, Never>?
     @ObservationIgnored private var artistsRead: Task<Void, Never>?
     @ObservationIgnored private var artistsReadFor = -1
     /// Bumped when a rating or saved album may change the songs' artists, a follow never does
@@ -196,6 +220,7 @@ final class AppModel {
     @ObservationIgnored var widgetNeedsRefresh = false
     @ObservationIgnored var widgetSeeks = 0
     @ObservationIgnored var widgetSong = 0
+    @ObservationIgnored var widgetDebounce: Task<Void, Never>?
     /// A seek the engine's clock may not show yet, and when it was seen
     @ObservationIgnored var widgetSeek: (to: Double, at: ContinuousClock.Instant)?
     @ObservationIgnored var discordBackgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -248,12 +273,13 @@ final class AppModel {
         // Registered synchronously at launch so early song taps never miss pass renewal
         LyricsHub.useCheck { await LyricsPassCheck.run() }
         Task { [weak self] in await self?.loadSettings() }
-        isSignedIn = await api.auth.isSignedIn
+        let signedIn = await api.auth.isSignedIn
+        if isSignedIn != signedIn { isSignedIn = signedIn }
         Task { [locals] in await locals.load() }
         // Before the load, which belongs to the generation it starts in.
         accountGeneration += 1
         pageGeneration += 1
-        // Read from here, once the sign-in is known; an answer that came before waits in the stream.
+        // Read from here, once the sign-in is known, an answer that came before waits in the stream
         Task { [weak self, lost = api.auth.signInLost] in
             for await _ in lost { await self?.checkSignIn() }
         }
@@ -278,8 +304,9 @@ final class AppModel {
             // Signed out, Home is the charts, with no more pages behind them.
             downloadsAfter: { [wait = isSignedIn ? Self.downloadsAfterHome : .zero] in try? await Task.sleep(for: wait) }
         )
+        setHasCurrent(player.current != nil)
         isRestored = true
-        // Read in the same turn, before a waiting action, link or Spotlight item wakes and finishes; not for a Siri launch
+        // Read in the same turn, before a waiting action, link or Spotlight item wakes and finishes, not for a Siri launch
         let quiet = UIApplication.shared.applicationState != .background && pendingActions == 0
         if settings.value.resumeOnOpen, quiet, !player.isPlaying {
             player.setPaused(false)
@@ -290,18 +317,52 @@ final class AppModel {
         // Before the update check, which would replace the cached notes with the newest release's
         await showWhatsNew(quiet: quiet)
         await homeSettled.value
-        await refreshAccount()
-        hasUpdate = await AppRelease.hasUpdate()
+        async let accountRefresh: Void = refreshAccount()
+        async let updateCheck = AppRelease.hasUpdate()
+        _ = await accountRefresh
+        let update = await updateCheck
+        if hasUpdate != update { hasUpdate = update }
+    }
+
+    func setHasCurrent(_ active: Bool) {
+        if hasCurrent != active { hasCurrent = active }
+    }
+
+    /// Retries stores that could not be read while locked at launch, skipping once unlocked and loaded
+    func reloadLockedStoresIfNeeded() {
+        guard needsLockedStoreRetry, UIApplication.shared.isProtectedDataAvailable, lockedStoreReload == nil else { return }
+        lockedStoreReload = Task { [weak self] in
+            guard let self else { return }
+            defer { lockedStoreReload = nil }
+            async let settingsLoad: Void = loadSettingsIfNeeded()
+            async let replayLoad: Void = player.replay.load()
+            async let filesLoad: Void = player.files.load()
+            async let downloadsLoad: Void = player.downloads.loadIndex()
+            async let episodesLoad: Void = player.loadEpisodes()
+            async let lyricsLoad: Void = player.loadLyricsPicks()
+            async let automixLoad: Void = player.loadAutomix()
+            async let segmentsLoad: Void = player.loadSegments()
+            async let versionsLoad: Void = player.loadVersionPicks()
+            _ = await (settingsLoad, replayLoad, filesLoad, downloadsLoad, episodesLoad, lyricsLoad, automixLoad, segmentsLoad, versionsLoad)
+            if UIApplication.shared.isProtectedDataAvailable, settings.isLoaded {
+                needsLockedStoreRetry = false
+            }
+        }
+    }
+
+    private func loadSettingsIfNeeded() async {
+        if !settings.isLoaded { await loadSettings() }
     }
 
     /// Also on return, in case the phone was locked at launch.
     func loadSettings() async {
         await settings.load()
         // Leaves Home only if nothing else picked a tab while the file was read
-        if tab == .home { tab = AppTab(settings.value.startTab) }
+        let start = AppTab(settings.value.startTab)
+        if tab == .home, start != .home { tab = start }
     }
 
-    /// Once, on the first launch after an update, if an earlier check cached that release's notes; never on a fresh install.
+    /// Once, on the first launch after an update, if an earlier check cached that release's notes, never on a fresh install
     private func showWhatsNew(quiet: Bool) async {
         guard let version = AppRelease.version else { return }
         let last = UserDefaults.standard.string(forKey: Self.lastVersionKey)
@@ -344,73 +405,125 @@ final class AppModel {
     /// Not a task group, which would wait out `load` all the same.
     private nonisolated static func settled(_ load: Task<Page, any Error>?, within limit: Duration) async {
         guard let load else { return }
+        await waitWithTimeout(limit) { _ = try? await load.value }
+    }
+
+    /// Runs `work` up to `limit`, cancelling the timer once it finishes and the wait if the limit hits first
+    nonisolated static func waitWithTimeout(_ limit: Duration, _ work: @escaping @Sendable () async -> Void) async {
         let (done, finish) = AsyncStream.makeStream(of: Void.self)
-        Task { _ = try? await load.value; finish.finish() }
-        Task { try? await Task.sleep(for: limit); finish.finish() }
+        let runner = Task {
+            await work()
+            finish.finish()
+        }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            finish.finish()
+        }
         for await _ in done {}
+        runner.cancel()
+        timer.cancel()
     }
 
     /// Assigned only on change, so views reading them redraw only then
     func followMirroredSettings() async {
         let changes = Observations { [settings] in
-            (
-                settings.value.pins(for: self.account), settings.value.folders(for: self.account),
-                (
-                    artists: settings.value.blockedArtists, songs: settings.value.blockedSongs, hidesExplicit: settings.value.explicitFilter == .hide,
-                    speedDial: settings.value.hiddenFromSpeedDial
-                ),
-                settings.value.albumsByArtist, settings.value.playerButtons, (left: settings.value.swipeLeft, right: settings.value.swipeRight),
-                (
-                    sorts: settings.value.librarySorts, read: settings.isLoaded, oldestFirst: settings.value.oldestFirstShows,
-                    layout: settings.value.libraryLayout, hidesListened: settings.value.hidesListened,
-                    hidesPodcasts: settings.value.hidesPodcasts, lists: settings.value.listSorts
-                ), settings.value.newReleases,
-                (language: settings.value.contentLanguage, region: settings.value.contentRegion),
-                DiscordPreferences(settings: settings.value)
+            let s = settings.value
+            return MirroredSettings(
+                pinned: s.pins(for: self.account),
+                folders: s.folders(for: self.account),
+                blocked: s.blockedArtists,
+                blockedSongs: s.blockedSongs,
+                blockAI: s.blockAI,
+                sparedArtists: s.sparedArtists,
+                hidesExplicit: s.explicitFilter == .hide,
+                hiddenTiles: s.hiddenFromSpeedDial,
+                albumsByArtist: s.albumsByArtist,
+                playerButtons: s.playerButtons,
+                swipeLeft: s.swipeLeft,
+                swipeRight: s.swipeRight,
+                librarySorts: s.librarySorts,
+                settingsRead: settings.isLoaded,
+                oldestFirstShows: s.oldestFirstShows,
+                libraryLayout: s.libraryLayout,
+                hidesListened: s.hidesListened,
+                hidesPodcasts: s.hidesPodcasts,
+                listSorts: s.listSorts,
+                newReleases: s.newReleases,
+                contentLanguage: s.contentLanguage,
+                contentRegion: s.contentRegion,
+                discordPreferences: DiscordPreferences(settings: s),
+                keepScreenOn: s.keepScreenOn,
+                showsTimeRemaining: s.showsTimeRemaining,
+                muted: s.muted,
+                lyricsRomanisation: s.lyricsRomanisation,
+                lyricsTranslation: s.lyricsTranslation
             )
         }
         // The saved sorts arriving at launch change no order
         var sortsRead = false
-        for await (pinned, folders, blocked, albumsByArtist, playerButtons, swipes, library, newReleases, contentLocale, discordPreferences) in changes {
-            if library.read { contentLocaleChanged(language: contentLocale.language, region: contentLocale.region) }
+        var last: MirroredSettings?
+        for await next in changes {
+            guard next != last else { continue }
+            last = next
+            if next.settingsRead { contentLocaleChanged(language: next.contentLanguage, region: next.contentRegion) }
             let wasRead = sortsRead
-            if library.sorts != librarySorts {
-                if wasRead { reorder(from: librarySorts, to: library.sorts) }
-                librarySorts = library.sorts
+            if next.librarySorts != librarySorts {
+                if wasRead { reorder(from: librarySorts, to: next.librarySorts) }
+                librarySorts = next.librarySorts
             }
-            sortsRead = library.read
-            if library.oldestFirst != oldestFirstShows { oldestFirstShows = library.oldestFirst }
-            if library.lists != listSorts { listSorts = library.lists }
-            if library.layout != libraryLayout { libraryLayout = library.layout }
-            if library.hidesListened != hidesListened { hidesListened = library.hidesListened }
-            if library.hidesPodcasts != hidesPodcasts {
+            sortsRead = next.settingsRead
+            if next.oldestFirstShows != oldestFirstShows { oldestFirstShows = next.oldestFirstShows }
+            if next.listSorts != listSorts {
+                listSorts = next.listSorts
+                listSortByID = Dictionary(next.listSorts.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            }
+            if next.libraryLayout != libraryLayout { libraryLayout = next.libraryLayout }
+            if next.hidesListened != hidesListened { hidesListened = next.hidesListened }
+            if next.hidesPodcasts != hidesPodcasts {
                 // Turning podcasts back on drops a Library cached without them
-                if wasRead, hidesPodcasts, !library.hidesPodcasts {
+                if wasRead, hidesPodcasts, !next.hidesPodcasts {
                     forget(.library)
                 }
-                hidesPodcasts = library.hidesPodcasts
+                hidesPodcasts = next.hidesPodcasts
             }
-            if pinned != self.pinned { self.pinned = pinned }
-            if folders != self.folders {
-                self.folders = folders
-                let filed = Set(folders.lazy.flatMap(\.playlists).map(\.id))
+            if next.pinned != pinned {
+                pinned = next.pinned
+                pinnedKeys = Set(next.pinned.lazy.map { PinKey(kind: $0.kind, id: $0.id) })
+            }
+            if next.folders != folders {
+                folders = next.folders
+                let filed = Set(next.folders.lazy.flatMap(\.playlists).map(\.id))
                 if filed != self.filed { self.filed = filed }
             }
-            if blocked.artists != self.blocked { self.blocked = blocked.artists }
-            if blocked.songs != blockedSongs {
-                blockedSongs = blocked.songs
-                blockedSongIDs = Set(blocked.songs.lazy.map(\.id))
+            if next.blocked != blocked {
+                blocked = next.blocked
+                blockedIndex = ArtistIndex(next.blocked)
             }
-            if blocked.hidesExplicit != hidesExplicit { hidesExplicit = blocked.hidesExplicit }
-            if blocked.speedDial != hiddenTiles {
-                hiddenTiles = blocked.speedDial
-                hiddenFromSpeedDial = Set(blocked.speedDial.lazy.map(\.id))
+            if next.blockedSongs != blockedSongs {
+                blockedSongs = next.blockedSongs
+                blockedSongIDs = Set(next.blockedSongs.lazy.map(\.id))
             }
-            if albumsByArtist != self.albumsByArtist { self.albumsByArtist = albumsByArtist }
-            if playerButtons != self.playerButtons { self.playerButtons = playerButtons }
+            if next.blockAI != blockAI { blockAI = next.blockAI }
+            if next.sparedArtists != sparedArtists {
+                sparedArtists = next.sparedArtists
+                sparedIndex = ArtistIndex(next.sparedArtists)
+            }
+            if next.hidesExplicit != hidesExplicit { hidesExplicit = next.hidesExplicit }
+            if next.hiddenTiles != hiddenTiles {
+                hiddenTiles = next.hiddenTiles
+                hiddenFromSpeedDial = Set(next.hiddenTiles.lazy.map(\.id))
+            }
+            if next.albumsByArtist != albumsByArtist { albumsByArtist = next.albumsByArtist }
+            if next.playerButtons != playerButtons { playerButtons = next.playerButtons }
+            let swipes = (left: next.swipeLeft, right: next.swipeRight)
             if swipes != self.swipes { self.swipes = swipes }
-            if newReleases != self.newReleases { self.newReleases = newReleases }
-            if discordPreferences != self.discordPreferences { self.discordPreferences = discordPreferences }
+            if next.newReleases != newReleases { newReleases = next.newReleases }
+            if next.discordPreferences != discordPreferences { discordPreferences = next.discordPreferences }
+            if next.keepScreenOn != keepScreenOn { keepScreenOn = next.keepScreenOn }
+            if next.showsTimeRemaining != showsTimeRemaining { showsTimeRemaining = next.showsTimeRemaining }
+            if next.muted != muted { muted = next.muted }
+            if next.lyricsRomanisation != lyricsRomanisation { lyricsRomanisation = next.lyricsRomanisation }
+            if next.lyricsTranslation != lyricsTranslation { lyricsTranslation = next.lyricsTranslation }
         }
     }
 
@@ -435,16 +548,20 @@ final class AppModel {
             // Replay's most played after, so listening imported from elsewhere counts too
             let recent = history.history.heard
             await player.replay.load()
-            let played = await offMain { [stats = player.replay.stats, top = Self.radarReplaySongs] in stats.mostPlayed(top: top) }
-            let ids = Set(recent.map(\.id))
-            let heard = recent + played.filter { !ids.contains($0.id) }
+            let heard = await offMain { [stats = player.replay.stats, top = Self.radarReplaySongs, recent] in
+                let played = stats.mostPlayed(top: top)
+                let ids = Set(recent.map(\.id))
+                return recent + played.filter { !ids.contains($0.id) }
+            }
             // Shown as each read finds some, as a first fill takes a while
             let fresh = await api.refreshReleaseRadar(radar, library: library, sorts: librarySorts, heard: heard, at: .now) { found in
-                await MainActor.run { if generation == self.accountGeneration { self.releaseRadar = found } }
+                await MainActor.run { if generation == self.accountGeneration, self.releaseRadar != found { self.releaseRadar = found } }
             }
             guard generation == accountGeneration else { return }
             if fresh.radar != radar { api.saveReleaseRadar(fresh.radar) }
-            (releaseRadar, radarOffline, radarRead) = (fresh.radar, fresh.offline, true)
+            if releaseRadar != fresh.radar { releaseRadar = fresh.radar }
+            if radarOffline != fresh.offline { radarOffline = fresh.offline }
+            if !radarRead { radarRead = true }
         }
         radarRefresh = refresh
         await refresh.value
@@ -491,13 +608,16 @@ final class AppModel {
         FileStore.shared.remove(.libraryArtists)
     }
 
-    /// Replaces `theme` only when it changes, so views reading it redraw only then.
+    /// Replaces `theme` only when its inputs change, so unrelated setting edits construct nothing
     func followTheme() async {
         let changes = Observations { [settings] in
-            Theme(settings: settings.value, artworkAccent: self.artwork?.vivid, system: self.appearance)
+            ThemeKey(look: settings.value.look, accent: settings.value.accent, artwork: self.artwork?.vivid, system: self.appearance)
         }
-        for await theme in changes where theme != self.theme {
-            self.theme = theme
+        var lastKey: ThemeKey?
+        for await key in changes where key != lastKey {
+            lastKey = key
+            let next = Theme(look: key.look, accent: key.accent, artworkAccent: key.artwork, system: key.system)
+            if next != theme { theme = next }
         }
     }
 
@@ -505,13 +625,13 @@ final class AppModel {
     func followArtwork(of url: String?) async {
         // Without artwork, the last song's colour would linger.
         guard let url else {
-            artwork = nil
+            if artwork != nil { artwork = nil }
             return
         }
         guard let image = await LyricCard.artwork(url), !Task.isCancelled else { return }
         let colours = await ArtworkColours.of(image)
         guard !Task.isCancelled else { return }
-        artwork = colours
+        if artwork != colours { artwork = colours }
     }
 
     private static let accountCheckedAtKey = "Lily.accountCheckedAt"
@@ -521,7 +641,7 @@ final class AppModel {
     /// A signed-out menu leaves the sign-in to `checkSignIn`, which its answer sets off.
     func refreshAccount(force: Bool = false) async {
         guard isSignedIn else {
-            account = nil
+            if account != nil { account = nil }
             return
         }
         await settings.load()
@@ -544,7 +664,7 @@ final class AppModel {
             // YouTube couldn't be asked, which says nothing of the sign-in.
             return
         }
-        // Before the check, which then also covers this wait; the login's ID keeps it off another
+        // Before the check, which then also covers this wait, the login's ID keeps it off another
         if let found { await api.auth.remember(found, for: session) }
         guard generation == accountGeneration else { return }
         // Kept for the next start, with the pins as this account's, written only as they change.
@@ -555,7 +675,7 @@ final class AppModel {
             if kept != settings.value { settings.value = kept }
             UserDefaults.standard.set(Date.now, forKey: Self.accountCheckedAtKey)
         }
-        account = found
+        if account != found { account = found }
     }
 
     /// Once YouTube answers a signed-in request as signed out: checks the cookie, as a session can end at any time.
@@ -591,7 +711,8 @@ final class AppModel {
         homeAhead.take()?.cancel()
         homeArtPrefetch.take()?.cancel()
         // Another account's or language's
-        (homeChips, homeMood) = ([], nil)
+        if !homeChips.isEmpty { homeChips = [] }
+        if homeMood != nil { homeMood = nil }
         pageGeneration += 1
     }
 
@@ -606,29 +727,34 @@ final class AppModel {
     /// Drops everything the last account loaded. `quietly`, as for a rejected sign-in, skips the toast and tab switch.
     func accountChanged(quietly: Bool = false) async {
         // First, so the last account's pins are gone before anything waits.
-        account = nil
+        if account != nil { account = nil }
         UserDefaults.standard.removeObject(forKey: Self.accountCheckedAtKey)
         cancelUpload()
         await api.forgetVisitorData()
-        isSignedIn = await api.auth.isSignedIn
+        let signedIn = await api.auth.isSignedIn
+        if isSignedIn != signedIn { isSignedIn = signedIn }
         renewSignInWhenDue()
         // It may be another account's.
-        settings.value.account = nil
+        if settings.value.account != nil { settings.value.account = nil }
         api.forgetSavedPages()
         Spotlight.show([], in: .playlists)
         dropPages()
         libraryArtistsChanged(songs: true)
-        libraryArtists = nil
+        if libraryArtists != nil { libraryArtists = nil }
         radarRefresh.take()?.cancel()
-        (releaseRadar, radarRead, radarOffline) = (nil, false, false)
+        if releaseRadar != nil { releaseRadar = nil }
+        if radarRead { radarRead = false }
+        if radarOffline { radarOffline = false }
         // A held delete the old account never sends would keep its guard forever
-        libraryEdits.removeAll()
+        if !libraryEdits.isEmpty { libraryEdits.removeAll() }
         accountGeneration += 1
         if !quietly {
-            sheet = nil
+            if sheet != nil { sheet = nil }
             showToast(isSignedIn ? "Signed in" : "Signed out")
-            tab = isSignedIn ? .library : .home
-            navigation(for: tab).routes.removeAll()
+            let target: AppTab = isSignedIn ? .library : .home
+            if tab != target { tab = target }
+            let stack = navigation(for: tab)
+            if !stack.routes.isEmpty { stack.routes.removeAll() }
         }
         await player.accountDidChange()
         await refreshAccount(force: true)
@@ -681,7 +807,7 @@ final class AppModel {
 
     var isTransferring: Bool { player.downloads.isActive || uploading != nil }
 
-    /// iOS gives downloads and uploads only a short while in the background; while music plays they carry on anyway.
+    /// iOS gives downloads and uploads only a short while in the background, while music plays they carry on anyway
     func keepTransferring(_ active: Bool) {
         if active, transferTime == .invalid {
             transferTime = UIApplication.shared.beginBackgroundTask(withName: "Transfers") { [weak self] in
@@ -735,15 +861,87 @@ final class AppModel {
 
     /// Home tapped again at its root leaves a mood for Home's own feed, as Windows' Home button does
     func reselectedHome() {
-        if home.routes.isEmpty { homeMood = nil }
+        if home.routes.isEmpty, homeMood != nil { homeMood = nil }
     }
 
     /// Pushes `route` on the tab in view, closing whatever is presented.
     func open(_ route: Route) {
-        sheet = nil
+        if sheet != nil { sheet = nil }
         let stack = navigation(for: tab)
         // Already on top: pushing again would only stack a copy.
         guard stack.routes.last != route else { return }
         stack.routes.append(route)
     }
+}
+
+/// Identifies a pinned card in O(1), matching `Card.matches`
+nonisolated struct PinKey: Hashable, Sendable {
+    let kind: CardKind
+    let id: String
+}
+
+/// O(1) artist lookup by ID or ASCII lowercased name, falling back to `ArtistRef.matches` only for non-ASCII entries
+nonisolated struct ArtistIndex: Equatable, Sendable {
+    private var ids: Set<String> = []
+    private var asciiNames: Set<String> = []
+    private var nonASCII: [ArtistRef] = []
+
+    init(_ artists: [ArtistRef] = []) {
+        for artist in artists {
+            if let id = artist.id { ids.insert(id) }
+            if artist.name.utf8.allSatisfy({ $0 < 128 }) {
+                asciiNames.insert(artist.name.lowercased())
+            } else {
+                nonASCII.append(artist)
+            }
+        }
+    }
+
+    func contains(_ artist: ArtistRef) -> Bool {
+        if ids.isEmpty, asciiNames.isEmpty, nonASCII.isEmpty { return false }
+        if let id = artist.id, ids.contains(id) { return true }
+        if !asciiNames.isEmpty {
+            let lower = artist.name.utf8.allSatisfy { $0 < 128 && ($0 < 65 || $0 > 90) } ? artist.name : artist.name.lowercased()
+            if asciiNames.contains(lower) { return true }
+        }
+        return !nonASCII.isEmpty && nonASCII.contains(where: artist.matches)
+    }
+}
+
+private nonisolated struct ThemeKey: Equatable, Sendable {
+    let look: Look
+    let accent: Accent
+    let artwork: RGB?
+    let system: ColorScheme
+}
+
+private nonisolated struct MirroredSettings: Equatable, Sendable {
+    let pinned: [Card]
+    let folders: [PlaylistFolder]
+    let blocked: [ArtistRef]
+    let blockedSongs: [Card]
+    let blockAI: Bool
+    let sparedArtists: [ArtistRef]
+    let hidesExplicit: Bool
+    let hiddenTiles: [Card]
+    let albumsByArtist: Bool
+    let playerButtons: Set<PlayerAction>
+    let swipeLeft: SwipeAction
+    let swipeRight: SwipeAction
+    let librarySorts: [LibraryList: LibrarySort]
+    let settingsRead: Bool
+    let oldestFirstShows: Set<String>
+    let libraryLayout: LibraryLayout
+    let hidesListened: Bool
+    let hidesPodcasts: Bool
+    let listSorts: [ListSort]
+    let newReleases: NewReleases
+    let contentLanguage: String?
+    let contentRegion: String?
+    let discordPreferences: DiscordPreferences
+    let keepScreenOn: KeepAwake
+    let showsTimeRemaining: Bool
+    let muted: Bool
+    let lyricsRomanisation: Bool
+    let lyricsTranslation: LyricsTranslation
 }

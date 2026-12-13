@@ -9,9 +9,10 @@ enum PlaylistDialog: Equatable {
 }
 
 extension EnvironmentValues {
-    /// The page of the account's own playlist whose songs the rows are, which their menus remove and dragging
-    /// moves; nil anywhere else, its other sections included.
+    /// The page of the account's own playlist whose songs the rows are, which their menus remove, nil anywhere else
     @Entry var ownPlaylist: PageModel?
+    /// The unsorted own playlist whose rows can be dragged to reorder, nil elsewhere so rows skip sort checks
+    @Entry var reorderPlaylist: PageModel?
 }
 
 extension PlaylistPrivacy {
@@ -24,7 +25,7 @@ extension PlaylistPrivacy {
     }
 }
 
-/// Asks before the header's edit and delete; kept on the page, as the header may be built twice to fit.
+/// Asks before the header's edit and delete, kept on the page as the header may be built twice to fit
 struct PlaylistDialogs: ViewModifier {
     @Binding var dialog: PlaylistDialog?
     /// The edit's fields, which start from the name and description as they are.
@@ -72,7 +73,7 @@ struct PlaylistDialogs: ViewModifier {
 }
 
 extension View {
-    /// Asks before a delete, `item` held while the alert closes; `warns` for one with no Undo
+    /// Asks before a delete, `item` held while the alert closes, `warns` for one with no Undo
     func deleteAlert<T>(
         _ title: LocalizedStringResource, presenting item: T?, naming name: @escaping (T) -> String, isPresented: Binding<Bool>,
         warns: Bool = true, delete: @escaping (T) -> Void
@@ -93,23 +94,29 @@ struct EntryDrag: ViewModifier {
     let index: Int
 
     @Environment(AppModel.self) private var app
-    @Environment(\.ownPlaylist) private var model
+    @Environment(\.reorderPlaylist) private var model
     @Environment(\.theme) private var theme
     @Environment(\.trackSelection) private var selection
     @State private var targeted = false
 
     func body(content: Content) -> some View {
-        // Still while picking, so a long press never drags, and while sorted, as a move goes by the playlist's own order
-        if let model, let entry = track.setVideoId, selection?.isActive != true, app.listSort(on: model.route) == nil {
+        // Still while picking, so a long press never drags, and only on unsorted own playlists
+        if let model, let entry = track.setVideoId, selection?.isActive != true {
             content
                 .onDrag {
                     model.dragged = entry
+                    model.draggedIndex = index
                     return NSItemProvider(object: entry as NSString)
                 }
                 .dropDestination(for: String.self) { entries, _ in
+                    let dragged = model.dragged
+                    let draggedIndex = model.draggedIndex
                     model.dragged = nil
+                    model.draggedIndex = nil
                     // Text dragged in from elsewhere is no song of the page.
-                    guard let dropped = entries.first, model.page?.headerTracks.contains(where: { $0.setVideoId == dropped }) == true
+                    guard let dropped = entries.first,
+                          (dropped == dragged && draggedIndex != nil)
+                              || model.page?.headerTracks.contains(where: { $0.setVideoId == dropped }) == true
                     else { return false }
                     app.moveInPlaylist(dropped, to: index, in: model)
                     return true
@@ -126,7 +133,8 @@ struct EntryDrag: ViewModifier {
 
     /// Nil over the song dragged, which stays where it is.
     private func lineEdge(_ model: PageModel) -> Alignment? {
-        guard let from = model.page?.headerTracks.firstIndex(where: { $0.setVideoId == model.dragged }), from != index
+        guard let from = model.draggedIndex ?? model.page?.headerTracks.firstIndex(where: { $0.setVideoId == model.dragged }),
+              from != index
         else { return nil }
         return from < index ? .bottom : .top
     }

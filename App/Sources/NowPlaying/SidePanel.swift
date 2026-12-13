@@ -85,6 +85,7 @@ struct SidePanel: View {
             }
         case .related:
             RelatedPanel(isShown: isShown) { close?() }
+                .equatable()
         }
     }
 }
@@ -103,8 +104,8 @@ private struct LyricsOptionsButton: View {
     }
 }
 
-/// Whether letting go of a list pulled well past its top closes the panel; the list and the page share the swipe's
-/// direction, so it would only bounce.
+/// Whether letting go of a list pulled well past its top closes the panel, the list and page share the swipe's
+/// direction so it would only bounce
 func pulledPastTop(_ old: ScrollPhase, _ new: ScrollPhase, _ geometry: ScrollGeometry) -> Bool {
     old == .interacting && new != .interacting && geometry.contentOffset.y + geometry.contentInsets.top < -60
 }

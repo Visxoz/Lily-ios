@@ -3,48 +3,40 @@ import YTMCore
 
 /// Lyrics found by names typed in, for songs the sites file under other names
 struct LyricsSearchSheet: View {
+    private struct Query: Equatable {
+        var title: String
+        var artist: String
+        /// Bumped by each search and Try again
+        var count = 0
+    }
+
     let pick: (LyricsSearch.Result) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
-    @State private var title: String
-    @State private var artist: String
-    /// Bumped by each search and Try again
-    @State private var searches = 0
+    @State private var query: Query
     @State private var results: Result<[LyricsSearch.Result], any Error>?
 
     /// Starts from `song`'s names as the sites file them
     init(song: Track, pick: @escaping (LyricsSearch.Result) -> Void) {
         self.pick = pick
         let names = LyricsSearch.names(of: song)
-        _title = State(initialValue: names.title)
-        _artist = State(initialValue: names.artist)
+        _query = State(initialValue: Query(title: names.title, artist: names.artist))
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                fields
+                LyricsSearchFields(initialTitle: query.title, initialArtist: query.artist) { title, artist in
+                    query = Query(title: title, artist: artist, count: query.count + 1)
+                }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .sheetChrome("Search for lyrics", dismiss: dismiss, theme: theme)
         }
         // Cancelled by the next search or by closing, so only the latest answer lands
-        .task(id: searches) { await search() }
-    }
-
-    private var fields: some View {
-        VStack(spacing: 8) {
-            TextField("Title", text: $title)
-                .settingField(autocapitalization: .words)
-            TextField("Artist", text: $artist)
-                .settingField(autocapitalization: .words)
-            PillButton(title: "Search", primary: true) { searches += 1 }
-                .disabled(trimmed(title).isEmpty)
-        }
-        .onSubmit { if !trimmed(title).isEmpty { searches += 1 } }
-        .padding(Metrics.pagePadding)
+        .task(id: query) { await search(query) }
     }
 
     @ViewBuilder
@@ -70,14 +62,7 @@ struct LyricsSearchSheet: View {
             }
             .scrollDismissesKeyboard(.immediately)
         case .failure(let error):
-            VStack(spacing: 20) {
-                Text(sentence(for: error))
-                    .scaledFont(15)
-                    .foregroundStyle(theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                PillButton(title: "Try again", primary: true) { searches += 1 }
-            }
-            .padding(24)
+            RetryStatus(error: error) { query.count += 1 }
         case nil:
             Spinner(size: 32)
         }
@@ -104,12 +89,11 @@ struct LyricsSearchSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func trimmed(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func search() async {
-        let (title, artist) = (trimmed(self.title), trimmed(self.artist))
+    private func search(_ query: Query) async {
+        let (title, artist) = (
+            query.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            query.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
         guard !title.isEmpty else {
             results = .success([])
             return
@@ -123,5 +107,33 @@ struct LyricsSearchSheet: View {
             // Unless closed or searched again
             if !Task.isCancelled { results = .failure(error) }
         }
+    }
+}
+
+/// Keeps typing state apart so keystrokes never rebuild the results list
+private struct LyricsSearchFields: View {
+    let submit: (String, String) -> Void
+
+    @State private var title: String
+    @State private var artist: String
+
+    init(initialTitle: String, initialArtist: String, submit: @escaping (String, String) -> Void) {
+        self.submit = submit
+        _title = State(initialValue: initialTitle)
+        _artist = State(initialValue: initialArtist)
+    }
+
+    var body: some View {
+        let empty = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(spacing: 8) {
+            TextField("Title", text: $title)
+                .settingField(autocapitalization: .words)
+            TextField("Artist", text: $artist)
+                .settingField(autocapitalization: .words)
+            PillButton(title: "Search", primary: true) { submit(title, artist) }
+                .disabled(empty)
+        }
+        .onSubmit { if !empty { submit(title, artist) } }
+        .padding(Metrics.pagePadding)
     }
 }

@@ -54,9 +54,11 @@ struct ScrobbleOptionRows: View {
             detail: "How much of a song must play before it's scrobbled. Four minutes is always enough.",
             stacked: true
         ) {
-            ChoicePills(choices: Settings.scrobblePercents.map { ($0, "\($0)%") }, selection: $settings.value.scrobblePercent)
+            ChoicePills(choices: Self.percentChoices, selection: $settings.value.scrobblePercent)
         }
     }
+
+    private static let percentChoices = SettingChoices(Settings.scrobblePercents.map { ($0, LocalizedStringResource("\($0)%")) })
 }
 
 /// The app, not this row, waits while an account connects, so leaving Settings doesn't stop it.
@@ -76,6 +78,7 @@ private struct ScrobblingRow<Connect: View>: View {
     @ViewBuilder let connect: Connect
 
     @Environment(AppModel.self) private var app
+    @Environment(\.settingPlace) private var indexing
     /// Nil while the Keychain is read.
     @State private var phase: Phase?
 
@@ -98,8 +101,11 @@ private struct ScrobblingRow<Connect: View>: View {
                 connect
             }
         }
-        // Read again as a wait starts or ends, which it may do while the row is gone.
-        .task(id: connecting) { phase = await service.username.map(Phase.connected) ?? .signedOut }
+        // Read again as a wait starts or ends, which it may do while the row is gone, search skips ListenBrainz
+        .task(id: connecting) {
+            guard indexing == nil || service === ScrobbleService.lastFM else { return }
+            phase = await service.username.map(Phase.connected) ?? .signedOut
+        }
         // Loves are Last.fm's alone and need its account
         if service === ScrobbleService.lastFM, case .connected = phase {
             @Bindable var settings = app.settings
