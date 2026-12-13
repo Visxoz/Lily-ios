@@ -46,7 +46,7 @@ struct SkipBlendTests {
         let files = try self.files()
         let (playback, before) = try await skipping(to: "two", files)
         await downloaded(playback)
-        let output = await playback.render(seconds: 1)
+        let output = await playback.heard(seconds: 1)
         let outgoing = try DecodableFile("one", in: files).decode(from: Int64(before.count))
         let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
@@ -75,7 +75,7 @@ struct SkipBlendTests {
             engine.seek(to: 3, blending: true, session: 1)
         }
         await downloaded(playback)
-        let output = await playback.render(seconds: 1)
+        let output = await playback.heard(seconds: 1)
         let outgoing = try DecodableFile("one", in: files).decode(from: Int64(before.count))
         let incoming = try DecodableFile("one", in: files).decode(from: 144_000)
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
@@ -101,7 +101,7 @@ struct SkipBlendTests {
         let files = try self.files(two: Fixtures.opusWebM(long))
         let source = StallingByteSource(files: files, stalling: "two", after: 1)
         let (playback, before) = try await skipping(to: "two", files, source: source)
-        let output = await playback.render(seconds: 0.1)
+        let output = await playback.heard(seconds: 0.1)
         let outgoing = try DecodableFile("one", in: files).decode()
         #expect(largestError(output[...], outgoing[before.count...]) < 1e-6, "the outgoing on as scheduled")
         await playback.state { $0.cutSkip() }
@@ -121,7 +121,7 @@ struct SkipBlendTests {
         let files = try self.files()
         let (playback, _) = try await skipping(to: "two", files) { $0.seek(to: 1.5, session: 2) }
         await downloaded(playback)
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("two", in: files).decode(from: 72_000, limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from the seek")
     }
@@ -131,8 +131,8 @@ struct SkipBlendTests {
         let (playback, _) = try await skipping(to: "two", files) { $0.pause() }
         await downloaded(playback)
         playback.engine.send { $0.resume() }
-        let output = await playback.render(seconds: 1)
-        // Past the mixer's glide, within where a blend would be
+        let output = await playback.heard(seconds: 1)
+        // Past the buffers' fade in, within where a blend would be
         let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
         #expect(largestError(output[4_800..<length], incoming[4_800...]) < 1e-6, "paused, it cut rather than blend")
@@ -145,7 +145,7 @@ struct SkipBlendTests {
         #expect(!(await outgoingLeft(playback)), "played as with the setting off")
         await downloaded(playback)
         let output = await playback.render(seconds: 0.5)
-        #expect(peak(output[..<14_400]) < 0.01, "nothing of the outgoing, the held sound dropped")
+        #expect(peak(output[playback.held..<14_400]) < 0.01, "nothing of the outgoing past the limiter's fade, the held sound dropped")
         // Behind by what the time-pitch holds, as at any start
         let position = await playback.pinnedPosition()
         #expect(abs(position * Fixtures.rate - 1.25 * Double(output.count)) < 1_024, "the incoming's own time, from its start")
@@ -161,7 +161,7 @@ struct SkipBlendTests {
             heard.startDeck(deck)
         })
         #expect(!(await outgoingLeft(playback)), "cut rather than blended")
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("two", in: files).decode(limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the incoming alone from its start")
     }
@@ -171,7 +171,7 @@ struct SkipBlendTests {
         files["three"] = try Fixtures.opusWebM(long)
         let three = try AudioItem.fixture("three", in: files)
         let (playback, _) = try await skipping(to: "two", files) { $0.play(three, from: 0, paused: false, blending: true, session: 3) }
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("three", in: files).decode(limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the third alone from its start")
         #expect(!playback.events.contains(.started(id: "two")))

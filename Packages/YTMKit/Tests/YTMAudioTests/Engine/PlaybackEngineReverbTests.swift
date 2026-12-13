@@ -7,7 +7,7 @@ struct PlaybackEngineReverbTests {
         let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 24_000, silence: 4_800))
         playback.engine.send { $0.setReverb(.mediumRoom) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
-        let output = await playback.render(seconds: 0.25)
+        let output = await playback.heard(seconds: 0.25)
         let decoded = try DecodableFile(file).decode()
         func onset(_ samples: [Float]) -> Int? { samples.firstIndex { abs($0) > 0.05 } }
         let (heard, made) = (try #require(onset(output)), try #require(onset(decoded)))
@@ -19,7 +19,7 @@ struct PlaybackEngineReverbTests {
         playback.engine.send { $0.setReverb(.cathedral) }
         playback.engine.send { $0.setReverb(nil) }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile(file).decode()
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "out of the path")
     }
@@ -50,6 +50,29 @@ struct PlaybackEngineReverbTests {
         #expect(cathedral > room * 4, "the cathedral's longer tail")
     }
 
+    private func tail(mix: Float, rebuilt: Bool = false) async throws -> Float {
+        let signal = Fixtures.signal(frames: 48_000).enumerated().map { $0 < 24_000 ? $1 : 0 }
+        let (playback, _, item) = try OfflinePlayback.single(signal)
+        playback.engine.send { $0.setReverb(.mediumHall) }
+        playback.engine.send { $0.setReverbMix(mix) }
+        if rebuilt { playback.engine.send { $0.rebuildGraph() } }
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        let output = await playback.render(seconds: 0.75)
+        return peak(output[30_000...])
+    }
+
+    @Test func theMixScalesTheSpaceAndNoneIsDry() async throws {
+        // The unit crossfades dry and wet rather than adding wet, so it's the order that holds, not Windows' 6 dB steps
+        let (none, quarter, half, full) = try await (tail(mix: 0), tail(mix: 0.25), tail(mix: 0.5), tail(mix: 1))
+        #expect(full > half && half > quarter, "\(quarter) \(half) \(full)")
+        #expect(none < quarter / 20, "no space heard at 0, \(none)")
+    }
+
+    @Test func keepsTheMixThroughARebuild() async throws {
+        let (none, half) = try await (tail(mix: 0, rebuilt: true), tail(mix: 0.5, rebuilt: true))
+        #expect(none < half / 20, "still dry after a route change, \(none)")
+    }
+
     @Test(arguments: [1.0, 1.25]) func dropsTheTailOnASeek(speed: Double) async throws {
         let signal = Fixtures.signal(frames: 96_000).enumerated().map { $0 < 24_000 ? $1 : 0 }
         let (playback, _, item) = try OfflinePlayback.single(signal)
@@ -60,7 +83,8 @@ struct PlaybackEngineReverbTests {
         let tail = peak(before[30_000...])
         #expect(tail > 1e-3, "the tone's tail ringing into the silence")
         playback.engine.send { $0.seek(to: 1.5, session: 1) }
-        let output = await playback.render(seconds: 0.3)
+        // Past what the limiter fades out from before the seek
+        let output = await playback.heard(seconds: 0.3)
         // Reset leaves about a tenth of the tail, unreset it rings near full
         #expect(!output.isEmpty && peak(output) < tail / 4, "the silence seeked to, little of the tone before")
     }

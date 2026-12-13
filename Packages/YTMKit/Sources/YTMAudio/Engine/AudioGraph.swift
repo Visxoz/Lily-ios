@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// Sample-exact gains and fades are applied to the buffers before scheduling, so one player is enough.
-/// The mixer smooths every volume change over about 25 ms, so pausing and muting never click.
+/// The sound unit fades pauses, mutes and the sleep timer; the mixer only gates a woken output, over about 25 ms.
 final class AudioGraph {
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
@@ -10,10 +10,11 @@ final class AudioGraph {
     private let reverb = AVAudioUnitReverb()
     private let sound = AVAudioUnitEffect(audioComponentDescription: SoundUnit.component)
     private(set) var playerFormat: AVAudioFormat?
-    private var level: Float = 1
     private var silenced = false
     private(set) var speed = 1.0
     private var reverbPreset: AVAudioUnitReverbPreset?
+    /// 0 dry to 1, with 0.5 the preset's own mix
+    private var reverbMix: Float = 0.5
 
     /// Renders into `offlineFormat` on demand rather than to the device, for tests.
     init(offlineFormat: AVAudioFormat? = nil) {
@@ -85,13 +86,18 @@ final class AudioGraph {
 
     /// 0 muted, 1 full, in between while the sleep timer fades.
     func setLevel(_ level: Float) {
-        self.level = level
-        applyVolume()
+        let level = min(max(level, 0), 1)
+        unit?.change { $0.level = level }
     }
 
+    func setPaused(_ paused: Bool) {
+        unit?.change { $0.paused = paused }
+    }
+
+    /// Past the pause fade, over the mixer's ~25 ms ramp, for an output woken before there's anything to play.
     func setSilenced(_ silenced: Bool) {
         self.silenced = silenced
-        applyVolume()
+        mixer.outputVolume = silenced ? 0 : 1
     }
 
     /// Glides to the new gains; off, it glides to flat and rings out before resting.
@@ -101,7 +107,7 @@ final class AudioGraph {
     }
 
     /// Balance from -1, the left side alone, to 1, the right. Each change ramps in over 50 ms.
-    func setStereo(crossfeed: Bool, widen: Bool, mono: Bool, balance: Float) {
+    func setStereo(crossfeed: Float, widen: Bool, mono: Bool, balance: Float) {
         let balance = min(max(balance, -1), 1)
         unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (crossfeed, widen, mono, balance) }
     }
@@ -128,20 +134,33 @@ final class AudioGraph {
                 reverbUnit.currentPreset = factory
             }
             // After the preset, which sets its own mix
-            reverb.wetDryMix = Self.wetDryMix(preset)
+            applyMix(preset)
         }
         guard rewired else { return false }
         rewire(resetting: reverb)
         return true
     }
 
-    /// Percent wet, lower for longer tails
-    private static func wetDryMix(_ preset: AVAudioUnitReverbPreset) -> Float {
-        switch preset {
+    /// Live, and never rewires, so a mix of 0 keeps the reverb in the path, bypassed
+    func setReverbMix(_ mix: Float) {
+        reverbMix = min(max(mix, 0), 1)
+        if let reverbPreset { applyMix(reverbPreset) }
+    }
+
+    /// Bypassed at 0, where it's all dry anyway, so it stops rendering a tail nobody hears
+    private func applyMix(_ preset: AVAudioUnitReverbPreset) {
+        reverb.wetDryMix = Self.wetDryMix(preset, mix: reverbMix)
+        reverb.bypass = reverbMix == 0
+    }
+
+    /// Percent wet, lower for longer tails; the unit crossfades dry and wet rather than adding, so it caps at all wet
+    private static func wetDryMix(_ preset: AVAudioUnitReverbPreset, mix: Float) -> Float {
+        let base: Float = switch preset {
         case .mediumRoom: 40
         case .mediumHall: 35
         default: 30
         }
+        return min(base * mix * 2, 100)
     }
 
     private func rewire(resetting node: AVAudioNode) {
@@ -168,9 +187,10 @@ final class AudioGraph {
     }
 
     func adoptSettings(of old: AudioGraph) {
-        setLevel(old.level)
+        setSilenced(old.silenced)
         if let wanted = old.unit?.wanted { unit?.change { $0 = wanted } }
         _ = setSpeed(old.speed)
+        reverbMix = old.reverbMix
         _ = setReverb(old.reverbPreset)
     }
 
@@ -201,9 +221,5 @@ final class AudioGraph {
     private static func audioUnit(of node: AVAudioUnit) -> AUAudioUnit {
         guard #available(iOS 27, macOS 27, *) else { return node.auAudioUnit }
         return node.withAUAudioUnit { copy $0 }
-    }
-
-    private func applyVolume() {
-        mixer.outputVolume = silenced ? 0 : level
     }
 }

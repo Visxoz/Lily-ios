@@ -29,11 +29,16 @@ final class SoundUnit: AUAudioUnit {
     struct Pending: Sendable {
         /// Clamped, and flat while off.
         var equaliser = EqualiserBands.Gains(repeating: 0)
-        var crossfeed = false
+        /// The feed's share of a side's lows, 0 off
+        var crossfeed: Float = 0
         var widen = false
         var mono = false
         /// From -1, the left side alone, to 1, the right.
         var balance: Float = 0
+        /// Fades out over `PauseFade.seconds`, and back in to `level` once cleared.
+        var paused = false
+        /// 0 muted, 1 full, in between while the sleep timer fades.
+        var level: Float = 1
         /// Bumped by a seek or a load, as Windows resets its output then.
         var resets: UInt64 = 0
     }
@@ -44,6 +49,9 @@ final class SoundUnit: AUAudioUnit {
         var resets: UInt64 = 0
         var equaliser = Equaliser()
         var stereo = Stereo()
+        var fade = PauseFade()
+        /// False until the first take, which starts the fade where it's headed.
+        var settled = false
         var limiter = Limiter()
         /// The input is pulled into these, one channel after the other, `capacity` frames each.
         var samples: UnsafeMutablePointer<Float>?
@@ -53,19 +61,28 @@ final class SoundUnit: AUAudioUnit {
         mutating func take(_ wanted: Pending) {
             equaliser.target = wanted.equaliser
             (stereo.crossfeed, stereo.widen, stereo.mono, stereo.balance) = (wanted.crossfeed, wanted.widen, wanted.mono, wanted.balance)
+            fade.target = wanted.paused ? 0 : wanted.level.squareRoot()
+            // So a unit made muted, paused or mid sleep fade never swells from full first.
+            if !settled {
+                fade.value = fade.target
+                settled = true
+            }
             if wanted.resets != resets {
                 resets = wanted.resets
                 // What follows a seek or load starts from no limiting, and with no lows of what came before.
-                limiter.limiting = 0
+                limiter.cut()
                 stereo.reset()
+                // So a seek or load while fading out stays silent.
+                if wanted.paused { fade.value = 0 }
             }
         }
 
         mutating func process(_ left: UnsafeMutableBufferPointer<Float>, _ right: UnsafeMutableBufferPointer<Float>) {
             equaliser.process(left, right, rate: rate)
             stereo.process(left, right, rate: rate)
+            fade.process(left, right, rate: rate)
             // Last, after the boost, the equaliser and a crossfade's sum.
-            limiter.process(left, right, rate: rate)
+            limiter.process(left, right)
         }
     }
 
@@ -83,6 +100,7 @@ final class SoundUnit: AUAudioUnit {
 
     deinit {
         render.pointee.samples?.deallocate()
+        render.pointee.limiter.deallocate()
         free(render.pointee.pulled.unsafeMutablePointer)
         render.deinitialize(count: 1)
         render.deallocate()
@@ -116,6 +134,7 @@ final class SoundUnit: AUAudioUnit {
             render.pointee.capacity = frames
         }
         render.pointee.rate = output.format.sampleRate
+        render.pointee.limiter.prepare(rate: output.format.sampleRate)
     }
 
     override var internalRenderBlock: AUInternalRenderBlock {

@@ -15,7 +15,7 @@ extension PlayerController {
     private static let sleepLateness = 5.0
     /// A timed sleep fades out over its last half minute
     static let sleepFadeSeconds = 30.0
-    /// Twice a second is plenty, the mixer glides between steps
+    /// Twice a second is plenty, the sound unit glides between steps
     private static let sleepFadeStep = 0.5
 
     /// Nil turns it off.

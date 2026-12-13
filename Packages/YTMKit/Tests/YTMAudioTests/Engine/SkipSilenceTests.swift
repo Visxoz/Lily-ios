@@ -31,9 +31,9 @@ struct SkipSilenceTests {
         let decodedTwo = try DecodableFile("two", in: files).decode()
         let (first, second) = (Self.sounding(decodedOne), Self.sounding(decodedTwo))
         let playback = try playing(files)
-        let start = await playback.render(seconds: 0.5)
+        let start = await playback.heard(seconds: 0.5)
         let position = await playback.pinnedPosition()
-        #expect(abs(position * Fixtures.rate - Double(first.lowerBound + start.count)) < 1_024, "the clock counts from the first sound")
+        #expect(abs(position * Fixtures.rate - Double(first.lowerBound + start.count + playback.held)) < 1_024, "the clock counts from the first sound")
         let output = start + (await playback.render(seconds: 6))
         let join = first.count
         #expect(largestError(output[480..<join], decodedOne[(first.lowerBound + 480)..<first.upperBound]) < 1e-6, "from the first sound to the last, gap and all")
@@ -54,7 +54,7 @@ struct SkipSilenceTests {
         playback.engine.send { $0.skipSilence = true }
         // Inside the leading silence, but not its start
         playback.engine.send { $0.play(item, from: 0.1, paused: false, session: 1) }
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile(file).decode(from: 4_800)
         #expect(largestError(output[480...], decoded[480...]) < 1e-6, "played from where it was asked")
     }

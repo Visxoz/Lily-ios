@@ -3,25 +3,81 @@ import Testing
 @testable import YTMAudio
 
 struct LimiterTests {
-    @Test func holdsPeaksAndLeavesTheRest() {
+    private static let rate = 48_000.0
+
+    private func limiter() -> Limiter {
         var limiter = Limiter()
-        let quiet = (0..<96).map { Float(sin(Double($0) * 0.3) * 0.9) }
-        var (left, right) = (Array(quiet[..<48]), Array(quiet[48...]))
-        Fixtures.stereo(&left, &right) { limiter.process($0, $1, rate: 48_000) }
-        #expect(left + right == quiet, "within full scale, untouched")
+        limiter.prepare(rate: Self.rate)
+        return limiter
+    }
 
+    @Test func delaysQuietMusicByAConstantAndLeavesItAlone() {
+        var limiter = limiter()
+        let held = Limiter.delay(rate: Self.rate)
+        #expect(held == 95, "2 ms at 48 kHz")
+        let music = (0..<9_600).map { Float(sin(Double($0) * 0.3) * 0.8) }
+        var (left, right) = (Array(music[..<4_800]), Array(music[4_800...]))
+        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
+        #expect(left[..<held].allSatisfy { $0 == 0 } && right[..<held].allSatisfy { $0 == 0 })
+        #expect(left[held...] == music[..<(4_800 - held)] && right[held...] == music[4_800..<(9_600 - held)])
+        (left, right) = ([Float](repeating: 0, count: held), [Float](repeating: 0, count: held))
+        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
+        #expect(left[...] == music[(4_800 - held)..<4_800] && right[...] == music[(9_600 - held)...], "the tail comes out")
+    }
+
+    @Test func easesDownBeforeAPeakAndHoldsTheCeiling() {
+        var limiter = limiter()
+        let held = Limiter.delay(rate: Self.rate)
+        var samples = [Float](repeating: 0.5, count: 4_800)
+        samples[2_000] = 4
+        var out = samples + [Float](repeating: 0, count: held)
+        Fixtures.mono(&out) { limiter.process($0, $1) }
+        out.removeFirst(held)
+        #expect(out.allSatisfy { abs($0) <= Limiter.ceiling + 1e-6 })
+        #expect(abs(out[2_000] - Limiter.ceiling) < 1e-4, "\(out[2_000])")
+        // Gently down over the lookahead, no step.
+        #expect((zip(out[1_900..<2_000], out[1_901..<2_000]).map { abs($1 - $0) }.max() ?? 1) < 0.01)
+        #expect(out[1_904] == 0.5, "untouched until the lookahead")
+        #expect(out[1_905] < 0.5 && out[1_905] > 0.49)
+    }
+
+    @Test func letsGoInAboutATenthOfASecondAndRestsBitExact() {
+        var limiter = limiter()
         let loud = (0..<9_600).map { Float(sin(Double($0) * 0.3) * 4) }
-        (left, right) = (stride(from: 0, to: loud.count, by: 2).map { loud[$0] }, stride(from: 1, to: loud.count, by: 2).map { loud[$0] })
-        Fixtures.stereo(&left, &right) { limiter.process($0, $1, rate: 48_000) }
+        var (left, right) = (stride(from: 0, to: loud.count, by: 2).map { loud[$0] }, stride(from: 1, to: loud.count, by: 2).map { loud[$0] })
+        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
         #expect((left + right).allSatisfy { abs($0) <= 1 })
-        #expect((left + right).contains { abs($0) > 0.99 }, "reaching full scale")
-        #expect(limiter.limiting > 0.7, "holding it down")
-
-        // A second of quiet lets go entirely, back to leaving it alone.
+        #expect((left + right).contains { abs($0) > Limiter.ceiling * 0.99 }, "reaching the ceiling")
         (left, right) = ([Float](repeating: 0.5, count: 48_000), [Float](repeating: 0.5, count: 48_000))
-        Fixtures.stereo(&left, &right) { limiter.process($0, $1, rate: 48_000) }
-        #expect(limiter.limiting == 0)
-        #expect(left.last == 0.5 && right.last == 0.5)
+        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
+        #expect(left[14_400] > 0.47, "300 ms on, nearly all the way back: \(left[14_400])")
+        #expect(left.last?.bitPattern == Float(0.5).bitPattern && right.last?.bitPattern == Float(0.5).bitPattern)
+        #expect(limiter.sincePeak > Limiter.delay(rate: Self.rate), "idle again")
+        #expect(limiter.sum == Double(Limiter.delay(rate: Self.rate) + 1))
+    }
+
+    @Test func unpreparedPassesThrough() {
+        var limiter = Limiter()
+        var (left, right): ([Float], [Float]) = ([2, 0.25], [-0.5, 3])
+        Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
+        #expect(left == [2, 0.25] && right == [-0.5, 3])
+    }
+
+    @Test func aCutFadesOutWhatItHeldThenStartsAfresh() {
+        var limiter = limiter()
+        let held = Limiter.delay(rate: Self.rate)
+        var loud = [Float](repeating: 4, count: 200)
+        Fixtures.mono(&loud) { limiter.process($0, $1) }
+        var music = [Float](repeating: 0.5, count: 400)
+        Fixtures.mono(&music) { limiter.process($0, $1) }
+        let last = music[399]
+        limiter.cut()
+        var after = [Float](repeating: 0.5, count: 400)
+        Fixtures.mono(&after) { limiter.process($0, $1) }
+        #expect(after[0] < last && after[0] > last * 0.9, "on from where it was")
+        #expect(zip(after[..<held], after[1..<held]).allSatisfy { $1 < $0 }, "fading out")
+        #expect(after[held - 1] < 0.01)
+        #expect(after[held...].allSatisfy { $0 == 0.5 }, "then the new sound, from no limiting")
     }
 
     @Test func appliesEachTracksLoudness() {
@@ -32,6 +88,7 @@ struct LimiterTests {
         #expect(normal(0) == 1, "unmeasured, taken as at the reference")
         #expect(near(normal(6), 0.501), "loud tracks turned down")
         #expect(near(normal(-3), 1.413), "quiet ones turned up")
+        #expect(near(normal(-5), 1.778), "by up to 6 dB")
         #expect(normal(-20) == PlaybackEngine.maxBoost, "but only so far")
         #expect(quiet(0) == 0.5)
         #expect(near(quiet(6), 0.251), "6 dB under Normal")

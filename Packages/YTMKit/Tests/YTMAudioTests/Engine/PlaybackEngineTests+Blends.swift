@@ -51,12 +51,13 @@ extension PlaybackEngineTests {
         return blend
     }
 
+    /// As heard, past the limiter's delay, so its frames line up with the player's
     func playedOut(_ blend: Blend) async -> [Float] {
         var output = blend.output
         for _ in 0..<300 where !blend.playback.events.contains(.finished) {
             output += await blend.playback.render(seconds: 0.5)
         }
-        return output
+        return Array(output.dropFirst(blend.playback.held))
     }
 
     /// No deck and no fade left
@@ -127,7 +128,7 @@ extension PlaybackEngineTests {
             return Self.alone(engine)
         }
         #expect(alone, "no deck and no fade")
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("two", in: files).decode(from: 240_000, limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the incoming alone from the seek")
         #expect(!playback.events.contains(.nextDropped))
@@ -145,7 +146,7 @@ extension PlaybackEngineTests {
         }
         try #require(unheard, "both decks attached, the blend not yet heard")
         #expect(alone, "no deck and no fade")
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("one", in: files).decode(from: 480_000, limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the outgoing alone from the seek, nothing mixed")
         #expect(playback.events.contains(.nextDropped))
@@ -157,7 +158,7 @@ extension PlaybackEngineTests {
         let three = try AudioItem.fixture("three", in: files)
         let playback = try await midBlend(files).playback
         playback.engine.send { $0.play(three, from: 0, paused: false, blending: true, session: 2) }
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         let decoded = try DecodableFile("three", in: files).decode(limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the third alone from its start")
         #expect(await playback.state { $0.fade == nil && $0.skippedFrom == nil }, "cut, not blended")
@@ -194,7 +195,7 @@ extension PlaybackEngineTests {
             return (at, Self.alone(engine))
         }
         #expect(alone, "no deck and no fade")
-        let output = await blend.playback.render(seconds: 0.5)
+        let output = await blend.playback.heard(seconds: 0.5)
         // Decoded from a seek too, as Opus differs a little there from a decode from the start
         let decoded = try DecodableFile("two", in: files).decode(from: Int64((at * Fixtures.rate).rounded()), limit: 24_000)
         expectSame(output[480..<24_000], decoded[480...], "the incoming alone from the clock's position")

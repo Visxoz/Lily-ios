@@ -62,6 +62,14 @@ final class OfflinePlayback: Sendable {
         await renderBoth(seconds: seconds).left
     }
 
+    /// Frames the sound unit's limiter holds back, so what a command changes reaches a render this late.
+    var held: Int { Limiter.delay(rate: rate) }
+
+    /// `render(seconds:)` from where what a command sent before it is heard.
+    func heard(seconds: Double) async -> [Float] {
+        Array(await render(seconds: seconds).dropFirst(held))
+    }
+
     /// Both channels of `seconds` rendered, each piece once the engine has sound ahead of it.
     func renderBoth(seconds: Double) async -> (left: [Float], right: [Float]) {
         var out: (left: [Float], right: [Float]) = ([], [])

@@ -27,7 +27,7 @@ struct SeekAheadTests {
         let playback = OfflinePlayback(source: source)
         let item = try AudioItem.fixture("one", length: file.count)
         playback.engine.send { $0.play(item, from: Double(start) / Fixtures.rate, paused: false, session: 1) }
-        let heard = await playback.render(seconds: 0.5)
+        let heard = await playback.heard(seconds: 0.5)
         #expect(await playback.state { !($0.heard?.loader.isComplete ?? true) }, "the second megabyte is still held back")
         source.open()
         let output = heard + (await playback.render(seconds: Double(960_000 - start) / Fixtures.rate))
@@ -58,10 +58,23 @@ struct SeekAheadTests {
         _ = await playback.render(seconds: 0.5)
         #expect(await playback.state { $0.heard?.loader.readPosition } == point.offset, "the download follows the run")
         playback.engine.send { $0.seek(to: 0.5, session: 1) }
-        let output = await playback.render(seconds: 0.5)
+        let output = await playback.heard(seconds: 0.5)
         #expect(await playback.state { $0.heard?.loader.readPosition } == 0)
         let decoded = try DecodableFile(file).decode(from: 24_000, limit: 24_000)
         #expect(largestError(output[480..<24_000], decoded[480...]) < 1e-6, "the item from 0.5 s, on the packets listed from the start")
+    }
+
+    /// A plain seek mid-wave eases what was playing out over the limiter's delay rather than cutting it
+    @Test func aSeekFadesTheOldSoundOutRatherThanClicking() async throws {
+        let tone = (0..<192_000).map { Float(0.5 * sin(Double($0) * 2 * .pi * 110 / Fixtures.rate)) }
+        let (playback, _, item) = try OfflinePlayback.single(tone)
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        let before = await playback.render(seconds: 0.3)
+        playback.engine.send { $0.seek(to: 2.0125, session: 1) }
+        let output = before + (await playback.render(seconds: 0.3))
+        // A cut there would step by about 0.4
+        let worst = zip(output, output.dropFirst()).map { abs($1 - $0) }.max() ?? 1
+        #expect(worst < 0.1, "stepped by \(worst)")
     }
 
     /// A file past `skipPrefixOver` sought past `skipPrefixAfter` fetches the prefix last and plays through to its end
