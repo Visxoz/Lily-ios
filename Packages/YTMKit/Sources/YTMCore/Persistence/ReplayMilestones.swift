@@ -22,6 +22,8 @@ public struct ReplayMilestones: Sendable {
     public let songs: [Song]
     /// Each year's top artist, newest first
     public let topArtists: [Year]
+    /// Months in a row up to the newest kept with the same top artist, nil under two or once the newest is before last month
+    public let artistRun: (name: String, months: Int)?
 }
 
 extension ReplayStats {
@@ -77,7 +79,8 @@ extension ReplayStats {
             },
             topArtists: Set(months.map(\.key.year)).sorted(by: >).compactMap { year in
                 summary(of: .year(year), top: 1).artists.first.map { ReplayMilestones.Year(year: year, artist: $0) }
-            }
+            },
+            artistRun: topArtistRun(now: now, calendar: calendar)
         )
     }
 

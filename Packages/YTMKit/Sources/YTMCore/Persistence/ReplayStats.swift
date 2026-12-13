@@ -220,7 +220,7 @@ public struct ReplayStats: Codable, Sendable {
             plays: total.plays,
             songs: top.map { $0.item.song.track(id: $0.item.id) },
             topSongPlays: top.first?.tally.plays ?? 0,
-            artists: Self.top(artists(songs).values.filter { $0.item.id != nil }, count, name: \.name).compactMap { ranked in
+            artists: topArtists(songs, count).compactMap { ranked in
                 ranked.item.id.map { Card(kind: .artist, id: $0, title: ranked.item.name, subtitle: Formatting.plays(ranked.tally.plays)) }
             },
             albums: Self.top(albums.values, count) { $0.album?.name ?? "" }.compactMap { ranked in
@@ -248,6 +248,11 @@ public struct ReplayStats: Codable, Sendable {
         return artists
     }
 
+    /// Those with no ID anywhere left out, as they open no page
+    func topArtists(_ songs: [String: Tally], _ count: Int) -> [Ranked<ArtistRef>] {
+        Self.top(artists(songs).values.filter { $0.item.id != nil }, count, name: \.name)
+    }
+
     /// Twelve, January first, with the time of songs since dropped
     public func minutesByMonth(of year: Int) -> [Int] {
         var seconds = Array(repeating: 0, count: 12)
@@ -256,6 +261,104 @@ public struct ReplayStats: Codable, Sendable {
             seconds[month.key.month - 1] += month.total.seconds
         }
         return seconds.map(Self.minutes)
+    }
+
+    /// Seven, the calendar's first weekday first, from the days kept in each month
+    public func minutesByWeekday(of period: ReplayPeriod, calendar: Calendar) -> [Int] {
+        var seconds = Array(repeating: 0, count: 7)
+        for month in months where !month.days.isEmpty {
+            let kept: ClosedRange<Int>
+            if case .days(let range) = period {
+                guard let slot = range.slots.first(where: { $0.month == month.key }) else { continue }
+                kept = slot.days
+            } else {
+                guard period.contains(month.key) else { continue }
+                kept = 1...31
+            }
+            guard let first = calendar.date(from: DateComponents(year: month.key.year, month: month.key.month)) else { continue }
+            // Where the first falls in the week, so the calendar is asked once a month
+            let offset = calendar.component(.weekday, from: first) - calendar.firstWeekday + 7
+            for (index, heard) in month.days.enumerated() where kept.contains(index + 1) { seconds[(offset + index) % 7] += heard }
+        }
+        return seconds.map(Self.minutes)
+    }
+
+    /// Shorter or quieter, a comparison swings wildly
+    static let changeMinimumDays = 7
+    static let changeMinimumSeconds = 30 * 60
+
+    /// The period's whole days up to yesterday against as many days just before, nil when either is too little or the earlier is cut short
+    public func change(of period: ReplayPeriod, now: Date, calendar: Calendar) -> (change: Double, days: Int)? {
+        let opening: Date?
+        let closing: Date?
+        switch period {
+        case .month(let month):
+            opening = calendar.date(from: DateComponents(year: month.year, month: month.month))
+            closing = opening.flatMap { calendar.date(byAdding: .month, value: 1, to: $0) }
+        case .year(let year):
+            opening = calendar.date(from: DateComponents(year: year))
+            closing = opening.flatMap { calendar.date(byAdding: .year, value: 1, to: $0) }
+        case .days(let range):
+            opening = range.from
+            closing = calendar.date(byAdding: .day, value: 1, to: range.through)
+        case .allTime:
+            return nil
+        }
+        // Today is still going, so it would read as a drop
+        guard let start = opening, let until = closing.map({ min($0, calendar.startOfDay(for: now)) }),
+              let days = calendar.dateComponents([.day], from: start, to: until).day, days >= Self.changeMinimumDays,
+              let earlier = calendar.date(byAdding: .day, value: -days, to: start),
+              // Lily's own plays alone, as import spans split on any quiet day so can't show the window is whole
+              let began = since, began <= earlier
+        else { return nil }
+        let oldest = ReplayMonth(earlier, calendar: calendar)
+        let latest = ReplayMonth(until.addingTimeInterval(-1), calendar: calendar)
+        // At the cap, older months may have gone
+        if months.count >= Self.monthLimit, let last = months.last?.key, last > oldest { return nil }
+        let parts = calendar.dateComponents([.year, .month, .day], from: start)
+        guard let first = Self.dayNumber(year: parts.year, month: parts.month, day: parts.day, calendar: calendar) else { return nil }
+        let before = (first - days)..<first
+        let during = first..<(first + days)
+        var seconds = (before: 0, during: 0)
+        for month in months where oldest <= month.key && month.key <= latest {
+            // Time from before days were kept is in the month's total alone
+            if month.days.reduce(0, +) < month.total.seconds { return nil }
+            guard let day = Self.dayNumber(year: month.key.year, month: month.key.month, day: 1, calendar: calendar) else { continue }
+            for (index, heard) in month.days.enumerated() {
+                if before.contains(day + index) {
+                    seconds.before += heard
+                } else if during.contains(day + index) {
+                    seconds.during += heard
+                }
+            }
+        }
+        guard seconds.before >= Self.changeMinimumSeconds, seconds.during > 0 else { return nil }
+        return (Double(seconds.during - seconds.before) / Double(seconds.before), days)
+    }
+
+    /// Months in a row up to the newest kept with the same top artist, nil under two or once the newest is before last month
+    func topArtistRun(now: Date, calendar: Calendar) -> (name: String, months: Int)? {
+        let current = ReplayMonth(now, calendar: calendar)
+        guard let newest = months.first, newest.key == current || Self.month(after: newest.key, calendar: calendar) == current,
+              let top = topArtists(newest.songs, 1).first?.item
+        else { return nil }
+        // By name as `artists` groups, so songs under two channel IDs stay one artist
+        let name = top.name.lowercased()
+        var run = 1
+        for (newer, older) in zip(months, months.dropFirst()) {
+            guard Self.month(after: older.key, calendar: calendar) == newer.key,
+                  topArtists(older.songs, 1).first?.item.name.lowercased() == name
+            else { break }
+            run += 1
+        }
+        return run > 1 ? (top.name, run) : nil
+    }
+
+    /// By the calendar, as some years have thirteen months
+    static func month(after month: ReplayMonth, calendar: Calendar) -> ReplayMonth? {
+        calendar.date(from: DateComponents(year: month.year, month: month.month))
+            .flatMap { calendar.date(byAdding: .month, value: 1, to: $0) }
+            .map { ReplayMonth($0, calendar: calendar) }
     }
 
     /// Most played over all time, by ID on a tie so each call keeps the same songs

@@ -233,4 +233,84 @@ struct ReplayStatsTests {
         #expect(saved.minutesByHour(of: .month(november))[9] == 3)
         #expect(saved.minutesByDay(of: ReplayMonth(year: 2026, month: 12)) == [3], "a month the file lacked")
     }
+
+    @Test func weekdaysFollowTheCalendarsFirstDay() throws {
+        var stats = ReplayStats()
+        // Sunday, Monday and Tuesday, over a week's end and a month's
+        play(song("a"), &stats, seconds: 120, in: moment(2026, 11, 29))
+        play(song("a"), &stats, seconds: 180, in: moment(2026, 11, 30))
+        play(song("a"), &stats, seconds: 240, in: moment(2026, 12, 1))
+        var sunday = calendar
+        sunday.firstWeekday = 1
+        var monday = calendar
+        monday.firstWeekday = 2
+        #expect(stats.minutesByWeekday(of: .allTime, calendar: sunday) == [2, 3, 4, 0, 0, 0, 0])
+        #expect(stats.minutesByWeekday(of: .allTime, calendar: monday) == [3, 4, 0, 0, 0, 0, 2])
+        #expect(stats.minutesByWeekday(of: .month(ReplayMonth(year: 2026, month: 11)), calendar: monday) == [3, 0, 0, 0, 0, 0, 2])
+        let range = try #require(ReplayDays(from: moment(2026, 11, 30), through: moment(2026, 12, 1), calendar: monday))
+        #expect(stats.minutesByWeekday(of: .days(range), calendar: monday) == [3, 4, 0, 0, 0, 0, 0], "only the range's days")
+    }
+
+    @Test func topArtistRunBreaksOnAGap() {
+        var stats = ReplayStats()
+        let x = ArtistRef(id: "UCx", name: "X")
+        let y = ArtistRef(id: "UCy", name: "Y")
+        play(song("a", by: [x]), &stats, in: day(2026, 1))
+        play(song("a", by: [x]), &stats, in: day(2026, 2))
+        // March has no plays, so April starts afresh
+        play(song("a", by: [x]), &stats, in: day(2026, 4))
+        // Another channel ID under the same name is the same artist
+        play(song("c", by: [ArtistRef(id: "UCx2", name: "x")]), &stats, in: day(2026, 5))
+        let run = stats.topArtistRun(now: day(2026, 5), calendar: calendar)
+        #expect(run?.name == "x", "named as in the newest month")
+        #expect(run?.months == 2, "not four across the gap")
+        #expect(stats.topArtistRun(now: day(2026, 6), calendar: calendar)?.months == 2, "still running in the month after")
+        #expect(stats.topArtistRun(now: day(2026, 7), calendar: calendar) == nil, "nothing heard last month")
+        play(song("b", by: [y]), &stats, times: 2, in: day(2026, 6))
+        #expect(stats.topArtistRun(now: day(2026, 6), calendar: calendar) == nil, "a run must reach the newest month")
+
+        // Elul 5786 then Tishri 5787, months in a row though their numbers aren't
+        var hebrew = Calendar(identifier: .hebrew)
+        hebrew.timeZone = .gmt
+        var lunar = ReplayStats()
+        for date in [moment(2026, 9, 1), moment(2026, 9, 20)] {
+            lunar.add(song("a", by: [x]), plays: 1, seconds: 0, at: date, calendar: hebrew)
+        }
+        #expect(lunar.months.count == 2, "the dates fall in two Hebrew months")
+        #expect(lunar.topArtistRun(now: moment(2026, 9, 25), calendar: hebrew)?.months == 2, "months in a row by the calendar")
+    }
+
+    @Test func changeNeedsAWholeEarlierPeriod() throws {
+        let november = ReplayPeriod.month(ReplayMonth(year: 2026, month: 11))
+        var stats = ReplayStats()
+        play(song("a"), &stats, seconds: 1800, in: moment(2026, 10, 10))
+        play(song("a"), &stats, seconds: 2700, in: moment(2026, 11, 10))
+        #expect(stats.change(of: november, now: moment(2026, 12, 15), calendar: calendar) == nil, "plays began after the 30 days before")
+        play(song("a"), &stats, seconds: 60, in: moment(2026, 9, 20))
+        let change = stats.change(of: november, now: moment(2026, 12, 15), calendar: calendar)
+        #expect(change?.change == 0.5)
+        #expect(change?.days == 30)
+        #expect(stats.change(of: november, now: moment(2026, 11, 20), calendar: calendar) == nil, "the 19 days before hold nothing")
+        #expect(stats.change(of: .allTime, now: moment(2026, 12, 15), calendar: calendar) == nil)
+
+        // Years of Takeout long before Lily's first play on 20 October
+        var hole = ReplayStats()
+        hole.imports.append(ReplayStats.Imported(source: .takeout, from: moment(2019, 1, 1), to: moment(2024, 12, 31)))
+        play(song("a"), &hole, seconds: 1800, in: moment(2026, 10, 20))
+        play(song("a"), &hole, seconds: 2700, in: moment(2026, 11, 10))
+        #expect(hole.change(of: november, now: moment(2026, 12, 15), calendar: calendar) == nil, "only 20 to 31 October was recorded")
+
+        var week = ReplayStats()
+        play(song("a"), &week, seconds: 60, in: moment(2026, 10, 1))
+        play(song("a"), &week, seconds: 1740, in: moment(2026, 10, 30))
+        play(song("a"), &week, seconds: 600, in: moment(2026, 11, 3))
+        #expect(week.change(of: november, now: moment(2026, 11, 8), calendar: calendar) == nil, "29 minutes the week before")
+        week.add(song("a"), plays: 0, seconds: 60, at: moment(2026, 10, 30), calendar: calendar)
+        #expect(week.change(of: november, now: moment(2026, 11, 7), calendar: calendar) == nil, "under a week")
+        #expect(week.change(of: november, now: moment(2026, 11, 8), calendar: calendar)?.days == 7)
+        // As in the month days began to be kept
+        let october = try #require(week.months.firstIndex { $0.key == ReplayMonth(year: 2026, month: 10) })
+        week.addTime(ReplayStats.Tally(seconds: 60), days: [], hours: [], at: october)
+        #expect(week.change(of: november, now: moment(2026, 11, 8), calendar: calendar) == nil, "time in no day")
+    }
 }
