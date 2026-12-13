@@ -20,6 +20,9 @@ import YTMCore
     /// The AI artists list while wanted, never saved, unobserved as no view shows it
     @ObservationIgnored var listed: ListedArtists?
 
+    /// Video IDs YouTube labels AI, asked only while blocking AI is on, never saved, unobserved as no view shows it
+    @ObservationIgnored var tagged: Set<String> = []
+
     /// Ratings set or read this session by video ID, never saved, cleared as the account changes
     public internal(set) var ratings: [String: Rating] = [:]
 
@@ -32,13 +35,18 @@ import YTMCore
     var blocked: Blocked {
         Blocked(
             artists: value.blockedArtists, listed: listed, explicit: value.explicitFilter != .off, songs: value.blockedSongIDs,
-            disliked: value.skipDisliked ? ratings : nil, spared: value.sparedArtists
+            disliked: value.skipDisliked ? ratings : nil, spared: value.sparedArtists, tagged: tagged
         )
     }
 
     /// Whether the AI list, loaded only while blocking it is on, names `artist`
     public func isAIListed(_ artist: ArtistRef) -> Bool {
         listed?.has(artist.name) == true
+    }
+
+    /// Whether YouTube labels `track` AI, known only for songs asked about while blocking it is on
+    public func isAITagged(_ track: Track) -> Bool {
+        tagged.contains(track.id)
     }
 
     @ObservationIgnored private let store: FileStore
