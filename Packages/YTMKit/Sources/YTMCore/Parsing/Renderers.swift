@@ -105,10 +105,12 @@ extension Renderers {
 
     /// Playlists lose `VL`, shows lose `MPSP` to leave their episodes' playlist, library artists `MPLA` to open their own page
     static func page(_ endpoint: JSON) -> (kind: PageKind, id: String)? {
-        guard let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty,
+        let browse = endpoint["browseEndpoint"]
+        guard let id = browse["browseId"].string, !id.isEmpty,
               // An uploaded or library artist whatever its page type, as their shelves would otherwise drop them
               let kind = id.hasPrefix(uploadedArtistPrefix) || id.hasPrefix(libraryArtistPrefix)
-                  ? PageKind.artist : PageKind(pageType: pageType(endpoint))
+                  ? PageKind.artist
+                  : PageKind(pageType: browse["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string)
         else { return nil }
         switch kind {
         case .playlist: return (kind, playlistId(id))
@@ -125,8 +127,9 @@ extension Renderers {
     /// The page a navigation endpoint opens, or nil for one that plays.
     static func route(_ endpoint: JSON) -> Route? {
         if let query = endpoint["searchEndpoint", "query"].string { return .search(query) }
-        guard let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty else { return nil }
-        let params = endpoint["browseEndpoint", "params"].string.flatMap { $0.isEmpty ? nil : $0 }
+        let browse = endpoint["browseEndpoint"]
+        guard let id = browse["browseId"].string, !id.isEmpty else { return nil }
+        let params = browse["params"].string.flatMap { $0.isEmpty ? nil : $0 }
         switch page(endpoint) {
         case (.album, let id)?: return .album(id)
         case (.artist, let id)?: return .artist(id)
@@ -167,10 +170,15 @@ extension Renderers {
     }
 
     static func token(_ continuationEndpoint: JSON) -> String? {
-        let direct = continuationEndpoint["continuationCommand", "token"].string
-        let nested = continuationEndpoint["commandExecutorCommand", "commands"].array.lazy
-            .compactMap { $0["continuationCommand", "token"].string }.first
-        return (direct ?? nested).flatMap { $0.isEmpty ? nil : $0 }
+        if let direct = continuationEndpoint["continuationCommand", "token"].string, !direct.isEmpty {
+            return direct
+        }
+        for command in continuationEndpoint["commandExecutorCommand", "commands"].elements {
+            if let nested = command["continuationCommand", "token"].string, !nested.isEmpty {
+                return nested
+            }
+        }
+        return nil
     }
 }
 
@@ -195,15 +203,19 @@ extension Renderers {
     static func text(_ runs: [JSON]) -> String {
         if runs.isEmpty { return "" }
         if runs.count == 1 { return runs[0]["text"].string ?? "" }
-        return runs.lazy.compactMap { $0["text"].string }.joined()
+        var out = ""
+        for run in runs {
+            if let t = run["text"].string { out += t }
+        }
+        return out
     }
 
     static func linkedArtists(_ runs: [JSON]) -> [ArtistRef] {
         runs.compactMap { run in
-            guard let name = run["text"].string, let id = run["navigationEndpoint", "browseEndpoint", "browseId"].string
-            else { return nil }
+            let browse = run["navigationEndpoint", "browseEndpoint"]
+            guard let id = browse["browseId"].string, let name = run["text"].string else { return nil }
             // Without a page type, a `UC` ID is a channel.
-            let kind = PageKind(pageType: pageType(run["navigationEndpoint"]))
+            let kind = PageKind(pageType: browse["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"].string)
             return kind == .artist || (kind == nil && id.hasPrefix("UC")) ? ArtistRef(id: id, name: name) : nil
         }
     }

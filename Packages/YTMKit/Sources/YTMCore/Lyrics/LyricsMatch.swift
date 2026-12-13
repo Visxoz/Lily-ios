@@ -76,23 +76,63 @@ enum LyricsMatch {
         parts(title, versions: editionWords).versions == parts(other, versions: editionWords).versions
     }
 
+    /// Pre-tokenised reference lyrics, reused across multiple donor checks
+    struct Prepared {
+        let tokens: [Token]
+        let isSynced: Bool
+    }
+
+    static func prepare(_ reference: Lyrics) -> Prepared {
+        Prepared(tokens: tokens(reference), isSynced: reference.isSynced)
+    }
+
     /// Whether the candidate has mostly the reference's words in their order and, when both are timed, starts
-    /// its lines with the reference's: a live take has the words but not the timing.
+    /// its lines with the reference's, as a live take has the words but not the timing
     static func agrees(_ reference: Lyrics, _ candidate: Lyrics) -> Bool {
-        let ours = tokens(reference), theirs = tokens(candidate)
+        agrees(prepare(reference), candidate)
+    }
+
+    static func agrees(_ reference: Prepared, _ candidate: Lyrics) -> Bool {
+        let ours = reference.tokens
         guard !ours.isEmpty else { return false }
+        let theirs = tokens(candidate)
         let needed = 0.6 * Double(ours.count)
-        // Counting the words in common bounds the match and spares diffing another song.
-        var counts: [Substring: Int] = [:]
-        for token in theirs { counts[token.text, default: 0] += 1 }
+        // Intern words to ints while counting overlaps so Myers diff compares ints instead of graphemes
+        var interned: [Substring: (id: Int, count: Int)] = [:]
+        interned.reserveCapacity(theirs.count)
+        var theirIDs: [Int] = []
+        theirIDs.reserveCapacity(theirs.count)
+        var nextID = 0
+        for token in theirs {
+            if let index = interned.index(forKey: token.text) {
+                interned.values[index].count += 1
+                theirIDs.append(interned.values[index].id)
+            } else {
+                let id = nextID
+                nextID += 1
+                interned[token.text] = (id, 1)
+                theirIDs.append(id)
+            }
+        }
+        var ourIDs: [Int] = []
+        ourIDs.reserveCapacity(ours.count)
         var shared = 0
-        for token in ours where counts[token.text, default: 0] > 0 {
-            counts[token.text, default: 0] -= 1
-            shared += 1
+        for token in ours {
+            if let index = interned.index(forKey: token.text) {
+                ourIDs.append(interned.values[index].id)
+                if interned.values[index].count > 0 {
+                    interned.values[index].count -= 1
+                    shared += 1
+                }
+            } else {
+                // Absent from theirs, so negative IDs can never match any entry in theirIDs
+                ourIDs.append(-1)
+            }
         }
         guard Double(shared) >= needed else { return false }
-        let difference = theirs.difference(from: ours) { $0.text == $1.text }
+        let difference = theirIDs.difference(from: ourIDs)
         guard Double(ours.count - difference.removals.count) >= needed else { return false }
+        guard reference.isSynced, candidate.isSynced else { return true }
         var removed = [Bool](repeating: false, count: ours.count), inserted = [Bool](repeating: false, count: theirs.count)
         for change in difference {
             switch change {
@@ -217,28 +257,36 @@ enum LyricsMatch {
     /// Each name a credit joins, as "A feat. B & C" is A, B and C, and "BTS (防弹少年团)、Halsey" is all three.
     private static func credits(_ credit: String) -> [String] {
         var credit = folded(withoutTopic(credit))
-        for separator in [" and ", " x ", " with ", " feat. ", " feat ", " ft. ", " ft ", " featuring "] {
-            credit = credit.replacingOccurrences(of: separator, with: ",")
+        if credit.contains(" ") {
+            for separator in [" and ", " x ", " with ", " feat. ", " feat ", " ft. ", " ft ", " featuring "] {
+                credit = credit.replacingOccurrences(of: separator, with: ",")
+            }
         }
-        return credit.split { ",&;/、()".contains($0) }.map { key($0) }.filter { !$0.isEmpty }
+        return credit.split { ",&;/、()".contains($0) }.map { String($0.filter { $0.isLetter || $0.isNumber }) }.filter { !$0.isEmpty }
     }
 
     // MARK: - Words
 
     /// One word, or one character of the scripts written without spaces, and the line's start on a line's first.
-    private struct Token {
+    struct Token {
         var text: Substring
         var start: Double?
     }
 
     private static func tokens(_ lyrics: Lyrics) -> [Token] {
         var tokens: [Token] = []
+        tokens.reserveCapacity(lyrics.lines.count * 6)
         for (line, text) in lyrics.lines.enumerated() {
             let first = tokens.count
             // Background vocals in sung order, as YouTube's lines hold them
             let behind = lyrics.hasBackground ? lyrics.background[line] : ""
             let opens = firstStart(lyrics.backgroundWords, line) < firstStart(lyrics.words, line)
             for word in words(behind.isEmpty ? text : opens ? behind + " " + text : text + " " + behind) {
+                // Every CJK and Hangul scalar starts at U+1100 (UTF-8 0xE1), so lower bytes never stand alone
+                if word.utf8.allSatisfy({ $0 < 0xE1 }) {
+                    tokens.append(Token(text: word))
+                    continue
+                }
                 var rest = word
                 while let alone = rest.firstIndex(where: standsAlone) {
                     let next = rest.index(after: alone)
@@ -265,16 +313,38 @@ enum LyricsMatch {
             || (0xF900..<0xFB00).contains(scalar) || scalar >= 0x20000
     }
 
+    private static let hantToHans = StringTransform("Hant-Hans")
+
     /// Lower case, without accents, with full-width forms made plain and Chinese in Simplified characters, as
     /// "ROSÉ" is "rose" and 周杰倫 is 周杰伦.
     static func folded(_ text: some StringProtocol) -> String {
-        simplified(text.folded)
+        var hasUpper = false
+        var isASCII = true
+        for byte in text.utf8 {
+            if byte >= 0x80 {
+                isASCII = false
+                break
+            }
+            if byte >= 65 && byte <= 90 { hasUpper = true }
+        }
+        if isASCII {
+            guard hasUpper else { return String(text) }
+            return String(unsafeUninitializedCapacity: text.utf8.count) { buffer in
+                var i = 0
+                for byte in text.utf8 {
+                    buffer[i] = (byte >= 65 && byte <= 90) ? (byte | 0x20) : byte
+                    i += 1
+                }
+                return i
+            }
+        }
+        return simplified(text.folded)
     }
 
     /// Traditional Chinese characters in their Simplified forms, which the Chinese sites file names under.
     static func simplified(_ text: String) -> String {
         guard text.unicodeScalars.contains(where: { (0x3400..<0xA000).contains($0.value) || $0.value >= 0x20000 }) else { return text }
-        return text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        return text.applyingTransform(hantToHans, reverse: false) ?? text
     }
 
     private static func words(_ text: some StringProtocol) -> [Substring] {

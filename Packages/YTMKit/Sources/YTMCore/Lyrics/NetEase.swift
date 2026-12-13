@@ -14,7 +14,7 @@ enum NetEase {
         let duration: Double
     }
 
-    /// Two requests: a search, then the nearest-length match's lyrics.
+    /// Two requests, a search then the nearest-length match's lyrics
     static func lyrics(for track: Track) async throws -> Lyrics? {
         guard let artist = LyricsMatch.artist(track), track.duration != nil,
               let found = try await search("\(LyricsMatch.title(track.title)) \(artist)"),
@@ -81,22 +81,32 @@ enum NetEase {
         else { return nil }
         // Credits head the file or sit at time zero, so the same shape once singing starts is a sung line
         var head = true
-        let sung = text.split(whereSeparator: \.isNewline).filter { line in
+        var dropped = false
+        let lines = text.split(whereSeparator: \.isNewline)
+        var kept: [Substring] = []
+        kept.reserveCapacity(lines.count)
+        for line in lines {
             let close = line.first == "[" ? line.firstIndex(of: "]") : nil
             let words = close.map { line[line.index(after: $0)...] } ?? line
             let atZero = close.map { end in line.dropFirst()[..<end].allSatisfy { "0:.".contains($0) } } == true
-            if head || atZero, isCredit(words) { return false }
+            if head || atZero, isCredit(words) {
+                dropped = true
+                continue
+            }
             // A credit whose name has spaces still heads the file, so only text without " : " ends it
-            if !words.allSatisfy(\.isWhitespace), !words.contains(" : ") { head = false }
-            return true
-        }.joined(separator: "\n")
-        return LRC.lyrics(sung, source: source)
+            if !words.allSatisfy(\.isWhitespace), !(words.utf8.contains(UInt8(ascii: ":")) && words.firstRange(of: " : ") != nil) {
+                head = false
+            }
+            kept.append(line)
+        }
+        return LRC.lyrics(dropped ? kept.joined(separator: "\n") : text, source: source)
     }
 
     /// " 作词 : Name" after its stamp, the credits NetEase times as if they were sung
     private static func isCredit(_ words: Substring) -> Bool {
+        guard words.utf8.contains(UInt8(ascii: ":")) else { return false }
         let text = words.drop(while: \.isWhitespace)
-        guard let colon = text.range(of: " : ") else { return false }
+        guard let colon = text.firstRange(of: " : ") else { return false }
         return !text[..<colon.lowerBound].contains(where: \.isWhitespace)
     }
 }

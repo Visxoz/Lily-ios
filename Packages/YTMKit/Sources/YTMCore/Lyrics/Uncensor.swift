@@ -4,13 +4,20 @@ extension Lyrics {
     /// Censored words such as "f**k" or "****" filled in from `donors` that agree with these lyrics, timing kept.
     /// A word's only filled where a real neighbour on the line matches and every donor that fits says the same.
     func uncensored(from donors: [Lyrics]) -> Lyrics {
-        guard refills.isEmpty, lines.contains(where: { $0.contains("*") }) else { return self }
-        let donorLines = donors.filter { $0 != self && LyricsMatch.agrees(self, $0) }.flatMap { $0.lines.map(Censor.words) }
+        guard refills.isEmpty else { return self }
+        var masked: [(index: Int, line: String, words: [Censor.Word])] = []
+        for (index, line) in lines.enumerated() where line.utf8.contains(UInt8(ascii: "*")) {
+            let words = Censor.words(line)
+            if words.contains(where: \.isMask) { masked.append((index, line, words)) }
+        }
+        guard !masked.isEmpty else { return self }
+        let prepared = LyricsMatch.prepare(self)
+        let donorLines = donors.filter { $0 != self && LyricsMatch.agrees(prepared, $0) }.flatMap { $0.lines.map(Censor.words) }
         guard !donorLines.isEmpty else { return self }
         var result = self
-        for (index, line) in lines.enumerated() where line.contains("*") {
-            guard let text = Censor.filled(line, from: donorLines), result.patch(index, to: text) else { continue }
-            result.refills[index] = line
+        for item in masked {
+            guard let text = Censor.filled(item.line, words: item.words, from: donorLines), result.patch(item.index, to: text) else { continue }
+            result.refills[item.index] = item.line
         }
         result.filled = !result.refills.isEmpty
         return result
@@ -49,18 +56,20 @@ extension Lyrics {
 
 /// Words masked with asterisks, and the words that fit them
 private enum Censor {
-    /// A slice of the line, folded once whole and letter by letter so comparing it never folds again
+    /// A slice of the line, folded once whole so neighbour checks never fold again
     struct Word {
         let text: Substring
         let folded: String
-        let letters: [String]
+        let count: Int
+        let hasStar: Bool
         let isMask: Bool
 
         init(_ text: Substring) {
             self.text = text
             folded = LyricsMatch.folded(text)
-            letters = text.map { LyricsMatch.folded(String($0)) }
-            isMask = letters.count > 1 && text.contains("*")
+            count = text.count
+            hasStar = text.utf8.contains(UInt8(ascii: "*"))
+            isMask = count > 1 && hasStar
         }
     }
 
@@ -73,8 +82,7 @@ private enum Censor {
     }
 
     /// The line with every mask a donor fills, nil when none is
-    static func filled(_ line: String, from donors: [[Word]]) -> String? {
-        let ours = words(line)
+    static func filled(_ line: String, words ours: [Word], from donors: [[Word]]) -> String? {
         var text = "", copied = line.startIndex
         for (index, mask) in ours.enumerated() where mask.isMask {
             guard let fill = Self.fill(at: index, in: ours, from: donors) else { continue }
@@ -87,17 +95,21 @@ private enum Censor {
 
     /// The one word every agreeing donor line has where the mask is, nil if they differ or none fits
     private static func fill(at index: Int, in ours: [Word], from donors: [[Word]]) -> Substring? {
+        let mask = ours[index]
         let before = index > 0 ? ours[index - 1] : nil, after = index + 1 < ours.count ? ours[index + 1] : nil
         // A neighbour that's masked too proves nothing, so a line of only masks stays as it is
         guard before?.isMask == false || after?.isMask == false else { return nil }
         var found: Word?
         for theirs in donors {
-            for at in theirs.indices where fits(ours[index], theirs[at]) {
+            for at in theirs.indices {
+                let candidate = theirs[at]
+                guard candidate.count == mask.count, !candidate.hasStar else { continue }
                 let left = before.map { at > 0 && same($0, theirs[at - 1]) } ?? (at == 0)
+                guard left else { continue }
                 let right = after.map { at + 1 < theirs.count && same($0, theirs[at + 1]) } ?? (at + 1 == theirs.count)
-                guard left, right else { continue }
-                if let kept = found, kept.folded != theirs[at].folded { return nil }
-                found = theirs[at]
+                guard right, fits(mask, candidate) else { continue }
+                if let kept = found, kept.folded != candidate.folded { return nil }
+                found = candidate
             }
         }
         return found?.text
@@ -109,9 +121,15 @@ private enum Censor {
 
     /// As long, with letters for the asterisks and the letters the mask shows
     private static func fits(_ mask: Word, _ word: Word) -> Bool {
-        guard word.letters.count == mask.letters.count, !word.text.contains("*") else { return false }
-        return zip(mask.text, word.text).enumerated().allSatisfy { at, pair in
-            pair.0 == "*" ? pair.1.isLetter : mask.letters[at] == word.letters[at]
+        guard word.count == mask.count, !word.hasStar else { return false }
+        return zip(mask.text, word.text).allSatisfy { m, w in
+            if m == "*" { return w.isLetter }
+            if m == w { return true }
+            if let ma = m.asciiValue, let wa = w.asciiValue {
+                let low = ma | 0x20
+                return low == (wa | 0x20) && low >= 97 && low <= 122
+            }
+            return LyricsMatch.folded(String(m)) == LyricsMatch.folded(String(w))
         }
     }
 

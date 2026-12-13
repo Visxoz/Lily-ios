@@ -94,6 +94,14 @@ extension Page {
     /// Hide podcasts takes shows and episodes off, Library's Podcasts list whole as its cards can be playlists, and
     /// any list it empties as what is left behind its link is more of the same
     public func leavingOutPodcasts(on route: Route) -> Page {
+        let hasAny = sections.contains { section in
+            if route == .library, LibraryList(section, on: route) == .podcasts { return true }
+            return switch section {
+            case .tracks(let list): list.tracks.contains(where: \.isEpisode)
+            case .cards(let list): list.cards.contains(where: \.isPodcast)
+            }
+        }
+        guard hasAny else { return self }
         var page = self
         page.sections = sections.compactMap { section in
             if route == .library, LibraryList(section, on: route) == .podcasts { return nil }

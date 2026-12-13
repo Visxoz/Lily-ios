@@ -176,13 +176,19 @@ extension MotionArtwork {
             return (file, used, size)
         }
         var total = entries.reduce(0) { $0 + $1.size }
+        guard total > limit else { return }
         // A cover's clip and still go together, so neither is left without the other
         let kept = kept.deletingPathExtension().lastPathComponent
         let covers = Dictionary(grouping: entries) { $0.file.deletingPathExtension().lastPathComponent }
-            .filter { $0.key != kept }.values
-            .sorted { ($0.map(\.used).max() ?? .distantPast) < ($1.map(\.used).max() ?? .distantPast) }
-        for cover in covers where total > limit {
-            for entry in cover where (try? FileManager.default.removeItem(at: entry.file)) != nil { total -= entry.size }
+            .compactMap { name, group -> (used: Date, entries: [(file: URL, used: Date, size: Int)])? in
+                guard name != kept else { return nil }
+                let latest = group.reduce(Date.distantPast) { max($0, $1.used) }
+                return (latest, group)
+            }
+            .sorted { $0.used < $1.used }
+        for cover in covers {
+            guard total > limit else { break }
+            for entry in cover.entries where (try? FileManager.default.removeItem(at: entry.file)) != nil { total -= entry.size }
         }
     }
 }

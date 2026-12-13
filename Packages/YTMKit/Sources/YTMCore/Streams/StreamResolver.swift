@@ -2,8 +2,8 @@ import Foundation
 import os
 import Synchronization
 
-/// The free path: asks the clients YouTube hands plain URLs to, so playing needs no player script. Each is tried only
-/// once the one before fails or stalls, as YouTube tends to break one at a time.
+/// The free path asks clients YouTube hands plain URLs to, so playing needs no player script, trying the next only
+/// once the one before fails or stalls, as YouTube tends to break one at a time
 struct StreamResolver: Sendable {
     let innerTube: InnerTube
     /// Holds the player script the token path unscrambles with
@@ -11,24 +11,28 @@ struct StreamResolver: Sendable {
 
     private static let log = Logger(subsystem: "Lily", category: "Streams")
 
-    /// Clients whose URLs googlevideo cuts off here, as it does past the first megabyte on networks where it wants a
-    /// PO token, the one refused longest ago first. Kept for the session.
-    private static let cutOffClients = Mutex<[String]>([])
+    private struct State: Sendable {
+        /// Clients whose URLs googlevideo cuts off here, refused longest ago first, kept for the session
+        var cutOffClients: [String] = []
+        /// Clients whose `player` request failed for a song a later client then played, demoted for `demotedFor`
+        var failedClients: [String: ContinuousClock.Instant] = [:]
+        /// When the token path played after every open client failed, asked first for `demotedFor`
+        var tokenFirstSince: ContinuousClock.Instant?
+    }
+
+    private static let state = Mutex(State())
+    static let demotedFor: Duration = .seconds(10 * 60)
 
     /// Whether every client asked before the token path is cut off once `client` newly is, so songs need tokens
     @discardableResult
     static func cutOff(client: String) -> Bool {
         guard ClientProfile.plainStreamClients.contains(where: { $0.name == client }),
-              let cut = cutOffClients.withLock({ mark(&$0, client) ? $0 : nil }) else { return false }
-        log.warning("\(client, privacy: .public) streams are cut off here; asking other clients first from now on")
+              let cut = state.withLock({ mark(&$0.cutOffClients, client) ? $0.cutOffClients : nil }) else { return false }
+        log.warning("\(client, privacy: .public) streams are cut off here, asking other clients first from now on")
         return split(ClientProfile.plainStreamClients, cut: cut).open.isEmpty
     }
 
-    /// When the token path played after every open client failed, it is asked first for `demotedFor`, saving their
-    /// round trips on every song; then they are tried again
-    private static let tokenFirstSince = Mutex<ContinuousClock.Instant?>(nil)
-
-    /// Moves `client` to the back of `cut`, returning whether it is new there.
+    /// Moves `client` to the back of `cut`, returning whether it is new there
     static func mark(_ cut: inout [String], _ client: String) -> Bool {
         let new = !cut.contains(client)
         cut.removeAll { $0 == client }
@@ -36,14 +40,8 @@ struct StreamResolver: Sendable {
         return new
     }
 
-    /// Clients whose `player` request failed for a song a later client then played, by when: they are asked after the
-    /// rest for `demotedFor`, rather than costing every song a round trip.
-    private static let failedClients = Mutex<[String: ContinuousClock.Instant]>([:])
-    static let demotedFor: Duration = .seconds(10 * 60)
-
-    /// The clients not cut off, then those that are, refused longest ago first: one may still resolve a song the
-    /// others refuse, and a download walking on from refusal to refusal reaches each before coming back to any. Of
-    /// those not cut off, ones `failed` within `demotedFor` go after the rest, failed longest ago first.
+    /// The clients not cut off, then those that are, refused longest ago first, and within open ones any that failed
+    /// within `demotedFor` go last, failed longest ago first
     static func clients(
         cut: [String], failed: [String: ContinuousClock.Instant] = [:], at now: ContinuousClock.Instant = .now
     ) -> [ClientProfile] {
@@ -55,7 +53,7 @@ struct StreamResolver: Sendable {
     }
 
     /// After a pass that `played` with one client, the ones whose request failed or was outrun are demoted and it is
-    /// not. A pass where all fail says nothing of any one client: the song, the visitor ID or the network failed.
+    /// not, while a pass where all fail says nothing of any one client
     static func record(_ failed: inout [String: ContinuousClock.Instant], failing: [String], played: String, at now: ContinuousClock.Instant) {
         failed = failed.filter { now - $0.value < demotedFor }
         for name in failing { failed[name] = now }
@@ -89,11 +87,12 @@ struct StreamResolver: Sendable {
     private func resolveWithClients(
         videoId: String, maxKbps: Int?, itag: Int?, visitorData: String
     ) async throws -> ResolvedStream {
-        let cut = Self.cutOffClients.withLock { $0 }
-        let clients = Self.clients(cut: cut, failed: Self.failedClients.withLock { $0 })
+        let now = ContinuousClock.now
+        let snapshot = Self.state.withLock { $0 }
+        let clients = Self.clients(cut: snapshot.cutOffClients, failed: snapshot.failedClients, at: now)
         let tokens = TokenStreams(innerTube: innerTube, store: store)
-        let tokenFirst = Self.tokenFirstSince.withLock { since in since.map { ContinuousClock.now - $0 < Self.demotedFor } ?? false }
-        let (open, later) = Self.split(clients, cut: cut)
+        let tokenFirst = snapshot.tokenFirstSince.map { now - $0 < Self.demotedFor } ?? false
+        let (open, later) = Self.split(clients, cut: snapshot.cutOffClients)
         return try await Self.inStages(
             open: open, later: later, tokenFirst: tokenFirst,
             asking: { clients in
@@ -101,7 +100,7 @@ struct StreamResolver: Sendable {
                     try await player(videoId: videoId, as: client, visitorData: visitorData)
                 }
                 if let failing, let played = stream.client {
-                    Self.failedClients.withLock { Self.record(&$0, failing: failing, played: played, at: .now) }
+                    Self.state.withLock { Self.record(&$0.failedClients, failing: failing, played: played, at: .now) }
                 }
                 return stream
             },
@@ -139,17 +138,17 @@ struct StreamResolver: Sendable {
         if !tokenFirst, let stream = try await askOpen() { return stream }
         do {
             let stream = try await token()
-            if !tokenFirst, !open.isEmpty { tokenFirstSince.withLock { $0 = .now } }
+            if !tokenFirst, !open.isEmpty { state.withLock { $0.tokenFirstSince = .now } }
             return stream
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             // Its own failures say nothing the user can act on
             errors.append(error as? YTMError ?? noAudio)
-            log.info("Token path failed: \(reason(error), privacy: .public)")
+            log.info("Token path failed, \(reason(error), privacy: .public)")
         }
         if tokenFirst, let stream = try await askOpen() {
-            tokenFirstSince.withLock { $0 = nil }
+            state.withLock { $0.tokenFirstSince = nil }
             return stream
         }
         if !later.isEmpty {
@@ -165,7 +164,7 @@ struct StreamResolver: Sendable {
     }
 
     /// Why without the error itself, as a URLError's description carries its URL
-    private static func reason(_ error: any Error) -> String {
+    static func reason(_ error: any Error) -> String {
         switch error {
         case let error as URLError: "URLError \(error.code.rawValue)"
         case let error as YTMError: "\(error.kind)"
@@ -254,9 +253,9 @@ struct StreamResolver: Sendable {
         return stream
     }
 
-    /// Asked signed out, with `visitorData` or else the saved visitor ID.
+    /// Asked signed out, with `visitorData` or else the saved visitor ID
     func player(videoId: String, as client: ClientProfile, visitorData: String? = nil) async throws -> JSON {
-        // Not retried: the next client is the retry, so a broken one costs a request rather than the song.
+        // Not retried, because the next client is the retry, so a broken one costs a request rather than the song
         try await innerTube.post(
             "player",
             body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],
@@ -272,7 +271,7 @@ struct StreamResolver: Sendable {
     /// Fetches loudness alone without the format list, for local files missing ReplayGain tags
     func loudness(videoId: String) async throws -> Double? {
         let visitor = try await innerTube.visitorData()
-        let client = Self.clients(cut: [], failed: Self.failedClients.withLock { $0 }).first ?? .visionOS
+        let client = Self.clients(cut: [], failed: Self.state.withLock { $0.failedClients }).first ?? .visionOS
         let json = try await innerTube.post(
             "player",
             body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],

@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 /// A Cast device found on the local network
 public struct CastDevice: Identifiable, Hashable, Sendable {
@@ -21,16 +22,24 @@ public struct CastDevice: Identifiable, Hashable, Sendable {
         endpoint = result.endpoint
     }
 
-    /// Cast devices by name, kept up to date while iterated: browsing stops as the iteration does, so it runs
-    /// only while the picker shows
+    /// Cast devices by name, kept up to date while iterated, browsing stops as the iteration does so it runs only
+    /// while the picker shows
     public static func browse() -> AsyncStream<[CastDevice]> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { found in
             let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_googlecast._tcp", domain: nil), using: NWParameters())
+            let lastYielded = Mutex<[CastDevice]?>(nil)
             browser.browseResultsChangedHandler = { results, _ in
                 // A device on two interfaces shows up twice
                 var seen = Set<String>()
-                let devices = results.compactMap(CastDevice.init).filter { seen.insert($0.id).inserted }
-                found.yield(devices.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+                let devices = results.compactMap(CastDevice.init)
+                    .filter { seen.insert($0.id).inserted }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                let changed = lastYielded.withLock { previous in
+                    guard previous != devices else { return false }
+                    previous = devices
+                    return true
+                }
+                if changed { found.yield(devices) }
             }
             found.onTermination = { _ in browser.cancel() }
             browser.start(queue: CastSession.queue)
@@ -48,7 +57,7 @@ public struct CastItem: Sendable {
     let artwork: URL?
     let duration: Double?
 
-    /// Nil for a stream a receiver can't fetch by itself: SABR's, which has no plain URL, or one off the allowlist
+    /// Nil for a stream a receiver can't fetch by itself, such as SABR's with no plain URL or one off the allowlist
     public init?(track: Track, stream: ResolvedStream) {
         guard stream.sabr == nil, HTTP.isAllowed(stream.url) else { return nil }
         switch stream.codec {
@@ -72,7 +81,7 @@ public struct CastItem: Sendable {
     /// Big enough for a TV's player screen
     private static let artworkEdge = 720
 
-    /// A QueueItem, URL as contentId as every receiver reads it there; `autoplay` false loads it paused
+    /// A QueueItem, URL as contentId as every receiver reads it there, `autoplay` false loads it paused
     func json(autoplay: Bool = true) -> [String: Any] {
         var metadata: [String: Any] = ["metadataType": 3, "title": title, "artist": artist]
         if let album { metadata["albumName"] = album }

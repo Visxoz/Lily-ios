@@ -8,6 +8,16 @@ enum ETagStore {
 
     static func load(for file: URL) -> String? {
         let path = file.path(percentEncoded: false)
+        // One syscall on the stack handles typical ETags, falling back to two calls only past 256 bytes
+        let fast = withUnsafeTemporaryAllocation(byteCount: 256, alignment: 1) { buffer -> String?? in
+            let read = getxattr(path, name, buffer.baseAddress, buffer.count, 0, 0)
+            if read > 0 {
+                let value = String(decoding: buffer.prefix(read), as: UTF8.self)
+                return .some(isValid(value) ? value : nil)
+            }
+            return read < 0 && errno == ERANGE ? nil : .some(nil)
+        }
+        if let fast { return fast }
         let size = getxattr(path, name, nil, 0, 0, 0)
         guard size > 0, size <= maxLength else { return nil }
         var data = Data(count: size)

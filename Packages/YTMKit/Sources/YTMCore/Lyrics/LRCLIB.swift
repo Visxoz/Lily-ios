@@ -52,6 +52,8 @@ enum LRCLIB {
         guard let json = try? JSON(data: data) else { return nil }
         var plain: Lyrics?
         for record in json.array {
+            // Once an untimed fallback is in hand, only synced records can improve on it
+            if plain != nil, record["syncedLyrics"].string == nil { continue }
             guard case .lyrics(let found) = lookup(record, for: track) else { continue }
             if found.isSynced { return found }
             plain = plain ?? found
@@ -71,13 +73,22 @@ enum LRCLIB {
         guard let json = try? JSON(data: data) else { return [] }
         var listed = Set<Listing>()
         return json.array.compactMap { record in
-            guard let id = record["id"].int, let title = record["trackName"].string,
-                  let lyrics = lyrics(synced: record["syncedLyrics"].string, plain: record["plainLyrics"].string)
-            else { return nil }
+            guard let id = record["id"].int, let title = record["trackName"].string else { return nil }
+            let synced = record["syncedLyrics"].string
+            let plain = record["plainLyrics"].string
+            guard synced != nil || plain != nil else { return nil }
             let artist = record["artistName"].string ?? ""
             let duration = record["duration"].double.map { Int($0.rounded()) }
-            // Popular songs are uploaded many times over
-            guard listed.insert(Listing(title: title, artist: artist, duration: duration, synced: lyrics.isSynced)).inserted else { return nil }
+            // Skip parsing duplicate uploads before touching LRC when every possible listing is already taken
+            let syncedKey = Listing(title: title, artist: artist, duration: duration, synced: true)
+            let plainKey = Listing(title: title, artist: artist, duration: duration, synced: false)
+            if synced == nil {
+                guard !listed.contains(plainKey) else { return nil }
+            } else if listed.contains(syncedKey), plain == nil || listed.contains(plainKey) {
+                return nil
+            }
+            guard let lyrics = lyrics(synced: synced, plain: plain) else { return nil }
+            guard listed.insert(lyrics.isSynced ? syncedKey : plainKey).inserted else { return nil }
             return LyricsSearch.Result(source: .lrclib, record: String(id), title: title, artist: artist, duration: duration, lyrics: lyrics)
         }
     }

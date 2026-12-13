@@ -39,7 +39,7 @@ extension YTMusic {
         return try await captions(videoId: track.id, excluding: wrong)
     }
 
-    /// The video's captions, only once nothing else has the song; a failure is none, but a cancellation isn't
+    /// The video's captions, only once nothing else has the song, a failure is none, but a cancellation isn't
     private func captions(videoId: String, excluding wrong: Set<LyricsSource>) async throws -> Lyrics? {
         guard !wrong.contains(.captions) else { return nil }
         let found = await youtubeCaptions(videoId: videoId)
@@ -47,7 +47,7 @@ extension YTMusic {
         return found
     }
 
-    /// One trimmed `player` call for the track list, then the chosen track; visionOS gets them without a PO token.
+    /// One trimmed `player` call for the track list, then the chosen track, visionOS gets them without a PO token.
     /// Held to seconds like the other sites, as the panel waits on it
     func youtubeCaptions(videoId: String) async -> Lyrics? {
         await LyricsSite.within(.seconds(6)) {
@@ -221,7 +221,7 @@ extension YTMusic {
         try await innerTube.next(["videoId": videoId], authenticated: false, fieldMask: FieldMasks.lyricsNext)
     }
 
-    /// Caches the Lyrics and Related tabs' IDs from any `/next` with tabs; nil without, so nothing's marked missing
+    /// Caches the Lyrics and Related tabs' IDs from any `/next` with tabs, nil without, so nothing's marked missing
     @discardableResult
     func storeTabIds(from next: JSON, for videoId: String) -> String?? {
         guard !Renderers.watchNextTabs(next).isEmpty else { return nil }
@@ -231,17 +231,17 @@ extension YTMusic {
         return .some(lyrics)
     }
 
-    /// The song's Related tab: songs, playlists and artists like it; none when it has no tab
+    /// The song's Related tab, songs, playlists and artists like it, none when it has no tab
     @concurrent
     public func related(videoId: String) async throws -> [Section] {
         let id = try Self.videoId(videoId)
         guard let browseId = try await relatedBrowseId(id) else { return [] }
         let locale = innerTube.currentLocale()
         if let cached = apiCache.related(for: browseId, locale: locale) { return cached }
-        let response = try await innerTube.browse(browseId, authenticated: false, fieldMask: FieldMasks.related, locale: locale)
-        let sections = Renderers.related(in: response, language: locale.hl)
-        apiCache.storeRelated(sections, for: browseId, locale: locale)
-        return sections
+        return try await apiCache.coalesceRelated(for: browseId, locale: locale) {
+            let response = try await self.innerTube.browse(browseId, authenticated: false, fieldMask: FieldMasks.related, locale: locale)
+            return Renderers.related(in: response, language: locale.hl)
+        }
     }
 
     /// Rides the lyrics lookup, which joins a rating `/next` in flight and caches both tabs together
@@ -422,7 +422,7 @@ extension Lyrics {
     /// line has one, and ends only with starts.
     init?(timed response: JSON) {
         let data = response["contents", "elementRenderer", "newElement", "type", "componentType", "model", "timedLyricsModel", "lyricsData"]
-        let timed = data["timedLyricsData"].array
+        let timed = data["timedLyricsData"].elements
         guard !timed.isEmpty else { return nil }
         var lines: [String] = []
         var starts: [Double] = []

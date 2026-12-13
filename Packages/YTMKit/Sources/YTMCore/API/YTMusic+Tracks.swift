@@ -56,13 +56,13 @@ extension YTMusic {
         if let cached = apiCache.suggestions(for: query, locale: locale) {
             return cached
         }
-        guard let response = try? await innerTube.post(
-            "music/get_search_suggestions", body: ["input": query], authenticated: false,
-            fieldMask: FieldMasks.searchSuggestions, locale: locale
-        ) else { return [] }
-        let result = Renderers.suggestions(in: response)
-        apiCache.storeSuggestions(result, for: query, locale: locale)
-        return result
+        return (try? await apiCache.coalesceSuggestions(for: query, locale: locale) {
+            let response = try await self.innerTube.post(
+                "music/get_search_suggestions", body: ["input": query], authenticated: false,
+                fieldMask: FieldMasks.searchSuggestions, locale: locale
+            )
+            return Renderers.suggestions(in: response)
+        }) ?? []
     }
 
     /// Only the same title by one of the same artists counts, so an edit is never swapped for the original or a
@@ -88,10 +88,14 @@ extension YTMusic {
 
 extension Renderers {
     static func suggestions(in response: JSON) -> [String] {
-        response["contents"].array.flatMap { section in
-            section["searchSuggestionsSectionRenderer", "contents"].array.compactMap {
-                $0["searchSuggestionRenderer", "suggestion"].text.flatMap { $0.isEmpty ? nil : $0 }
+        var out: [String] = []
+        for section in response["contents"].elements {
+            for item in section["searchSuggestionsSectionRenderer", "contents"].elements {
+                if let text = item["searchSuggestionRenderer", "suggestion"].text, !text.isEmpty {
+                    out.append(text)
+                }
             }
         }
+        return out
     }
 }

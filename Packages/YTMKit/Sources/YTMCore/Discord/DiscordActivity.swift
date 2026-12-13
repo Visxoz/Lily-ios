@@ -9,9 +9,10 @@ public struct DiscordActivity: Equatable, Sendable {
     private static let maxFieldUnits = 128
     /// Keeps the external-assets request small and its proxied key inside maxAssetKeyLength
     private static let maxArtworkURLLength = 256
-    /// Discord's limit on an activity asset key, the whole mp: string in UTF-16 units
+    /// Discord's limit on an activity asset key, the whole `mp:` string in UTF-16 units
     private static let maxAssetKeyLength = 313
     private static let filler = "\u{3164}"
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
     let applicationID: String
     let name: String
@@ -51,37 +52,41 @@ public struct DiscordActivity: Equatable, Sendable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, maxUnits > 0 else { return "" }
         var output = trimmed
-        if output.utf16.count > maxUnits {
+        var units = output.utf16.count
+        if units > maxUnits {
             let prefix = utf16Prefix(output, maxUnits: max(maxUnits - 1, 0))
             output = prefix.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+            units = output.utf16.count
         }
         let targetMin = min(minUnits, maxUnits)
-        if output.utf16.count < targetMin {
-            output += String(repeating: filler, count: targetMin - output.utf16.count)
+        if units < targetMin {
+            output += String(repeating: filler, count: targetMin - units)
         }
         return output
     }
 
     private static func utf16Prefix(_ text: String, maxUnits: Int) -> String {
         guard maxUnits > 0 else { return "" }
-        var prefix = ""
         var units = 0
-        for character in text {
-            let count = character.utf16.count
+        var index = text.startIndex
+        while index < text.endIndex {
+            let next = text.index(after: index)
+            let count = text[index..<next].utf16.count
             if units + count > maxUnits { break }
-            prefix.append(character)
             units += count
+            index = next
         }
+        if index > text.startIndex { return String(text[..<index]) }
         // Oversized grapheme clusters fall back to unicode scalars so we never produce an empty prefix or split surrogates
-        if prefix.isEmpty {
-            for scalar in text.unicodeScalars {
-                let count = scalar.utf16.count
-                if units + count > maxUnits { break }
-                prefix.unicodeScalars.append(scalar)
-                units += count
-            }
+        let scalars = text.unicodeScalars
+        var scalarIndex = scalars.startIndex
+        while scalarIndex < scalars.endIndex {
+            let count = scalars[scalarIndex].utf16.count
+            if units + count > maxUnits { break }
+            units += count
+            scalars.formIndex(after: &scalarIndex)
         }
-        return prefix
+        return String(scalars[..<scalarIndex])
     }
 
     /// The mp:external/ key for an external-assets path, nil unless it is one, short enough and free of control characters
@@ -249,7 +254,7 @@ public struct DiscordActivity: Equatable, Sendable {
 
     private static func formatSpeed(_ speed: Double) -> String? {
         guard speed >= 0.05, speed.isFinite, abs(speed - 1.0) > 0.01 else { return nil }
-        var text = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), speed)
+        var text = String(format: "%.2f", locale: posixLocale, speed)
         while text.hasSuffix("0") { text.removeLast() }
         if text.hasSuffix(".") { text.removeLast() }
         return text

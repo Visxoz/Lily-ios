@@ -27,7 +27,7 @@ enum RemixVersion {
 
     static var current: String? { state.withLock { $0.fresh } }
 
-    /// Reads the last run's version once, before the first request sends one; blocks, so never on the main actor
+    /// Reads the last run's version once, before the first request sends one, blocks so never on the main actor
     static func seedIfNeeded(store: FileStore) {
         guard !state.withLock({ $0.seeded }) else { return }
         let saved = store.load(Saved.self, from: .clientVersion)
@@ -52,11 +52,14 @@ enum RemixVersion {
             try? await Task.sleep(for: checkDelay)
             // The visitor fallback's page may have answered it meanwhile
             guard state.withLock({ $0.checking }) else { return }
-            learn(await fetch(), store: store)
+            switch await fetch() {
+            case .answered(let found): learn(found, store: store)
+            case .constrained: state.withLock { $0.checking = false }
+            }
         }
     }
 
-    /// Keeps `found` if newer and ends the day's check; saved even when unchanged. Seeds first, as the visitor fallback can beat any request
+    /// Keeps `found` if newer and ends the day's check, saved even when unchanged. Seeds first, as the visitor fallback can beat any request
     static func learn(_ found: String?, store: FileStore) {
         seedIfNeeded(store: store)
         let saved = state.withLock { state in
@@ -68,16 +71,31 @@ enum RemixVersion {
         store.save(saved, to: .clientVersion)
     }
 
-    /// Under a day old; a date ahead of the clock counts as stale
+    /// Under a day old, a date ahead of the clock counts as stale
     static func isRecent(_ checked: Date?) -> Bool {
         guard let age = checked.map({ -$0.timeIntervalSinceNow }) else { return false }
         return age >= 0 && age < checkEvery
     }
 
+    private enum FetchOutcome {
+        case answered(String?)
+        case constrained
+    }
+
     /// Reads the page only as far as the version, keeping enough tail for a key or value split across chunks
-    private static func fetch() async -> String? {
-        try? await MotionLookup.scan(HTTP.chunks(for: VisitorData.homePage()), overlap: key.count + maxLength, limit: pageLimit) { window, _ in
-            find(in: window)
+    private static func fetch() async -> FetchOutcome {
+        do {
+            let found = try await MotionLookup.scan(
+                HTTP.chunks(for: VisitorData.homePage(allowsConstrained: false)),
+                overlap: key.count + maxLength, limit: pageLimit
+            ) { window, _ in
+                find(in: window)
+            }
+            return .answered(found)
+        } catch let error as YTMError where error.constrained {
+            return .constrained
+        } catch {
+            return .answered(nil)
         }
     }
 

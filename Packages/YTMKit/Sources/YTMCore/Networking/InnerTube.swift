@@ -53,7 +53,9 @@ final class InnerTube: Sendable {
         self.auth = auth
         self.store = store
         self.session = session
-        visitor = VisitorData(store: store) { try await VisitorData.request(store: store) }
+        visitor = VisitorData(store: store) { allowsConstrained in
+            try await VisitorData.request(store: store, allowsConstrained: allowsConstrained)
+        }
     }
 
     func currentLocale() -> ContentLocale {
@@ -89,7 +91,7 @@ final class InnerTube: Sendable {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
-        RemixVersion.seedIfNeeded(store: store)
+        if client.id == ClientProfile.webRemix.id { RemixVersion.seedIfNeeded(store: store) }
         let accountWeb = client.isWeb && authenticated && client.origin != nil
         let watched = watchesSession && accountWeb
         let rotatesCookies = takesCookies && accountWeb
@@ -145,7 +147,7 @@ final class InnerTube: Sendable {
                 sent = nil
                 guard client.isWeb else { return }
                 if authenticated, let origin = client.origin, let account = await auth.headers(origin: origin) {
-                    request.allHTTPHeaderFields = headers.merging(account) { $1 }
+                    for (name, value) in account { request.setValue(value, forHTTPHeaderField: name) }
                     sent = account["Cookie"]
                 } else {
                     request.setValue(Self.consentCookie, forHTTPHeaderField: "Cookie")
@@ -162,7 +164,7 @@ final class InnerTube: Sendable {
         } else if resolvedVisitor == nil {
             await visitor.adoptIfMissing(json["responseContext", "visitorData"].string, generation: visitorGeneration)
         }
-        // Only once YouTube's answered, so an offline launch can't use up the day's check; fake sessions are tests
+        // Only once YouTube's answered, so an offline launch can't use up the day's check, fake sessions are tests
         if client.id == ClientProfile.webRemix.id, session === HTTP.api { RemixVersion.checkIfDue(store: store) }
         return json
     }
@@ -264,7 +266,7 @@ actor VisitorData {
 
     private static let maxAge: TimeInterval = 24 * 60 * 60
     private let store: FileStore
-    private let request: @Sendable () async throws -> String
+    private let request: @Sendable (Bool) async throws -> String
     /// Checked, as it goes into a header.
     private lazy var saved: Saved? = store.load(Saved.self, from: .visitor).flatMap { Self.isUsable($0.value) ? $0 : nil }
     /// Every caller arriving meanwhile awaits it.
@@ -274,13 +276,18 @@ actor VisitorData {
 
     init(store: FileStore, request: @escaping @Sendable () async throws -> String) {
         self.store = store
+        self.request = { _ in try await request() }
+    }
+
+    init(store: FileStore, request: @escaping @Sendable (Bool) async throws -> String) {
+        self.store = store
         self.request = request
     }
 
     /// A day-old saved ID is still sent while a new one is fetched behind it, so no request waits on the refresh.
     func value() async throws -> String {
         if let value = cachedValue() { return value }
-        return try await fetchAndKeep()
+        return try await fetchAndKeep(allowsConstrained: true)
     }
 
     /// The saved ID if one is held, refreshing a day-old one behind it, or nil without fetching
@@ -303,17 +310,17 @@ actor VisitorData {
         keep(value)
     }
 
-    /// Replaces a day-old ID; a failed fetch leaves it in use.
+    /// Replaces a day-old ID, a failed fetch leaves it in use.
     private func refresh(generation expected: Int) async throws {
         // Skip if sign-out or an earlier refresh already handled this ID
         guard generation == expected, let saved, !Self.isFresh(saved) else { return }
-        _ = try await fetchAndKeep()
+        _ = try await fetchAndKeep(allowsConstrained: false)
     }
 
-    /// Callers sharing a fetch keep it once; none keeps one `forget` overtook.
-    private func fetchAndKeep() async throws -> String {
+    /// Callers sharing a fetch keep it once, none keeps one `forget` overtook.
+    private func fetchAndKeep(allowsConstrained: Bool) async throws -> String {
         let generation = generation
-        let value = try await fetch()
+        let value = try await fetch(allowsConstrained: allowsConstrained)
         if generation == self.generation, saved.map(Self.isFresh) != true { keep(value) }
         return value
     }
@@ -321,7 +328,7 @@ actor VisitorData {
     /// The saved one if another caller has replaced `refused` already, else a new one, not kept.
     func candidate(replacing refused: String) async throws -> String {
         if let saved, saved.value != refused { return saved.value }
-        return try await fetch()
+        return try await fetch(allowsConstrained: true)
     }
 
     /// Unless another caller has replaced `refused` already or `forget` dropped it.
@@ -330,7 +337,7 @@ actor VisitorData {
         keep(candidate)
     }
 
-    /// The ID belongs to the account it was sent with; a fetch on its way still answers its waiters but isn't kept.
+    /// The ID belongs to the account it was sent with, a fetch on its way still answers its waiters but isn't kept.
     func forget() {
         generation += 1
         saved = nil
@@ -338,10 +345,10 @@ actor VisitorData {
         store.remove(.visitor)
     }
 
-    private func fetch() async throws -> String {
+    private func fetch(allowsConstrained: Bool) async throws -> String {
         if let fetching { return try await fetching.value }
         let request = request
-        let task = Task { try await request() }
+        let task = Task { try await request(allowsConstrained) }
         fetching = task
         // Unless `forget` let another start meanwhile.
         defer { if fetching == task { fetching = nil } }
@@ -359,7 +366,7 @@ actor VisitorData {
     }
 
     /// Builds the masked `visitor_id` POST so YouTube only returns `responseContext.visitorData`
-    static func visitorRequest() throws -> URLRequest {
+    static func visitorRequest(allowsConstrained: Bool = true) throws -> URLRequest {
         let client = ClientProfile.webRemix
         guard let url = client.url("visitor_id") else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
@@ -367,6 +374,7 @@ actor VisitorData {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.assumesHTTP3Capable = true
+        request.allowsConstrainedNetworkAccess = allowsConstrained
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "context": ["client": ["clientName": client.name, "clientVersion": client.version]],
         ])
@@ -378,26 +386,27 @@ actor VisitorData {
     }
 
     /// The signed-out music.youtube.com page, as a browser asks for it
-    static func homePage() throws -> URLRequest {
+    static func homePage(allowsConstrained: Bool = true) throws -> URLRequest {
         guard let home = URL(string: "https://music.youtube.com/") else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
         var request = URLRequest(url: home)
         request.assumesHTTP3Capable = true
+        request.allowsConstrainedNetworkAccess = allowsConstrained
         request.allHTTPHeaderFields = ["User-Agent": ClientProfile.webRemix.userAgent, "Cookie": InnerTube.consentCookie]
         return request
     }
 
-    /// Falls back to the home page when the endpoint answers in another shape. A refusal fails at once: the page, on
-    /// the same host, would be refused too. The page also answers the day's client version check.
-    static func request(store: FileStore) async throws -> String {
-        let request = try visitorRequest()
+    /// Falls back to the home page when the endpoint answers in another shape, a refusal fails at once as the page on
+    /// the same host would be refused too. The page also answers the day's client version check.
+    static func request(store: FileStore, allowsConstrained: Bool = true) async throws -> String {
+        let request = try visitorRequest(allowsConstrained: allowsConstrained)
         let (data, _) = try await HTTP.data(for: request)
         if let value = try? JSON(data: data)["responseContext", "visitorData"].string, isUsable(value) {
             return value
         }
 
-        let (html, _) = try await HTTP.data(for: homePage())
+        let (html, _) = try await HTTP.data(for: homePage(allowsConstrained: allowsConstrained))
         RemixVersion.learn(RemixVersion.find(in: html), store: store)
         guard let value = visitorData(inPage: String(decoding: html, as: UTF8.self)) else {
             throw YTMError(.parse, String(localized: "YouTube didn't give the app a visitor ID."))
@@ -415,8 +424,11 @@ actor VisitorData {
         return isUsable(value) ? value : nil
     }
 
-    /// Sent as a header with every request, so it must be one: base64url and percent escapes only.
+    /// Sent as a header with every request, so it must be base64url and percent escapes only.
     private static func isUsable(_ value: String) -> Bool {
-        !value.isEmpty && value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_-%=".contains($0)) }
+        !value.isEmpty && value.utf8.allSatisfy { b in
+            (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+                || b == UInt8(ascii: "_") || b == UInt8(ascii: "-") || b == UInt8(ascii: "%") || b == UInt8(ascii: "=")
+        }
     }
 }

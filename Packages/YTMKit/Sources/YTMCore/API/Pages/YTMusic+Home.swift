@@ -13,7 +13,7 @@ extension YTMusic {
         }
     }
 
-    /// Signed in, the feed's first shelves with `more` fetching the rest, or mood chip `mood`'s; signed out, the charts.
+    /// Signed in, the feed's first shelves with `more` fetching the rest, or mood chip `mood`'s, signed out, the charts.
     /// A blip is asked again for a while so it never brings on the saved feed, which a mood's failure never does.
     @concurrent
     func homePage(mood: String? = nil) async throws -> Page {

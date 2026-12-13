@@ -14,7 +14,7 @@ package enum HTTP {
         // Built-in artwork, such as Liked music's.
         "gstatic.com",
     ]
-    /// Exact hosts only: scrobblers, Discord, Apple Music, Spotify, Deezer, Tidal, the lyrics sites and GitHub's API
+    /// Exact hosts only, scrobblers, Discord, Apple Music, Spotify, Deezer, Tidal, the lyrics sites and GitHub's API
     private static let hosts: Set<String> = [
         "ws.audioscrobbler.com", "www.last.fm", "api.listenbrainz.org", "api.github.com",
         "discord.com", "cdn.discordapp.com",
@@ -42,21 +42,55 @@ package enum HTTP {
         format: rfc7231, locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt, calendar: Calendar(identifier: .gregorian)
     )
 
+    /// Parses a `Retry-After` header in seconds or RFC 7231 date form, nil when missing or unreadable
+    static func retryAfterSeconds(in response: HTTPURLResponse, now: Date = .now) -> Double? {
+        guard let header = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
+        let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let seconds = Double(trimmed), seconds.isFinite {
+            return seconds
+        }
+        if let parsed = try? Date(trimmed, strategy: date) {
+            return parsed.timeIntervalSince(now)
+        }
+        return nil
+    }
+
+    private static let httpsScheme = Array("https".utf8)
+    private static let wssScheme = Array("wss".utf8)
+    private static let hexDigits = Array("0123456789ABCDEF".utf8)
+
+    private static func matchesASCII(_ text: String, lowercase expected: [UInt8]) -> Bool {
+        let utf8 = text.utf8
+        guard utf8.count == expected.count else { return false }
+        var i = utf8.startIndex
+        for target in expected {
+            var byte = utf8[i]
+            if byte >= 65, byte <= 90 { byte |= 0x20 }
+            guard byte == target else { return false }
+            utf8.formIndex(after: &i)
+        }
+        return true
+    }
+
     /// `extra` is one more exact host, for this request alone
     static func isAllowed(_ url: URL, allowing extra: String? = nil) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), !host.isEmpty else {
+        guard let scheme = url.scheme, matchesASCII(scheme, lowercase: httpsScheme),
+              let rawHost = url.host(), !rawHost.isEmpty
+        else {
             return false
         }
-        return host == extra || hosts.contains(host) || domains.contains { HostAllowlist.isHost(host, within: $0) }
+        if domains.contains(where: { HostAllowlist.isHost(rawHost, within: $0) }) { return true }
+        let host = rawHost.utf8.allSatisfy({ $0 < 0x80 && !($0 >= 65 && $0 <= 90) }) ? rawHost : rawHost.lowercased()
+        return host == extra || hosts.contains(host)
     }
 
     /// WebSocket connections go only to Discord's gateway over TLS on the standard port
     static func isAllowedSocket(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "wss",
+        guard let scheme = url.scheme, matchesASCII(scheme, lowercase: wssScheme),
               url.user == nil,
               url.password == nil,
               url.port == nil || url.port == 443,
-              let host = url.host()?.lowercased(),
+              let host = url.host(),
               !host.isEmpty
         else { return false }
         return HostAllowlist.isHost(host, within: "discord.gg")
@@ -188,6 +222,17 @@ package enum HTTP {
                 let (data, response) = try await session.data(for: request, delegate: delegate)
                 return try await conditional(response) { data }
             }
+            if delegate == nil || delegate is NoRedirects {
+                let outcome = try await boundedData(
+                    for: request, session: session, limit: limit,
+                    allowsNotModified: true, allowRedirects: !(delegate is NoRedirects), allowing: extra
+                )
+                switch outcome {
+                case .modified(let data, let http): return .modified(data, http)
+                case .notModified(let http): return .notModified(http)
+                case .tooLarge: throw YTMError(status: 413)
+                }
+            }
             let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
             do {
                 // A 304 is left to end by itself, keeping the connection alive
@@ -288,7 +333,34 @@ package enum HTTP {
     static func body(
         of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, limit: Int
     ) async throws -> Data? {
-        try await whole(bytes(for: request, session: session, allowing: extra), limit: limit)
+        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
+        switch try await boundedData(for: request, session: session, limit: limit, allowsNotModified: false, allowRedirects: true, allowing: extra) {
+        case .modified(let data, _): return data
+        case .notModified: throw YTMError.unreadable
+        case .tooLarge: return nil
+        }
+    }
+
+    /// Reads response chunks on a task delegate up to `limit`, avoiding byte-by-byte async iteration
+    private static func boundedData(
+        for request: URLRequest, session: URLSession, limit: Int,
+        allowsNotModified: Bool, allowRedirects: Bool, allowing extra: String?
+    ) async throws -> BoundedDataDelegate.Outcome {
+        let task = session.dataTask(with: request)
+        let delegate = BoundedDataDelegate(limit: limit, allowsNotModified: allowsNotModified, allowRedirects: allowRedirects, extraHost: extra)
+        task.delegate = delegate
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiting in
+                if delegate.start(waiting) {
+                    task.cancel()
+                } else {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            delegate.cancel()
+            task.cancel()
+        }
     }
 
     /// `body(of:limit:)`, its download ended unless read to the end
@@ -364,7 +436,8 @@ package enum HTTP {
 
     /// Encodes form fields, escaping `*` too so both WHATWG and RFC 3986 accept it
     static func formEncoded(_ params: [(name: String, value: String)]) -> Data {
-        var body = [UInt8]()
+        var body: [UInt8] = []
+        body.reserveCapacity(params.reduce(0) { $0 + $1.name.utf8.count + $1.value.utf8.count + 2 })
         for (index, (name, value)) in params.enumerated() {
             if index > 0 { body.append(UInt8(ascii: "&")) }
             escapeForm(name, into: &body)
@@ -375,7 +448,6 @@ package enum HTTP {
     }
 
     private static func escapeForm(_ string: String, into body: inout [UInt8]) {
-        let hex = Array("0123456789ABCDEF".utf8)
         for byte in string.utf8 {
             switch byte {
             case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
@@ -384,7 +456,9 @@ package enum HTTP {
             case UInt8(ascii: " "):
                 body.append(UInt8(ascii: "+"))
             default:
-                body += [UInt8(ascii: "%"), hex[Int(byte >> 4)], hex[Int(byte & 0xF)]]
+                body.append(UInt8(ascii: "%"))
+                body.append(hexDigits[Int(byte >> 4)])
+                body.append(hexDigits[Int(byte & 0xF)])
             }
         }
     }
@@ -396,8 +470,191 @@ public enum HostAllowlist {
 
     /// `host` is `domain` or one of its subdomains, whatever the case of either.
     public static func isHost(_ host: some StringProtocol, within domain: String) -> Bool {
-        let (host, domain) = (host.lowercased(), domain.lowercased())
-        return host == domain || host.hasSuffix("." + domain)
+        let hostUTF8 = host.utf8
+        let domainUTF8 = domain.utf8
+        let hostCount = hostUTF8.count
+        let domainCount = domainUTF8.count
+        func fallback() -> Bool {
+            let (hLower, dLower) = (host.lowercased(), domain.lowercased())
+            return hLower == dLower || hLower.hasSuffix("." + dLower)
+        }
+        guard hostCount >= domainCount else {
+            return (hostUTF8.contains(where: { $0 >= 0x80 }) || domainUTF8.contains(where: { $0 >= 0x80 })) ? fallback() : false
+        }
+        let offset = hostCount - domainCount
+        var hostIndex = hostUTF8.startIndex
+        if offset > 0 {
+            let dotIndex = hostUTF8.index(hostIndex, offsetBy: offset - 1)
+            guard hostUTF8[dotIndex] == UInt8(ascii: ".") else {
+                return (hostUTF8.contains(where: { $0 >= 0x80 }) || domainUTF8.contains(where: { $0 >= 0x80 })) ? fallback() : false
+            }
+            hostIndex = hostUTF8.index(after: dotIndex)
+        }
+        var domainIndex = domainUTF8.startIndex
+        while domainIndex < domainUTF8.endIndex {
+            var h = hostUTF8[hostIndex]
+            var d = domainUTF8[domainIndex]
+            // Non-ASCII hosts fall back to Unicode lowercasing
+            if h >= 0x80 || d >= 0x80 { return fallback() }
+            if h >= 65, h <= 90 { h |= 0x20 }
+            if d >= 65, d <= 90 { d |= 0x20 }
+            guard h == d else { return false }
+            hostUTF8.formIndex(after: &hostIndex)
+            domainUTF8.formIndex(after: &domainIndex)
+        }
+        return true
+    }
+}
+
+/// Accumulates response chunks up to `limit`, failing fast when `Content-Length` or received bytes exceed it
+private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Sendable {
+    enum Outcome: Sendable {
+        case modified(Data, HTTPURLResponse)
+        case notModified(HTTPURLResponse)
+        case tooLarge
+    }
+
+    private struct State {
+        var continuation: CheckedContinuation<Outcome, any Error>?
+        var response: HTTPURLResponse?
+        var body = Data()
+        var settled = false
+    }
+
+    private let state = Mutex(State())
+    private let limit: Int
+    private let allowsNotModified: Bool
+    private let allowRedirects: Bool
+    private let extraHost: String?
+
+    init(limit: Int, allowsNotModified: Bool, allowRedirects: Bool, extraHost: String?) {
+        self.limit = limit
+        self.allowsNotModified = allowsNotModified
+        self.allowRedirects = allowRedirects
+        self.extraHost = extraHost
+    }
+
+    func start(_ continuation: CheckedContinuation<Outcome, any Error>) -> Bool {
+        let alreadySettled = state.withLock { state -> Bool in
+            guard !state.settled else { return true }
+            state.continuation = continuation
+            return false
+        }
+        if alreadySettled { continuation.resume(throwing: CancellationError()) }
+        return alreadySettled
+    }
+
+    func cancel() {
+        let waiting = state.withLock { state -> CheckedContinuation<Outcome, any Error>? in
+            guard !state.settled else { return nil }
+            state.settled = true
+            state.body = Data()
+            let waiting = state.continuation
+            state.continuation = nil
+            return waiting
+        }
+        waiting?.resume(throwing: CancellationError())
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(allowRedirects ? HTTP.allowedRedirect(request) : nil)
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let url = response.url, !HTTP.isAllowed(url, allowing: extraHost) {
+            finish(.failure(YTMError.blocked))
+            completionHandler(.cancel)
+            return
+        }
+        guard let http = response as? HTTPURLResponse else {
+            finish(.failure(YTMError.unreadable))
+            completionHandler(.cancel)
+            return
+        }
+        if allowsNotModified, http.statusCode == 304 {
+            finish(.success(.notModified(http)))
+            // Leave the empty 304 to finish naturally so the connection stays alive
+            completionHandler(.allow)
+            return
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            finish(.failure(YTMError(status: http.statusCode)))
+            completionHandler(.cancel)
+            return
+        }
+        if response.expectedContentLength > Int64(limit) {
+            finish(.success(.tooLarge))
+            completionHandler(.cancel)
+            return
+        }
+        let active = state.withLock { state -> Bool in
+            guard !state.settled else { return false }
+            state.response = http
+            if response.expectedContentLength > 0 {
+                state.body.reserveCapacity(min(Int(response.expectedContentLength), limit))
+            }
+            return true
+        }
+        completionHandler(active ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let overflow: CheckedContinuation<Outcome, any Error>? = state.withLock { state in
+            guard !state.settled else { return nil }
+            if data.count > limit - state.body.count {
+                state.settled = true
+                state.body = Data()
+                let waiting = state.continuation
+                state.continuation = nil
+                return waiting
+            }
+            state.body.append(data)
+            return nil
+        }
+        if let overflow {
+            dataTask.cancel()
+            overflow.resume(returning: .tooLarge)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let mapped: (any Error)? = error.map { ($0 as? URLError).map(HTTP.surfaced) ?? $0 }
+        let settled = state.withLock { state -> (CheckedContinuation<Outcome, any Error>?, HTTPURLResponse?, Data) in
+            guard !state.settled else { return (nil, nil, Data()) }
+            state.settled = true
+            let waiting = state.continuation
+            let response = state.response
+            let body = state.body
+            state.continuation = nil
+            state.body = Data()
+            return (waiting, response, body)
+        }
+        guard let waiting = settled.0 else { return }
+        if let mapped {
+            waiting.resume(throwing: mapped)
+        } else if let response = settled.1 {
+            waiting.resume(returning: .modified(settled.2, response))
+        } else {
+            waiting.resume(throwing: YTMError.unreadable)
+        }
+    }
+
+    private func finish(_ result: Result<Outcome, any Error>) {
+        let waiting = state.withLock { state -> CheckedContinuation<Outcome, any Error>? in
+            guard !state.settled else { return nil }
+            state.settled = true
+            state.body = Data()
+            let waiting = state.continuation
+            state.continuation = nil
+            return waiting
+        }
+        waiting?.resume(with: result)
     }
 }
 

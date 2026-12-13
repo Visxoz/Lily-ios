@@ -5,7 +5,7 @@ import os
 /// The user's own HTTP or SOCKS5 proxy, or none at all, kept in the Keychain as its address may hold a password.
 /// Without a choice, every session follows the proxy set in iOS.
 public enum Proxy: Sendable {
-    /// What the user picks: a custom address is the one typed to save, and the one shown, without any password.
+    /// What the user picks, a custom address is the one typed to save, and the one shown, without any password.
     public enum Choice: Equatable, Sendable {
         case system, direct
         case custom(String)
@@ -59,7 +59,7 @@ public enum Proxy: Sendable {
             switch mode {
             case .system: break
             case .direct: log.info("connecting without a proxy")
-            case .custom(let proxy): log.info("connecting through the proxy at \(proxy.shown)")
+            case .custom(let proxy): log.info("connecting through the proxy at \(proxy.shown, privacy: .private)")
             }
             return mode
         } catch {

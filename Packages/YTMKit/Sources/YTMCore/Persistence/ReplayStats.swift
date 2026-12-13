@@ -84,7 +84,7 @@ public struct ReplayStats: Codable, Sendable {
         var hours: [Int] = []
     }
 
-    /// A day's songs, uncapped as a day can't hold many; `total` matching the month's seconds means nothing is missing
+    /// A day's songs, uncapped as a day can't hold many, `total` matching the month's seconds means nothing is missing
     struct Day: Codable, Sendable {
         /// From `dayNumber`
         let key: Int
@@ -241,8 +241,14 @@ public struct ReplayStats: Codable, Sendable {
         for (id, tally) in songs {
             for artist in tracks[id]?.artists ?? [] {
                 let key = artist.name.lowercased()
-                artists[key, default: Ranked(item: artist)].tally += tally
-                if artists[key]?.item.id == nil { artists[key]?.item = artist }
+                if let index = artists.index(forKey: key) {
+                    artists.values[index].tally += tally
+                    if artists.values[index].item.id == nil, artist.id != nil {
+                        artists.values[index].item = artist
+                    }
+                } else {
+                    artists[key] = Ranked(item: artist, tally: tally)
+                }
             }
         }
         return artists
@@ -315,15 +321,16 @@ public struct ReplayStats: Codable, Sendable {
         let latest = ReplayMonth(until.addingTimeInterval(-1), calendar: calendar)
         // At the cap, older months may have gone
         if months.count >= Self.monthLimit, let last = months.last?.key, last > oldest { return nil }
+        let epoch = Self.DayEpoch(calendar)
         let parts = calendar.dateComponents([.year, .month, .day], from: start)
-        guard let first = Self.dayNumber(year: parts.year, month: parts.month, day: parts.day, calendar: calendar) else { return nil }
+        guard let first = epoch.dayNumber(year: parts.year, month: parts.month, day: parts.day) else { return nil }
         let before = (first - days)..<first
         let during = first..<(first + days)
         var seconds = (before: 0, during: 0)
         for month in months where oldest <= month.key && month.key <= latest {
             // Time from before days were kept is in the month's total alone
             if month.days.reduce(0, +) < month.total.seconds { return nil }
-            guard let day = Self.dayNumber(year: month.key.year, month: month.key.month, day: 1, calendar: calendar) else { continue }
+            guard let day = epoch.dayNumber(year: month.key.year, month: month.key.month, day: 1) else { continue }
             for (index, heard) in month.days.enumerated() {
                 if before.contains(day + index) {
                     seconds.before += heard
@@ -363,7 +370,38 @@ public struct ReplayStats: Codable, Sendable {
 
     /// Most played over all time, by ID on a tie so each call keeps the same songs
     public func mostPlayed(top count: Int) -> [Track] {
-        let ranked = playsByID().sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        guard count > 0 else { return [] }
+        let plays = playsByID()
+        if count <= 64 {
+            var best: [(id: String, plays: Int)] = []
+            best.reserveCapacity(count)
+            for (id, total) in plays where tracks[id] != nil {
+                if best.count == count {
+                    let worst = best[count - 1]
+                    if total < worst.plays || (total == worst.plays && !(id < worst.id)) { continue }
+                    var at = count - 1
+                    while at > 0 {
+                        let prev = best[at - 1]
+                        if !(total != prev.plays ? total > prev.plays : id < prev.id) { break }
+                        best[at] = prev
+                        at -= 1
+                    }
+                    best[at] = (id, total)
+                } else {
+                    best.append((id, total))
+                    var at = best.count - 1
+                    while at > 0 {
+                        let prev = best[at - 1]
+                        if !(total != prev.plays ? total > prev.plays : id < prev.id) { break }
+                        best[at] = prev
+                        at -= 1
+                    }
+                    best[at] = (id, total)
+                }
+            }
+            return best.compactMap { tracks[$0.id]?.track(id: $0.id) }
+        }
+        let ranked = plays.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         return Array(ranked.lazy.compactMap { id, _ in tracks[id]?.track(id: id) }.prefix(count))
     }
 
@@ -459,7 +497,59 @@ public struct ReplayStats: Codable, Sendable {
 
     /// Ties to the longer heard, then by name for a stable order
     static func top<Item>(_ ranked: some Sequence<Ranked<Item>>, _ count: Int, name: (Item) -> String) -> [Ranked<Item>] {
-        Array(ranked.sorted { $0.tally != $1.tally ? $0.tally > $1.tally : name($0.item) < name($1.item) }.prefix(count))
+        guard count > 0 else { return [] }
+        if count == 1 {
+            var best: (entry: Ranked<Item>, name: String)?
+            for entry in ranked {
+                if let current = best {
+                    if entry.tally < current.entry.tally { continue }
+                    if entry.tally > current.entry.tally {
+                        best = (entry, name(entry.item))
+                    } else {
+                        let candidateName = name(entry.item)
+                        if candidateName < current.name { best = (entry, candidateName) }
+                    }
+                } else {
+                    best = (entry, name(entry.item))
+                }
+            }
+            return best.map { [$0.entry] } ?? []
+        }
+        if count <= 64 {
+            var best: [(entry: Ranked<Item>, name: String)] = []
+            best.reserveCapacity(count)
+            for entry in ranked {
+                if best.count == count {
+                    let worst = best[count - 1]
+                    if entry.tally < worst.entry.tally { continue }
+                    let candidateName = name(entry.item)
+                    if entry.tally == worst.entry.tally, !(candidateName < worst.name) { continue }
+                    var at = count - 1
+                    while at > 0 {
+                        let prev = best[at - 1]
+                        let beats = entry.tally != prev.entry.tally ? entry.tally > prev.entry.tally : candidateName < prev.name
+                        if !beats { break }
+                        best[at] = prev
+                        at -= 1
+                    }
+                    best[at] = (entry, candidateName)
+                } else {
+                    let candidateName = name(entry.item)
+                    best.append((entry, candidateName))
+                    var at = best.count - 1
+                    while at > 0 {
+                        let prev = best[at - 1]
+                        let beats = entry.tally != prev.entry.tally ? entry.tally > prev.entry.tally : candidateName < prev.name
+                        if !beats { break }
+                        best[at] = prev
+                        at -= 1
+                    }
+                    best[at] = (entry, candidateName)
+                }
+            }
+            return best.map(\.entry)
+        }
+        return Array(ranked.sorted { $0.tally != $1.tally ? $0.tally > $1.tally : name($0.item) < name($1.item) }.prefix(count))
     }
 }
 

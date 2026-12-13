@@ -51,7 +51,7 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     private var explicit: Bool?
     /// An episode's day, which a show's sort goes by, saved only when known
     var published: Date?
-    /// The account's rating as its list said, saved only when set; this session's ratings beat it
+    /// The account's rating as its list said, saved only when set, this session's ratings beat it
     private var rated: Rating?
 
     private enum CodingKeys: String, CodingKey {
@@ -111,13 +111,36 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
 
 extension ArtistRef {
     public static func joined(_ artists: [ArtistRef]) -> String {
-        artists.lazy.map(\.name).joined(separator: ", ")
+        if artists.isEmpty { return "" }
+        if artists.count == 1 { return artists[0].name }
+        return artists.lazy.map(\.name).joined(separator: ", ")
     }
 
     /// The same artist by ID or by name, as some rows carry no ID and others an alias or a video uploader's channel.
     public func matches(_ other: ArtistRef) -> Bool {
         if let id, id == other.id { return true }
-        return name.caseInsensitiveCompare(other.name) == .orderedSame
+        if name == other.name { return true }
+        let a = name.utf8
+        let b = other.name.utf8
+        if a.count != b.count {
+            if a.allSatisfy({ $0 < 0x80 }), b.allSatisfy({ $0 < 0x80 }) { return false }
+            return name.caseInsensitiveCompare(other.name) == .orderedSame
+        }
+        var ia = a.startIndex
+        var ib = b.startIndex
+        while ia < a.endIndex {
+            var ca = a[ia]
+            var cb = b[ib]
+            if ca >= 0x80 || cb >= 0x80 {
+                return name.caseInsensitiveCompare(other.name) == .orderedSame
+            }
+            if ca >= 65, ca <= 90 { ca |= 0x20 }
+            if cb >= 65, cb <= 90 { cb |= 0x20 }
+            if ca != cb { return false }
+            a.formIndex(after: &ia)
+            b.formIndex(after: &ib)
+        }
+        return true
     }
 }
 

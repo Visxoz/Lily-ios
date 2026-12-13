@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import JavaScriptCore
 import Synchronization
@@ -34,10 +33,10 @@ enum Solver {
     final class Runner: @unchecked Sendable {
         // `@unchecked`, all mutable state and JavaScriptCore calls stay on `queue`
         private struct Warmed {
-            let digest: SHA256Digest
-            let byteCount: Int
+            let code: String
             let context: JSContext
-            let solvers: JSValue
+            let nFunction: JSValue?
+            let sigFunction: JSValue?
         }
 
         private let queue: DispatchQueue
@@ -108,22 +107,12 @@ enum Solver {
             queue.asyncAfter(deadline: .now() + idleTimeout.dispatchInterval, execute: work)
         }
 
-        /// Keeps a 32-byte digest instead of the full 200-500 KB player script
-        private static func digest(_ code: String) -> SHA256Digest {
-            code.utf8.withContiguousStorageIfAvailable { bytes in
-                var hasher = SHA256()
-                hasher.update(bufferPointer: UnsafeRawBufferPointer(bytes))
-                return hasher.finalize()
-            } ?? SHA256.hash(data: Data(code.utf8))
-        }
-
         private func solveNow(_ code: String, n: String?, signature: String?, cancelled: CancelFlag) throws -> Solution {
             idleEvict?.cancel()
             idleEvict = nil
 
-            let byteCount = code.utf8.count
-            let digest = Self.digest(code)
-            let existing = warmed?.byteCount == byteCount && warmed?.digest == digest ? warmed : nil
+            // Same String storage matches in O(1) without hashing the full 200-500 KB script on every song
+            let existing = warmed?.code == code ? warmed : nil
             if existing == nil { warmed = nil }
 
             let limits: Limits
@@ -145,7 +134,7 @@ enum Solver {
             }
 
             do {
-                let (solvers, solution) = try withExtendedLifetime(limits) {
+                let (solvers, nFunc, sigFunc, solution) = try withExtendedLifetime(limits) {
                     let group = JSContextGetGroup(context.jsGlobalContextRef)
                     limits.arm(group)
                     defer { limits.disarm(group) }
@@ -164,28 +153,37 @@ enum Solver {
                         }
                     }
                     let solvers: JSValue?
+                    let nFunc: JSValue?
+                    let sigFunc: JSValue?
                     if let existing {
-                        solvers = existing.solvers
+                        solvers = nil
+                        nFunc = existing.nFunction
+                        sigFunc = existing.sigFunction
                     } else {
                         context.evaluateScript("(function (_result) {\n" + code + "\n})(globalThis.__s = {});")
                         try check()
                         solvers = context.objectForKeyedSubscript("__s")
+                        nFunc = solvers?.objectForKeyedSubscript("n")
+                        sigFunc = solvers?.objectForKeyedSubscript("sig")
                     }
-                    func call(_ name: String, _ input: String) throws -> String {
-                        let result = solvers?.objectForKeyedSubscript(name)?.call(withArguments: [input])
+                    func call(_ name: String, _ function: JSValue?, _ input: String) throws -> String {
+                        let result = function?.call(withArguments: [input])
                         try check()
                         guard let result, result.isString, let value = result.toString() else {
                             throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be unlocked: the \(name) function gave no answer."))
                         }
                         return value
                     }
-                    let solution = try Solution(n: n.map { try call("n", $0) }, signature: signature.map { try call("sig", $0) })
-                    return (solvers, solution)
+                    let solution = try Solution(
+                        n: n.map { try call("n", nFunc, $0) },
+                        signature: signature.map { try call("sig", sigFunc, $0) }
+                    )
+                    return (solvers, nFunc, sigFunc, solution)
                 }
                 if existing != nil {
                     scheduleEviction()
                 } else if let solvers, solvers.isObject {
-                    warmed = Warmed(digest: digest, byteCount: byteCount, context: context, solvers: solvers)
+                    warmed = Warmed(code: code, context: context, nFunction: nFunc, sigFunction: sigFunc)
                     scheduleEviction()
                 } else {
                     evictNow()

@@ -81,12 +81,13 @@ extension YTMusic {
     private func probeClient(_ name: String) async throws -> SelfTest.Outcome {
         guard let client = ClientProfile.plainStreamClients.first(where: { $0.name == name }) else { throw StreamResolver.noAudio }
         let stream = try await StreamResolver(innerTube: innerTube, store: store).resolve(videoId: SelfTest.song.id, as: client, maxKbps: nil)
-        try await Self.fetch(stream, from: 0)
-        let deep = try await Self.fetchPastCutOff(stream)
+        async let start: Void = Self.fetch(stream, from: 0)
+        async let deep = Self.fetchPastCutOff(stream)
+        let (_, reachedDeep) = try await (start, deep)
         return SelfTest.Outcome(
             passed: true, words: String(localized: "Gave a stream that downloads."),
             detail: "itag \(stream.itag) \(stream.badge)" + (stream.contentLength > 0 ? ", \(stream.contentLength >> 10) KB" : "")
-                + (deep ? ", past 1 MB" : "")
+                + (reachedDeep ? ", past 1 MB" : "")
         )
     }
 

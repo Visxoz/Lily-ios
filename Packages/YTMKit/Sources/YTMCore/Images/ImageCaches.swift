@@ -232,9 +232,83 @@ extension ImagePipeline {
     /// By the date the server sent it, one without a date it can read counts as in date
     static func isStale(_ response: URLResponse, now: Date) -> Bool {
         guard let sent = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date"),
-              let date = try? Date(sent, strategy: HTTP.date)
+              let date = parseHTTPDate(sent)
         else { return false }
         return now.timeIntervalSince(date) > maxAge
+    }
+
+    private enum FastHTTPDate {
+        case parsed(Date)
+        case invalid
+        case unmatched
+    }
+
+    /// Parses fixed 29-byte RFC 7231 GMT dates strictly without ICU overhead, falling back to `HTTP.date` for other shapes
+    static func parseHTTPDate(_ text: String) -> Date? {
+        switch parseRFC7231GMT(text) {
+        case .parsed(let date): date
+        case .invalid: nil
+        case .unmatched: try? Date(text, strategy: HTTP.date)
+        }
+    }
+
+    private static func parseRFC7231GMT(_ text: String) -> FastHTTPDate {
+        var copy = text
+        return copy.withUTF8 { bytes -> FastHTTPDate in
+            guard bytes.count == 29 else { return .unmatched }
+            // "Sun, 06 Nov 1994 08:49:37 GMT"
+            guard bytes[3] == 44, bytes[4] == 32, bytes[7] == 32, bytes[11] == 32, bytes[16] == 32,
+                  bytes[19] == 58, bytes[22] == 58, bytes[25] == 32,
+                  bytes[26] == 71, bytes[27] == 77, bytes[28] == 84
+            else { return .unmatched }
+            switch (bytes[0], bytes[1], bytes[2]) {
+            case (77, 111, 110), (84, 117, 101), (87, 101, 100), (84, 104, 117),
+                 (70, 114, 105), (83, 97, 116), (83, 117, 110):
+                break
+            default:
+                return .invalid
+            }
+            func two(_ at: Int) -> Int? {
+                let a = bytes[at], b = bytes[at + 1]
+                guard a >= 48, a <= 57, b >= 48, b <= 57 else { return nil }
+                return Int(a - 48) * 10 + Int(b - 48)
+            }
+            guard let day = two(5), let yHi = two(12), let yLo = two(14),
+                  let hour = two(17), let minute = two(20), let second = two(23),
+                  hour <= 23, minute <= 59, second <= 59
+            else { return .invalid }
+            let month: Int
+            switch (bytes[8], bytes[9], bytes[10]) {
+            case (74, 97, 110): month = 1
+            case (70, 101, 98): month = 2
+            case (77, 97, 114): month = 3
+            case (65, 112, 114): month = 4
+            case (77, 97, 121): month = 5
+            case (74, 117, 110): month = 6
+            case (74, 117, 108): month = 7
+            case (65, 117, 103): month = 8
+            case (83, 101, 112): month = 9
+            case (79, 99, 116): month = 10
+            case (78, 111, 118): month = 11
+            case (68, 101, 99): month = 12
+            default: return .invalid
+            }
+            let year = yHi * 100 + yLo
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+            let maxDay = switch month {
+            case 2: isLeap ? 29 : 28
+            case 4, 6, 9, 11: 30
+            default: 31
+            }
+            guard day >= 1, day <= maxDay else { return .invalid }
+            let y = month <= 2 ? year - 1 : year
+            let era = (y >= 0 ? y : y - 399) / 400
+            let yoe = y - era * 400
+            let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let days = era * 146_097 + doe - 719_468
+            return .parsed(Date(timeIntervalSince1970: Double(days * 86_400 + hour * 3_600 + minute * 60 + second)))
+        }
     }
 
     /// Framing headers on a 304 describe the empty 304 body rather than the cached 200 payload

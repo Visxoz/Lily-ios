@@ -18,7 +18,7 @@ public final class ImagePipeline: Sendable {
     public static let smallEdge = 128
     static let canonicalTiers = [smallEdge, cardEdge, playerEdge]
 
-    /// In bytes: enough for a Home feed's cards and the player's 1080-pixel copy to outlast a scroll.
+    /// In bytes, enough for a Home feed's cards and the player's 1080-pixel copy to outlast a scroll
     static let memoryLimit = 96 << 20
     /// In the background nothing draws, so room for the playing song's player and row copies and the next song's,
     /// which Now Playing decodes for the lock screen
@@ -81,12 +81,13 @@ public final class ImagePipeline: Sendable {
     /// banner filling a frame narrower than the photograph); nil when it can't be had or the caller was cancelled.
     public func image(for url: String, pixelEdge: Int, maxWidth: Int? = nil) async -> CGImage? {
         let (edge, cut) = Self.resolve(pixelEdge, maxWidth: maxWidth)
-        let key = Self.key(url, edge, maxWidth: cut)
+        let resolved = ResolvedURL(url)
+        let key = resolved.key(edge: edge, maxWidth: cut)
         if let image = memory[key] { return image }
         return await downloads.image(for: key) { [self] in
             // Another request may have finished it since the check above.
             if let image = self.memory[key] { return image }
-            guard let image = await self.fetch(url, edge: edge, maxWidth: cut) else { return nil }
+            guard let image = await self.fetch(resolved, edge: edge, maxWidth: cut) else { return nil }
             self.memory.insert(image, for: key)
             return image
         }
@@ -117,9 +118,10 @@ public final class ImagePipeline: Sendable {
     @concurrent
     public func cachedOnDisk(for url: String, pixelEdge: Int) async -> CGImage? {
         let edge = Self.canonicalEdge(for: pixelEdge)
-        let key = Self.key(url, edge)
+        let resolved = ResolvedURL(url)
+        let key = resolved.key(edge: edge)
         if let image = memory[key] { return image }
-        guard case .image(let image) = localVariant(url, edge: edge) else { return nil }
+        guard case .image(let image) = localVariant(resolved, edge: edge) else { return nil }
         memory.insert(image, for: key)
         return image
     }
@@ -128,10 +130,17 @@ public final class ImagePipeline: Sendable {
     public func prefetch(_ urls: [String], pixelEdge: Int) async {
         let edge = Self.canonicalEdge(for: pixelEdge)
         var seen = Set<String>()
-        let wanted = urls.map { (url: $0, key: Self.key($0, edge)) }
-            .filter { !hasMemoryVariant($0.url, edge: edge) && seen.insert($0.key).inserted }
+        var wanted: [(resolved: ResolvedURL, key: String)] = []
+        wanted.reserveCapacity(urls.count)
+        for url in urls {
+            let resolved = ResolvedURL(url)
+            let key = resolved.key(edge: edge)
+            if !hasMemoryVariant(resolved, edge: edge), seen.insert(key).inserted {
+                wanted.append((resolved, key))
+            }
+        }
         await wanted.concurrently(Self.prefetchWidth) { [self] art -> Void in
-            await self.downloads.prefetch(art.key) { await self.download(art.url, edge: edge) }
+            await self.downloads.prefetch(art.key) { await self.download(art.resolved, edge: edge) }
         } take: { _ in true }
     }
 
@@ -233,9 +242,54 @@ public final class ImagePipeline: Sendable {
         canonicalTiers.filter { $0 > edge }
     }
 
-    private func hasMemoryVariant(_ url: String, edge: Int) -> Bool {
-        if memory[Self.key(url, edge)] != nil { return true }
-        return Self.largerTiers(than: edge).contains { memory[Self.key(url, $0)] != nil }
+    private struct ResolvedURL: Sendable {
+        let raw: String
+        let normalised: String
+        let fife: String.Index?
+        let isWide: Bool
+
+        init(_ url: String) {
+            raw = url
+            let normalised = Thumbnail.normalised(url)
+            self.normalised = normalised
+            let eq = Thumbnail.fifeIndex(in: normalised)
+            fife = eq
+            isWide = eq.map { Thumbnail.isWide(normalised: normalised, eq: $0) } ?? false
+        }
+
+        var canonicalKey: String {
+            fife.map { String(normalised[..<$0]) } ?? normalised
+        }
+
+        func requested(edge: Int, maxWidth: Int? = nil) -> String {
+            guard let eq = fife else { return normalised }
+            if let maxWidth, maxWidth > 0 {
+                return Thumbnail.cropped(
+                    normalised: normalised, eq: eq, width: ImagePipeline.quantised(maxWidth), height: ImagePipeline.quantised(edge)
+                )
+            }
+            if isWide {
+                return "\(normalised[..<eq])=h\(edge)-l\(Thumbnail.quality)-rj"
+            }
+            return Thumbnail.resized(normalised: normalised, eq: eq, edge: edge)
+        }
+
+        func requestURL(edge: Int, maxWidth: Int? = nil) -> URL? {
+            URL(string: requested(edge: edge, maxWidth: maxWidth)).flatMap { HTTP.isAllowed($0) ? $0 : nil }
+        }
+
+        func key(edge: Int, maxWidth: Int? = nil) -> String {
+            if let maxWidth, maxWidth > 0 {
+                let h = ImagePipeline.quantised(edge), w = ImagePipeline.quantised(maxWidth)
+                return "\(h):\(requested(edge: edge, maxWidth: maxWidth)):w\(w)"
+            }
+            return "\(edge):\(requested(edge: edge))"
+        }
+    }
+
+    private func hasMemoryVariant(_ resolved: ResolvedURL, edge: Int) -> Bool {
+        if memory[resolved.key(edge: edge)] != nil { return true }
+        return Self.largerTiers(than: edge).contains { memory[resolved.key(edge: $0)] != nil }
     }
 
     private static func artwork(in downloads: URL) -> URL {
@@ -244,15 +298,30 @@ public final class ImagePipeline: Sendable {
 
     /// Canonical filename first, falling back to the legacy raw-URL hash so existing offline downloads stay readable
     static func keptFile(_ url: String, in folder: URL = kept) -> URL {
-        let canonical = hashedFile(Thumbnail.canonicalKey(url), in: folder)
+        let canonicalKey = Thumbnail.canonicalKey(url)
+        let canonical = hashedFile(canonicalKey, in: folder)
         if FileManager.default.fileExists(atPath: canonical.path(percentEncoded: false)) {
             return canonical
         }
-        let legacy = hashedFile(url, in: folder)
-        if legacy != canonical, FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)) {
-            return legacy
+        if canonicalKey != url {
+            let legacy = hashedFile(url, in: folder)
+            if FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)) {
+                return legacy
+            }
         }
         return canonical
+    }
+
+    /// Reads offline artwork directly without a prior existence check, ignoring empty tombstones
+    private static func readKept(_ resolved: ResolvedURL, in folder: URL) -> Data? {
+        let canonicalKey = resolved.canonicalKey
+        if let data = try? Data(contentsOf: hashedFile(canonicalKey, in: folder)) {
+            return data.isEmpty ? nil : data
+        }
+        guard canonicalKey != resolved.raw, let data = try? Data(contentsOf: hashedFile(resolved.raw, in: folder)) else {
+            return nil
+        }
+        return data.isEmpty ? nil : data
     }
 
     private static func hashedName(_ key: String) -> String {
@@ -265,31 +334,27 @@ public final class ImagePipeline: Sendable {
 
     /// By what is requested, so artwork stored at different sizes shares one decode and download, a cut one quantised
     static func key(_ url: String, _ edge: Int, maxWidth: Int? = nil) -> String {
-        if let maxWidth, maxWidth > 0 {
-            let h = quantised(edge), w = quantised(maxWidth)
-            return "\(h):\(requested(url, edge: edge, maxWidth: maxWidth)):w\(w)"
-        }
-        return "\(edge):\(requested(url, edge: edge))"
+        ResolvedURL(url).key(edge: edge, maxWidth: maxWidth)
     }
 
     private enum LocalVariant {
         case image(CGImage)
-        case miss(requestURL: URL?, lookup: CacheLookup, failedFreshDecode: Bool)
+        case miss(requestURL: URL?, lookup: CacheLookup, fallbackStale: StaleCopy?, failedFreshDecode: Bool)
     }
 
     /// Reuses a larger memory decode, offline cover, or fresh disk tier locally before going over the wire
-    private func localVariant(_ url: String, edge: Int) -> LocalVariant {
+    private func localVariant(_ resolved: ResolvedURL, edge: Int) -> LocalVariant {
         for tier in Self.largerTiers(than: edge) {
-            if let larger = memory[Self.key(url, tier)] {
+            if let larger = memory[resolved.key(edge: tier)] {
                 return .image(Self.scaleDown(larger, edge: edge) ?? larger)
             }
         }
-        if let data = try? Data(contentsOf: Self.keptFile(url, in: keptFolder)),
+        if let data = Self.readKept(resolved, in: keptFolder),
            let image = Self.decode(data, edge: edge) {
             return .image(image)
         }
-        guard let exactURL = Self.requestURL(url, edge: edge) else {
-            return .miss(requestURL: nil, lookup: .miss, failedFreshDecode: false)
+        guard let exactURL = resolved.requestURL(edge: edge) else {
+            return .miss(requestURL: nil, lookup: .miss, fallbackStale: nil, failedFreshDecode: false)
         }
         let exactRequest = URLRequest(url: exactURL)
         let exactLookup = Self.cacheLookup(for: exactRequest, in: cache)
@@ -299,49 +364,56 @@ public final class ImagePipeline: Sendable {
             cache.removeCachedResponse(for: exactRequest)
             failedFreshDecode = true
         }
+        var fallbackStale = exactLookup.stale
         for tier in Self.largerTiers(than: edge) {
-            guard let tierURL = Self.requestURL(url, edge: tier), tierURL != exactURL else { continue }
+            guard let tierURL = resolved.requestURL(edge: tier), tierURL != exactURL else { continue }
             let tierRequest = URLRequest(url: tierURL)
-            if case .fresh(let data) = Self.cacheLookup(for: tierRequest, in: cache) {
+            let tierLookup = Self.cacheLookup(for: tierRequest, in: cache)
+            if case .fresh(let data) = tierLookup {
                 if let image = Self.decode(data, edge: edge) { return .image(image) }
                 cache.removeCachedResponse(for: tierRequest)
+            } else if fallbackStale == nil, case .stale(let copy) = tierLookup {
+                fallbackStale = copy
             }
         }
-        return .miss(requestURL: exactURL, lookup: exactLookup, failedFreshDecode: failedFreshDecode)
+        return .miss(requestURL: exactURL, lookup: exactLookup, fallbackStale: fallbackStale, failedFreshDecode: failedFreshDecode)
     }
 
     @concurrent
-    private func fetch(_ url: String, edge: Int, maxWidth: Int?) async -> CGImage? {
+    private func fetch(_ resolved: ResolvedURL, edge: Int, maxWidth: Int?) async -> CGImage? {
         let decodeEdge = maxWidth.map { _ in Self.quantised(edge) } ?? edge
         let decodeMaxWidth = maxWidth.map { Self.quantised($0) }
         let requestURL: URL
         let lookup: CacheLookup
+        let fallbackStale: StaleCopy?
         var failedFreshDecode = false
         if maxWidth == nil {
-            switch localVariant(url, edge: edge) {
+            switch localVariant(resolved, edge: edge) {
             case .image(let image):
                 return image
-            case .miss(let exactURL, let exactLookup, let exactFailed):
+            case .miss(let exactURL, let exactLookup, let stale, let exactFailed):
                 guard let exactURL else {
                     Self.log.debug("Skipped artwork from a host the app doesn't use.")
                     return nil
                 }
                 requestURL = exactURL
                 lookup = exactLookup
+                fallbackStale = stale
                 failedFreshDecode = exactFailed
             }
         } else {
-            if let data = try? Data(contentsOf: Self.keptFile(url, in: keptFolder)),
+            if let data = Self.readKept(resolved, in: keptFolder),
                let image = Self.decode(data, edge: decodeEdge, maxWidth: decodeMaxWidth) {
                 return image
             }
-            guard let bannerURL = Self.requestURL(url, edge: edge, maxWidth: maxWidth) else {
+            guard let bannerURL = resolved.requestURL(edge: edge, maxWidth: maxWidth) else {
                 Self.log.debug("Skipped artwork from a host the app doesn't use.")
                 return nil
             }
             requestURL = bannerURL
             let cacheRequest = URLRequest(url: requestURL)
             lookup = Self.cacheLookup(for: cacheRequest, in: cache)
+            fallbackStale = lookup.stale
             if case .fresh(let cached) = lookup {
                 if let image = Self.decode(cached, edge: decodeEdge, maxWidth: decodeMaxWidth) {
                     return image
@@ -367,7 +439,7 @@ public final class ImagePipeline: Sendable {
             return image
         } catch {
             // Offline or timed out, an expired copy on disk beats a placeholder
-            guard !Task.isCancelled, let stale = lookup.stale else { return nil }
+            guard !Task.isCancelled, let stale = fallbackStale else { return nil }
             return Self.decode(stale.data, edge: decodeEdge, maxWidth: decodeMaxWidth)
         }
     }
@@ -375,15 +447,19 @@ public final class ImagePipeline: Sendable {
     /// For the URL cache to keep, unless it or a larger tier is cached already. The bytes are dropped: `fetch` reads
     /// them back from it.
     @concurrent
-    private func download(_ url: String, edge: Int) async {
-        guard !FileManager.default.fileExists(atPath: Self.keptFile(url, in: keptFolder).path(percentEncoded: false)),
-              let requestURL = Self.requestURL(url, edge: edge)
-        else { return }
+    private func download(_ resolved: ResolvedURL, edge: Int) async {
+        let canonicalKey = resolved.canonicalKey
+        let files = FileManager.default
+        if files.fileExists(atPath: Self.hashedFile(canonicalKey, in: keptFolder).path(percentEncoded: false)) { return }
+        if canonicalKey != resolved.raw, files.fileExists(atPath: Self.hashedFile(resolved.raw, in: keptFolder).path(percentEncoded: false)) {
+            return
+        }
+        guard let requestURL = resolved.requestURL(edge: edge) else { return }
         let cacheRequest = URLRequest(url: requestURL)
         let lookup = Self.cacheLookup(for: cacheRequest, in: cache)
         if case .fresh = lookup { return }
         for tier in Self.largerTiers(than: edge) {
-            guard let tierURL = Self.requestURL(url, edge: tier), tierURL != requestURL else { continue }
+            guard let tierURL = resolved.requestURL(edge: tier), tierURL != requestURL else { continue }
             if case .fresh = Self.cacheLookup(for: URLRequest(url: tierURL), in: cache) { return }
         }
         let wireRequest = Self.request(for: requestURL, prefetch: true)

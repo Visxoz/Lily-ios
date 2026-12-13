@@ -60,9 +60,8 @@ enum AudioChecks {
         return Entry(song: song, stream: stream, item: item)
     }
 
-    /// Each item's buffers must cover it exactly, frame for frame, and follow the one before on the same player
-    /// timeline, with no gap. From `start`, the seek run's index times are rounded, so the switch to the packets
-    /// listed from the file's start may move the frames once, by a few ms.
+    /// Each item's buffers must cover it frame for frame on the same timeline with no gap, a seek run's rounded
+    /// index times may shift frames once by a few ms when switching to the full index.
     private static func play(_ entries: [Entry], from start: Double = 0, _ findings: inout Findings) async throws {
         let playback = OfflineEngine(cache: Live.directory.appending(path: "audio", directoryHint: .isDirectory))
         let items = entries.map(\.item)

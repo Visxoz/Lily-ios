@@ -3,27 +3,48 @@ import os
 
 /// What every catalogue's lookup shares: names as a match compares them, and requests kept to the setting's networks.
 enum MotionLookup {
+    private static let alphanumerics = CharacterSet.alphanumerics
+
     /// The whole credit and each name it joins, never part of one, as "Low" in "Flowers".
     static func credits(_ name: String) -> [String] {
-        [normalised(name)] + name.split { $0 == "," || $0 == "&" }.map { normalised(String($0)) }
+        let whole = normalised(name)
+        guard name.utf8.contains(where: { $0 == UInt8(ascii: ",") || $0 == UInt8(ascii: "&") }) else { return [whole] }
+        return [whole] + name.split { $0 == "," || $0 == "&" }.map { normalised(String($0)) }
     }
 
     static func normalised(_ name: String) -> String {
-        String(folded(name).unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+        let trimmed = stripEditionSuffix(name[...])
+        if trimmed.utf8.allSatisfy({ $0 < 0x80 }) {
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(trimmed.utf8.count)
+            for byte in trimmed.utf8 {
+                if byte >= 48 && byte <= 57 || byte >= 97 && byte <= 122 {
+                    bytes.append(byte)
+                } else if byte >= 65 && byte <= 90 {
+                    bytes.append(byte | 0x20)
+                }
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        return String(folded(trimmed).unicodeScalars.filter(alphanumerics.contains))
     }
 
     /// An album's name as a match compares it, one of only symbols as itself, so ÷ matches only ÷
     static func album(_ name: String) -> String {
         let normalised = normalised(name)
-        return normalised.isEmpty ? folded(name).trimmingCharacters(in: .whitespaces) : normalised
+        return normalised.isEmpty ? folded(stripEditionSuffix(name[...])).trimmingCharacters(in: .whitespaces) : normalised
     }
 
-    private static func folded(_ name: String) -> String {
-        var name = name[...]
+    private static func stripEditionSuffix(_ name: Substring) -> Substring {
+        var name = name
         for suffix in [" - Single", " - EP"] where name.hasSuffix(suffix) {
             name = name.dropLast(suffix.count)
         }
-        return name.folding(options: .diacriticInsensitive, locale: nil).lowercased()
+        return name
+    }
+
+    private static func folded(_ name: Substring) -> String {
+        name.folding(options: .diacriticInsensitive, locale: nil).lowercased()
     }
 
     /// The items surely the song, by title, a credit and the length where known, those on its album first

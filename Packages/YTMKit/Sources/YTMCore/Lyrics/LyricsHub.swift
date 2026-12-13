@@ -61,19 +61,41 @@ public enum LyricsHub {
         _ request: URLRequest, jwt: String, awaiting providers: Set<String>?,
         ignoring ignored: Set<String>
     ) async -> Found? {
-        let bytes: URLSession.AsyncBytes
+        var prepared = request
+        prepared.timeoutInterval = 4
+        prepared.setValue("Lily", forHTTPHeaderField: "User-Agent")
+        let chunks: AsyncThrowingStream<Data, any Error>
         do {
-            guard let answer = try await LyricsSite.stream(request) else { return nil }
-            bytes = answer
+            chunks = try await ThirdParty.shared.chunks(for: prepared)
+        } catch let error as YTMError where error.status == 404 {
+            return nil
         } catch let error as YTMError where error.status == 403 {
             await HubPass.shared.refused(jwt)
             return nil
         } catch {
             return nil
         }
-        // Ends the request when reading stops early.
-        defer { bytes.task.cancel() }
-        return await found(streaming: bytes, awaiting: providers, ignoring: ignored)
+        return await found(streamingChunks: chunks, awaiting: providers, ignoring: ignored)
+    }
+
+    /// Each site's data event as chunks arrive, ending early once nothing still to come can beat what has
+    static func found<Chunks: AsyncSequence>(
+        streamingChunks chunks: Chunks, awaiting providers: Set<String>? = nil,
+        ignoring ignored: Set<String> = []
+    ) async -> Found where Chunks.Element == Data {
+        var events = Events()
+        events.ignored = ignored
+        var event: [UInt8] = []
+        event.reserveCapacity(4096)
+        do {
+            for try await chunk in chunks {
+                if events.feed(chunk, buffer: &event, awaiting: providers) { return events.found }
+            }
+            events.read(bytes: event)
+        } catch {
+            // What came is kept, as each site's lyrics are whole in its own event
+        }
+        return events.found
     }
 
     /// Each site's data event as it comes, not once the slowest answers, read until nothing still to come could be
@@ -82,23 +104,16 @@ public enum LyricsHub {
         streaming bytes: Bytes, awaiting providers: Set<String>? = nil,
         ignoring ignored: Set<String> = []
     ) async -> Found where Bytes.Element == UInt8 {
-        let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
         var events = Events()
         events.ignored = ignored
         var event: [UInt8] = []
         do {
-            for try await byte in bytes where byte != carriageReturn {
-                if byte == newline, event.last == newline {
-                    events.read(String(decoding: event, as: UTF8.self))
-                    event.removeAll(keepingCapacity: true)
-                    if providers.map({ events.answered.isSuperset(of: $0) }) ?? events.isSettled { return events.found }
-                } else {
-                    event.append(byte)
-                }
+            for try await byte in bytes {
+                if events.feed(CollectionOfOne(byte), buffer: &event, awaiting: providers) { return events.found }
             }
-            events.read(String(decoding: event, as: UTF8.self))
+            events.read(bytes: event)
         } catch {
-            // What came is kept: a site's lyrics are whole in its own event.
+            // What came is kept, as each site's lyrics are whole in its own event
         }
         return events.found
     }
@@ -132,9 +147,31 @@ public enum LyricsHub {
             return false
         }
 
+        private static let dataPrefix: [UInt8] = Array("data:".utf8)
+
+        mutating func feed(_ chunk: some Sequence<UInt8>, buffer: inout [UInt8], awaiting providers: Set<String>?) -> Bool {
+            let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
+            for byte in chunk where byte != carriageReturn {
+                if byte == newline, buffer.last == newline {
+                    read(bytes: buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                    if providers.map({ answered.isSuperset(of: $0) }) ?? isSettled { return true }
+                } else {
+                    buffer.append(byte)
+                }
+            }
+            return false
+        }
+
         mutating func read(_ event: String) {
-            let data = event.split(separator: "\n").filter { $0.hasPrefix("data:") }.map { $0.dropFirst(5).drop(while: \.isWhitespace) }.joined()
-            guard let json = try? JSON(data: Data(data.utf8)), let provider = json["provider"].string else { return }
+            read(bytes: Array(event.utf8))
+        }
+
+        mutating func read(bytes event: [UInt8]) {
+            guard let payload = Self.extractData(from: event),
+                  payload.first == UInt8(ascii: "{"),
+                  let json = try? JSON(data: payload), let provider = json["provider"].string
+            else { return }
             answered.insert(provider)
             guard !ignored.contains(provider) else { return }
             let results = json["results"]
@@ -148,6 +185,38 @@ public enum LyricsHub {
             default: nil
             }
             if let lyrics { byProvider[provider] = lyrics }
+        }
+
+        /// Pulls the `data:` payload bytes straight out of an SSE event without decoding to a string first
+        private static func extractData(from event: [UInt8]) -> Data? {
+            let newline: UInt8 = 10
+            var firstSlice: ArraySlice<UInt8>?
+            var joined: [UInt8]?
+            var start = 0
+            let count = event.count
+            while start < count {
+                var end = start
+                while end < count, event[end] != newline { end += 1 }
+                if end - start >= 5, event[start..<(start + 5)].elementsEqual(dataPrefix) {
+                    var bodyStart = start + 5
+                    while bodyStart < end, event[bodyStart] == 0x20 || event[bodyStart] == 0x09 { bodyStart += 1 }
+                    let slice = event[bodyStart..<end]
+                    if joined != nil {
+                        joined?.append(contentsOf: slice)
+                    } else if let existing = firstSlice {
+                        var buffer = [UInt8]()
+                        buffer.reserveCapacity(existing.count + slice.count)
+                        buffer.append(contentsOf: existing)
+                        buffer.append(contentsOf: slice)
+                        joined = buffer
+                    } else {
+                        firstSlice = slice
+                    }
+                }
+                start = end + 1
+            }
+            if let joined { return Data(joined) }
+            return firstSlice.map { Data($0) }
         }
     }
 
@@ -213,7 +282,7 @@ actor HubPass {
         missedUntil.withLock { $0.map { $0 > start } ?? false }
     }
 
-    /// The pass, waiting up to `limit` for one on its way; the check can't be cancelled, so it's never awaited past that
+    /// The pass, waiting up to `limit` for one on its way, as the check can't be cancelled it's never awaited past that
     func pass(within limit: Duration) async -> String? {
         if let jwt = valid, let saved {
             if Self.renewsEarly(saved, now: .now) { renew() }
@@ -256,7 +325,7 @@ actor HubPass {
         noteMiss()
     }
 
-    /// Only while a renewal runs; in back-off what was fetched stands, else a failing check would refetch every play
+    /// Only while a renewal runs, in back-off what was fetched stands, else a failing check would refetch every play
     private func noteMiss() {
         guard renewing else { return }
         let deadline = renewalDeadline

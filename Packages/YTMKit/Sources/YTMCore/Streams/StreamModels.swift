@@ -1,7 +1,7 @@
 import Foundation
 
-/// Low and Normal cap the bitrate for metered connections; High takes the best YouTube offers, 256 kbps Opus with
-/// Premium.
+/// Low and Normal cap the bitrate for metered connections, High takes the best YouTube offers, 256 kbps Opus with
+/// Premium
 public enum AudioQuality: String, Codable, CaseIterable, Hashable, Sendable {
     case low, normal, high
 
@@ -70,7 +70,7 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var webClient: String?
     /// What it was resolved to play as, nil for an upload or a copy kept before this was recorded
     public var asked: StreamAsk?
-    /// Set when `url` is SABR's, which streams the file by request rather than by range; nil once kept
+    /// Set when `url` is SABR's, which streams the file by request rather than by range, nil once kept
     public var sabr: SABRDetails?
     /// True, or nil for a copy kept before every loudness was moved to -14 LKFS
     public var levelled: Bool? = true

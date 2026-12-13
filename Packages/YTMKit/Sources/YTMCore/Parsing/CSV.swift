@@ -12,6 +12,8 @@ enum CSV {
         let quote = UInt8(ascii: "\""), comma = UInt8(ascii: ","), semicolon = UInt8(ascii: ";"), cr = UInt8(ascii: "\r"), lf = UInt8(ascii: "\n")
         return data.withUnsafeBytes { bytes -> Bool in
             var record: [String] = [], field: [UInt8] = []
+            field.reserveCapacity(64)
+            var expectedColumns = 0
             var quoted = false
             func endField() {
                 record.append(String(decoding: field, as: UTF8.self))
@@ -20,8 +22,12 @@ enum CSV {
             /// Whether to read on
             func endRecord() -> Bool {
                 endField()
+                if expectedColumns == 0, record.count > 1 { expectedColumns = min(record.count, 16) }
                 // A new array, as emptying keeps the widest record's room
-                defer { record = [] }
+                defer {
+                    record = []
+                    if expectedColumns > 0 { record.reserveCapacity(expectedColumns) }
+                }
                 guard record != [""] else { return true }
                 return body(record)
             }

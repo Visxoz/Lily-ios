@@ -44,6 +44,7 @@ public actor CastSession {
     private static let launchWait = Duration.seconds(20)
     private static let replyWait = Duration.seconds(3)
     private static let refusals: Set<String> = ["LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST", "INVALID_PLAYER_STATE"]
+    private static let emptyObjectData = Data("{}".utf8)
     private static let unreachable = YTMError(.network, String(localized: "Couldn't reach the Cast device."))
     private static let notLaunched = YTMError(.network, String(localized: "The Cast device didn't open its player."))
 
@@ -67,6 +68,8 @@ public actor CastSession {
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in complete(true) }, queue)
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = 10
+        // Control commands are small interactive frames, so skip Nagle buffering
+        tcp.noDelay = true
         let connection = NWConnection(to: device.endpoint, using: NWParameters(tls: tls, tcp: tcp))
         guard await ready(connection) else {
             connection.cancel()
@@ -85,6 +88,7 @@ public actor CastSession {
 
     private static func ready(_ connection: NWConnection) async -> Bool {
         let (states, changed) = AsyncStream.makeStream(of: NWConnection.State.self)
+        defer { changed.finish() }
         connection.stateUpdateHandler = { changed.yield($0) }
         connection.start(queue: queue)
         // Ends early should the opening task be cancelled
@@ -107,7 +111,8 @@ public actor CastSession {
             }
         }
         reading = Task { [weak self, connection] in
-            while let message = await Self.read(connection) {
+            var reader = Reader()
+            while let message = await reader.next(on: connection) {
                 await self?.handle(message)
             }
             await self?.close(stoppingApp: false)
@@ -118,7 +123,7 @@ public actor CastSession {
                 guard let self, await beat() else { return }
             }
         }
-        send(CastMessage.Namespace.connection, ["type": "CONNECT"], to: CastMessage.receiver)
+        connection.send(content: CastMessage.connectReceiverFrame, completion: .idempotent)
         let launch: [String: Any] = rejoining == nil ? ["type": "LAUNCH", "appId": Self.defaultMediaReceiver] : ["type": "GET_STATUS"]
         request(CastMessage.Namespace.receiver, launch, to: CastMessage.receiver)
         let timeout = Task { [weak self] in
@@ -126,11 +131,25 @@ public actor CastSession {
             await self?.failLaunch()
         }
         defer { timeout.cancel() }
-        try await withCheckedThrowingContinuation { launched = $0 }
+        try await withTaskCancellationHandler {
+            try await self.waitForLaunch()
+        } onCancel: {
+            Task { await self.failLaunch(CancellationError()) }
+        }
     }
 
-    private func failLaunch() {
-        launched?.resume(throwing: Self.notLaunched)
+    private func waitForLaunch() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            if Task.isCancelled {
+                continuation.resume(throwing: CancellationError())
+            } else {
+                launched = continuation
+            }
+        }
+    }
+
+    private func failLaunch(_ error: any Error = CastSession.notLaunched) {
+        launched?.resume(throwing: error)
         launched = nil
     }
 
@@ -173,13 +192,27 @@ public actor CastSession {
 
     /// The receiver's item ids in its queue's order, nil should it not say
     public func itemIDs() async -> [Int]? {
-        guard let request = media(["type": "QUEUE_GET_ITEM_IDS"]) else { return nil }
+        guard !Task.isCancelled, let request = media(["type": "QUEUE_GET_ITEM_IDS"]) else { return nil }
         let timeout = Task { [weak self] in
             try await Task.sleep(for: Self.replyWait)
             await self?.answer(request, nil)
         }
         defer { timeout.cancel() }
-        return await withCheckedContinuation { asked[request] = $0 }
+        return await withTaskCancellationHandler {
+            await self.waitForItemIDs(request)
+        } onCancel: {
+            Task { await self.answer(request, nil) }
+        }
+    }
+
+    private func waitForItemIDs(_ request: Int) async -> [Int]? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[Int]?, Never>) in
+            if Task.isCancelled {
+                continuation.resume(returning: nil)
+            } else {
+                asked[request] = continuation
+            }
+        }
     }
 
     public func setPlaying(_ playing: Bool) {
@@ -248,15 +281,16 @@ public actor CastSession {
         latest.flatMap { $0.id == request ? $0.jump : nil }
     }
 
-    /// Whether commands should name `status`'s media session: not the replaced one ending, though a receiver
-    /// reusing its id for the new song says so by playing on under it
+    /// Whether commands should name `status`'s media session, skipping the replaced one ending unless the receiver
+    /// reused its id and is playing on under it
     static func adopts(_ status: CastMediaStatus, superseded: Int?) -> Bool {
         status.session != superseded || status.state != .idle
     }
 
     private func send(_ namespace: String, _ object: [String: Any], to destination: String) {
-        let message = CastMessage(destination: destination, namespace: namespace, payload: CastMessage.json(object))
-        connection.send(content: message.framed, completion: .idempotent)
+        let payload = (try? JSONSerialization.data(withJSONObject: object)) ?? Self.emptyObjectData
+        let frame = CastMessage.frame(destination: destination, namespace: namespace, payloadBytes: payload)
+        connection.send(content: frame, completion: .idempotent)
     }
 
     /// False once the receiver has left a few pings unanswered, as a dropped Wi-Fi never says so
@@ -265,17 +299,27 @@ public actor CastSession {
             close(stoppingApp: false)
             return false
         }
-        send(CastMessage.Namespace.heartbeat, ["type": "PING"], to: CastMessage.receiver)
+        connection.send(content: CastMessage.pingFrame, completion: .idempotent)
         unanswered += 1
         return true
     }
 
     private func handle(_ message: CastMessage) {
         unanswered = 0
+        // Fast-path heartbeat frames so the 5 s PONG skips JSONSerialization altogether
+        if message.namespace == CastMessage.Namespace.heartbeat {
+            if message.payload.contains(#""PONG""#) { return }
+            if message.payload.contains(#""PING""#) {
+                if message.source == CastMessage.receiver {
+                    connection.send(content: CastMessage.pongReceiverFrame, completion: .idempotent)
+                } else {
+                    send(CastMessage.Namespace.heartbeat, ["type": "PONG"], to: message.source)
+                }
+                return
+            }
+        }
         guard let object = message.object, let type = object["type"] as? String else { return }
         switch (message.namespace, type) {
-        case (CastMessage.Namespace.heartbeat, "PING"):
-            send(CastMessage.Namespace.heartbeat, ["type": "PONG"], to: message.source)
         case (CastMessage.Namespace.receiver, "RECEIVER_STATUS"):
             if let status = CastReceiverStatus(object) { receiverChanged(status) }
         case (CastMessage.Namespace.receiver, "LAUNCH_ERROR"):
@@ -324,19 +368,54 @@ public actor CastSession {
         }
     }
 
-    /// The next text message, nil once the connection ends or sends something no receiver would
-    private static func read(_ connection: NWConnection) async -> CastMessage? {
-        while let header = await receive(4, on: connection), let length = CastMessage.length(ofHeader: header),
-              let body = await receive(length, on: connection) {
-            if let message = CastMessage(body: ArraySlice(body)) { return message }
-        }
-        return nil
-    }
+    /// Buffers socket chunks so header, body and back-to-back messages take one receive call instead of two per frame
+    private struct Reader: Sendable {
+        private var buffer: [UInt8] = []
+        private var cursor = 0
 
-    private static func receive(_ count: Int, on connection: NWConnection) async -> Data? {
-        await withCheckedContinuation { done in
-            connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
-                done.resume(returning: error == nil && data?.count == count ? data : nil)
+        /// The next text message, nil once the connection ends or sends something no receiver would
+        mutating func next(on connection: NWConnection) async -> CastMessage? {
+            while await fill(atLeast: 4, on: connection) {
+                guard let length = CastMessage.length(ofHeader: buffer[cursor..<(cursor + 4)]),
+                      await fill(atLeast: 4 + length, on: connection)
+                else { return nil }
+                let bodyStart = cursor + 4
+                let bodyEnd = bodyStart + length
+                let message = CastMessage(body: buffer[bodyStart..<bodyEnd])
+                cursor = bodyEnd
+                compactIfNeeded()
+                if let message { return message }
+            }
+            return nil
+        }
+
+        private mutating func fill(atLeast needed: Int, on connection: NWConnection) async -> Bool {
+            while buffer.count - cursor < needed {
+                if cursor > 0, cursor == buffer.count {
+                    buffer.removeAll(keepingCapacity: true)
+                    cursor = 0
+                }
+                guard let chunk = await Self.receiveChunk(on: connection) else { return false }
+                buffer.append(contentsOf: chunk)
+            }
+            return true
+        }
+
+        private mutating func compactIfNeeded() {
+            if cursor == buffer.count {
+                buffer.removeAll(keepingCapacity: true)
+                cursor = 0
+            } else if cursor >= 4096, cursor * 2 >= buffer.count {
+                buffer.removeFirst(cursor)
+                cursor = 0
+            }
+        }
+
+        private static func receiveChunk(on connection: NWConnection) async -> Data? {
+            await withCheckedContinuation { done in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: CastMessage.maxLength + 4) { data, _, _, error in
+                    done.resume(returning: error == nil && data?.isEmpty == false ? data : nil)
+                }
             }
         }
     }

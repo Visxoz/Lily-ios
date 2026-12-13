@@ -26,6 +26,18 @@ enum DiscordAPI {
     private static let minRateLimitSeconds = 5.0
     private static let maxRateLimitSeconds = 1800.0
 
+    private struct ExternalAssetRequest: Encodable {
+        let urls: [String]
+    }
+
+    private struct ExternalAssetEntry: Decodable {
+        let path: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case path = "external_asset_path"
+        }
+    }
+
     @concurrent
     static func fetchCurrentUser(accessToken: String, session: URLSession = HTTP.api) async throws -> DiscordUser {
         guard DiscordOAuth.isSafeToken(accessToken) else {
@@ -34,6 +46,7 @@ enum DiscordAPI {
         guard let url = meURL, HTTP.isAllowed(url) else { throw YTMError.blocked }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
+        request.assumesHTTP3Capable = true
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let (data, http) = try await perform(request, session: session)
@@ -58,11 +71,12 @@ enum DiscordAPI {
     @concurrent
     static func lookUpExternalAsset(url: String, accessToken: String, session: URLSession = HTTP.api) async -> AssetLookup {
         guard DiscordOAuth.isSafeToken(accessToken), let endpoint = assetsURL, HTTP.isAllowed(endpoint),
-              let body = try? JSONEncoder().encode(["urls": [url]])
+              let body = try? JSONEncoder().encode(ExternalAssetRequest(urls: [url]))
         else { return .failed }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
+        request.assumesHTTP3Capable = true
         request.httpBody = body
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -70,7 +84,7 @@ enum DiscordAPI {
         guard let (data, http) = try? await HTTP.unredirected(request, session: session) else { return .failed }
         switch http.statusCode {
         case 200..<300:
-            let path = (try? JSON(data: data))?[0]["external_asset_path"].string
+            let path = (try? JSONDecoder().decode([ExternalAssetEntry].self, from: data))?.first?.path
             return path.flatMap(DiscordActivity.assetKey).map(AssetLookup.resolved) ?? .unusable
         case 401:
             return .unauthorised
@@ -89,14 +103,8 @@ enum DiscordAPI {
     }
 
     static func parseRetryAfter(response: HTTPURLResponse, body: Data, now: Date = .now) -> Duration {
-        if let header = response.value(forHTTPHeaderField: "Retry-After") {
-            let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let seconds = Double(trimmed), seconds.isFinite {
-                return clampedRetry(seconds)
-            }
-            if let date = try? Date(trimmed, strategy: HTTP.date) {
-                return clampedRetry(date.timeIntervalSince(now))
-            }
+        if let seconds = HTTP.retryAfterSeconds(in: response, now: now) {
+            return clampedRetry(seconds)
         }
         if let resetAfter = response.value(forHTTPHeaderField: "X-RateLimit-Reset-After"),
            let seconds = Double(resetAfter.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -128,7 +136,7 @@ enum DiscordAPI {
 struct DiscordAssetCache {
     static let failureCooldown: Duration = .seconds(60)
 
-    /// What a frame may carry for some art: its key, text alone because Discord won't proxy it, or nothing until a lookup answers
+    /// What a frame may carry for some art, its key, text alone when Discord won't proxy it, or nothing yet
     enum Artwork: Equatable {
         case key(String)
         case textOnly
@@ -136,7 +144,7 @@ struct DiscordAssetCache {
     }
 
     /// A nil value marks art Discord definitely can't proxy, so it is never asked about again
-    private var keys = LRUCache<String, String?>(limit: 128)
+    private var keys = LRUCache<String, String?>(limit: 256)
     /// One refusal means Discord declines this client, so asking again per song only spends requests
     private(set) var refused = false
     /// Token rotations churn the Keychain and risk invalid_grant, so lookups get one successful one per session

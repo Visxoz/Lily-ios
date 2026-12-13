@@ -148,7 +148,7 @@ enum FieldMasks {
         authenticated ? browseAuthenticated : browseUnauthenticated
     }
 
-    /// Signed-in Home's first page with the mood chips over it; a mood's own feed lists them unread, so takes `browse`
+    /// Signed-in Home's first page with the mood chips over it, a mood's own feed lists them unread, so takes `browse`
     static let homeFeed =
         String(browseAuthenticated.dropLast())
         + ",header.chipCloudRenderer.chips.chipCloudChipRenderer(text\(textPlain),navigationEndpoint.browseEndpoint(browseId,params)))"

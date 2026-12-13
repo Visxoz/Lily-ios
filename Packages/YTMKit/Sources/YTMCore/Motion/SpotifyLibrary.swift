@@ -142,6 +142,7 @@ extension SpotifyCanvas {
         while true {
             try Task.checkCancellation()
             let page = try await fetch(offset)
+            if offset == 0, page.total > 0 { items.reserveCapacity(min(page.total, cap)) }
             items += page.items
             offset += page.read
             let whole = offset >= page.total

@@ -43,7 +43,7 @@ extension YTMusic {
         try await editPlaylist(playlistId, actions: actions)
     }
 
-    /// YouTube refuses an add naming a song the playlist holds, so then only the ones it lacks go; answers how many went
+    /// YouTube refuses an add naming a song the playlist holds, so then only the ones it lacks go, answers how many went
     @concurrent
     public func addMissing(to playlistId: String, videoIds: [String]) async throws -> Int {
         do {
@@ -164,7 +164,7 @@ extension YTMusic {
         try Self.performed(try await edit(saved ? "like/like" : "like/removelike", target, fieldMask: FieldMasks.editResponse))
     }
 
-    /// Whether a song is in the library, read off the menu YouTube's queue gives it; nil when it can't be kept there
+    /// Whether a song is in the library, read off the menu YouTube's queue gives it, nil when it can't be kept there
     @concurrent
     public func songLibrary(videoId: String) async throws -> SongLibrary? {
         let reply = try await edit("music/get_queue", ["videoIds": [try Self.videoId(videoId)]], fieldMask: FieldMasks.songLibrary)
@@ -241,10 +241,13 @@ extension YTMusic {
     }
 }
 
-extension String {
+extension StringProtocol {
     /// YouTube ID characters only, true when empty so callers check length
     package var isYouTubeIDText: Bool {
-        allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) }
+        utf8.allSatisfy { b in
+            (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+                || b == UInt8(ascii: "-") || b == UInt8(ascii: "_")
+        }
     }
 }
 
@@ -271,7 +274,7 @@ extension SongLibrary {
         let content = reply["queueDatas"][0]["content"]
         let plain = content["playlistPanelVideoRenderer"]
         let song = plain.exists ? plain : content["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"]
-        for item in song["menu", "menuRenderer", "items"].array {
+        for item in song["menu", "menuRenderer", "items"].elements {
             let toggle = item["toggleMenuServiceItemRenderer"]
             let removes: Bool
             switch toggle["defaultIcon", "iconType"].string ?? "" {
@@ -299,7 +302,7 @@ extension Rating {
 
     /// From a row's menu, whose like button needn't come first
     init(menu: JSON) {
-        let status = menu["menuRenderer", "topLevelButtons"].array.lazy.compactMap { $0["likeButtonRenderer", "likeStatus"].string }.first
+        let status = menu["menuRenderer", "topLevelButtons"].elements.lazy.compactMap { $0["likeButtonRenderer", "likeStatus"].string }.first
         self = status.flatMap(Rating.init(rawValue:)) ?? .none
     }
 }
@@ -309,7 +312,7 @@ extension PlaylistOption {
     static func list(in reply: JSON) -> [PlaylistOption]? {
         let playlists = reply["contents"][0]["addToPlaylistRenderer", "playlists"]
         guard playlists.isArray else { return nil }
-        return playlists.array.compactMap { item in
+        return playlists.elements.compactMap { item in
             let option = item["playlistAddToOptionRenderer"]
             guard let id = option["playlistId"].string, let title = option["title"].text else { return nil }
             return PlaylistOption(id: id, title: title, contains: option["containsSelectedVideos"].string == "ALL")

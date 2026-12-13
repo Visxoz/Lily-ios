@@ -57,6 +57,9 @@ public final class FileStore: Sendable {
     private let unreadablePlayers = Mutex<[String]?>(nil)
     /// The app version stamped on the unreadable player list, as a later one's trimmer may read those players
     private let build: String?
+    /// Queue-isolated codec instances, only touched on `queue`
+    private let encoder = JSONEncoder()
+    private let queueDecoder = JSONDecoder()
     private static let log = Logger(subsystem: "Lily", category: "FileStore")
 
     /// `directory` is created on the first save.
@@ -101,7 +104,7 @@ public final class FileStore: Sendable {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            Self.log.error("\(file.rawValue, privacy: .public).json could not be read: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("\(file.rawValue, privacy: .public).json could not be read: \(error.localizedDescription, privacy: .private)")
             return nil
         }
     }
@@ -113,13 +116,13 @@ public final class FileStore: Sendable {
         queue.async {
             guard self.isLatest(ticket, for: file) else { return }
             do {
-                guard try url.save(Self.encoder.encode(value), log: Self.log) else { return }
+                guard try url.save(self.encoder.encode(value), log: Self.log) else { return }
                 // An atomic write is a new file without the flag
                 if file.leftOutOfBackups { url.excludeFromBackups() }
                 if let modifiedAt { url.touch(at: modifiedAt) }
                 if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
             } catch {
-                Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .public)")
+                Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .private)")
             }
         }
     }
@@ -160,10 +163,10 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Cached, else this build's list from disk, on `queue`; another build's, or an unstamped older one, is dropped
+    /// Cached, else this build's list from disk, on `queue`, another build's or an unstamped older one is dropped
     private func unreadablePlayerIds() -> [String] {
         if let cached = unreadablePlayers.withLock({ $0 }) { return cached }
-        let saved = (try? Data(contentsOf: url(.playerUnreadable))).flatMap { try? JSONDecoder().decode(UnreadablePlayers.self, from: $0) }
+        let saved = (try? Data(contentsOf: url(.playerUnreadable))).flatMap { try? queueDecoder.decode(UnreadablePlayers.self, from: $0) }
         let ids = saved.flatMap { $0.build == build ? $0.ids : nil } ?? []
         unreadablePlayers.withLock { $0 = ids }
         return ids
@@ -173,6 +176,24 @@ public final class FileStore: Sendable {
     package func excludeFromBackups(_ file: StoreFile) {
         let url = url(file)
         queue.async { url.excludeFromBackups() }
+    }
+
+    private enum ReadResult {
+        case data(Data)
+        case missing
+        case locked
+    }
+
+    /// Reads once on `queue`, checking existence only on failure to tell a locked file from a missing one
+    private func read(_ file: StoreFile) -> ReadResult {
+        let url = url(file)
+        return queue.sync {
+            do {
+                return .data(try Data(contentsOf: url))
+            } catch {
+                return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? .locked : .missing
+            }
+        }
     }
 
     /// There but unreadable as before first unlock, waits for queued saves so call it off the main actor
@@ -186,16 +207,25 @@ public final class FileStore: Sendable {
 
     /// Nil while locked so nothing saves over it, else the file or empty, call it off the main actor
     package func loadUnlessLocked<T: Decodable>(_ type: T.Type, from file: StoreFile, or empty: @autoclosure () -> T) -> T? {
-        isUnreadable(file) ? nil : load(type, from: file) ?? empty()
+        switch read(file) {
+        case .data(let data): return decode(type, from: data, file: file) ?? empty()
+        case .missing: return empty()
+        case .locked: return nil
+        }
     }
 
     /// As loadUnlessLocked, but one that won't decode is set aside first so the next save keeps it
     package func loadSettingAside<T: Decodable>(_ type: T.Type, from file: StoreFile, or empty: @autoclosure () -> T) -> T? {
-        // First, as once unlocked a file stays readable
-        guard !isUnreadable(file) else { return nil }
-        if let value = load(type, from: file) { return value }
-        setAside(file)
-        return empty()
+        switch read(file) {
+        case .data(let data):
+            if let value = decode(type, from: data, file: file) { return value }
+            setAside(file)
+            return empty()
+        case .missing:
+            return empty()
+        case .locked:
+            return nil
+        }
     }
 
     /// Waits for saves already queued, so call it off the main actor
@@ -258,9 +288,6 @@ public final class FileStore: Sendable {
     private func isLatest(_ ticket: UInt64, for file: StoreFile) -> Bool {
         latest.withLock { $0[file] == ticket }
     }
-
-    /// Shared, and only used on `queue`, one encode at a time.
-    private static let encoder = JSONEncoder()
 }
 
 extension Duration {
@@ -312,12 +339,17 @@ extension URL {
     @discardableResult
     package func save(_ data: Data, log: Logger) -> Bool {
         do {
-            try FileManager.default.createDirectory(at: deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: self, options: .atomic)
             return true
         } catch {
-            log.error("\(self.lastPathComponent, privacy: .public) could not be saved: \(error.localizedDescription, privacy: .public)")
-            return false
+            do {
+                try FileManager.default.createDirectory(at: deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: self, options: .atomic)
+                return true
+            } catch {
+                log.error("\(self.lastPathComponent, privacy: .public) could not be saved: \(error.localizedDescription, privacy: .private)")
+                return false
+            }
         }
     }
 }

@@ -8,7 +8,7 @@ public enum AppRelease {
         var etag: String?
         var checkedAt: Date
         var latestTag: String?
-        /// The release's Markdown body; optional so caches from before it still decode
+        /// The release's Markdown body, optional so caches from before it still decode
         var notes: String?
     }
 
@@ -70,7 +70,7 @@ public enum AppRelease {
         return isNewer(tag, than: version)
     }
 
-    /// The latest release's version and notes, from the last check's cache; nil without any.
+    /// The latest release's version and notes, from the last check's cache, nil without any.
     @concurrent
     public static func notes() async -> (version: String, text: String)? {
         notes(cacheFile: cacheFile)
@@ -102,7 +102,7 @@ public enum AppRelease {
             let lines = part.trimmingPrefix("## ").split(separator: "\n", maxSplits: headed ? 1 : 0)
             let text = (headed ? lines.dropFirst() : lines[...]).joined()
                 .replacing(#/(?m)^- /#, with: "• ")
-                // Bracketed, as inline Markdown leaves a bare address as text; not one already a link's target
+                // Bracketed, as inline Markdown leaves a bare address as text, not one already a link's target
                 .replacing(#/(^|[^(<\[])(https?://[^\s<>()]+[^\s<>().,;:!?])/#) { "\($0.1)<\($0.2)>" }
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))

@@ -6,9 +6,9 @@ struct PremiumResolver: Sendable {
     let innerTube: InnerTube
     let player: PlayerScript
 
-    /// Formats only Premium accounts get: 256 kbps Opus and AAC.
+    /// Formats only Premium accounts get, 256 kbps Opus and AAC
     static let premiumItags = [774, 141]
-    /// Web clients that skip PO tokens for Premium accounts, in order of trial.
+    /// Web clients that skip PO tokens for Premium accounts, in order of trial
     static let clients: [ClientProfile] = [.webRemix, .webCreator]
 
     enum Choice: Equatable {
@@ -18,16 +18,16 @@ struct PremiumResolver: Sendable {
         case notPremium
     }
 
-    /// With `anyFormat` (a known Premium account, or the last resort when no client gives plain URLs), a song
-    /// without a Premium stream takes the web client's best within `maxKbps`. Signed out, it takes whatever there is.
+    /// With `anyFormat`, a known Premium account or last resort takes the web client's best within `maxKbps`
     func resolve(videoId: String, signedIn: Bool, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
         let clock = ContinuousClock()
         let started = clock.now
         var errors: [any Error] = []
+        // one client at a time, so a signed-in account only sends a second player request when the first fails
         for client in Self.clients {
             let response: PlayerResponse
             do {
-                // Read either side of the request, so an account switched meanwhile keeps nothing.
+                // Read either side of the request, so an account switched meanwhile keeps nothing
                 let login = if client == .webRemix { await PlayReport.login(innerTube.auth) } else { Int?.none }
                 let json = try await request(videoId: videoId, as: client)
                 response = try PlayerResponse(json: json)
@@ -37,7 +37,7 @@ struct PremiumResolver: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                Logger.premium.info("\(videoId, privacy: .public): \(client.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                Logger.premium.info("\(videoId, privacy: .private), \(client.name, privacy: .public) failed, \(String(describing: error), privacy: .private)")
                 errors.append(error)
                 continue
             }
@@ -45,15 +45,15 @@ struct PremiumResolver: Sendable {
             let itags = response.formats.map(\.itag)
             switch Self.choose(response.formats, signedIn: signedIn, anyFormat: anyFormat, maxKbps: maxKbps) {
             case .notPremium:
-                Logger.premium.info("\(videoId, privacy: .public): \(client.name, privacy: .public) has no Premium version (\(itags, privacy: .public)); playing the free stream")
+                Logger.premium.info("\(videoId, privacy: .private), \(client.name, privacy: .public) has no Premium version (\(itags, privacy: .public)), playing the free stream")
                 return .noPremiumFormats
             case .noAudio:
                 errors.append(StreamResolver.noAudio)
             case .play(let format):
                 let url = try await Self.unscramble(format, with: player)
                 Logger.premium.info("""
-                    \(videoId, privacy: .public): \(client.name, privacy: .public) itag \(format.itag) \
-                    (\(format.bitrate / 1000) kbps) of \(itags, privacy: .public); request \(requested - started, privacy: .public), \
+                    \(videoId, privacy: .private), \(client.name, privacy: .public) itag \(format.itag) \
+                    (\(format.bitrate / 1000) kbps) of \(itags, privacy: .public), request \(requested - started, privacy: .public), \
                     unscramble \(clock.now - requested, privacy: .public)
                     """)
                 var stream = makeStream(
@@ -68,10 +68,9 @@ struct PremiumResolver: Sendable {
         throw StreamResolver.failure(errors.reversed())
     }
 
-    /// Quotes the player's signature timestamp so the URLs match its scrambling. The token path asks signed out.
+    /// Quotes the player's signature timestamp so the URLs match its scrambling, the token path asks signed out
     func request(videoId: String, as client: ClientProfile, authenticated: Bool = true, visitorData: String? = nil) async throws -> JSON {
-        // Not retried: the next client is the retry, so a broken one costs a request rather than the song.
-        // Nor paused by a run of refusals or watched for a sign-out: a song never waits 40 s.
+        // Not retried because the next client is the retry, and never paused or watched so a song never waits 40 s
         let mask = if !authenticated {
             PlayerResponse.sabrFieldMask
         } else if client == .webRemix {
@@ -93,8 +92,7 @@ struct PremiumResolver: Sendable {
            fieldMask: mask, locale: .english)
     }
 
-    /// Premium formats come first, so a song with AAC 141 but no Opus 774 doesn't fall to the free Opus beside them;
-    /// a bitrate cap, which they never fit, goes to the rest. A Premium dub never beats the free original.
+    /// Premium formats come first, a bitrate cap goes to the rest, and a Premium dub never beats the free original
     static func choose(_ formats: [Format], signedIn: Bool, anyFormat: Bool, maxKbps: Int?) -> Choice {
         if signedIn, maxKbps == nil, let format = bestAudio(formats, maxKbps: nil, keep: { premiumItags.contains($0.itag) }) {
             return .play(format)
@@ -125,10 +123,12 @@ struct PremiumResolver: Sendable {
         address: String, signature: (value: String, parameter: String)?, with player: PlayerScript
     ) async throws -> URL {
         guard var parts = URLComponents(string: address) else { throw unreadable }
+        // Reject disallowed hosts before running JavaScriptCore on the query parameters
+        let initial = try allowed(parts.url)
         var query = parts.percentEncodedQueryItems ?? []
         let n = query.firstIndex { $0.name == "n" }
         let challenge = n.flatMap { query[$0].value?.removingPercentEncoding }
-        guard challenge != nil || signature != nil else { return try allowed(parts.url) }
+        guard challenge != nil || signature != nil else { return initial }
         let solved = try await player.solve(n: challenge, signature: signature?.value)
         if let n, let value = solved.n {
             query[n].value = encoded(value)
@@ -151,7 +151,7 @@ struct PremiumResolver: Sendable {
         for pair in form.split(separator: "&") {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             func decode(_ part: Substring) -> String? {
-                part.replacing("+", with: " ").removingPercentEncoding
+                (part.contains("+") ? part.replacing("+", with: " ") : part).removingPercentEncoding
             }
             guard let name = parts.first.flatMap(decode) else { continue }
             fields[name] = parts.count > 1 ? decode(parts[1]) : ""

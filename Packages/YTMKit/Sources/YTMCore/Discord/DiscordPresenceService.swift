@@ -85,7 +85,12 @@ public actor DiscordPresenceService {
     let revokeOAuth: @Sendable (String) async -> Void
     let fetchUser: @Sendable (String) async throws -> DiscordUser
     let lookUpAsset: @Sendable (String, String) async -> DiscordAPI.AssetLookup
-    private let loadSession: @Sendable () -> Session?
+    private enum SessionLoad {
+        case loaded(Session?)
+        case unavailable
+    }
+
+    private let loadSessionState: @Sendable () -> SessionLoad
     private let saveSession: @Sendable (Session?) -> Void
     private let writesSessionHint: Bool
     let now: @Sendable () -> Date
@@ -113,6 +118,9 @@ public actor DiscordPresenceService {
     var pauseGraceExpired = false
 
     var assetCache = DiscordAssetCache()
+    /// Cached validated artwork URL for the last thumbnail so pause, seek and settings changes skip URL parsing
+    private var cachedArtworkSource: String?
+    private var cachedArtworkURL: String?
     /// Only the current track's artwork matters, so one lookup, or its wait for a cooldown, runs at a time
     var assetLookup: (url: String, task: Task<Void, Never>, retryAt: ContinuousClock.Instant?)?
     var assetLookupID: UInt64 = 0
@@ -180,9 +188,7 @@ public actor DiscordPresenceService {
         lookUpAsset: @escaping @Sendable (String, String) async -> DiscordAPI.AssetLookup = { url, accessToken in
             await DiscordAPI.lookUpExternalAsset(url: url, accessToken: accessToken)
         },
-        loadSession: @escaping @Sendable () -> Session? = {
-            Keychain.data(for: DiscordPresenceService.keychainKey).flatMap { try? JSONDecoder().decode(Session.self, from: $0) }
-        },
+        loadSession: (@Sendable () -> Session?)? = nil,
         saveSession: @escaping @Sendable (Session?) -> Void = { session in
             Keychain.set(session.flatMap { try? JSONEncoder().encode($0) }, for: DiscordPresenceService.keychainKey)
         },
@@ -198,7 +204,17 @@ public actor DiscordPresenceService {
         self.revokeOAuth = revokeOAuth
         self.fetchUser = fetchUser
         self.lookUpAsset = lookUpAsset
-        self.loadSession = loadSession
+        if let loadSession {
+            loadSessionState = { .loaded(loadSession()) }
+        } else {
+            loadSessionState = {
+                switch Keychain.read(for: DiscordPresenceService.keychainKey) {
+                case .data(let data): .loaded(try? JSONDecoder().decode(Session.self, from: data))
+                case .missing: .loaded(nil)
+                case .unavailable: .unavailable
+                }
+            }
+        }
         self.saveSession = saveSession
         self.writesSessionHint = writesSessionHint
         self.now = now
@@ -246,7 +262,7 @@ public actor DiscordPresenceService {
         latestTrackObservedAt = track?.capturedAt ?? (track != nil ? now() : nil)
         latestPreferences = preferences
         // Lookups start when the debounce applies, so rapid skips cost one request, but older art stops at once
-        if let lookup = assetLookup, lookup.url != DiscordActivity.artworkURL(from: track?.thumbnail) {
+        if let lookup = assetLookup, lookup.url != resolvedArtworkURL(for: track?.thumbnail) {
             cancelArtworkLookup()
         }
         if track?.id != lastTrackID {
@@ -351,6 +367,14 @@ public actor DiscordPresenceService {
         await disconnectClearingPresence()
     }
 
+    func resolvedArtworkURL(for thumbnail: String?) -> String? {
+        if thumbnail == cachedArtworkSource { return cachedArtworkURL }
+        let resolved = DiscordActivity.artworkURL(from: thumbnail)
+        cachedArtworkSource = thumbnail
+        cachedArtworkURL = resolved
+        return resolved
+    }
+
     func persistSession(_ next: Session?) {
         saveSession(next)
         updateSessionHint(next != nil)
@@ -363,11 +387,17 @@ public actor DiscordPresenceService {
 
     func ensureLoaded() {
         guard !loadedSession else { return }
-        loadedSession = true
-        session = loadSession()
-        updateSessionHint(session != nil)
-        if session != nil, connectionState == .signedOut {
-            setState(.idle)
+        switch loadSessionState() {
+        case .loaded(let found):
+            loadedSession = true
+            session = found
+            updateSessionHint(found != nil)
+            if found != nil, connectionState == .signedOut {
+                setState(.idle)
+            }
+        case .unavailable:
+            // Leave loadedSession false and keep the hint intact so an unlocked retry finds the session
+            break
         }
     }
 

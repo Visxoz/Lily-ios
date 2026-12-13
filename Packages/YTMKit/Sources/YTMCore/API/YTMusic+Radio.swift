@@ -12,7 +12,7 @@ extension YTMusic {
         return try Renderers.queue(in: next, language: locale.hl)
     }
 
-    /// The song itself then about 50 more, as its watch link opens; callers already holding it drop it as a repeat.
+    /// The song itself then about 50 more, as its watch link opens, callers already holding it drop it as a repeat.
     @concurrent
     public func radio(videoId: String) async throws -> [Track] {
         let locale = innerTube.currentLocale()
@@ -66,7 +66,7 @@ extension Renderers {
         }.first
     }
 
-    /// The Related tab's shelves, songs playing with their radio; the artist's About shelf has no section
+    /// The Related tab's shelves, songs playing with their radio, the artist's About shelf has no section
     static func related(in response: JSON, language: String) -> [Section] {
         // Carousels like Windows, as the panel draws no grids
         sections(response["contents", "sectionListRenderer"], context: ItemContext(language: language), mode: .radio, layout: .carousel)

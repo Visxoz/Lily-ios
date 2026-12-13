@@ -76,7 +76,7 @@ extension DiscordPresenceService {
             lastAckAt = monotonicNow()
 
             let outcome = await runSocketSession(socket: socket, socketID: socketID, accessToken: accessToken)
-            // A lookup outliving its socket would run offline or with a rejected token; a stale run leaves the new one's alone
+            // A lookup outliving its socket would run offline or with a rejected token, a stale run leaves the new one's alone
             if isCurrentRun(runID, generation: generation) { cancelArtworkLookup() }
             heartbeatTask?.cancel()
             heartbeatTask = nil
@@ -192,7 +192,7 @@ extension DiscordPresenceService {
                     return .closed(code)
                 }
                 if let close = error as? DiscordSocketClose { return .closed(close.code) }
-                Self.log.warning("Discord gateway receive failed: \(error.localizedDescription)")
+                Self.log.warning("Discord gateway receive failed, \(error.localizedDescription, privacy: .private)")
                 return .failed
             }
             switch DiscordGateway.parse(message, decoder: gatewayDecoder) {
@@ -340,7 +340,8 @@ extension DiscordPresenceService {
     func sleepInterruptibly(for duration: Duration) async {
         guard duration > .zero else { return }
         ensureNetworkWatcherRunning()
-        let task = Task<Void, Never> { _ = try? await Task.sleep(for: duration) }
+        let tolerance = min(duration * 0.05, .seconds(2))
+        let task = Task<Void, Never> { _ = try? await Task.sleep(for: duration, tolerance: tolerance) }
         backoffSleepTask = task
         await awaitTask(task)
         if backoffSleepTask == task { backoffSleepTask = nil }
@@ -353,7 +354,8 @@ extension DiscordPresenceService {
             rateLimitedUntil = nil
             return
         }
-        let task = Task<Void, Never> { _ = try? await Task.sleep(for: remaining) }
+        let tolerance = min(remaining * 0.05, .seconds(2))
+        let task = Task<Void, Never> { _ = try? await Task.sleep(for: remaining, tolerance: tolerance) }
         rateLimitSleepTask = task
         await awaitTask(task)
         if rateLimitSleepTask == task { rateLimitSleepTask = nil }

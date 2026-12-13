@@ -24,13 +24,40 @@ struct JSON: @unchecked Sendable {
         JSON((raw as? NSDictionary)?.object(forKey: key))
     }
 
+    subscript(_ k1: String, _ k2: String) -> JSON {
+        guard let d1 = raw as? NSDictionary, let v1 = d1.object(forKey: k1) as? NSDictionary else { return .missing }
+        return JSON(v1.object(forKey: k2))
+    }
+
+    subscript(_ k1: String, _ k2: String, _ k3: String) -> JSON {
+        guard let d1 = raw as? NSDictionary,
+              let d2 = d1.object(forKey: k1) as? NSDictionary,
+              let d3 = d2.object(forKey: k2) as? NSDictionary
+        else { return .missing }
+        return JSON(d3.object(forKey: k3))
+    }
+
+    subscript(_ k1: String, _ k2: String, _ k3: String, _ k4: String) -> JSON {
+        guard let d1 = raw as? NSDictionary,
+              let d2 = d1.object(forKey: k1) as? NSDictionary,
+              let d3 = d2.object(forKey: k2) as? NSDictionary,
+              let d4 = d3.object(forKey: k3) as? NSDictionary
+        else { return .missing }
+        return JSON(d4.object(forKey: k4))
+    }
+
     subscript(index: Int) -> JSON {
         guard let list = raw as? NSArray, index >= 0, index < list.count else { return .missing }
         return JSON(list.object(at: index))
     }
 
     subscript(path: String...) -> JSON {
-        path.reduce(self) { $0[$1] }
+        var current = raw
+        for key in path {
+            guard let dict = current as? NSDictionary, let next = dict.object(forKey: key) else { return .missing }
+            current = next
+        }
+        return JSON(current)
     }
 
     var exists: Bool { raw != nil && !(raw is NSNull) }
@@ -49,23 +76,62 @@ struct JSON: @unchecked Sendable {
         return (raw as? String).flatMap { Double($0) }
     }
 
-    var array: [JSON] { (raw as? NSArray)?.map(JSON.init) ?? [] }
+    /// Zero-copy view over an underlying `NSArray`
+    struct Elements: RandomAccessCollection {
+        private let list: NSArray?
+
+        init(_ list: NSArray?) {
+            self.list = list
+        }
+
+        var startIndex: Int { 0 }
+        var endIndex: Int { list?.count ?? 0 }
+
+        subscript(position: Int) -> JSON {
+            guard let list else { return .missing }
+            return JSON(list.object(at: position))
+        }
+    }
+
+    var elements: Elements { Elements(raw as? NSArray) }
+
+    var array: [JSON] {
+        guard let list = raw as? NSArray, list.count > 0 else { return [] }
+        let count = list.count
+        var out: [JSON] = []
+        out.reserveCapacity(count)
+        for i in 0..<count {
+            out.append(JSON(list.object(at: i)))
+        }
+        return out
+    }
 
     /// An array's last element, without wrapping the rest.
     var last: JSON { JSON((raw as? NSArray)?.lastObject) }
 
     /// The value of a one-key object, whatever the key: InnerTube wraps items as `{"someRenderer": {...}}`.
     var onlyValue: (key: String, value: JSON)? {
-        guard let dict = raw as? NSDictionary, dict.count == 1,
-              let key = dict.keyEnumerator().nextObject() as? String else { return nil }
-        return (key, JSON(dict.object(forKey: key)))
+        guard let dict = raw as? NSDictionary, dict.count == 1 else { return nil }
+        for (k, v) in dict {
+            guard let key = k as? String else { return nil }
+            return (key, JSON(v))
+        }
+        return nil
+    }
+
+    /// The first of two keys that is present, avoiding variadic array allocation
+    func first(_ first: String, _ second: String) -> JSON {
+        guard let dict = raw as? NSDictionary else { return .missing }
+        if let v1 = dict.object(forKey: first), !(v1 is NSNull) { return JSON(v1) }
+        if let v2 = dict.object(forKey: second), !(v2 is NSNull) { return JSON(v2) }
+        return .missing
     }
 
     /// The first of several keys that is present.
     func first(_ keys: String...) -> JSON {
+        guard let dict = raw as? NSDictionary else { return .missing }
         for key in keys {
-            let value = self[key]
-            if value.exists { return value }
+            if let value = dict.object(forKey: key), !(value is NSNull) { return JSON(value) }
         }
         return .missing
     }
@@ -73,9 +139,18 @@ struct JSON: @unchecked Sendable {
     /// Whether `key` is set anywhere within, at any depth.
     func contains(key: String) -> Bool {
         if let dict = raw as? NSDictionary {
-            return dict[key] != nil || dict.allValues.contains { JSON($0).contains(key: key) }
+            if dict.object(forKey: key) != nil { return true }
+            for (_, value) in dict where JSON(value).contains(key: key) {
+                return true
+            }
+            return false
         }
-        return array.contains { $0.contains(key: key) }
+        if let list = raw as? NSArray {
+            for i in 0..<list.count where JSON(list.object(at: i)).contains(key: key) {
+                return true
+            }
+        }
+        return false
     }
 }
 
@@ -84,11 +159,15 @@ struct JSON: @unchecked Sendable {
 extension JSON {
     /// A text object's words: `{"runs": [{"text": …}]}` or `{"simpleText": …}`.
     var text: String? {
-        if let simple = self["simpleText"].string { return simple }
-        guard let runs = self["runs"].raw as? NSArray, runs.count > 0 else { return string }
+        guard let dict = raw as? NSDictionary else { return raw as? String }
+        if let simple = dict.object(forKey: "simpleText") as? String { return simple }
+        guard let runs = dict.object(forKey: "runs") as? NSArray, runs.count > 0 else { return nil }
+        if runs.count == 1 {
+            return (runs.object(at: 0) as? NSDictionary)?.object(forKey: "text") as? String ?? ""
+        }
         var out = ""
-        for run in runs {
-            if let t = JSON(run)["text"].string { out += t }
+        for i in 0..<runs.count {
+            if let t = (runs.object(at: i) as? NSDictionary)?.object(forKey: "text") as? String { out += t }
         }
         return out
     }
@@ -99,22 +178,39 @@ extension JSON {
 extension Data {
     /// Base64url, padded or not, which `init(base64Encoded:)` can't read.
     init?(base64URLEncoded text: some StringProtocol) {
-        var base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-        self.init(base64Encoded: base64)
+        let utf8 = text.utf8
+        let padding = (4 - utf8.count % 4) % 4
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(utf8.count + padding)
+        for byte in utf8 {
+            switch byte {
+            case UInt8(ascii: "-"): bytes.append(UInt8(ascii: "+"))
+            case UInt8(ascii: "_"): bytes.append(UInt8(ascii: "/"))
+            default: bytes.append(byte)
+            }
+        }
+        for _ in 0..<padding { bytes.append(UInt8(ascii: "=")) }
+        self.init(base64Encoded: Data(bytes))
     }
 
     /// Base64url without padding, as JWTs and PKCE spell it
     func base64URLEncodedString() -> String {
-        let bytes = base64EncodedData().compactMap { byte -> UInt8? in
-            switch byte {
-            case UInt8(ascii: "+"): UInt8(ascii: "-")
-            case UInt8(ascii: "/"): UInt8(ascii: "_")
-            case UInt8(ascii: "="): nil
-            default: byte
+        var encoded = base64EncodedData()
+        var length = encoded.count
+        encoded.withUnsafeMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            while length > 0, ptr[length - 1] == UInt8(ascii: "=") { length -= 1 }
+            for i in 0..<length {
+                let b = ptr[i]
+                if b == UInt8(ascii: "+") {
+                    ptr[i] = UInt8(ascii: "-")
+                } else if b == UInt8(ascii: "/") {
+                    ptr[i] = UInt8(ascii: "_")
+                }
             }
         }
-        return String(decoding: bytes, as: UTF8.self)
+        encoded.count = length
+        return String(decoding: encoded, as: UTF8.self)
     }
 }
 

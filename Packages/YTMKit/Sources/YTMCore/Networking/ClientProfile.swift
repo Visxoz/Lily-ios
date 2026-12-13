@@ -32,6 +32,13 @@ struct ClientProfile: Sendable, Hashable {
     }
 
     func url(_ endpoint: String) -> URL? {
+        let isPlainPath = endpoint.utf8.allSatisfy { b in
+            (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57)
+                || b == UInt8(ascii: "/") || b == UInt8(ascii: "_") || b == UInt8(ascii: "-")
+        }
+        if isPlainPath {
+            return URL(string: "https://\(host)/youtubei/v1/\(endpoint)?prettyPrint=false")
+        }
         var parts = URLComponents()
         parts.scheme = "https"
         parts.host = host

@@ -5,10 +5,12 @@ extension YTMusic {
     @concurrent
     package func isAITagged(videoId: String) async throws -> Bool {
         let id = try Self.videoId(videoId)
-        let next = try await innerTube.post(
-            "next", body: ["videoId": id], client: .androidMusic, authenticated: false, retries: 0,
-            fieldMask: FieldMasks.aiTag, locale: .english
-        )
-        return Renderers.isAITagged(next: next)
+        return try await apiCache.coalesceAITag(for: id) {
+            let next = try await self.innerTube.post(
+                "next", body: ["videoId": id], client: .androidMusic, authenticated: false, retries: 0,
+                fieldMask: FieldMasks.aiTag, locale: .english
+            )
+            return Renderers.isAITagged(next: next)
+        }
     }
 }

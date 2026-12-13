@@ -113,7 +113,7 @@ enum Thumbnail {
     static func pick(_ thumbnails: JSON, edge: Int) -> String? {
         var smallestFitting: (width: Int, url: String)?
         var largest: (width: Int, url: String)?
-        for thumbnail in thumbnails.array {
+        for thumbnail in thumbnails.elements {
             guard let url = thumbnail["url"].string else { continue }
             let width = thumbnail["width"].int ?? 0
             if width >= edge, width < smallestFitting?.width ?? .max { smallestFitting = (width, url) }

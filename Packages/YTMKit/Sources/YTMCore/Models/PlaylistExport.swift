@@ -16,24 +16,57 @@ public enum PlaylistExport: Sendable {
         switch self {
         case .csv:
             // The mark lets Excel read it as UTF-8, the importer skips it
-            var text = "\u{FEFF}" + CSV.record(["Video ID", "Title", "Artist", "Album", "Duration"])
+            var text = ""
+            text.reserveCapacity(tracks.count * 96 + 64)
+            text.append("\u{FEFF}\"Video ID\",\"Title\",\"Artist\",\"Album\",\"Duration\"\r\n")
             for track in tracks {
                 // IDs stay as they are, as they can start with '-'
-                text += CSV.record([
-                    track.id, Self.defused(track.title), Self.defused(track.artistNames), Self.defused(track.album?.name ?? ""),
-                    track.duration.map(Formatting.duration) ?? "",
-                ])
+                Self.appendCSVField(track.id, to: &text)
+                text.append(",")
+                Self.appendCSVField(Self.defused(track.title), to: &text)
+                text.append(",")
+                Self.appendCSVField(Self.defused(track.artistNames), to: &text)
+                text.append(",")
+                Self.appendCSVField(Self.defused(track.album?.name ?? ""), to: &text)
+                text.append(",")
+                Self.appendCSVField(track.duration.map(Formatting.duration) ?? "", to: &text)
+                text.append("\r\n")
             }
             return Data(text.utf8)
         case .m3u8:
-            var text = "#EXTM3U\n"
+            var text = ""
+            text.reserveCapacity(tracks.count * 88 + 16)
+            text.append("#EXTM3U\n")
             for track in tracks {
+                let artists = track.artistNames
+                text.append("#EXTINF:")
+                text.append(String(track.duration ?? -1))
+                text.append(",")
                 // A line break in a name would end the entry early
-                let name = "\(track.artistNames) - \(track.title)".split(whereSeparator: \.isNewline).joined(separator: " ")
-                text += "#EXTINF:\(track.duration ?? -1),\(name)\n\(track.link)\n"
+                if artists.contains(where: \.isNewline) || track.title.contains(where: \.isNewline) {
+                    let name = "\(artists) - \(track.title)".split(whereSeparator: \.isNewline).joined(separator: " ")
+                    text.append(name)
+                } else {
+                    text.append(artists)
+                    text.append(" - ")
+                    text.append(track.title)
+                }
+                text.append("\n")
+                text.append(track.link)
+                text.append("\n")
             }
             return Data(text.utf8)
         }
+    }
+
+    private static func appendCSVField(_ value: String, to out: inout String) {
+        out.append("\"")
+        if value.utf8.contains(UInt8(ascii: "\"")) {
+            out.append(value.replacing("\"", with: "\"\""))
+        } else {
+            out.append(value)
+        }
+        out.append("\"")
     }
 
     /// A leading apostrophe stops a spreadsheet running a name as a formula, one already there is kept through import

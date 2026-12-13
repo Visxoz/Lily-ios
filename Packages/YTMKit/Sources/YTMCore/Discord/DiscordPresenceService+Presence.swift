@@ -51,10 +51,10 @@ extension DiscordPresenceService {
         lookUpMissingArtwork()
     }
 
-    /// Carries the artwork once its key is cached; until a lookup answers for it, the activity is marked as awaiting it
+    /// Carries the artwork once its key is cached, until a lookup answers for it the activity is marked as awaiting it
     private func buildDesiredActivity() -> (DiscordActivity?, Bool) {
         guard let track = presentableTrack else { return (nil, false) }
-        let artwork = DiscordActivity.artworkURL(from: track.thumbnail).map { assetCache.artwork(for: $0) } ?? .textOnly
+        let artwork = resolvedArtworkURL(for: track.thumbnail).map { assetCache.artwork(for: $0) } ?? .textOnly
         let largeImage: String? = if case .key(let key) = artwork { key } else { nil }
         let activity = DiscordActivity.build(
             for: track, preferences: latestPreferences, largeImage: largeImage,
@@ -75,7 +75,7 @@ extension DiscordPresenceService {
         case withhold
     }
 
-    /// A song is never shown without art Discord could proxy: it waits for its lookup, and clears while that cools down
+    /// A song is never shown without art Discord could proxy, waiting for its lookup and clearing while that cools down
     private var outgoing: Outgoing {
         guard awaitingArtwork, desiredActivity != nil else { return .send(desiredActivity) }
         // After a failure the previous song would be stale, so it is cleared until the retry answers
@@ -89,7 +89,7 @@ extension DiscordPresenceService {
 
     /// Keeps one lookup, or one wait for its cooldown, for the current track's unknown art and cancels any other
     func lookUpMissingArtwork() {
-        guard canLookUpArtwork, let url = DiscordActivity.artworkURL(from: presentableTrack?.thumbnail),
+        guard canLookUpArtwork, let url = resolvedArtworkURL(for: presentableTrack?.thumbnail),
               assetCache.artwork(for: url) == .unknown
         else { return cancelArtworkLookup() }
         // A retry whose cooldown has ended starts at once rather than waiting on its sleep
@@ -122,14 +122,14 @@ extension DiscordPresenceService {
         assetLookup = (url, task, retryAt)
     }
 
-    /// False for a superseded lookup; otherwise its wait is over, so an apply must not restart it
+    /// False for a superseded lookup, otherwise its wait is over so an apply must not restart it
     private func beginArtworkLookup(id: UInt64) -> Bool {
         guard id == assetLookupID, !Task.isCancelled else { return false }
         assetLookup?.retryAt = nil
         return true
     }
 
-    /// A 401's replacement: the session's newer token, or one refresh per session forced by this lookup, never by a stale one
+    /// A 401's replacement, either the session's newer token or one refresh per session forced by this lookup
     private func assetTokenReplacing(_ rejected: String, lookupID id: UInt64) async -> RefreshOutcome? {
         guard id == assetLookupID, !Task.isCancelled, let current = session else { return nil }
         if current.accessToken != rejected { return .ready(current.accessToken) }
@@ -152,7 +152,7 @@ extension DiscordPresenceService {
         assetLookupID &+= 1
     }
 
-    /// A cancelled or superseded lookup records nothing; any other answer decides the current song's frame
+    /// A cancelled or superseded lookup records nothing, any other answer decides the current song's frame
     private func finishArtworkLookup(_ result: DiscordAPI.AssetLookup, url: String, id: UInt64) async {
         guard id == assetLookupID, !Task.isCancelled else { return }
         assetLookup = nil

@@ -184,10 +184,16 @@ enum PlayReport {
         return login(cookie)
     }
 
+    private static let cpnAlphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+
     /// A client playback nonce, from the web player's alphabet.
     static func cpn() -> String {
-        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
-        return String((0..<16).map { _ in alphabet[Int.random(in: 0..<alphabet.count)] })
+        String(unsafeUninitializedCapacity: 16) { buf in
+            for i in 0..<16 {
+                buf[i] = cpnAlphabet[Int.random(in: 0..<cpnAlphabet.count)]
+            }
+            return 16
+        }
     }
 }
 
@@ -215,9 +221,11 @@ struct PlayTrackings: Sendable {
         let tracking = player["playbackTracking"]
         guard let login, tracking["videostatsPlaybackUrl", "baseUrl"].string != nil, let raw = tracking.raw,
               !Renderers.answeredSignedOut(player) else { return }
-        kept = kept.filter { now - $0.value.at < Self.freshFor }
-        if kept[videoId] == nil, kept.count >= Self.limit, let oldest = kept.min(by: { $0.value.at < $1.value.at }) {
-            kept[oldest.key] = nil
+        if kept[videoId] == nil, kept.count >= Self.limit {
+            kept = kept.filter { now - $0.value.at < Self.freshFor }
+            if kept.count >= Self.limit, let oldest = kept.min(by: { $0.value.at < $1.value.at }) {
+                kept[oldest.key] = nil
+            }
         }
         // Only the tracking, not the whole answer with its stream URLs.
         kept[videoId] = Kept(player: JSON(NSDictionary(object: raw, forKey: "playbackTracking" as NSString)), login: login, at: now)

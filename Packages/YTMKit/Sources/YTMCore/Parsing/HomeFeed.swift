@@ -60,9 +60,9 @@ enum HomeFeed {
         return (shelves(list, language: language), Renderers.continuation(list))
     }
 
-    /// The first page's mood chips that open another Home feed; any leading elsewhere is left out.
+    /// The first page's mood chips that open another Home feed, any leading elsewhere is left out.
     static func chips(_ response: JSON) -> [HomeChip] {
-        Renderers.sectionList(in: response)["header", "chipCloudRenderer", "chips"].array.compactMap { chip in
+        Renderers.sectionList(in: response)["header", "chipCloudRenderer", "chips"].elements.compactMap { chip in
             let chip = chip["chipCloudChipRenderer"]
             let open = chip["navigationEndpoint", "browseEndpoint"]
             guard open["browseId"].string == "FEmusic_home", let params = open["params"].string, !params.isEmpty,
@@ -85,7 +85,7 @@ enum HomeFeed {
 
     private static func shelves(_ list: JSON, language: String) -> [Section] {
         let context = ItemContext(subtitles: .asShown, musicVideosOnly: true, language: language)
-        return list["contents"].array.compactMap { wrapped -> Section? in
+        return list["contents"].elements.compactMap { wrapped -> Section? in
             guard let kind = wrapped.onlyValue?.key, shelfKinds.contains(kind) else { return nil }
             guard let parsed = Renderers.section(wrapped, context: context) else { return nil }
             switch withKnownTitle(parsed) {
@@ -147,7 +147,7 @@ enum HomeFeed {
             held = []
         }
         for title in shelfOrder {
-            guard !(shown + out).contains(where: { $0.title == title }) else { continue }
+            guard !shown.contains(where: { $0.title == title }), !out.contains(where: { $0.title == title }) else { continue }
             if let index = held.firstIndex(where: { $0.title == title })
                 ?? (done && title == songMixesTitle ? held.firstIndex(where: isUnknownSongs) : nil) {
                 out.append(held.remove(at: index))
@@ -185,7 +185,7 @@ enum HomeFeed {
     }
 
     /// Mixes up to `recentPlays` of `recent` into Speed dial, keeping its length, skipping ones it has, which stay
-    /// where they are; with no Speed dial, makes one of `recentShelf`. Anything in `hidden` stays out of it.
+    /// where they are, with no Speed dial, makes one of `recentShelf`. Anything in `hidden` stays out of it.
     static func addingRecent(_ sections: [Section], recent: [Track], hiding hidden: Set<String> = []) -> [Section] {
         var sections = sections
         let recent = hidden.isEmpty ? recent : recent.filter { !hidden.contains($0.id) }
@@ -199,7 +199,7 @@ enum HomeFeed {
                 let slots = stride(from: recentEvery, to: count, by: recentEvery + 1).prefix(recentPlays)
                 let unpicked = recent.lazy.filter { !picked.contains($0.id) }
                 let fresh = Array(zip(slots, unpicked))
-                // In ascending order, each lands at its final index; YouTube's last picks drop off.
+                // In ascending order, each lands at its final index, YouTube's last picks drop off.
                 for (slot, track) in fresh { shelf.cards.insert(Card(song: track), at: slot) }
                 shelf.cards.removeLast(fresh.count)
                 // More recent plays fill the gaps hidden tiles left, so it doesn't shrink

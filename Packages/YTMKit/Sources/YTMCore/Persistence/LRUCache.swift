@@ -44,12 +44,17 @@ package struct LRUCache<Key: Hashable, Value> {
     package var keys: [Key] {
         var result: [Key] = []
         result.reserveCapacity(index.count)
+        forEach { key, _ in result.append(key) }
+        return result
+    }
+
+    /// Walks every live entry from oldest to newest without copying keys
+    package func forEach(_ body: (Key, Value) -> Void) {
         var cursor = head
         while let slot = cursor {
-            if let entry = nodes[slot].entry { result.append(entry.key) }
+            if let entry = nodes[slot].entry { body(entry.key, entry.value) }
             cursor = nodes[slot].next
         }
-        return result
     }
 
     package mutating func value(for key: Key) -> Value? {

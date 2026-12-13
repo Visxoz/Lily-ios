@@ -57,6 +57,9 @@ final class APICache: Sendable {
     private let ratingInFlight = Joined<RatingKey, RatingShare>()
     private let lyricsBrowseIdInFlight = Joined<String, String?>()
     private let androidLyricsInFlight = Joined<String, YTMusic.AndroidLyricsOutcome>()
+    private let relatedInFlight = Joined<String, [Section]>()
+    private let suggestionsInFlight = Joined<String, [String]>()
+    private let aiTagInFlight = Joined<String, Bool>()
 
     /// Nil means uncached, `.some(nil)` means YouTube confirmed the song has no lyrics tab
     func lyricsBrowseId(for videoId: String) -> String?? {
@@ -191,6 +194,46 @@ final class APICache: Sendable {
             }
             return outcome
         }
+    }
+
+    /// Coalesces concurrent Related-tab `/browse` calls for the same browse ID and locale
+    func coalesceRelated(
+        for browseId: String, locale: ContentLocale,
+        fetch: @escaping @Sendable () async throws -> [Section]
+    ) async throws -> [Section] {
+        let key = Self.localeKey(browseId, locale)
+        return try await relatedInFlight.value(for: key) { [self] in
+            if let cached = self.related(for: browseId, locale: locale) {
+                return cached
+            }
+            let sections = try await fetch()
+            self.storeRelated(sections, for: browseId, locale: locale)
+            return sections
+        }
+    }
+
+    /// Coalesces concurrent search suggestion calls for the same normalised query and locale
+    func coalesceSuggestions(
+        for query: String, locale: ContentLocale,
+        fetch: @escaping @Sendable () async throws -> [String]
+    ) async throws -> [String] {
+        let key = Self.localeKey(SearchShelfKey.normalise(query), locale)
+        return try await suggestionsInFlight.value(for: key) { [self] in
+            if let cached = self.suggestions(for: query, locale: locale) {
+                return cached
+            }
+            let result = try await fetch()
+            self.storeSuggestions(result, for: query, locale: locale)
+            return result
+        }
+    }
+
+    /// Coalesces concurrent AI-label `/next` checks for the same video without caching past the call
+    func coalesceAITag(
+        for videoId: String,
+        fetch: @escaping @Sendable () async throws -> Bool
+    ) async throws -> Bool {
+        try await aiTagInFlight.value(for: videoId, fetch)
     }
 
     /// Drops cached API answers synchronously when locale or account changes

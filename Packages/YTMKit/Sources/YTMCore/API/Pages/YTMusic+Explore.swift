@@ -355,6 +355,8 @@ public struct LibraryArtists: Hashable, Codable, Sendable {
     /// Any name in a credit of several, each run of them tried whole so a name holding a comma or ampersand counts
     func credits(_ credit: String) -> Bool {
         let credit = credit.folded
+        if names.contains(credit) { return true }
+        guard credit.contains(", ") || credit.contains(" & ") else { return false }
         let cuts = (credit.ranges(of: ", ") + credit.ranges(of: " & ")).sorted { $0.lowerBound < $1.lowerBound }
         let starts = [credit.startIndex] + cuts.map(\.upperBound)
         let ends = cuts.map(\.lowerBound) + [credit.endIndex]

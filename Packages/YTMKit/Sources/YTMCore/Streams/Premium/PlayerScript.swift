@@ -115,11 +115,26 @@ struct PlayerScript: Codable, Sendable {
         return nil
     }
 
+    private static let timestampMarkers = [Array("signatureTimestamp:".utf8), Array("sts:".utf8)]
+
     static func signatureTimestamp(in source: [UInt8]) -> Int? {
-        for marker in ["signatureTimestamp:", "sts:"] {
-            guard let start = source.firstRange(of: Array(marker.utf8))?.upperBound else { continue }
-            let digits = source[start...].prefix { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
-            if let value = Int(String(decoding: digits, as: UTF8.self)) { return value }
+        for marker in timestampMarkers {
+            guard let start = source.firstRange(of: marker)?.upperBound else { continue }
+            var value = 0
+            var count = 0
+            var overflow = false
+            for byte in source[start...] {
+                guard byte >= UInt8(ascii: "0"), byte <= UInt8(ascii: "9") else { break }
+                let (mul, mulOverflow) = value.multipliedReportingOverflow(by: 10)
+                let (sum, addOverflow) = mul.addingReportingOverflow(Int(byte - UInt8(ascii: "0")))
+                if mulOverflow || addOverflow {
+                    overflow = true
+                    break
+                }
+                value = sum
+                count += 1
+            }
+            if count > 0, !overflow { return value }
         }
         return nil
     }
@@ -229,7 +244,7 @@ actor PlayerScripts {
             } catch {
                 // A warm-up kept off Low Data Mode fails there, which says nothing of the player
                 if !(speculative && Self.isConstrained(error)) { failed = .now }
-                Logger.premium.error("could not prepare the player: \(error.localizedDescription, privacy: .public)")
+                Logger.premium.error("could not prepare the player, \(error.localizedDescription, privacy: .private)")
                 throw error
             }
         }
@@ -264,6 +279,6 @@ actor PlayerScripts {
 }
 
 extension Logger {
-    /// What the Premium path did, for Console; never cookies or URLs.
+    /// What the Premium path did, for Console, never cookies or URLs
     package static let premium = Logger(subsystem: "Lily", category: "Premium")
 }

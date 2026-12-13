@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import os
+import Synchronization
 
 /// Whole pages kept in Caches to open at once and offline, the oldest going past `limit`, one serial queue ordering reads after writes
 public final class PageStore: Sendable {
@@ -12,9 +13,18 @@ public final class PageStore: Sendable {
         let page: Page
     }
 
+    private struct Tickets {
+        var generation: UInt64 = 0
+        var byFile: [String: UInt64] = [:]
+    }
+
     private let directory: URL
     private let limit: Int
     private let queue = DispatchQueue(label: "Lily.PageStore", qos: .utility)
+    /// Skips overtaken saves and drops pending encodes once removed or cleared
+    private let tickets = Mutex(Tickets())
+    /// Queue-isolated encoder, only touched on `queue`
+    private let encoder = JSONEncoder()
     private static let log = Logger(subsystem: "Lily", category: "PageStore")
 
     /// `directory` is created on the first save
@@ -42,7 +52,7 @@ public final class PageStore: Sendable {
         do {
             return (try decoder.decode(Page.self, from: data), .distantPast)
         } catch {
-            Self.log.error("A saved page could not be read: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("A saved page could not be read: \(error.localizedDescription, privacy: .private)")
             remove(route)
             return nil
         }
@@ -51,16 +61,20 @@ public final class PageStore: Sendable {
     /// Whole pages only, a long playlist's first batch would stand in as a shorter one. `fetchedAt` is the copy's own,
     /// so an edit saved later never renews it
     public func save(_ page: Page, for route: Route, fetchedAt: Date = .now) {
-        guard page.more == nil, let url = url(route) else { return }
+        guard page.more == nil, let name = Self.fileName(for: route) else { return }
+        let url = directory.appending(path: name, directoryHint: .notDirectory)
+        let (generation, ticket) = nextTicket(for: name)
         let envelope = SavedPage(fetchedAt: fetchedAt, page: page.kept)
         queue.async { [directory, limit] in
+            defer { self.finishTicket(ticket, generation: generation, for: name) }
+            guard self.isLatest(ticket, generation: generation, for: name) else { return }
             // Only a new file can take the folder past the limit
             let added = !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
             let data: Data
             do {
-                data = try JSONEncoder().encode(envelope)
+                data = try self.encoder.encode(envelope)
             } catch {
-                Self.log.error("A page could not be saved: \(error.localizedDescription, privacy: .public)")
+                Self.log.error("A page could not be saved: \(error.localizedDescription, privacy: .private)")
                 return
             }
             guard url.save(data, log: Self.log) else { return }
@@ -69,8 +83,13 @@ public final class PageStore: Sendable {
     }
 
     public func remove(_ route: Route) {
-        guard let url = url(route) else { return }
-        queue.async { try? FileManager.default.removeItem(at: url) }
+        guard let name = Self.fileName(for: route) else { return }
+        let (generation, ticket) = nextTicket(for: name)
+        let url = directory.appending(path: name, directoryHint: .notDirectory)
+        queue.async {
+            defer { self.finishTicket(ticket, generation: generation, for: name) }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// Without touching the disk
@@ -80,7 +99,31 @@ public final class PageStore: Sendable {
 
     /// On the queue, so a save already asked for can't bring a page back
     public func removeAll() {
+        tickets.withLock { state in
+            state.generation += 1
+            state.byFile.removeAll(keepingCapacity: false)
+        }
         queue.async { [directory] in try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private func nextTicket(for name: String) -> (generation: UInt64, ticket: UInt64) {
+        tickets.withLock { state in
+            let next = state.byFile[name, default: 0] + 1
+            state.byFile[name] = next
+            return (state.generation, next)
+        }
+    }
+
+    private func isLatest(_ ticket: UInt64, generation: UInt64, for name: String) -> Bool {
+        tickets.withLock { $0.generation == generation && $0.byFile[name] == ticket }
+    }
+
+    private func finishTicket(_ ticket: UInt64, generation: UInt64, for name: String) {
+        tickets.withLock { state in
+            if state.generation == generation, state.byFile[name] == ticket {
+                state.byFile.removeValue(forKey: name)
+            }
+        }
     }
 
     /// After queued saves and removals

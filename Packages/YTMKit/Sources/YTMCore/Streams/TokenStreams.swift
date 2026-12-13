@@ -1,7 +1,7 @@
 import Foundation
 
-/// The free path once YouTube refuses visionOS, ahead of lesser clients: YouTube Music's own web client, signed out, with a PO
-/// token. Its formats come as scrambled URLs, played with the token added, or by SABR alone.
+/// The free path once YouTube refuses visionOS, ahead of lesser clients, using YouTube Music's own web client signed
+/// out with a PO token, playing scrambled URLs with the token added or by SABR alone
 struct TokenStreams: Sendable {
     let innerTube: InnerTube
     let store: FileStore
@@ -47,10 +47,12 @@ struct TokenStreams: Sendable {
         return stream
     }
 
+    private static let tokenAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+
     /// Appended as is, so the signed parameters before it keep their exact escaping
     static func adding(_ token: String, to url: URL) throws -> URL {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let value = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(["-", "_"]))
+              let value = token.addingPercentEncoding(withAllowedCharacters: tokenAllowed)
         else { throw StreamResolver.noAudio }
         parts.percentEncodedQueryItems = (parts.percentEncodedQueryItems ?? []) + [URLQueryItem(name: "pot", value: value)]
         guard let url = parts.url, HTTP.isAllowed(url) else { throw StreamResolver.noAudio }

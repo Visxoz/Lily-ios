@@ -3,7 +3,7 @@ import Foundation
 extension YTMusic {
     static let playlistLimit = 500
 
-    /// An endless RD mix stops at `playlistLimit`; real playlists (Liked music passes 5000) get a backstop past any real one
+    /// An endless RD mix stops at `playlistLimit`, real playlists (Liked music passes 5000) get a backstop past any real one
     static func cap(for id: String) -> Int {
         id.hasPrefix("RD") ? playlistLimit : 50_000
     }
@@ -175,6 +175,7 @@ extension Renderers {
 
     static func playlistVideoIds(_ items: [JSON], seen: inout Set<String>) -> (ids: [String], fetched: Int) {
         var ids: [String] = []
+        ids.reserveCapacity(items.count)
         var fetched = 0
         for item in items {
             let row = item["musicResponsiveListItemRenderer"]

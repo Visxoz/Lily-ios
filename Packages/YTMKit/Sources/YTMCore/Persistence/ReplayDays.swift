@@ -47,11 +47,60 @@ extension ReplayStats {
         return calendar.date(byAdding: .month, value: 1 - monthLimit, to: month) ?? month
     }
 
+    /// Anchors day numbers once for a calendar, using civil-day arithmetic on Gregorian calendars to skip ICU lookups
+    struct DayEpoch {
+        private let calendar: Calendar
+        private let start: Date
+        private let gregorianOrigin: Int?
+
+        init(_ calendar: Calendar) {
+            self.calendar = calendar
+            let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+            self.start = start
+            if calendar.identifier == .gregorian {
+                let parts = calendar.dateComponents([.year, .month, .day], from: start)
+                if let year = parts.year, let month = parts.month, let day = parts.day {
+                    gregorianOrigin = Self.civilDays(year: year, month: month, day: day)
+                } else {
+                    gregorianOrigin = nil
+                }
+            } else {
+                gregorianOrigin = nil
+            }
+        }
+
+        func dayNumber(year: Int?, month: Int?, day: Int?) -> Int? {
+            if let origin = gregorianOrigin, let year, let month, let day,
+               (1...12).contains(month), (1...Self.daysInMonth(year: year, month: month)).contains(day) {
+                let civil = Self.civilDays(year: year, month: month, day: day)
+                // Negative intervals truncate toward zero in Calendar, so only days from the epoch onward match
+                if civil >= origin { return civil - origin }
+            }
+            return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
+                .flatMap { calendar.dateComponents([.day], from: start, to: $0).day }
+        }
+
+        private static func daysInMonth(year: Int, month: Int) -> Int {
+            switch month {
+            case 2: (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
+            case 4, 6, 9, 11: 30
+            default: 31
+            }
+        }
+
+        private static func civilDays(year: Int, month: Int, day: Int) -> Int {
+            let y = month <= 2 ? year - 1 : year
+            let era = (y >= 0 ? y : y - 399) / 400
+            let yoe = y - era * 400
+            let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            return era * 146_097 + doe - 719_468
+        }
+    }
+
     /// Days since a fixed midnight to midday, so a run crosses months and years and a clock change moves none
     static func dayNumber(year: Int?, month: Int?, day: Int?, calendar: Calendar) -> Int? {
-        let start = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
-        return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
-            .flatMap { calendar.dateComponents([.day], from: start, to: $0).day }
+        DayEpoch(calendar).dayNumber(year: year, month: month, day: day)
     }
 
     /// Time from the months' days, songs only while every day's detail is whole

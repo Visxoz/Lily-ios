@@ -29,10 +29,12 @@ public enum LyricsSource: String, CaseIterable, Codable, Sendable {
     /// What each site's lyrics carry as their source, YouTube's vary with who licensed them
     var credit: String { "Source: \(name)" }
 
+    private static let byCredit: [String: LyricsSource] = Dictionary(uniqueKeysWithValues: allCases.map { ($0.credit, $0) })
+
     /// Whose `lyrics` are by their credit, nil for your file's
     public init?(of lyrics: Lyrics) {
         guard lyrics.source != Lyrics.fromFile else { return nil }
-        self = Self.allCases.first { $0.credit == lyrics.source } ?? .youtube
+        self = Self.byCredit[lyrics.source] ?? .youtube
     }
 }
 

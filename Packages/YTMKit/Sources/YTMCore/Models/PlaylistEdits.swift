@@ -57,8 +57,18 @@ extension Page {
     /// Puts what `takeEntries` took back where it was, answering how many, nil when a fresh copy holds them all
     @discardableResult
     public mutating func putEntries(_ taken: [(at: Int, track: Track)]) -> Int? {
-        let put = taken.count(where: { putRow($0.track, by: \.setVideoId, at: $0.at) != nil })
-        guard put > 0 else { return nil }
+        guard !taken.isEmpty else { return nil }
+        let put = editSongs { tracks -> Int? in
+            var existing = Set<String?>(minimumCapacity: tracks.count + taken.count)
+            for track in tracks { existing.insert(track.setVideoId) }
+            var added = 0
+            for entry in taken where existing.insert(entry.track.setVideoId).inserted {
+                tracks.insert(entry.track, at: min(entry.at, tracks.count))
+                added += 1
+            }
+            return added > 0 ? added : nil
+        }
+        guard let put else { return nil }
         recount(put)
         return put
     }
@@ -66,9 +76,10 @@ extension Page {
     /// Later copies of a song, the same video or the same title and artist within 2 s as a video and its song,
     /// live and remix versions are titled apart so stay, only entries are answered as only they can be removed
     public var duplicates: [Track] {
-        var videos = Set<String>()
+        let tracks = headerTracks
+        var videos = Set<String>(minimumCapacity: tracks.count)
         var titled: [String: [Track]] = [:]
-        return headerTracks.filter { track in
+        return tracks.filter { track in
             let title = track.title.folded
             if !videos.insert(track.id).inserted || titled[title]?.contains(where: { Self.sameSong($0, track) }) == true {
                 return track.setVideoId != nil

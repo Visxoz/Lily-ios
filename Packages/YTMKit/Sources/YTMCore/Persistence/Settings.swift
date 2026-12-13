@@ -242,8 +242,8 @@ public struct Settings: Codable, Equatable, Sendable {
         return Self.same(owner, account)
     }
 
-    /// Makes `account`'s pins and folders the ones in use, parking another account's; unclaimed ones go to the first
-    /// account seen.
+    /// Makes `account`'s pins and folders the ones in use, parking another account's, unclaimed ones go to the first
+    /// account seen
     public mutating func keepPins(for account: Account) {
         defer { pinsAccount = account }
         if let owner = pinsAccount {
@@ -316,7 +316,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return pinning
     }
 
-    /// Remembers `id`'s order first, dropping the oldest past the cap; its own order is just forgotten
+    /// Remembers `id`'s order first, dropping the oldest past the cap, its own order is just forgotten
     public mutating func setListSort(_ id: String, by sort: LibrarySort, reversed: Bool) {
         listSorts.removeAll { $0.id == id }
         guard sort != .added || reversed else { return }
@@ -330,23 +330,21 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public init(from decoder: any Decoder) throws {
-        try self.init(from: decoder, over: Settings())
-        // Older versions had the one quality for every network
-        if (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(AudioQuality.self, forKey: .meteredQuality)) == nil {
-            meteredQuality = quality
-        }
+        try self.init(from: decoder, over: Settings(), fallbackMetered: true)
     }
 
     /// Reads each setting on its own over `base`, so one the file lacks or cannot read keeps its value there
-    init(from decoder: any Decoder, over base: Settings) throws {
+    init(from decoder: any Decoder, over base: Settings, fallbackMetered: Bool = false) throws {
         self = base
         let file = try decoder.container(keyedBy: CodingKeys.self)
         file.read(&muted, .muted)
         file.read(&quality, .quality)
-        file.read(&meteredQuality, .meteredQuality)
-        file.read(&normalise, .normalise)
+        // Older versions had the one quality for every network
+        if !file.read(&meteredQuality, .meteredQuality), fallbackMetered {
+            meteredQuality = quality
+        }
         // Older versions kept it as on or off, which is Normal or Off.
-        if let on = try? file.decodeIfPresent(Bool.self, forKey: .normalise) {
+        if !file.read(&normalise, .normalise), let on = try? file.decodeIfPresent(Bool.self, forKey: .normalise) {
             normalise = on ? .normal : .off
         }
         file.read(&crossfade, .crossfade)
@@ -383,9 +381,8 @@ public struct Settings: Codable, Equatable, Sendable {
         if let profiles: [HeadphoneProfile] = file.readEach(.headphoneProfiles) {
             headphoneProfiles = Array(profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles))
         }
-        file.read(&crossfeed, .crossfeed)
         // Older versions kept it as on or off, which is Medium or Off.
-        if let on = try? file.decodeIfPresent(Bool.self, forKey: .crossfeed) {
+        if !file.read(&crossfeed, .crossfeed), let on = try? file.decodeIfPresent(Bool.self, forKey: .crossfeed) {
             crossfeed = on ? .medium : .off
         }
         file.read(&widen, .widen)
@@ -410,9 +407,8 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&look, .look)
         file.read(&accent, .accent)
         file.read(&animatedArt, .animatedArt)
-        file.read(&lyricsTranslation, .lyricsTranslation)
         // Older versions kept it as on or off, on being under each line
-        if let on = try? file.decodeIfPresent(Bool.self, forKey: .lyricsTranslation) {
+        if !file.read(&lyricsTranslation, .lyricsTranslation), let on = try? file.decodeIfPresent(Bool.self, forKey: .lyricsTranslation) {
             lyricsTranslation = on ? .under : .off
         }
         file.read(&lyricsRomanisation, .lyricsRomanisation)
@@ -518,10 +514,13 @@ package struct Readable<Value: Decodable>: Decodable {
 
 extension KeyedDecodingContainer {
     /// Overwrites `value` with the key's when present, readable and `valid`.
-    func read<T: Decodable>(_ value: inout T, _ key: Key, valid: (T) -> Bool = { _ in true }) {
+    @discardableResult
+    func read<T: Decodable>(_ value: inout T, _ key: Key, valid: (T) -> Bool = { _ in true }) -> Bool {
         if let decoded = try? decodeIfPresent(T.self, forKey: key), valid(decoded) {
             value = decoded
+            return true
         }
+        return false
     }
 
     func readOptional<T: Decodable>(_ value: inout T?, _ key: Key, valid: (T) -> Bool) {

@@ -6,14 +6,37 @@ public enum Formatting {
     public static func duration(_ seconds: Int) -> String {
         let seconds = max(seconds, 0)
         let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-        return h > 0 ? "\(h):\(twoDigits(m)):\(twoDigits(s))" : "\(m):\(twoDigits(s))"
+        if h == 0 {
+            return String(unsafeUninitializedCapacity: 5) { buf in
+                var i = 0
+                if m >= 10 {
+                    buf[i] = UInt8(48 + m / 10)
+                    i += 1
+                }
+                buf[i] = UInt8(48 + m % 10)
+                buf[i + 1] = UInt8(ascii: ":")
+                buf[i + 2] = UInt8(48 + s / 10)
+                buf[i + 3] = UInt8(48 + s % 10)
+                return i + 4
+            }
+        }
+        return "\(h):\(twoDigits(m)):\(twoDigits(s))"
     }
 
     /// Language only, so English says 1.2M like YouTube, not British 1.2m
     private static let appLocale = Locale(identifier: InnerTube.appLanguage)
+    private static let compactDecimalStyle = IntegerFormatStyle<Int>(locale: appLocale).notation(.compactName).precision(.fractionLength(0...1))
+    private static let compactWholeStyle = IntegerFormatStyle<Int>(locale: appLocale).notation(.compactName).precision(.fractionLength(0))
+    private static let hoursMinutesStyle = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes], width: .condensedAbbreviated, zeroValueUnits: .show(length: 1))
+    private static let minutesOnlyStyle = Duration.UnitsFormatStyle(allowedUnits: [.minutes], width: .condensedAbbreviated, zeroValueUnits: .show(length: 1))
 
     /// 1234567 → "1.2M", 312000 → "312K".
     static func compact(_ n: Int, locale: Locale = appLocale) -> String {
+        if locale == appLocale {
+            let decimal = n.formatted(compactDecimalStyle)
+            guard decimal.count(where: \.isASCIIDigit) > 3 else { return decimal }
+            return n.formatted(compactWholeStyle)
+        }
         let style = IntegerFormatStyle<Int>(locale: locale).notation(.compactName)
         let decimal = n.formatted(style.precision(.fractionLength(0...1)))
         // Three digits at most, as YouTube shows, units differ by locale
@@ -197,9 +220,9 @@ public enum Formatting {
         String(localized: "\(n) songs")
     }
 
-    /// A card's subtitle with the count `songs` wrote in it moved by `change`, never below none; nil without one
+    /// A card's subtitle with the count `songs` wrote in it moved by `change`, never below none, nil without one
     public static func recountSongs(_ subtitle: String, by change: Int) -> String? {
-        var parts = subtitle.components(separatedBy: " • ")
+        var parts = subtitle.split(separator: " • ", omittingEmptySubsequences: false).map(String.init)
         for (at, part) in parts.enumerated() {
             guard let n = number(part), songs(n) == part else { continue }
             parts[at] = songs(max(0, n + change))
@@ -220,8 +243,7 @@ public enum Formatting {
     static func totalTime(seconds total: Int) -> String? {
         guard total > 0 else { return nil }
         let minutes = (total + 59) / 60
-        let units: Set<Duration.UnitsFormatStyle.Unit> = minutes >= 60 ? [.hours, .minutes] : [.minutes]
-        return Duration.seconds(minutes * 60).formatted(.units(allowed: units, width: .condensedAbbreviated, zeroValueUnits: .show(length: 1)))
+        return Duration.seconds(minutes * 60).formatted(minutes >= 60 ? hoursMinutesStyle : minutesOnlyStyle)
     }
 
     static func length(of tracks: [Track]) -> Int {

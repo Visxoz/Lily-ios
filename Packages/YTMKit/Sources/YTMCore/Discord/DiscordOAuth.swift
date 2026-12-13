@@ -161,6 +161,7 @@ enum DiscordOAuth {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 5
+        request.assumesHTTP3Capable = true
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(DiscordAPI.userAgent, forHTTPHeaderField: "User-Agent")
         // No token_type_hint, since sign-in rollback can revoke an access token
@@ -185,6 +186,7 @@ enum DiscordOAuth {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
+        request.assumesHTTP3Capable = true
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(DiscordAPI.userAgent, forHTTPHeaderField: "User-Agent")
         request.httpBody = HTTP.formEncoded(params)

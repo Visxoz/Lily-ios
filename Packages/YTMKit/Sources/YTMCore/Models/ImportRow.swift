@@ -26,6 +26,7 @@ public struct ImportRow: Hashable, Sendable {
     /// Rows under the first header naming a video ID or title and artist, `cut` past `maxRows`
     public static func rows(in data: Data) -> (rows: [ImportRow], cut: Bool) {
         var columns: Columns?, before = 0, rows: [ImportRow] = [], cut = false
+        rows.reserveCapacity(min(256, maxRows))
         let whole = CSV.forEachRecord(in: data) { record in
             guard let found = columns else {
                 // Older Takeout files put playlist details above the header
@@ -50,30 +51,45 @@ public struct ImportRow: Hashable, Sendable {
         // Plain M3U files are often in Windows' Western encoding
         let text = CSV.utf16(data) ?? String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
             ?? String(decoding: data, as: UTF8.self)
-        let blank = CharacterSet.whitespaces.union(["\u{FEFF}"])
         var rows: [ImportRow] = [], info: (seconds: Double?, name: String)?
+        rows.reserveCapacity(min(256, maxRows))
         for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: blank)
+            let line = Self.trimBlank(raw)
             if m3u, line.hasPrefix("#") {
                 if line.hasPrefix("#EXTINF:") { info = extinf(line.dropFirst(8)) }
                 continue
             }
             guard !line.isEmpty else { continue }
-            let id: String? = if m3u, case .song(let linked, _)? = LinkDestination(line) { linked } else { nil }
+            let id: String? = if m3u, case .song(let linked, _)? = LinkDestination(substring: line) { linked } else { nil }
             // An ID alone is shown as itself, rather than as its link
-            let name = !m3u ? line : info?.name ?? (id == nil ? fileName(line) : "")
+            let name = !m3u ? String(line) : info?.name ?? (id == nil ? fileName(line) : "")
             let seconds = info?.seconds
             info = nil
             let dash = name.range(of: " - ")
-            let (artist, title) = dash.map { (String(name[..<$0.lowerBound]), String(name[$0.upperBound...])) } ?? ("", name)
+            let (artist, title) = dash.map { (Self.trimBlank(name[..<$0.lowerBound]), Self.trimBlank(name[$0.upperBound...])) }
+                ?? (""[...], Self.trimBlank(name[...]))
             guard let row = ImportRow(
-                checking: title.trimmingCharacters(in: blank), artist: artist.trimmingCharacters(in: blank), album: "",
+                checking: String(title), artist: String(artist), album: "",
                 duration: seconds, videoId: id
             ) else { continue }
             guard rows.count < maxRows else { return (rows, true) }
             rows.append(row)
         }
         return (rows, false)
+    }
+
+    private static func trimBlank(_ text: Substring) -> Substring {
+        var slice = text
+        while let first = slice.first, first.isWhitespace || first == "\u{FEFF}" { slice = slice.dropFirst() }
+        while let last = slice.last, last.isWhitespace || last == "\u{FEFF}" { slice = slice.dropLast() }
+        return slice
+    }
+
+    private static func trimWhitespace(_ text: String) -> String {
+        var slice = text[...]
+        while let first = slice.first, first.isWhitespace || first.isNewline { slice = slice.dropFirst() }
+        while let last = slice.last, last.isWhitespace || last.isNewline { slice = slice.dropLast() }
+        return slice.startIndex == text.startIndex && slice.endIndex == text.endIndex ? text : String(slice)
     }
 
     /// `#EXTINF:` then the length, any attributes, a comma and the name
@@ -84,10 +100,15 @@ public struct ImportRow: Hashable, Sendable {
     }
 
     /// "Artist - Title.mp3" from a path or file link
-    private static func fileName(_ line: String) -> String {
-        let path = line.contains("://") ? line.removingPercentEncoding ?? line : line
-        let file = path.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? path
-        guard let dot = file.lastIndex(of: "."), file.distance(from: dot, to: file.endIndex) <= 5 else { return file }
+    private static func fileName(_ line: Substring) -> String {
+        let path: Substring
+        if line.contains("://"), let decoded = line.removingPercentEncoding {
+            path = decoded[...]
+        } else {
+            path = line
+        }
+        let file = path.split { $0 == "/" || $0 == "\\" }.last ?? path
+        guard let dot = file.lastIndex(of: "."), file.distance(from: dot, to: file.endIndex) <= 5 else { return String(file) }
         return String(file[..<dot])
     }
 
@@ -116,17 +137,18 @@ public struct ImportRow: Hashable, Sendable {
     private init?(_ record: [String], _ columns: Columns) {
         func field(_ column: Int?) -> String {
             guard let column, column < record.count else { return "" }
-            return record[column].trimmingCharacters(in: .whitespacesAndNewlines)
+            return Self.trimWhitespace(record[column])
         }
         // Undoes PlaylistExport's defusing, so Lily's own export reads back as it was
         func name(_ column: Int?) -> String {
             let cell = field(column)
             guard cell.hasPrefix("'") else { return cell }
             let rest = String(cell.dropFirst())
-            return PlaylistExport.defused(rest) == cell ? rest.trimmingCharacters(in: .whitespacesAndNewlines) : cell
+            return PlaylistExport.defused(rest) == cell ? Self.trimWhitespace(rest) : cell
         }
         // Exportify escapes commas in names
-        let artist = name(columns.artist).replacingOccurrences(of: "\\,", with: ",")
+        let rawArtist = name(columns.artist)
+        let artist = rawArtist.contains("\\,") ? rawArtist.replacing("\\,", with: ",") : rawArtist
         let duration = Double(field(columns.milliseconds)).map { $0 / 1000 } ?? Formatting.seconds(field(columns.clock)).map { Double($0) }
         self.init(
             checking: name(columns.title), artist: artist, album: name(columns.album), duration: duration,

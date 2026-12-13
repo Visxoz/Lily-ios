@@ -31,7 +31,7 @@ enum StreamChecks {
             }
         }
 
-        // A Cast receiver fetches the URL itself: its own User-Agent, none of our headers, and ranges of its choosing
+        // A Cast receiver fetches the URL itself with its own User-Agent, none of our headers, and ranges of its choosing
         await report.check("stream as a Cast receiver") { findings in
             for song in Live.songs.prefix(2) {
                 let stream = try await Live.api.stream(videoId: song.id, quality: .high)

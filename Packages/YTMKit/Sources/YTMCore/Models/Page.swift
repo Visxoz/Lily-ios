@@ -136,7 +136,7 @@ public struct PageHeader: Codable, Hashable, Sendable {
 
 /// What a page still has to fetch after it shows; `YTMusic.loadMore` fetches one step of it at a time.
 public enum Continuation: Codable, Hashable, Sendable {
-    /// The rest of a long playlist: `seen` entry IDs drop repeats, `fetched` (repeats included) counts against
+    /// The rest of a long playlist, `seen` entry IDs drop repeats, `fetched` (repeats included) counts against
     /// `YTMusic.cap(for:)`, and `followed` tokens end a list whose tokens loop.
     case tracks(token: String, seen: Set<String> = [], fetched: Int = 0, followed: Set<String> = [])
     /// The Home feed's further shelves, with those read but held back until the ones above them in
@@ -148,7 +148,7 @@ public enum Continuation: Codable, Hashable, Sendable {
     case moodShelves(token: String, pagesLeft: Int)
 }
 
-/// A Home mood chip: its label and the params its feed is browsed with.
+/// A Home mood chip, its label and the params its feed is browsed with.
 public struct HomeChip: Codable, Hashable, Sendable {
     public var title: String
     public var params: String
@@ -163,7 +163,7 @@ public struct HomeChip: Codable, Hashable, Sendable {
         chips.firstIndex { $0.params == mood }.map { $0 + 1 } ?? 0
     }
 
-    /// The mood pill `index` leads to from `mood`, nil being Home's own feed; a chip picked again goes back to Home.
+    /// The mood pill `index` leads to from `mood`, nil being Home's own feed, a chip picked again goes back to Home.
     public static func mood(picking index: Int, from mood: String?, in chips: [HomeChip]) -> String? {
         guard index != 0 else { return nil }
         guard index > 0, index <= chips.count else { return mood }
@@ -176,7 +176,7 @@ public struct Page: Codable, Hashable, Sendable {
     public var header: PageHeader?
     public var sections: [Section]
     public var more: Continuation?
-    /// Signed-in Home's mood chips; optional so a Home saved before them still decodes.
+    /// Signed-in Home's mood chips, optional so a Home saved before them still decodes.
     public var chips: [HomeChip]?
 
     public init(header: PageHeader? = nil, sections: [Section], more: Continuation? = nil, chips: [HomeChip]? = nil) {

@@ -26,28 +26,167 @@ struct CastMessage: Equatable, Sendable {
         self.payload = payload
     }
 
+    /// Pre-encoded frames for the 5 s heartbeat and initial receiver connect, avoiding JSON and protobuf work
+    static let pingFrame = CastMessage(destination: receiver, namespace: Namespace.heartbeat, payload: #"{"type":"PING"}"#).framed
+    static let pongReceiverFrame = CastMessage(destination: receiver, namespace: Namespace.heartbeat, payload: #"{"type":"PONG"}"#).framed
+    static let connectReceiverFrame = CastMessage(destination: receiver, namespace: Namespace.connection, payload: #"{"type":"CONNECT"}"#).framed
+
     /// Nil for a binary payload or bytes that aren't a CastMessage
     init?(body: ArraySlice<UInt8>) {
-        guard let fields = Protobuf.fields(of: body),
-              (Protobuf.varint(5, in: fields) ?? 0) == 0,
-              let source = Protobuf.bytes(2, in: fields),
-              let destination = Protobuf.bytes(3, in: fields),
-              let namespace = Protobuf.bytes(4, in: fields),
-              let payload = Protobuf.bytes(6, in: fields)
+        var index = body.startIndex
+        let end = body.endIndex
+        var payloadType: UInt64?
+        var sourceRange: Range<Int>?
+        var destinationRange: Range<Int>?
+        var namespaceRange: Range<Int>?
+        var payloadRange: Range<Int>?
+        while index < end {
+            guard let key = Protobuf.varint(body, &index) else { return nil }
+            let field = key >> 3
+            switch key & 7 {
+            case 0:
+                guard let value = Protobuf.varint(body, &index) else { return nil }
+                if field == 5, payloadType == nil { payloadType = value }
+            case 1:
+                guard end - index >= 8 else { return nil }
+                index += 8
+            case 5:
+                guard end - index >= 4 else { return nil }
+                index += 4
+            case 2:
+                guard let length = Protobuf.varint(body, &index), length <= UInt64(end - index) else { return nil }
+                let start = index
+                index += Int(length)
+                switch field {
+                case 2 where sourceRange == nil: sourceRange = start..<index
+                case 3 where destinationRange == nil: destinationRange = start..<index
+                case 4 where namespaceRange == nil: namespaceRange = start..<index
+                case 6 where payloadRange == nil: payloadRange = start..<index
+                default: break
+                }
+            default:
+                return nil
+            }
+        }
+        guard (payloadType ?? 0) == 0,
+              let sourceRange, let destinationRange, let namespaceRange, let payloadRange
         else { return nil }
-        self.source = String(decoding: source, as: UTF8.self)
-        self.destination = String(decoding: destination, as: UTF8.self)
-        self.namespace = String(decoding: namespace, as: UTF8.self)
-        self.payload = String(decoding: payload, as: UTF8.self)
+        source = String(decoding: body[sourceRange], as: UTF8.self)
+        destination = String(decoding: body[destinationRange], as: UTF8.self)
+        namespace = String(decoding: body[namespaceRange], as: UTF8.self)
+        payload = String(decoding: body[payloadRange], as: UTF8.self)
     }
 
-    /// The protobuf behind its big-endian length, as the socket carries it
+    /// The protobuf behind its big-endian length, written in one allocation as the socket carries it
     var framed: Data {
-        // protocol_version CASTV2_1_0 and payload_type STRING are both 0, but proto2 requires them sent
-        let body = Protobuf.field(1, Int64(0)) + Protobuf.field(2, Data(source.utf8)) + Protobuf.field(3, Data(destination.utf8))
-            + Protobuf.field(4, Data(namespace.utf8)) + Protobuf.field(5, Int64(0)) + Protobuf.field(6, Data(payload.utf8))
-        let length = UInt32(body.count)
-        return Data([UInt8(length >> 24), UInt8(length >> 16 & 0xff), UInt8(length >> 8 & 0xff), UInt8(length & 0xff)]) + body
+        var payload = payload
+        return payload.withUTF8 { bytes in
+            Self.frame(source: source, destination: destination, namespace: namespace, payloadBytes: bytes)
+        }
+    }
+
+    /// Frames raw UTF-8 JSON bytes directly without an intermediate String copy
+    static func frame(
+        source: String = CastMessage.sender, destination: String, namespace: String, payloadBytes: some Collection<UInt8>
+    ) -> Data {
+        var source = source
+        var destination = destination
+        var namespace = namespace
+        return source.withUTF8 { src in
+            destination.withUTF8 { dst in
+                namespace.withUTF8 { ns in
+                    let payloadCount = payloadBytes.count
+                    // protocol_version CASTV2_1_0 and payload_type STRING are both 0, but proto2 requires them sent
+                    let bodyLength = 2
+                        + 1 + varintSize(src.count) + src.count
+                        + 1 + varintSize(dst.count) + dst.count
+                        + 1 + varintSize(ns.count) + ns.count
+                        + 2
+                        + 1 + varintSize(payloadCount) + payloadCount
+                    var framed = Data(count: 4 + bodyLength)
+                    framed.withUnsafeMutableBytes { raw in
+                        guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                        let length = UInt32(bodyLength)
+                        base[0] = UInt8(length >> 24)
+                        base[1] = UInt8((length >> 16) & 0xff)
+                        base[2] = UInt8((length >> 8) & 0xff)
+                        base[3] = UInt8(length & 0xff)
+                        var offset = 4
+                        base[offset] = 0x08
+                        base[offset + 1] = 0x00
+                        offset += 2
+                        writeField(tag: 0x12, src, into: base, at: &offset)
+                        writeField(tag: 0x1A, dst, into: base, at: &offset)
+                        writeField(tag: 0x22, ns, into: base, at: &offset)
+                        base[offset] = 0x28
+                        base[offset + 1] = 0x00
+                        offset += 2
+                        base[offset] = 0x32
+                        offset += 1
+                        writeVarint(payloadCount, into: base, at: &offset)
+                        if payloadCount > 0 {
+                            if let contiguous = payloadBytes as? any ContiguousBytes {
+                                contiguous.withUnsafeBytes { rawPayload in
+                                    if let ptr = rawPayload.baseAddress {
+                                        memcpy(base.advanced(by: offset), ptr, payloadCount)
+                                    }
+                                }
+                                offset += payloadCount
+                            } else {
+                                let copied = payloadBytes.withContiguousStorageIfAvailable { buf -> Bool in
+                                    if let ptr = buf.baseAddress {
+                                        memcpy(base.advanced(by: offset), ptr, payloadCount)
+                                    }
+                                    return true
+                                }
+                                if copied != true {
+                                    for byte in payloadBytes {
+                                        base[offset] = byte
+                                        offset += 1
+                                    }
+                                } else {
+                                    offset += payloadCount
+                                }
+                            }
+                        }
+                    }
+                    return framed
+                }
+            }
+        }
+    }
+
+    private static func varintSize(_ value: Int) -> Int {
+        var remaining = UInt64(value)
+        var size = 1
+        while remaining >= 0x80 {
+            remaining >>= 7
+            size += 1
+        }
+        return size
+    }
+
+    private static func writeVarint(_ value: Int, into base: UnsafeMutablePointer<UInt8>, at offset: inout Int) {
+        var remaining = UInt64(value)
+        while remaining >= 0x80 {
+            base[offset] = UInt8(remaining & 0x7f) | 0x80
+            offset += 1
+            remaining >>= 7
+        }
+        base[offset] = UInt8(remaining)
+        offset += 1
+    }
+
+    private static func writeField(
+        tag: UInt8, _ bytes: UnsafeBufferPointer<UInt8>, into base: UnsafeMutablePointer<UInt8>, at offset: inout Int
+    ) {
+        base[offset] = tag
+        offset += 1
+        writeVarint(bytes.count, into: base, at: &offset)
+        if bytes.count > 0, let ptr = bytes.baseAddress {
+            memcpy(base.advanced(by: offset), ptr, bytes.count)
+            offset += bytes.count
+        }
     }
 
     /// The body's length from a 4-byte header, nil when empty or too long

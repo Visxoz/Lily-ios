@@ -16,7 +16,7 @@ public enum LyricsSearch {
 
     private typealias Site = @Sendable (_ title: String, _ artist: String) async throws -> [Result]
 
-    /// Each searching site, its results listed in this order; a new one is one more line
+    /// Each searching site, its results listed in this order, a new one is one more line
     private static let sites: [Site] = [
         { try await LRCLIB.search(title: $0, artist: $1) },
         { try await NetEase.search(title: $0, artist: $1) },

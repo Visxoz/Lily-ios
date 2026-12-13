@@ -1,30 +1,30 @@
 import Foundation
 
 extension Renderers {
-    /// A wrapped shelf as one section: a track list played as `mode` if it has songs, else cards laid out as `layout`
-    /// or by its kind; nil when empty.
+    /// A wrapped shelf as one section, a track list played as `mode` if it has songs, else cards laid out as `layout`
+    /// or by its kind, nil when empty.
     static func section(
         _ wrapped: JSON, context: ItemContext = ItemContext(), mode: QueueMode = .section, layout: CardLayout? = nil
     ) -> Section? {
         guard let (key, shelf) = wrapped.onlyValue else { return nil }
         let title: String
-        let items: [JSON]
+        let items: JSON.Elements
         var more: Route?
         var shelfLayout = CardLayout.carousel
         switch key {
         case "musicCarouselShelfRenderer", "musicImmersiveCarouselShelfRenderer":
             let header = shelf["header"].onlyValue?.value ?? .missing
             title = header["title"].text ?? ""
-            items = shelf["contents"].array
+            items = shelf["contents"].elements
             let button = header["moreContentButton", "buttonRenderer", "navigationEndpoint"]
-            more = route(button.exists ? button : header["title"].runs.first?["navigationEndpoint"] ?? .missing)
+            more = route(button.exists ? button : header["title", "runs"][0]["navigationEndpoint"])
         case "musicShelfRenderer", "musicPlaylistShelfRenderer":
             title = shelf["title"].text ?? ""
-            items = shelf["contents"].array
+            items = shelf["contents"].elements
             more = route(shelf["bottomEndpoint"])
         case "gridRenderer":
             title = shelf["header", "gridHeaderRenderer", "title"].text ?? ""
-            items = shelf["items"].array
+            items = shelf["items"].elements
             shelfLayout = .grid
         case "musicCardShelfRenderer":
             return topResultCard(shelf, context: context).flatMap { .cards(String(localized: "Top result"), [$0], layout: .top) }
@@ -51,27 +51,27 @@ extension Renderers {
     static func sections(
         _ sectionList: JSON, context: ItemContext = ItemContext(), mode: QueueMode = .section, layout: CardLayout? = nil
     ) -> [Section] {
-        sectionList["contents"].array.compactMap { section($0, context: context, mode: mode, layout: layout) }
+        sectionList["contents"].elements.compactMap { section($0, context: context, mode: mode, layout: layout) }
     }
 
     /// A browse or search response's section list, whichever layout it came in.
     static func sectionList(in response: JSON) -> JSON {
         let contents = response["contents"]
-        // The selected tab, else the first: a library search answers with several
-        let tab = { (renderer: JSON) in
-            let tabs = renderer["tabs"].array
-            let picked = tabs.first { $0["tabRenderer", "selected"].bool == true } ?? tabs.first ?? .missing
+        // The selected tab, else the first, as a library search answers with several
+        func tab(_ renderer: JSON) -> JSON {
+            let tabs = renderer["tabs"].elements
+            guard !tabs.isEmpty else { return .missing }
+            let picked = tabs.first { $0["tabRenderer", "selected"].bool == true } ?? tabs[0]
             return picked["tabRenderer", "content", "sectionListRenderer"]
         }
-        for candidate in [
-            tab(contents["singleColumnBrowseResultsRenderer"]),
-            contents["twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"],
-            tab(contents["tabbedSearchResultsRenderer"]),
-            response["continuationContents", "sectionListContinuation"],
-        ] where candidate.exists {
-            return candidate
-        }
-        return .missing
+        let single = tab(contents["singleColumnBrowseResultsRenderer"])
+        if single.exists { return single }
+        let twoColumn = contents["twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"]
+        if twoColumn.exists { return twoColumn }
+        let search = tab(contents["tabbedSearchResultsRenderer"])
+        if search.exists { return search }
+        let continuation = response["continuationContents", "sectionListContinuation"]
+        return continuation.exists ? continuation : .missing
     }
 
     /// The next-page token of a shelf, grid or section list's unwrapped body.

@@ -51,7 +51,11 @@ extension YTMusic {
     /// Base64 of sane length only, as it goes into an edit
     static func feedbackToken(_ token: String?) -> String? {
         guard let token, (1...1_024).contains(token.utf8.count),
-              token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+/=_-".contains($0)) })
+              token.utf8.allSatisfy({ b in
+                  (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+                      || b == UInt8(ascii: "+") || b == UInt8(ascii: "/") || b == UInt8(ascii: "=")
+                      || b == UInt8(ascii: "_") || b == UInt8(ascii: "-")
+              })
         else { return nil }
         return token
     }

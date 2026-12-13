@@ -22,7 +22,16 @@ public enum AutoEq {
     /// Few enough to lay out at once
     private static let shown = 50
     private static var file: URL { URL.cachesDirectory.appending(path: "autoeq.md", directoryHint: .notDirectory) }
+    private struct CachedList: Sendable {
+        let file: URL
+        let sec: Int
+        let nsec: Int
+        let size: Int64
+        let models: [Model]
+    }
+
     private static let listCalls = Joined<URL, [Model]>()
+    private static let listCache = Mutex<CachedList?>(nil)
     private static let gainCalls = Joined<String, [Float]>()
     private static let gainCache = Mutex(LRUCache<String, [Float]>(limit: 64))
     private static let unreadList = YTMError(.parse, String(localized: "AutoEq's list of headphones couldn't be read."))
@@ -38,22 +47,43 @@ public enum AutoEq {
     @concurrent
     static func models(file: URL, session: URLSession) async throws -> [Model] {
         try await listCalls.value(for: file) {
-            let existing = kept(in: file)
+            let stamp = fileStamp(file)
+            let existing: [Model]?
+            if let stamp, let cached = listCache.withLock({ $0 }),
+               cached.file == file, cached.sec == stamp.sec, cached.nsec == stamp.nsec, cached.size == stamp.size {
+                existing = cached.models
+            } else {
+                existing = kept(in: file)
+                if let existing, let stamp {
+                    listCache.withLock { $0 = CachedList(file: file, sec: stamp.sec, nsec: stamp.nsec, size: stamp.size, models: existing) }
+                }
+            }
             if let existing, file.timeLeft(under: freshFor) > .zero { return existing }
             do {
                 let url = try validatedURL(for: results + "README.md")
-                return try await HTTP.conditionalFile(
+                let loaded = try await HTTP.conditionalFile(
                     at: file, from: url, existing: existing, session: session,
                     allowing: HTTP.githubFiles, limit: listLimit, log: log, unread: unreadList
                 ) { list in
                     let fetched = models(in: list)
                     return fetched.count >= minModels ? fetched : nil
                 }
+                if let updated = fileStamp(file) {
+                    listCache.withLock { $0 = CachedList(file: file, sec: updated.sec, nsec: updated.nsec, size: updated.size, models: loaded) }
+                }
+                return loaded
             } catch {
                 if let existing { return existing }
                 throw error
             }
         }
+    }
+
+    /// Reads mtime and size directly via `stat` so Foundation's `URL` resource cache never holds stale dates
+    private static func fileStamp(_ file: URL) -> (sec: Int, nsec: Int, size: Int64)? {
+        var info = stat()
+        guard stat(file.path(percentEncoded: false), &info) == 0 else { return nil }
+        return (info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec, info.st_size)
     }
 
     /// Ten gains in dB, one per band
@@ -83,7 +113,56 @@ public enum AutoEq {
     public static func search(_ query: String, in models: [Model]) async -> [Model] {
         let query = query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return [] }
-        return Array(models.lazy.filter { $0.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }.prefix(shown))
+        let isASCIIQuery = query.utf8.allSatisfy { $0 < 0x80 }
+        let needle = isASCIIQuery ? query.utf8.map { $0 >= 65 && $0 <= 90 ? $0 | 0x20 : $0 } : []
+        var matches: [Model] = []
+        matches.reserveCapacity(min(shown, models.count))
+        for model in models {
+            let hit: Bool
+            if isASCIIQuery, model.name.utf8.allSatisfy({ $0 < 0x80 }) {
+                hit = containsASCII(model.name, needle: needle)
+            } else {
+                hit = model.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+            if hit {
+                matches.append(model)
+                if matches.count == shown { break }
+            }
+        }
+        return matches
+    }
+
+    private static func containsASCII(_ text: String, needle: [UInt8]) -> Bool {
+        let utf8 = text.utf8
+        let needleCount = needle.count
+        let textCount = utf8.count
+        guard needleCount <= textCount else { return false }
+        let first = needle[0]
+        var start = utf8.startIndex
+        var remaining = textCount
+        while remaining >= needleCount {
+            var byte = utf8[start]
+            if byte >= 65, byte <= 90 { byte |= 0x20 }
+            if byte == first {
+                var i = utf8.index(after: start)
+                var j = 1
+                var matched = true
+                while j < needleCount {
+                    var next = utf8[i]
+                    if next >= 65, next <= 90 { next |= 0x20 }
+                    if next != needle[j] {
+                        matched = false
+                        break
+                    }
+                    utf8.formIndex(after: &i)
+                    j += 1
+                }
+                if matched { return true }
+            }
+            utf8.formIndex(after: &start)
+            remaining -= 1
+        }
+        return false
     }
 
     private static func kept(in file: URL) -> [Model]? {
@@ -107,12 +186,42 @@ public enum AutoEq {
             let name = line[line.index(line.startIndex, offsetBy: 3)..<split.lowerBound]
             let path = line[split.upperBound..<line.index(before: line.endIndex)]
             // Source, rig and model, checked decoded as the server decodes dots
-            guard !name.isEmpty, !path.contains(where: { $0 == " " || $0 == "?" || $0 == "#" }),
-                  let parts = path.removingPercentEncoding?.split(separator: "/", omittingEmptySubsequences: false),
-                  parts.count == 3, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+            guard !name.isEmpty,
+                  !path.utf8.contains(where: { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") })
             else { return nil }
+            if path.utf8.contains(UInt8(ascii: "%")) {
+                guard let unescaped = path.removingPercentEncoding, isValidThreePartPath(unescaped) else { return nil }
+            } else {
+                guard isValidThreePartPath(path) else { return nil }
+            }
             return Model(name: String(name), path: String(path))
         }
+    }
+
+    private static func isValidThreePartPath(_ path: some StringProtocol) -> Bool {
+        let utf8 = path.utf8
+        var parts = 0
+        var partStart = utf8.startIndex
+        var cursor = utf8.startIndex
+        while true {
+            let atEnd = cursor == utf8.endIndex
+            if atEnd || utf8[cursor] == UInt8(ascii: "/") {
+                let len = utf8.distance(from: partStart, to: cursor)
+                if len == 0 { return false }
+                if len == 1, utf8[partStart] == UInt8(ascii: ".") { return false }
+                if len == 2, utf8[partStart] == UInt8(ascii: "."), utf8[utf8.index(after: partStart)] == UInt8(ascii: ".") {
+                    return false
+                }
+                parts += 1
+                if parts > 3 { return false }
+                if atEnd { break }
+                utf8.formIndex(after: &cursor)
+                partStart = cursor
+                continue
+            }
+            utf8.formIndex(after: &cursor)
+        }
+        return parts == 3
     }
 
     /// Octave-wide peaks on Lily's bands, preamp left to the sound unit

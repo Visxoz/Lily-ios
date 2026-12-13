@@ -25,21 +25,28 @@ enum LastFMAPI {
     private static let endpoint = URL(string: "https://ws.audioscrobbler.com/2.0/")
     private static let authPage = "https://www.last.fm/api/auth/"
 
-    /// Adds `api_sig`: the MD5 of every name and value in byte-wise name order, then the secret, as Last.fm requires.
+    /// Adds `api_sig`, the MD5 of every name and value in byte-wise name order, then the secret, as Last.fm requires
     static func sign(_ params: inout Params, secret: String) {
         params.sort { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
-        var md5 = Insecure.MD5()
+        var total = secret.utf8.count
         for (name, value) in params {
-            md5.update(data: Data(name.utf8))
-            md5.update(data: Data(value.utf8))
+            total += name.utf8.count + value.utf8.count
         }
-        md5.update(data: Data(secret.utf8))
-        params.append(("api_sig", md5.finalize().hex))
+        // One contiguous buffer feeds MD5 in a single call instead of hashing 500+ small slices
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(total)
+        for (name, value) in params {
+            bytes.append(contentsOf: name.utf8)
+            bytes.append(contentsOf: value.utf8)
+        }
+        bytes.append(contentsOf: secret.utf8)
+        params.append(("api_sig", Insecure.MD5.hash(data: bytes).hex))
     }
 
     @concurrent
     static func call(_ method: String, _ params: Params = [], keys: Keys, allowsConstrained: Bool = true) async throws -> JSON {
         var params = params
+        params.reserveCapacity(params.count + 4)
         params.append(("method", method))
         params.append(("api_key", keys.apiKey))
         sign(&params, secret: keys.apiSecret)
@@ -106,7 +113,9 @@ enum LastFMAPI {
     }
 
     static func scrobble(_ plays: [Play], session: Session, keys: Keys) async throws -> [String] {
-        var params: Params = [("sk", session.key)]
+        var params: Params = []
+        params.reserveCapacity(1 + plays.count * 5 + 4)
+        params.append(("sk", session.key))
         for (index, play) in plays.enumerated() {
             let suffix = "[\(index)]"
             append(play, suffix: suffix, to: &params)

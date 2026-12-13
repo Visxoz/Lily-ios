@@ -50,8 +50,11 @@ public actor GoogleAuth {
     /// What tells a login apart, first found first; sign-in waits for one, as Windows's google_sign_in.rs.
     public static let loginCookies = ["SAPISID", "__Secure-3PAPISID"]
 
-    /// Whether session cookies and renewal timestamps are backed by the Keychain; false for isolated tests
+    /// Whether session cookies and renewal timestamps are backed by the Keychain, false for isolated tests
     private let persists: Bool
+    private let encoder = JSONEncoder()
+    /// Reuses the derived Authorization header across requests landing in the same second
+    private var cachedAuth: (cookie: String, origin: String, time: Int, header: String?)?
 
     /// Read lazily, on this actor rather than whichever thread made the instance.
     private lazy var saved: Sessions = persists ? Self.loadSessions() : Sessions()
@@ -115,6 +118,7 @@ public actor GoogleAuth {
         let session = Session(id: UUID(), cookie: header)
         saved.list.append(session)
         saved.active = session.id
+        cachedAuth = nil
         persist()
         // Fresh cookies need no renewal for the first interval
         noteRenewal()
@@ -129,6 +133,7 @@ public actor GoogleAuth {
     public func remove(_ id: UUID) {
         saved.list.removeAll { $0.id == id }
         if saved.active == id { saved.active = saved.list.first?.id }
+        cachedAuth = nil
         persist()
     }
 
@@ -136,11 +141,12 @@ public actor GoogleAuth {
     public func activate(_ id: UUID) -> Bool {
         guard saved.active != id, saved.list.contains(where: { $0.id == id }) else { return false }
         saved.active = id
+        cachedAuth = nil
         persist()
         return true
     }
 
-    /// Acts as the brand channel `page` on the active login, or its own channel for nil; false when nothing changed.
+    /// Acts as the brand channel `page` on the active login, or its own channel for nil, false when nothing changed.
     public func choose(page: String?) -> Bool {
         guard let index = activeIndex, page.map(Self.isPageID) != false, saved.list[index].page != page else { return false }
         saved.list[index].page = page
@@ -166,7 +172,7 @@ public actor GoogleAuth {
     private var activeIndex: Int? { saved.list.firstIndex { $0.id == saved.active } }
 
     private func persist() {
-        guard persists, let data = try? JSONEncoder().encode(saved) else { return }
+        guard persists, let data = try? encoder.encode(saved) else { return }
         Keychain.set(data, for: Self.sessionsKey)
     }
 
@@ -181,7 +187,7 @@ public actor GoogleAuth {
         return migrated
     }
 
-    /// Unreadable reads as signed out; cookies pruned, bad page IDs dropped and a lost active login replaced.
+    /// Unreadable reads as signed out, cookies pruned, bad page IDs dropped and a lost active login replaced.
     static func sessions(from data: Data) -> Sessions {
         guard var sessions = try? JSONDecoder().decode(Sessions.self, from: data) else { return Sessions() }
         for index in sessions.list.indices {
@@ -205,8 +211,16 @@ public actor GoogleAuth {
     /// Nil when signed out.
     func headers(origin: String) -> [String: String]? {
         guard let cookie else { return nil }
+        let now = Int(Date.now.timeIntervalSince1970)
+        let authHeader: String?
+        if let cachedAuth, cachedAuth.cookie == cookie, cachedAuth.origin == origin, cachedAuth.time == now {
+            authHeader = cachedAuth.header
+        } else {
+            authHeader = Self.authorization(cookie: cookie, origin: origin, time: now)
+            cachedAuth = (cookie, origin, now, authHeader)
+        }
         var headers = ["Cookie": cookie, "X-Goog-AuthUser": "0", "X-Origin": origin, "Origin": origin]
-        headers["Authorization"] = Self.authorization(cookie: cookie, origin: origin, time: Int(Date.now.timeIntervalSince1970))
+        headers["Authorization"] = authHeader
         return headers
     }
 
@@ -220,6 +234,7 @@ public actor GoogleAuth {
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: url)
         guard let merged = Self.merge(stored, setting: cookies, now: .now), let index = activeIndex else { return }
         saved.list[index].cookie = merged
+        cachedAuth = nil
         persist()
     }
 
@@ -304,19 +319,78 @@ public actor GoogleAuth {
         }
     }
 
-    /// Per session cookie, `SCHEME <time>_<sha1("<time> <cookie> <origin>")>`, space-separated; SAPISIDHASH falls
+    private static let sapisidBytes = Array("SAPISID".utf8)
+    private static let p1Bytes = Array("__Secure-1PAPISID".utf8)
+    private static let p3Bytes = Array("__Secure-3PAPISID".utf8)
+    private static let spaceByte: [UInt8] = [UInt8(ascii: " ")]
+
+    /// Per session cookie, `SCHEME <time>_<sha1("<time> <cookie> <origin>")>`, space-separated, SAPISIDHASH falls
     /// back to the 3P cookie.
     static func authorization(cookie: String, origin: String, time: Int) -> String? {
-        let schemes: [(String, Substring?)] = [
-            ("SAPISIDHASH", login(cookie)),
-            ("SAPISID1PHASH", value("__Secure-1PAPISID", in: cookie)),
-            ("SAPISID3PHASH", value("__Secure-3PAPISID", in: cookie)),
-        ]
-        let parts = schemes.compactMap { scheme, id -> String? in
-            guard let id else { return nil }
-            let digest = Insecure.SHA1.hash(data: Data("\(time) \(id) \(origin)".utf8))
-            return "\(scheme) \(time)_\(digest.hex)"
+        var cookieCopy = cookie
+        var originCopy = origin
+        let timeText = String(time)
+        var timeCopy = timeText
+        return cookieCopy.withUTF8 { bytes in
+            var sapisid: Range<Int>?
+            var p1: Range<Int>?
+            var p3: Range<Int>?
+            let count = bytes.count
+            var i = 0
+            while i < count {
+                while i < count, bytes[i] == UInt8(ascii: " ") { i += 1 }
+                let nameStart = i
+                var eq = -1
+                while i < count, bytes[i] != UInt8(ascii: ";") {
+                    if eq < 0, bytes[i] == UInt8(ascii: "=") { eq = i }
+                    i += 1
+                }
+                let valueEnd = i
+                if eq > nameStart {
+                    let nameSlice = bytes[nameStart..<eq]
+                    let valueRange = (eq + 1)..<valueEnd
+                    if sapisid == nil, nameSlice.elementsEqual(sapisidBytes) {
+                        sapisid = valueRange
+                    } else if p1 == nil, nameSlice.elementsEqual(p1Bytes) {
+                        p1 = valueRange
+                    } else if p3 == nil, nameSlice.elementsEqual(p3Bytes) {
+                        p3 = valueRange
+                    }
+                    if sapisid != nil, p1 != nil, p3 != nil { break }
+                }
+                i += 1
+            }
+            let primary = sapisid ?? p3
+            guard primary != nil || p1 != nil || p3 != nil else { return nil }
+            let rawBytes = UnsafeRawBufferPointer(bytes)
+            return timeCopy.withUTF8 { timeBuf in
+                let rawTime = UnsafeRawBufferPointer(timeBuf)
+                return originCopy.withUTF8 { originBuf in
+                    let rawOrigin = UnsafeRawBufferPointer(originBuf)
+                    var out = ""
+                    out.reserveCapacity(192)
+                    func appendPart(_ scheme: String, _ range: Range<Int>?) {
+                        guard let range else { return }
+                        var sha = Insecure.SHA1()
+                        sha.update(bufferPointer: rawTime)
+                        sha.update(data: spaceByte)
+                        sha.update(bufferPointer: UnsafeRawBufferPointer(rebasing: rawBytes[range]))
+                        sha.update(data: spaceByte)
+                        sha.update(bufferPointer: rawOrigin)
+                        let digest = sha.finalize()
+                        if !out.isEmpty { out.append(" ") }
+                        out.append(scheme)
+                        out.append(" ")
+                        out.append(timeText)
+                        out.append("_")
+                        out.append(digest.hex)
+                    }
+                    appendPart("SAPISIDHASH", primary)
+                    appendPart("SAPISID1PHASH", p1)
+                    appendPart("SAPISID3PHASH", p3)
+                    return out.isEmpty ? nil : out
+                }
+            }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }

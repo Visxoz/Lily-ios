@@ -123,7 +123,7 @@ extension Account {
 }
 
 extension AccountChannel {
-    /// `actions[].getMultiPageMenuAction.menu.multiPageMenuRenderer.sections[]` down to each `accountItem`; disabled
+    /// `actions[].getMultiPageMenuAction.menu.multiPageMenuRenderer.sections[]` down to each `accountItem`, disabled
     /// ones and any with an odd page ID are left out.
     static func list(in response: JSON) -> [AccountChannel] {
         let items = response["actions"].array

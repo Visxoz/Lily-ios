@@ -64,7 +64,7 @@ extension YTMusic {
 }
 
 extension Section {
-    /// Search pages repeat items YouTube already sent, so `unique` adds only unseen ids; false when nothing went in.
+    /// Search pages repeat items YouTube already sent, so `unique` adds only unseen ids, false when nothing went in.
     @discardableResult
     mutating func append(_ items: [JSON], context: ItemContext, unique: Bool = false) -> Bool {
         guard !items.isEmpty else { return false }
@@ -83,8 +83,9 @@ extension Section {
     private static func add<Item: Identifiable>(_ new: [Item], to list: inout [Item], unique: Bool) -> Bool {
         let count = list.count
         if unique {
-            var seen = Set(list.map(\.id))
-            list += new.filter { seen.insert($0.id).inserted }
+            var seen = Set<Item.ID>(minimumCapacity: list.count + new.count)
+            for item in list { seen.insert(item.id) }
+            for item in new where seen.insert(item.id).inserted { list.append(item) }
         } else {
             list += new
         }

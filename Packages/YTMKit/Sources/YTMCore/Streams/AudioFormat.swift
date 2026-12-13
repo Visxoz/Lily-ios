@@ -56,14 +56,17 @@ struct PlayerResponse: Sendable {
     /// Signed-in webRemix answers also carry play-report URLs and the session check, without SABR fields
     static let premiumFieldMask = "\(premiumFormatMask),\(PlayReport.fieldMask)"
 
+    private static let transientReasons = ["try again", "content isn", "content is not", "this app"]
+    private static let lastingLoginReasons = ["your age", "age-restricted", "inappropriate", "private"]
+
     /// English words tell an age gate from the bot check sharing its status,
     /// and try again later or content isn't available mean throttling, or a client YouTube stopped serving
     static func lasting(_ status: String, _ words: String) -> Bool {
         let reason = words.lowercased()
-        guard !["try again", "content isn", "content is not", "this app"].contains(where: { reason.contains($0) }) else { return false }
+        guard !transientReasons.contains(where: { reason.contains($0) }) else { return false }
         return switch status {
         case "ERROR", "UNPLAYABLE", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED": true
-        case "LOGIN_REQUIRED": ["your age", "age-restricted", "inappropriate", "private"].contains { reason.contains($0) }
+        case "LOGIN_REQUIRED": lastingLoginReasons.contains { reason.contains($0) }
         default: false
         }
     }
@@ -113,19 +116,40 @@ struct Format: Sendable, Hashable {
         isOriginal = xtags.map(Self.isOriginal) ?? false
     }
 
-    /// A stereo mix the decoders play: not a dynamic-range compressed variant or surround.
+    /// A stereo mix the decoders play, not a dynamic-range compressed variant or surround
     var isPlain: Bool {
         !isDrc && channels.map { $0 <= 2 } ?? true
     }
 
+    private static let acontBytes = Array("acont".utf8)
+    private static let originalBytes = Array("original".utf8)
+    private static let acontOriginalBytes = Array("acont=original".utf8)
+
     /// As text, or the usual base64url protobuf of repeated `{1: key, 2: value}` pairs
     private static func isOriginal(_ xtags: String) -> Bool {
-        if xtags.split(whereSeparator: { ":,;&".contains($0) }).contains("acont=original") { return true }
+        guard !xtags.isEmpty else { return false }
+        let utf8 = xtags.utf8
+        // Base64url tags never contain '=', so skip text scanning for the common wire form
+        if utf8.contains(UInt8(ascii: "=")) {
+            var start = utf8.startIndex
+            while start < utf8.endIndex {
+                var end = start
+                while end < utf8.endIndex {
+                    let byte = utf8[end]
+                    if byte == UInt8(ascii: ":") || byte == UInt8(ascii: ",") || byte == UInt8(ascii: ";") || byte == UInt8(ascii: "&") {
+                        break
+                    }
+                    utf8.formIndex(after: &end)
+                }
+                if utf8[start..<end].elementsEqual(acontOriginalBytes) { return true }
+                start = end < utf8.endIndex ? utf8.index(after: end) : end
+            }
+        }
         guard let data = Data(base64URLEncoded: xtags), let pairs = Protobuf.fields(of: ArraySlice(data)) else { return false }
         return pairs.contains { field in
             guard field.number == 1, case .bytes(let pair) = field.value, let entry = Protobuf.fields(of: pair) else { return false }
-            return Protobuf.bytes(1, in: entry)?.elementsEqual("acont".utf8) == true
-                && Protobuf.bytes(2, in: entry)?.elementsEqual("original".utf8) == true
+            return Protobuf.bytes(1, in: entry)?.elementsEqual(acontBytes) == true
+                && Protobuf.bytes(2, in: entry)?.elementsEqual(originalBytes) == true
         }
     }
 
@@ -138,17 +162,67 @@ struct Format: Sendable, Hashable {
 }
 
 /// Opus before AAC, the best within `maxKbps` or the lowest, scrambled ones counting for the Premium path's 774 and 141
-/// The free path takes only a plain URL, `overSABR` any format; `keep` narrows them, the track still picked from all
+/// The free path takes only a plain URL, `overSABR` any format, `keep` narrows them while the track is picked from all
 func bestAudio(_ formats: [Format], maxKbps: Int?, overSABR: Bool = false, keep: (Format) -> Bool = { _ in true }) -> Format? {
-    let usable = { (format: Format) in overSABR || format.url != nil || format.signatureCipher != nil }
-    let wanted = wantedTrack(formats, usable: usable)
-    func pick(_ codec: AudioCodec) -> Format? {
-        let candidates = formats.filter { $0.codec == codec && keep($0) && usable($0) && wanted($0) }
-        let within = maxKbps.map { kbps in candidates.filter { $0.bitrate <= kbps * 1000 } } ?? candidates
-        return within.max { ($0.bitrate, $0.itag) < ($1.bitrate, $1.itag) }
-            ?? candidates.min { $0.bitrate < $1.bitrate }
+    var hasOriginal = false
+    for index in formats.indices {
+        guard formats[index].codec != nil, formats[index].isPlain, formats[index].isOriginal else { continue }
+        if overSABR || formats[index].url != nil || formats[index].signatureCipher != nil {
+            hasOriginal = true
+            break
+        }
     }
-    return pick(.opus) ?? pick(.aac)
+    let maxBps = maxKbps.map { $0 * 1000 }
+    // Track indices so the loop never copies or retains 120-byte Format structs per element
+    var opusWithin: Int?
+    var opusLowest: Int?
+    var aacWithin: Int?
+    var aacLowest: Int?
+
+    @inline(__always)
+    func consider(_ index: Int, bitrate: Int, itag: Int, within: inout Int?, lowest: inout Int?) {
+        if let maxBps {
+            if bitrate <= maxBps {
+                if let current = within {
+                    if (formats[current].bitrate, formats[current].itag) < (bitrate, itag) { within = index }
+                } else {
+                    within = index
+                }
+            }
+            if within == nil {
+                if let current = lowest {
+                    if bitrate < formats[current].bitrate { lowest = index }
+                } else {
+                    lowest = index
+                }
+            }
+        } else if let current = within {
+            if (formats[current].bitrate, formats[current].itag) < (bitrate, itag) { within = index }
+        } else {
+            within = index
+        }
+    }
+
+    for index in formats.indices {
+        guard let codec = formats[index].codec, formats[index].isPlain,
+              hasOriginal ? formats[index].isOriginal : formats[index].isDefaultAudio,
+              overSABR || formats[index].url != nil || formats[index].signatureCipher != nil,
+              keep(formats[index])
+        else { continue }
+        let bitrate = formats[index].bitrate
+        let itag = formats[index].itag
+        switch codec {
+        case .opus:
+            consider(index, bitrate: bitrate, itag: itag, within: &opusWithin, lowest: &opusLowest)
+        case .aac:
+            if opusWithin == nil && opusLowest == nil {
+                consider(index, bitrate: bitrate, itag: itag, within: &aacWithin, lowest: &aacLowest)
+            }
+        case .flac, .alac:
+            break
+        }
+    }
+    return (opusWithin ?? opusLowest ?? aacWithin ?? aacLowest).map { formats[$0] }
 }
 
 /// Format `itag` of the wanted track, for carrying on with the same stream

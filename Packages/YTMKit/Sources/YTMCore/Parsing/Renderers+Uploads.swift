@@ -14,12 +14,16 @@ extension Renderers {
 
     /// A row's Delete song confirmation carries it, found by its command as the menu's order varies
     static func uploadEntity(in renderer: JSON) -> String? {
-        renderer["menu", "menuRenderer", "items"].array.lazy.compactMap {
-            $0["menuNavigationItemRenderer", "navigationEndpoint", "confirmDialogEndpoint", "content", "confirmDialogRenderer",
-              "confirmButton", "buttonRenderer", "command", "musicDeletePrivatelyOwnedEntityCommand", "entityId"].string
+        for item in renderer["menu", "menuRenderer", "items"].elements {
+            if let id = item[
+                "menuNavigationItemRenderer", "navigationEndpoint", "confirmDialogEndpoint", "content", "confirmDialogRenderer",
+                "confirmButton", "buttonRenderer", "command", "musicDeletePrivatelyOwnedEntityCommand", "entityId"
+            ].string, id.hasPrefix("t_po_") {
+                // A song's alone, an album's `b_po_` one would delete the whole album
+                return id
+            }
         }
-        // A song's alone, an album's `b_po_` one would delete the whole album
-        .first { $0.hasPrefix("t_po_") }
+        return nil
     }
 
     /// The selected tab's shelf or grid, at times in an item section

@@ -117,8 +117,8 @@ actor POTokens {
         close()
         try available()
         let task = building ?? startBuild()
-        // Awaited apart from the build, so a song skipped meanwhile leaves it for the next
-        return try await Self.within(Self.buildLimit) { try await task.value }
+        // Awaited apart from the build so cancelling one song leaves the bounded build for the next
+        return try await Self.awaitUnowned(task)
     }
 
     /// The build keeps its own outcome, so one no song waits for any more still closes when idle
@@ -168,6 +168,21 @@ actor POTokens {
         }
     }
 
+    /// Awaits a shared task whose own lifetime is bounded, honouring caller cancellation without cancelling it
+    private static func awaitUnowned<T: Sendable>(_ shared: Task<T, any Error>) async throws -> T {
+        try Task.checkCancellation()
+        let race = Race<T>()
+        let waiter = Task {
+            do { race.end(.success(try await shared.value)) } catch { race.end(.failure(error)) }
+        }
+        defer { waiter.cancel() }
+        return try await withTaskCancellationHandler {
+            try await race.wait()
+        } onCancel: {
+            race.end(.failure(CancellationError()))
+        }
+    }
+
     /// `work`'s answer, `.timedOut` past `limit` or `CancellationError`, whichever comes first, never waiting on work
     /// that doesn't end
     static func within<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
@@ -197,7 +212,7 @@ actor POTokens {
         case network
     }
 
-    /// The page and the web view load together; the page's challenge then runs, and GenerateIT trusts the result
+    /// The page and the web view load together, the page's challenge then runs, and GenerateIT trusts the result
     private static func build(reusing cached: Interpreter?) async throws -> (Minter, Interpreter) {
         let clock = ContinuousClock()
         let started = clock.now
@@ -242,6 +257,7 @@ actor POTokens {
         // A long-standing video's embed page, as any video's challenge serves every other
         guard let address = BotGuardChallenge.page(videoId: "jNQXAC9IVRw") else { throw BotGuardFailure.page }
         var request = URLRequest(url: address)
+        request.assumesHTTP3Capable = true
         request.setValue(Browser.safari, forHTTPHeaderField: "User-Agent")
         request.setValue("en-US,en;q=0.7", forHTTPHeaderField: "Accept-Language")
         request.setValue(InnerTube.consentCookie, forHTTPHeaderField: "Cookie")
@@ -252,6 +268,7 @@ actor POTokens {
             return (challenge, Interpreter(url: challenge.interpreter, script: disk), .disk)
         }
         var script = URLRequest(url: challenge.interpreter)
+        script.assumesHTTP3Capable = true
         script.setValue(Browser.safari, forHTTPHeaderField: "User-Agent")
         guard let host = challenge.interpreter.host(),
               let body = try await HTTP.body(of: script, allowing: host, limit: 1 << 20)
@@ -290,6 +307,7 @@ actor POTokens {
         guard let generate else { throw BotGuardFailure.page }
         var request = URLRequest(url: generate)
         request.httpMethod = "POST"
+        request.assumesHTTP3Capable = true
         request.httpBody = try JSONSerialization.data(withJSONObject: [requestKey, attestation])
         request.allHTTPHeaderFields = [
             "Content-Type": "application/json+protobuf", "X-Goog-Api-Key": apiKey,

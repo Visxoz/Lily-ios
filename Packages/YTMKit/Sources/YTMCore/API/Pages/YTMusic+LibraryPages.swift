@@ -260,41 +260,192 @@ private extension LibrarySort {
         return String(first).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current).uppercased()
     }
 
-    /// By title, artist, year, album or length, missing keys last, folded so BEYONCE and Beyoncé tie; ties keep the list's order
+    /// Pre-folded ASCII key for fast English sorting, keeping `raw` for exact ICU collation on other locales or non-ASCII
+    private struct SortKey {
+        let raw: String
+        let folded: String
+        let isSimpleASCII: Bool
+
+        init(_ raw: String, fastEnglish: Bool) {
+            self.raw = raw
+            if raw.isEmpty {
+                folded = ""
+                isSimpleASCII = fastEnglish
+                return
+            }
+            guard fastEnglish else {
+                folded = ""
+                isSimpleASCII = false
+                return
+            }
+            let utf8 = raw.utf8
+            var hasUpper = false
+            for byte in utf8 {
+                if byte >= 65, byte <= 90 {
+                    hasUpper = true
+                } else if !((byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 0x20) {
+                    folded = ""
+                    isSimpleASCII = false
+                    return
+                }
+            }
+            isSimpleASCII = true
+            if hasUpper {
+                folded = String(unsafeUninitializedCapacity: utf8.count) { buf in
+                    var i = 0
+                    for byte in utf8 {
+                        buf[i] = byte >= 65 && byte <= 90 ? byte | 0x20 : byte
+                        i += 1
+                    }
+                    return i
+                }
+            } else {
+                folded = raw
+            }
+        }
+    }
+
+    /// English-locale numeric comparison for pre-folded `[a-z0-9 ]` strings, walking `utf8` directly so small strings hit the fast path
+    private static func compareSimpleASCII(_ a: String, _ b: String) -> ComparisonResult? {
+        let au = a.utf8
+        let bu = b.utf8
+        var i = au.startIndex
+        var j = bu.startIndex
+        let endA = au.endIndex
+        let endB = bu.endIndex
+        while i < endA, j < endB {
+            let ca = au[i]
+            let cb = bu[j]
+            if ca >= 48, ca <= 57, cb >= 48, cb <= 57 {
+                var zerosA = 0
+                while i < endA, au[i] == 48 {
+                    au.formIndex(after: &i)
+                    zerosA += 1
+                }
+                var zerosB = 0
+                while j < endB, bu[j] == 48 {
+                    bu.formIndex(after: &j)
+                    zerosB += 1
+                }
+                let sigA = i
+                var lenA = 0
+                while i < endA, au[i] >= 48, au[i] <= 57 {
+                    au.formIndex(after: &i)
+                    lenA += 1
+                }
+                let sigB = j
+                var lenB = 0
+                while j < endB, bu[j] >= 48, bu[j] <= 57 {
+                    bu.formIndex(after: &j)
+                    lenB += 1
+                }
+                if lenA != lenB { return lenA < lenB ? .orderedAscending : .orderedDescending }
+                var ka = sigA
+                var kb = sigB
+                while ka < i {
+                    let xa = au[ka]
+                    let xb = bu[kb]
+                    if xa != xb { return xa < xb ? .orderedAscending : .orderedDescending }
+                    au.formIndex(after: &ka)
+                    bu.formIndex(after: &kb)
+                }
+                // Different leading-zero counts delegate to ICU to keep tie-breaking exact
+                if zerosA != zerosB { return nil }
+                continue
+            }
+            if ca != cb { return ca < cb ? .orderedAscending : .orderedDescending }
+            au.formIndex(after: &i)
+            bu.formIndex(after: &j)
+        }
+        if i == endA, j == endB { return .orderedSame }
+        return i == endA ? .orderedAscending : .orderedDescending
+    }
+
+    /// By title, artist, year, album or length, missing keys last, folded so BEYONCE and Beyoncé tie, ties keep the list's order
     func sorted<Item>(
         _ items: ArraySlice<Item>, title: (Item) -> String, artist: (Item) -> String, year: (Item) -> Int?,
         album: (Item) -> String = { _ in "" }, trackNumber: (Item) -> Int? = { _ in nil }, length: (Item) -> Int? = { _ in nil }
     ) -> [Item] {
-        let locale = Locale.current
-        func compare(_ a: String, _ b: String) -> ComparisonResult {
-            a.compare(b, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric], locale: locale)
+        guard items.count > 1 else { return Array(items) }
+        func makeLocale() -> (locale: Locale, fastEnglish: Bool) {
+            let locale = Locale.current
+            let fast = (locale.language.languageCode == .english && locale.collation == .standard) || locale.identifier == "en_US_POSIX"
+            return (locale, fast)
         }
-        // Each key read once, and only where it counts
-        return items.enumerated().map { at, item in
-            let named = switch self {
-            case .artist, .year: artist(item)
-            case .album: album(item)
-            case .added, .title, .duration: ""
+        func compare(_ a: SortKey, _ b: SortKey, locale: Locale) -> ComparisonResult {
+            if a.isSimpleASCII, b.isSimpleASCII {
+                if a.folded == b.folded { return .orderedSame }
+                if let fast = Self.compareSimpleASCII(a.folded, b.folded) { return fast }
+            } else if a.raw == b.raw {
+                return .orderedSame
             }
-            let number = switch self {
-            case .album: trackNumber(item)
-            case .duration: length(item)
-            case .added, .title, .artist, .year: Int?.none
+            return a.raw.compare(b.raw, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric], locale: locale)
+        }
+        switch self {
+        case .added:
+            return Array(items)
+        case .duration:
+            var rows = items.enumerated().map { (number: length($0.element) ?? Int.max, at: $0.offset, item: $0.element) }
+            rows.sort { $0.number != $1.number ? $0.number < $1.number : $0.at < $1.at }
+            return rows.map(\.item)
+        case .title:
+            let (locale, fastEnglish) = makeLocale()
+            var rows = items.enumerated().map { (title: SortKey(title($0.element), fastEnglish: fastEnglish), at: $0.offset, item: $0.element) }
+            rows.sort { a, b in
+                let titles = compare(a.title, b.title, locale: locale)
+                return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
             }
-            let titled = self == .album || self == .duration ? "" : title(item)
-            return (title: titled, named: named, year: self == .year ? year(item) : nil, number: number, at: at, item: item)
+            return rows.map(\.item)
+        case .artist:
+            let (locale, fastEnglish) = makeLocale()
+            var rows = items.enumerated().map {
+                (
+                    named: SortKey(artist($0.element), fastEnglish: fastEnglish),
+                    title: SortKey(title($0.element), fastEnglish: fastEnglish),
+                    at: $0.offset, item: $0.element
+                )
+            }
+            rows.sort { a, b in
+                if a.named.raw.isEmpty != b.named.raw.isEmpty { return b.named.raw.isEmpty }
+                let order = compare(a.named, b.named, locale: locale)
+                if order != .orderedSame { return order == .orderedAscending }
+                let titles = compare(a.title, b.title, locale: locale)
+                return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
+            }
+            return rows.map(\.item)
+        case .year:
+            let (locale, fastEnglish) = makeLocale()
+            var rows = items.enumerated().map {
+                (
+                    year: year($0.element) ?? Int.min,
+                    named: SortKey(artist($0.element), fastEnglish: fastEnglish),
+                    title: SortKey(title($0.element), fastEnglish: fastEnglish),
+                    at: $0.offset, item: $0.element
+                )
+            }
+            rows.sort { a, b in
+                if a.year != b.year { return a.year > b.year }
+                if a.named.raw.isEmpty != b.named.raw.isEmpty { return b.named.raw.isEmpty }
+                let order = compare(a.named, b.named, locale: locale)
+                if order != .orderedSame { return order == .orderedAscending }
+                let titles = compare(a.title, b.title, locale: locale)
+                return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
+            }
+            return rows.map(\.item)
+        case .album:
+            let (locale, fastEnglish) = makeLocale()
+            var rows = items.enumerated().map {
+                (named: SortKey(album($0.element), fastEnglish: fastEnglish), number: trackNumber($0.element) ?? Int.max, at: $0.offset, item: $0.element)
+            }
+            rows.sort { a, b in
+                if a.named.raw.isEmpty != b.named.raw.isEmpty { return b.named.raw.isEmpty }
+                let order = compare(a.named, b.named, locale: locale)
+                if order != .orderedSame { return order == .orderedAscending }
+                if a.number != b.number { return a.number < b.number }
+                return a.at < b.at
+            }
+            return rows.map(\.item)
         }
-        .sorted { a, b in
-            if a.year != b.year { return (a.year ?? .min) > (b.year ?? .min) }
-            if a.named.isEmpty != b.named.isEmpty { return b.named.isEmpty }
-            let order = compare(a.named, b.named)
-            if order != .orderedSame { return order == .orderedAscending }
-            if a.number != b.number { return (a.number ?? .max) < (b.number ?? .max) }
-            let titles = compare(a.title, b.title)
-            // Sorting isn't promised stable
-            return titles == .orderedSame ? a.at < b.at : titles == .orderedAscending
-        }
-        .map(\.item)
     }
 }
 
@@ -309,10 +460,10 @@ private struct CardKey: Hashable {
 }
 
 extension Card {
-    /// From the composed subtitle, "Album • Artist • 2024": what lies between the type, which always leads, and any year.
-    // shortcut: a four-digit artist without a year reads as the year; an artist on Card would tell them apart.
+    /// From the composed subtitle, "Album • Artist • 2024", what lies between the type, which always leads, and any year.
+    // A four-digit artist without a year reads as the year, an artist on Card would tell them apart.
     var albumArtist: String {
-        subtitle.components(separatedBy: " • ").dropFirst().dropLast(year == nil ? 0 : 1).joined(separator: " • ")
+        subtitle.split(separator: " • ", omittingEmptySubsequences: false).dropFirst().dropLast(year == nil ? 0 : 1).joined(separator: " • ")
     }
 }
 

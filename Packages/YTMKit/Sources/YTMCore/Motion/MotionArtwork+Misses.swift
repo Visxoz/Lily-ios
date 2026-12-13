@@ -87,9 +87,10 @@ extension MotionArtwork {
     }
 
     private func missSnapshot() -> [String: Date] {
-        misses.keys.reduce(into: [:]) { result, key in
-            if let date = misses.peek(key) { result[key] = date }
-        }
+        var result: [String: Date] = [:]
+        result.reserveCapacity(misses.count)
+        misses.forEach { result[$0] = $1 }
+        return result
     }
 
     private static func isFreshMiss(_ recorded: Date, now: Date) -> Bool {

@@ -8,16 +8,31 @@ public enum LinkDestination: Hashable, Sendable {
 
     /// Nil for anything else, so plain search text never reads as a link
     public init?(_ text: String) {
-        guard let destination = Self.parse(text.trimmingCharacters(in: .whitespacesAndNewlines), lily: true) else { return nil }
+        guard let destination = Self.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)[...], lily: true) else { return nil }
+        self = destination
+    }
+
+    init?(substring text: Substring) {
+        guard let destination = Self.parse(text, lily: true) else { return nil }
         self = destination
     }
 
     private static let youtubeHosts: Set = ["music.youtube.com", "youtube.com", "www.youtube.com", "m.youtube.com"]
+    private static let musicWatchPrefix = "https://music.youtube.com/watch?v="
 
-    private static func parse(_ text: String, lily: Bool) -> LinkDestination? {
+    private static func parse(_ text: Substring, lily: Bool) -> LinkDestination? {
+        // Fast path for plain Lily/YTM song links without query extras
+        if text.hasPrefix(musicWatchPrefix) {
+            let tail = text.dropFirst(musicWatchPrefix.count)
+            if tail.utf8.count == 11, tail.isYouTubeIDText {
+                return .song(String(tail), start: 0)
+            }
+        }
+        guard containsASCII(text, needle: "youtu") || (lily && containsASCII(text, needle: "lily")) else { return nil }
+        let raw = String(text)
         // Pasted links often come without a scheme
-        guard let given = URLComponents(string: text),
-              let parts = given.scheme == nil ? URLComponents(string: "https://" + text) : given,
+        guard let given = URLComponents(string: raw),
+              let parts = given.scheme == nil ? URLComponents(string: "https://" + raw) : given,
               let host = parts.host?.lowercased()
         else { return nil }
         let path = parts.path.split(separator: "/").map(String.init)
@@ -25,7 +40,7 @@ public enum LinkDestination: Hashable, Sendable {
         case "lily"? where lily:
             // lily://open?url=<link>, or the site's own paths with lily:// in front
             if host == "open", path.isEmpty {
-                guard let link = value("url", in: parts).flatMap({ parse($0, lily: false) }) else { return nil }
+                guard let link = value("url", in: parts).flatMap({ parse($0[...], lily: false) }) else { return nil }
                 // An unencoded inner link leaves its &t= out here, so the outer one counts
                 if case .song(let id, 0) = link { return .song(id, start: start(in: parts)) }
                 return link
@@ -39,6 +54,35 @@ public enum LinkDestination: Hashable, Sendable {
         default:
             return nil
         }
+    }
+
+    private static func containsASCII(_ text: some StringProtocol, needle: StaticString) -> Bool {
+        let utf8 = text.utf8
+        let needleCount = needle.utf8CodeUnitCount
+        guard utf8.count >= needleCount else { return false }
+        let first = needle.withUTF8Buffer { $0[0] }
+        var start = utf8.startIndex
+        var remaining = utf8.count
+        while remaining >= needleCount {
+            var byte = utf8[start]
+            if byte >= 65, byte <= 90 { byte |= 0x20 }
+            if byte == first {
+                let matched = needle.withUTF8Buffer { nb in
+                    var i = utf8.index(after: start)
+                    for j in 1..<needleCount {
+                        var next = utf8[i]
+                        if next >= 65, next <= 90 { next |= 0x20 }
+                        if next != nb[j] { return false }
+                        utf8.formIndex(after: &i)
+                    }
+                    return true
+                }
+                if matched { return true }
+            }
+            utf8.formIndex(after: &start)
+            remaining -= 1
+        }
+        return false
     }
 
     private static func destination(_ path: [String], _ parts: URLComponents) -> LinkDestination? {
