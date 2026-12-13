@@ -44,6 +44,15 @@ import Testing
         #expect(p.header?.meta.hasPrefix("504 songs") == true)
     }
 
+    @Test func setsAPlaylistsNameAndDescription() throws {
+        #expect(try YTMusic.detailsActions(title: nil, description: nil).isEmpty)
+        #expect(throws: YTMError.self) { try YTMusic.detailsActions(title: "  ", description: "x") }
+        let both = try YTMusic.detailsActions(title: " Road trip ", description: " Long drives\n")
+        #expect(both.first?["playlistName"] == "Road trip")
+        #expect(both.last == ["action": "ACTION_SET_PLAYLIST_DESCRIPTION", "playlistDescription": "Long drives"])
+        #expect(try YTMusic.detailsActions(title: nil, description: "").count == 1, "an empty description clears it")
+    }
+
     @Test func removesAndPutsBackByEntry() throws {
         var p = page(["a", "b", "c"])
         let removed = p.takeEntry("b")
@@ -131,5 +140,40 @@ import Testing
         #expect(!other && !subscribing && page.header?.saved == false, "another album's ID, and nothing to subscribe to")
         let saving = page.setInLibrary(subscribe: false, id: "OLAK", on: true)
         #expect(saving && page.header?.saved == true)
+    }
+
+    /// `music/get_queue`'s answer as masked, its toggles in the order YouTube gives them
+    private func queued(_ icon: String, _ toggled: String, wrapped: Bool) throws -> JSON {
+        let song = #"""
+        {"playlistPanelVideoRenderer":{"menu":{"menuRenderer":{"items":[
+          {"toggleMenuServiceItemRenderer":{"defaultIcon":{"iconType":"\#(icon)"},
+            "defaultServiceEndpoint":{"feedbackEndpoint":{"feedbackToken":"first"}},
+            "toggledServiceEndpoint":{"feedbackEndpoint":{"feedbackToken":"second"}}\#(toggled)}},
+          {"toggleMenuServiceItemRenderer":{"defaultIcon":{"iconType":"KEEP"},
+            "defaultServiceEndpoint":{"feedbackEndpoint":{"feedbackToken":"pin"}},
+            "toggledServiceEndpoint":{"feedbackEndpoint":{"feedbackToken":"unpin"}}}}]}}}}
+        """#
+        let content = wrapped ? #"{"playlistPanelVideoWrapperRenderer":{"primaryRenderer":\#(song)}}"# : song
+        return try json(#"{"queueDatas":[{"content":\#(content)}]}"#)
+    }
+
+    @Test func readsWhetherASongIsInTheLibrary() throws {
+        let read = { (icon: String, toggled: String, wrapped: Bool) in SongLibrary(queue: try self.queued(icon, toggled, wrapped: wrapped)) }
+        let notSaved = SongLibrary(saved: false, add: "first", remove: "second")
+        let saved = SongLibrary(saved: true, add: "first", remove: "second")
+        // Today's toggle always starts at "Save to library", `isToggled` says it's saved
+        let (off, on) = (#","isToggled":false"#, #","isToggled":true"#)
+        #expect(try read("BOOKMARK_BORDER", off, true) == notSaved)
+        #expect(try read("BOOKMARK_BORDER", on, true) == saved)
+        #expect(try read("BOOKMARK_BORDER", "", false) == notSaved)
+        // A default icon saying it's saved puts the removal first
+        let savedFirst = SongLibrary(saved: true, add: "second", remove: "first")
+        #expect(try read("BOOKMARK", "", false) == savedFirst)
+        #expect(try read("BOOKMARK", on, false) == SongLibrary(saved: false, add: "second", remove: "first"))
+        #expect(try read("LIBRARY_ADD", "", false) == notSaved)
+        #expect(try read("LIBRARY_SAVED", "", true) == savedFirst)
+        #expect(notSaved.toggle == "first" && saved.toggle == "second")
+        #expect(try read("KEEP_OFF", "", false) == nil)
+        #expect(SongLibrary(queue: try json("{}")) == nil)
     }
 }

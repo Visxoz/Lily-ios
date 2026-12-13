@@ -18,7 +18,11 @@ public enum PlaylistExport: Sendable {
             // The mark lets Excel read it as UTF-8, the importer skips it
             var text = "\u{FEFF}" + CSV.record(["Video ID", "Title", "Artist", "Album", "Duration"])
             for track in tracks {
-                text += CSV.record([track.id, track.title, track.artistNames, track.album?.name ?? "", track.duration.map(Formatting.duration) ?? ""])
+                // IDs stay as they are, as they can start with '-'
+                text += CSV.record([
+                    track.id, Self.defused(track.title), Self.defused(track.artistNames), Self.defused(track.album?.name ?? ""),
+                    track.duration.map(Formatting.duration) ?? "",
+                ])
             }
             return Data(text.utf8)
         case .m3u8:
@@ -30,5 +34,15 @@ public enum PlaylistExport: Sendable {
             }
             return Data(text.utf8)
         }
+    }
+
+    /// A leading apostrophe stops a spreadsheet running a name as a formula, one already there is kept through import
+    static func defused(_ cell: String) -> String {
+        startsFormula(cell) || cell.hasPrefix("'") && startsFormula(cell.dropFirst()) ? "'" + cell : cell
+    }
+
+    /// By scalar, as "\r\n" is one Character
+    private static func startsFormula(_ cell: some StringProtocol) -> Bool {
+        cell.unicodeScalars.first.map { "=+-@\t\r".unicodeScalars.contains($0) } ?? false
     }
 }

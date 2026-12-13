@@ -74,9 +74,17 @@ import Testing
                 id: "dQw4w9WgXcQ", title: "Never, \"Gonna\"\nGive", artists: [ArtistRef(id: nil, name: "Rick"), ArtistRef(id: nil, name: "Astley")],
                 album: AlbumRef(id: "MPREb_x", name: "Whenever"), duration: 3725
             ),
+            Track(
+                id: "-CmadmM5cOk", title: "=HYPERLINK(\"x\")", artists: [ArtistRef(id: nil, name: "-minus")],
+                album: AlbumRef(id: "MPREb_y", name: "@at"), duration: 60
+            ),
+            Track(id: "lmnopqrstuv", title: "'=quoted", artists: [ArtistRef(id: nil, name: "'Til Tuesday")]),
             Track(id: "abcdefghijk", title: "No length", artists: [ArtistRef(id: nil, name: "Band")]),
         ]
-        let csv = ImportRow.rows(in: PlaylistExport.csv.data(of: tracks)).rows
+        let data = PlaylistExport.csv.data(of: tracks)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""-CmadmM5cOk","'=HYPERLINK(""x"")","'-minus","'@at","1:00""#), "names defused, IDs as they are")
+        #expect(PlaylistExport.defused("\r\nx") == "'\r\nx" && PlaylistExport.defused("Plain") == "Plain")
+        let csv = ImportRow.rows(in: data).rows
         #expect(csv == tracks.map {
             ImportRow(title: $0.title, artist: $0.artistNames, album: $0.album?.name ?? "", duration: $0.duration.map(Double.init), videoId: $0.id)
         })

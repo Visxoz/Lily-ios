@@ -71,10 +71,11 @@ struct TrackLibraryMenu: View {
             let rating = app.rating(of: track)
             Button(rating == .like ? "Remove from liked songs" : "Like") { app.rate(track, .like) }
             Button(rating == .dislike ? "Remove dislike" : "Dislike") { app.rate(track, .dislike) }
-            // Unknown for any but the playing song, so offered to clear.
+            // A row may not say its rating, as a song radio's don't, so it's offered to clear.
             if !app.isPlaying(track) {
                 Button("Remove rating") { app.rate(track, .none) }
             }
+            SongLibraryItem(track: track)
         }
         // Signed out, to the phone's own playlists
         Button("Save to playlist") { app.addToPlaylist(track) }
@@ -87,6 +88,19 @@ struct TrackLibraryMenu: View {
         }
         if let localPlaylist {
             Button("Remove from playlist") { app.removeLocally([track], from: localPlaylist) }
+        }
+    }
+}
+
+/// Only the playing song's library state is known, so only its menus offer it
+struct SongLibraryItem: View {
+    let track: Track
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let library = app.songLibrary(of: track) {
+            Button(library.saved ? "Remove from library" : "Save to library") { app.toggleSongLibrary(track) }
         }
     }
 }

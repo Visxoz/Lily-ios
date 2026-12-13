@@ -59,7 +59,7 @@ public struct ImportRow: Hashable, Sendable {
                 continue
             }
             guard !line.isEmpty else { continue }
-            let id: String? = if m3u, case .song(let linked)? = LinkDestination(line) { linked } else { nil }
+            let id: String? = if m3u, case .song(let linked, _)? = LinkDestination(line) { linked } else { nil }
             // An ID alone is shown as itself, rather than as its link
             let name = !m3u ? line : info?.name ?? (id == nil ? fileName(line) : "")
             let seconds = info?.seconds
@@ -118,11 +118,18 @@ public struct ImportRow: Hashable, Sendable {
             guard let column, column < record.count else { return "" }
             return record[column].trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // Undoes PlaylistExport's defusing, so Lily's own export reads back as it was
+        func name(_ column: Int?) -> String {
+            let cell = field(column)
+            guard cell.hasPrefix("'") else { return cell }
+            let rest = String(cell.dropFirst())
+            return PlaylistExport.defused(rest) == cell ? rest.trimmingCharacters(in: .whitespacesAndNewlines) : cell
+        }
         // Exportify escapes commas in names
-        let artist = field(columns.artist).replacingOccurrences(of: "\\,", with: ",")
+        let artist = name(columns.artist).replacingOccurrences(of: "\\,", with: ",")
         let duration = Double(field(columns.milliseconds)).map { $0 / 1000 } ?? Formatting.seconds(field(columns.clock)).map { Double($0) }
         self.init(
-            checking: field(columns.title), artist: artist, album: field(columns.album), duration: duration,
+            checking: name(columns.title), artist: artist, album: name(columns.album), duration: duration,
             videoId: try? YTMusic.videoId(field(columns.videoId))
         )
     }

@@ -20,8 +20,10 @@ struct NowPlayingTopBar: View {
             Spacer()
             Menu {
                 ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
+                LoopItems()
                 TrackDownloadItem(track: track)
                 ListenedItem(episode: track)
+                SongLibraryItem(track: track)
                 SongInfoItems(track: track)
                 // Outside the actions, so a Block button on the player row leaves it here
                 BlockSongItem(track: track)
@@ -71,6 +73,25 @@ struct NowPlayingTopBar: View {
         case .copyLink: Button(action.name) { app.copyLink(track.link) }
         case .share: Button(action.name) { app.share(track.link, title: track.title) }
         case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
+        }
+    }
+}
+
+/// An A-B loop's edges at the playhead, none while casting as a receiver can't lap
+private struct LoopItems: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let player = app.player
+        if player.casting == nil {
+            // The time isn't observed, so too short a loop is turned down on the tap rather than greyed out
+            Section {
+                Button("Set loop start") { player.setLoop(start: player.currentTime, end: player.loopEnd) }
+                Button("Set loop end") { player.setLoop(start: player.loopStart, end: player.currentTime) }
+                if player.loopStart != nil || player.loopEnd != nil {
+                    Button("Clear loop", role: .destructive) { player.setLoop(start: nil, end: nil) }
+                }
+            }
         }
     }
 }

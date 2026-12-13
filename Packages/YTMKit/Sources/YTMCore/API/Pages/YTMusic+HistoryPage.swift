@@ -18,10 +18,7 @@ extension YTMusic {
     /// `token` is the row's `historyToken`, YouTube has no undo
     @concurrent
     public func removeFromHistory(token: String) async throws {
-        let reply = try await accountRequest("Sign in to change your history.") {
-            try await innerTube.post("feedback", body: ["feedbackTokens": [token]], fieldMask: FieldMasks.feedbackResponse)
-        }
-        guard Self.historyRemoved(reply) else { throw YTMError(.refused, String(localized: "YouTube kept the song in your history.")) }
+        try await feedback(token, "Sign in to change your history.", refused: String(localized: "YouTube kept the song in your history."))
     }
 
     static func historyTracks(in response: JSON, language: String = InnerTube.english) -> [Track] {
@@ -32,19 +29,27 @@ extension YTMusic {
                 guard var track = Renderers.track(row, context: context) else { return nil }
                 let remove = row["menu", "menuRenderer", "items"].array.lazy.map { $0["menuServiceItemRenderer"] }
                     .first { $0["icon", "iconType"].string == "REMOVE_FROM_HISTORY" }
-                track.historyToken = Self.historyToken(remove?["serviceEndpoint", "feedbackEndpoint", "feedbackToken"].string)
+                track.historyToken = Self.feedbackToken(remove?["serviceEndpoint", "feedbackEndpoint", "feedbackToken"].string)
                 return track
             }
         }
     }
 
+    /// Sends one of YouTube's feedback tokens, throwing `refused` should it decline
+    func feedback(_ token: String, _ signIn: LocalizedStringResource, refused: String) async throws {
+        let reply = try await accountRequest(signIn) {
+            try await innerTube.post("feedback", body: ["feedbackTokens": [token]], fieldMask: FieldMasks.feedbackResponse)
+        }
+        guard Self.feedbackProcessed(reply) else { throw YTMError(.refused, refused) }
+    }
+
     /// Only an explicit refusal counts, the reply carries little else
-    static func historyRemoved(_ reply: JSON) -> Bool {
+    static func feedbackProcessed(_ reply: JSON) -> Bool {
         !reply["feedbackResponses"].array.contains { $0["isProcessed"].bool == false }
     }
 
     /// Base64 of sane length only, as it goes into an edit
-    static func historyToken(_ token: String?) -> String? {
+    static func feedbackToken(_ token: String?) -> String? {
         guard let token, (1...1_024).contains(token.utf8.count),
               token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+/=_-".contains($0)) })
         else { return nil }
