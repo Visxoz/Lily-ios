@@ -39,6 +39,24 @@ import YTMCore
         return picked
     }
 
+    func allPicked(in page: Page) -> Bool {
+        Self.keys(in: page).isSubset(of: keys)
+    }
+
+    /// Picks every song the page shows, or none once all are, in one change so the rows redraw once
+    func toggleAll(in page: Page) {
+        let all = Self.keys(in: page)
+        keys = all.isSubset(of: keys) ? [] : all
+    }
+
+    private static func keys(in page: Page) -> Set<String> {
+        var all = Set<String>()
+        for case .tracks(let section) in page.sections {
+            for track in section.tracks { all.insert(key(track)) }
+        }
+        return all
+    }
+
     private static func key(_ track: Track) -> String {
         track.setVideoId ?? track.id
     }
@@ -112,9 +130,36 @@ struct SelectionBar: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // Queueing lives here so the count keeps its room on a 375 pt iPhone
+                Menu {
+                    Group {
+                        Button("Play") {
+                            app.player.play(tracks)
+                            selection.end()
+                        }
+                        Button("Shuffle") {
+                            app.player.play(tracks, shuffle: true)
+                            selection.end()
+                        }
+                        Button("Play next") {
+                            app.player.playNext(tracks)
+                            selection.end()
+                        }
+                        Button("Add to queue") {
+                            app.player.addToQueue(tracks)
+                            selection.end()
+                        }
+                    }
+                    .disabled(tracks.isEmpty)
+                    Divider()
+                    Button { selection.toggleAll(in: page) } label: {
+                        Text(plain: selection.allPicked(in: page) ? "Deselect all" : "Select all")
+                    }
+                } label: {
+                    IconLabel(icon: .more, size: 44, iconSize: 22)
+                }
+                .accessibilityLabel("More options")
                 Group {
-                    action(.next, "Play next") { app.player.playNext(tracks) }
-                    action(.queue, "Add to queue") { app.player.addToQueue(tracks) }
                     download(tracks)
                     action(.saveToPlaylist, "Save to playlist") { app.addToPlaylist(tracks) }
                     if let removal = playlistRemoval(tracks) {
