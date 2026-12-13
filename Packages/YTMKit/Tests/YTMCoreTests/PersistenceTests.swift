@@ -418,6 +418,14 @@ import Testing
         let file = #"{"sparedArtists": [{"id": "UC1", "name": "Tame Impala"}, {"id": 3}, {"name": "Pond"}]}"#
         #expect(try settings(file).sparedArtists == chosen.sparedArtists, "one that won't read loses only itself")
     }
+
+    @Test func showsTheLengthUntilTimeLeftIsChosen() throws {
+        #expect(try !settings("{}").showsTimeRemaining)
+        var chosen = Settings()
+        chosen.showsTimeRemaining = true
+        #expect(try roundTripped(chosen) == chosen)
+        #expect(try settings(#"{"showsTimeRemaining": true}"#).showsTimeRemaining)
+    }
 }
 
 @Suite struct HistoryTests {

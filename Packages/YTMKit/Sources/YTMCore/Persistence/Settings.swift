@@ -86,6 +86,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Liking a song loves it on Last.fm, unliking unloves it
     public var lastFMLove = false
     public var ratingButtons = true
+    /// The scrubber's right-hand time counts down what is left rather than showing the length
+    public var showsTimeRemaining = false
     /// Disliked songs are left out of what plays unless picked by hand
     public var skipDisliked = true
     public var playerButtons: Set<PlayerAction> = [.sleepTimer, .airPlay, .lyrics, .upNext]
@@ -399,6 +401,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&scrobblePercent, .scrobblePercent) { Self.scrobblePercents.contains($0) }
         file.read(&lastFMLove, .lastFMLove)
         file.read(&ratingButtons, .ratingButtons)
+        file.read(&showsTimeRemaining, .showsTimeRemaining)
         file.read(&skipDisliked, .skipDisliked)
         // Over the cap, the first shown
         if let actions: [PlayerAction] = file.readEach(.playerButtons) {

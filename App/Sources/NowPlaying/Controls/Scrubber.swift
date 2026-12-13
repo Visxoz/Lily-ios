@@ -12,6 +12,7 @@ struct Scrubber: View {
         let player = app.player
         let length = player.duration
         let total = Formatting.duration(Int(length))
+        let showsRemaining = app.settings.value.showsTimeRemaining
         let chapters = player.current?.isEpisode == true ? player.markers?.chapters ?? [] : []
         let segments = player.segments
         // Inside the bar only, none while the length is 0 as nan and infinity fail both
@@ -47,7 +48,14 @@ struct Scrubber: View {
                     Text(chapter ?? "")
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
-                    Text(total).monospacedDigit()
+                    // Whole seconds of each, so played and left add up to the length
+                    Text(showsRemaining ? "-" + Formatting.duration(Int(length) - Int(position)) : total)
+                        .monospacedDigit()
+                        // A bigger target out to the left and below only, as above is the slider's, the layout kept
+                        .padding(.leading, 24).padding(.bottom, 12)
+                        .contentShape(Rectangle())
+                        .onTapGesture { app.settings.value.showsTimeRemaining.toggle() }
+                        .padding(.leading, -24).padding(.bottom, -12)
                 }
                 .scaledFont(12)
                 .foregroundStyle(theme.textSecondary)
