@@ -5,23 +5,24 @@ import Synchronization
 import UIKit
 #endif
 
-/// Unplugging the device playing pauses, unless Settings says to carry on; a device plugged in plays on, and the
+/// Unplugging the device playing pauses, unless Settings says to carry on, a device plugged in plays on and the
 /// engine follows the new output itself.
 @MainActor final class AudioSessionController {
     #if os(iOS)
     /// Serialises session calls off the main actor so mediaserverd IPC never stalls a tap
     private nonisolated static let queue = DispatchQueue(label: "Lily.audioSession", qos: .userInitiated)
-    /// iOS may not report the volume while inactive, so it's read afresh on start
-    private var isActive = false {
-        didSet { if isActive { readVolume() } }
-    }
+    private var isActive = false
     /// In-flight activation, so back-to-back calls join it rather than racing
     private var activating: Task<Bool, Never>?
+    /// Route generation of an in-flight reread, so rapid skips coalesce into one IPC call
+    private var rereadingRoute: UInt64?
     /// Bumped on activation, deactivation or reset, mirrored so queued work can bail early
     private var activationGeneration: UInt64 = 0
     private nonisolated let generationState = Mutex<UInt64>(0)
     /// Bumped on route changes and resets so a slow activation never overwrites a newer route
     private var routeGeneration: UInt64 = 0
+    /// Bumped on KVO volume updates and route changes so a slow off-main read never overwrites a newer level
+    private var volumeGeneration: UInt64 = 0
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
     /// iOS said to resume, waiting for the route to settle
@@ -49,7 +50,7 @@ import UIKit
             observers = [
                 center.addObserver(of: session, for: .didBecomeInactive) { [weak self, weak player] message in
                     guard let self else { return }
-                    // However the system took the session, the next play must ask for it again; only an
+                    // However the system took the session, the next play must ask for it again, only an
                     // interruption pauses the player.
                     deactivate()
                     guard let player, case .systemInterruption = message.deactivationResult else { return }
@@ -95,8 +96,13 @@ import UIKit
             guard let self, let player else { return }
             MainActor.assumeIsolated {
                 self.routeGeneration += 1
-                self.readVolume()
-                player.outputChanged(to: Self.output())
+                self.volumeGeneration &+= 1
+                let session = AVAudioSession.sharedInstance()
+                let outputs = session.currentRoute.outputs
+                if self.volumeObservation != nil {
+                    self.volume = VolumeReading(level: session.outputVolume, route: outputs.map(\.uid))
+                }
+                player.outputChanged(to: Self.output(from: outputs))
                 // Apple's reason for headphones unplugged or Bluetooth, AirPlay, CarPlay or USB going away
                 let unplugged = reason == .oldDeviceUnavailable
                 // Whatever the setting, a dropped song never carries on through the speaker
@@ -111,10 +117,13 @@ import UIKit
                 player.outputUnplugged()
             }
         }
-        player.outputChanged(to: Self.output())
+        rereadOutput(player)
     }
 
     isolated deinit {
+        settling?.cancel()
+        activating?.cancel()
+        endBackgroundTime()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         for observer in [resetObserver, routeObserver, interruptionObserver].compactMap(\.self) {
             NotificationCenter.default.removeObserver(observer)
@@ -131,19 +140,32 @@ import UIKit
         if let activating { return activating }
         let generation = bumpGeneration()
         let route = routeGeneration
+        let volGen = volumeGeneration
+        let wantVolume = volumeObservation != nil
         let task = Task<Bool, Never> { [weak self, weak player] in
-            let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<(active: Bool, output: OutputDevice?)?, Never>) in
+            let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<(active: Bool, output: OutputDevice?, volume: VolumeReading?)?, Never>) in
                 Self.queue.async { [weak self] in
                     guard let self, self.generationState.withLock({ $0 }) == generation else {
                         continuation.resume(returning: nil)
                         return
                     }
-                    continuation.resume(returning: (Self.activateSession(), Self.output()))
+                    let active = Self.activateSession()
+                    let session = AVAudioSession.sharedInstance()
+                    let outputs = session.currentRoute.outputs
+                    let output = Self.output(from: outputs)
+                    // iOS may not report the volume while inactive, so read it off-main alongside activation
+                    let reading = active && wantVolume ? VolumeReading(level: session.outputVolume, route: outputs.map(\.uid)) : nil
+                    continuation.resume(returning: (active, output, reading))
                 }
             }
             guard let self, let outcome, activationGeneration == generation else { return false }
             activating = nil
-            if outcome.active { isActive = true }
+            if outcome.active {
+                isActive = true
+                if let reading = outcome.volume, volumeObservation != nil, routeGeneration == route, volumeGeneration == volGen {
+                    volume = reading
+                }
+            }
             if routeGeneration == route { player?.outputChanged(to: outcome.output) }
             return outcome.active
         }
@@ -154,12 +176,16 @@ import UIKit
     /// A route change while suspended may go unreported, so the output is read again, off the main actor
     private func rereadOutput(_ player: PlayerController) {
         let route = routeGeneration
+        guard rereadingRoute != route else { return }
+        rereadingRoute = route
         Task { [weak self, weak player] in
             let output = await withCheckedContinuation { (continuation: CheckedContinuation<OutputDevice?, Never>) in
                 Self.queue.async { continuation.resume(returning: Self.output()) }
             }
+            guard let self else { return }
+            if rereadingRoute == route { rereadingRoute = nil }
             // `outputChanged` ignores the device already in use
-            guard let self, routeGeneration == route else { return }
+            guard routeGeneration == route else { return }
             player?.outputChanged(to: output)
         }
     }
@@ -185,7 +211,7 @@ import UIKit
             try session.setActive(true)
             return true
         } catch {
-            Logger.playback.error("The audio session couldn't start: \(error.localizedDescription, privacy: .public)")
+            Logger.playback.error("The audio session couldn't start: \(error.localizedDescription, privacy: .private)")
             if backgroundRefusals.contains(where: { $0.rawValue == (error as NSError).code }) { return activateMixing() }
             return false
         }
@@ -201,7 +227,7 @@ import UIKit
             // Only now, so a session left mixing is asked for again by the next play
             return true
         } catch {
-            Logger.playback.error("Nor could one that mixes: \(error.localizedDescription, privacy: .public)")
+            Logger.playback.error("Nor could one that mixes: \(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -221,9 +247,10 @@ import UIKit
     private func servicesReset(_ player: PlayerController) {
         deactivate()
         routeGeneration += 1
+        volumeGeneration &+= 1
         forgetResume()
         player.mediaServicesReset()
-        player.outputChanged(to: Self.output())
+        rereadOutput(player)
     }
 
     private func resume(_ player: PlayerController, recommended: Bool) {
@@ -286,23 +313,31 @@ import UIKit
         // Sendable, as the session reports from a thread of its own
         volumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume) { @Sendable [weak self, weak player] session, _ in
             let level = session.outputVolume
+            let route = session.currentRoute.outputs.map(\.uid)
             Task { @MainActor in
                 guard let self, let player else { return }
-                let new = VolumeReading(level: level, route: Self.outputs())
+                self.volumeGeneration &+= 1
+                let new = VolumeReading(level: level, route: route)
                 if self.volume.turnedDown(to: new) { player.volumeTurnedDown() }
                 self.volume = new
             }
         }
-        readVolume()
+        readVolumeOffMain()
     }
 
-    private func readVolume() {
-        guard volumeObservation != nil else { return }
-        volume = VolumeReading(level: AVAudioSession.sharedInstance().outputVolume, route: Self.outputs())
-    }
-
-    private static func outputs() -> [String] {
-        AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
+    private func readVolumeOffMain() {
+        let route = routeGeneration
+        let volGen = volumeGeneration
+        Task { [weak self] in
+            let reading = await withCheckedContinuation { (continuation: CheckedContinuation<VolumeReading, Never>) in
+                Self.queue.async {
+                    let session = AVAudioSession.sharedInstance()
+                    continuation.resume(returning: VolumeReading(level: session.outputVolume, route: session.currentRoute.outputs.map(\.uid)))
+                }
+            }
+            guard let self, volumeObservation != nil, routeGeneration == route, volumeGeneration == volGen else { return }
+            volume = reading
+        }
     }
 
     private nonisolated static let wiredPorts: [AVAudioSession.Port] = [.headphones, .usbAudio]
@@ -310,7 +345,11 @@ import UIKit
 
     /// Headphones take the whole route
     private nonisolated static func output() -> OutputDevice? {
-        AVAudioSession.sharedInstance().currentRoute.outputs.first.map {
+        output(from: AVAudioSession.sharedInstance().currentRoute.outputs)
+    }
+
+    private nonisolated static func output(from outputs: [AVAudioSessionPortDescription]) -> OutputDevice? {
+        outputs.first.map {
             OutputDevice(
                 uid: $0.uid, name: $0.portName, isHeadphones: headphonePorts.contains($0.portType), isWired: wiredPorts.contains($0.portType)
             )

@@ -9,9 +9,8 @@ import YTMCore
     public private(set) var library = LocalLibrary()
 
     @ObservationIgnored private let store: FileStore
-    @ObservationIgnored private var loading: Task<Void, Never>?
     /// Until the file is read edits are refused, so they never write over it
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private let loader = LockedFileLoader()
 
     init(store: FileStore) {
         self.store = store
@@ -19,27 +18,18 @@ import YTMCore
 
     /// Reads once, again if the file was locked before first unlock
     public func load() async {
-        if loading == nil, !loaded {
-            let store = store
-            loading = Task { [weak self] in
-                let read = await Self.read(store)
-                // A restore came during the read
-                guard let self, !Task.isCancelled else { return }
-                guard let read else {
-                    loading = nil
-                    return
-                }
-                loaded = true
-                library = read
-            }
+        let store = store
+        await loader.load {
+            await Self.read(store)
+        } apply: { [weak self] read in
+            self?.library = read
         }
-        await loading?.value
     }
 
     /// Nil while the file is unread
     @discardableResult
     public func edit<R>(_ change: (inout LocalLibrary) -> R) -> R? {
-        guard loaded else { return nil }
+        guard loader.loaded else { return nil }
         let result = change(&library)
         store.save(library, to: .locals)
         return result
@@ -48,14 +38,12 @@ import YTMCore
     /// Nil while the file is locked
     func backup() async -> LocalLibrary? {
         await load()
-        return loaded ? library : nil
+        return loader.loaded ? library : nil
     }
 
     /// A backup's in place of the phone's, saved at once
     func restore(_ backup: LocalLibrary) {
-        loading?.cancel()
-        loading = nil
-        loaded = true
+        loader.markLoaded()
         library = backup
         store.save(library, to: .locals)
     }

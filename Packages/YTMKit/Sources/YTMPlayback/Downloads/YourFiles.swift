@@ -33,13 +33,30 @@ struct YourFile: Codable, Sendable {
 /// whoever signs in, and saved at once as changes are rare
 @MainActor @Observable public final class YourFiles {
     /// By video ID
-    var files: [String: YourFile] = [:] {
-        didSet { revision += 1 }
+    @ObservationIgnored private var filesStorage: [String: YourFile] = [:]
+    /// Failed to play this session, so their songs play as if without them
+    @ObservationIgnored private var failingStorage: Set<String> = []
+    @ObservationIgnored private let fileSlots = StripedObservation()
+    var files: [String: YourFile] {
+        get { filesStorage }
+        set {
+            let old = filesStorage
+            filesStorage = newValue
+            revision += 1
+            if old.isEmpty {
+                fileSlots.notify(newValue.keys)
+            } else if newValue.isEmpty {
+                fileSlots.notify(old.keys)
+            } else {
+                var changed: [String] = []
+                for id in newValue.keys where old[id] == nil { changed.append(id) }
+                for id in old.keys where newValue[id] == nil { changed.append(id) }
+                if !changed.isEmpty { fileSlots.notify(changed) }
+            }
+        }
     }
     /// Read by the page even when it is kept, so its views see each change
     private var revision = 0
-    /// Failed to play this session, so their songs play as if without them
-    private var failing: Set<String> = []
     @ObservationIgnored private var builtPage: (revision: Int, page: Page?)?
     /// Until the list is read, so a save never writes over it
     @ObservationIgnored private(set) var loaded = false
@@ -76,17 +93,19 @@ struct YourFile: Codable, Sendable {
 
     /// Plays from its file, not one failing this session
     public func holds(_ videoId: String) -> Bool {
-        files[videoId] != nil && !failing.contains(videoId)
+        fileSlots.observe(videoId)
+        return filesStorage[videoId] != nil && !failingStorage.contains(videoId)
     }
 
     /// Failing or not, so it can be removed
     public func has(_ videoId: String) -> Bool {
-        files[videoId] != nil
+        fileSlots.observe(videoId)
+        return filesStorage[videoId] != nil
     }
 
     /// The same file added before, as far as its length tells, not one failing so it can be added again
     public func holds(bytes: Int64, seconds: Double?) -> Bool {
-        files.contains { !failing.contains($0.key) && $0.value.bytes == bytes && $0.value.seconds == seconds }
+        filesStorage.contains { !failingStorage.contains($0.key) && $0.value.bytes == bytes && $0.value.seconds == seconds }
     }
 
     /// Newest first, nil without any, kept until the list changes as it sorts every song
@@ -137,8 +156,10 @@ struct YourFile: Codable, Sendable {
             case kAudioFormatAppleLossless: .alac
             default: .aac
             }
-            files[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now, codec: codec)
-            failing.remove(id)
+            filesStorage[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now, codec: codec)
+            failingStorage.remove(id)
+            revision += 1
+            fileSlots.notify(id)
             embeddedChecked.remove(id)
             if loudness == nil { unknown.append(id) }
             added.append(id)
@@ -156,7 +177,10 @@ struct YourFile: Codable, Sendable {
     }
 
     public func remove(_ videoId: String) {
-        guard files.removeValue(forKey: videoId) != nil else { return }
+        guard filesStorage.removeValue(forKey: videoId) != nil else { return }
+        failingStorage.remove(videoId)
+        revision += 1
+        fileSlots.notify(videoId)
         artworkDue.remove(videoId)
         embeddedChecked.remove(videoId)
         changed()
@@ -166,9 +190,12 @@ struct YourFile: Codable, Sendable {
 
     public func removeAll() {
         // Never a list that won't read written over with nothing
-        guard !files.isEmpty else { return }
-        let ids = Array(files.keys)
-        files = [:]
+        guard !filesStorage.isEmpty else { return }
+        let ids = Array(filesStorage.keys)
+        filesStorage.removeAll()
+        failingStorage.removeAll()
+        revision += 1
+        fileSlots.notify(ids)
         artworkDue.removeAll()
         embeddedChecked.removeAll()
         changed()
@@ -242,13 +269,13 @@ struct YourFile: Codable, Sendable {
         guard !ids.isEmpty, downloads?.online != false else { return }
         var filled = false
         for (id, loudness) in await Self.loudness(of: ids, music: music) {
-            guard var file = files[id], file.loudness == nil else { continue }
+            guard var file = filesStorage[id], file.loudness == nil else { continue }
             file.loudness = loudness
-            files[id] = file
+            filesStorage[id] = file
             filled = true
         }
         // After an add, whose own save this may overtake
-        if filled { store.save(files, to: .files, droppingSetAside: !whole) }
+        if filled { store.save(filesStorage, to: .files, droppingSetAside: !whole) }
     }
 
     /// A few at a time, fetching only loudness metadata without stream format lists
@@ -256,7 +283,7 @@ struct YourFile: Codable, Sendable {
     private static func loudness(of ids: [String], music: any MusicService) async -> [String: Double] {
         var found: [String: Double] = [:]
         await ids.concurrently(loudnessAtOnce) { id in
-            // shortcut: no loudness plays as it is, measure the file if users find theirs too loud
+            // Shortcut, no loudness plays as it is, measure the file if users find theirs too loud
             (id: id, loudness: try? await music.loudness(videoId: id))
         } take: { answer in
             found[answer.id] = answer.loudness
@@ -272,13 +299,13 @@ struct YourFile: Codable, Sendable {
 
     /// The user's own change, which alone lets the next launch sweep
     private func changed() {
-        store.save(files, to: .files, droppingSetAside: !whole)
+        store.save(filesStorage, to: .files, droppingSetAside: !whole)
         downloads?.filesChanged()
     }
 
     /// Its file, itag 0 so its key is no download's
     func stream(for videoId: String) -> ResolvedStream? {
-        guard !failing.contains(videoId), let file = files[videoId] else { return nil }
+        guard !failingStorage.contains(videoId), let file = filesStorage[videoId] else { return nil }
         return ResolvedStream(
             url: audio.file(for: videoId), headers: [:], itag: 0, codec: file.codec ?? .flac, contentLength: file.bytes,
             bitrate: Int(Double(file.bytes) * 8 / max(file.seconds, 1)), duration: file.seconds, loudnessDb: file.loudness
@@ -292,7 +319,8 @@ struct YourFile: Codable, Sendable {
     /// True when the song's file was playing, so the song plays on without it
     func failed(_ videoId: String, at url: URL) -> Bool {
         guard stream(for: videoId)?.url == url else { return false }
-        failing.insert(videoId)
+        failingStorage.insert(videoId)
+        fileSlots.notify(videoId)
         downloads?.filesChanged()
         return true
     }
@@ -300,7 +328,8 @@ struct YourFile: Codable, Sendable {
     /// Before the player restores its song, which may be one of these, and as the app comes back should the list have
     /// been locked
     public func load() async {
-        if loading == nil, !loaded {
+        guard !loaded else { return }
+        if loading == nil {
             let (store, audio) = (store, audio)
             loading = Task { [weak self] in
                 let read = await Self.read(store, audio)
@@ -352,6 +381,7 @@ extension Downloads {
     /// What is worked out from the songs had is redone
     func filesChanged() {
         revision += 1
+        nextWantedIndex = 0
         reconcile()
     }
 }

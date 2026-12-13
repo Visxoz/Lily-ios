@@ -25,6 +25,12 @@ import AppKit
     private var artwork: Task<Void, Never>?
     /// True once full-size art is already in metadata for this song
     private var artworkLoaded = false
+    /// Last published cover, reused across repeats and consecutive tracks on the same album
+    private var cachedArtwork: (url: String, loaded: Bool, item: MPMediaItemArtwork)?
+    private var showingSkips: Bool?
+    private var shownRating: (rating: Rating, enabled: Bool)?
+    /// Local sources found in pass 1 for `motionFor`, avoiding duplicate lookups in pass 2
+    var localSources: [MotionShape: MotionSource] = [:]
     var motion: Task<Void, Never>?
     /// Drops stale clips after a second if the new song's clips are still loading
     var motionLapse: Task<Void, Never>?
@@ -109,23 +115,37 @@ import AppKit
         artworkLoaded = false
         trackID = track.id
         published = nil
-        metadata = metadata.filter { key, _ in Self.motionKeys.contains { $0.key == key } }
-        metadata[MPMediaItemPropertyTitle] = track.title
-        metadata[MPMediaItemPropertyArtist] = track.artistNames
-        metadata[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
-        metadata[MPMediaItemPropertyAlbumTitle] = track.album?.name
+        var next: [String: Any] = [:]
+        next.reserveCapacity(10)
+        for (_, key) in Self.motionKeys {
+            if let value = metadata[key] { next[key] = value }
+        }
+        next[MPMediaItemPropertyTitle] = track.title
+        next[MPMediaItemPropertyArtist] = track.artistNames
+        next[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        next[MPMediaItemPropertyAlbumTitle] = track.album?.name
+        metadata = next
         if publishToSystem { showSkips(track.isEpisode) }
         setDuration(duration)
         showMotion(of: track, animatedArt, fetching: fetching, deferring: deferring)
         guard let url = track.thumbnail else { return }
-        if let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
-            metadata[MPMediaItemPropertyArtwork] = Self.artwork(image)
+        if let cached = cachedArtwork, cached.url == url, cached.loaded {
+            metadata[MPMediaItemPropertyArtwork] = cached.item
             artworkLoaded = true
             return
-        }
-        // The row's small copy, scaled up by the system, so the lock screen has artwork while the large one loads
-        if let small = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.smallEdge) {
-            metadata[MPMediaItemPropertyArtwork] = Self.artwork(small)
+        } else if let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
+            let item = Self.artwork(image)
+            metadata[MPMediaItemPropertyArtwork] = item
+            cachedArtwork = (url, true, item)
+            artworkLoaded = true
+            return
+        } else if let cached = cachedArtwork, cached.url == url {
+            metadata[MPMediaItemPropertyArtwork] = cached.item
+        } else if let small = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.smallEdge) {
+            // The row's small copy, scaled up by the system, so the lock screen has artwork while the large one loads
+            let item = Self.artwork(small)
+            metadata[MPMediaItemPropertyArtwork] = item
+            cachedArtwork = (url, false, item)
         }
         if fetching { fetchArtwork(for: track, checkCache: false) }
     }
@@ -140,7 +160,9 @@ import AppKit
     private func fetchArtwork(for track: Track, checkCache: Bool = true) {
         guard !artworkLoaded, let url = track.thumbnail else { return }
         if checkCache, let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
-            metadata[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            let item = Self.artwork(image)
+            metadata[MPMediaItemPropertyArtwork] = item
+            cachedArtwork = (url, true, item)
             artworkLoaded = true
             republish()
             return
@@ -150,7 +172,9 @@ import AppKit
         artwork = Task { [weak self] in
             guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.playerEdge),
                   let self, !Task.isCancelled, trackID == id else { return }
-            metadata[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            let item = Self.artwork(image)
+            metadata[MPMediaItemPropertyArtwork] = item
+            cachedArtwork = (url, true, item)
             artworkLoaded = true
             republish()
         }
@@ -180,7 +204,8 @@ import AppKit
         published = (elapsed, rate, .now)
         guard publishToSystem else { return }
         info.nowPlayingInfo = metadata
-        info.playbackState = playing ? .playing : .paused
+        let state: MPNowPlayingPlaybackState = playing ? .playing : .paused
+        if info.playbackState != state { info.playbackState = state }
     }
 
     /// Run each tick, tells the system the position again only when its reckoning has drifted
@@ -197,6 +222,8 @@ import AppKit
 
     /// Previous and next off for an episode, so the lock screen shows its skips instead
     private func showSkips(_ episode: Bool) {
+        guard showingSkips != episode else { return }
+        showingSkips = episode
         commands.skipBackwardCommand.isEnabled = episode
         commands.skipForwardCommand.isEnabled = episode
         commands.previousTrackCommand.isEnabled = !episode
@@ -205,10 +232,14 @@ import AppKit
 
     func setRating(_ rating: Rating, enabled: Bool) {
         guard publishToSystem else { return }
-        commands.likeCommand.isEnabled = enabled
-        commands.likeCommand.isActive = rating == .like
-        commands.dislikeCommand.isEnabled = enabled
-        commands.dislikeCommand.isActive = rating == .dislike
+        if let shown = shownRating, shown.rating == rating, shown.enabled == enabled { return }
+        shownRating = (rating, enabled)
+        if commands.likeCommand.isEnabled != enabled { commands.likeCommand.isEnabled = enabled }
+        let liked = rating == .like
+        if commands.likeCommand.isActive != liked { commands.likeCommand.isActive = liked }
+        if commands.dislikeCommand.isEnabled != enabled { commands.dislikeCommand.isEnabled = enabled }
+        let disliked = rating == .dislike
+        if commands.dislikeCommand.isActive != disliked { commands.dislikeCommand.isActive = disliked }
     }
 
     /// Set only on a change, as playback publishes often and a shuffled play skips `apply`

@@ -34,7 +34,7 @@ struct Scrobbler {
         heard >= (length > 0 ? min(after, length / 2) : after)
     }
 
-    /// Last.fm's rule, which ListenBrainz shares: the song is over 30 seconds, and `percent` of it or four minutes has played.
+    /// Last.fm's rule, which ListenBrainz shares, the song is over 30 seconds and `percent` of it or four minutes has played.
     static func counts(heard: Double, length: Double, percent: Int) -> Bool {
         length > 30 && heard >= min(length * Double(percent) / 100, 240)
     }

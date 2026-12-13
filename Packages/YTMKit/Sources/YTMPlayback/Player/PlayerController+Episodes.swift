@@ -27,6 +27,9 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
     private var speeds: [Kept] = []
     /// Heard to the end or marked, kept until marked not listened
     private(set) var listened: [String] = []
+    private var positionMap: [String: Kept] = [:]
+    private var speedMap: [String: Double] = [:]
+    private var listenedSet: Set<String> = []
 
     init() {}
 
@@ -36,6 +39,18 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         speeds = try file.decode([Kept].self, forKey: .speeds)
         // Older files have none
         listened = try file.decodeIfPresent([String].self, forKey: .listened) ?? []
+        rebuildIndices()
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var file = encoder.container(keyedBy: CodingKeys.self)
+        try file.encode(positions, forKey: .positions)
+        try file.encode(speeds, forKey: .speeds)
+        try file.encode(listened, forKey: .listened)
+    }
+
+    static func == (lhs: EpisodeMemory, rhs: EpisodeMemory) -> Bool {
+        lhs.positions == rhs.positions && lhs.speeds == rhs.speeds && lhs.listened == rhs.listened
     }
 
     /// Whether it keeps its place, `length` being the player's, 0 when unknown
@@ -45,23 +60,23 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
 
     /// Only ever kept for an episode or a long track
     func position(of track: Track) -> Double? {
-        positions.first { $0.id == track.id }?.value
+        positionMap[track.id]?.value
     }
 
     func isListened(_ track: Track) -> Bool {
-        track.isEpisode && listened.contains(track.id)
+        track.isEpisode && listenedSet.contains(track.id)
     }
 
     /// How far through it was left, nil without a place or a length
     func part(of track: Track) -> Double? {
-        guard track.isEpisode, let kept = positions.first(where: { $0.id == track.id }),
+        guard track.isEpisode, let kept = positionMap[track.id],
               let length = kept.length ?? track.duration.map(Double.init), length > 0
         else { return nil }
         return min(kept.value / length, 1)
     }
 
     func speed(of track: Track?) -> Double? {
-        Self.show(of: track).flatMap { show in speeds.first { $0.id == show }?.value }
+        Self.show(of: track).flatMap { speedMap[$0] }
     }
 
     /// Nil for a song, which keeps the speed in Settings
@@ -70,70 +85,150 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
     }
 
     /// Shorter songs are never kept, `length` is 0 when unknown
-    mutating func leave(_ track: Track, at position: Double, length: Double) {
-        guard Self.keeps(track, length: length) else { return }
+    @discardableResult
+    mutating func leave(_ track: Track, at position: Double, length: Double) -> (changed: Bool, positionChanged: Bool, evicted: Bool, listenedChanged: Bool) {
+        guard Self.keeps(track, length: length) else { return (false, false, false, false) }
         // Never over on its first ticks, and one of 30 s or less only in its last second
         let tail = length > Self.endSeconds ? Self.endSeconds : 1
         let ended = length > 0 && position >= Self.startSeconds && position > length - tail
+        var listenedChanged = false
         // An episode's end marks it listened
-        if ended, track.isEpisode, !listened.contains(track.id) { listened.putFirst(track.id, limit: Self.listenedLimit) }
+        if ended, track.isEpisode, listenedSet.insert(track.id).inserted {
+            listened.insert(track.id, at: 0)
+            if listened.count > Self.listenedLimit {
+                for dropped in listened[Self.listenedLimit...] { listenedSet.remove(dropped) }
+                listened.removeLast(listened.count - Self.listenedLimit)
+            }
+            listenedChanged = true
+        }
         let kept = position < Self.startSeconds || ended ? nil : Kept(id: track.id, value: position, length: length > 0 ? length : nil)
-        Self.set(&positions, track.id, kept, limit: Self.positionLimit)
+        let positionResult = setPosition(track.id, kept)
+        return (positionResult.changed || listenedChanged, positionResult.changed, positionResult.evicted, listenedChanged)
     }
 
     /// Either way its place is forgotten
-    mutating func setListened(_ id: String, _ on: Bool) {
-        Self.set(&positions, id, nil, limit: Self.positionLimit)
-        listened.removeAll { $0 == id }
-        if on { listened.putFirst(id, limit: Self.listenedLimit) }
+    @discardableResult
+    mutating func setListened(_ id: String, _ on: Bool) -> (changed: Bool, positionChanged: Bool, listenedChanged: Bool) {
+        let positionChanged = setPosition(id, nil).changed
+        let hadListened = listenedSet.contains(id)
+        if on, hadListened, listened.first == id {
+            return (positionChanged, positionChanged, false)
+        }
+        if hadListened {
+            listenedSet.remove(id)
+            listened.removeAll { $0 == id }
+        }
+        var listenedChanged = hadListened && !on
+        if on {
+            listened.insert(id, at: 0)
+            listenedSet.insert(id)
+            if listened.count > Self.listenedLimit {
+                for dropped in listened[Self.listenedLimit...] { listenedSet.remove(dropped) }
+                listened.removeLast(listened.count - Self.listenedLimit)
+            }
+            listenedChanged = true
+        }
+        return (positionChanged || listenedChanged, positionChanged, listenedChanged)
     }
 
     /// Nil follows Settings again
-    mutating func setSpeed(_ speed: Double?, forShow id: String) {
-        Self.set(&speeds, id, speed.map { Kept(id: id, value: $0) }, limit: Self.speedLimit)
+    @discardableResult
+    mutating func setSpeed(_ speed: Double?, forShow id: String) -> Bool {
+        let old = speedMap[id]
+        if old == speed, speed == nil || speeds.first?.id == id { return false }
+        if old != nil { speeds.removeAll { $0.id == id } }
+        if let speed {
+            speeds.insert(Kept(id: id, value: speed), at: 0)
+            speedMap[id] = speed
+            if speeds.count > Self.speedLimit {
+                for dropped in speeds[Self.speedLimit...] { speedMap[dropped.id] = nil }
+                speeds.removeLast(speeds.count - Self.speedLimit)
+            }
+        } else {
+            speedMap[id] = nil
+        }
+        return true
     }
 
     /// Puts `newer`'s entries first, a removal in it not carried over
     mutating func merge(_ newer: EpisodeMemory) {
-        for kept in newer.positions.reversed() { Self.set(&positions, kept.id, kept, limit: Self.positionLimit) }
-        for kept in newer.speeds.reversed() { Self.set(&speeds, kept.id, kept, limit: Self.speedLimit) }
-        for id in newer.listened.reversed() {
-            listened.removeAll { $0 == id }
-            listened.putFirst(id, limit: Self.listenedLimit)
+        positions = Self.mergeUnique(newer.positions, over: positions, limit: Self.positionLimit, id: \.id)
+        speeds = Self.mergeUnique(newer.speeds, over: speeds, limit: Self.speedLimit, id: \.id)
+        listened = Self.mergeUnique(newer.listened, over: listened, limit: Self.listenedLimit, id: \.self)
+        rebuildIndices()
+    }
+
+    private mutating func setPosition(_ id: String, _ kept: Kept?) -> (changed: Bool, evicted: Bool) {
+        let old = positionMap[id]
+        if old == kept, kept == nil || positions.first?.id == id { return (false, false) }
+        if old != nil { positions.removeAll { $0.id == id } }
+        var evicted = false
+        if let kept {
+            positions.insert(kept, at: 0)
+            positionMap[id] = kept
+            if positions.count > Self.positionLimit {
+                for dropped in positions[Self.positionLimit...] { positionMap[dropped.id] = nil }
+                positions.removeLast(positions.count - Self.positionLimit)
+                evicted = true
+            }
+        } else {
+            positionMap[id] = nil
         }
+        return (true, evicted)
     }
 
-    private static func set(_ list: inout [Kept], _ id: String, _ kept: Kept?, limit: Int) {
-        list.removeAll { $0.id == id }
-        if let kept { list.putFirst(kept, limit: limit) }
+    private mutating func rebuildIndices() {
+        positionMap.removeAll(keepingCapacity: true)
+        positionMap.reserveCapacity(positions.count)
+        for kept in positions where positionMap[kept.id] == nil { positionMap[kept.id] = kept }
+        speedMap.removeAll(keepingCapacity: true)
+        speedMap.reserveCapacity(speeds.count)
+        for kept in speeds where speedMap[kept.id] == nil { speedMap[kept.id] = kept.value }
+        listenedSet = Set(listened)
     }
-}
 
-private extension Array {
-    /// Moves it first, the oldest going past `limit`
-    mutating func putFirst(_ element: Element, limit: Int) {
-        insert(element, at: 0)
-        if count > limit { removeLast(count - limit) }
+    private static func mergeUnique<T>(_ newer: [T], over older: [T], limit: Int, id: (T) -> String) -> [T] {
+        var seen = Set<String>()
+        let cap = min(newer.count + older.count, limit)
+        seen.reserveCapacity(cap)
+        var merged: [T] = []
+        merged.reserveCapacity(cap)
+        for entry in newer where seen.insert(id(entry)).inserted {
+            merged.append(entry)
+            if merged.count == limit { return merged }
+        }
+        for entry in older where seen.insert(id(entry)).inserted {
+            merged.append(entry)
+            if merged.count == limit { return merged }
+        }
+        return merged
     }
 }
 
 extension PlayerController {
+    /// Replaces episode state from launch or a backup restore, refreshing podcast row observers
+    func restoreEpisodes(_ restored: EpisodeMemory) {
+        episodesStorage = restored
+        episodesLoaded = true
+        episodePositionsRevision &+= 1
+        episodeListenedRevision &+= 1
+    }
+
     /// Set only on a change, as it is observed
     func updateShowSpeed() {
-        let own = episodes.speed(of: current)
+        let own = episodesStorage.speed(of: current)
         if showSpeed != own { showSpeed = own }
     }
 
     /// For every episode of the playing one's show, nil following Settings again
     public func setShowSpeed(_ speed: Double?) {
-        guard let show = EpisodeMemory.show(of: current) else { return }
-        episodes.setSpeed(speed, forShow: show)
+        guard let show = EpisodeMemory.show(of: current), episodesStorage.setSpeed(speed, forShow: show) else { return }
         applySpeed()
         saveEpisodesSoon()
     }
 
     func speed(for track: Track?) -> Double {
-        episodes.speed(of: track) ?? settings.value.speed
+        episodesStorage.speed(of: track) ?? settings.value.speed
     }
 
     func applySpeed() {
@@ -163,10 +258,10 @@ extension PlayerController {
     }
 
     private func leave(_ track: Track, at position: Double, length: Double) {
-        var kept = episodes
-        kept.leave(track, at: position, length: length)
-        guard kept != episodes else { return }
-        episodes = kept
+        let result = episodesStorage.leave(track, at: position, length: length)
+        guard result.changed else { return }
+        if (track.isEpisode && result.positionChanged) || result.evicted { episodePositionsRevision &+= 1 }
+        if result.listenedChanged { episodeListenedRevision &+= 1 }
         // Off screen iOS may suspend the app before a waiting write
         if downloads.lyrics.onScreen { saveEpisodesSoon() } else { saveEpisodes() }
     }
@@ -179,33 +274,39 @@ extension PlayerController {
 
     /// Where it was left, unless told where to start
     func resumeEpisode(_ track: Track) {
-        guard playback.resume?.id != track.id, let position = episodes.position(of: track) else { return }
+        guard playback.resume?.id != track.id, let position = episodesStorage.position(of: track) else { return }
         playback.resume = (track.id, position)
     }
 
     public func isListened(_ track: Track) -> Bool {
-        episodes.isListened(track)
+        _ = episodeListenedRevision
+        return episodesStorage.isListened(track)
     }
 
     /// How far through an episode was left, for its bar
     public func listenedPart(of track: Track) -> Double? {
-        episodes.part(of: track)
+        _ = episodePositionsRevision
+        return episodesStorage.part(of: track)
     }
 
     /// An episode left part way, known even without a length
     public func hasPlace(_ track: Track) -> Bool {
-        track.isEpisode && episodes.position(of: track) != nil
+        _ = episodePositionsRevision
+        return track.isEpisode && episodesStorage.position(of: track) != nil
     }
 
     /// For Hide listened, newest first
-    public var listenedEpisodes: [String] { episodes.listened }
+    public var listenedEpisodes: [String] {
+        _ = episodeListenedRevision
+        return episodesStorage.listened
+    }
 
     public func setListened(_ track: Track, _ listened: Bool) {
         guard track.isEpisode else { return }
-        var marked = episodes
-        marked.setListened(track.id, listened)
-        guard marked != episodes else { return }
-        episodes = marked
+        let result = episodesStorage.setListened(track.id, listened)
+        guard result.changed else { return }
+        if result.positionChanged { episodePositionsRevision &+= 1 }
+        if result.listenedChanged { episodeListenedRevision &+= 1 }
         saveEpisodesSoon()
     }
 
@@ -217,7 +318,7 @@ extension PlayerController {
         guard episodesLoaded else { return }
         // A write now makes a waiting one needless
         episodeSaving.cancel()
-        store.save(episodes, to: .episodes)
+        store.save(episodesStorage, to: .episodes)
     }
 
     /// Read again on return should the file have been locked at launch
@@ -225,9 +326,14 @@ extension PlayerController {
         guard !episodesLoaded, let read = await Self.readEpisodes(store), !episodesLoaded else { return }
         // Keeps what was set while locked, never yet written
         var merged = read
-        merged.merge(episodes)
-        episodes = merged
+        merged.merge(episodesStorage)
+        let changed = merged != episodesStorage
+        episodesStorage = merged
         episodesLoaded = true
+        if changed {
+            episodePositionsRevision &+= 1
+            episodeListenedRevision &+= 1
+        }
         applySpeed()
         if merged != read { saveEpisodesSoon() }
     }

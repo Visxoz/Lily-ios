@@ -105,7 +105,7 @@ extension PlayerController {
                     fetchSegments(for: current)
                 }
             case .failure(let error):
-                Logger.playback.debug("\(id, privacy: .public): could not ask SponsorBlock: \(sentence(for: error), privacy: .public)")
+                Logger.playback.debug("\(id, privacy: .private): could not ask SponsorBlock: \(sentence(for: error), privacy: .public)")
             }
         }
     }
@@ -146,8 +146,7 @@ extension PlayerController {
             shown = entry.segments.filter { segment in
                 wanted.contains(segment.category) && (length <= 0 || segment.length.map { abs($0 - length) <= Self.segmentLengthSlack } ?? true)
             }
-            .sorted { $0.start < $1.start }
-            .joined()
+            if shown.count > 1 { shown = shown.sorted { $0.start < $1.start }.joined() }
         }
         if segments != shown { segments = shown }
         armSegmentSkip(at: currentTime)
@@ -169,7 +168,7 @@ extension PlayerController {
         guard isAdvancing, loop == nil, let segment = segments.first(where: { position < min($0.start + Self.segmentReach, $0.end) && !skipping.passed.contains($0.start) })
         else { return }
         let wait = (segment.start - position) / max(audio.speed, 0.1)
-        guard wait > 0 else { return skipSegment(segment) }
+        guard wait > 0.02 else { return skipSegment(segment) }
         guard wait <= Self.tick.seconds + 0.25 else { return }
         skipping.timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))

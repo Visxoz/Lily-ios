@@ -46,7 +46,7 @@ extension PlayerController {
         case .loopDropped(let span):
             // Not one set since it went
             guard span == loop else { return }
-            (loopStart, loopEnd) = (nil, nil)
+            clearLoopState()
             armSegmentSkip(at: currentTime)
         }
     }

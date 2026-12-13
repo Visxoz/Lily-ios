@@ -30,6 +30,8 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     public private(set) var currentIndex: Int?
     /// Bumped whenever entries are added, removed or reordered, so views and Smart Shuffle know when to look again.
     public private(set) var revision = 0
+    /// Bumped on in-place item swaps or flag changes that keep `revision`, so session persistence never skips them
+    private(set) var contentRevision = 0
     /// The id the next entry added gets, so ids taken between two reads mark the entries added in between.
     private(set) var nextId = 0
 
@@ -120,13 +122,13 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     private mutating func shuffleAfterCurrent() {
         let start = queuedEnd
         let upcoming = Array(entries[start...])
-        let order = spread(upcoming.map(\.item), by: [\.shuffleArtist, \.shuffleAlbum])
+        let order = spread(upcoming, indices: Array(upcoming.indices), by: [\.shuffleArtist, \.shuffleAlbum])
         // Queued ones cut off from the run, as by going back, are spread like the list so lose the flag
-        entries.replaceSubrange(start..., with: order.map {
-            var entry = upcoming[$0]
+        for (offset, picked) in order.enumerated() {
+            var entry = upcoming[picked]
             entry.isQueued = false
-            return entry
-        })
+            entries[start + offset] = entry
+        }
         // The spread doesn't see the current entry, so its artist may follow it.
         if start > 0,
            let other = entries[start...].firstIndex(where: { $0.item.shuffleArtist != entries[start - 1].item.shuffleArtist }) {
@@ -134,16 +136,16 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         }
     }
 
-    /// A random order of `items` in which each key's items sit evenly apart from a random offset, with a little
-    /// jitter, as a plain shuffle bunches them by chance; within a key, the next key is spread the same way.
-    private mutating func spread(_ items: [Element], by keys: ArraySlice<KeyPath<Element, String>>) -> [Int] {
-        guard let key = keys.first else { return Array(items.indices).shuffled(using: &generator) }
+    /// A random order of `indices` in `source` where each key's items sit evenly apart from a random offset, with a
+    /// little jitter, as a plain shuffle bunches them by chance, within a key the next key is spread the same way
+    private mutating func spread(_ source: [Entry], indices: [Int], by keys: ArraySlice<KeyPath<Element, String>>) -> [Int] {
+        guard let key = keys.first else { return indices.shuffled(using: &generator) }
         // Groups in order of first appearance, as a dictionary's order would make the draws below differ from run
         // to run.
         var index: [String: Int] = [:]
         var groups: [[Int]] = []
-        for (at, item) in items.enumerated() {
-            let name = item[keyPath: key]
+        for at in indices {
+            let name = source[at].item[keyPath: key]
             if let group = index[name] {
                 groups[group].append(at)
             } else {
@@ -152,14 +154,14 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
             }
         }
         var placed: [(position: Double, index: Int)] = []
-        placed.reserveCapacity(items.count)
+        placed.reserveCapacity(indices.count)
         for group in groups {
-            let order = spread(group.map { items[$0] }, by: keys.dropFirst())
+            let order = spread(source, indices: group, by: keys.dropFirst())
             let gap = 1 / Double(group.count)
             let offset = Double.random(in: 0..<1, using: &generator)
             for (n, member) in order.enumerated() {
                 let jitter = 0.4 * Double.random(in: 0..<1, using: &generator) - 0.2
-                placed.append(((Double(n) + offset + jitter) * gap, group[member]))
+                placed.append(((Double(n) + offset + jitter) * gap, member))
             }
         }
         placed.sort { $0.position < $1.position }
@@ -297,7 +299,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     /// few entries left to play, as for a radio added under the last song, most share one slot.
     private mutating func mixIn(_ batch: [Entry], from start: Int) {
         guard !batch.isEmpty else { return }
-        let added = spread(batch.map(\.item), by: [\.shuffleArtist, \.shuffleAlbum]).map { batch[$0] }
+        let added = spread(batch, indices: Array(batch.indices), by: [\.shuffleArtist, \.shuffleAlbum]).map { batch[$0] }
         let slots = entries.count - start + 1
         // Each slot's draws as a list: its first, and each one's next.
         var first = [Int?](repeating: nil, count: slots)
@@ -406,7 +408,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         var kept = 0
         for index in entries.indices where index == current || !drop(index, entries[index]) {
             if index == current { currentIndex = kept }
-            entries.swapAt(kept, index)
+            if kept != index { entries.swapAt(kept, index) }
             kept += 1
         }
         guard kept < entries.count else { return false }
@@ -421,23 +423,92 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     public mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
         guard let first = offsets.first, let last = offsets.last, last < entries.count,
               (0...entries.count).contains(destination) else { return false }
-        // The moved block lands after the entries that stay ahead of the destination; already there, nothing moves.
+        // The moved block lands after the entries that stay ahead of the destination, already there nothing moves.
+        let count = offsets.count
         let landing = destination - offsets.count(in: 0..<destination)
-        guard first != landing || last != landing + offsets.count - 1 else { return false }
-        var reordered: [Entry] = []
-        reordered.reserveCapacity(entries.count)
-        var movedCurrent: Int?
-        func take(_ index: Int) {
-            if index == currentIndex { movedCurrent = reordered.count }
-            reordered.append(entries[index])
+        guard first != landing || last != landing + count - 1 else { return false }
+        let low = min(first, destination)
+        let high = max(last + 1, destination)
+        let movedCurrent: Int? = currentIndex.map { current in
+            if offsets.contains(current) { return landing + offsets.count(in: 0..<current) }
+            if current < low || current >= high { return current }
+            if current < destination { return current - offsets.count(in: 0..<current) }
+            return current + offsets.count(in: current..<entries.count)
         }
-        for index in 0..<destination where !offsets.contains(index) { take(index) }
-        for index in offsets { take(index) }
-        for index in destination..<entries.count where !offsets.contains(index) { take(index) }
-        entries = reordered
+        // Contiguous drags rotate in place with zero allocations and zero ARC traffic on shifted entries
+        if offsets.rangeView.count == 1 {
+            if destination > last {
+                entries[first..<(last + 1)].reverse()
+                entries[(last + 1)..<destination].reverse()
+                entries[first..<destination].reverse()
+            } else {
+                entries[destination..<first].reverse()
+                entries[first..<(last + 1)].reverse()
+                entries[destination..<(last + 1)].reverse()
+            }
+        } else {
+            var moved: [Entry] = []
+            moved.reserveCapacity(count)
+            for range in offsets.rangeView { moved.append(contentsOf: entries[range]) }
+            // Compact unselected entries before `destination` left using `swapAt`, leaving moved slots at `landing`
+            var write = low
+            var cursor = low
+            for range in offsets.rangeView {
+                let end = min(range.lowerBound, destination)
+                if cursor < end {
+                    if write != cursor {
+                        for index in cursor..<end {
+                            entries.swapAt(write, index)
+                            write += 1
+                        }
+                    } else {
+                        write = end
+                    }
+                }
+                cursor = min(range.upperBound, destination)
+                if range.upperBound >= destination { break }
+            }
+            if cursor < destination, write != cursor {
+                for index in cursor..<destination {
+                    entries.swapAt(write, index)
+                    write += 1
+                }
+            }
+            // Compact unselected entries from `destination` right using `swapAt`
+            var rightWrite = high
+            var rightCursor = high
+            for range in offsets.rangeView.reversed() {
+                let start = max(range.upperBound, destination)
+                if start < rightCursor {
+                    if rightWrite != rightCursor {
+                        var index = rightCursor
+                        while index > start {
+                            index -= 1
+                            rightWrite -= 1
+                            entries.swapAt(rightWrite, index)
+                        }
+                    } else {
+                        rightWrite = start
+                    }
+                }
+                rightCursor = max(range.lowerBound, destination)
+                if range.lowerBound <= destination { break }
+            }
+            if destination < rightCursor, rightWrite != rightCursor {
+                var index = rightCursor
+                while index > destination {
+                    index -= 1
+                    rightWrite -= 1
+                    entries.swapAt(rightWrite, index)
+                }
+            }
+            for (offset, entry) in moved.enumerated() {
+                entries[landing + offset] = entry
+            }
+        }
         currentIndex = movedCurrent
         revision += 1
-        settle(landing..<landing + offsets.count)
+        settle(landing..<landing + count)
         return true
     }
 
@@ -467,6 +538,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
             // Unranked so unshuffling keeps them behind the current, as keep does
             entries[index].rank = nil
         }
+        if changed { contentRevision &+= 1 }
         return changed
     }
 
@@ -478,6 +550,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
             entries[index].item = item
             replaced.append(index)
         }
+        if !replaced.isEmpty { contentRevision &+= 1 }
         return replaced
     }
 
@@ -493,7 +566,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
 }
 
 extension Queue where Element: Identifiable {
-    /// `enqueue` once each, by id: songs already waiting after the current entry are left out, or moved up for
+    /// `enqueue` once each by id, songs already waiting after the current entry are left out, or moved up for
     /// `next`. Returns the items put in.
     public mutating func enqueueUnique(_ items: [Element], next: Bool) -> [Element] {
         var seen = Set<Element.ID>()
@@ -501,9 +574,12 @@ extension Queue where Element: Identifiable {
         if let current = currentIndex {
             let waiting = (current + 1)..<entries.count
             if next {
-                removeMany(waiting.filter { seen.contains(entries[$0].item.id) })
+                let matches = waiting.filter { seen.contains(entries[$0].item.id) }
+                if !matches.isEmpty { removeMany(matches) }
             } else {
-                let queued = Set(entries[waiting].map(\.item.id))
+                var queued = Set<Element.ID>()
+                queued.reserveCapacity(waiting.count)
+                for index in waiting { queued.insert(entries[index].item.id) }
                 items.removeAll { queued.contains($0.id) }
             }
         }

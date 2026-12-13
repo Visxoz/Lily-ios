@@ -33,7 +33,11 @@ struct SungSpans {
         known[id] ?? nil
     }
 
-    /// Cancels the lookups of songs not wanted, which are asked afresh should they come back; past the limit, forgets
+    var isEmpty: Bool {
+        known.isEmpty && fetching.isEmpty && localChecked.isEmpty
+    }
+
+    /// Cancels the lookups of songs not wanted, which are asked afresh should they come back, past the limit forgets
     /// all but those wanted.
     mutating func keep(_ wanted: Set<String>) {
         for (id, task) in fetching where !wanted.contains(id) {
@@ -42,7 +46,7 @@ struct SungSpans {
             fetchingSerial[id] = nil
             known[id] = nil
         }
-        localChecked = localChecked.intersection(wanted)
+        if !localChecked.isEmpty { localChecked = localChecked.intersection(wanted) }
         if known.count >= Self.limit { known = known.filter { wanted.contains($0.key) } }
     }
 
@@ -58,12 +62,16 @@ struct SungSpans {
         fetchingSerial[id] = serial
     }
 
-    mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, for id: String) {
+    @discardableResult
+    mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, for id: String) -> Bool {
+        let old = known[id] ?? nil
+        let changed = known[id] == nil || old?.spans != spans || (spans != nil && old?.guess != guess)
         known[id] = .some(spans.map { ($0, guess) })
         localChecked.remove(id)
         fetchingSerial[id] = nil
         // Cancel any superseded in-flight fetch so its late result cannot overwrite newer spans
         fetching.removeValue(forKey: id)?.cancel()
+        return changed
     }
 
     /// Leaves `id` unasked when local storage missed while network fallback was barred
@@ -77,15 +85,18 @@ struct SungSpans {
 }
 
 extension PlayerController {
-    /// Looks up where the current and next songs are sung while the next would come in by Automix: by the lyrics
-    /// shown, where they have come, else by a download's or cached lyrics, else by YouTube's when allowed.
+    /// Looks up where the current and next songs are sung while the next would come in by Automix, by the lyrics
+    /// shown where they have come, else by a download's or cached lyrics, else by YouTube's when allowed.
     func prefetchSung() {
         let next = queue.peekNext(repeat: repeatMode)
+        guard isAutomixing(to: next) else {
+            if !gapless.sung.isEmpty { gapless.sung.keep([]) }
+            return
+        }
         let playing = [queue.current, next].compactMap(\.self)
-        let automix = isAutomixing(to: next)
-        gapless.sung.keep(automix ? Set(playing.map(\.id)) : [])
+        gapless.sung.keep(Set(playing.map(\.id)))
         // Not before the first sound, which fetches the next song's lyrics ahead first.
-        guard playback.started, automix else { return }
+        guard playback.started else { return }
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.
         for track in playing where !track.isEpisode && !loadingLyrics(of: track.id) {
             let id = track.id
@@ -94,9 +105,8 @@ extension PlayerController {
             if let kept = lyricsCache.value(for: id), kept.picked == picked {
                 // Copied, as the lyrics cache may be evicted before the song is queued, upgrading any earlier failed lookup
                 if !gapless.sung.isAsked(id) || kept.lyrics?.sung != nil {
-                    gapless.sung.found(kept.lyrics?.sung, for: id)
+                    if gapless.sung.found(kept.lyrics?.sung, for: id) { pushQueuedSung(for: id) }
                 }
-                pushQueuedSung(for: id)
                 continue
             }
             guard !gapless.sung.isAsked(id), mayAskYouTube(track, nextOnly: isNextOnly) || !gapless.sung.isLocalChecked(id) else { continue }
@@ -109,24 +119,24 @@ extension PlayerController {
                 } else {
                     await disk.read(id, picked: picked)
                 }
-                guard let self, !Task.isCancelled else { return }
-                if let kept {
-                    gapless.sung.found(kept?.sung, for: id)
-                    pushQueuedSung(for: id)
-                    return
+                var allowNetwork = false
+                if let self, !Task.isCancelled {
+                    if let kept {
+                        if gapless.sung.found(kept?.sung, for: id) { pushQueuedSung(for: id) }
+                    } else if mayAskYouTube(track, nextOnly: isNextOnly) {
+                        allowNetwork = true
+                    } else {
+                        gapless.sung.localMiss(for: id, serial: serial)
+                    }
                 }
-                guard mayAskYouTube(track, nextOnly: isNextOnly) else {
-                    gapless.sung.localMiss(for: id, serial: serial)
-                    return
-                }
+                guard allowNetwork else { return }
                 let result = await Result { try await music.sung(videoId: id) }
-                guard !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
                 if case .failure(let error) = result {
-                    Logger.playback.debug("\(id, privacy: .public): could not find where it is sung: \(sentence(for: error), privacy: .public)")
+                    Logger.playback.debug("\(id, privacy: .private): could not find where it is sung: \(sentence(for: error), privacy: .public)")
                 }
                 // A failure is kept as no spans, so queue edits offline don't ask again.
-                gapless.sung.found(try? result.get(), guess: true, for: id)
-                pushQueuedSung(for: id)
+                if gapless.sung.found(try? result.get(), guess: true, for: id) { pushQueuedSung(for: id) }
             }
             gapless.sung.begin(id, serial: serial, lookup)
         }

@@ -27,6 +27,7 @@ extension Downloads {
         guard tally.done < tally.count else { return .downloaded }
         guard tally.done + tally.failed < tally.count else { return .incomplete }
         guard canDownload else { return .waiting }
+        _ = progressRevision
         // Only this collection's songs' boxes are read, so other songs' steps don't redraw its views.
         let partial = progress.reduce(0.0) { tally.ids.contains($1.key) ? $0 + $1.value.fraction : $0 }
         return .downloading((Double(tally.done) + partial) / Double(tally.count))
@@ -38,15 +39,18 @@ extension Downloads {
         if tallies.revision != revision { tallies = (revision, [:]) }
         if let tally = tallies.byRoute[route] { return tally }
         guard let tracks = index.collections.first(where: { $0.route == route })?.tracks else { return nil }
+        var ids = Set<String>()
+        ids.reserveCapacity(tracks.count)
         var (done, failedCount) = (0, 0)
         for track in tracks {
+            ids.insert(track.id)
             if index.songs[track.id] != nil || files.holds(track.id) {
                 done += 1
             } else if failed[track.id] != nil {
                 failedCount += 1
             }
         }
-        let tally = CollectionTally(ids: Set(tracks.map(\.id)), done: done, failed: failedCount, count: tracks.count)
+        let tally = CollectionTally(ids: ids, done: done, failed: failedCount, count: tracks.count)
         tallies.byRoute[route] = tally
         return tally
     }
@@ -105,15 +109,24 @@ extension Downloads {
     private func buildPage() -> Page? {
         let played = saved.filter { !wantedIDs.contains($0.id) && !files.holds($0.id) }
         guard !isEmpty || !played.isEmpty else { return nil }
-        let held = Array(heldAsFiles)
+        var held: [Track] = []
+        var coming: [Track] = []
+        var failedTracks: [Track] = []
+        for track in wanted where index.songs[track.id] == nil {
+            if files.holds(track.id) {
+                held.append(track)
+            } else if failed[track.id] == nil {
+                coming.append(track)
+            } else if !cleared.contains(track.id) {
+                failedTracks.append(track)
+            }
+        }
         let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + held
-        let pending = wanted.filter { index.songs[$0.id] == nil && !files.holds($0.id) }
-        let coming = pending.filter { failed[$0.id] == nil }
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
             Section.tracks(String(localized: "Songs"), songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
-            Section.tracks(Self.failedTitle, pending.filter { failed[$0.id] != nil && !cleared.contains($0.id) }, mode: .section),
+            Section.tracks(Self.failedTitle, failedTracks, mode: .section),
             Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
             Section.tracks(Self.savedTitle, played, mode: .section),
         ].compactMap(\.self)
@@ -123,6 +136,7 @@ extension Downloads {
 
     /// A downloaded album or playlist as the phone holds it, for when YouTube can't be reached.
     public func page(for route: Route) -> Page? {
+        _ = revision
         guard let collection = index.collections.first(where: { $0.route == route }) else { return nil }
         let tracks = collection.tracks.filter { index.songs[$0.id] != nil || files.holds($0.id) }
         guard !tracks.isEmpty else { return nil }
@@ -169,19 +183,22 @@ extension Downloads {
         if syncing {
             let routes = dueCollections
             var anySynced = false
+            var anyFailed = false
             for route in routes {
                 let tracks = try? await tracks(of: route)
                 guard !Task.isCancelled else { return false }
-                guard let tracks, !tracks.isEmpty, let at = index.collections.firstIndex(where: { $0.route == route }) else {
+                guard let at = index.collections.firstIndex(where: { $0.route == route }) else { continue }
+                guard let tracks, !tracks.isEmpty else {
                     // Only this playlist retries in an hour, sparing every healthy one from hourly re-syncs
                     collectionSynced[route] = Self.dueInAnHour
+                    anyFailed = true
                     continue
                 }
-                index.collections[at].tracks = tracks
+                if index.collections[at].tracks != tracks { index.collections[at].tracks = tracks }
                 collectionSynced[route] = .now
                 anySynced = true
             }
-            if dueCollections.isEmpty { index.collectionsSynced = .now }
+            if !anyFailed { index.collectionsSynced = .now }
             saveCollectionSync()
             if anySynced {
                 collectionArtworkDue.formUnion(index.collections.compactMap(\.thumbnail))
@@ -203,7 +220,7 @@ extension Downloads {
                 index.smartRefreshed = Self.dueInAnHour
             }
         }
-        failed.removeAll()
+        clearAllFailures()
         changed()
         return again
     }
@@ -234,8 +251,11 @@ extension Downloads {
     /// Takes from each list in turn, once per song, up to `count`.
     static func interleave(_ lists: [[Track]], count: Int) -> [Track] {
         var picks: [Track] = []
+        picks.reserveCapacity(count)
         var seen = Set<String>()
+        seen.reserveCapacity(count)
         for row in 0..<(lists.map(\.count).max() ?? 0) {
+            guard picks.count < count else { break }
             for list in lists where row < list.count && picks.count < count {
                 if seen.insert(list[row].id).inserted { picks.append(list[row]) }
             }
@@ -285,12 +305,15 @@ extension Downloads {
     @concurrent
     private static func keepCovers(_ covers: [String], in folder: URL) async -> [String] {
         var kept: [String] = []
-        for cover in covers {
-            guard !Task.isCancelled else { break }
+        kept.reserveCapacity(covers.count)
+        await covers.concurrently(3) { cover -> String? in
+            guard !Task.isCancelled else { return nil }
             await ImagePipeline.shared.keep(cover, in: folder)
-            if !Task.isCancelled, ImagePipeline.shared.hasKept(cover, in: folder) {
-                kept.append(cover)
-            }
+            guard !Task.isCancelled, ImagePipeline.shared.hasKept(cover, in: folder) else { return nil }
+            return cover
+        } take: { cover in
+            if let cover { kept.append(cover) }
+            return !Task.isCancelled
         }
         return kept
     }

@@ -16,8 +16,10 @@ public struct BackupData: Codable, Sendable {
     /// As the phone has them now, a section whose file is still locked left out so restoring can't wipe it
     @MainActor
     public init(_ sections: Set<BackupSection>, player: PlayerController, locals store: LocalLibraryStore) async {
-        if sections.contains(.locals) { locals = await store.backup() }
-        if sections.contains(.replay) { replay = await player.replay.backup() }
+        async let localsRead: LocalLibrary? = sections.contains(.locals) ? store.backup() : nil
+        async let replayRead: ReplayStats? = sections.contains(.replay) ? player.replay.backup() : nil
+        locals = await localsRead
+        replay = await replayRead
         if sections.contains(.lyrics), player.lyricsPicksLoaded { lyrics = player.lyricsPicks }
         if sections.contains(.versions) { versions = player.versionPicks }
         if sections.contains(.episodes), player.episodesLoaded { episodes = player.episodes }
@@ -40,7 +42,6 @@ public struct BackupData: Codable, Sendable {
     @MainActor
     public func restore(player: PlayerController, locals store: LocalLibraryStore) {
         if let locals { store.restore(locals) }
-        if let replay { player.replay.restore(replay) }
         if let lyrics {
             player.lyricsPicks = lyrics
             player.lyricsPicksLoaded = true
@@ -53,8 +54,12 @@ public struct BackupData: Codable, Sendable {
         if let episodes {
             player.episodes = episodes
             player.episodesLoaded = true
+            player.episodePositionsRevision &+= 1
+            player.episodeListenedRevision &+= 1
             player.saveEpisodes()
             player.applySpeed()
         }
+        // Last, so small writes commit ahead of its megabyte encode
+        if let replay { player.replay.restore(replay) }
     }
 }

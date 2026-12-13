@@ -20,19 +20,24 @@ extension PlayerController {
 
     /// Nil turns it off.
     public func setSleepTimer(_ timer: SleepTimer?) {
+        if timer == nil, sleepTimer == nil, sleepWait == nil, audio.fade == 1 { return }
         sleepWait?.cancel()
         sleepWait = nil
         // A fade under way ends here, back at full
         if audio.fade != 1 { audio.fade = 1 }
-        if case .songs(let left) = timer { sleepTimer = .songs(max(left, 1)) } else { sleepTimer = timer }
-        if case .at(let date) = timer {
+        let normalised: SleepTimer? = if case .songs(let left) = timer { .songs(max(left, 1)) } else { timer }
+        if sleepTimer != normalised { sleepTimer = normalised }
+        if case .at(let date) = normalised {
             sleepWait = Task { [weak self] in
                 let lead = date.timeIntervalSinceNow - Self.sleepFadeSeconds
                 if lead > 0 { try? await Task.sleep(for: .seconds(lead), tolerance: .seconds(1)) }
                 // Set from the time left, so a late wake just catches up
                 var left = date.timeIntervalSinceNow
                 while left > 0, !Task.isCancelled {
-                    self?.audio.fade = Self.sleepFade(left: left)
+                    if let self, isPlaying, castLink == nil {
+                        let target = Self.sleepFade(left: left)
+                        if audio.fade != target { audio.fade = target }
+                    }
                     try? await Task.sleep(for: .seconds(min(left, Self.sleepFadeStep)), tolerance: .milliseconds(50))
                     left = date.timeIntervalSinceNow
                 }
@@ -41,7 +46,7 @@ extension PlayerController {
                 // Later means the app was suspended, so paused: a Play since is the user's.
                 if isPlaying, date.timeIntervalSinceNow > -Self.sleepLateness { setPaused(true) }
                 // After the pause, so the engine's already silenced when the level comes back
-                audio.fade = 1
+                if audio.fade != 1 { audio.fade = 1 }
                 forgetInterruptionResume()
                 forgetCarryOn()
             }

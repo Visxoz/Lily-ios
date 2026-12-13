@@ -40,7 +40,10 @@ struct SmartShuffle {
     mutating func topUp(_ queue: inout Queue<Track>, recent: some Sequence<String>, blocked: Blocked) -> String? {
         guard let current = queue.currentIndex, !fetching else { return nil }
         if knownRevision != queue.revision {
-            known = Set(queue.items.map(\.id)).union(recent)
+            known.removeAll(keepingCapacity: true)
+            known.reserveCapacity(queue.count + Self.recent)
+            for entry in queue.entries { known.insert(entry.item.id) }
+            for id in recent { known.insert(id) }
         }
         var run = queue.isRecommended(at: current) ? 0 : 1
         var ahead = 0
@@ -89,13 +92,17 @@ struct SmartShuffle {
         let seed = pendingSeed
         pendingSeed = nil
         if tracks != nil, let seed { triedSeeds.insert(seed) }
-        pool += (tracks ?? []).filter { !known.contains($0.id) && !blocked.has($0) }
+        let added = (tracks ?? []).reversed().filter { !known.contains($0.id) && !blocked.has($0) }
+        if pool.isEmpty {
+            pool = added
+        } else if !added.isEmpty {
+            pool.insert(contentsOf: added, at: 0)
+        }
         return !pool.isEmpty
     }
 
     private mutating func fresh(_ blocked: Blocked) -> Track? {
-        while !pool.isEmpty {
-            let track = pool.removeFirst()
+        while let track = pool.popLast() {
             if !known.contains(track.id), !blocked.has(track) { return track }
         }
         return nil
@@ -104,7 +111,14 @@ struct SmartShuffle {
     /// Never a blocked artist's song or one already tried in this queue
     private static func seed(_ queue: Queue<Track>, _ blocked: Blocked, excluding tried: Set<String>) -> String? {
         let entries = queue.entries
-        // Shuffled first, so the block check usually runs once rather than over a long queue.
+        guard !entries.isEmpty else { return nil }
+        // Probe randomly first so large playlists avoid allocating and shuffling every index
+        for _ in 0..<min(entries.count, 16) {
+            let entry = entries[Int.random(in: entries.indices)]
+            if !entry.isRecommended, !tried.contains(entry.item.id), entry.item.seedsRadio, !blocked.has(entry.item) {
+                return entry.item.id
+            }
+        }
         return entries.indices.filter { !entries[$0].isRecommended }.shuffled()
             .first {
                 let track = entries[$0].item

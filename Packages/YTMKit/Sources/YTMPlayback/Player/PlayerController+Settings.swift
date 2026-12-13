@@ -80,8 +80,8 @@ extension PlayerController {
                 guard let self else { return }
                 followQuality()
                 stopFetchingAheadIfBarred()
-                // A load that failed offline is asked again
-                if showsLyrics { loadLyrics() }
+                // A load that failed offline is asked again, leaving deferred starts to first sound
+                if showsLyrics, deferredStart?.wantsLyrics != true { loadLyrics() }
                 if !downloads.constrained { runDeferredMarkers() }
                 // Low Data Mode ending arms the next-track prefetch it cancelled
                 let lifted = constrained && !downloads.constrained && !savingPower
@@ -107,6 +107,7 @@ extension PlayerController {
     /// Does only what changed since the settings last applied.
     func apply(_ new: Settings) {
         let old = applied
+        if let old, old == new { return }
         applied = new
         if audio.isMuted != new.muted { audio.isMuted = new.muted }
         let level = Self.level(new.normalise)
@@ -132,6 +133,7 @@ extension PlayerController {
         if old?.automix != new.automix { followBeatModel() }
         guard let old else {
             qualityInForce = streamQuality
+            nowPlaying?.showModes(of: new)
             loadBeatModel()
             return
         }
@@ -201,7 +203,7 @@ extension PlayerController {
         }
     }
 
-    /// G, the feed's share of a side's lows: 9.5, 4.5 (bs2b's default) and 3 dB under the direct side's.
+    /// G, the feed's share of a side's lows, 9.5, 4.5 (bs2b's default) and 3 dB under the direct side's.
     private static func crossfeed(_ crossfeed: Crossfeed) -> Float {
         switch crossfeed {
         case .off: 0

@@ -18,7 +18,7 @@ extension PlayerController {
         }
         let before: Rating = held ? .like : playing ? self.rating : settings.rating(of: track)
         let rating = requested == before ? .none : requested
-        settings.ratings[id] = rating
+        settings.setRating(rating, for: id)
         // Before the skip, so it lands on a song kept
         if rating == .dislike, settings.value.skipDisliked { leaveOut(Blocked(songs: [id])) }
         if playing { showRating(rating, of: id) }
@@ -43,17 +43,17 @@ extension PlayerController {
 
     /// Shows `rating` on `id` at once, skipping it when it's playing and disliked
     public func showRating(_ rating: Rating, of id: String) {
-        if settings.ratings[id] != rating { settings.ratings[id] = rating }
+        settings.setRating(rating, for: id)
         guard id == current?.id else { return }
         ratingGeneration += 1
-        self.rating = rating
+        if self.rating != rating { self.rating = rating }
         if rating == .dislike { skip(past: id) }
     }
 
     /// Undone unless rated again meanwhile, and on the player unless it has moved on
     public func putBackRating(_ before: Rating, over rating: Rating, of id: String) {
         guard settings.ratings[id] == rating else { return }
-        settings.ratings[id] = before
+        settings.setRating(before, for: id)
         if current?.id == id, self.rating == rating { self.rating = before }
     }
 
@@ -65,7 +65,7 @@ extension PlayerController {
         ratingLoad?.cancel()
     }
 
-    /// Sends `rating` in tap order, so loves follow it, answering YouTube's refusal; a finished task frees the one it waited on
+    /// Sends `rating` in tap order, so loves follow it, answering YouTube's refusal, a finished task frees the one it waited on
     public func sendRating(_ rating: Rating, of track: Track, before: Rating, playing: Bool) -> Task<(any Error)?, Never> {
         let music = music
         let previous = settings.value.lastFMLove ? lastRating : nil
@@ -105,7 +105,7 @@ extension PlayerController {
     }
 
     /// Only a new song, not one shown again as on repeat or a retry, reloads its rating and lyrics.
-    func present(_ track: Track, at position: Double, resolving: Bool = false) {
+    func present(_ track: Track, at position: Double, resolving: Bool = false, playing: Bool = true, cancelPrefetch: Bool = true) {
         let newSong = current?.id != track.id
         let carried = newSong ? nil : deferredStart
         current = track
@@ -114,21 +114,21 @@ extension PlayerController {
         cancelAfterStart(keepingExtending: !newSong)
         // Shown now, the engine takes it as the item loads
         updateShowSpeed()
-        cancelPrefetchNext()
+        if cancelPrefetch { cancelPrefetchNext() }
         // The autoplay radio goes with its seed until playback reaches it
         if let start = autoplayed?.entries?.lowerBound, let at = queue.currentIndex, queue.entries[at].id >= start {
             autoplayed = nil
         }
-        duration = playback.duration
+        if duration != playback.duration { duration = playback.duration }
         playback.heldPosition = position
-        isPlaying = true
+        if isPlaying != playing { isPlaying = playing }
         let immediate = playback.started
         nowPlaying?.show(track, duration: duration, animatedArt: animatedArt, fetching: immediate, deferring: !immediate)
         persistSoon()
         if newSong {
             exhaustedAutoplaySeed = nil
             // The engine drops it as the song loads
-            (loopStart, loopEnd) = (nil, nil)
+            clearLoopState()
             cancelPrefetchLyrics(except: track.id)
             // Even in Low Data Mode, as the user asked for the block. Not a video, whose known AI song would skip it mid-start
             if !track.isVideo { checkAITag(of: track) }
@@ -142,13 +142,13 @@ extension PlayerController {
             lyricsLoad?.cancel()
             lyricsLoad = nil
             lyricsFor = nil
-            lyrics = .idle
+            if lyrics != .idle { lyrics = .idle }
             markersLoad?.cancel()
             markersLoad = nil
             deferredMarkers = nil
             markersFor = nil
-            markers = nil
-            markersError = nil
+            if markers != nil { markers = nil }
+            if markersError != nil { markersError = nil }
         }
         var deferLyrics = false
         if showsLyrics {
@@ -247,11 +247,11 @@ extension PlayerController {
 
     /// Shows the stream's quality, and fills in a length the song lacked.
     func show(_ stream: ResolvedStream) {
-        self.stream = stream
+        if self.stream != stream { self.stream = stream }
         playback.currentPremium = stream.isPremium
         if playback.duration <= 0, let length = stream.duration {
             playback.duration = length
-            duration = length
+            if duration != length { duration = length }
             nowPlaying?.setDuration(length)
         }
         showSegments()
@@ -260,7 +260,7 @@ extension PlayerController {
     /// Loads the playing song's lyrics, unless they are shown or loading.
     func loadLyrics() {
         guard let current else {
-            lyrics = .idle
+            if lyrics != .idle { lyrics = .idle }
             return
         }
         let id = current.id
@@ -270,7 +270,7 @@ extension PlayerController {
         lyricsLoad?.cancel()
         lyricsLoad = nil
         if current.isEpisode {
-            lyrics = .unavailable
+            if lyrics != .unavailable { lyrics = .unavailable }
             return
         }
         if let cached = lyricsCache.value(for: id), cached.picked == picked {
@@ -278,7 +278,7 @@ extension PlayerController {
             return
         }
         // A provisional answer stays up while asked again, `present` clears it for another song
-        if case .loaded = lyrics {} else { lyrics = .loading }
+        if case .loaded = lyrics {} else if lyrics != .loading { lyrics = .loading }
         var joined: PrefetchedLyrics?
         if let ahead = lyricsAhead.removeValue(forKey: id) {
             if ahead.picked == picked {
@@ -408,7 +408,7 @@ extension PlayerController {
                 let found = heldUnlikes[id] == nil ? asked : Rating.none
                 if rating != found { rating = found }
                 // Kept only when its list was wrong, so the map stays small
-                if found != listed || settings.ratings[id] != nil { settings.ratings[id] = found }
+                if found != listed || settings.ratings[id] != nil { settings.setRating(found, for: id) }
                 if found == .dislike, settings.value.skipDisliked {
                     // Catches songs whose rows didn't say, unless picked by hand
                     leaveOutFound(Blocked(songs: [id]), of: [id])

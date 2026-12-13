@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Synchronization
 import YTMCore
 
 public enum DownloadState: Equatable, Sendable {
@@ -34,20 +35,60 @@ struct PageKey: Equatable {
 
 /// What the phone keeps, saved as `downloads.json`.
 struct DownloadIndex: Codable, Sendable {
+    private static let nextWantedGeneration = Atomic<UInt64>(0)
+
     /// Downloaded songs by video ID.
     var songs: [String: DownloadedSong] = [:]
     /// Songs downloaded one by one, newest first.
-    var singles: [Track] = []
+    var singles: [Track] = [] {
+        didSet { wantedGeneration = Self.nextGeneration() }
+    }
     /// Newest first.
-    var collections: [DownloadedCollection] = []
-    var smart: [Track] = []
+    var collections: [DownloadedCollection] = [] {
+        didSet { wantedGeneration = Self.nextGeneration() }
+    }
+    var smart: [Track] = [] {
+        didSet { wantedGeneration = Self.nextGeneration() }
+    }
     var collectionsSynced: Date?
     var smartRefreshed: Date?
+    /// Bumped whenever `singles`, `collections` or `smart` changes, so `songs` edits skip deep equality
+    var wantedGeneration: UInt64 = Self.nextGeneration()
 
-    /// Each song once, in download order: singles, then collections', then smart picks.
-    var wanted: [Track] {
+    private enum CodingKeys: String, CodingKey {
+        case songs, singles, collections, smart, collectionsSynced, smartRefreshed
+    }
+
+    private static func nextGeneration() -> UInt64 {
+        nextWantedGeneration.wrappingAdd(1, ordering: .relaxed).newValue
+    }
+
+    /// Each song once, in download order, singles, then collections', then smart picks.
+    var wanted: [Track] { wantedState().wanted }
+
+    /// Single pass building `wanted`, `wantedIDs` and `collected` without intermediate arrays
+    func wantedState() -> (wanted: [Track], wantedIDs: Set<String>, collected: Set<String>) {
+        let collectionTracks = collections.reduce(0) { $0 + $1.tracks.count }
+        let total = singles.count + collectionTracks + smart.count
+        var wanted: [Track] = []
         var seen = Set<String>()
-        return (singles + collections.flatMap(\.tracks) + smart).filter { seen.insert($0.id).inserted }
+        var collected = Set<String>()
+        wanted.reserveCapacity(total)
+        seen.reserveCapacity(total)
+        collected.reserveCapacity(collectionTracks)
+        for track in singles where seen.insert(track.id).inserted {
+            wanted.append(track)
+        }
+        for collection in collections {
+            for track in collection.tracks {
+                collected.insert(track.id)
+                if seen.insert(track.id).inserted { wanted.append(track) }
+            }
+        }
+        for track in smart where seen.insert(track.id).inserted {
+            wanted.append(track)
+        }
+        return (wanted, seen, collected)
     }
 }
 

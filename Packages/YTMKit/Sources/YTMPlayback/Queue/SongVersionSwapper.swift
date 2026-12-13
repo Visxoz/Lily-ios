@@ -31,9 +31,15 @@ struct SongVersionSwapper {
 
     /// Touches a finished entry on hit so hot swaps stay ahead of eviction
     mutating func touch(_ videoId: String, now: Date = .now) {
-        guard var entry = known.value(for: videoId) else { return }
+        _ = touchingSong(for: videoId, now: now)
+    }
+
+    /// Returns the known song version while touching its LRU slot in one lookup
+    mutating func touchingSong(for videoId: String, now: Date = .now) -> Track? {
+        guard var entry = known.value(for: videoId) else { return nil }
         entry.used = now
         known.set(entry, for: videoId)
+        return entry.song
     }
 
     /// False when the lookup is already under way or done
@@ -134,7 +140,7 @@ extension PlayerController {
             case .success(let song):
                 songVersions.found(song, for: next.id)
                 saveSongVersionsSoon()
-                if let song = songVersion(for: next.id) {
+                if current?.id != next.id, let song = songVersion(for: next.id) {
                     prefetchSongVersion(of: next, song)
                 } else if queue.peekNext(repeat: repeatMode)?.id == next.id {
                     prefetchResolvedNext(next)
@@ -142,7 +148,7 @@ extension PlayerController {
             case .failure(let error):
                 // Transient offline or network errors aren't cached as negative so a retry can find the song later
                 songVersions.cancelLookup(next.id)
-                Logger.playback.debug("\(next.id, privacy: .public): could not look for a song version: \(sentence(for: error), privacy: .public)")
+                Logger.playback.debug("\(next.id, privacy: .private): could not look for a song version: \(sentence(for: error), privacy: .public)")
                 if queue.peekNext(repeat: repeatMode)?.id == next.id {
                     prefetchResolvedNext(next)
                 }
@@ -205,8 +211,7 @@ extension PlayerController {
 
     /// The video's known song version unless the video was picked by hand or the song is blocked, so the video plays
     func songVersion(for videoId: String) -> Track? {
-        guard let song = songVersions.knownSong(for: videoId) else { return nil }
-        songVersions.touch(videoId)
+        guard let song = songVersions.touchingSong(for: videoId) else { return nil }
         return swaps(song, for: videoId) ? song : nil
     }
 
@@ -218,12 +223,12 @@ extension PlayerController {
     /// Never swaps the video while it is playing, drops its prefetched stream
     @discardableResult
     private func putSongVersion(_ song: Track, for videoId: String) -> Bool {
-        guard current?.id != videoId, swaps(song, for: videoId),
-              !queue.replace(where: { $0.id == videoId }, with: song).isEmpty else { return false }
+        guard current?.id != videoId, swaps(song, for: videoId) else { return false }
+        guard !queue.replace(where: { $0.id == videoId }, with: song).isEmpty else { return false }
         prefetcher.remove(videoId)
         // A held song swaps in before the video resolves, which is then wanted nowhere unless a page may play it
         if prefetcher.guess != videoId { prefetcher.takePending(videoId)?.cancel() }
-        Logger.playback.info("\(videoId, privacy: .public): playing its song version, \(song.id, privacy: .public)")
+        Logger.playback.info("\(videoId, privacy: .private): playing its song version, \(song.id, privacy: .private)")
         // The song's lyrics go first, so `prefetchSung` waits for them.
         if let next = queue.peekNext(repeat: repeatMode) {
             prefetchLyrics(of: next)

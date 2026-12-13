@@ -39,17 +39,19 @@ struct StreamPrefetcher {
         return kept(id, at: now)
     }
 
-    /// Drops stale streams too. One asked for before a `clear` is not kept, nor is a downloaded file's, as it may be
-    /// removed before it plays. Returns whether it was kept.
+    /// Drops stale streams when full, one asked for before a `clear` is not kept, nor is a downloaded file's, as it
+    /// may be removed before it plays. Returns whether it was kept.
     @discardableResult
     mutating func store(_ id: String, _ prefetched: Prefetched, at now: ContinuousClock.Instant = .now) -> Bool {
         guard prefetched.epoch == epoch, !prefetched.stream.url.isFileURL else { return false }
-        streams = streams.filter { now - $0.value.resolvedAt < Self.freshFor }
-        // Never the playing song's, Previous or a restart would resolve it again
-        let playingID = playing?.id
-        if streams[id] == nil, streams.count >= Self.maxKept,
-           let oldest = streams.lazy.filter({ $0.key != playingID }).min(by: { $0.value.resolvedAt < $1.value.resolvedAt }) {
-            streams[oldest.key] = nil
+        if streams[id] == nil, streams.count >= Self.maxKept {
+            streams = streams.filter { now - $0.value.resolvedAt < Self.freshFor }
+            // Never the playing song's, Previous or a restart would resolve it again
+            let playingID = playing?.id
+            if streams.count >= Self.maxKept,
+               let oldest = streams.lazy.filter({ $0.key != playingID }).min(by: { $0.value.resolvedAt < $1.value.resolvedAt }) {
+                streams[oldest.key] = nil
+            }
         }
         streams[id] = prefetched
         return true
@@ -237,7 +239,7 @@ extension PlayerController {
                 }
                 warm(track, stream, guess: guess)
             case .failure(let error):
-                Logger.playback.debug("\(track.id, privacy: .public): could not resolve ahead: \(sentence(for: error), privacy: .public)")
+                Logger.playback.debug("\(track.id, privacy: .private): could not resolve ahead: \(sentence(for: error), privacy: .public)")
                 onFailure?(self)
             }
         }

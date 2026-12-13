@@ -36,13 +36,14 @@ extension PlayerController {
     /// True when it took `entry` out at once, so nothing more is fetched for it
     @discardableResult
     func checkAITag(of entry: Track) -> Bool {
+        let spared = settings.value.sparedArtists
         guard settings.value.blockAI, !entry.isUpload, !entry.isEpisode,
               let song = entry.isVideo ? songVersions.knownSong(for: entry.id) : entry, !song.isVideo,
               aiUntagged.value(for: song.id) == nil,
               // A video that stays itself is judged as itself, which is never asked about
               !entry.isVideo || maySwap(entry),
-              !song.isBy(anyOf: settings.value.sparedArtists),
-              !entry.isVideo || !entry.isBy(anyOf: settings.value.sparedArtists)
+              !song.isBy(anyOf: spared),
+              !entry.isVideo || !entry.isBy(anyOf: spared)
         else { return false }
         let id = song.id
         // A video coming up after its song was found AI goes without asking again

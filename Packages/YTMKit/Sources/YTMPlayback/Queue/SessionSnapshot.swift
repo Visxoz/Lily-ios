@@ -36,12 +36,23 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     init?(_ queue: Queue<Track>, position: Double, duration: Double) {
         guard let current = queue.currentIndex else { return nil }
         let window = Self.window(count: queue.count, index: current)
-        self.queue = Array(queue.items[window])
+        var items: [Track] = []
+        items.reserveCapacity(window.count)
+        var recommended: [Int] = []
+        var queued: [Int] = []
+        for offset in window {
+            let entry = queue.entries[offset]
+            let relative = offset - window.lowerBound
+            items.append(entry.item)
+            if entry.isRecommended { recommended.append(relative) }
+            if entry.isQueued { queued.append(relative) }
+        }
+        self.queue = items
         index = current - window.lowerBound
         self.position = position
         self.duration = duration
-        recommended = queue.recommendedIndices.filter(window.contains).map { $0 - window.lowerBound }
-        queued = queue.queuedIndices.filter(window.contains).map { $0 - window.lowerBound }
+        self.recommended = recommended
+        self.queued = queued
     }
 
     /// Nil when session.json is missing, can't be read or names no entry.
@@ -49,6 +60,18 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     static func load(from store: FileStore) async -> SessionSnapshot? {
         store.load(SessionSnapshot.self, from: .session).flatMap { $0.queue.indices.contains($0.index) ? $0 : nil }
     }
+}
+
+/// Identifies the last written session so back-to-back saves with no change skip re-encoding
+struct SessionSignature: Equatable {
+    let revision: Int
+    let contentRevision: Int
+    let index: Int
+    let currentID: String?
+    let position: Double
+    let duration: Double
+    let streamItag: Int?
+    let streamResolvedAt: ContinuousClock.Instant?
 }
 
 extension PlayerController {
@@ -82,13 +105,23 @@ extension PlayerController {
 
     private func writeSession() {
         keepEpisodePosition()
-        guard var snapshot = SessionSnapshot(queue, position: sessionPosition, duration: playback.duration) else { return }
+        guard let currentIndex = queue.currentIndex else { return }
+        let position = sessionPosition
         // Never the user's file, itag 0, which its list gives again and whose codec an older version may not know
-        if let id = current?.id, let kept = prefetcher.kept(id), kept.stream.itag != 0 {
+        let kept = current.flatMap { prefetcher.kept($0.id) }.flatMap { $0.stream.itag != 0 ? $0 : nil }
+        let signature = SessionSignature(
+            revision: queue.revision, contentRevision: queue.contentRevision, index: currentIndex, currentID: current?.id,
+            position: position, duration: playback.duration,
+            streamItag: kept?.stream.itag, streamResolvedAt: kept?.resolvedAt
+        )
+        guard signature != lastWrittenSession else { return }
+        guard var snapshot = SessionSnapshot(queue, position: position, duration: playback.duration) else { return }
+        if let kept {
             snapshot.stream = .init(
                 stream: kept.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - kept.resolvedAt).seconds), quality: qualityInForce
             )
         }
+        lastWrittenSession = signature
         store.save(snapshot, to: .session)
     }
 
@@ -97,7 +130,11 @@ extension PlayerController {
         guard let session, current == nil else { return nil }
         let track = session.queue[session.index]
         replaceQueue(with: session.queue, start: session.index, shuffle: false)
-        queue.mark(recommended: session.recommended, queued: session.queued ?? [])
+        let queued = session.queued ?? []
+        if !session.recommended.isEmpty || !queued.isEmpty {
+            queue.mark(recommended: session.recommended, queued: queued)
+        }
+        lastWrittenSession = nil
         // A pause keeps an episode's or long track's place without writing the session
         let position = EpisodeMemory.keeps(track, length: session.duration) ? episodes.position(of: track) ?? 0 : session.position
         playback.resume = (track.id, position)

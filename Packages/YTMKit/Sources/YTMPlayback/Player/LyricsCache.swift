@@ -20,6 +20,8 @@ actor LyricsCache {
 
     private let directory: URL
     private let maxEntries: Int
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
     /// Highest accepted mutation generation per song, stopping out-of-order tasks clobbering newer ones
     private var generations: [String: UInt64] = [:]
     /// The newest generation forgotten to keep `generations` to `maxEntries`, so any at or below it is refused
@@ -35,7 +37,7 @@ actor LyricsCache {
     /// Nil on miss, expired entry or changed pick, `.some(nil)` for a fresh confirmed miss
     func read(_ id: String, picked: LyricsPick, now: Date = .now) -> Lyrics?? {
         guard let url = file(id), let data = try? Data(contentsOf: url) else { return nil }
-        guard let entry = try? JSONDecoder().decode(Entry.self, from: data) else {
+        guard let entry = try? decoder.decode(Entry.self, from: data) else {
             deleteFile(url)
             return nil
         }
@@ -54,7 +56,7 @@ actor LyricsCache {
         guard accepts(generation: generation, for: id), let url = file(id) else { return }
         let existed = FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
         let entry = Entry(lyrics: lyrics, picked: picked.untimed, saved: now)
-        guard let data = try? JSONEncoder().encode(entry) else { return }
+        guard let data = try? encoder.encode(entry) else { return }
         guard url.save(data, log: .playback) else { return }
         url.touch(at: now)
         guard !existed else { return }

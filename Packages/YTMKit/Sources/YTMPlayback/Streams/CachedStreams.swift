@@ -65,8 +65,22 @@ extension PlayerController {
     /// The song's copies best first, decoded off the main actor
     @concurrent static func cachedStreams(_ videoId: String, in audio: (any AudioOutput)?) async -> [ResolvedStream] {
         guard let audio else { return [] }
+        let decoder = JSONDecoder()
         return await audio.cachedRecords(prefix: "\(videoId)-")
-            .compactMap { try? JSONDecoder().decode(ResolvedStream.self, from: $0) }
+            .compactMap { try? decoder.decode(ResolvedStream.self, from: $0) }
             .sorted { $0.bitrate > $1.bitrate }
+    }
+
+    /// First candidate with any decodable cached copy, in one off-main pass with no sorting
+    @concurrent static func firstCachedEntry(in candidates: [(entry: Int, id: String)], audio: (any AudioOutput)?) async -> Int? {
+        guard let audio else { return nil }
+        let decoder = JSONDecoder()
+        for candidate in candidates where !Task.isCancelled {
+            let records = await audio.cachedRecords(prefix: "\(candidate.id)-")
+            if records.contains(where: { (try? decoder.decode(ResolvedStream.self, from: $0)) != nil }) {
+                return candidate.entry
+            }
+        }
+        return nil
     }
 }

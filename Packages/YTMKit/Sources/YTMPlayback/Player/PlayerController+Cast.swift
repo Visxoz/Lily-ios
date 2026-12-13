@@ -10,6 +10,15 @@ public struct Casting: Equatable, Sendable {
     public internal(set) var volume: CastVolume?
 }
 
+/// Pending Cast queue sync entry, kept at file scope for Swift 6 Sendable conformance
+private struct CastPending: Sendable {
+    let entry: Int
+    let video: String
+    let title: String
+    let reused: CastLink.Sent?
+    let resolve: @Sendable () async throws -> CastItem
+}
+
 /// The open session and what the receiver holds, never observed
 struct CastLink {
     /// A song sent, by the queue entry it came from
@@ -125,7 +134,7 @@ extension PlayerController {
         }
         castLink = link
         // A receiver can't lap, so the loop goes with the phone's sound
-        (loopStart, loopEnd) = (nil, nil)
+        clearLoopState()
         castLink?.listening = Task { [weak self] in
             for await update in session.updates {
                 self?.castUpdated(update)
@@ -145,7 +154,8 @@ extension PlayerController {
     /// Joins the player again once, as iOS suspending Lily may drop the connection while the TV plays on
     private func castLost(_ session: CastSession) {
         guard let device = casting?.device, let link = castLink else { return castEnded(lost: true) }
-        for task in [link.loading, link.syncing] { task?.cancel() }
+        link.loading?.cancel()
+        link.syncing?.cancel()
         casting?.connected = false
         castOpening = Task { [weak self] in
             var rejoined: CastSession?
@@ -169,18 +179,17 @@ extension PlayerController {
         playback.duration = track.seconds
         playback.resume = nil
         playback.currentPremium = false
-        stream = nil
-        present(track, at: position)
-        // Present plays, but a cast begun paused stays so
-        isPlaying = playing
-        for task in [link.loading, link.syncing] { task?.cancel() }
+        if stream != nil { stream = nil }
+        present(track, at: position, playing: playing)
+        link.loading?.cancel()
+        link.syncing?.cancel()
         castLink?.loading = nil
         castLink?.syncing = nil
         castLink?.resync = false
         castLink?.expecting = entry
         castLink?.seeked = nil
         castLink?.hold(at: position, .idle)
-        isBuffering = true
+        if !isBuffering { isBuffering = true }
         // Sent once joined again
         guard casting?.connected == true else { return }
         let session = link.session
@@ -211,7 +220,7 @@ extension PlayerController {
                     castLink?.expecting = nil
                     // So the last song doesn't play on under this one's name, sent ahead of any next load
                     Task { await session.setPlaying(false) }
-                    isBuffering = false
+                    if isBuffering { isBuffering = false }
                     playbackFailed(track.title, sentence(for: error))
                     return
                 }
@@ -234,7 +243,7 @@ extension PlayerController {
             return
         }
         castLink?.hold(at: link.now, paused ? .paused : .playing)
-        isPlaying = !paused
+        if isPlaying != !paused { isPlaying = !paused }
         if casting?.connected == true {
             Task { await link.session.setPlaying(!paused) }
         } else {
@@ -261,12 +270,14 @@ extension PlayerController {
         casting = nil
         guard let link = castLink else { return }
         castLink = nil
-        for task in [link.listening, link.loading, link.syncing] { task?.cancel() }
+        link.listening?.cancel()
+        link.loading?.cancel()
+        link.syncing?.cancel()
         let position = link.now
         if let id = queue.current?.id { playback.resume = (id, position) }
         playback.heldPosition = position
-        isPlaying = false
-        isBuffering = false
+        if isPlaying { isPlaying = false }
+        if isBuffering { isBuffering = false }
         lastSeek = Seek(count: lastSeek.count + 1, to: position)
         publishPlayback(at: position)
         if lost { say(String(localized: "Lost the Cast device, so the song is paused here.")) }
@@ -288,7 +299,7 @@ extension PlayerController {
         }
     }
 
-    /// Whether a status at `position` predates the receiver taking `seek`; another song's position is never stale
+    /// Whether a status at `position` predates the receiver taking `seek`, another song's position is never stale
     static func holdsSeek(
         _ seek: (at: ContinuousClock.Instant, to: Double), at position: Double, otherSong: Bool, now: ContinuousClock.Instant = .now
     ) -> Bool {
@@ -299,11 +310,15 @@ extension PlayerController {
         guard let link = castLink, link.loading == nil else { return }
         let playing = link.sent.first { $0.item.isCurrent(in: status) }
         let failed = status.state == .idle && status.idleReason == .error
+        let wasExpecting = link.expecting != nil
         if let expecting = link.expecting {
-            // Late word on the song before; an error naming no song is the new one's
+            // Late word on the song before, an error naming no song is the new one's
             guard playing?.entry == expecting || (failed && playing == nil) else { return }
             castLink?.expecting = nil
         }
+        let previousPlaying = isPlaying
+        let previousAdvancing = link.state == .playing
+        let hadSeek = link.seeked != nil
         var position = status.position
         if var seek = link.seeked {
             // A seek made since the load is held by the session until this, the new song's first word, so it's sent only now
@@ -321,7 +336,8 @@ extension PlayerController {
         castLink?.hold(at: position, status.state)
         if let playing { castLink?.confirmed = playing.entry }
         // The item changes as the receiver moves on by itself
-        if let playing, playing.entry != currentEntry {
+        let entryChanged = playing.map { $0.entry != currentEntry } ?? false
+        if let playing, entryChanged {
             followCast(to: playing.entry, at: status.position)
         }
         let buffering = status.state == .buffering
@@ -349,7 +365,12 @@ extension PlayerController {
                 break
             }
         }
-        nowPlaying?.setPlayback(playing: isPlaying, advancing: status.state == .playing, elapsed: position)
+        let advancing = status.state == .playing
+        if wasExpecting || nowPlaying?.published == nil || entryChanged || hadSeek || isPlaying != previousPlaying || advancing != previousAdvancing {
+            nowPlaying?.setPlayback(playing: isPlaying, advancing: advancing, elapsed: position)
+        } else if isPlaying {
+            nowPlaying?.keep(elapsed: position, advancing: advancing)
+        }
         castSync()
     }
 
@@ -360,7 +381,7 @@ extension PlayerController {
         else { return }
         castLink?.sent[index].failed = true
         castLink?.expecting = nil
-        isBuffering = false
+        if isBuffering { isBuffering = false }
         playbackFailed(current?.title ?? "", String(localized: "The Cast device couldn't play it."))
     }
 
@@ -378,7 +399,7 @@ extension PlayerController {
         present(shown, at: position)
     }
 
-    /// The entries the receiver should hold past `at`; none on repeat one, as each play loads it again
+    /// The entries the receiver should hold past `at`, none on repeat one, as each play loads it again
     private func castWanted(after at: Int) -> [(entry: Int, track: Track)] {
         guard repeatMode != .one, let skipped = castLink?.skipped else { return [] }
         let entries = queue.entries.dropFirst(at + 1).lazy.filter { !skipped.contains($0.id) }.prefix(Self.castAhead)
@@ -386,7 +407,7 @@ extension PlayerController {
     }
 
     /// Keeps the `castAhead` songs past the one playing on the receiver in line with the queue as either moves,
-    /// while Lily is awake to send them: drops what no longer follows, then sends what's missing
+    /// while Lily is awake to send them, dropping what no longer follows, then sending what's missing
     func castSync() {
         guard let link = castLink, link.loading == nil, casting?.connected == true else { return }
         guard link.syncing == nil else {
@@ -395,48 +416,88 @@ extension PlayerController {
         }
         guard let at = queue.currentIndex, let playing = link.sent.firstIndex(where: { $0.entry == queue.entries[at].id }) else { return }
         let held = link.sent[(playing + 1)...]
+        if repeatMode == .one {
+            if held.isEmpty { return }
+        } else {
+            var matched = 0
+            var same = true
+            for entry in queue.entries.dropFirst(at + 1) where !link.skipped.contains(entry.id) {
+                let slot = playing + 1 + matched
+                if slot >= link.sent.count || link.sent[slot].entry != entry.id || link.sent[slot].video != entry.item.id {
+                    same = false
+                    break
+                }
+                matched += 1
+                if matched == Self.castAhead { break }
+            }
+            if same, held.count == matched { return }
+        }
         let wanted = castWanted(after: at)
         let kept = zip(held, wanted).prefix { pair in pair.0.entry == pair.1.entry && pair.0.video == pair.1.track.id }.count
         let stale = held.dropFirst(kept)
         let missing = wanted.dropFirst(kept)
         guard !stale.isEmpty || !missing.isEmpty else { return }
-        let pending = missing.map { want in
+        let pending: [CastPending] = missing.map { want in
             let track = withPickedVersion(want.track)
             // Songs moved within what's held come back without resolving again
             let reused = stale.last { $0.entry == want.entry && $0.reusable(for: track.id) }
-            return (entry: want.entry, video: track.id, title: track.title, reused: reused, resolve: castable(track))
+            return CastPending(entry: want.entry, video: track.id, title: track.title, reused: reused, resolve: castable(track))
         }
         let (session, keep, dropping) = (link.session, playing + 1 + kept, !stale.isEmpty)
         castLink?.syncing = Task { [weak self] in
-            var items: [CastLink.Sent] = []
-            for next in pending {
-                if let reused = next.reused {
-                    items.append(reused)
-                    continue
+            var resolved: [Int: Result<CastItem, any Error>] = [:]
+            await withTaskGroup(of: (Int, Result<CastItem, any Error>).self) { group in
+                for (index, next) in pending.enumerated() where next.reused == nil {
+                    group.addTask {
+                        (index, await Result { try await next.resolve() })
+                    }
                 }
-                do {
-                    let item = try await next.resolve()
-                    items.append(CastLink.Sent(entry: next.entry, video: next.video, item: item))
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self?.castLink?.skipped.insert(next.entry)
-                    self?.say(String(localized: "Skipped “\(next.title)” on the Cast device: \(sentence(for: error))"))
+                for await (index, outcome) in group {
+                    resolved[index] = outcome
                 }
             }
-            guard let self, !Task.isCancelled, castLink?.session === session else { return }
+            guard !Task.isCancelled else { return }
+            var items: [CastLink.Sent] = []
+            items.reserveCapacity(pending.count)
+            do {
+                guard let self, castLink?.session === session else { return }
+                for (index, next) in pending.enumerated() {
+                    if let reused = next.reused {
+                        items.append(reused)
+                        continue
+                    }
+                    switch resolved[index] {
+                    case .success(let item):
+                        items.append(CastLink.Sent(entry: next.entry, video: next.video, item: item))
+                    case .failure(let error):
+                        castLink?.skipped.insert(next.entry)
+                        say(String(localized: "Skipped “\(next.title)” on the Cast device: \(sentence(for: error))"))
+                    case nil:
+                        break
+                    }
+                }
+            }
             if dropping {
                 // The receiver numbers its items itself
                 let asked = await session.itemIDs()
-                guard !Task.isCancelled, let count = castLink?.sent.count else { return }
+                guard !Task.isCancelled, let self, castLink?.session === session, let count = castLink?.sent.count else { return }
                 guard let ids = asked, ids.count == count else {
                     castLink?.syncing = nil
                     return castReload()
                 }
-                guard await session.remove(Array(ids[keep...])) else { return castSynced() }
-                guard !Task.isCancelled else { return }
+                let removed = await session.remove(Array(ids[keep...]))
+                guard !Task.isCancelled, castLink?.session === session else { return }
+                guard removed else { return castSynced() }
                 castLink?.sent.removeSubrange(keep...)
             }
-            if !items.isEmpty, await session.append(items.map(\.item)), !Task.isCancelled { castLink?.sent += items }
+            if !items.isEmpty {
+                let appended = await session.append(items.map(\.item))
+                guard !Task.isCancelled, let self, castLink?.session === session else { return }
+                if appended { castLink?.sent += items }
+                castSynced()
+                return
+            }
+            guard !Task.isCancelled, let self, castLink?.session === session else { return }
             castSynced()
         }
     }
@@ -454,7 +515,7 @@ extension PlayerController {
         castStart(track, from: currentTime, playing: isPlaying)
     }
 
-    /// A fresh plain URL, as the receiver fetches it itself: the play cache and downloads are only on the phone
+    /// A fresh plain URL, as the receiver fetches it itself, the play cache and downloads are only on the phone
     private func castable(_ track: Track) -> @Sendable () async throws -> CastItem {
         let (chooser, quality, signedIn, own) = (chooser, streamQuality, signedIn, files.stream(for: track.id) != nil)
         return {

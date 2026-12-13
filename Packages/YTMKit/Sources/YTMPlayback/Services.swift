@@ -82,10 +82,16 @@ extension AudioPlayer: AudioOutput {}
 
 protocol Scrobbling: Sendable {
     var name: String { get }
+    /// Lock-free session check so disconnected users skip wakeup timers and actor hops
+    var isConnected: Bool { get }
     /// Yields when the account stops allowing access.
     var accessRevoked: AsyncStream<Void> { get }
     func nowPlaying(_ track: Track) async
     func scrobble(_ track: Track, startedAt: Date) async
+}
+
+extension Scrobbling {
+    var isConnected: Bool { true }
 }
 
 /// Last.fm, the only service with loves

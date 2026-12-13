@@ -22,22 +22,21 @@ extension PlayerController {
             // The queue is replaced next, shuffled, so only the setting changes.
             settings.value.shuffle = .on
             applied?.shuffle = .on
+            nowPlaying?.showModes(of: settings.value)
         }
         let shuffling = settings.value.shuffle != .off
-        let start = index ?? (shuffling ? queue.randomBelow(tracks.count) : 0)
-        replaceQueue(with: tracks, start: start, shuffle: shuffling)
+        replaceQueue(with: tracks, start: index, shuffle: shuffling)
         // Play and Shuffle start a song nobody chose, so a late dislike or AI label still skips it
         if index == nil { pickedId = nil }
         startCurrent(blending: true)
         return true
     }
 
-    /// The whole section from `index`, or for a `.radio` section the song with a radio after it. `rest`, the partly
-    /// loaded page the section leads, adds its later batches as they arrive, without listened episodes when
-    /// `hidingListened` as the rows shown are.
+    /// Plays the section from `index` (or a radio for `.radio`), appending later batches from `rest` without listened
+    /// episodes when `hidingListened`
     public func play(_ section: TrackSection, at index: Int, rest: Page? = nil, hidingListened: Bool = false) {
         guard section.tracks.indices.contains(index) else { return }
-        // Tapping a song keeps the queue: it goes in after the one playing and plays now
+        // Tapping a song keeps the queue, it goes in after the one playing and plays now
         if settings.value.tapKeepsQueue, let current = queue.currentIndex {
             _ = enqueue([section.tracks[index]], next: true)
             return jump(to: current + 1)
@@ -133,7 +132,7 @@ extension PlayerController {
         }
     }
 
-    /// A song known by its ID alone, as a link gives it: a download plays at once, offline too, else its radio, which leads with it.
+    /// A song known by its ID alone, as a link gives it, a download plays at once, offline too, else its radio leads with it
     /// `seconds` is the link's `t=`.
     public func play(songId: String, at seconds: Int = 0) async {
         // Only once it plays, so a failed radio leaves the song you're hearing where it was
@@ -271,8 +270,7 @@ extension PlayerController {
                     if settings.blocked.has(skipped.item) { removeEntries { $0.id == skipped.id } }
                 }
             case .failure(let error) where forAutoplay:
-                Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
-                queueDownloadsOffline()
+                autoplayRadioFailed(error)
             case .failure(let error):
                 Logger.playback.warning("radio failed: \(sentence(for: error), privacy: .public)")
                 // Never from a song skipped past
@@ -281,16 +279,25 @@ extension PlayerController {
         }
     }
 
+    func autoplayRadioFailed(_ error: any Error) {
+        Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
+        queueDownloadsOffline()
+    }
+
     /// Once each, as a radio may repeat songs already queued
     func appendUnique(_ tracks: [Track]) {
-        var known = Set(queue.items.map(\.id))
+        var known = Set<String>()
+        known.reserveCapacity(queue.count + tracks.count)
+        for entry in queue.entries { known.insert(entry.item.id) }
         appendShuffledIn(radioPicks(tracks.filter { known.insert($0.id).inserted }))
     }
 
     /// Offline, autoplay plays on through the downloads shuffled, less those queued, so a queue holding them all ends
     func queueDownloadsOffline() {
         guard downloads.online == false, settings.value.autoplay, let downloaded = downloads.downloadedTracks else { return }
-        let queued = Set(queue.items.map(\.id))
+        var queued = Set<String>()
+        queued.reserveCapacity(queue.count)
+        for entry in queue.entries { queued.insert(entry.item.id) }
         appendShuffledIn(downloaded.leavingOut(settings.blocked).filter { !queued.contains($0.id) }.shuffled())
     }
 
@@ -341,6 +348,7 @@ extension PlayerController {
         let music = music
         // Its own task, so another queue, or clearing what is up next, drops the batches still to come, and nothing
         // else.
+        continuing?.cancel()
         continuing = Task { [weak self] in
             var page = page
             var shown = page.headerTracks.count
@@ -352,10 +360,7 @@ extension PlayerController {
                 let all = page.headerTracks
                 guard all.count > shown else { continue }
                 var added = Array(all[shown...]).leavingOut(settings.blocked)
-                if hidingListened {
-                    let listened = Set(listenedEpisodes)
-                    added.removeAll { listened.contains($0.id) }
-                }
+                if hidingListened { added.removeAll { isListened($0) } }
                 appendShuffledIn(added)
                 shown = all.count
             }

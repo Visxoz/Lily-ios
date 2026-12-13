@@ -74,8 +74,22 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var automixReading = false
     /// A cache, so a minute batches skipped songs into one write, and leaving the app flushes it
     @ObservationIgnored let automixSaving = Debounce(after: .seconds(60))
-    /// Observed for rows' listened marks, so set only on a change
-    var episodes = EpisodeMemory()
+    /// Split into position and listened revisions so long songs and speed changes never redraw podcast rows
+    @ObservationIgnored var episodesStorage = EpisodeMemory()
+    var episodePositionsRevision = 0
+    var episodeListenedRevision = 0
+    /// External assignments (such as backup restore) bump both revisions so podcast rows refresh
+    var episodes: EpisodeMemory {
+        get { episodesStorage }
+        set {
+            let old = episodesStorage
+            episodesStorage = newValue
+            if newValue != old {
+                episodePositionsRevision &+= 1
+                episodeListenedRevision &+= 1
+            }
+        }
+    }
     /// Unset until `start` reads them, so nothing saves over the file before
     @ObservationIgnored var episodesLoaded = false
     /// Waits while on screen, where iOS lets the app run on
@@ -110,7 +124,7 @@ public struct MotionClip: Sendable {
     public internal(set) var beatModel = BeatModelState.absent
     /// The Cast device playing in the phone's place, nil while the phone plays
     public internal(set) var casting: Casting?
-    /// The A-B loop's edges on the current song, set one at a time; it laps once it has an end
+    /// The A-B loop's edges on the current song, set one at a time, it laps once it has an end
     public internal(set) var loopStart: Double?
     public internal(set) var loopEnd: Double?
     @ObservationIgnored var castLink: CastLink?
@@ -179,6 +193,7 @@ public struct MotionClip: Sendable {
     /// Quality of streams kept ahead, which the network changes as well as settings
     @ObservationIgnored var qualityInForce = AudioQuality.high
     @ObservationIgnored let sessionSaving = Debounce()
+    @ObservationIgnored var lastWrittenSession: SessionSignature?
     /// The song whose lyrics are shown or loading.
     @ObservationIgnored var lyricsFor: String?
     /// Monotonic generation passed into `LyricsCache` writes and removals so out-of-order tasks never clobber newer ones
@@ -220,7 +235,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var aiArtistsDue: ContinuousClock.Instant?
     /// Set as Block AI music goes on, loads and retries purge until a fresh list
     @ObservationIgnored var aiArtistsPurgeOwed = false
-    /// AI label lookups by song, with the IDs a positive answer blocks: the song and any video it stands in for
+    /// AI label lookups by song, with the IDs a positive answer blocks, the song and any video it stands in for
     @ObservationIgnored var aiTagLookups: [String: (task: Task<Void, Never>, ids: Set<String>)] = [:]
     /// Songs YouTube doesn't label AI, failures are never kept
     @ObservationIgnored var aiUntagged = LRUCache<String, Void>(limit: aiUntaggedLimit)
@@ -400,8 +415,7 @@ public struct MotionClip: Sendable {
         }
         await automixRead
         if let read = await episodesRead {
-            episodes = read
-            episodesLoaded = true
+            restoreEpisodes(read)
         }
         await segmentsRead
         await versionsRead
@@ -476,8 +490,11 @@ public struct MotionClip: Sendable {
     /// `position` is for a seek the engine has yet to carry out.
     func publishPlayback(at position: Double? = nil) {
         nowPlaying?.setPlayback(playing: isPlaying, advancing: isAdvancing, elapsed: position ?? currentTime)
-        // A shuffled play sets the mode without `apply`
-        nowPlaying?.showModes(of: settings.value)
+    }
+
+    func clearLoopState() {
+        if loopStart != nil { loopStart = nil }
+        if loopEnd != nil { loopEnd = nil }
     }
 
     func say(_ message: String) {
@@ -544,8 +561,9 @@ public struct MotionClip: Sendable {
 
     /// Only the playing and queued items' are kept, so items long gone don't pile up
     private func keepRefreshedClient(_ client: String?, for item: String) {
-        refreshedClients = refreshedClients.filter { $0.key == playback.itemID || $0.key == gapless.queued?.itemID }
-        refreshedClients[item] = client
+        var updated = refreshedClients.filter { $0.key == playback.itemID || $0.key == gapless.queued?.itemID }
+        updated[item] = client
+        if updated != refreshedClients { refreshedClients = updated }
     }
 
     /// `local` for a downloaded song's own file or the user's, the URLs the allowlist doesn't cover.
@@ -588,21 +606,26 @@ public struct MotionClip: Sendable {
     private nonisolated static let otherFile = YTMError(.unplayable, String(localized: "YouTube offered a different file partway through the song."))
 
     /// Also drops what was on its way for the old queue.
-    func replaceQueue(with tracks: [Track], start: Int, shuffle: Bool) {
+    func replaceQueue(with tracks: [Track], start: Int? = nil, shuffle: Bool) {
         playback.failures = 0
         // Before its place to start is dropped
         keepEpisodePosition()
         // Chosen afresh, a song restored or dropped starts over
         playback.reopen = nil
         playback.resume = nil
-        queue.set(items: tracks, start: start, shuffle: shuffle)
+        let picked = start ?? (shuffle ? queue.randomBelow(tracks.count) : 0)
+        queue.set(items: tracks, start: picked, shuffle: shuffle)
         forgetCurrentRefusal()
         smart.reset()
         autoplayed = nil
         autoplayTriedGeneration = nil
         exhaustedAutoplaySeed = nil
-        for task in [extending, autoplay, smartShuffleTask, pendingPlay, continuing] { task?.cancel() }
+        extending?.cancel()
+        autoplay?.cancel()
+        smartShuffleTask?.cancel()
         smartShuffleTask = nil
+        pendingPlay?.cancel()
+        continuing?.cancel()
         cancelAfterStart()
         cancelPrefetchNext()
         cancelPrefetchLyrics()

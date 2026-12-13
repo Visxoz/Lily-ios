@@ -12,21 +12,56 @@ import YTMCore
     static let simultaneous = 2
     static let retryAfter = Duration.seconds(60)
 
-    var index = DownloadIndex() {
-        didSet {
+    @ObservationIgnored private var indexStorage = DownloadIndex()
+    @ObservationIgnored private var progressStorage: [String: DownloadProgress] = [:]
+    @ObservationIgnored private var failedStorage: [String: String] = [:]
+    @ObservationIgnored private let songSlots = StripedObservation()
+    @ObservationIgnored var nextWantedIndex = 0
+    /// Bumped as downloads start or stop, so collection buttons update without per-step redraws
+    var progressRevision = 0
+
+    var index: DownloadIndex {
+        get { indexStorage }
+        set {
+            let old = indexStorage
+            indexStorage = newValue
             revision += 1
-            // A finished song changes only `songs`, which none of these depend on.
-            guard index.singles != oldValue.singles || index.collections != oldValue.collections
-                || index.smart != oldValue.smart else { return }
-            wanted = index.wanted
-            wantedIDs = Set(wanted.map(\.id))
-            collected = Set(index.collections.flatMap { $0.tracks.map(\.id) })
+            if newValue.wantedGeneration != old.wantedGeneration {
+                let oldWanted = wantedIDs
+                let oldCollected = collected
+                let state = newValue.wantedState()
+                wanted = state.wanted
+                wantedIDs = state.wantedIDs
+                collected = state.collected
+                nextWantedIndex = 0
+                let wantedDelta = oldWanted.isEmpty ? wantedIDs : wantedIDs.isEmpty ? oldWanted : wantedIDs.symmetricDifference(oldWanted)
+                let collectedDelta = oldCollected.isEmpty ? collected : collected.isEmpty ? oldCollected : collected.symmetricDifference(oldCollected)
+                if wantedDelta.isEmpty {
+                    if !collectedDelta.isEmpty { songSlots.notify(collectedDelta) }
+                } else if collectedDelta.isEmpty {
+                    songSlots.notify(wantedDelta)
+                } else {
+                    songSlots.notify(wantedDelta.union(collectedDelta))
+                }
+            }
+            // Direct or bulk edits to `index.songs` notify slots too, while hot-path finishes use `recordDownloadedSong`
+            if newValue.songs.count != old.songs.count || newValue.songs.keys.contains(where: { old.songs[$0] == nil }) {
+                songSlots.notifyAll()
+            }
         }
     }
-    /// Each song downloading. The map changes only as songs start and stop; a step changes just that
+    /// Each song downloading, the map changes only as songs start and stop, a step changes just that
     /// song's box, so it redraws only the views showing that song.
-    var progress: [String: DownloadProgress] = [:] {
-        didSet { if isActive == progress.isEmpty { isActive.toggle() } }
+    var progress: [String: DownloadProgress] {
+        get { progressStorage }
+        set {
+            let old = progressStorage
+            progressStorage = newValue
+            progressRevision += 1
+            songSlots.notify(old.keys)
+            songSlots.notify(newValue.keys)
+            syncActive()
+        }
     }
     /// Bumped as the index, failed songs or the user's files change, so what is worked out from them is redone only then.
     var revision = 0
@@ -52,11 +87,23 @@ import YTMCore
     /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
     public private(set) var constrained = false
     /// Each with its short reason, tried again when the app or the network comes back.
-    var failed: [String: String] = [:] {
-        didSet {
+    var failed: [String: String] {
+        get { failedStorage }
+        set {
+            let old = failedStorage
+            failedStorage = newValue
             // Once retried, a song failing again is listed again
-            if !cleared.isEmpty { cleared.formIntersection(failed.keys) }
+            if !cleared.isEmpty { cleared.formIntersection(newValue.keys) }
             revision += 1
+            var changed: [String] = []
+            var clearedAny = false
+            for (id, reason) in newValue where old[id] != reason { changed.append(id) }
+            for id in old.keys where newValue[id] == nil {
+                changed.append(id)
+                clearedAny = true
+            }
+            if clearedAny { nextWantedIndex = 0 }
+            if !changed.isEmpty { songSlots.notify(changed) }
         }
     }
     /// Failed songs taken off the Downloads page's list, still skipped until the next retry
@@ -77,7 +124,7 @@ import YTMCore
     /// The serial stops a cancelled or replaced download from reporting.
     @ObservationIgnored private var active: [String: (serial: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var serial = 0
-    /// The phone is full: nothing more starts until something is removed or the app returns.
+    /// The phone is full, nothing more starts until something is removed or the app returns.
     @ObservationIgnored private var outOfRoom = false
     /// A pause after a network failure the system didn't report as offline.
     @ObservationIgnored private var resting: Task<Void, Never>?
@@ -141,37 +188,45 @@ import YTMCore
 
     /// A song that failed reads as not downloaded, so its menu offers to try again.
     public func state(of videoId: String) -> DownloadState {
-        if index.songs[videoId] != nil { return .downloaded }
-        if let box = progress[videoId] { return .downloading(box.fraction) }
-        guard wantedIDs.contains(videoId), failed[videoId] == nil else { return .none }
+        songSlots.observe(videoId)
+        return currentState(of: videoId)
+    }
+
+    private func currentState(of videoId: String) -> DownloadState {
+        if indexStorage.songs[videoId] != nil { return .downloaded }
+        if let box = progressStorage[videoId] { return .downloading(box.fraction) }
+        guard wantedIDs.contains(videoId), failedStorage[videoId] == nil else { return .none }
         return files.holds(videoId) ? .downloaded : .waiting
     }
 
     /// Why a wanted song couldn't download, nil unless it failed
     public func failure(of videoId: String) -> String? {
-        wantedIDs.contains(videoId) ? failed[videoId] : nil
+        songSlots.observe(videoId)
+        return wantedIDs.contains(videoId) ? failedStorage[videoId] : nil
     }
 
     /// Off the failed list but still wanted, so the next automatic retry tries it with the rest
     public func clearFailure(of videoId: String) {
-        guard failed[videoId] != nil, cleared.insert(videoId).inserted else { return }
+        guard failedStorage[videoId] != nil, cleared.insert(videoId).inserted else { return }
         revision += 1
     }
 
     /// Every failed song at once, as Retry on each would
     public func retryFailed() {
-        download(wanted.filter { failed[$0.id] != nil })
+        download(wanted.filter { failedStorage[$0.id] != nil })
     }
 
     /// A song an album or playlist holds is removed with it, not on its own.
     public func canRemove(_ videoId: String) -> Bool {
-        wantedIDs.contains(videoId) && !collected.contains(videoId)
+        songSlots.observe(videoId)
+        return wantedIDs.contains(videoId) && !collected.contains(videoId)
     }
 
     /// Not downloaded, on its way or played from the user's file, so failed songs are offered again
     public func offersDownload(_ videoId: String) -> Bool {
+        songSlots.observe(videoId)
         // The map first, so a download's steps never redraw the caller
-        progress[videoId] == nil && state(of: videoId) == .none && !files.holds(videoId)
+        return progressStorage[videoId] == nil && currentState(of: videoId) == .none && !files.holds(videoId)
     }
 
     public func download(_ track: Track) {
@@ -185,9 +240,11 @@ import YTMCore
         // Chosen or retried, so a refusal within the hour is asked afresh
         for track in unique { chooser.forgetRefusal(of: track.id) }
         let fresh = unique.filter { !wantedIDs.contains($0.id) }
-        let retried = unique.filter { wantedIDs.contains($0.id) && failed[$0.id] != nil }
+        let retried = unique.filter { wantedIDs.contains($0.id) && failedStorage[$0.id] != nil }
         guard !fresh.isEmpty || !retried.isEmpty else { return }
-        failed = failed.filter { !ids.contains($0.key) }
+        if !failedStorage.isEmpty, ids.contains(where: { failedStorage[$0] != nil }) {
+            failed = failedStorage.filter { !ids.contains($0.key) }
+        }
         if fresh.isEmpty {
             reconcile()
         } else {
@@ -203,16 +260,20 @@ import YTMCore
 
     public func remove(_ tracks: [Track]) {
         let ids = Set(tracks.map(\.id))
-        index.singles.removeAll { ids.contains($0.id) }
-        index.smart.removeAll { ids.contains($0.id) }
+        var next = indexStorage
+        next.singles.removeAll { ids.contains($0.id) }
+        next.smart.removeAll { ids.contains($0.id) }
+        index = next
         changed()
     }
 
     /// Smart picks come back at the next daily refresh.
     public func removeAll() {
-        index.singles = []
-        index.collections = []
-        index.smart = []
+        var next = indexStorage
+        next.singles = []
+        next.collections = []
+        next.smart = []
+        index = next
         collectionArtworkDue.removeAll()
         collectionArtworkGeneration += 1
         collectionArtworkTask?.cancel()
@@ -227,34 +288,43 @@ import YTMCore
             indexWhole = true
             sweeps = files.whole
         }
-        changed()
+        reconcile(saving: true, droppingSetAside: freesAside)
         guard freesAside else { return }
-        store.save(index, to: .downloads, droppingSetAside: true)
         let audio = audio
         Task { await audio.removeAll(except: []) }
     }
 
     /// Nothing downloaded or on its way, nor a set-aside index's songs, so Remove all can still free them
-    public var isEmpty: Bool { wanted.isEmpty && index.songs.isEmpty && !(indexRead && !indexWhole) }
+    public var isEmpty: Bool {
+        _ = revision
+        return wanted.isEmpty && indexStorage.songs.isEmpty && !(indexRead && !indexWhole)
+    }
 
     /// Songs on the phone, nil until the index is read so an unread one never reads as none
     public var downloadedTracks: [Track]? {
-        indexRead ? index.songs.values.map(\.track) : nil
+        _ = revision
+        return indexRead ? indexStorage.songs.values.map(\.track) : nil
     }
 
     /// Those held as the user's files too, as the page lists them
-    public var songCount: Int { index.songs.count + heldAsFiles.count }
+    public var songCount: Int {
+        _ = revision
+        return indexStorage.songs.count + heldAsFiles.count
+    }
 
-    public var bytes: Int64 { bytes(with: heldAsFiles) }
+    public var bytes: Int64 {
+        _ = revision
+        return bytes(with: heldAsFiles)
+    }
 
     /// Wanted, not downloaded, and had as the user's files
     var heldAsFiles: LazyFilterSequence<[Track]> {
-        wanted.lazy.filter { self.index.songs[$0.id] == nil && self.files.holds($0.id) }
+        wanted.lazy.filter { self.indexStorage.songs[$0.id] == nil && self.files.holds($0.id) }
     }
 
     /// The downloads' and these files'
     func bytes(with held: some Sequence<Track>) -> Int64 {
-        index.songs.values.reduce(0) { $0 + $1.stream.contentLength } + held.reduce(0) { $0 + (files.files[$1.id]?.bytes ?? 0) }
+        indexStorage.songs.values.reduce(0) { $0 + $1.stream.contentLength } + held.reduce(0) { $0 + (files.files[$1.id]?.bytes ?? 0) }
     }
 
     /// Lets downloads start, once the launch has settled.
@@ -272,6 +342,7 @@ import YTMCore
     /// The cache keeps no titles, so history names its songs, keys being the video ID then the itag
     func keepSaved(_ keys: [String]) {
         var copies: [String: [String]] = [:]
+        copies.reserveCapacity(keys.count)
         for key in keys {
             if let dash = key.lastIndex(of: "-") { copies[String(key[..<dash]), default: []].append(key) }
         }
@@ -284,16 +355,19 @@ import YTMCore
 
     /// Takes a song off the saved list, handing back its play-cache keys for the player to drop
     func forgetSaved(_ videoId: String) -> [String] {
+        let removed = savedCopies.removeValue(forKey: videoId) ?? []
+        let count = saved.count
         saved.removeAll { $0.id == videoId }
-        revision += 1
-        return savedCopies.removeValue(forKey: videoId) ?? []
+        if saved.count != count || !removed.isEmpty { revision += 1 }
+        return removed
     }
 
     /// Retries failed songs and a full phone, and refreshes collections and smart picks when due.
     public func resume() {
-        if !failed.isEmpty { failed.removeAll() }
+        clearAllFailures()
         lyrics.halted = false
         outOfRoom = false
+        nextWantedIndex = 0
         resting?.cancel()
         resting = nil
         reconcile()
@@ -306,7 +380,7 @@ import YTMCore
     }
 
     func stream(for videoId: String) -> ResolvedStream? {
-        guard let song = index.songs[videoId] else { return nil }
+        guard let song = indexStorage.songs[videoId] else { return nil }
         var stream = song.stream
         stream.url = audio.file(for: song.key)
         return stream
@@ -321,11 +395,12 @@ import YTMCore
     func load() async {
         async let savedRead = Self.read(store, audio)
         async let syncedRead = Self.readCollectionSync(from: collectionSyncFile)
+        async let filesLoad: Void = files.load()
         let saved = await savedRead
         indexHeld = saved == nil
         collectionSynced = await syncedRead
         if let saved { adopt(saved) }
-        await files.load()
+        await filesLoad
         await sweep()
         watchNetwork()
     }
@@ -335,8 +410,8 @@ import YTMCore
         guard indexHeld, var saved = await Self.read(store, audio), indexHeld else { return }
         // Keeps what was picked while locked, never yet written
         let (singles, routes) = (Set(saved.index.singles.map(\.id)), Set(saved.index.collections.map(\.route)))
-        saved.index.singles.insert(contentsOf: index.singles.filter { !singles.contains($0.id) }, at: 0)
-        saved.index.collections.insert(contentsOf: index.collections.filter { !routes.contains($0.route) }, at: 0)
+        saved.index.singles.insert(contentsOf: indexStorage.singles.filter { !singles.contains($0.id) }, at: 0)
+        saved.index.collections.insert(contentsOf: indexStorage.collections.filter { !routes.contains($0.route) }, at: 0)
         adopt(saved)
         // Joins its read, as it was likely locked too
         await files.load()
@@ -347,29 +422,32 @@ import YTMCore
 
     private func adopt(_ saved: (index: DownloadIndex, whole: Bool)) {
         indexHeld = false
-        index = saved.index
-        collectionArtworkDue = Set(index.collections.compactMap(\.thumbnail))
-        // Clears files left by downloads cut short, but not beside a set-aside index, whose songs are still on the phone
-        if saved.whole {
-            let (audio, keys) = (audio, Set(index.songs.values.map(\.key)))
-            Task { await audio.removeAll(except: keys) }
-        }
         indexRead = true
         indexWhole = saved.whole
+        index = saved.index
+        songSlots.notifyAll()
+        collectionArtworkDue = Set(indexStorage.collections.compactMap(\.thumbnail))
+        // Clears files left by downloads cut short, but not beside a set-aside index, whose songs are still on the phone
+        if saved.whole {
+            let (audio, keys) = (audio, Set(indexStorage.songs.values.map(\.key)))
+            Task { await audio.removeAll(except: keys) }
+        }
     }
 
     /// Kept for the user's files too, so swept only once both lists are read whole
     private func sweep() async {
         sweeps = indexWhole && files.whole
-        await lyrics.load(keeping: sweeps ? Set(index.songs.keys).union(files.files.keys) : nil)
+        await lyrics.load(keeping: sweeps ? Set(indexStorage.songs.keys).union(files.files.keys) : nil)
         letGo([])
     }
 
     func settingsChanged(from old: Settings, to new: Settings) {
         if old.downloadOnWiFiOnly != new.downloadOnWiFiOnly { networkChanged() }
         if old.smartDownloads != new.smartDownloads || old.smartDownloadCount != new.smartDownloadCount {
-            index.smartRefreshed = nil
-            if !new.smartDownloads { index.smart = [] }
+            var next = indexStorage
+            next.smartRefreshed = nil
+            if !new.smartDownloads { next.smart = [] }
+            index = next
             changed()
             refreshIfDue()
         }
@@ -380,8 +458,8 @@ import YTMCore
 
     /// Picks now blocked go now, not at the next daily refresh
     func leaveOut(_ blocked: Blocked) {
-        let kept = index.smart.leavingOut(blocked)
-        guard kept.count != index.smart.count else { return }
+        let kept = indexStorage.smart.leavingOut(blocked)
+        guard kept.count != indexStorage.smart.count else { return }
         index.smart = kept
         changed()
     }
@@ -393,44 +471,54 @@ import YTMCore
     }
 
     /// Cancels and deletes what is no longer wanted, then starts downloads up to the limit.
-    func reconcile(saving: Bool = false) {
+    func reconcile(saving: Bool = false, droppingSetAside: Bool = false) {
+        defer { syncActive() }
         for (id, download) in active where !wantedIDs.contains(id) || files.holds(id) {
             download.task.cancel()
             active[id] = nil
-            progress[id] = nil
+            setProgress(nil, for: id)
         }
-        let unwanted = index.songs.values.filter { !wantedIDs.contains($0.track.id) }
+        let unwanted = indexStorage.songs.values.filter { !wantedIDs.contains($0.track.id) }
         if !unwanted.isEmpty {
             // The download took their play cache copies, so they no longer play offline
             let gone = Set(unwanted.map(\.track.id))
             saved.removeAll { gone.contains($0.id) }
-            index.songs = index.songs.filter { wantedIDs.contains($0.key) }
+            for id in gone { indexStorage.songs.removeValue(forKey: id) }
+            revision += 1
+            songSlots.notify(gone)
             outOfRoom = false
+            nextWantedIndex = 0
             let (audio, keys) = (audio, unwanted.map(\.key))
             Task { await audio.remove(keys) }
-            letGo(unwanted.map(\.track.id))
+            letGo(Array(gone))
         }
-        if saving || !unwanted.isEmpty { saveNow() }
+        if saving || !unwanted.isEmpty { saveNow(droppingSetAside: droppingSetAside) }
         guard canDownload, !held, !indexHeld, !outOfRoom, resting == nil else { return }
-        for track in wanted {
-            guard active.count < Self.simultaneous else { break }
-            if index.songs[track.id] == nil, active[track.id] == nil, failed[track.id] == nil, !files.holds(track.id) { start(track) }
+        while nextWantedIndex < wanted.count, active.count < Self.simultaneous {
+            let track = wanted[nextWantedIndex]
+            nextWantedIndex += 1
+            if indexStorage.songs[track.id] == nil, active[track.id] == nil, failedStorage[track.id] == nil, !files.holds(track.id) { start(track) }
         }
         fetchLyrics()
     }
 
     /// Wanted and downloaded songs' artwork, collections' covers, and the songs' of the user's files
     var keptArtwork: Set<String> {
-        Set(
-            wanted.compactMap(\.thumbnail) + index.songs.values.compactMap(\.track.thumbnail)
-                + index.collections.compactMap(\.thumbnail) + files.files.values.compactMap(\.track.thumbnail)
-        )
+        var artwork = Set<String>()
+        artwork.reserveCapacity(wanted.count + indexStorage.collections.count + files.files.count)
+        for track in wanted { if let art = track.thumbnail { artwork.insert(art) } }
+        for song in indexStorage.songs.values { if let art = song.track.thumbnail { artwork.insert(art) } }
+        for collection in indexStorage.collections { if let art = collection.thumbnail { artwork.insert(art) } }
+        for file in files.files.values { if let art = file.track.thumbnail { artwork.insert(art) } }
+        return artwork
     }
 
     /// Their kept lyrics and artwork go unless a download or the user's file still needs them
     func letGo(_ ids: [String]) {
         // Only once both lists are read, as an unread one's songs may still need them
-        if indexWhole, files.loaded { lyrics.remove(ids.filter { index.songs[$0] == nil && !files.has($0) }) }
+        if !ids.isEmpty, indexWhole, files.loaded {
+            lyrics.remove(ids.filter { indexStorage.songs[$0] == nil && !files.has($0) })
+        }
         guard sweeps else { return }
         let (artwork, folder) = (keptArtwork, store.downloads)
         Task { await ImagePipeline.shared.keepOnly(artwork, in: folder) }
@@ -439,7 +527,7 @@ import YTMCore
     private func start(_ track: Track) {
         serial += 1
         let serial = serial
-        progress[track.id] = DownloadProgress()
+        setProgress(DownloadProgress(), for: track.id)
         let (music, chooser, audio, quality, folder, playAudio, adoptCached) = (
             music, chooser, audio, settings.value.downloadQuality, store.downloads, playAudio, adoptCached
         )
@@ -497,32 +585,34 @@ import YTMCore
 
     private func progressed(_ id: String, _ serial: Int, _ fraction: Double) {
         // Read, not written through the map, so the step reaches only the box's own observers.
-        guard active[id]?.serial == serial, let box = progress[id] else { return }
+        guard active[id]?.serial == serial, let box = progressStorage[id] else { return }
         box.fraction = fraction
     }
 
     private func finished(_ track: Track, _ serial: Int, _ result: Result<ResolvedStream, any Error>) {
         guard active[track.id]?.serial == serial else { return }
         active[track.id] = nil
-        progress[track.id] = nil
+        setProgress(nil, for: track.id)
         switch result {
         case .success(let stream):
-            index.songs[track.id] = DownloadedSong(track: track, stream: stream, added: .now)
+            recordDownloadedSong(DownloadedSong(track: track, stream: stream, added: .now), for: track.id)
             if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveNow() } }
             // Kept with the download, so it skips offline too
             lyrics.player?.fetchSegments(for: track)
         case .failure(AudioFailure.storage):
             if !outOfRoom { toasts.yield(String(localized: "There's no room to download more songs. Free some space and try again.")) }
             outOfRoom = true
+            nextWantedIndex = 0
         case .failure(is CancellationError):
-            break
+            nextWantedIndex = 0
         case .failure(let error) where Self.isNetwork(error):
-            // Not the song's fault, so it isn't marked failed; everything waits for the network.
+            // Not the song's fault, so it isn't marked failed, everything waits for the network.
+            nextWantedIndex = 0
             rest()
         case .failure(let error):
             let reason = (error as? AudioFailure)?.message ?? sentence(for: error)
-            Logger.playback.info("\(track.id, privacy: .public): download failed: \(reason, privacy: .public)")
-            failed[track.id] = Self.shortReason(for: error)
+            Logger.playback.info("\(track.id, privacy: .private): download failed: \(reason, privacy: .public)")
+            setFailure(Self.shortReason(for: error), for: track.id)
             // The server answered without it, so not retried, yet the queue rests a minute against throttling
             if error as? AudioFailure == .download || (error as? YTMError)?.kind == .unplayable { rest() }
         }
@@ -531,15 +621,55 @@ import YTMCore
         if active.isEmpty { saveIfPending() }
     }
 
-    func saveNow() {
+    private func recordDownloadedSong(_ song: DownloadedSong, for id: String) {
+        indexStorage.songs[id] = song
+        revision += 1
+        songSlots.notify(id)
+    }
+
+    private func setProgress(_ box: DownloadProgress?, for id: String) {
+        guard progressStorage[id] != nil || box != nil else { return }
+        progressStorage[id] = box
+        progressRevision += 1
+        songSlots.notify(id)
+    }
+
+    private func setFailure(_ reason: String?, for id: String) {
+        guard failedStorage[id] != reason else { return }
+        failedStorage[id] = reason
+        if reason == nil {
+            cleared.remove(id)
+            nextWantedIndex = 0
+        }
+        revision += 1
+        songSlots.notify(id)
+    }
+
+    func clearAllFailures() {
+        guard !failedStorage.isEmpty else { return }
+        let ids = Array(failedStorage.keys)
+        failedStorage.removeAll()
+        cleared.removeAll()
+        nextWantedIndex = 0
+        revision += 1
+        songSlots.notify(ids)
+    }
+
+    /// Updated after a batch or reconcile finishes, so `isActive` never flaps between consecutive songs
+    private func syncActive() {
+        let activeNow = !progressStorage.isEmpty
+        if isActive != activeNow { isActive = activeNow }
+    }
+
+    func saveNow(droppingSetAside: Bool = false) {
         indexSaving.cancel()
         guard !indexHeld else { return }
-        store.save(index, to: .downloads)
+        store.save(indexStorage, to: .downloads, droppingSetAside: droppingSetAside)
     }
 
     /// As downloads stop and the app leaves the screen.
     func saveIfPending() {
-        indexSaving.flush(saveNow)
+        indexSaving.flush { saveNow() }
     }
 
     nonisolated static func isNetwork(_ error: any Error) -> Bool {
@@ -571,6 +701,7 @@ import YTMCore
             try? await Task.sleep(for: Self.retryAfter)
             guard let self, !Task.isCancelled else { return }
             resting = nil
+            nextWantedIndex = 0
             reconcile()
         }
     }
@@ -611,13 +742,20 @@ import YTMCore
         }
     }
 
-    /// Stops downloads and the refresh on a network they may not use; on one they may, resumes and
+    /// Stops downloads and the refresh on a network they may not use, on one they may, resumes and
     /// retries failed songs.
     private func networkChanged() {
         guard canDownload else {
             for download in active.values { download.task.cancel() }
             active.removeAll()
-            progress.removeAll()
+            if !progressStorage.isEmpty {
+                let ids = Array(progressStorage.keys)
+                progressStorage.removeAll()
+                progressRevision += 1
+                songSlots.notify(ids)
+            }
+            nextWantedIndex = 0
+            syncActive()
             lyrics.loading?.cancel()
             collectionArtworkGeneration += 1
             collectionArtworkTask?.cancel()
@@ -654,7 +792,7 @@ import YTMCore
         toasts.yield(message)
     }
 
-    /// Off the main actor, as the index may be large; out of backups, so songs whose files are gone are dropped.
+    /// Off the main actor, as the index may be large, out of backups, so songs whose files are gone are dropped.
     /// Nil while locked, and not whole beside a set-aside copy, whose songs' audio must stay.
     @concurrent
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (index: DownloadIndex, whole: Bool)? {

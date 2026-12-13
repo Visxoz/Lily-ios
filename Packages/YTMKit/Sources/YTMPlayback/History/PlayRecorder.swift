@@ -86,15 +86,18 @@ import YTMCore
     /// Lets the song into Speed dial, then scrobbles it, once enough of its `length` seconds has been heard, and
     /// sends its watch time when due.
     func heard(position: Double, length: Double, speed: Double, reporting: Bool) {
-        watch?.tick(position: position, speed: speed, at: .now)
-        flushWatch(.due, paused: false, reporting: reporting, onScreen: true)
-        let (heard, scrobble) = scrobbler.heard(position: position, length: length, speed: speed)
+        let now = ContinuousClock.now
+        if watch != nil {
+            watch?.tick(position: position, speed: speed, at: now)
+            flushWatch(.due, paused: false, reporting: reporting, onScreen: true, at: now)
+        }
+        let (heard, scrobble) = scrobbler.heard(position: position, length: length, speed: speed, at: now)
         if let heard, kept {
             history.markHeard(heard.id)
             addToReplay(plays: 1)
         }
         guard let play = scrobble, !play.track.isEpisode else { return }
-        for service in scrobbling {
+        for service in scrobbling where service.isConnected {
             Task { await service.scrobble(play.track, startedAt: play.startedAt) }
         }
     }
@@ -127,7 +130,7 @@ import YTMCore
 
     /// Without `reporting`, signed out or with the YouTube history off, the play's watch time is dropped.
     /// Quitting mid-song loses what was heard since the last ping, as on Windows.
-    func flushWatch(_ flush: WatchReport.Flush, paused: Bool, reporting: Bool, onScreen: Bool) {
+    func flushWatch(_ flush: WatchReport.Flush, paused: Bool, reporting: Bool, onScreen: Bool, at now: ContinuousClock.Instant = .now) {
         // Replay takes the play's time on pause and end
         if flush != .due { addToReplay(plays: 0) }
         // Off screen suspension comes before a waiting write
@@ -136,7 +139,7 @@ import YTMCore
             watch = nil
             return
         }
-        let sending = watch?.flush(flush, paused: paused, at: .now)
+        let sending = watch?.flush(flush, paused: paused, at: now)
         if flush == .last { watch = nil }
         guard let sending else { return }
         let music = music
@@ -163,6 +166,7 @@ import YTMCore
             if plays > 0 { kept = false }
             return
         }
+        guard plays > 0 || taken.seconds > 0 else { return }
         replay.add(taken.track, plays: plays, seconds: taken.seconds, startedAt: taken.startedAt)
     }
 
@@ -173,7 +177,7 @@ import YTMCore
 
     private func scheduleNowPlaying(_ track: Track, paused: Bool) {
         cancelNowPlaying()
-        guard !track.isEpisode, !scrobbling.isEmpty else { return }
+        guard !track.isEpisode, scrobbling.contains(where: \.isConnected) else { return }
         if nowPlayingDelay <= .zero {
             sendNowPlaying(track)
             return
@@ -196,7 +200,7 @@ import YTMCore
 
     private func sendNowPlaying(_ track: Track) {
         // A task each, so one service's slow answer holds up no other
-        for service in scrobbling {
+        for service in scrobbling where service.isConnected {
             Task { await service.nowPlaying(track) }
         }
     }

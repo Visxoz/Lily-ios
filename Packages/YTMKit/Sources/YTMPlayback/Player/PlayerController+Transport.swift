@@ -104,9 +104,15 @@ extension PlayerController {
             say(String(localized: "A loop's end needs to be at least 2 seconds after its start"))
             return
         }
-        (loopStart, loopEnd) = (start.map { max($0, 0) }, end)
-        audio.setLoop(loop)
-        armSegmentSkip(at: currentTime)
+        let previousLoop = loop
+        let clampedStart = start.map { max($0, 0) }
+        if loopStart != clampedStart { loopStart = clampedStart }
+        if loopEnd != end { loopEnd = end }
+        let currentLoop = loop
+        if currentLoop != previousLoop {
+            audio.setLoop(currentLoop)
+            armSegmentSkip(at: currentTime)
+        }
     }
 
     func seekTarget(_ seconds: Double) -> Double {
@@ -190,7 +196,7 @@ extension PlayerController {
                 }
             }
         }
-        isPlaying = !paused
+        if isPlaying != !paused { isPlaying = !paused }
         if paused {
             recorder.pauseNowPlaying()
             if prefetchPending != nil {
@@ -266,8 +272,7 @@ extension PlayerController {
                 if queue.nextId == before { exhaustedAutoplaySeed = seed }
             // Failed, it may still move on to what that radio added, or offline to the downloads.
             case .failure(let error):
-                Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
-                queueDownloadsOffline()
+                autoplayRadioFailed(error)
             }
             if queue.advance(user: true, repeat: repeatMode) != nil {
                 startCurrent(blending: blending)
@@ -313,20 +318,25 @@ extension PlayerController {
         } else {
             gapless.forget()
         }
-        for task in [resolving, queueing, autoplay, reopenWait, sessionResume] { task?.cancel() }
+        resolving?.cancel()
+        queueing?.cancel()
+        autoplay?.cancel()
+        reopenWait?.cancel()
+        sessionResume?.cancel()
         sessionResume = nil
-        cancelPrefetchNext()
+        cancelPrefetchNext(keepingVersionFor: track.isVideo ? track.id : nil)
         // A restart may carry the same play on, whose first sound sends the update still owed
         if track.id == current?.id { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
         let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
+        if playback.duration <= 0, let length = prefetched?.stream.duration { playback.duration = length }
         // The output runs on while the stream resolves, so iOS keeps the app running, and the system's Now Playing,
         // through a slow fetch.
         if !blends || prefetched == nil { audio.stop(keepingOutput: true) }
         playback.itemID = nil
         resumeEpisode(track)
-        present(track, at: resumePosition(), resolving: prefetched == nil)
+        present(track, at: resumePosition(), resolving: prefetched == nil, cancelPrefetch: false)
         updateBuffering()
         publishPlayback()
         // A stream resolved ahead needs no await, so the song loads on this turn and the quality badge never shows
@@ -335,7 +345,7 @@ extension PlayerController {
             load(track, prefetched, blending: blends)
             return
         }
-        stream = nil
+        if stream != nil { stream = nil }
 
         let source = streamSource(for: track)
         let generation = playback.generation
@@ -362,7 +372,7 @@ extension PlayerController {
                 let song = await songVersion(ofRefused: track, error)
                 guard !Task.isCancelled, playback.generation == generation else { return }
                 if let song, !queue.replace(where: { $0.id == track.id }, with: song).isEmpty {
-                    Logger.playback.info("\(track.id, privacy: .public): refused; playing its song version, \(song.id, privacy: .public)")
+                    Logger.playback.info("\(track.id, privacy: .private): refused, playing its song version, \(song.id, privacy: .private)")
                     // The song stands in for a video picked by hand, so it's as much the listener's choice
                     if pickedId == track.id { pickedId = song.id }
                     startCurrent()
@@ -498,7 +508,7 @@ extension PlayerController {
         if let fromCopy, let id = queue.current?.id, let stream {
             dropCopy(of: stream, id)
             if fromCopy {
-                Logger.playback.warning("\(id, privacy: .public): its kept copy failed to play; streaming it instead")
+                Logger.playback.warning("\(id, privacy: .private): its kept copy failed to play, streaming it instead")
                 restartCurrent()
                 return
             }
@@ -508,7 +518,7 @@ extension PlayerController {
             playback.currentPremium = false
             playback.forceFree = id
             prefetcher.clear()
-            Logger.premium.info("\(id, privacy: .public): stream failed to play (\(message, privacy: .public)); retrying the free stream")
+            Logger.premium.info("\(id, privacy: .private): stream failed to play (\(message, privacy: .public)), retrying the free stream")
             restartCurrent()
             return
         }
@@ -527,34 +537,51 @@ extension PlayerController {
         }
     }
 
-    /// Straight to the next song on the phone or in the play cache; `failures` still bounds it, as that song may fail too
+    /// Straight to the next song on the phone or in the play cache, `failures` still bounds it, as that song may fail too
     private func skipOffline() {
         guard playback.failures < queue.count, let at = queue.currentIndex else { return stopOffline() }
-        // As `nextIndex(user: true)`, which wraps unless repeat is off
-        let order = queue.entries[(at + 1)...] + queue.entries[..<(repeatMode == .off ? 0 : at)]
         var ahead: [(entry: Int, id: String)] = []
+        var seen = Set<String>()
         var found: Int?
-        for entry in order {
-            let id = entry.item.id
-            var played = id
-            // As `withPickedVersion` will, which offline keeps the original only should it alone be on the phone
-            if let pick = versionPicks?.version(of: id)?.id, localStream(pick) != nil || localStream(id) == nil { played = pick }
-            if localStream(played) != nil {
-                found = entry.id
-                break
+        func inspect(_ slice: ArraySlice<Queue<Track>.Entry>) -> Bool {
+            for entry in slice {
+                let id = entry.item.id
+                let played: String
+                let hasLocal: Bool
+                // As `withPickedVersion` will, which offline keeps the original only should it alone be on the phone
+                if let pick = versionPicks?.version(of: id)?.id {
+                    if localStream(pick) != nil {
+                        played = pick
+                        hasLocal = true
+                    } else if localStream(id) != nil {
+                        played = id
+                        hasLocal = true
+                    } else {
+                        played = pick
+                        hasLocal = false
+                    }
+                } else {
+                    played = id
+                    hasLocal = localStream(id) != nil
+                }
+                if hasLocal {
+                    found = entry.id
+                    return true
+                }
+                if played != playback.forceFree, seen.insert(played).inserted {
+                    ahead.append((entry.id, played))
+                }
             }
-            if played != playback.forceFree { ahead.append((entry.id, played)) }
+            return false
+        }
+        // As `nextIndex(user: true)`, which wraps unless repeat is off
+        if !inspect(queue.entries[(at + 1)...]), repeatMode != .off {
+            _ = inspect(queue.entries[..<at])
         }
         guard !ahead.isEmpty else { return land(on: found) }
         let (audio, generation) = (audio, playback.generation)
         resolving = Task { [weak self, ahead, found] in
-            var hit = found
-            for candidate in ahead where !Task.isCancelled {
-                guard await Self.cachedStreams(candidate.id, in: audio).isEmpty else {
-                    hit = candidate.entry
-                    break
-                }
-            }
+            let hit = await Self.firstCachedEntry(in: ahead, audio: audio) ?? found
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
             land(on: hit)
         }
@@ -620,7 +647,7 @@ extension PlayerController {
         if reopening { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         gapless.unqueue(into: &prefetcher)
         audio.stop(keepingOutput: false)
-        isPlaying = false
+        if isPlaying { isPlaying = false }
         recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
         updateBuffering()
         publishPlayback()

@@ -20,7 +20,7 @@ extension PlayerController {
         return await music.lyricsSources(for: withKnownDuration(current), existing: existing)
     }
 
-    /// Seconds the lyrics are moved by: the song's own timing plus every song's
+    /// Seconds the lyrics are moved by, the song's own timing plus every song's
     func lyricsOffset(of pick: LyricsPick) -> Double {
         Double(pick.tenths + settings.value.lyricsOffsetTenths) / 10
     }
@@ -79,7 +79,7 @@ extension PlayerController {
             lyricsCache.remove(id)
             lyricsFor = nil
             // The rejected lyrics go at once rather than stay up while asked again
-            lyrics = .loading
+            if lyrics != .loading { lyrics = .loading }
             loadLyrics()
         }
     }
@@ -87,7 +87,9 @@ extension PlayerController {
     /// Positive `tenths` later, negative earlier, within five seconds
     public func setLyricsTiming(tenths: Int, for id: String) {
         guard current?.id == id else { return }
-        lyricsPicks[id].tenths = min(max(tenths, -LyricsPick.maxTenths), LyricsPick.maxTenths)
+        let clamped = min(max(tenths, -LyricsPick.maxTenths), LyricsPick.maxTenths)
+        guard lyricsPicks[id].tenths != clamped else { return }
+        lyricsPicks[id].tenths = clamped
         saveLyricsPicks()
     }
 

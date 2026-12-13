@@ -29,7 +29,7 @@ extension PlayerController {
         return undoHold.revision == queue.revision && ContinuousClock.now < undoHold.until
     }
 
-    /// From the tick: Smart Shuffle only tops up on a queue change, so a hold that timed out gets its missed one now
+    /// From the tick, Smart Shuffle only tops up on a queue change, so a hold that timed out gets its missed one now
     func undoHoldEnded() {
         let timedOut = undoHold?.revision == queue.revision
         undoHold = nil

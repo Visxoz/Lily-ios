@@ -10,9 +10,10 @@ import YTMCore
 
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let saving = Debounce(after: .seconds(15 * 60))
-    @ObservationIgnored private var loading: Task<Void, Never>?
     /// Until the file is read, saves wait so they never write over it
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private let loader = LockedFileLoader()
+    /// Bumped on clear or restore, so an awaiting write never saves stale data over it
+    @ObservationIgnored private var replaceGeneration: UInt64 = 0
 
     init(store: FileStore) {
         self.store = store
@@ -20,31 +21,26 @@ import YTMCore
 
     /// Reads once, again if the file was locked before first unlock
     public func load() async {
+        let store = store
         // Not after a clear, as the file then holds only plays already in `stats`
-        if loading == nil, !loaded {
-            let store = store
-            loading = Task { [weak self] in
-                let read = await Self.read(store)
-                // A clear came during the read
-                guard let self, !Task.isCancelled else { return }
-                guard var saved = read else {
-                    loading = nil
-                    return
-                }
-                loaded = true
-                // Merging into none would lose time held only in month totals
-                guard !saved.isEmpty else { return }
-                // Keeps plays recorded before the read
-                saved.merge(stats)
-                stats = saved
-                revision += 1
-            }
+        await loader.load {
+            await Self.read(store)
+        } apply: { [weak self] saved in
+            guard let self else { return }
+            // Merging into none would lose time held only in month totals
+            guard !saved.isEmpty else { return }
+            var merged = saved
+            // Keeps plays recorded before the read
+            if !stats.isEmpty { merged.merge(stats) }
+            stats = merged
+            revision += 1
         }
-        await loading?.value
     }
 
     /// Only the player adds, as plays count, pause or end
     func add(_ track: Track, plays: Int, seconds: Double, startedAt: Date) {
+        // Check before mutating `stats`, as `@Observable`'s `_modify` notifies even on a no-op
+        guard plays > 0 || Int(seconds.rounded()) > 0 else { return }
         guard stats.add(track, plays: plays, seconds: seconds, at: startedAt, calendar: .autoupdatingCurrent) else { return }
         revision += 1
         // A waiting write takes this change too
@@ -55,10 +51,11 @@ import YTMCore
     /// Another app's plays with the songs found for them, false when nothing was new, nil while the file is locked
     public func add(_ history: ListeningHistory, songs: [ImportRow: Track]) async -> Bool? {
         await load()
-        guard loaded else { return nil }
-        while true {
+        guard loader.loaded else { return nil }
+        while !Task.isCancelled {
             let (start, stats) = (revision, stats)
             let added = await Self.adding(history, songs: songs, to: stats)
+            guard !Task.isCancelled else { return nil }
             // A play or clear meanwhile means adding again to what's there now
             guard revision == start else { continue }
             guard let added else { return false }
@@ -68,6 +65,7 @@ import YTMCore
             write()
             return true
         }
+        return nil
     }
 
     @concurrent
@@ -82,11 +80,13 @@ import YTMCore
     }
 
     private func write() {
-        guard !loaded else { return store.save(stats, to: .replay) }
+        guard !loader.loaded else { return store.save(stats, to: .replay) }
+        let generation = replaceGeneration
         Task { [weak self] in
             guard let self else { return }
             await load()
-            if loaded {
+            guard replaceGeneration == generation else { return }
+            if loader.loaded {
                 store.save(stats, to: .replay)
             } else {
                 // Still locked, tried again later
@@ -103,7 +103,7 @@ import YTMCore
     /// Nil while the file is locked, else what's played so far, unsaved plays too
     func backup() async -> ReplayStats? {
         await load()
-        return loaded ? stats : nil
+        return loader.loaded ? stats : nil
     }
 
     /// A backup's in place of these, saved at once
@@ -114,10 +114,9 @@ import YTMCore
 
     /// Drops any read or write still to come, so neither brings the old stats back
     private func replace(with new: ReplayStats) {
+        replaceGeneration &+= 1
         saving.cancel()
-        loading?.cancel()
-        loading = nil
-        loaded = true
+        loader.markLoaded()
         stats = new
         revision += 1
     }

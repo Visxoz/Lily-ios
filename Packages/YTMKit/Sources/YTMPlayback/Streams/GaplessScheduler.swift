@@ -137,7 +137,7 @@ extension PlayerController {
         playback.generation += 1
         playback.started = true
         playback.failures = 0
-        playback.duration = track.seconds
+        playback.duration = track.seconds > 0 ? track.seconds : (queued.prefetched.stream.duration ?? 0)
         playback.requestedAt = nil
         playback.resume = nil
         playback.reopen = nil
