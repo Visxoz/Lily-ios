@@ -104,6 +104,65 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(sections.isEmpty && next == nil)
     }
 
+    @Test func readsMoodChipsThatOpenHomeFeeds() throws {
+        func chip(_ text: String, _ id: String, _ params: String) -> String {
+            #"{"chipCloudChipRenderer":{"text":{"runs":[{"text":"\#(text)"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"\#(id)","params":"\#(params)"}}}}"#
+        }
+        let chips = [
+            chip("Relax", "FEmusic_home", "ggMRelax"), chip("Podcasts", "FEmusic_podcasts", "ggMPod"),
+            chip("Blank", "FEmusic_home", ""), chip("", "FEmusic_home", "ggMUntitled"),
+            chip("Energise", "FEmusic_home", "ggMEnergy"), #"{"chipCloudChipRenderer":7}"#,
+        ]
+        let page = try json(#"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
+          "header":{"chipCloudRenderer":{"chips":[\#(chips.joined(separator: ","))]}},
+          "contents":[\#(carousel("Mixed for you", [mixTile]))]}}}}]}}}
+        """#)
+        #expect(try HomeFeed.firstPage(page).sections.count == 1, "the shelves still read")
+        #expect(HomeFeed.chips(page) == [HomeChip(title: "Relax", params: "ggMRelax"), HomeChip(title: "Energise", params: "ggMEnergy")])
+        #expect(HomeFeed.chips(try json(#"{"contents":{}}"#)).isEmpty)
+    }
+
+    @Test func aMoodFeedShowsEachShelfAsItComes() throws {
+        let page = try json(#"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
+          "contents":[\#(carousel("Relaxing pop", [mixTile])), \#(carousel("Calm", [row(1)]))],
+          "continuations":[{"nextContinuationData":{"continuation":"NEXT"}}]}}}}]}}}
+        """#)
+        let first = HomeFeed.mood(try HomeFeed.firstPage(page), pagesLeft: HomeFeed.continuations)
+        #expect(first.sections.map(\.title) == ["Relaxing pop", "Calm"], "none waits on Home's own shelves")
+        #expect(first.more == .moodShelves(token: "NEXT", pagesLeft: HomeFeed.continuations))
+        guard case .tracks(let calm) = first.sections[1] else {
+            Issue.record("expected a track list")
+            return
+        }
+        #expect(calm.mode == .radio, "song lists play on as Home's do")
+        #expect(HomeFeed.mood(([], "LATER"), pagesLeft: 0).more == nil, "no page past the cap")
+        #expect(HomeFeed.mood(([], nil), pagesLeft: 3).more == nil, "nor past the feed's end")
+    }
+
+    @Test func homePillsPickAndLeadToTheRightFeed() {
+        let chips = ["a", "b"].map { HomeChip(title: $0.uppercased(), params: $0) }
+        #expect(HomeChip.picked(nil, in: chips) == 0)
+        #expect(HomeChip.picked("b", in: chips) == 2)
+        #expect(HomeChip.picked("gone", in: chips) == 0, "All, not hidden")
+
+        #expect(HomeChip.mood(picking: 1, from: nil, in: chips) == "a")
+        #expect(HomeChip.mood(picking: 2, from: "a", in: chips) == "b")
+        #expect(HomeChip.mood(picking: 1, from: "a", in: chips) == nil, "picked again goes back to Home")
+        #expect(HomeChip.mood(picking: 0, from: "gone", in: chips) == nil)
+        #expect(HomeChip.mood(picking: 0, from: nil, in: chips) == nil)
+        #expect(HomeChip.mood(picking: 3, from: "a", in: chips) == "a", "a pill gone stays put")
+        #expect(HomeChip.mood(picking: -1, from: nil, in: chips) == nil)
+    }
+
+    @Test func aSavedHomeKeepsItsChipsAndOneSavedBeforeThemStillReads() throws {
+        let page = Page(sections: [], chips: [HomeChip(title: "Relax", params: "ggMRelax")])
+        #expect(try JSONDecoder().decode(Page.self, from: JSONEncoder().encode(page)) == page)
+        let older = try JSONDecoder().decode(Page.self, from: Data(#"{"sections":[]}"#.utf8))
+        #expect(older.chips == nil)
+    }
+
     @Test func retriesOnlyRefusals() {
         #expect(HomeFeed.isRefusal(YTMError(.http, "Invalid argument", status: 400)))
         #expect(!HomeFeed.isRefusal(YTMError(.http, "Unauthorised", status: 401)))

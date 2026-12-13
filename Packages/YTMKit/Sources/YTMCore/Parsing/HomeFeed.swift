@@ -60,6 +60,24 @@ enum HomeFeed {
         return (shelves(list, language: language), Renderers.continuation(list))
     }
 
+    /// The first page's mood chips that open another Home feed; any leading elsewhere is left out.
+    static func chips(_ response: JSON) -> [HomeChip] {
+        Renderers.sectionList(in: response)["header", "chipCloudRenderer", "chips"].array.compactMap { chip in
+            let chip = chip["chipCloudChipRenderer"]
+            let open = chip["navigationEndpoint", "browseEndpoint"]
+            guard open["browseId"].string == "FEmusic_home", let params = open["params"].string, !params.isEmpty,
+                  let title = chip["text"].text, !title.isEmpty
+            else { return nil }
+            return HomeChip(title: title, params: params)
+        }
+    }
+
+    /// A mood chip's feed is its own, so every shelf shows as it comes, with `pagesLeft` more pages to ask for at most.
+    static func mood(_ page: Shelves, pagesLeft: Int) -> Page {
+        let more = page.next.flatMap { pagesLeft > 0 ? Continuation.moodShelves(token: $0, pagesLeft: pagesLeft) : nil }
+        return Page(sections: playingOn(page.sections), more: more)
+    }
+
     static func nextPage(_ response: JSON, language: String = InnerTube.english) -> Shelves {
         let list = response["continuationContents", "sectionListContinuation"]
         return (shelves(list, language: language), Renderers.continuation(list))
@@ -138,7 +156,12 @@ enum HomeFeed {
             }
         }
         if done { held = [] }
-        return out.map { section in
+        return playingOn(out)
+    }
+
+    /// Song lists play on as a radio, as YouTube Music's Home does.
+    private static func playingOn(_ sections: [Section]) -> [Section] {
+        sections.map { section in
             guard case .tracks(var shelf) = section else { return section }
             shelf.mode = .radio
             return .tracks(shelf)
@@ -209,7 +232,9 @@ extension Page {
     /// Applied as Home shows rather than as it loads, so a Home from the cache or the disk has what played since too,
     /// and repeats no list's songs.
     public func withRecentPlays(_ recent: [Track], hiding hidden: Set<String>) -> Page {
-        Page(header: header, sections: HomeFeed.addingRecent(HomeFeed.withoutRepeats(sections), recent: recent, hiding: hidden), more: more)
+        var page = self
+        page.sections = HomeFeed.addingRecent(HomeFeed.withoutRepeats(sections), recent: recent, hiding: hidden)
+        return page
     }
 }
 

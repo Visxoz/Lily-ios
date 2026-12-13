@@ -13,11 +13,11 @@ extension YTMusic {
         }
     }
 
-    /// Signed in, the feed's first shelves with `more` fetching the rest; signed out, the charts.
-    /// A dropped connection or an odd answer is asked again for a while, so a blip never brings on the saved feed;
-    /// refusals and server errors are already asked again lower down.
+    /// Signed in, the feed's first shelves with `more` fetching the rest, or mood chip `mood`'s; signed out, the charts.
+    /// A blip is asked again for a while so it never brings on the saved feed, which a mood's failure never does.
     @concurrent
-    func homePage() async throws -> Page {
+    func homePage(mood: String? = nil) async throws -> Page {
+        if let mood, await auth.isSignedIn { return try await moodHome(mood) }
         let start = ContinuousClock.now
         var attempt = 1
         while true {
@@ -39,11 +39,12 @@ extension YTMusic {
         return try? await publicHome()
     }
 
+    /// A mood's pages never touch Home's prefetch, so they never evict its batches.
     @concurrent
-    func homeShelves(token: String, pagesLeft: Int, locale: ContentLocale? = nil) async throws -> HomeFeed.Pages {
+    func homeShelves(token: String, pagesLeft: Int, locale: ContentLocale? = nil, mood: Bool = false) async throws -> HomeFeed.Pages {
         let locale = locale ?? innerTube.currentLocale()
         let batch: HomeBatch
-        if let prefetched = homePrefetch.take(token: token, locale: locale) {
+        if !mood, let prefetched = homePrefetch.take(token: token, locale: locale) {
             batch = prefetched
         } else {
             try Task.checkCancellation()
@@ -75,7 +76,7 @@ extension YTMusic {
     private func savedHome() async -> Page? {
         guard let saved = store.load(Page.self, from: .home) else { return nil }
         let sections = HomeFeed.arranged(saved.sections)
-        return sections.isEmpty ? nil : Page(sections: sections)
+        return sections.isEmpty ? nil : Page(sections: sections, chips: saved.chips)
     }
 
     /// The visitor ID belongs to the account it was given to.
@@ -100,12 +101,36 @@ extension YTMusic {
 
     /// Only once whole: a first page alone would stand in later as a shorter, different feed.
     public func saveHome(_ page: Page) {
-        store.save(Page(sections: page.sections), to: .home)
+        store.save(Page(sections: page.sections, chips: page.chips), to: .home)
+    }
+
+    /// Never uses or evicts Home's prefetch, and is never saved as Home.
+    private func moodHome(_ params: String) async throws -> Page {
+        let locale = innerTube.currentLocale()
+        let first = try await homeFeed(continuation: nil, mood: params, locale: locale)
+        var (sections, next) = try HomeFeed.firstPage(first, language: locale.hl)
+        var pagesLeft = HomeFeed.continuations
+        while sections.isEmpty, let token = next, pagesLeft > 0 {
+            let pages = try await homeShelves(token: token, pagesLeft: pagesLeft, locale: locale, mood: true)
+            (sections, next) = (pages.sections, pages.next)
+            pagesLeft -= pages.pages
+        }
+        // Stale params send nothing back, which would sit cached as a blank mood
+        guard !sections.isEmpty else { throw YTMError(.parse, String(localized: "YouTube sent an empty Home feed.")) }
+        return HomeFeed.mood((sections, next), pagesLeft: pagesLeft)
+    }
+
+    /// The next pages of a mood chip's feed.
+    func moodShelves(token: String, pagesLeft: Int) async throws -> Page {
+        let pages = try await homeShelves(token: token, pagesLeft: pagesLeft, mood: true)
+        return HomeFeed.mood((pages.sections, pages.next), pagesLeft: pagesLeft - pages.pages)
     }
 
     private func personalHome() async throws -> Page {
         let locale = innerTube.currentLocale()
-        var (held, next) = try HomeFeed.firstPage(try await homeFeed(continuation: nil, locale: locale), language: locale.hl)
+        let first = try await homeFeed(continuation: nil, locale: locale)
+        let chips = HomeFeed.chips(first)
+        var (held, next) = try HomeFeed.firstPage(first, language: locale.hl)
         var pagesLeft = HomeFeed.continuations
         var sections = HomeFeed.release(&held, after: [], done: next == nil)
         var remaining: HomeBatch?
@@ -128,7 +153,7 @@ extension YTMusic {
             } catch {
                 try Task.checkCancellation()
                 guard !held.isEmpty else { throw error }
-                return Page(sections: [], more: .shelves(token: token, pagesLeft: pagesLeft, held: held))
+                return Page(sections: [], more: .shelves(token: token, pagesLeft: pagesLeft, held: held), chips: chips)
             }
             held += page.sections
             next = page.next
@@ -154,18 +179,23 @@ extension YTMusic {
             } else {
                 homePrefetch.store(startHomeBatch(token: next, pagesLeft: pagesLeft, locale: locale))
             }
-            return Page(sections: sections, more: .shelves(token: next, pagesLeft: pagesLeft, held: held))
+            return Page(sections: sections, more: .shelves(token: next, pagesLeft: pagesLeft, held: held), chips: chips)
         }
         remaining?.cancel()
-        return Page(sections: sections)
+        return Page(sections: sections, chips: chips)
     }
 
-    private func homeFeed(continuation token: String?, attempts: Int = HomeFeed.attempts, locale: ContentLocale) async throws -> JSON {
+    /// The page `token` names, else the first page, through mood chip `mood` if any.
+    private func homeFeed(
+        continuation token: String?, mood: String? = nil, attempts: Int = HomeFeed.attempts, locale: ContentLocale
+    ) async throws -> JSON {
+        // Only plain Home's first page lists the chips worth reading
+        let firstMask = mood == nil ? FieldMasks.homeFeed : FieldMasks.browse(authenticated: true)
         var attempt = 1
         while true {
             do {
                 if let token { return try await innerTube.continuation(token, fieldMask: FieldMasks.homeContinuation, locale: locale) }
-                return try await innerTube.browse("FEmusic_home", fieldMask: FieldMasks.browse(authenticated: true), locale: locale)
+                return try await innerTube.browse("FEmusic_home", params: mood, fieldMask: firstMask, locale: locale)
             } catch where HomeFeed.isRefusal(error) && attempt < attempts {
                 try await Task.sleep(for: HomeFeed.retryDelay(after: attempt))
                 attempt += 1
