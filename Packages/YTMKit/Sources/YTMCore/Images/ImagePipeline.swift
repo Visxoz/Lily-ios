@@ -366,7 +366,9 @@ public final class ImagePipeline: Sendable {
             }
             return image
         } catch {
-            return nil
+            // Offline or timed out, an expired copy on disk beats a placeholder
+            guard !Task.isCancelled, let stale = lookup.stale else { return nil }
+            return Self.decode(stale.data, edge: decodeEdge, maxWidth: decodeMaxWidth)
         }
     }
 

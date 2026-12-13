@@ -461,6 +461,31 @@ private actor RequestRecorder {
         #expect(requests[1].cachePolicy == .reloadIgnoringLocalCacheData)
     }
 
+    @Test func fallsBackToTheExpiredCopyWhenRevalidationFails() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ytm-stale-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 4 << 20, directory: root.appending(path: "cache"))
+        let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { _, _, _, _ in
+            throw YTMError(.network, "network disabled in test")
+        }
+
+        let cover = "https://lh3.googleusercontent.com/expired=w120-h120-l80-rj"
+        let coverURL = try #require(ImagePipeline.requestURL(cover, edge: ImagePipeline.smallEdge))
+        let response = try #require(HTTPURLResponse(
+            url: coverURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Date": "Sun, 06 Nov 1994 08:49:37 GMT"]
+        ))
+        let jpeg = try #require(ImagePipeline.jpeg(image(128, 128) { _, _ in (30, 90, 160) }))
+        cache.storeCachedResponse(
+            CachedURLResponse(response: response, data: jpeg, userInfo: nil, storagePolicy: .allowed), for: URLRequest(url: coverURL)
+        )
+        #expect(ImagePipeline.cacheLookup(for: URLRequest(url: coverURL), in: cache).stale != nil)
+        let fallback = try #require(await pipeline.image(for: cover, pixelEdge: ImagePipeline.smallEdge))
+        #expect((fallback.width, fallback.height) == (128, 128))
+
+        let uncached = "https://lh3.googleusercontent.com/uncached=w120-h120-l80-rj"
+        #expect(await pipeline.image(for: uncached, pixelEdge: ImagePipeline.smallEdge) == nil, "nothing to fall back to")
+    }
+
     @Test func decodesWithTheShorterSideAtTheEdge() throws {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
