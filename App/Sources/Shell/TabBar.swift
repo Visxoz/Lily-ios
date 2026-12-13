@@ -134,8 +134,11 @@ struct TabBar: View {
     /// A second tap goes back to the tab's first page, as the system's bar does
     private func select(_ target: AppTab) {
         if target == tab {
+            let navigation = app.navigation(for: target)
+            // At Search's root a second tap focuses the field instead
+            if target == .search, navigation.routes.isEmpty { app.requestedSearch = "" }
             if target == .home { app.reselectedHome() }
-            app.navigation(for: target).routes.removeAll()
+            navigation.routes.removeAll()
         } else {
             app.tab = target
         }
