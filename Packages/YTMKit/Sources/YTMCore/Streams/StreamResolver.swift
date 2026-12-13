@@ -293,7 +293,7 @@ struct StreamResolver: Sendable {
     static func stream(in json: JSON, userAgent: String, maxKbps: Int?, itag: Int? = nil) throws -> ResolvedStream {
         let response = try PlayerResponse(json: json)
         let chosen = if let itag {
-            response.formats.first { $0.itag == itag && $0.url != nil && $0.isPlain }
+            sameFormat(response.formats, itag: itag) { $0.url != nil }
         } else {
             bestAudio(response.formats, maxKbps: maxKbps)
         }

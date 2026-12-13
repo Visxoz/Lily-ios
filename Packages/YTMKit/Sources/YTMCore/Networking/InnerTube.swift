@@ -53,7 +53,7 @@ final class InnerTube: Sendable {
         self.auth = auth
         self.store = store
         self.session = session
-        visitor = VisitorData(store: store, request: VisitorData.request)
+        visitor = VisitorData(store: store) { try await VisitorData.request(store: store) }
     }
 
     func currentLocale() -> ContentLocale {
@@ -89,6 +89,7 @@ final class InnerTube: Sendable {
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
+        RemixVersion.seedIfNeeded(store: store)
         let accountWeb = client.isWeb && authenticated && client.origin != nil
         let watched = watchesSession && accountWeb
         let rotatesCookies = takesCookies && accountWeb
@@ -161,6 +162,8 @@ final class InnerTube: Sendable {
         } else if resolvedVisitor == nil {
             await visitor.adoptIfMissing(json["responseContext", "visitorData"].string, generation: visitorGeneration)
         }
+        // Only once YouTube's answered, so an offline launch can't use up the day's check; fake sessions are tests
+        if client.id == ClientProfile.webRemix.id, session === HTTP.api { RemixVersion.checkIfDue(store: store) }
         return json
     }
 
@@ -374,23 +377,28 @@ actor VisitorData {
         return request
     }
 
-    /// Falls back to the home page when the endpoint answers in another shape. A refusal fails at once: the page, on
-    /// the same host, would be refused too.
-    static func request() async throws -> String {
-        let client = ClientProfile.webRemix
+    /// The signed-out music.youtube.com page, as a browser asks for it
+    static func homePage() throws -> URLRequest {
         guard let home = URL(string: "https://music.youtube.com/") else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
+        var request = URLRequest(url: home)
+        request.assumesHTTP3Capable = true
+        request.allHTTPHeaderFields = ["User-Agent": ClientProfile.webRemix.userAgent, "Cookie": InnerTube.consentCookie]
+        return request
+    }
+
+    /// Falls back to the home page when the endpoint answers in another shape. A refusal fails at once: the page, on
+    /// the same host, would be refused too. The page also answers the day's client version check.
+    static func request(store: FileStore) async throws -> String {
         let request = try visitorRequest()
         let (data, _) = try await HTTP.data(for: request)
         if let value = try? JSON(data: data)["responseContext", "visitorData"].string, isUsable(value) {
             return value
         }
 
-        var page = URLRequest(url: home)
-        page.assumesHTTP3Capable = true
-        page.allHTTPHeaderFields = ["User-Agent": client.userAgent, "Cookie": InnerTube.consentCookie]
-        let (html, _) = try await HTTP.data(for: page)
+        let (html, _) = try await HTTP.data(for: homePage())
+        RemixVersion.learn(RemixVersion.find(in: html), store: store)
         guard let value = visitorData(inPage: String(decoding: html, as: UTF8.self)) else {
             throw YTMError(.parse, String(localized: "YouTube didn't give the app a visitor ID."))
         }

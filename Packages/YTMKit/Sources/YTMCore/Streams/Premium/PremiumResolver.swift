@@ -94,10 +94,11 @@ struct PremiumResolver: Sendable {
     }
 
     /// Premium formats come first, so a song with AAC 141 but no Opus 774 doesn't fall to the free Opus beside them;
-    /// a bitrate cap, which they never fit, goes to the rest.
+    /// a bitrate cap, which they never fit, goes to the rest. A Premium dub never beats the free original.
     static func choose(_ formats: [Format], signedIn: Bool, anyFormat: Bool, maxKbps: Int?) -> Choice {
-        let premium = formats.filter { premiumItags.contains($0.itag) }
-        if signedIn, maxKbps == nil, let format = bestAudio(premium, maxKbps: nil) { return .play(format) }
+        if signedIn, maxKbps == nil, let format = bestAudio(formats, maxKbps: nil, keep: { premiumItags.contains($0.itag) }) {
+            return .play(format)
+        }
         if signedIn, !anyFormat { return .notPremium }
         return bestAudio(formats, maxKbps: maxKbps).map(Choice.play) ?? .noAudio
     }

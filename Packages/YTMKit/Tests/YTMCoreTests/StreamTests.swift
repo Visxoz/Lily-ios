@@ -99,6 +99,53 @@ import Testing
         #expect(try stream(response(dubbed, dubbedOmittedDefault, original)).itag == 250)
     }
 
+    /// The wire form: base64url protobuf of repeated `{1: key, 2: value}` pairs
+    private func xtags(_ pairs: [(String, String)]) -> String {
+        var wire = Data()
+        for (key, value) in pairs {
+            let pair: Data = Protobuf.field(1, Data(key.utf8)) + Protobuf.field(2, Data(value.utf8))
+            wire += Protobuf.field(1, pair)
+        }
+        return wire.base64URLEncodedString()
+    }
+
+    private func track(_ name: String, isDefault: Bool, tags: String) -> String {
+        #"{"itag":251,"url":"https://r1.googlevideo.com/\#(name)","mimeType":"audio/webm; codecs=\"opus\"","bitrate":140000,"audioTrack":{"audioIsDefault":\#(isDefault)},"xtags":"\#(tags)"}"#
+    }
+
+    @Test func prefersTheOriginalTrackOverADefaultDub() throws {
+        let dub = xtags([("acont", "dubbed-auto"), ("lang", "es")])
+        for tags in [xtags([("lang", "en"), ("acont", "original")]), "acont=original", "lang=en:acont=original"] {
+            let all = try response(track("dub", isDefault: true, tags: dub), track("orig", isDefault: false, tags: tags))
+            #expect(try stream(all).url.absoluteString == "https://r1.googlevideo.com/orig")
+            let pinned = try StreamResolver.stream(in: all, userAgent: "test", maxKbps: nil, itag: 251)
+            #expect(pinned.url.absoluteString == "https://r1.googlevideo.com/orig", "carries on with the same track")
+        }
+    }
+
+    @Test func readsTagsAsYouTubeSendsThem() throws {
+        // YouTube's own tag for a compressed variant: {1: {1: "drc", 2: "1"}}
+        #expect(xtags([("drc", "1")]) == "CggKA2RyYxIBMQ")
+        let json = try JSON(data: Data(track("drc", isDefault: true, tags: "CggKA2RyYxIBMQ").utf8))
+        let drc = try #require(Format(json: json))
+        #expect(!drc.isOriginal)
+    }
+
+    @Test func fallsBackToTheDefaultTrackWithoutAnOriginalTag() throws {
+        for junk in ["", "%%%", "AAAA", "CgA", "acont=originally", "_-_-"] {
+            let all = try response(track("other", isDefault: false, tags: junk), track("def", isDefault: true, tags: junk))
+            #expect(try stream(all).url.absoluteString == "https://r1.googlevideo.com/def", "\(junk)")
+        }
+        #expect(try stream(response(aac, opus)).itag == 251, "untracked formats still play")
+
+        // An original nobody can fetch doesn't knock out the default
+        let scrambled = #"{"itag":251,"signatureCipher":"s=a","mimeType":"audio/webm; codecs=\"opus\"","bitrate":140000,"audioTrack":{"audioIsDefault":false},"xtags":"acont=original"}"#
+        let formats = try PlayerResponse(json: response(track("def", isDefault: true, tags: ""), scrambled)).formats
+        #expect(sameFormat(formats, itag: 251) { $0.url != nil }?.url == "https://r1.googlevideo.com/def")
+        let bare = scrambled.replacingOccurrences(of: #""signatureCipher":"s=a","#, with: "")
+        #expect(try stream(response(track("def", isDefault: true, tags: ""), bare)).url.absoluteString == "https://r1.googlevideo.com/def")
+    }
+
     @Test func carriesOnWithTheSameFormatOnly() throws {
         let all = try response(aac, opus, opusLow)
         let pinned = { (json: JSON, itag: Int) in try StreamResolver.stream(in: json, userAgent: "test", maxKbps: nil, itag: itag) }
@@ -274,7 +321,7 @@ import Testing
             "loudnessDb",
             "isDrc",
             "audioChannels",
-            "audioTrack(audioIsDefault,id)",
+            "audioTrack(audioIsDefault,id),xtags",
             "loudnessTargetLkfs",
         ]
         for field in shared {
@@ -282,7 +329,7 @@ import Testing
             #expect(sabr.contains(field))
             #expect(premium.contains(field))
         }
-        for omittedFromPlain in ["serverAbrStreamingUrl", "signatureCipher", "videoPlaybackUstreamerConfig", "lastModified", "xtags", "playbackTracking", "serviceTrackingParams"] {
+        for omittedFromPlain in ["serverAbrStreamingUrl", "signatureCipher", "videoPlaybackUstreamerConfig", "lastModified", "playbackTracking", "serviceTrackingParams"] {
             #expect(!plain.contains(omittedFromPlain))
         }
         for sabrField in ["serverAbrStreamingUrl", "signatureCipher", "lastModified", "xtags", "videoPlaybackUstreamerConfig"] {
@@ -291,7 +338,7 @@ import Testing
         #expect(!sabr.contains("playbackTracking"))
         #expect(!sabr.contains("serviceTrackingParams"))
         #expect(premium.contains("signatureCipher"))
-        for omittedFromPremium in ["serverAbrStreamingUrl", "videoPlaybackUstreamerConfig", "lastModified", "xtags"] {
+        for omittedFromPremium in ["serverAbrStreamingUrl", "videoPlaybackUstreamerConfig", "lastModified"] {
             #expect(!premium.contains(omittedFromPremium))
         }
         #expect(premium == premiumFormat + "," + tracking)

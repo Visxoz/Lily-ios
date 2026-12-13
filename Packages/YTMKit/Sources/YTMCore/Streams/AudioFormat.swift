@@ -34,7 +34,7 @@ struct PlayerResponse: Sendable {
     private static let playabilityMask =
         "playabilityStatus(status,reason,errorScreen.playerErrorMessageRenderer.subreason\(FieldMasks.textPlain))"
     private static let plainFormatFields =
-        "itag,url,bitrate,mimeType,contentLength,approxDurationMs,loudnessDb,isDrc,audioChannels,audioTrack(audioIsDefault,id)"
+        "itag,url,bitrate,mimeType,contentLength,approxDurationMs,loudnessDb,isDrc,audioChannels,audioTrack(audioIsDefault,id),xtags"
     private static let audioConfigFields = "audioConfig(loudnessDb,loudnessTargetLkfs)"
 
     /// Loudness alone, without streaming formats
@@ -46,7 +46,7 @@ struct PlayerResponse: Sendable {
 
     /// Signed-out web client answers that may serve scrambled URLs or SABR
     static let sabrFieldMask =
-        "\(playabilityMask),streamingData(serverAbrStreamingUrl,adaptiveFormats(\(plainFormatFields),signatureCipher,lastModified,xtags)),"
+        "\(playabilityMask),streamingData(serverAbrStreamingUrl,adaptiveFormats(\(plainFormatFields),signatureCipher,lastModified)),"
         + "playerConfig(\(audioConfigFields),mediaCommonConfig.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig)"
 
     /// Signed-in web answers without SABR fields or play-report URLs
@@ -84,11 +84,13 @@ struct Format: Sendable, Hashable {
     /// A dynamic-range compressed variant, which sounds flattened.
     let isDrc: Bool
     let channels: Int?
-    /// False for a dubbed or described track beside the original.
+    /// YouTube's default track, which may be an auto-dub rather than the original
     let isDefaultAudio: Bool
     /// The encode's time stamp and tags, which name the format to SABR
     let lastModified: UInt64?
     let xtags: String?
+    /// Tagged `acont=original`, which YouTube sometimes leaves off the default when that's an auto-dub
+    let isOriginal: Bool
 
     init?(json: JSON) {
         guard let itag = json["itag"].int, let mime = json["mimeType"].string, mime.hasPrefix("audio/") else {
@@ -108,11 +110,23 @@ struct Format: Sendable, Hashable {
         isDefaultAudio = track.exists ? track["audioIsDefault"].bool ?? false : true
         lastModified = json["lastModified"].string.flatMap { UInt64($0) }
         xtags = json["xtags"].string
+        isOriginal = xtags.map(Self.isOriginal) ?? false
     }
 
-    /// The original stereo mix: not a dynamic-range compressed variant, a dubbed track or surround.
+    /// A stereo mix the decoders play: not a dynamic-range compressed variant or surround.
     var isPlain: Bool {
-        !isDrc && channels.map { $0 <= 2 } ?? true && isDefaultAudio
+        !isDrc && channels.map { $0 <= 2 } ?? true
+    }
+
+    /// As text, or the usual base64url protobuf of repeated `{1: key, 2: value}` pairs
+    private static func isOriginal(_ xtags: String) -> Bool {
+        if xtags.split(whereSeparator: { ":,;&".contains($0) }).contains("acont=original") { return true }
+        guard let data = Data(base64URLEncoded: xtags), let pairs = Protobuf.fields(of: ArraySlice(data)) else { return false }
+        return pairs.contains { field in
+            guard field.number == 1, case .bytes(let pair) = field.value, let entry = Protobuf.fields(of: pair) else { return false }
+            return Protobuf.bytes(1, in: entry)?.elementsEqual("acont".utf8) == true
+                && Protobuf.bytes(2, in: entry)?.elementsEqual("original".utf8) == true
+        }
     }
 
     /// Opus in WebM, or AAC-LC and HE-AAC in MP4, quotes keeping out `mp4a.40.29`
@@ -124,17 +138,29 @@ struct Format: Sendable, Hashable {
 }
 
 /// Opus before AAC, the best within `maxKbps` or the lowest, scrambled ones counting for the Premium path's 774 and 141
-/// The free path takes only a plain URL, and `overSABR` any format, as SABR needs no address of its own
-func bestAudio(_ formats: [Format], maxKbps: Int?, overSABR: Bool = false) -> Format? {
+/// The free path takes only a plain URL, `overSABR` any format; `keep` narrows them, the track still picked from all
+func bestAudio(_ formats: [Format], maxKbps: Int?, overSABR: Bool = false, keep: (Format) -> Bool = { _ in true }) -> Format? {
+    let usable = { (format: Format) in overSABR || format.url != nil || format.signatureCipher != nil }
+    let wanted = wantedTrack(formats, usable: usable)
     func pick(_ codec: AudioCodec) -> Format? {
-        let candidates = formats.filter { format in
-            format.codec == codec && (overSABR || format.url != nil || format.signatureCipher != nil) && format.isPlain
-        }
+        let candidates = formats.filter { $0.codec == codec && keep($0) && usable($0) && wanted($0) }
         let within = maxKbps.map { kbps in candidates.filter { $0.bitrate <= kbps * 1000 } } ?? candidates
         return within.max { ($0.bitrate, $0.itag) < ($1.bitrate, $1.itag) }
             ?? candidates.min { $0.bitrate < $1.bitrate }
     }
     return pick(.opus) ?? pick(.aac)
+}
+
+/// Format `itag` of the wanted track, for carrying on with the same stream
+func sameFormat(_ formats: [Format], itag: Int, usable: (Format) -> Bool) -> Format? {
+    let wanted = wantedTrack(formats, usable: usable)
+    return formats.first { $0.itag == itag && usable($0) && wanted($0) }
+}
+
+/// The original when a usable one's tagged, as YouTube sometimes makes an auto-dub the default, else the default
+private func wantedTrack(_ formats: [Format], usable: (Format) -> Bool) -> (Format) -> Bool {
+    let original = formats.contains { $0.codec != nil && $0.isPlain && usable($0) && $0.isOriginal }
+    return { $0.isPlain && (original ? $0.isOriginal : $0.isDefaultAudio) }
 }
 
 /// googlevideo checks the User-Agent is that of the client that asked.

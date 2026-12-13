@@ -21,7 +21,7 @@ struct TokenStreams: Sendable {
         let config = response.sabrConfig.flatMap { Data(base64URLEncoded: $0) }
         let overSABR = response.sabrAddress != nil && config != nil
         let chosen = if let itag {
-            response.formats.first { $0.itag == itag && $0.isPlain && (overSABR || $0.url != nil || $0.signatureCipher != nil) }
+            sameFormat(response.formats, itag: itag) { overSABR || $0.url != nil || $0.signatureCipher != nil }
         } else {
             bestAudio(response.formats, maxKbps: maxKbps, overSABR: overSABR)
         }

@@ -522,6 +522,23 @@ private func trimmed(_ player: String) throws -> String {
         #expect(PremiumResolver.choose([], signedIn: false, anyFormat: true, maxKbps: nil) == .noAudio)
     }
 
+    @Test func skipsAPremiumDubForTheFreeOriginal() throws {
+        func track(_ itag: Int, isDefault: Bool, _ xtags: String) throws -> Format {
+            try #require(Format(json: JSON([
+                "itag": itag, "url": "https://a", "mimeType": #"audio/webm; codecs="opus""#, "bitrate": 140_000,
+                "audioTrack": ["audioIsDefault": isDefault], "xtags": xtags,
+            ] as [String: Any])))
+        }
+        let formats = try [track(774, isDefault: true, "acont=dubbed-auto"), track(251, isDefault: true, "acont=dubbed-auto"),
+                           track(251, isDefault: false, "acont=original")]
+        #expect(PremiumResolver.choose(formats, signedIn: true, anyFormat: false, maxKbps: nil) == .notPremium, "no Premium original")
+        guard case .play(let chosen) = PremiumResolver.choose(formats, signedIn: true, anyFormat: true, maxKbps: nil) else {
+            Issue.record("nothing chosen")
+            return
+        }
+        #expect(chosen.xtags == "acont=original")
+    }
+
     @Test func unscramblesCipheredAndPlainURLs() async throws {
         let player = try PlayerScript(id: "test", signatureTimestamp: 1, code: trimmed(testPlayer))
         let opus = #"audio/webm; codecs="opus""#
