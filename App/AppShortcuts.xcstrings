@@ -1,6 +1,120 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Like this song in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Diesen Titel in ${applicationName} liken",
+              "Like diesen Titel in ${applicationName}",
+              "Mag ich für diesen Titel in ${applicationName}"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Like this song in ${applicationName}",
+              "Like the song in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Me gusta esta canción en ${applicationName}",
+              "Dale me gusta a esta canción en ${applicationName}",
+              "Marca esta canción con me gusta en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "J’aime ce morceau dans ${applicationName}",
+              "Mets J’aime sur ce morceau dans ${applicationName}",
+              "Like ce morceau dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Metti mi piace a questo brano su ${applicationName}",
+              "Mi piace questo brano su ${applicationName}",
+              "Metti mi piace al brano su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}でこの曲を高く評価",
+              "${applicationName}で曲を高く評価",
+              "${applicationName}でこの曲にいいね"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 이 노래 좋아요",
+              "${applicationName}에서 이 곡에 좋아요 표시",
+              "${applicationName}에서 좋아요 표시"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Gostei desta música no ${applicationName}",
+              "Curtir esta música no ${applicationName}",
+              "Marcar a música com Gostei no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Лайкни эту песню в ${applicationName}",
+              "Мне нравится эта песня в ${applicationName}",
+              "Отметь песню как понравившуюся в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında bu parçayı beğen",
+              "${applicationName} bu parçayı beğen",
+              "${applicationName} uygulamasında parçayı beğen"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中喜爱这首歌",
+              "在 ${applicationName} 中赞这首歌",
+              "${applicationName} 赞这首歌"
+            ]
+          }
+        }
+      }
+    },
     "Next song in ${applicationName}" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -349,6 +463,120 @@
         }
       }
     },
+    "Play my liked songs in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Meine gelikten Titel in ${applicationName} abspielen",
+              "Spiel meine gelikten Titel in ${applicationName}",
+              "Musik, die ich mag, in ${applicationName} abspielen"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Play my liked songs in ${applicationName}",
+              "Play liked songs in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Pon la música que me gusta en ${applicationName}",
+              "Reproduce Música que me gusta en ${applicationName}",
+              "Pon mis canciones favoritas en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Lance mes morceaux J’aime dans ${applicationName}",
+              "Lance Musique J’aime dans ${applicationName}",
+              "Mets mes morceaux préférés dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Riproduci i brani che mi piacciono su ${applicationName}",
+              "Riproduci la musica che mi piace su ${applicationName}",
+              "Riproduci Musica che ti piace su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}で高く評価した曲を再生",
+              "${applicationName}で高く評価した音楽を再生",
+              "${applicationName}でお気に入りの曲を再生"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 좋아요 표시한 음악 재생",
+              "${applicationName}에서 좋아요 한 노래 재생",
+              "${applicationName}에서 내가 좋아요 한 곡 재생"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Tocar minhas músicas curtidas no ${applicationName}",
+              "Tocar músicas marcadas com Gostei no ${applicationName}",
+              "Reproduzir músicas curtidas no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Включи понравившиеся песни в ${applicationName}",
+              "Включи мои понравившиеся в ${applicationName}",
+              "Воспроизведи понравившиеся в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında beğendiğim parçaları çal",
+              "${applicationName} beğendiğim parçaları çal",
+              "${applicationName} uygulamasında beğenilen parçaları çal"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中播放赞过的音乐",
+              "在 ${applicationName} 中播放我喜爱的歌曲",
+              "${applicationName} 播放赞过的歌"
+            ]
+          }
+        }
+      }
+    },
     "Previous song in ${applicationName}" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -560,6 +788,120 @@
             "values" : [
               "搜索 ${applicationName}",
               "在 ${applicationName} 中搜索"
+            ]
+          }
+        }
+      }
+    },
+    "Shuffle my downloads in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Meine Downloads in ${applicationName} zufällig abspielen",
+              "Spiel meine Downloads in ${applicationName} zufällig ab",
+              "Downloads in ${applicationName} mischen"
+            ]
+          }
+        },
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Shuffle my downloads in ${applicationName}",
+              "Shuffle downloads in ${applicationName}"
+            ]
+          }
+        },
+        "es" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Pon mis descargas en aleatorio en ${applicationName}",
+              "Reproduce mis descargas en aleatorio en ${applicationName}",
+              "Mezcla mis descargas en ${applicationName}"
+            ]
+          }
+        },
+        "fr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Lance mes téléchargements en aléatoire dans ${applicationName}",
+              "Mélange mes téléchargements dans ${applicationName}",
+              "Lecture aléatoire des téléchargements dans ${applicationName}"
+            ]
+          }
+        },
+        "it" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Riproduci i miei download in ordine casuale su ${applicationName}",
+              "Mescola i miei download su ${applicationName}",
+              "Riproduci i download in casuale su ${applicationName}"
+            ]
+          }
+        },
+        "ja" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}でダウンロードした曲をシャッフル",
+              "${applicationName}でダウンロードをシャッフル再生",
+              "${applicationName}でダウンロードをシャッフル"
+            ]
+          }
+        },
+        "ko" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName}에서 다운로드한 곡 임의 재생",
+              "${applicationName}에서 다운로드 임의 재생",
+              "${applicationName}에서 다운로드 셔플"
+            ]
+          }
+        },
+        "pt" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Tocar meus downloads no aleatório no ${applicationName}",
+              "Embaralhar meus downloads no ${applicationName}",
+              "Reproduzir downloads em ordem aleatória no ${applicationName}"
+            ]
+          }
+        },
+        "ru" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Перемешай мои загрузки в ${applicationName}",
+              "Включи загрузки вперемешку в ${applicationName}",
+              "Перемешай загрузки в ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} uygulamasında indirilenleri karıştır",
+              "${applicationName} indirilenleri karıştır",
+              "${applicationName} uygulamasında indirdiklerimi karışık çal"
+            ]
+          }
+        },
+        "zh-Hans" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "在 ${applicationName} 中随机播放下载内容",
+              "${applicationName} 随机播放下载内容",
+              "在 ${applicationName} 中随机播放我下载的歌曲"
             ]
           }
         }
