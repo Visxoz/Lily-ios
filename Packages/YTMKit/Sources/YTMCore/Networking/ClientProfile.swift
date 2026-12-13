@@ -97,10 +97,10 @@ extension ClientProfile {
         androidSdkVersion: nil, isWeb: true
     )
 
-    /// Given lyrics line by line with their timings.
+    /// Given lyrics line by line with their timings, and the only client `/next` tells AI songs to, from 9.40 on.
     static let androidMusic = ClientProfile(
-        name: "ANDROID_MUSIC", id: "21", builtVersion: "7.21.50", host: "music.youtube.com",
-        userAgent: "com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 14) gzip",
+        name: "ANDROID_MUSIC", id: "21", builtVersion: "9.46.51", host: "music.youtube.com",
+        userAgent: "com.google.android.apps.youtube.music/9.46.51 (Linux; U; Android 14) gzip",
         origin: nil, device: nil, androidSdkVersion: 34, isWeb: false
     )
 
