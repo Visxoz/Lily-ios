@@ -204,4 +204,43 @@ struct CachedStreamsTests {
         await rig.play([upload])
         #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") })
     }
+
+    @Test func offlineASkipGoesStraightToTheNextSongKept() async throws {
+        let rig = await started()
+        try cache("e", in: rig)
+        rig.player.downloads.follow(online: false, metered: false)
+        let before = rig.player.playback.generation
+        rig.player.play(songs("a", "b", "c", "d", "e"))
+        await rig.settle()
+        #expect(rig.audio.played.map(\.item.cacheKey) == ["e-251"])
+        #expect(rig.player.playback.generation == before + 2, "b, c and d never started")
+        #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") })
+    }
+
+    @Test func offlineWithNothingKeptItStopsAndSaysSo() async {
+        let rig = await started()
+        rig.player.downloads.follow(online: false, metered: false)
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        rig.player.play(songs("a", "b", "c"))
+        await rig.settle()
+        #expect(rig.audio.played.isEmpty && rig.player.current?.id == "a")
+        #expect(!rig.player.isPlaying && !rig.player.isBuffering)
+        #expect(await toasts.next() == "You're offline, and nothing else in the queue is downloaded.")
+    }
+
+    @Test func offlineAKeptCopyThatFailsEndsTheSkip() async throws {
+        let rig = await started()
+        try cache("b", in: rig)
+        rig.player.downloads.follow(online: false, metered: false)
+        rig.settings.value.repeatMode = .all
+        rig.player.play(songs("a", "b", "c"))
+        await rig.settle()
+        #expect(rig.playing?.cacheKey == "b-251")
+        let before = rig.player.playback.generation
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        await rig.settle()
+        #expect(rig.audio.played.count == 1, "the copy dropped, nothing else kept")
+        #expect(!rig.player.isPlaying && rig.player.current?.id == "b")
+        #expect(rig.player.playback.generation == before + 1, "streamed once, then stopped")
+    }
 }

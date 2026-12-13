@@ -270,6 +270,7 @@ extension PlayerController {
                 }
             case .failure(let error) where forAutoplay:
                 Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
+                queueDownloadsOffline()
             case .failure(let error):
                 Logger.playback.warning("radio failed: \(sentence(for: error), privacy: .public)")
                 // Never from a song skipped past
@@ -282,6 +283,13 @@ extension PlayerController {
     func appendUnique(_ tracks: [Track]) {
         var known = Set(queue.items.map(\.id))
         appendShuffledIn(radioPicks(tracks.filter { known.insert($0.id).inserted }))
+    }
+
+    /// Offline, autoplay plays on through the downloads shuffled, less those queued, so a queue holding them all ends
+    func queueDownloadsOffline() {
+        guard downloads.online == false, settings.value.autoplay, let downloaded = downloads.downloadedTracks else { return }
+        let queued = Set(queue.items.map(\.id))
+        appendShuffledIn(downloaded.leavingOut(settings.blocked).filter { !queued.contains($0.id) }.shuffled())
     }
 
     /// While shuffled, among the songs still to play, so one may now be next

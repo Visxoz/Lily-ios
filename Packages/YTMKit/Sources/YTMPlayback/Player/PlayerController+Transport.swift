@@ -264,8 +264,10 @@ extension PlayerController {
                 let before = queue.nextId
                 appendUnique(tracks)
                 if queue.nextId == before { exhaustedAutoplaySeed = seed }
-            // Failed, it may still move on to what that radio added.
-            case .failure(let error): Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
+            // Failed, it may still move on to what that radio added, or offline to the downloads.
+            case .failure(let error):
+                Logger.playback.warning("autoplay radio failed: \(sentence(for: error), privacy: .public)")
+                queueDownloadsOffline()
             }
             if queue.advance(user: true, repeat: repeatMode) != nil {
                 startCurrent(blending: blending)
@@ -356,7 +358,17 @@ extension PlayerController {
             case .success(let prefetched): load(track, prefetched, tightenFallback: true)
             // Still offline.
             case .failure where playback.reopening(track.id): connectionLost()
-            case .failure(let error): playbackFailed(track.title, sentence(for: error))
+            case .failure(let error):
+                let song = await songVersion(ofRefused: track, error)
+                guard !Task.isCancelled, playback.generation == generation else { return }
+                if let song, !queue.replace(where: { $0.id == track.id }, with: song).isEmpty {
+                    Logger.playback.info("\(track.id, privacy: .public): refused; playing its song version, \(song.id, privacy: .public)")
+                    // The song stands in for a video picked by hand, so it's as much the listener's choice
+                    if pickedId == track.id { pickedId = song.id }
+                    startCurrent()
+                } else {
+                    playbackFailed(track.title, sentence(for: error))
+                }
             }
         }
     }
@@ -397,6 +409,25 @@ extension PlayerController {
     private func resumePosition() -> Double {
         guard let resume = playback.resume, resume.id == queue.current?.id else { return 0 }
         return resume.position
+    }
+
+    /// A music video YouTube refused online gives way to its song, never a video so no swap leads back, nor kept as a pick
+    private func songVersion(ofRefused video: Track, _ error: any Error) async -> Track? {
+        guard video.isVideo, (error as? YTMError)?.kind == .unavailable, downloads.online != false, !isPickedVersion(video.id) else { return nil }
+        // The lookup made ahead for this video may still be out, and its answer is the one wanted
+        if versionLookupID == video.id { await versionLookup?.value }
+        // Once each, as a lookup done is remembered, a song or none
+        if songVersions.beginLookup(video.id) {
+            let music = music
+            let result = await Result { try await music.songVersion(of: video) }
+            if case .success(let song) = result, !Task.isCancelled {
+                songVersions.found(song, for: video.id)
+                saveSongVersionsSoon()
+            } else {
+                songVersions.cancelLookup(video.id)
+            }
+        }
+        return songVersion(for: video.id).flatMap { $0.isVideo ? nil : $0 }
     }
 
     /// Retries a few times, then stops so Play or the network's return carries on
@@ -484,13 +515,64 @@ extension PlayerController {
         playback.failures += 1
         // Offline, YouTube Music skips songs with no copy on the phone without a word, through the whole queue.
         let offline = downloads.online == false
+        // A Cast device can't play the phone's own files
+        if offline, castLink == nil { return skipOffline() }
         if !offline { say(String(localized: "Couldn't play “\(title)”: \(message)")) }
         if playback.failures < (offline ? queue.count : Self.maxConsecutiveFailures), queue.peekNext(repeat: repeatMode) != nil {
             next(user: true)
+        } else if offline {
+            stopOffline()
         } else {
             stop()
-            if offline { say(String(localized: "You're offline, and nothing else in the queue is downloaded.")) }
         }
+    }
+
+    /// Straight to the next song on the phone or in the play cache; `failures` still bounds it, as that song may fail too
+    private func skipOffline() {
+        guard playback.failures < queue.count, let at = queue.currentIndex else { return stopOffline() }
+        // As `nextIndex(user: true)`, which wraps unless repeat is off
+        let order = queue.entries[(at + 1)...] + queue.entries[..<(repeatMode == .off ? 0 : at)]
+        var ahead: [(entry: Int, id: String)] = []
+        var found: Int?
+        for entry in order {
+            let id = entry.item.id
+            var played = id
+            // As `withPickedVersion` will, which offline keeps the original only should it alone be on the phone
+            if let pick = versionPicks?.version(of: id)?.id, localStream(pick) != nil || localStream(id) == nil { played = pick }
+            if localStream(played) != nil {
+                found = entry.id
+                break
+            }
+            if played != playback.forceFree { ahead.append((entry.id, played)) }
+        }
+        guard !ahead.isEmpty else { return land(on: found) }
+        let (audio, generation) = (audio, playback.generation)
+        resolving = Task { [weak self, ahead, found] in
+            var hit = found
+            for candidate in ahead where !Task.isCancelled {
+                guard await Self.cachedStreams(candidate.id, in: audio).isEmpty else {
+                    hit = candidate.entry
+                    break
+                }
+            }
+            guard let self, !Task.isCancelled, playback.generation == generation else { return }
+            land(on: hit)
+        }
+    }
+
+    /// Not `jump(to:)`, which would forget the failures that bound the skip
+    private func land(on entry: Int?) {
+        guard let entry else { return stopOffline() }
+        // Taken out meanwhile, so the queue is looked through again
+        guard let index = queue.entries.firstIndex(where: { $0.id == entry }) else { return skipOffline() }
+        queue.jump(to: index)
+        flushPendingRadio()
+        startCurrent()
+    }
+
+    private func stopOffline() {
+        stop()
+        say(String(localized: "You're offline, and nothing else in the queue is downloaded."))
     }
 
     /// The system's media services restarted, taking the audio graph with them. The position is read first, as the
