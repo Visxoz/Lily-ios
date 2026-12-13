@@ -127,4 +127,8 @@ import Testing
         #expect(ImportRow.file(title: "Song", artist: "", album: "", duration: 225) == nil, "no artist")
         #expect(ImportRow.file(title: "", artist: "Band", album: "", duration: 225) == nil, "no title")
     }
+
+    @Test func semicolonExportsAreRead() {
+        #expect(rows("Title;Artist;Duration\r\n\"Song, Live\";Band;3:45\r\n") == [ImportRow(title: "Song, Live", artist: "Band", duration: 225)])
+    }
 }

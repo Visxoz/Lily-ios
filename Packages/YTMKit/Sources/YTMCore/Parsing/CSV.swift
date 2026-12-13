@@ -1,6 +1,6 @@
 import Foundation
 
-/// Comma-separated records, read tolerantly
+/// Comma- or semicolon-separated records, read tolerantly
 enum CSV {
     /// Wider is no table, and costs a string per comma
     static let maxFields = 1_000
@@ -9,7 +9,7 @@ enum CSV {
     @discardableResult
     static func forEachRecord(in data: Data, _ body: ([String]) -> Bool) -> Bool {
         if let text = utf16(data) { return forEachRecord(in: Data(text.utf8), body) }
-        let quote = UInt8(ascii: "\""), comma = UInt8(ascii: ","), cr = UInt8(ascii: "\r"), lf = UInt8(ascii: "\n")
+        let quote = UInt8(ascii: "\""), comma = UInt8(ascii: ","), semicolon = UInt8(ascii: ";"), cr = UInt8(ascii: "\r"), lf = UInt8(ascii: "\n")
         return data.withUnsafeBytes { bytes -> Bool in
             var record: [String] = [], field: [UInt8] = []
             var quoted = false
@@ -26,6 +26,18 @@ enum CSV {
                 return body(record)
             }
             var index = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+            // Decimal-comma locales save `;`-separated files, told apart by the header alone
+            var commas = 0, semicolons = 0, inHeaderQuote = false
+            header: for byte in bytes[index...] {
+                switch byte {
+                case quote: inHeaderQuote.toggle()
+                case cr, lf: break header
+                case comma where !inHeaderQuote: commas += 1
+                case semicolon where !inHeaderQuote: semicolons += 1
+                default: continue
+                }
+            }
+            let separator = semicolons > commas ? semicolon : comma
             while index < bytes.count {
                 let byte = bytes[index]
                 if quoted {
@@ -39,7 +51,7 @@ enum CSV {
                     }
                 } else if byte == quote, field.isEmpty {
                     quoted = true
-                } else if byte == comma {
+                } else if byte == separator {
                     guard record.count < maxFields - 1 else { return false }
                     endField()
                 } else if byte == cr || byte == lf {

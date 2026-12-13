@@ -68,4 +68,12 @@ import Testing
         #expect(count == 1001)
         #expect(widest < 100, "each record has room for its own fields alone")
     }
+
+    @Test func semicolonFilesAreSplitBySemicolons() {
+        #expect(records("\u{FEFF}Title;\"Art;ist\";Duration\r\n\"a; b\";\"c, d\";3,5\r\n") == [["Title", "Art;ist", "Duration"], ["a; b", "c, d", "3,5"]])
+    }
+
+    @Test func quotedSemicolonsLeaveACommaFileAlone() {
+        #expect(records("\"a;b;c\",d\ne;f,g\n") == [["a;b;c", "d"], ["e;f", "g"]])
+    }
 }
