@@ -6,6 +6,7 @@ import YTMPlayback
 struct SleepTimerMenu: View {
     private static let minutes = [15, 30, 45, 60]
     private static let songs = [2, 3, 5, 10]
+    private static let extraMinutes = 10
 
     var inMenu = false
 
@@ -19,6 +20,11 @@ struct SleepTimerMenu: View {
         Menu {
             if let status {
                 Section(status) {
+                    if case .at(let date) = timer {
+                        Button("Add \(Self.extraMinutes) minutes") {
+                            player.setSleepTimer(.at(date.addingTimeInterval(Double(Self.extraMinutes) * 60)))
+                        }
+                    }
                     Button("Turn off") { player.setSleepTimer(nil) }
                 }
             }
