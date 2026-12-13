@@ -15,6 +15,47 @@ struct SearchIntent: AppIntent {
     }
 }
 
+struct SleepTimerIntent: AppIntent {
+    nonisolated static let title: LocalizedStringResource = "Sleep timer"
+
+    @Parameter(title: "Minutes", controlStyle: .field, inclusiveRange: (1, 720), requestValueDialog: "For how many minutes?")
+    var minutes: Int
+
+    nonisolated init() {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try await run(.sleepTimer(minutes: minutes))
+        return .result()
+    }
+}
+
+nonisolated struct PlayLikedSongsIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Play liked songs"
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try await run(.likedSongs)
+        return .result()
+    }
+}
+
+nonisolated struct ShuffleDownloadsIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Shuffle downloads"
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try await run(.shuffleDownloads)
+        return .result()
+    }
+}
+
+nonisolated struct LikeSongIntent: AppIntent {
+    static let title: LocalizedStringResource = "Like this song"
+
+    @MainActor func perform() async throws -> some IntentResult {
+        try await run(.likeCurrent)
+        return .result()
+    }
+}
+
 nonisolated struct LilyShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -33,6 +74,18 @@ nonisolated struct LilyShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: SearchIntent(), phrases: ["Search \(.applicationName)", "Search in \(.applicationName)"],
             shortTitle: "Search", systemImageName: "magnifyingglass"
+        )
+        AppShortcut(
+            intent: PlayLikedSongsIntent(), phrases: ["Play my liked songs in \(.applicationName)", "Play liked songs in \(.applicationName)"],
+            shortTitle: "Liked music", systemImageName: "hand.thumbsup.fill"
+        )
+        AppShortcut(
+            intent: ShuffleDownloadsIntent(), phrases: ["Shuffle my downloads in \(.applicationName)", "Shuffle downloads in \(.applicationName)"],
+            shortTitle: "Shuffle downloads", systemImageName: "shuffle"
+        )
+        AppShortcut(
+            intent: LikeSongIntent(), phrases: ["Like this song in \(.applicationName)", "Like the song in \(.applicationName)"],
+            shortTitle: "Like", systemImageName: "hand.thumbsup"
         )
     }
 }

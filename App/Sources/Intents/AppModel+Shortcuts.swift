@@ -6,7 +6,8 @@ import YTMCore
 enum AppAction {
     /// An empty phrase opens the field ready to type
     case search(String)
-    case downloads, play, pause, playPause, next, previous
+    case downloads, play, pause, playPause, next, previous, likedSongs, shuffleDownloads, likeCurrent
+    case sleepTimer(minutes: Int)
     /// A lily:// link or a Spotlight result
     case link(LinkDestination)
 
@@ -47,11 +48,29 @@ extension AppModel {
         case .link(let link):
             open(link)
             return nil
+        case .likedSongs:
+            guard isSignedIn, case .playlist(let id) = Route.likedSongs else { return "Sign in to Lily to play your liked songs." }
+            // Awaited so playback starts before the system may suspend a background launch
+            await player.play(Card(kind: .playlist, id: id, title: String(localized: "Liked music")))
+            return nil
+        case .shuffleDownloads:
+            // Nil while the phone is locked, as the index is then unreadable
+            guard let tracks = player.downloads.downloadedTracks else { return "Unlock your phone to play your downloads." }
+            guard !tracks.isEmpty else { return "Nothing is downloaded in Lily." }
+            guard player.play(tracks, shuffle: true) else { return "Every song here is blocked or filtered out" }
+            return nil
         case .play: player.setPaused(false)
         case .pause: player.setPaused(true)
         case .playPause: player.togglePlayPause()
         case .next: player.next()
         case .previous: player.previous()
+        case .likeCurrent:
+            guard isSignedIn else { return "Sign in to change your library." }
+            // Rating it again would take the like back
+            if let track = player.current, rating(of: track) != .like { rate(track, .like) }
+        case .sleepTimer(let minutes):
+            // Only over something queued, as the refusal below says
+            if player.current != nil { player.setSleepTimer(.at(.now.addingTimeInterval(Double(minutes) * 60))) }
         }
         // Written before the intent ends, as the system then redraws a widget whose button ran it
         await showInWidget()?.value
