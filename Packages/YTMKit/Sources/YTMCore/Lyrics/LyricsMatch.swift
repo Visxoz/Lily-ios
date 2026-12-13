@@ -5,22 +5,15 @@ enum LyricsMatch {
     /// The title as a lyrics site files it: without credits or upload labels, but keeping a version such as
     /// "(Live)", lest another recording's lyrics be taken.
     static func title(_ title: String) -> String {
-        var kept = "", credited = false
-        scan(title[...]) { part, bracketed in
-            if bracketed {
-                if !(isCredit(part) || isPackaging(part)) { kept += part }
-            } else if !credited {
-                // A bare credit runs to the next bracket. The title's first word is a name, as in "Ft. Lauderdale".
-                let words = part.split(whereSeparator: \.isWhitespace)
-                let credit = words.dropFirst(kept.allSatisfy(\.isWhitespace) ? 1 : 0)
-                    .firstIndex { bareCredits.contains($0.lowercased()) }
-                kept += credit.map { part[..<words[$0].startIndex] } ?? part
-                credited = credit != nil
-            }
-        }
-        var name = kept.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var name = cut(title).kept.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         while let last = name.last, last.isWhitespace || ",-–—".contains(last) { name.removeLast() }
         return name.isEmpty ? title : name
+    }
+
+    /// What `title` drops with a bare credit beyond the names, as "Stripped" in "Song ft. X - Stripped", labels aside
+    static func creditTail(_ title: String) -> String {
+        let tail = cut(title).tail
+        return isPackaging(tail[...]) ? "" : key(tail)
     }
 
     static func artist(_ track: Track) -> String? {
@@ -71,6 +64,11 @@ enum LyricsMatch {
     static func bareTitle(_ title: String) -> String {
         let bare = split(Self.title(title)).outside.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return bare.isEmpty ? title : bare
+    }
+
+    /// Every version word anywhere in the title, as `title` drops what follows a bare credit
+    static func versions(_ title: String) -> Set<Substring> {
+        Set(words(title).filter(versionWords.contains))
     }
 
     /// Editions a playlist keeps apart though their lyrics match
@@ -147,6 +145,29 @@ enum LyricsMatch {
             rest = rest[rest.index(after: close)...]
         }
         body(rest, false)
+    }
+
+    /// The title without credits or labels, and what a bare credit cut after a spaced separator or a bracket.
+    private static func cut(_ title: String) -> (kept: String, tail: String) {
+        var kept = "", tail = "", credited = false
+        scan(title[...]) { part, bracketed in
+            if bracketed {
+                if !(isCredit(part) || isPackaging(part)) { kept += part }
+            } else if credited {
+                tail += part
+            } else {
+                // A bare credit runs to the next bracket. The title's first word is a name, as in "Ft. Lauderdale".
+                let words = part.split(whereSeparator: \.isWhitespace)
+                let credit = words.dropFirst(kept.allSatisfy(\.isWhitespace) ? 1 : 0)
+                    .firstIndex { bareCredits.contains($0.lowercased()) }
+                kept += credit.map { part[..<words[$0].startIndex] } ?? part
+                guard let credit else { return }
+                credited = true
+                // A lone dash, bar or slash ends the names, unlike the hyphen in "Jay-Z".
+                if let dash = words[credit...].first(where: { $0.allSatisfy { "-–—|/".contains($0) } }) { tail += part[dash.startIndex...] }
+            }
+        }
+        return (kept, tail)
     }
 
     /// "(feat. X)", "[ft. X]" or "(with X)".
