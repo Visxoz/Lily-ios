@@ -37,15 +37,17 @@ struct LilyApp: App {
             switch phase {
             case .background:
                 app.player.persistSession()
-                Task { await app.sendHistoryRemovals() }
+                Task { await app.sendHeldEdits() }
                 // Asked for on every exit, as the last background allowance may have run out.
                 app.keepTransferring(app.isTransferring)
             case .active:
                 app.player.downloads.resume()
                 app.player.refreshAIArtistsIfDue()
                 // Read again if the phone was locked at launch
+                if !app.settings.isLoaded { Task { await app.loadSettings() } }
                 Task { await app.player.replay.load() }
                 Task { await app.player.files.load() }
+                Task { await app.player.downloads.loadIndex() }
                 Task { await app.player.loadEpisodes() }
                 Task { await app.player.loadLyricsPicks() }
                 Task { await app.player.loadAutomix() }

@@ -5,6 +5,7 @@ extension AppModel {
     /// Paused first, so the old account's song doesn't play on into the new one.
     func switchAccount(to id: UUID) async {
         player.setPaused(true)
+        await sendHeldEdits()
         guard await api.auth.activate(id) else { return }
         await accountChanged()
     }
@@ -37,6 +38,7 @@ extension AppModel {
     /// `page` nil is the login's own channel.
     func chooseChannel(_ page: String?) async {
         player.setPaused(true)
+        await sendHeldEdits()
         guard await api.auth.choose(page: page) else { return }
         await accountChanged()
     }

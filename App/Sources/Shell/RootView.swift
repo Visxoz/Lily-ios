@@ -7,8 +7,11 @@ struct RootView: View {
     @Namespace private var transition
 
     var body: some View {
-        @Bindable var app = app
-        TabView(selection: $app.tab) {
+        // The Duo's system bar reports a second tap as the same tab set again
+        TabView(selection: Binding { app.tab } set: {
+            if $0 == .home, app.tab == .home { app.reselectedHome() }
+            app.tab = $0
+        }) {
             Tab(value: AppTab.home) {
                 TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
             } label: {
@@ -87,10 +90,18 @@ private struct OpenLinks: ViewModifier {
 /// Apart from RootView, so a song change re-runs this rather than the whole tab tree.
 private struct FollowPlayer: ViewModifier {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
             .task(id: app.player.current?.thumbnail) { await app.followArtwork(of: app.player.current?.thumbnail) }
+            // Asked again on an account swap or a rating too, as both can change it; held while backgrounded as no menu can open
+            .task(id: scenePhase == .background ? nil : app.player.current.map {
+                "\(app.accountGeneration) \(app.player.libraryRevision) \($0.id)"
+            }) {
+                guard scenePhase != .background else { return }
+                await app.followSongLibrary(of: app.player.current)
+            }
             .onChange(of: app.player.libraryRevision) { app.libraryChanged() }
             .onChange(of: app.isTransferring) { _, active in app.keepTransferring(active) }
     }
@@ -137,6 +148,8 @@ struct SheetContent: View {
                 SignInScreen(site: .google) { cookies in
                     // Adding a second account switches to it
                     if app.isSignedIn { app.player.setPaused(true) }
+                    // Under the account they were made in
+                    await app.sendHeldEdits()
                     try await GoogleAuth.shared.signIn(cookies: cookies)
                     Task { await app.accountChanged() }
                 }
@@ -165,6 +178,8 @@ struct SheetContent: View {
                 HistoryImportSheet(request: request)
             case .addFiles(let picked):
                 FileImportSheet(picked: picked)
+            case .whatsNew(let version, let notes):
+                WhatsNewSheet(version: version, notes: notes)
             }
         }
         .overlay(alignment: .bottom) { ToastView() }

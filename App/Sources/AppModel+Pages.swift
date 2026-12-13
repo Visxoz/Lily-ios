@@ -44,7 +44,7 @@ extension AppModel {
         case .album: 7 * 86_400
         case .artist, .genre, .moodsAndGenres, .browse: 12 * 3_600
         case .explore, .charts, .newReleases: 2 * 3_600
-        case .home, .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs,
+        case .home, .homeMood, .library, .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs,
              .libraryPodcasts, .libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists,
              .playlist, .podcast: 30 * 60
         case .search: 15 * 60
@@ -69,14 +69,18 @@ extension AppModel {
     /// History isn't cached, so a song just played shows next time. Leaving the screen doesn't cancel the request: the
     /// page still lands in the cache. If YouTube fails, a downloaded album or playlist falls back to the phone's songs.
     func fetchPage(_ route: Route) async throws -> Page {
-        // A History load under way may predate plays taken off it
-        if let load = pageLoads[route], route != .history || historyRemovals.isEmpty { return try await load.value }
+        // A load under way may predate what a held or sending edit took off it
+        if let load = pageLoads[route], !heldEdits.values.contains(where: { $0.routes.contains(route) }),
+           !editSends.values.contains(where: { $0.routes.contains(route) }) {
+            return try await load.value
+        }
         let generation = pageGeneration
-        let edits = pageEdits[route]
         let ahead = route == .home ? homeAhead.take() : nil
         let load = Task<Page, any Error> { [api] in
             defer { if generation == self.pageGeneration { self.pageLoads[route] = nil } }
-            if route == .history { await self.sendHistoryRemovals() }
+            await self.sendHeldEdits(touching: route)
+            // Counted after the sends, as an edit they settled is already in the cache and comes before this fetch
+            let edits = self.pageEdits[route]
             let page: Page
             let fetchedAt: Date
             let fromDisk: Bool
@@ -113,8 +117,14 @@ extension AppModel {
     /// True when a scroll-paged route still has batches needed for playlist edits, oldest-first show sort or local song sort
     func needsFullPage(for route: Route, page: Page) -> Bool {
         guard page.more != nil else { return false }
-        if case .playlist = route { return page.header?.editable == true }
+        if case .playlist = route, page.header?.editable == true { return true }
         return sortsLocally(route, page: page)
+    }
+
+    /// The order chosen for a playlist's or album's songs, nil for its own
+    func listSort(on route: Route) -> ListSort? {
+        guard let id = route.listID else { return nil }
+        return listSorts.first { $0.id == id }
     }
 
     /// True when the phone rather than YouTube orders the list, so batches still to come can't simply follow it
@@ -127,6 +137,8 @@ extension AppModel {
             let sorts = settings.isLoaded ? settings.value.librarySorts : librarySorts
             let sort = sorts[.songs, default: .added]
             return sort != .added && !LibraryList.songs.sortedByYouTube(sort)
+        case .playlist, .album:
+            return listSort(on: route) != nil
         default:
             return false
         }
@@ -137,10 +149,11 @@ extension AppModel {
     func refreshPage(_ route: Route, since version: UInt64) async -> Page? {
         if let refresh = pageRefreshes[route] { return await refresh.value }
         let generation = pageGeneration
-        let edits = pageEdits[route]
-        let revision = libraryRevisions[route]
         let refresh = Task<Page?, Never> { [api] in
             defer { if generation == self.pageGeneration { self.pageRefreshes[route] = nil } }
+            await self.sendHeldEdits(touching: route)
+            // Counted after the sends, as an edit they settled is already in the cache and comes before this fetch
+            let (edits, revision) = (self.pageEdits[route], self.libraryRevisions[route])
             var fresh: Page
             do {
                 let options = await self.libraryFetchOptions()
@@ -220,6 +233,7 @@ extension AppModel {
     func forget(_ route: Route) {
         pageCache[route] = nil
         if route == .library { api.forgetSavedLibrary() }
+        if route.sortsLibrary || route.listsUploads || route.listsUploadedSongs { forgetLibrarySearches() }
         api.pages.remove(route)
     }
 
@@ -242,9 +256,22 @@ extension AppModel {
         }
     }
 
+    /// A library search lists what the library held when it ran, so goes with any library list
+    func forgetLibrarySearches() {
+        for route in pageCache.keys where route.isLibrarySearch { pageCache[route] = nil }
+    }
+
     /// After the player changed the account's library by rating a song, Library too as its Songs and Liked music count show it
     func libraryChanged() {
-        for route in [Route.likedSongs, .librarySongs, .library] { forget(route) }
+        for route in [Route.likedSongs, .libraryPlaylists] { forget(route) }
+        // A like saves the song, so expire the playing one's state: asked again, but its menu item stays meanwhile
+        songLibrary?.at = .now - .seconds(60)
+        librarySongsChanged()
+    }
+
+    /// After a song joined or left the library, Library too as its Songs shelf shows it
+    func librarySongsChanged() {
+        for route in [Route.librarySongs, .library] { forget(route) }
         // Marked only, the next read after a follow or saved album takes the songs again
         songsAsked += 1
         FileStore.shared.remove(.libraryArtists)

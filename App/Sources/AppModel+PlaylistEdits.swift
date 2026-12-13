@@ -1,4 +1,5 @@
 import Foundation
+import os
 import YTMCore
 
 /// Edits to the account's own playlists. Songs removed or moved show so at once, and go back should YouTube refuse.
@@ -41,13 +42,29 @@ extension AppModel {
         guard let entry = track.setVideoId else { return showToast("Can't remove the song") }
         let route = model.route
         guard let taken = editPage(route, shown: model, { $0.takeEntry(entry) }) else { return }
-        sendEdit(
-            { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
+        holdEdit(
+            "Removed from the playlist", touches: [route],
             failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
-            undo: { [self] in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
+            send: { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
+            putBack: { [self] _ in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
             // The Library pages show each playlist's song count; the edited playlist stays cached against YouTube lag
-            applied: { [self] in Self.playlistPages.forEach(forget) }
+            applied: { [self] in recount(id, by: -1) }
         )
+    }
+
+    /// Moves Library's song count for the playlist, forgetting the pages if YouTube worded it in another language
+    func recount(_ id: String, by change: Int, art: String? = nil) {
+        guard change != 0 else { return }
+        var unread = false
+        editLibraryCard(id) { cards, at in
+            guard let subtitle = Formatting.recountSongs(cards[at].subtitle, by: change) else {
+                unread = true
+                return
+            }
+            cards[at].subtitle = subtitle
+            if cards[at].thumbnail == nil { cards[at].thumbnail = art }
+        }
+        if unread { Self.playlistPages.forEach(forget) }
     }
 
     /// How many later copies of songs the playlist holds, nil with a toast when none
@@ -65,32 +82,31 @@ extension AppModel {
         removeEntries(of: extras, in: model, failure: { "Couldn't remove the duplicates: \($0)" }) { "Removed \($0) duplicates" }
     }
 
-    /// Songs picked together, no toast as their rows go
+    /// Songs picked together
     func removeFromPlaylist(_ tracks: [Track], in model: PageModel) {
-        removeEntries(of: tracks, in: model, failure: { "Couldn't remove the songs: \($0)" })
+        removeEntries(of: tracks, in: model, failure: { "Couldn't remove the songs: \($0)" }) { "Removed \($0) songs" }
     }
 
-    /// Takes the entries out in one edit, all put back should YouTube refuse
+    /// Takes the entries out in one edit, all put back on Undo or should YouTube refuse
     private func removeEntries(
         of tracks: [Track], in model: PageModel, failure: @escaping (String) -> LocalizedStringResource,
-        success: ((Int) -> LocalizedStringResource)? = nil
+        message: (Int) -> LocalizedStringResource
     ) {
         guard let id = ownPlaylist(model) else { return }
         let route = model.route
         guard let taken = editPage(route, shown: model, { $0.takeEntries(Set(tracks.compactMap(\.setVideoId))) }) else { return }
         let removed = taken.map { $0.track }
-        sendEdit(
-            { [api] in try await api.removeFromPlaylist(id, tracks: removed) },
-            failure: failure,
-            success: success?(removed.count),
-            undo: { [self] in
+        holdEdit(
+            message(removed.count), touches: [route], failure: failure,
+            send: { [api] in try await api.removeFromPlaylist(id, tracks: removed) },
+            putBack: { [self] refused in
                 editPage(route, shown: model) { $0.putEntries(taken) }
-                guard taken.count > YTMusic.perRequest else { return }
+                guard refused, taken.count > YTMusic.perRequest else { return }
                 // Earlier batches may have gone through, so YouTube's list replaces the rows put back
                 forget(route)
                 Task { await model.refresh(in: self) }
             },
-            applied: { [self] in Self.playlistPages.forEach(forget) }
+            applied: { [self] in recount(id, by: -removed.count) }
         )
     }
 
@@ -112,18 +128,27 @@ extension AppModel {
         )
     }
 
-    /// Not shown until YouTube has it; a name unchanged or empty does nothing.
-    func renamePlaylist(in model: PageModel, to name: String) {
-        guard let id = ownPlaylist(model), let old = model.page?.header?.title else { return }
+    /// Not shown until YouTube has it; only what changed goes, so a multi-line description left alone survives.
+    func editPlaylistDetails(in model: PageModel, name: String, description: String) {
+        guard let id = ownPlaylist(model), let header = model.page?.header else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != old else { return }
+        let description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let renamed = name == header.title ? nil : name
+        let described = description == (header.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines) ? nil : description
+        // A blank name still goes, so the refusal says why rather than the edit vanishing
+        guard renamed != nil || described != nil else { return }
         sendEdit(
-            { [api] in try await api.renamePlaylist(id, title: name) },
-            failure: { "Couldn't rename the playlist: \($0)" },
+            { [api] in try await api.editPlaylistDetails(id, title: renamed, description: described) },
+            failure: { renamed == nil ? "Couldn't change the playlist's description: \($0)" : "Couldn't rename the playlist: \($0)" },
             applied: { [self] in
-                editPage(model.route, shown: model) { page -> Void? in page.header?.title = name }
-                editLibraryCard(id) { cards, at in cards[at].title = name }
-                retitleFiled(id, to: name)
+                editPage(model.route, shown: model) { page -> Void? in
+                    if let renamed { page.header?.title = renamed }
+                    if let described { page.header?.description = described.isEmpty ? nil : described }
+                    return ()
+                }
+                guard let renamed else { return }
+                editLibraryCard(id) { cards, at in cards[at].title = renamed }
+                retitleFiled(id, to: renamed)
             }
         )
     }
@@ -147,14 +172,51 @@ extension AppModel {
     /// A download of it stays, as removing that is the user's to choose
     func deletePlaylist(in model: PageModel) {
         guard let id = ownPlaylist(model), let title = model.page?.header?.title, !libraryEdits.contains(id) else { return }
-        sendDelete(
-            id, named: title, { [api] in try await api.deletePlaylist(id) },
+        // Until it settles, so a second tap finds it
+        libraryEdits.insert(id)
+        let route = model.route
+        let stack = navigation(for: tab)
+        let shown = stack.routes
+        leave(route)
+        let left = stack.routes
+        var places: [(route: Route, at: Int, card: Card)] = []
+        for page in Self.playlistPages {
+            editLibraryCard(id, on: [page]) { cards, at in places.append((page, at, cards.remove(at: at))) }
+        }
+        holdEdit(
+            "Deleted \u{201C}\(title)\u{201D}", touches: Set(Self.playlistPages + [route]),
+            failure: { "Couldn't delete \u{201C}\(title)\u{201D}: \($0)" },
+            send: { [self, api] in
+                // Refused or not, and for any account
+                defer { libraryEdits.remove(id) }
+                try await api.deletePlaylist(id)
+            },
+            putBack: { [self, places] _ in
+                libraryEdits.remove(id)
+                for place in places {
+                    var restored = false
+                    editLibraryCards(.playlist, on: [place.route]) { cards in
+                        // Podcasts' section holds playlist cards too, so only a section of real playlists takes it back
+                        guard cards.contains(where: { $0.kind == .playlist && !$0.isPodcast }) else { return false }
+                        restored = true
+                        guard !cards.contains(where: { $0.kind == .playlist && $0.id == id }) else { return false }
+                        cards.insert(place.card, at: min(place.at, cards.count))
+                        return true
+                    }
+                    // Its section emptied with it, so YouTube's copy brings it back instead
+                    if !restored { forget(place.route) }
+                }
+                // Back on the playlist, unless the user has gone elsewhere since
+                if stack.routes == left { stack.routes = shown }
+            },
             applied: { [self] in
-                leave(model.route)
+                // Again, as a load during the hold may have brought it back
+                leave(route)
+                editLibraryCard(id) { cards, at in cards.remove(at: at) }
                 let card = Card(kind: .playlist, id: id, title: title)
                 unpin(card)
                 unfile(card)
-                editLibraryCard(id) { cards, at in cards.remove(at: at) }
+                forgetLibrarySearches()
             }
         )
     }
@@ -189,6 +251,7 @@ extension AppModel {
                 cards.insert(card, at: cards.firstIndex { $0.id.hasPrefix("PL") } ?? cards.endIndex)
                 return true
             }
+            forgetLibrarySearches()
             playlistsAdded += 1
         }
     }
@@ -202,16 +265,27 @@ extension AppModel {
         applied: @escaping () -> Void = {}
     ) {
         let generation = accountGeneration
-        Task {
-            do {
-                try await request()
-            } catch {
-                if generation == accountGeneration { undo() }
-                return showToast(failure(sentence(for: error)))
+        Task { await settleEdit(request, of: generation, failure: failure, success: success, undo: undo, applied: applied) }
+    }
+
+    /// `undo` on refusal and `applied` on success run only while the account is still `generation`'s
+    func settleEdit(
+        _ request: () async throws -> Void, of generation: Int, failure: (String) -> LocalizedStringResource,
+        success: LocalizedStringResource? = nil, held: Bool = false, undo: () -> Void, applied: () -> Void
+    ) async {
+        do {
+            try await request()
+        } catch {
+            if generation == accountGeneration { undo() }
+            let message = failure(sentence(for: error))
+            // A held edit's refusal stays quiet while a later one's Undo shows, as toasting would cost it that Undo
+            if held, let shown = toastEdit, toast != nil, heldEdits[shown] != nil {
+                return Self.editLog.notice("\(String(localized: message))")
             }
-            if let success { showToast(success) }
-            if generation == accountGeneration { applied() }
+            return showToast(message)
         }
+        if let success { showToast(success) }
+        if generation == accountGeneration { applied() }
     }
 
     /// One delete per playlist or upload at a time, as a second is refused and would put a deleted row back
@@ -235,6 +309,7 @@ extension AppModel {
     }
 
     static let playlistPages: [Route] = [.library, .libraryPlaylists]
+    private static let editLog = Logger(subsystem: "Lily", category: "edits")
 
     func editLibraryCard(
         _ id: String, kind: CardKind = .playlist, on routes: [Route] = AppModel.playlistPages, _ edit: (inout [Card], Int) -> Void

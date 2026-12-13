@@ -1,9 +1,9 @@
 import SwiftUI
 import YTMCore
 
-/// The header's rename and delete, which ask first.
+/// The header's edit and delete, which ask first.
 enum PlaylistDialog: Equatable {
-    case rename, delete
+    case edit, delete
     /// With how many extras were found
     case duplicates(Int)
 }
@@ -24,11 +24,12 @@ extension PlaylistPrivacy {
     }
 }
 
-/// Asks before the header's rename and delete; kept on the page, as the header may be built twice to fit.
+/// Asks before the header's edit and delete; kept on the page, as the header may be built twice to fit.
 struct PlaylistDialogs: ViewModifier {
     @Binding var dialog: PlaylistDialog?
-    /// The rename's field, which starts from the name as it is.
+    /// The edit's fields, which start from the name and description as they are.
     @Binding var name: String
+    @Binding var description: String
     let title: String
     let model: PageModel?
 
@@ -36,13 +37,15 @@ struct PlaylistDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Rename playlist", isPresented: shown(.rename)) {
+            .alert("Edit playlist", isPresented: shown(.edit)) {
                 TextField("Name", text: $name)
-                    .onSubmit(rename)
+                    .onSubmit(save)
+                TextField("Description", text: $description)
+                    .onSubmit(save)
                 Button("Cancel", role: .cancel) {}
-                Button("Save", action: rename)
+                Button("Save", action: save)
             }
-            .deleteAlert("Delete playlist", presenting: title, naming: { $0 }, isPresented: shown(.delete)) { _ in
+            .deleteAlert("Delete playlist", presenting: title, naming: { $0 }, isPresented: shown(.delete), warns: false) { _ in
                 if let model { app.deletePlaylist(in: model) }
             }
             .alert("Remove duplicates", isPresented: shown(.duplicates(duplicates ?? 0)), presenting: duplicates) { _ in
@@ -63,22 +66,22 @@ struct PlaylistDialogs: ViewModifier {
         Binding(get: { dialog == which }, set: { if !$0, dialog == which { dialog = nil } })
     }
 
-    private func rename() {
-        if let model { app.renamePlaylist(in: model, to: name) }
+    private func save() {
+        if let model { app.editPlaylistDetails(in: model, name: name, description: description) }
     }
 }
 
 extension View {
-    /// Asks before a delete YouTube can't undo, `item` held while the alert closes
+    /// Asks before a delete, `item` held while the alert closes; `warns` for one with no Undo
     func deleteAlert<T>(
         _ title: LocalizedStringResource, presenting item: T?, naming name: @escaping (T) -> String, isPresented: Binding<Bool>,
-        delete: @escaping (T) -> Void
+        warns: Bool = true, delete: @escaping (T) -> Void
     ) -> some View {
         alert(Text(title), isPresented: isPresented, presenting: item) { item in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { delete(item) }
         } message: { item in
-            Text("Delete \u{201C}\(name(item))\u{201D}? This can't be undone.")
+            warns ? Text("Delete \u{201C}\(name(item))\u{201D}? This can't be undone.") : Text("Delete \u{201C}\(name(item))\u{201D}?")
         }
     }
 }
@@ -96,8 +99,8 @@ struct EntryDrag: ViewModifier {
     @State private var targeted = false
 
     func body(content: Content) -> some View {
-        // Still while picking, so a long press never drags
-        if let model, let entry = track.setVideoId, selection?.isActive != true {
+        // Still while picking, so a long press never drags, and while sorted, as a move goes by the playlist's own order
+        if let model, let entry = track.setVideoId, selection?.isActive != true, app.listSort(on: model.route) == nil {
             content
                 .onDrag {
                     model.dragged = entry

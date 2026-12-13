@@ -60,6 +60,8 @@ final class AppModel {
     var requestedSearch: String?
     /// The last session is restored, which quick actions and intents wait for
     private(set) var isRestored = false
+    /// Quick actions, links and intents waiting on the restore, so the launch knows one is on its way
+    @ObservationIgnored var pendingActions = 0
 
     /// A stored sign-in cookie counts, so pages load without waiting for YouTube to confirm it.
     private(set) var isSignedIn = false
@@ -71,6 +73,10 @@ final class AppModel {
     /// is read, before which only Home's launch request loads, taken over by Home's first load in its generation.
     private(set) var accountGeneration = 0
     private(set) var pageGeneration = 0
+    /// Signed-in Home's mood chips, kept from its feed so they stay over a mood's
+    var homeChips: [HomeChip] = []
+    /// The mood chip Home shows the feed of, by its params; nil for Home's own
+    var homeMood: String?
 
     private(set) var theme: Theme
     /// The window's appearance, which is the phone's whenever the System look is on.
@@ -97,6 +103,8 @@ final class AppModel {
     private(set) var albumsByArtist = false
     /// Library's orders, kept apart likewise
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
+    /// Playlists' and albums' song orders, kept apart likewise
+    private(set) var listSorts: [ListSort] = []
     /// Layout of Library, kept apart likewise
     private(set) var libraryLayout = LibraryLayout.grid
     /// Shows listed oldest first, kept apart likewise
@@ -153,6 +161,8 @@ final class AppModel {
     /// What a save, subscribe or delete under way changes, so a second press is ignored, observed as Delete playlist
     /// and Delete from uploads hide meanwhile
     var libraryEdits: Set<String> = []
+    /// Whether the playing song is in the library, by the account generation it was asked in
+    var songLibrary: (id: String, generation: Int, library: SongLibrary, at: ContinuousClock.Instant)?
     /// Set while a playlist export fetches and writes, so a second tap is ignored
     var exportingPlaylist = false
     /// The launch's Home load (from fresh disk cache or network), which the first load of Home takes over.
@@ -160,12 +170,16 @@ final class AppModel {
     /// First-screen Home artwork prefetch, cancelled on background or page drop
     @ObservationIgnored var homeArtPrefetch: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
-    /// YouTube history removals waiting out their Undo, each sending itself
-    @ObservationIgnored var historyRemovals: [UUID: () async -> Void] = [:]
+    /// Edits waiting out their Undo, each sending itself, with the pages whose load would bring back what they took
+    @ObservationIgnored var heldEdits: [UUID: (routes: Set<Route>, send: () async -> Void)] = [:]
+    /// The held edit whose Undo the toast offers, nil once another shows
+    @ObservationIgnored var toastEdit: UUID?
+    /// Held edits sent and not yet answered, which page loads and account changes wait on and `heldTime` lasts out
+    @ObservationIgnored var editSends: [UUID: (routes: Set<Route>, task: Task<Void, Never>)] = [:]
     /// Each scrobbling service's wait to connect, which outlives Settings.
     var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var transferTime = UIBackgroundTaskIdentifier.invalid
-    @ObservationIgnored var historyTime = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored var heldTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
     @ObservationIgnored private var renewal: Task<Void, Never>?
     @ObservationIgnored private var artistsRead: Task<Void, Never>?
@@ -208,7 +222,7 @@ final class AppModel {
         settings = .shared
         history = .shared
         locals = .shared
-        audio = AudioPlayer { Proxy.configurations }
+        audio = AudioPlayer(proxy: Proxy.apply(to:))
         player = PlayerController(api: api, settings: settings, history: history, audio: audio)
         theme = Theme(settings: settings.value, artworkAccent: nil, system: .dark)
         // Here, for the app's life: a view's task would end with a scene teardown, and the one-consumer stream with it.
@@ -233,12 +247,7 @@ final class AppModel {
     func start() async {
         // Registered synchronously at launch so early song taps never miss pass renewal
         LyricsHub.useCheck { await LyricsPassCheck.run() }
-        // Leaves Home only if nothing else picked a tab while the file was read
-        Task { [weak self] in
-            guard let self else { return }
-            await settings.load()
-            if tab == .home { tab = AppTab(settings.value.startTab) }
-        }
+        Task { [weak self] in await self?.loadSettings() }
         isSignedIn = await api.auth.isSignedIn
         Task { [locals] in await locals.load() }
         // Before the load, which belongs to the generation it starts in.
@@ -270,12 +279,39 @@ final class AppModel {
             downloadsAfter: { [wait = isSignedIn ? Self.downloadsAfterHome : .zero] in try? await Task.sleep(for: wait) }
         )
         isRestored = true
+        // Read in the same turn, before a waiting action, link or Spotlight item wakes and finishes; not for a Siri launch
+        let quiet = UIApplication.shared.applicationState != .background && pendingActions == 0
+        if settings.value.resumeOnOpen, quiet, !player.isPlaying {
+            player.setPaused(false)
+        }
         // Only now, as before the restore there is no song and the widget would be cleared on every launch
         Task { await feedWidget() }
         Task { await startDiscord() }
+        // Before the update check, which would replace the cached notes with the newest release's
+        await showWhatsNew(quiet: quiet)
         await homeSettled.value
         await refreshAccount()
         hasUpdate = await AppRelease.hasUpdate()
+    }
+
+    /// Also on return, in case the phone was locked at launch.
+    func loadSettings() async {
+        await settings.load()
+        // Leaves Home only if nothing else picked a tab while the file was read
+        if tab == .home { tab = AppTab(settings.value.startTab) }
+    }
+
+    /// Once, on the first launch after an update, if an earlier check cached that release's notes; never on a fresh install.
+    private func showWhatsNew(quiet: Bool) async {
+        guard let version = AppRelease.version else { return }
+        let last = UserDefaults.standard.string(forKey: Self.lastVersionKey)
+        guard last != version else { return }
+        if last != nil, let notes = await AppRelease.notes(), notes.version == version {
+            // Left for the next launch when nobody's looking, or something else has the screen
+            guard quiet, sheet == nil, pendingActions == 0, UIApplication.shared.applicationState != .background else { return }
+            sheet = .whatsNew(version: version, notes: notes.text)
+        }
+        UserDefaults.standard.set(version, forKey: Self.lastVersionKey)
     }
 
     /// Runs only while signed in, so it rests signed out, and each account change rearms it
@@ -327,7 +363,7 @@ final class AppModel {
                 (
                     sorts: settings.value.librarySorts, read: settings.isLoaded, oldestFirst: settings.value.oldestFirstShows,
                     layout: settings.value.libraryLayout, hidesListened: settings.value.hidesListened,
-                    hidesPodcasts: settings.value.hidesPodcasts
+                    hidesPodcasts: settings.value.hidesPodcasts, lists: settings.value.listSorts
                 ), settings.value.newReleases,
                 (language: settings.value.contentLanguage, region: settings.value.contentRegion),
                 DiscordPreferences(settings: settings.value)
@@ -344,6 +380,7 @@ final class AppModel {
             }
             sortsRead = library.read
             if library.oldestFirst != oldestFirstShows { oldestFirstShows = library.oldestFirst }
+            if library.lists != listSorts { listSorts = library.lists }
             if library.layout != libraryLayout { libraryLayout = library.layout }
             if library.hidesListened != hidesListened { hidesListened = library.hidesListened }
             if library.hidesPodcasts != hidesPodcasts {
@@ -478,6 +515,7 @@ final class AppModel {
     }
 
     private static let accountCheckedAtKey = "Lily.accountCheckedAt"
+    private static let lastVersionKey = "Lily.lastVersion"
     private static let accountRefreshEvery: TimeInterval = 24 * 60 * 60
 
     /// A signed-out menu leaves the sign-in to `checkSignIn`, which its answer sets off.
@@ -552,6 +590,8 @@ final class AppModel {
         pageRefreshes.removeAll()
         homeAhead.take()?.cancel()
         homeArtPrefetch.take()?.cancel()
+        // Another account's or language's
+        (homeChips, homeMood) = ([], nil)
         pageGeneration += 1
     }
 
@@ -581,6 +621,8 @@ final class AppModel {
         libraryArtists = nil
         radarRefresh.take()?.cancel()
         (releaseRadar, radarRead, radarOffline) = (nil, false, false)
+        // A held delete the old account never sends would keep its guard forever
+        libraryEdits.removeAll()
         accountGeneration += 1
         if !quietly {
             sheet = nil
@@ -595,6 +637,8 @@ final class AppModel {
     /// Another login taking over is a switch, paused and shown as one, so only the last can go quietly
     @discardableResult
     func signOut(quietly: Bool = false) async -> Bool {
+        // Not when quiet, as YouTube has already refused the cookie
+        if !quietly { await sendHeldEdits() }
         await api.auth.signOut()
         let handsOver = await api.auth.isSignedIn
         if handsOver { player.setPaused(true) }
@@ -609,6 +653,7 @@ final class AppModel {
 
     func showToast(_ message: LocalizedStringResource, undo: (() -> Void)? = nil) {
         toast = Toast(id: (toast?.id ?? 0) + 1, message: String(localized: message), undo: undo)
+        toastEdit = nil
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: Self.toastFor)
@@ -628,9 +673,10 @@ final class AppModel {
     }
 
     func closeToast(undoing: Bool) {
-        guard let undo = toast?.undo else { return }
+        guard let shown = toast, let undo = shown.undo else { return }
         if undoing { undo() }
-        toast = nil
+        // Unless the undo toasted why it couldn't
+        if toast == shown { toast = nil }
     }
 
     var isTransferring: Bool { player.downloads.isActive || uploading != nil }
@@ -685,6 +731,11 @@ final class AppModel {
         case .history: played
         case .search: search
         }
+    }
+
+    /// Home tapped again at its root leaves a mood for Home's own feed, as Windows' Home button does
+    func reselectedHome() {
+        if home.routes.isEmpty { homeMood = nil }
     }
 
     /// Pushes `route` on the tab in view, closing whatever is presented.

@@ -73,14 +73,36 @@ extension AppModel {
         player.current?.id == track.id
     }
 
-    /// How the account rated `track`: only the playing song's is known.
+    /// How the account rated `track`: the playing song's as looked up, others as rated this session or listed.
     func rating(of track: Track) -> Rating {
-        isPlaying(track) ? player.rating : .none
+        isPlaying(track) ? player.rating : settings.rating(of: track)
     }
 
     /// `.none` removes either rating. The player says how it went and skips a disliked song that is playing.
     func rate(_ track: Track, _ requested: Rating) {
-        player.rate(requested, track: track)
+        // Unliking waits out its Undo
+        guard rating(of: track) == .like, requested != .dislike else { return player.rate(requested, track: track) }
+        let key = UUID()
+        let playing = isPlaying(track)
+        player.heldUnlikes[track.id] = key
+        player.showRating(.none, of: track.id)
+        holdEdit(
+            "Removed from your liked songs", touches: [.likedSongs, .librarySongs],
+            failure: { "Couldn't rate the song: \($0)" },
+            send: { [player] in
+                // Rating it again since settled it
+                guard player.heldUnlikes[track.id] == key else { return }
+                player.heldUnlikes[track.id] = nil
+                if let error = await player.sendRating(.none, of: track, before: .like, playing: playing).value { throw error }
+            },
+            putBack: { [player] refused in
+                // Undo unless rated again since, a refusal unless unliked again since
+                let held = player.heldUnlikes[track.id]
+                guard refused ? held == nil : held == key else { return }
+                player.heldUnlikes[track.id] = nil
+                player.putBackRating(.like, over: .none, of: track.id)
+            }
+        )
     }
 
     func addToPlaylist(_ track: Track) {
