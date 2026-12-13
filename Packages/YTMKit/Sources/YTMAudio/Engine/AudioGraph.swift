@@ -1,14 +1,16 @@
 import AVFoundation
 
 /// Sample-exact gains and fades are applied to the buffers before scheduling, so one player is enough.
-/// The sound unit fades pauses, mutes and the sleep timer; the mixer only gates a woken output, over about 25 ms.
+/// The sound unit fades pauses, mutes and the sleep timer, the mixer only gates a woken output over about 25 ms
 final class AudioGraph {
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
     private let mixer = AVAudioMixerNode()
-    private let timePitch = AVAudioUnitTimePitch()
-    private let reverb = AVAudioUnitReverb()
+    /// Made on demand so users at 1x with no reverb never spin up either AudioUnit
+    private var timePitchNode: AVAudioUnitTimePitch?
+    private var reverbNode: AVAudioUnitReverb?
     private let sound = AVAudioUnitEffect(audioComponentDescription: SoundUnit.component)
+    private lazy var unit: SoundUnit? = Self.audioUnit(of: sound) as? SoundUnit
     private(set) var playerFormat: AVAudioFormat?
     private var silenced = false
     private(set) var speed = 1.0
@@ -21,7 +23,7 @@ final class AudioGraph {
         if let offlineFormat {
             try? engine.enableManualRenderingMode(.offline, format: offlineFormat, maximumFrameCount: 4_096)
         }
-        for node in [player, mixer, timePitch, reverb, sound] {
+        for node in [player, mixer, sound] {
             engine.attach(node)
         }
         connectOutput()
@@ -34,13 +36,29 @@ final class AudioGraph {
         // A standard format gives the engine no reason to refuse
         // At 1x the time-pitch stays out, leaving the decoder's sound untouched
         var chain: [AVAudioNode] = [mixer]
-        if speed != 1 { chain.append(timePitch) }
+        if speed != 1 { chain.append(ensuredTimePitch()) }
         // Ahead of the limiter, which catches the level it adds
-        if reverbPreset != nil { chain.append(reverb) }
+        if reverbPreset != nil { chain.append(ensuredReverb()) }
         chain += [sound, engine.outputNode]
         for (node, next) in zip(chain, chain.dropFirst()) {
             _ = connect(node, to: next, format: format)
         }
+    }
+
+    private func ensuredTimePitch() -> AVAudioUnitTimePitch {
+        if let timePitchNode { return timePitchNode }
+        let node = AVAudioUnitTimePitch()
+        engine.attach(node)
+        timePitchNode = node
+        return node
+    }
+
+    private func ensuredReverb() -> AVAudioUnitReverb {
+        if let reverbNode { return reverbNode }
+        let node = AVAudioUnitReverb()
+        engine.attach(node)
+        reverbNode = node
+        return node
     }
 
     /// The player must be stopped, so a change of rate leaves a short gap. False if the engine refused.
@@ -114,46 +132,51 @@ final class AudioGraph {
 
     /// True if the time-pitch joined or left the path, which stops the engine
     func setSpeed(_ speed: Double) -> Bool {
+        guard speed != self.speed else { return false }
         let rewired = (speed == 1) != (self.speed == 1)
         self.speed = speed
-        timePitch.rate = Float(speed)
+        if speed != 1 {
+            ensuredTimePitch().rate = Float(speed)
+        }
         guard rewired else { return false }
         // So sound held from a stretch at the old speed never plays
-        rewire(resetting: timePitch)
+        rewire(resetting: timePitchNode)
         return true
     }
 
     /// True if the reverb joined or left the path, which stops the engine
     func setReverb(_ preset: AVAudioUnitReverbPreset?) -> Bool {
+        guard preset != nil || reverbPreset != nil else { return false }
         let rewired = (preset == nil) != (reverbPreset == nil)
         reverbPreset = preset
         if let preset {
+            let reverb = ensuredReverb()
             // loadFactoryPreset is ignored once connected
             let reverbUnit = Self.audioUnit(of: reverb)
             if let factory = reverbUnit.factoryPresets?.first(where: { $0.number == preset.rawValue }) {
                 reverbUnit.currentPreset = factory
             }
             // After the preset, which sets its own mix
-            applyMix(preset)
+            applyMix(preset, on: reverb)
         }
         guard rewired else { return false }
-        rewire(resetting: reverb)
+        rewire(resetting: reverbNode)
         return true
     }
 
     /// Live, and never rewires, so a mix of 0 keeps the reverb in the path, bypassed
     func setReverbMix(_ mix: Float) {
         reverbMix = min(max(mix, 0), 1)
-        if let reverbPreset { applyMix(reverbPreset) }
+        if let reverbPreset, let reverbNode { applyMix(reverbPreset, on: reverbNode) }
     }
 
     /// Bypassed at 0, where it's all dry anyway, so it stops rendering a tail nobody hears
-    private func applyMix(_ preset: AVAudioUnitReverbPreset) {
+    private func applyMix(_ preset: AVAudioUnitReverbPreset, on reverb: AVAudioUnitReverb) {
         reverb.wetDryMix = Self.wetDryMix(preset, mix: reverbMix)
         reverb.bypass = reverbMix == 0
     }
 
-    /// Percent wet, lower for longer tails; the unit crossfades dry and wet rather than adding, so it caps at all wet
+    /// Percent wet, lower for longer tails, the unit crossfades dry and wet rather than adding so it caps at all wet
     private static func wetDryMix(_ preset: AVAudioUnitReverbPreset, mix: Float) -> Float {
         let base: Float = switch preset {
         case .mediumRoom: 40
@@ -163,9 +186,9 @@ final class AudioGraph {
         return min(base * mix * 2, 100)
     }
 
-    private func rewire(resetting node: AVAudioNode) {
+    private func rewire(resetting node: AVAudioNode?) {
         engine.stop()
-        node.reset()
+        node?.reset()
         connectOutput()
     }
 
@@ -173,9 +196,9 @@ final class AudioGraph {
     func resetSound(dropping: Bool) {
         guard dropping || (speed == 1 && reverbPreset == nil) else { return }
         unit?.change { $0.resets &+= 1 }
-        if speed != 1 { timePitch.reset() }
+        if speed != 1 { timePitchNode?.reset() }
         // Leaves about a tenth of the tail, which the new sound covers
-        if reverbPreset != nil { reverb.reset() }
+        if reverbPreset != nil { reverbNode?.reset() }
     }
 
     /// Song seconds the time-pitch holds, measured as it reports no latency, within 6 ms at the speeds Settings offers
@@ -211,11 +234,6 @@ final class AudioGraph {
         }
         guard let last = player.lastRenderTime else { return 0 }
         return Double(engine.manualRenderingSampleTime - last.sampleTime) / last.sampleRate
-    }
-
-    /// Always ours, as the component is registered to it.
-    private var unit: SoundUnit? {
-        Self.audioUnit(of: sound) as? SoundUnit
     }
 
     private static func audioUnit(of node: AVAudioUnit) -> AUAudioUnit {

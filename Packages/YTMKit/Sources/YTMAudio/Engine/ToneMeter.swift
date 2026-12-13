@@ -89,10 +89,11 @@ extension Automix {
 
 /// Spectral peaks from 50 Hz to 3 kHz folded into pitch classes a cent wide, at the decode rate
 final class ToneMeter {
-    /// Immutable FFT setup and Hann window cached lazily per size so repeated windows never rebuild them
+    /// Immutable FFT setup and split Hann windows cached lazily per size so repeated windows never rebuild them
     private struct SharedPlan: @unchecked Sendable {
         let fft: FFTSetup
-        let window: [Float]
+        let evenWindow: [Float]
+        let oddWindow: [Float]
     }
 
     private static let bins = 1_200
@@ -105,18 +106,21 @@ final class ToneMeter {
     private let length: Int
     private let log2n: vDSP_Length
     private let fft: FFTSetup
-    private let window: [Float]
+    private let evenWindow: [Float]
+    private let oddWindow: [Float]
     private let low: Int
     private let high: Int
     /// A peak at FFT bin k falls in pitch bin 1200 log2 k plus this
     private let offset: Float
     private let storage: UnsafeMutablePointer<Float>
-    /// Mono, the second half of the last frame then what has come since
+    /// Mono ping-pong halves, alternating so hops never copy the trailing half back to the front
     private let samples: UnsafeMutablePointer<Float>
     private let real: UnsafeMutablePointer<Float>
     private let imaginary: UnsafeMutablePointer<Float>
     private let frameBins: UnsafeMutablePointer<Float>
     private let total: UnsafeMutablePointer<Float>
+    private var writeHalf = 0
+    private var primed = false
     private var filled = 0
 
     init?(rate: Double) {
@@ -126,7 +130,8 @@ final class ToneMeter {
         let length = 1 << Int(log2n)
         let (low, high) = (max(Int(50 * Double(length) / rate), 2), min(Int(3_000 * Double(length) / rate), length / 2 - 2))
         guard low < high, let plan = Self.sharedPlan(log2n: log2n, length: length) else { return nil }
-        (self.log2n, self.length, self.fft, self.window, self.low, self.high) = (log2n, length, plan.fft, plan.window, low, high)
+        (self.log2n, self.length, self.fft, self.low, self.high) = (log2n, length, plan.fft, low, high)
+        (evenWindow, oddWindow) = (plan.evenWindow, plan.oddWindow)
         offset = Float(6_900 + 1_200 * log2(rate / Double(length) / 440))
         storage = .allocate(capacity: 2 * length + 2 * Self.bins)
         storage.initialize(repeating: 0, count: 2 * length + 2 * Self.bins)
@@ -147,7 +152,14 @@ final class ToneMeter {
             vDSP_hann_window(&window, vDSP_Length(length), Int32(vDSP_HANN_DENORM))
             var scale = Float(2) / Float(length)
             vDSP_vsmul(window, 1, &scale, &window, 1, vDSP_Length(length))
-            let made = SharedPlan(fft: fft, window: window)
+            let half = length / 2
+            var even = [Float](repeating: 0, count: half)
+            var odd = [Float](repeating: 0, count: half)
+            for i in 0..<half {
+                even[i] = window[2 * i]
+                odd[i] = window[2 * i + 1]
+            }
+            let made = SharedPlan(fft: fft, evenWindow: even, oddWindow: odd)
             cache[log2n] = made
             return made
         }
@@ -155,15 +167,21 @@ final class ToneMeter {
 
     /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
     func add(mono: UnsafePointer<Float>, count: Int) {
+        let half = length / 2
         var done = 0
         while done < count {
-            let run = min(count - done, length - filled)
-            (samples + filled).update(from: mono + done, count: run)
-            (done, filled) = (done + run, filled + run)
-            guard filled == length else { continue }
-            transform()
-            samples.update(from: samples + length / 2, count: length / 2)
-            filled = length / 2
+            let run = min(count - done, half - filled)
+            (samples + writeHalf * half + filled).update(from: mono + done, count: run)
+            done += run
+            filled += run
+            guard filled == half else { continue }
+            filled = 0
+            if primed {
+                transform(first: samples + (1 - writeHalf) * half, second: samples + writeHalf * half)
+            } else {
+                primed = true
+            }
+            writeHalf = 1 - writeHalf
         }
     }
 
@@ -185,11 +203,16 @@ final class ToneMeter {
         guard turn.isFinite else { return nil }
         let shift = turn >= 0.5 ? turn - 1 : turn
         var chroma = [Float](repeating: 0, count: 12)
-        for b in 0..<Self.bins {
-            let semitones = Float(b) / 100 - shift
-            let nearest = semitones.rounded()
-            let weight = cos(Float.pi * (semitones - nearest))
-            chroma[(Int(nearest) + 12) % 12] += weight * weight * total[b] * invLoudest
+        // Each cent's fractional offset repeats across all 12 octaves, so trig runs 100 times instead of 1,200
+        for c in 0..<100 {
+            let frac = Float(c) / 100 - shift
+            let step = frac.rounded()
+            let weight = cos(Float.pi * (frac - step))
+            let scaled = weight * weight * invLoudest
+            let baseClass = Int(step) + 12
+            for octave in 0..<12 {
+                chroma[(octave + baseClass) % 12] += scaled * total[octave * 100 + c]
+            }
         }
         let strongest = chroma.max() ?? 0
         guard strongest.isFinite else { return nil }
@@ -197,13 +220,18 @@ final class ToneMeter {
     }
 
     /// The full frame onto the histogram, weighted by its peak so quiet tails barely sway the key
-    private func transform() {
-        let half = vDSP_Length(length / 2)
-        // Windowed straight into split form, even samples real and odd imaginary
-        window.withUnsafeBufferPointer { window in
-            guard let base = window.baseAddress else { return }
-            vDSP_vmul(samples, 2, base, 2, real, 1, half)
-            vDSP_vmul(samples + 1, 2, base + 1, 2, imaginary, 1, half)
+    private func transform(first: UnsafePointer<Float>, second: UnsafePointer<Float>) {
+        let quarter = length / 4
+        let count = vDSP_Length(quarter)
+        // Windowed straight into split form, even samples real and odd imaginary, with stride-1 window reads
+        evenWindow.withUnsafeBufferPointer { even in
+            oddWindow.withUnsafeBufferPointer { odd in
+                guard let e = even.baseAddress, let o = odd.baseAddress else { return }
+                vDSP_vmul(first, 2, e, 1, real, 1, count)
+                vDSP_vmul(second, 2, e + quarter, 1, real + quarter, 1, count)
+                vDSP_vmul(first + 1, 2, o, 1, imaginary, 1, count)
+                vDSP_vmul(second + 1, 2, o + quarter, 1, imaginary + quarter, 1, count)
+            }
         }
         var split = DSPSplitComplex(realp: real, imagp: imaginary)
         vDSP_fft_zrip(fft, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))

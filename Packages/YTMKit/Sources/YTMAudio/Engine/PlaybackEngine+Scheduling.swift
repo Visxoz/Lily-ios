@@ -37,7 +37,7 @@ extension PlaybackEngine {
                         emit(.loopDropped(loop))
                         continue
                     }
-                    // Past the end with no tail begun, a seek overshot it, so the restart fades in instead; a begun one waited on the file
+                    // Past the end with no tail begun, a seek overshot it so the restart fades in instead, a begun one waited on the file
                     if left == 0 || track.finished || loopTail?.jumped == false {
                         guard decodeTail(track) else { return nil }
                     }
@@ -74,10 +74,13 @@ extension PlaybackEngine {
     }
 
     private func decodedBuffer(_ track: Track, frames limit: Int) -> (AVAudioPCMBuffer, Scheduled)? {
-        guard case .frames = track.supply(), let (buffer, out) = Self.buffer(track, frames: limit) else { return nil }
+        guard case .frames = track.supply(), let (buffer, out) = acquireBuffer(track, frames: limit) else { return nil }
         let first = track.position
         let filled = decode(track, into: out, from: 0, to: limit)
-        guard filled > 0 else { return nil }
+        guard filled > 0 else {
+            recycleBuffer(buffer)
+            return nil
+        }
         if let tail = loopTail, tail.jumped, let held = tail.buffer.floatChannelData {
             let length = frames(Self.fadeInSeconds)
             let count = min(filled, length - tail.faded)
@@ -88,7 +91,7 @@ extension PlaybackEngine {
             if tail.faded + count >= length { loopTail = nil }
         }
         buffer.frameLength = AVAudioFrameCount(filled)
-        return (buffer, Scheduled(track: track, first: first, frames: filled, song: track.position - first))
+        return (buffer, Scheduled(track: track, buffer: buffer, first: first, frames: filled, song: track.position - first))
     }
 
     /// Copies frames at the track's gain into `out` from frame `start` until `limit` or a pause in its supply,
@@ -106,13 +109,13 @@ extension PlaybackEngine {
         return filled
     }
 
-    /// The fade's length of what follows the loop's end, so the jump back fades it out rather than clicking; false
+    /// The fade's length of what follows the loop's end, so the jump back fades it out rather than clicking, false
     /// while it waits on the file, silence once the item's ended
     private func decodeTail(_ track: Track) -> Bool {
         let length = frames(Self.fadeInSeconds)
         if loopTail == nil {
             // Without room for one, it jumps unfaded
-            guard let (buffer, _) = Self.buffer(track, frames: length) else { return true }
+            guard let (buffer, _) = Self.makeBuffer(track, frames: length) else { return true }
             loopTail = LoopTail(buffer: buffer)
         }
         guard let tail = loopTail?.buffer, let out = tail.floatChannelData else { return true }
@@ -124,7 +127,7 @@ extension PlaybackEngine {
     /// Counts as the incoming item's buffer: the switch is heard as the fade starts.
     private func mixedBuffer(_ track: Track, under fade: Fade) -> (AVAudioPCMBuffer, Scheduled)? {
         let count = min(frames(Self.bufferSeconds), Int(fade.remaining))
-        guard track.supply() != .waiting, let (buffer, out) = Self.buffer(track, frames: count) else { return nil }
+        guard track.supply() != .waiting, let (buffer, out) = acquireBuffer(track, frames: count) else { return nil }
         let first = track.position
         let gains = (incoming: gainRamp(track, frames: count), outgoing: gainRamp(fade.from, frames: count))
         var filled = 0
@@ -164,13 +167,16 @@ extension PlaybackEngine {
             self.fade = nil
             track.leaveDeck()
         }
-        guard filled > 0 else { return nil }
+        guard filled > 0 else {
+            recycleBuffer(buffer)
+            return nil
+        }
         buffer.frameLength = AVAudioFrameCount(filled)
-        return (buffer, Scheduled(track: track, first: first, frames: filled, song: track.position - first))
+        return (buffer, Scheduled(track: track, buffer: buffer, first: first, frames: filled, song: track.position - first))
     }
 
     /// The most a quiet track is turned up, +6 dB, as its peaks are unknown and quiet tracks are often the
-    /// dynamic ones; the sound unit's lookahead limiter catches the rest.
+    /// dynamic ones, the sound unit's lookahead limiter catches the rest
     static let maxBoost: Float = 1.995_262_3
 
     /// The gain played for a track whose loudness correction is `gain`. The cap comes after the level, so Quiet
@@ -189,7 +195,28 @@ extension PlaybackEngine {
         if case .frames(let count) = supply { count } else { .max }
     }
 
-    private static func buffer(_ track: Track, frames: Int) -> (AVAudioPCMBuffer, UnsafePointer<UnsafeMutablePointer<Float>>)? {
+    private func acquireBuffer(_ track: Track, frames: Int) -> (AVAudioPCMBuffer, UnsafePointer<UnsafeMutablePointer<Float>>)? {
+        guard frames > 0, let format = track.bufferFormat else { return nil }
+        if let last = bufferPool.last, last.format != format {
+            bufferPool.removeAll()
+        }
+        if let index = bufferPool.indices.reversed().first(where: { Int(bufferPool[$0].frameCapacity) >= frames }) {
+            let reused = bufferPool.remove(at: index)
+            if let out = reused.floatChannelData {
+                return (reused, UnsafePointer(out))
+            }
+        }
+        return Self.makeBuffer(track, frames: frames)
+    }
+
+    private func recycleBuffer(_ buffer: AVAudioPCMBuffer) {
+        guard bufferPool.count < Self.maxPooledBuffers,
+              let format = graph.playerFormat, buffer.format == format,
+              Int(buffer.frameCapacity) >= Int(Self.bufferSeconds * format.sampleRate) else { return }
+        bufferPool.append(buffer)
+    }
+
+    private static func makeBuffer(_ track: Track, frames: Int) -> (AVAudioPCMBuffer, UnsafePointer<UnsafeMutablePointer<Float>>)? {
         guard frames > 0, let format = track.bufferFormat,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let out = buffer.floatChannelData else { return nil }
@@ -284,6 +311,7 @@ extension PlaybackEngine {
     func rendered(_ generation: Int) {
         guard generation == self.generation, !scheduled.isEmpty else { return }
         let done = scheduled.removeFirst()
+        recycleBuffer(done.buffer)
         aheadFrames -= done.frames
         if let following = scheduled.first, following.track !== done.track {
             crossed(into: following.track, first: following.first)
@@ -387,7 +415,7 @@ extension PlaybackEngine {
         fill()
     }
 
-    /// Restarts on the next buffer, made before the stop so it's back to back; false with none ready
+    /// Restarts on the next buffer, made before the stop so it's back to back, false with none ready
     func joinPlayer() -> Bool {
         guard let (buffer, entry) = nextBuffer() else { return false }
         // At 1x nothing is held, and the reverb's tail rings on

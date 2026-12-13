@@ -13,19 +13,43 @@ struct PauseFade {
         let frames = min(left.count, right.count)
         guard frames > 0, let l = left.baseAddress, let r = right.baseAddress else { return }
         guard value != target else {
-            // Steady: full passes untouched, anything else is one multiply.
-            guard value != 1 else { return }
-            var gain = value * value
-            vDSP_vsmul(l, 1, &gain, l, 1, vDSP_Length(frames))
-            vDSP_vsmul(r, 1, &gain, r, 1, vDSP_Length(frames))
+            // Steady, full passes untouched, silence clears straight without reading input
+            applySteady(l, r, frames: frames)
             return
         }
         let step = Float(1 / (Self.seconds * max(rate, 1)))
-        for frame in 0..<frames {
-            value = value < target ? min(value + step, target) : max(value - step, target)
-            let gain = value * value
-            l[frame] *= gain
-            r[frame] *= gain
+        var frame = 0
+        if value < target {
+            while frame < frames, value < target {
+                value = min(value + step, target)
+                let gain = value * value
+                l[frame] *= gain
+                r[frame] *= gain
+                frame += 1
+            }
+        } else {
+            while frame < frames, value > target {
+                value = max(value - step, target)
+                let gain = value * value
+                l[frame] *= gain
+                r[frame] *= gain
+                frame += 1
+            }
         }
+        if frame < frames {
+            applySteady(l + frame, r + frame, frames: frames - frame)
+        }
+    }
+
+    private func applySteady(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int) {
+        guard value != 1 else { return }
+        if value == 0 {
+            vDSP_vclr(l, 1, vDSP_Length(frames))
+            vDSP_vclr(r, 1, vDSP_Length(frames))
+            return
+        }
+        var gain = value * value
+        vDSP_vsmul(l, 1, &gain, l, 1, vDSP_Length(frames))
+        vDSP_vsmul(r, 1, &gain, r, 1, vDSP_Length(frames))
     }
 }

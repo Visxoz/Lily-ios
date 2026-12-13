@@ -29,8 +29,8 @@ extension PlaybackEngine {
         // Offline has no clock, so the caller cuts the wait
         guard !graph.engine.isInManualRenderingMode else { return true }
         let session = session
-        queue.asyncAfter(deadline: .now() + Self.skipWait) { [self] in
-            assumeIsolated { engine in
+        queue.asyncAfter(deadline: .now() + Self.skipWait) { [weak self] in
+            self?.assumeIsolated { engine in
                 if engine.session == session { engine.cutSkip() }
             }
         }

@@ -39,7 +39,7 @@ extension StreamLoader {
                 return max(allowed, neededByte)
             }
 
-            /// The next `refillLength` multiple past the low-water mark; a seek past `burstAfter` refills straight to it
+            /// The next `refillLength` multiple past the low-water mark, a seek past `burstAfter` refills straight to it
             private func refillEnd(ahead: Int64) -> Int64 {
                 let end = (ahead / StreamLoader.refillLength + 1) * StreamLoader.refillLength
                 // A refill that would leave less than another takes the end too, so the length is known a refill early

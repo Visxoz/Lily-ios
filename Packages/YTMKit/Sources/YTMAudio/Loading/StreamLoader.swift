@@ -223,9 +223,14 @@ final class StreamLoader {
                     if at < end {
                         // A seek out of the range is fetched now, not once the range ends, the block keeps what it has.
                         // A fetch's gap counts as a megabyte on from where it is
-                        let range = !isFetch ? start..<end : at..<min(at + Self.rangeLength, end)
-                        if total > 0, held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
-                            break
+                        if total > 0 {
+                            let sameBlock = !isFetch && Int(max(readPosition, 0) / HeldBlocks.length) == Int(start / HeldBlocks.length)
+                            if !sameBlock {
+                                let range = !isFetch ? start..<end : at..<min(at + Self.rangeLength, end)
+                                if held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
+                                    break
+                                }
+                            }
                         }
                         if deferAhead, at - start >= Self.aheadAfter {
                             deferAhead = false
@@ -355,23 +360,53 @@ final class StreamLoader {
         fetch?(range) ?? source.bytes(of: url, headers: headers, range: range)
     }
 
-    /// Bytes that fail to be written are not counted, so a later range writes them again.
+    /// Bytes that fail to be written are not counted, so a later range writes them again
     private func write(_ data: Data, at offset: Int64) throws(AudioFailure) {
-        guard let writer else { return }
-        do {
-            try writer.seek(toOffset: UInt64(offset))
-            try writer.write(contentsOf: data)
-        } catch {
-            throw .storage
+        guard let writer, !data.isEmpty else { return }
+        let fd = writer.fileDescriptor
+        // Single pwrite syscall skips FileHandle's seek + write pair and Obj-C bridging per chunk
+        let written = data.withUnsafeBytes { bytes -> Int in
+            guard let base = bytes.baseAddress else { return 0 }
+            var done = 0
+            while done < bytes.count {
+                let n = pwrite(fd, base + done, bytes.count - done, off_t(offset + Int64(done)))
+                if n > 0 {
+                    done += n
+                } else if n == 0 || errno != EINTR {
+                    return -1
+                }
+            }
+            return done
         }
+        guard written == data.count else { throw .storage }
         held.put(at: offset, count: Int64(data.count))
     }
 
-    /// Bytes on disk, read without moving `reader`, which a replay may be part way through.
+    /// Bytes on disk, read without moving `reader`, which a replay may be part way through
     func bytes(at offset: Int64, count: Int) -> Data? {
+        guard offset >= 0, count >= 0 else { return nil }
+        if count == 0 { return Data() }
         var data = Data(count: count)
-        let read = data.withUnsafeMutableBytes { pread(reader.fileDescriptor, $0.baseAddress, count, off_t(offset)) }
-        return read == count ? data : nil
+        let ok = data.withUnsafeMutableBytes { readBytes(at: offset, count: count, into: $0) }
+        return ok ? data : nil
+    }
+
+    /// Reads straight into a caller-owned buffer so seek runs avoid allocating and zeroing per pull
+    func readBytes(at offset: Int64, count: Int, into buffer: UnsafeMutableRawBufferPointer) -> Bool {
+        guard offset >= 0, count >= 0, count <= buffer.count else { return false }
+        if count == 0 { return true }
+        guard let base = buffer.baseAddress else { return false }
+        let fd = reader.fileDescriptor
+        var done = 0
+        while done < count {
+            let n = pread(fd, base + done, count - done, off_t(offset + Int64(done)))
+            if n > 0 {
+                done += n
+            } else if n == 0 || errno != EINTR {
+                return false
+            }
+        }
+        return true
     }
 
     /// Yields between pieces so commands can run.

@@ -82,8 +82,16 @@ struct PacketIndex {
     /// A day of 20 ms packets. A container can list packets in a few bytes each, so a damaged one could otherwise
     /// fill memory with them.
     static let capacity = Int(SourceFormat.longestSeconds) * 50
+    private static let checkpointShift = 8
+    private static let checkpointMask = (1 << checkpointShift) - 1
 
     private(set) var entries: ContiguousArray<Entry> = []
+    /// Cumulative frame at every 256th packet, bounding variable-frame lookups to 255 steps
+    private var checkpoints: [Int64] = []
+    /// Leading packets with identical frame counts, giving O(1) seeks on Opus, AAC and fixed-block lossless
+    private var uniformFrames: UInt16 = 0
+    private var uniformCount = 0
+    private var offsetsOrdered = true
     /// The codec frame the first packet starts on: 0, unless the list starts at a seek point.
     let firstFrame: Int64
     /// Codec frames in every packet listed.
@@ -97,9 +105,22 @@ struct PacketIndex {
     subscript(index: Int) -> Entry { entries[index] }
 
     mutating func append(offset: Int64, size: Int, frames: Int) throws {
-        guard entries.count < Self.capacity else { throw AudioFailure.damaged }
+        let index = entries.count
+        guard index < Self.capacity else { throw AudioFailure.damaged }
         guard let offset = UInt32(exactly: offset), let size = UInt16(exactly: size), size > 0,
               let frames = UInt16(exactly: frames) else { throw AudioFailure.unsupported }
+        if let last = entries.last, offset < last.offset {
+            offsetsOrdered = false
+        }
+        if index & Self.checkpointMask == 0 {
+            checkpoints.append(firstFrame + self.frames)
+        }
+        if index == 0 {
+            uniformFrames = frames
+            uniformCount = frames > 0 ? 1 : 0
+        } else if uniformCount == index, frames == uniformFrames {
+            uniformCount += 1
+        }
         entries.append(Entry(offset: offset, size: size, frames: frames))
         self.frames += Int64(frames)
     }
@@ -114,16 +135,44 @@ struct PacketIndex {
     /// For a last packet found damaged, which a decoder never takes before the next is listed
     mutating func removeLast() {
         guard let last = entries.popLast() else { return }
+        let index = entries.count
         frames -= Int64(last.frames)
+        if index & Self.checkpointMask == 0 {
+            checkpoints.removeLast()
+        }
+        if uniformCount > index {
+            uniformCount = index
+        }
+        if index == 0 {
+            uniformFrames = 0
+            offsetsOrdered = true
+        }
     }
 
     /// Nil past the packets listed so far.
     func packet(holding frame: Int64) -> (index: Int, start: Int64)? {
         // A waiting seek asks on every piece, so skip the walk past the list
         guard frame >= firstFrame, frame < firstFrame + frames else { return nil }
-        var start = firstFrame
-        for (index, entry) in entries.enumerated() {
-            let end = start + Int64(entry.frames)
+        if uniformCount > 0 {
+            let step = Int64(uniformFrames)
+            let uniformEnd = firstFrame + Int64(uniformCount) * step
+            if frame < uniformEnd {
+                let index = Int((frame - firstFrame) / step)
+                return (index, firstFrame + Int64(index) * step)
+            }
+        }
+        var (low, high) = (0, checkpoints.count)
+        while low + 1 < high {
+            let mid = (low + high) >> 1
+            if checkpoints[mid] <= frame {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        var start = checkpoints[low]
+        for index in (low << Self.checkpointShift)..<entries.count {
+            let end = start + Int64(entries[index].frames)
             if frame < end {
                 return (index, start)
             }
@@ -133,11 +182,33 @@ struct PacketIndex {
     }
 
     func start(of index: Int) -> Int64 {
-        entries.prefix(index).reduce(firstFrame) { $0 + Int64($1.frames) }
+        let clamped = min(max(index, 0), entries.count)
+        if clamped == entries.count { return firstFrame + frames }
+        if clamped <= uniformCount {
+            return firstFrame + Int64(clamped) * Int64(uniformFrames)
+        }
+        let block = clamped >> Self.checkpointShift
+        var total = checkpoints[block]
+        for i in (block << Self.checkpointShift)..<clamped {
+            total += Int64(entries[i].frames)
+        }
+        return total
     }
 
     func index(ofOffset offset: UInt32) -> Int? {
-        entries.firstIndex { $0.offset == offset }
+        guard offsetsOrdered else {
+            return entries.firstIndex { $0.offset == offset }
+        }
+        var (low, high) = (0, entries.count)
+        while low < high {
+            let mid = (low + high) >> 1
+            if entries[mid].offset < offset {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low < entries.count && entries[low].offset == offset ? low : nil
     }
 }
 

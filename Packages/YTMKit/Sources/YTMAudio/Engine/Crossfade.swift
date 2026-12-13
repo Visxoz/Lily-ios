@@ -39,12 +39,53 @@ enum Crossfade {
     }
 
     static func leadingSilence(_ channels: Channels, count: Int) -> Int {
-        (0..<count).first { !isSilent(channels, at: $0) } ?? count
+        guard count > 0 else { return 0 }
+        let chunk = 512
+        var offset = 0
+        while offset < count {
+            let run = min(chunk, count - offset)
+            var peakL: Float = 0
+            vDSP_maxmgv(channels.left + offset, 1, &peakL, vDSP_Length(run))
+            if peakL < silence {
+                var peakR: Float = 0
+                vDSP_maxmgv(channels.right + offset, 1, &peakR, vDSP_Length(run))
+                if peakR < silence {
+                    offset += run
+                    continue
+                }
+            }
+            for frame in offset..<(offset + run) where !isSilent(channels, at: frame) {
+                return frame
+            }
+            offset += run
+        }
+        return count
     }
 
     /// The frame after the last that is not silent, or 0
     static func soundEnd(_ channels: Channels, count: Int) -> Int {
-        ((0..<count).last { !isSilent(channels, at: $0) }).map { $0 + 1 } ?? 0
+        guard count > 0 else { return 0 }
+        let chunk = 512
+        var end = count
+        while end > 0 {
+            let start = max(end - chunk, 0)
+            let run = end - start
+            var peakL: Float = 0
+            vDSP_maxmgv(channels.left + start, 1, &peakL, vDSP_Length(run))
+            if peakL < silence {
+                var peakR: Float = 0
+                vDSP_maxmgv(channels.right + start, 1, &peakR, vDSP_Length(run))
+                if peakR < silence {
+                    end = start
+                    continue
+                }
+            }
+            for frame in stride(from: end - 1, through: start, by: -1) where !isSilent(channels, at: frame) {
+                return frame + 1
+            }
+            end = start
+        }
+        return 0
     }
 
     /// Across a buffer, so a change of normalisation is heard as a glide, never a click
@@ -66,37 +107,71 @@ enum Crossfade {
 
     /// `offset` is both the frame of `out` and the frame of the ramp
     static func copy(_ channels: Channels, gain: Ramp, count: Int, into out: UnsafePointer<UnsafeMutablePointer<Float>>, at offset: Int) {
-        var step = gain.step
-        // Each call moves `start` on, so it is set afresh for the second channel
-        var start = gain.at(offset)
-        vDSP_vrampmul(channels.left, 1, &start, &step, out[0] + offset, 1, vDSP_Length(count))
-        start = gain.at(offset)
-        vDSP_vrampmul(channels.right, 1, &start, &step, out[1] + offset, 1, vDSP_Length(count))
+        guard count > 0 else { return }
+        let dstL = out[0] + offset
+        let dstR = out[1] + offset
+        if gain.step == 0 {
+            if gain.from == 1 {
+                dstL.update(from: channels.left, count: count)
+                dstR.update(from: channels.right, count: count)
+            } else {
+                var factor = gain.from
+                vDSP_vsmul(channels.left, 1, &factor, dstL, 1, vDSP_Length(count))
+                vDSP_vsmul(channels.right, 1, &factor, dstR, 1, vDSP_Length(count))
+            }
+            return
+        }
+        let rampEnd = max(min(gain.length - offset, count), 0)
+        if rampEnd > 0 {
+            var step = gain.step
+            // Each call moves `start` on, so it is set afresh for the second channel
+            var start = gain.at(offset)
+            vDSP_vrampmul(channels.left, 1, &start, &step, dstL, 1, vDSP_Length(rampEnd))
+            start = gain.at(offset)
+            vDSP_vrampmul(channels.right, 1, &start, &step, dstR, 1, vDSP_Length(rampEnd))
+        }
+        let tail = count - rampEnd
+        if tail > 0 {
+            let endGain = gain.at(gain.length)
+            if endGain == 1 {
+                (dstL + rampEnd).update(from: channels.left + rampEnd, count: tail)
+                (dstR + rampEnd).update(from: channels.right + rampEnd, count: tail)
+            } else {
+                var factor = endGain
+                vDSP_vsmul(channels.left + rampEnd, 1, &factor, dstL + rampEnd, 1, vDSP_Length(tail))
+                vDSP_vsmul(channels.right + rampEnd, 1, &factor, dstR + rampEnd, 1, vDSP_Length(tail))
+            }
+        }
     }
 
-    /// Fades `tail` out under `out` with equal power over `length` frames, `out` starting `offset` frames in; past
+    /// Fades `tail` out under `out` with equal power over `length` frames, `out` starting `offset` frames in, past
     /// the tail's `frames` it's silence
     static func fadeUnder(
         _ tail: Channels, frames: Int, into out: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, over length: Int, at offset: Int
     ) {
+        guard count > 0, length > 0 else { return }
+        let invLength = 1 / Float(length)
+        let outL = out[0]
+        let outR = out[1]
         for frame in 0..<count {
             let at = offset + frame
-            let (rise, fall) = Automix.equalPower(Float(at) / Float(length))
-            out[0][frame] *= rise
-            out[1][frame] *= rise
+            let (rise, fall) = Automix.equalPower(Float(at) * invLength)
+            outL[frame] *= rise
+            outR[frame] *= rise
             guard at < frames else { continue }
-            out[0][frame] += tail.left[at] * fall
-            out[1][frame] += tail.right[at] * fall
+            outL[frame] += tail.left[at] * fall
+            outR[frame] += tail.right[at] * fall
         }
     }
 
     /// The sound after a start, seek or stall would otherwise step in and click
     static func fadeIn(_ out: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, over length: Int) {
         let frames = min(count, length)
-        for frame in 0..<frames {
-            let gain = Float(frame + 1) / Float(length)
-            out[0][frame] *= gain
-            out[1][frame] *= gain
-        }
+        guard frames > 0, length > 0 else { return }
+        var step = 1 / Float(length)
+        var start = step
+        vDSP_vrampmul(out[0], 1, &start, &step, out[0], 1, vDSP_Length(frames))
+        start = step
+        vDSP_vrampmul(out[1], 1, &start, &step, out[1], 1, vDSP_Length(frames))
     }
 }

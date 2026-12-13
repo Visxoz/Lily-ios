@@ -13,39 +13,58 @@ import AVFoundation
 
     public var equaliser: (enabled: Bool, gains: [Float]) = (false, Array(repeating: 0, count: EqualiserBands.frequencies.count)) {
         didSet {
+            guard equaliser.enabled != oldValue.enabled || equaliser.gains != oldValue.gains else { return }
             let (enabled, gains) = equaliser
             engine.send { $0.setEqualiser(enabled: enabled, gains: gains) }
         }
     }
 
-    /// For headphones: G, the share of each side's lows fed into the other, as from speakers; 0 is off.
+    /// For headphones, G is the share of each side's lows fed into the other, as from speakers, 0 is off
     public var crossfeed: Float = 0 {
-        didSet { sendStereo() }
+        didSet {
+            guard crossfeed != oldValue else { return }
+            sendStereo()
+        }
     }
 
-    /// Each side's highs pushed further out, for a wider sound.
+    /// Each side's highs pushed further out, for a wider sound
     public var widen = false {
-        didSet { sendStereo() }
+        didSet {
+            guard widen != oldValue else { return }
+            sendStereo()
+        }
     }
 
-    /// Both sides in each ear.
+    /// Both sides in each ear
     public var mono = false {
-        didSet { sendStereo() }
+        didSet {
+            guard mono != oldValue else { return }
+            sendStereo()
+        }
     }
 
-    /// From -1, the left side alone, to 1, the right; clamped to that.
+    /// From -1, the left side alone, to 1, the right, clamped to that
     public var balance: Float = 0 {
-        didSet { sendStereo() }
+        didSet {
+            guard balance != oldValue else { return }
+            sendStereo()
+        }
     }
 
-    /// Silences the app's own output; the level otherwise is the system volume's alone.
+    /// Silences the app's own output, the level otherwise is the system volume's alone
     public var isMuted = false {
-        didSet { sendLevel() }
+        didSet {
+            guard isMuted != oldValue else { return }
+            sendLevel()
+        }
     }
 
-    /// From 0 to 1, scales the level for the sleep timer's fade; mute still wins
+    /// From 0 to 1, scales the level for the sleep timer's fade, mute still wins
     public var fade: Float = 1 {
-        didSet { sendLevel() }
+        didSet {
+            guard fade != oldValue else { return }
+            sendLevel()
+        }
     }
 
     private func sendLevel() {
@@ -56,6 +75,7 @@ import AVFoundation
     /// Keeps the pitch, and positions, lengths and fades stay in song time
     public var speed = 1.0 {
         didSet {
+            guard speed != oldValue else { return }
             let speed = speed
             engine.send { $0.setSpeed(speed) }
         }
@@ -64,14 +84,16 @@ import AVFoundation
     /// Nil for none, seeks and skips cut its tail
     public var reverb: AVAudioUnitReverbPreset? {
         didSet {
+            guard reverb != oldValue else { return }
             let reverb = reverb
             engine.send { $0.setReverb(reverb) }
         }
     }
 
-    /// How much of the reverb's space is heard, 0 dry to 1, with 0.5 the space's own level; clamped to that
+    /// How much of the reverb's space is heard, 0 dry to 1, with 0.5 the space's own level, clamped to that
     public var reverbMix: Float = 0.5 {
         didSet {
+            guard reverbMix != oldValue else { return }
             let mix = reverbMix
             engine.send { $0.setReverbMix(mix) }
         }
@@ -81,14 +103,16 @@ import AVFoundation
     /// Boosts cap at 6 dB, a limiter keeps peaks under -1 dBFS, and a change reaches the playing item after the seconds already scheduled
     public var normalise: Float? = 1 {
         didSet {
+            guard normalise != oldValue else { return }
             let normalise = normalise
             engine.send { $0.normalise = normalise }
         }
     }
 
-    /// The engine pauses as the device playing goes away, straight from the system's notice, ahead of the controller.
+    /// The engine pauses as the device playing goes away, straight from the system's notice, ahead of the controller
     public var pauseOnUnplug = true {
         didSet {
+            guard pauseOnUnplug != oldValue else { return }
             let on = pauseOnUnplug
             engine.send { $0.pauseOnUnplug = on }
         }
@@ -97,6 +121,7 @@ import AVFoundation
     /// Cuts silence at each item's edges, positions stay in song time so lyrics keep in step
     public var skipSilence = false {
         didSet {
+            guard skipSilence != oldValue else { return }
             let on = skipSilence
             engine.send { $0.skipSilence = on }
         }
@@ -112,9 +137,10 @@ import AVFoundation
         }
     }
 
-    /// The cache's cap; a lower one trims at once, sparing files being read.
+    /// The cache's cap, a lower one trims at once, sparing files being read
     public var cacheLimitBytes: Int64 {
         didSet {
+            guard cacheLimitBytes != oldValue else { return }
             let bytes = cacheLimitBytes
             engine.send { $0.cache.setLimit(bytes) }
         }
@@ -141,7 +167,7 @@ import AVFoundation
         engine = PlaybackEngine(output: output, source: source, cache: cache, events: sink)
         // Made now, on the engine's queue, so stale parts go before the first song's download
         engine.send { _ = $0.cache }
-        // Warm AudioToolbox's Opus plug-in off the audio queue so early plays don't wait on it
+        // Warm AudioToolbox's Opus plug-in on a dispatch queue so blocking plug-in load stays off the cooperative pool
         DispatchQueue.global(qos: .utility).async {
             PacketDecoder.warmOpus()
         }
@@ -221,7 +247,7 @@ import AVFoundation
         engine.send { $0.seek(to: seconds, blending: blending, session: session) }
     }
 
-    /// Laps `span` of the item playing, in song seconds, holding off the next; nil plays on. `play` drops it, and one
+    /// Laps `span` of the item playing, in song seconds, holding off the next, nil plays on. `play` drops it, and one
     /// shorter than `shortestLoop` is ignored
     public func setLoop(_ span: ClosedRange<Double>?) {
         let session = session

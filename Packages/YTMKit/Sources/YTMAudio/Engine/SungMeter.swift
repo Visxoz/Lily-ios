@@ -20,6 +20,12 @@ final class SungMeter: NSObject, SNResultsObserving {
     private static let likely = 0.15
     /// Speech left out as it fires on instrumentals
     private static let voices = ["singing", "rapping", "choir_singing"]
+    /// Checked once per process so each scan avoids allocating the full classification list
+    private static let hasVoiceLabels: Bool = {
+        guard let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return false }
+        let known = Set(request.knownClassifications)
+        return voices.allSatisfy(known.contains)
+    }()
     private static let capacity = 8_192
 
     private var analyser: SNAudioStreamAnalyzer?
@@ -31,12 +37,11 @@ final class SungMeter: NSObject, SNResultsObserving {
     private(set) var failed = false
 
     init?(rate: Double) {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+        guard Self.hasVoiceLabels,
+              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Self.capacity)),
               let mono = buffer.floatChannelData?[0],
-              let request = try? SNClassifySoundRequest(classifierIdentifier: .version1),
-              // A label gone would read every song unsung
-              Self.voices.allSatisfy(request.knownClassifications.contains)
+              let request = try? SNClassifySoundRequest(classifierIdentifier: .version1)
         else { return nil }
         request.windowDuration = CMTime(seconds: 1, preferredTimescale: 1_000)
         request.overlapFactor = 0.5

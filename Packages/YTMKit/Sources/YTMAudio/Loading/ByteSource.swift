@@ -61,10 +61,11 @@ final class HTTPByteSource: ByteSource {
 
     /// Bounded googlevideo ranges go in the query instead of a Range header, saving a few ms on cold streams
     static func request(for url: URL, headers: [String: String], range: Range<Int64>) -> (request: URLRequest, queryRanged: Bool) {
-        let ranged = queryRangedURL(url, range: range)
+        let googlevideo = isGooglevideoHTTPS(url)
+        let ranged = googlevideo ? queryRangedURL(url, range: range) : nil
         let target = ranged ?? url
         var request = URLRequest(url: target)
-        request.assumesHTTP3Capable = isGooglevideoHTTPS(target)
+        request.assumesHTTP3Capable = googlevideo
         for (name, value) in headers {
             if ranged != nil, name.caseInsensitiveCompare("Range") == .orderedSame { continue }
             request.setValue(value, forHTTPHeaderField: name)
@@ -94,9 +95,40 @@ final class HTTPByteSource: ByteSource {
         url.scheme?.lowercased() == "https" && url.host().map(domain) == "googlevideo.com"
     }
 
-    /// The host's last two labels, which a redirect may not leave.
+    /// The host's last two labels, which a redirect may not leave
     static func domain(of host: String) -> String {
-        host.lowercased().split(separator: ".").suffix(2).joined(separator: ".")
+        var labelEnd = host.endIndex
+        var last: Range<String.Index>?
+        var prev: Range<String.Index>?
+        var index = host.endIndex
+        while index > host.startIndex {
+            let before = host.index(before: index)
+            if host[before] == "." {
+                if index < labelEnd {
+                    if last == nil {
+                        last = index..<labelEnd
+                    } else {
+                        prev = index..<labelEnd
+                        break
+                    }
+                }
+                labelEnd = before
+            }
+            index = before
+        }
+        if prev == nil, host.startIndex < labelEnd {
+            if last == nil {
+                last = host.startIndex..<labelEnd
+            } else {
+                prev = host.startIndex..<labelEnd
+            }
+        }
+        guard let last else { return "" }
+        guard let prev else { return host[last].lowercased() }
+        if host.index(after: prev.upperBound) == last.lowerBound {
+            return host[prev.lowerBound..<last.upperBound].lowercased()
+        }
+        return "\(host[prev].lowercased()).\(host[last].lowercased())"
     }
 }
 
@@ -151,8 +183,9 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
     func urlSession(
         _ session: URLSession,
         dataTask: URLSessionDataTask,
-        didReceive response: URLResponse
-    ) async -> URLSession.ResponseDisposition {
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard let error = Self.responseError(
             status: status,
@@ -160,9 +193,12 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
             queryRanged: queryRanged,
             expectedContentLength: response.expectedContentLength,
             expectedLength: expectedLength
-        ) else { return .allow }
+        ) else {
+            completionHandler(.allow)
+            return
+        }
         continuation.finish(throwing: error)
-        return .cancel
+        completionHandler(.cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -175,7 +211,7 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
 
     /// Keeps redirects on the same domain and puts the query range back if the server dropped it
     func redirectedRequest(for request: URLRequest) -> URLRequest? {
-        // YTMCore's `HostAllowlist.isHost`, copied, as YTMAudio depends on no other module.
+        // YTMCore's `HostAllowlist.isHost`, copied, as YTMAudio depends on no other module
         guard let url = request.url, url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), let domain,
               host == domain || host.hasSuffix("." + domain) else { return nil }
         var next = request
@@ -196,8 +232,9 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         _ session: URLSession,
         task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        redirectedRequest(for: request)
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(redirectedRequest(for: request))
     }
 }

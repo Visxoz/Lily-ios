@@ -84,6 +84,9 @@ actor PlaybackEngine {
 
     /// Oldest first.
     var scheduled: [Scheduled] = []
+    /// Rendered full-size buffers kept for reuse so playback avoids 192 KB VM churn twice a second
+    var bufferPool: [AVAudioPCMBuffer] = []
+    static let maxPooledBuffers = 8
     var aheadFrames = 0
     /// Frames scheduled since the player last started, its timeline.
     var playerFrames: Int64 = 0
@@ -110,6 +113,7 @@ actor PlaybackEngine {
 
     struct Scheduled {
         let track: Track
+        let buffer: AVAudioPCMBuffer
         /// The item frame of its first frame.
         let first: Int64
         let frames: Int
@@ -242,7 +246,7 @@ actor PlaybackEngine {
         }
     }
 
-    /// A loop already behind the sound jumps back at once; sound queued past a new end, or a jump the change undoes, is
+    /// A loop already behind the sound jumps back at once, sound queued past a new end or a jump the change undoes is
     /// made again from where it plays, as the player can't take back single buffers
     func setLoop(_ span: ClosedRange<Double>?, session: UInt64) {
         // A shorter one would jump back before the start's queued, over and over
@@ -471,6 +475,10 @@ actor PlaybackEngine {
                       engine.heard == nil || (engine.paused && engine.pauseToken == pauseToken)
                 else { return }
                 engine.stopOutput()
+                if engine.heard == nil, let tracker = engine.beatTracker {
+                    let stoppedAt = ContinuousClock.now
+                    Task { await tracker.evict(ifIdleSince: stoppedAt) }
+                }
             }
         }
     }

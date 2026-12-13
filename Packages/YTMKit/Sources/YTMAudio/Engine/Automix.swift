@@ -326,26 +326,35 @@ enum Automix {
             (frames, decks, shape) = (Int(length), nil, "unsynced")
             start = tail.frames - frames
         }
+        Logger.audio.debug(
+            "\(Double(frames) / rate, format: .fixed(precision: 1)) s \(Self.planSummary(style: style, tail: tail.beats, intro: intro.beats, how: how, shape: shape, from: from, to: to, heard: heard, room: room, voices: voices, rate: rate), privacy: .public)"
+        )
+        return Mix(frames: frames, start: start, decks: decks, style: style)
+    }
+
+    /// Built only when debug logging is active, keeping Release blends free of locale number formatting
+    private static func planSummary(
+        style: Style, tail: Beats?, intro: Beats?, how: String, shape: String,
+        from: Tone.Key?, to: Tone.Key?, heard: Harmony, room: Int, voices: Voices, rate: Double
+    ) -> String {
         let tempoText = { (period: Double) in (60 * rate / period).formatted(.number.precision(.fractionLength(1))) }
         let bpm = { (beats: Beats?, folded: Double?) -> String in
             guard let beats else { return "no" }
             let extra = folded.map { abs($0 - beats.period) > 1e-6 ? " (\(tempoText($0)))" : "" } ?? ""
             return tempoText(beats.period) + extra + (beats.downbeat == nil ? "" : " in bars")
         }
-        let foldedIn = tail.beats.flatMap { out in intro.beats.map { fold($0.period, to: out.period) } }
+        let foldedIn = tail.flatMap { out in intro.map { fold($0.period, to: out.period) } }
         let mixed = switch style {
         case .blend(let trade): trade == nil ? "blend" : "blend, bass traded"
         case .sweep(let skew): skew ? "skewed sweep" : "sweep"
         case .echo: "echo out"
         case .fade: "crossfade"
         }
-        let line = String(
-            format: "Automix: %@, %@ BPM into %@ BPM, %@, %@, %@ into %@ %@, room %.1f s, voices fit %@", mixed, bpm(tail.beats, nil),
-            bpm(intro.beats, foldedIn), how, shape, Tone.name(from), Tone.name(to), String(describing: heard), Double(room) / rate,
+        return String(
+            format: "Automix: %@, %@ BPM into %@ BPM, %@, %@, %@ into %@ %@, room %.1f s, voices fit %@", mixed, bpm(tail, nil),
+            bpm(intro, foldedIn), how, shape, Tone.name(from), Tone.name(to), String(describing: heard), Double(room) / rate,
             voices.longest(rate: rate).map { String(format: "%.1f s", $0 / rate) } ?? "unknown"
         )
-        Logger.audio.debug("\(Double(frames) / rate, format: .fixed(precision: 1)) s \(line, privacy: .public)")
-        return Mix(frames: frames, start: start, decks: decks, style: style)
     }
 
     /// The first layout whose blend lands the incoming's first downbeat, or beat, on the outgoing's and ends on one
@@ -555,7 +564,7 @@ extension Automix.Analysis {
     /// From the smoothed loudness at each hop in dB, summed up small enough to keep
     fileprivate init(frames: Int, hop: Int, level: [Float], beats: Automix.Beats?, bass: Bool, voice: Automix.Voice?, tone: Automix.Tone?) {
         // The level's 90th percentile, the item at its loud, not a peak
-        let loud = level.isEmpty ? 0 : level.sorted()[level.count * 9 / 10]
+        let loud = Self.percentile(level, at: level.count * 9 / 10)
         let quiet = level.prefix(Int(Automix.shortIntroSeconds) * Automix.hopsPerSecond).reduce(-Float.greatestFiniteMagnitude, max)
             - Automix.quietDB
         self.init(
@@ -564,6 +573,38 @@ extension Automix.Analysis {
             build: level.firstIndex { $0 >= quiet }.map { Double($0 * hop) } ?? Double(frames),
             endsLoud: level[max(level.count - Automix.hopsPerSecond, 0)...].contains { $0 >= loud - Automix.hardDB }
         )
+    }
+
+    /// 3-way quickselect, finding the percentile in linear time even on flat silent stretches
+    private static func percentile(_ values: [Float], at target: Int) -> Float {
+        guard !values.isEmpty else { return 0 }
+        var a = values
+        var (low, high) = (0, a.count - 1)
+        while low < high {
+            let pivot = a[(low + high) >> 1]
+            var (lt, i, gt) = (low, low, high)
+            while i <= gt {
+                let v = a[i]
+                if v < pivot {
+                    a.swapAt(lt, i)
+                    lt += 1
+                    i += 1
+                } else if v > pivot {
+                    a.swapAt(i, gt)
+                    gt -= 1
+                } else {
+                    i += 1
+                }
+            }
+            if target < lt {
+                high = lt - 1
+            } else if target > gt {
+                low = gt + 1
+            } else {
+                return pivot
+            }
+        }
+        return a[low]
     }
 
     /// Kept on disk, so corrupt frame counts or non-finite spans are rejected before planning can trap

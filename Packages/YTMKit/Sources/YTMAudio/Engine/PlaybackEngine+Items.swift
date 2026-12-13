@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 
 extension PlaybackEngine {
     /// Carries on from any warm-up; nil once the failure is reported.
@@ -137,6 +137,7 @@ extension PlaybackEngine {
         fade = nil
         awaitingNext = false
         loop = nil
+        bufferPool.removeAll()
         resetPlayer(dropping: dropping)
     }
 }

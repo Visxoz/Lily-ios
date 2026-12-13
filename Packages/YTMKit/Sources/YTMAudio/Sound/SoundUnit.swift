@@ -41,12 +41,15 @@ final class SoundUnit: AUAudioUnit {
         var level: Float = 1
         /// Bumped by a seek or a load, as Windows resets its output then.
         var resets: UInt64 = 0
+        /// Bumped on every change so the render thread skips taking unchanged settings
+        var revision: UInt64 = 1
     }
 
-    /// The render thread's own: written elsewhere only while the unit is not rendering.
+    /// The render thread's own, written elsewhere only while the unit is not rendering
     private struct Render {
         var rate = 0.0
         var resets: UInt64 = 0
+        var revision: UInt64 = 0
         var equaliser = Equaliser()
         var stereo = Stereo()
         var fade = PauseFade()
@@ -119,7 +122,9 @@ final class SoundUnit: AUAudioUnit {
     func change(_ body: (inout Pending) -> Void) {
         os_unfair_lock_lock(lock)
         defer { os_unfair_lock_unlock(lock) }
+        let next = pending.pointee.revision &+ 1
         body(&pending.pointee)
+        pending.pointee.revision = next
     }
 
     override var inputBusses: AUAudioUnitBusArray { inputArray }
@@ -142,29 +147,52 @@ final class SoundUnit: AUAudioUnit {
         return { _, timestamp, frameCount, _, outputData, _, pullInput in
             guard let pullInput else { return kAudioUnitErr_NoConnection }
             let frames = Int(frameCount)
+            guard frames > 0 else { return noErr }
             let capacity = render.pointee.capacity
             guard frames <= capacity, let samples = render.pointee.samples else { return kAudioUnitErr_TooManyFramesToProcess }
             let pulled = render.pointee.pulled
+            let out = UnsafeMutableAudioBufferListPointer(outputData)
+            let bytes = frameCount * 4
+            let distinctOutputs = out.count < 2 || out[0].mData != out[1].mData
             for index in pulled.indices {
-                pulled[index] = AudioBuffer(mNumberChannels: 1, mDataByteSize: frameCount * 4, mData: samples + index * capacity)
+                let scratch = UnsafeMutableRawPointer(samples + index * capacity)
+                let canAlias = distinctOutputs && index < out.count && out[index].mData != nil && out[index].mDataByteSize >= bytes
+                pulled[index] = AudioBuffer(
+                    mNumberChannels: 1, mDataByteSize: bytes, mData: canAlias ? out[index].mData : scratch
+                )
             }
             var flags = AudioUnitRenderActionFlags()
             let status = pullInput(&flags, timestamp, frameCount, 0, pulled.unsafeMutablePointer)
             guard status == noErr else { return status }
-            // Into the output's own buffers, or, where it has none, handed ours.
-            let out = UnsafeMutableAudioBufferListPointer(outputData)
+            // Upstream usually renders straight into outputData, only copy when pointers differ or outputData had no buffer
             for index in out.indices where index < pulled.count {
-                if let into = out[index].mData, let from = pulled[index].mData, into != from {
-                    into.copyMemory(from: from, byteCount: Int(pulled[index].mDataByteSize))
+                let copiedBytes = min(Int(pulled[index].mDataByteSize), Int(bytes))
+                let scratch = UnsafeMutableRawPointer(samples + index * capacity)
+                if let into = out[index].mData, let from = pulled[index].mData {
+                    let limit = min(copiedBytes, Int(out[index].mDataByteSize))
+                    if into != from {
+                        into.copyMemory(from: from, byteCount: limit)
+                    }
+                    out[index].mDataByteSize = UInt32(limit)
                 } else if out[index].mData == nil {
-                    out[index].mData = pulled[index].mData
+                    // Never mutate upstream-owned memory in place if pullInput swapped in its own pointer
+                    if let from = pulled[index].mData, from != scratch {
+                        scratch.copyMemory(from: from, byteCount: copiedBytes)
+                    }
+                    out[index].mData = scratch
+                    out[index].mDataByteSize = UInt32(copiedBytes)
                 }
-                out[index].mDataByteSize = pulled[index].mDataByteSize
             }
             if os_unfair_lock_trylock(lock) {
-                let wanted = pending.pointee
-                os_unfair_lock_unlock(lock)
-                render.pointee.take(wanted)
+                let revision = pending.pointee.revision
+                if revision != render.pointee.revision {
+                    let wanted = pending.pointee
+                    os_unfair_lock_unlock(lock)
+                    render.pointee.revision = revision
+                    render.pointee.take(wanted)
+                } else {
+                    os_unfair_lock_unlock(lock)
+                }
             }
             guard out.count == 2, let left = out[0].mData, let right = out[1].mData else { return noErr }
             render.pointee.process(

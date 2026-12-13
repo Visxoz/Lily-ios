@@ -5,6 +5,11 @@ import os
 protocol BeatTracking: AnyObject, Sendable {
     /// The window's beats and downbeats, nil should they be too few or drift, throws should the model not run
     func seed(_ mel: [Float]) async throws -> Automix.Seed?
+    func evict(ifIdleSince moment: ContinuousClock.Instant) async
+}
+
+extension BeatTracking {
+    func evict(ifIdleSince moment: ContinuousClock.Instant) async {}
 }
 
 /// Beat This! compiled for Core ML, on a queue of its own as a prediction blocks and MLModel isn't Sendable
@@ -14,6 +19,8 @@ actor BeatTracker: BeatTracking {
     /// Backoff and retry cap so a broken model cannot burn battery retrying on every song
     private static let maxLoadFailures = 3
     private static let retryCooldown = Duration.seconds(30)
+    /// Quiet time before the weights are freed, long enough to stay warm across normal songs
+    private static let idleEvictSeconds = 300.0
 
     private nonisolated let queue = DispatchSerialQueue(label: "Lily.beats", qos: .utility)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
@@ -26,6 +33,10 @@ actor BeatTracker: BeatTracking {
     private var inputArray: MLMultiArray?
     private var inputProvider: MLDictionaryFeatureProvider?
     private let memoryPressure: any DispatchSourceMemoryPressure
+    private var idleEvict: Task<Void, Never>?
+    /// Bumped on every load, prediction or eviction so a woken sleep task never wipes a freshly used model
+    private var evictToken: UInt64 = 0
+    private var lastActivity = ContinuousClock.now
 
     init(url: URL) {
         self.url = url
@@ -37,25 +48,53 @@ actor BeatTracker: BeatTracking {
     }
 
     deinit {
+        idleEvict?.cancel()
         memoryPressure.cancel()
     }
 
-    /// Lets go of the weights under memory pressure, the next window loading them again
-    private func evict() {
+    /// Lets go of the weights under memory pressure or once idle, the next window loading them again
+    func evict() {
+        evictToken &+= 1
+        idleEvict?.cancel()
+        idleEvict = nil
         model = nil
         inputArray = nil
         inputProvider = nil
     }
 
+    /// Drops weights for an engine idle stop only if nothing touched the tracker since that stop
+    func evict(ifIdleSince moment: ContinuousClock.Instant) {
+        guard lastActivity <= moment else { return }
+        evict()
+    }
+
+    private func evictIfIdle(token: UInt64) {
+        guard token == evictToken else { return }
+        evict()
+    }
+
+    private func scheduleIdleEvict() {
+        evictToken &+= 1
+        let token = evictToken
+        idleEvict?.cancel()
+        idleEvict = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.idleEvictSeconds), tolerance: .seconds(30))
+            guard !Task.isCancelled else { return }
+            await self?.evictIfIdle(token: token)
+        }
+    }
+
     /// Loads ahead of the first window as compiling for the Neural Engine can take 20 s
     func prepare() {
         guard !Task.isCancelled else { return }
+        markActive()
         _ = load()
     }
 
     func seed(_ mel: [Float]) throws -> Automix.Seed? {
         // A window of an item gone is never predicted
         try Task.checkCancellation()
+        markActive()
         guard mel.count == BeatMel.windowFrames * BeatMel.bands, let model = load() else { throw Unavailable() }
         let started = Date.now
         let (frames, bands) = (BeatMel.windowFrames, BeatMel.bands)
@@ -78,6 +117,7 @@ actor BeatTracker: BeatTracking {
             }
             return (0..<2).map { row in Array(buffer[(row * strides[1])..<(row * strides[1] + frames)]) }
         }
+        scheduleIdleEvict()
         Logger.audio.debug("Beat model: a window in \(Date.now.timeIntervalSince(started) * 1_000, format: .fixed(precision: 0)) ms")
         return Automix.seed(beats: rows[0], downbeats: rows[1])
     }
@@ -88,6 +128,13 @@ actor BeatTracker: BeatTracking {
         let provider = try MLDictionaryFeatureProvider(dictionary: ["spect": input])
         (inputArray, inputProvider) = (input, provider)
         return (input, provider)
+    }
+
+    private func markActive() {
+        lastActivity = .now
+        evictToken &+= 1
+        idleEvict?.cancel()
+        idleEvict = nil
     }
 
     private func load() -> MLModel? {
@@ -107,6 +154,7 @@ actor BeatTracker: BeatTracking {
             model = loaded
             loadFailures = 0
             retryAfter = nil
+            scheduleIdleEvict()
             Logger.audio.debug("Beat model: loaded in \(Date.now.timeIntervalSince(started), format: .fixed(precision: 1)) s")
             return loaded
         } catch {

@@ -363,7 +363,7 @@ final class Track {
         if let from = decoder.seekingFrom {
             // The first point is the first packet's, which the bytes from the start reach first anyway
             if from >= source.packets.frames, !runsFail, !loader.isComplete,
-               let point = source.seekPoints.dropFirst().last(where: { $0.frame <= from }), point.offset > parsed,
+               let point = Self.seekPoint(atOrBefore: from, in: source.seekPoints), point.offset > parsed,
                point.offset < loader.total {
                 if seekRun?.start != point.offset {
                     seekRun = (source.resumed(at: point), point.offset, point.offset)
@@ -377,20 +377,40 @@ final class Track {
         }
         guard let run = seekRun else { return }
         let end = loader.runEnd(from: run.parsed)
+        guard end > run.parsed else { return }
+        let chunk = Int(min(end - run.parsed, Int64(Self.pullLength)))
+        let scratch = UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16)
+        defer { scratch.deallocate() }
         var at = run.parsed
         do {
             while at < end {
-                guard let bytes = loader.bytes(at: at, count: Int(min(end - at, Int64(Self.pullLength)))) else {
+                let count = Int(min(end - at, Int64(chunk)))
+                guard loader.readBytes(at: at, count: count, into: scratch) else {
                     throw AudioFailure.damaged
                 }
-                try bytes.withUnsafeBytes { try run.source.parse($0) }
-                at += Int64(bytes.count)
+                try run.source.parse(UnsafeRawBufferPointer(rebasing: scratch[..<count]))
+                at += Int64(count)
             }
             seekRun?.parsed = at
         } catch {
             runsFail = true
             leaveRun()
         }
+    }
+
+    /// Binary search over ordered cue points past the first, avoiding linear scans on long mixes
+    private static func seekPoint(atOrBefore frame: Int64, in points: [SeekPoint]) -> SeekPoint? {
+        guard points.count > 1, points[1].frame <= frame else { return nil }
+        var (low, high) = (1, points.count)
+        while low + 1 < high {
+            let mid = (low + high) >> 1
+            if points[mid].frame <= frame {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return points[low]
     }
 
     /// Hands the decoder back to the packets listed from the start
@@ -426,22 +446,26 @@ final class Track {
 
     private func byteOffset(for codecFrame: Int64, in packets: PacketIndex) -> Int64? {
         guard codecFrame >= packets.firstFrame, codecFrame < packets.firstFrame + packets.frames, packets.count > 0 else { return nil }
-        if byteCursor.firstFrame != packets.firstFrame || byteCursor.index >= packets.count || codecFrame < byteCursor.startFrame {
-            byteCursor = (packets.firstFrame, 0, packets.firstFrame)
-        }
-        var index = byteCursor.index
-        var frame = byteCursor.startFrame
-        while index < packets.count {
-            let entry = packets[index]
-            let end = frame + Int64(entry.frames)
-            if codecFrame < end {
-                byteCursor = (packets.firstFrame, index, frame)
-                return Int64(entry.offset) + Int64(entry.size)
+        if byteCursor.firstFrame == packets.firstFrame, byteCursor.index < packets.count, codecFrame >= byteCursor.startFrame {
+            var index = byteCursor.index
+            var frame = byteCursor.startFrame
+            // Normal playback stays on the current or next few packets, jumping falls through to O(1) index lookup
+            let limit = min(index + 8, packets.count)
+            while index < limit {
+                let entry = packets[index]
+                let end = frame + Int64(entry.frames)
+                if codecFrame < end {
+                    byteCursor = (packets.firstFrame, index, frame)
+                    return Int64(entry.offset) + Int64(entry.size)
+                }
+                frame = end
+                index += 1
             }
-            frame = end
-            index += 1
         }
-        return nil
+        guard let found = packets.packet(holding: codecFrame) else { return nil }
+        byteCursor = (packets.firstFrame, found.index, found.start)
+        let entry = packets[found.index]
+        return Int64(entry.offset) + Int64(entry.size)
     }
 
     /// Complete once every byte has been both downloaded and read by the container
