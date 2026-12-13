@@ -73,7 +73,7 @@ extension PlayerControllerTests {
         rig.player.onTick()
         await rig.settle()
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
-        #expect(rig.audio.nextTransition == .crossfade(6))
+        #expect(rig.audio.nextTransition == .crossfade(6, .equalPower))
     }
 
     @Test func prefetchNextWaitsForSettleDelayAndCancelsOnSkip() async throws {

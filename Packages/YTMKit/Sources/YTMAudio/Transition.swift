@@ -1,8 +1,8 @@
 /// How the next item follows the current one
 public enum Transition: Equatable, Sendable {
     case gapless
-    /// A fade of this many seconds
-    case crossfade(Double)
+    /// A fade of this many seconds, along this curve
+    case crossfade(Double, FadeCurve)
     /// A blend planned from both items' sound
     case automix
 
@@ -11,11 +11,20 @@ public enum Transition: Equatable, Sendable {
     public var reach: Double {
         switch self {
         case .gapless: 0
-        case .crossfade(let seconds): seconds + AudioPlayer.silenceTrimSeconds
+        case .crossfade(let seconds, _): seconds + AudioPlayer.silenceTrimSeconds
         // Room for the longest blend and the music before it, and for the beat model to answer for both songs
         case .automix: Automix.tailSeconds + AudioPlayer.silenceTrimSeconds + PlaybackEngine.beatModelSeconds
         }
     }
+}
+
+/// How a plain crossfade trades one item's level for the other's
+public enum FadeCurve: Equatable, Sendable {
+    /// Keeps the sum about as loud throughout
+    case equalPower
+    case linear
+    /// Eases in and out, an S-curve
+    case smooth
 }
 
 /// Where the two songs of a blend are sung, in song seconds, by their timed lyrics, nil where unknown, only Automix

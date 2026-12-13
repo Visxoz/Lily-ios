@@ -25,23 +25,35 @@ struct StereoTests {
         #expect(run(&stereo, (0.5, 0.25)) == [0.375, 0.375])
     }
 
-    @Test(arguments: [(0, [1, 1]), (-1, [1, 0]), (1, [0, 1]), (0.5, [0.5, 1]), (-0.25, [1, 0.75])] as [(Float, [Float])])
-    func balanceLowersTheOtherSide(balance: Float, gains: [Float]) {
-        var stereo = Stereo()
-        stereo.balance = balance
-        #expect(run(&stereo, (1, 1)) == gains)
+    @Test func balanceMovesTheSoundAndKeepsItsPower() {
+        let root2 = Float(2).squareRoot()
+        let ends: [(Float, [Float])] = [(0, [1, 1]), (-1, [root2, 0]), (1, [0, root2])]
+        for (balance, gains) in ends {
+            let sides = Stereo.sides(balance)
+            #expect([sides.left, sides.right] == gains, "exact at the centre and either end, \(balance)")
+        }
+        for balance: Float in [-0.75, -0.25, 0.5, 0.9] {
+            var stereo = Stereo()
+            stereo.balance = balance
+            let gains = run(&stereo, (1, 1))
+            #expect(abs(gains[0] * gains[0] + gains[1] * gains[1] - 2) < 1e-5, "\(balance): \(gains)")
+            #expect((gains[0] < gains[1]) == (balance > 0), "\(balance): \(gains)")
+        }
     }
 
     @Test func crossfeedKeepsTheCentreAndLeaksTheSides() {
         var stereo = Stereo()
-        stereo.crossfeed = true
+        stereo.crossfeed = 0.373_3
         let centre = run(&stereo, (0.5, 0.5))
         #expect(abs(centre[0] - 0.5) < 1e-6 && abs(centre[1] - 0.5) < 1e-6, "\(centre)")
 
-        // A steady sound on the left alone is low enough to be fed across.
-        let side = run(&stereo, (0.5, 0))
-        let feed = 20 * log10(side[1] / side[0])
-        #expect(abs(feed + 4.5) < 0.05, "\(feed) dB")
+        // A steady sound on the left alone is low enough to be fed across, at each strength's level.
+        for (crossfeed, db): (Float, Float) in [(0.250_9, -9.5), (0.414_5, -3), (0.373_3, -4.5)] {
+            stereo.crossfeed = crossfeed
+            let side = run(&stereo, (0.5, 0))
+            let feed = 20 * log10(side[1] / side[0])
+            #expect(abs(feed - db) < 0.05, "\(crossfeed): \(feed) dB")
+        }
 
         // Highs stay where they are.
         var left = (0..<9_600).map { Float($0 % 2 == 0 ? 0.5 : -0.5) }

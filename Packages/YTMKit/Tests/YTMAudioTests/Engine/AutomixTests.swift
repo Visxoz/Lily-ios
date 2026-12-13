@@ -174,7 +174,10 @@ func voices(_ last: Double, _ first: Double) -> Automix.Voices {
     Automix.Voices(last: last * Fixtures.rate, first: first * Fixtures.rate, timed: true)
 }
 
-private let styles: [Automix.Style] = [.crossfade, .blend(trade: (2_000, 500)), .sweep(skew: false), .sweep(skew: true), .echo(beat: 1_100)]
+private let styles: [Automix.Style] = [
+    .crossfade, .blend(trade: nil), .blend(trade: (2_000, 500)), .sweep(skew: false), .sweep(skew: true), .echo(beat: 1_100), .fade(.linear),
+    .fade(.smooth),
+]
 
 struct AutomixTests {
     @Test func leavesATempoThatWanders() {

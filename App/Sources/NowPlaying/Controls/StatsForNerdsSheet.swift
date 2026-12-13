@@ -136,7 +136,7 @@ struct StatsForNerdsSheet: View {
     private static func stereo(_ settings: Settings) -> String {
         var effects: [String] = []
         if settings.widen { effects.append(String(localized: "Wide stereo")) }
-        if settings.crossfeed { effects.append(String(localized: "Crossfeed")) }
+        if settings.crossfeed != .off { effects.append(String(localized: "Crossfeed")) }
         if settings.mono { effects.append(String(localized: "Mono")) }
         if settings.balance != 0 { effects.append(SoundSettings.balanceDetail(settings.balance)) }
         return effects.isEmpty ? String(localized: "Off") : effects.formatted(.list(type: .and))

@@ -222,7 +222,13 @@ struct PlayerSettingsTests {
         #expect(rig.audio.next == nil, "queued with the old length, so dropped")
         await rig.tick(at: 186)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
-        #expect(rig.audio.nextTransition == .crossfade(3))
+        #expect(rig.audio.nextTransition == .crossfade(3, .equalPower))
+
+        rig.settings.value.crossfadeCurve = .smooth
+        rig.player.apply(rig.settings.value)
+        #expect(rig.audio.next == nil, "queued with the old curve, so dropped")
+        await rig.tick(at: 187)
+        #expect(rig.audio.nextTransition == .crossfade(3, .smooth))
     }
 
     @Test func unpluggingTheDevicePlayingPauses() async throws {

@@ -21,6 +21,14 @@ struct SoundSettings: View {
         SettingRow(label: "Reverb", detail: "Plays the music as if in a room, a hall or a cathedral.") {
             ChoiceMenu(label: "Reverb", choices: Reverb.allCases.map { ($0, "\($0.name)") }, selection: $settings.value.reverb)
         }
+        if settings.value.reverb != .off {
+            let mix = Double(settings.value.reverbMix).formatted(.percent.precision(.fractionLength(0)))
+            SettingRow(label: "Reverb mix", detail: "\(mix)") {
+                BarSlider(value: Double(settings.value.reverbMix), valueText: mix, changed: setReverbMix, committed: setReverbMix)
+                    .frame(width: 160)
+                    .accessibilityLabel("Reverb mix")
+            }
+        }
         SettingSection(title: "Stereo") {
             let balance = Self.balanceDetail(settings.value.balance)
             SettingRow(label: "Balance", detail: "\(balance)", keywords: "left right pan") {
@@ -32,11 +40,9 @@ struct SoundSettings: View {
                 label: "Wide stereo", detail: "Spreads the sound further out to each side, keeping the bass centred.",
                 isOn: $settings.value.widen
             )
-            ToggleRow(
-                label: "Crossfeed",
-                detail: "For headphones: blends a little of each side into the other, as speakers do.",
-                isOn: $settings.value.crossfeed
-            )
+            SettingRow(label: "Crossfeed", detail: "For headphones: blends a little of each side into the other, as speakers do.") {
+                ChoiceMenu(label: "Crossfeed", choices: Crossfeed.allCases.map { ($0, "\($0.name)") }, selection: $settings.value.crossfeed)
+            }
             ToggleRow(label: "Mono", detail: "Both sides in each ear, for listening with one earbud.", isOn: $settings.value.mono)
         }
     }
@@ -48,6 +54,13 @@ struct SoundSettings: View {
         let snapped: Float = abs(balance) < 0.05 ? 0 : balance
         guard app.settings.value.balance != snapped else { return }
         app.settings.value.balance = snapped
+    }
+
+    /// Whole percents, as for the balance.
+    private func setReverbMix(_ fraction: Double) {
+        let mix = (Float(fraction) * 100).rounded() / 100
+        guard app.settings.value.reverbMix != mix else { return }
+        app.settings.value.reverbMix = mix
     }
 
     static func balanceDetail(_ balance: Float) -> String {

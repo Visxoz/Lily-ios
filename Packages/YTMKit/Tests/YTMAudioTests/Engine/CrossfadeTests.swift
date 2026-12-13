@@ -3,9 +3,11 @@ import Testing
 @testable import YTMAudio
 
 struct CrossfadeTests {
-    private func crossfaded(_ incoming: [Float]?, _ outgoing: [Float]?, gains: (Float, Float) = (1, 1)) -> [Float] {
+    private func crossfaded(
+        _ incoming: [Float]?, _ outgoing: [Float]?, gains: (Float, Float) = (1, 1), style: Automix.Style = .crossfade
+    ) -> [Float] {
         let length = incoming?.count ?? outgoing?.count ?? 0
-        let mixer = Automix.Mixer(frames: length, style: .crossfade, rate: Fixtures.rate)
+        let mixer = Automix.Mixer(frames: length, style: style, rate: Fixtures.rate)
         let out = mixer.mixed(incoming.map(StereoBuffer.init), outgoing.map(StereoBuffer.init), gains: gains)
         #expect(out.left == out.right, "channels fade together")
         return out.left
@@ -18,6 +20,36 @@ struct CrossfadeTests {
         // Uncorrelated tracks sum by power, so the curves' squares sum to 1
         #expect(abs(samples[500] - Float(sin(angle) + cos(angle))) < 1e-6)
         #expect(samples[999] > 0.99 && samples[999] < 1.01, "ends near the incoming item alone")
+    }
+
+    @Test func crossfadeCurvesMeetHalfwayAndKeepTheirShape() {
+        let curves: [FadeCurve] = [.equalPower, .linear, .smooth]
+        for curve in curves {
+            let start = Automix.faded(curve, 0)
+            #expect(start.rise == 0 && start.fall == 1, "\(curve)")
+            let end = Automix.faded(curve, 1)
+            #expect(end.rise == 1 && abs(end.fall) < 1e-6, "\(curve)")
+            let half = Automix.faded(curve, 0.5)
+            #expect(abs(half.rise - half.fall) < 1e-6, "\(curve)")
+        }
+        // Equal power keeps the power whole; the others keep the level whole.
+        for t: Float in [0.1, 0.3, 0.7] {
+            let power = Automix.faded(.equalPower, t)
+            #expect(abs(power.rise * power.rise + power.fall * power.fall - 1) < 1e-5)
+            for curve in curves.dropFirst() {
+                let level = Automix.faded(curve, t)
+                #expect(abs(level.rise + level.fall - 1) < 1e-6, "\(curve) at \(t)")
+            }
+        }
+        // The S-curve starts and ends gentler than a straight line.
+        #expect(Automix.faded(.smooth, 0.1).rise < Automix.faded(.linear, 0.1).rise)
+        #expect(Automix.faded(.smooth, 0.9).rise > Automix.faded(.linear, 0.9).rise)
+
+        // And the mixer follows the curve asked for, where equal power would sum to √2 midway.
+        let ones = [Float](repeating: 1, count: 1_000)
+        for curve: FadeCurve in [.linear, .smooth] {
+            #expect(abs(crossfaded(ones, ones, style: .fade(curve))[500] - 1) < 1e-6, "\(curve)")
+        }
     }
 
     @Test func fadesOutOverSilenceOnceTheIncomingItemEnds() {

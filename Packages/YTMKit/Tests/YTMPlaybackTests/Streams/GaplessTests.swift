@@ -26,21 +26,21 @@ struct GaplessTests {
 
     @Test func queuesEarlierByTheFadeAndTheSilenceItMayCut() {
         #expect(GaplessScheduler.lead(.gapless, speed: 1) == 15)
-        #expect(GaplessScheduler.lead(.crossfade(6), speed: 1) == 25)
-        #expect(GaplessScheduler.lead(.crossfade(12), speed: 1) == 31, "the longest fade offered")
+        #expect(GaplessScheduler.lead(.crossfade(6, .equalPower), speed: 1) == 25)
+        #expect(GaplessScheduler.lead(.crossfade(12, .smooth), speed: 1) == 31, "the longest fade offered")
         #expect(GaplessScheduler.lead(.automix, speed: 1) == 59, "the outgoing window, its sound end and the beat model's answer")
-        #expect(abs(GaplessScheduler.lead(.crossfade(6), speed: 1.2) - 28) < 1e-9, "only opening the next takes clock time")
+        #expect(abs(GaplessScheduler.lead(.crossfade(6, .equalPower), speed: 1.2) - 28) < 1e-9, "only opening the next takes clock time")
     }
 
     @Test func queuesTheNextSongOnceNearTheEnd() {
         var scheduler = GaplessScheduler()
         let (a, b) = (song("a"), song("b"))
         func plan(at position: Double) -> (stale: Bool, due: (id: String, transition: Transition)?) {
-            scheduler.plan(position: position, duration: 200, started: true, current: a, next: b, transition: .crossfade(6), speed: 1)
+            scheduler.plan(position: position, duration: 200, started: true, current: a, next: b, transition: .crossfade(6, .equalPower), speed: 1)
         }
         #expect(plan(at: 170).due == nil, "too early, even with a fade")
         #expect(plan(at: 176).due?.id == "b")
-        #expect(plan(at: 176).due?.transition == .crossfade(6), "songs of different albums fade")
+        #expect(plan(at: 176).due?.transition == .crossfade(6, .equalPower), "songs of different albums fade")
         scheduler.markTried("b")
         #expect(plan(at: 190).due == nil, "a failed attempt is not retried every tick")
     }
@@ -60,7 +60,8 @@ struct GaplessTests {
     @Test func loopsRepeatOneStraightOnUnderAutomix() {
         let a = song("a", album: "x", number: 3)
         #expect(GaplessScheduler.transition(.automix, from: a, to: a) == .gapless)
-        #expect(GaplessScheduler.transition(.crossfade(6), from: a, to: a) == .crossfade(6), "a fade the user picked stays")
+        let crossfade = Transition.crossfade(6, .smooth)
+        #expect(GaplessScheduler.transition(crossfade, from: a, to: a) == crossfade, "a fade the user picked stays")
         #expect(GaplessScheduler.transition(.automix, from: a, to: song("b")) == .automix)
     }
 }

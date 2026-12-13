@@ -249,9 +249,11 @@ enum Automix {
         case sweep(skew: Bool)
         /// The outgoing item's last beats replaced by echoes of the first, `beat` frames apart, under the incoming
         case echo(beat: Int)
+        /// A plain crossfade along this curve, for skips, fallbacks and the crossfade setting
+        case fade(FadeCurve)
 
-        /// A crossfade's, equal-power curves alone
-        static let crossfade = Style.blend(trade: nil)
+        /// A skip's or fallback's crossfade, equal-power curves alone
+        static let crossfade = Style.fade(.equalPower)
     }
 
     /// A planned blend of `frames` output frames from tail frame `start`, through two decks or as they are, mixed in
@@ -335,6 +337,7 @@ enum Automix {
         case .blend(let trade): trade == nil ? "blend" : "blend, bass traded"
         case .sweep(let skew): skew ? "skewed sweep" : "sweep"
         case .echo: "echo out"
+        case .fade: "crossfade"
         }
         let line = String(
             format: "Automix: %@, %@ BPM into %@ BPM, %@, %@, %@ into %@ %@, room %.1f s, voices fit %@", mixed, bpm(tail.beats, nil),

@@ -47,11 +47,11 @@ extension PlaybackEngine {
         switch nextTransition {
         case .gapless:
             return
-        case .crossfade(let seconds):
+        case .crossfade(let seconds, let curve):
             guard let found = track.soundEnd(limit: limit) else { return }
             // What is scheduled already plays as it is, so a late plan shortens the fade
             let from = max(found - Int64(seconds * rate), track.position)
-            (start, length, style, decks) = (from, max(found - from, 0), .crossfade, nil)
+            (start, length, style, decks) = (from, max(found - from, 0), .fade(curve), nil)
         case .automix:
             // The model is waited for only while a blend could still start well after its answer
             let spare = Double(songLength - limit - track.position) / rate

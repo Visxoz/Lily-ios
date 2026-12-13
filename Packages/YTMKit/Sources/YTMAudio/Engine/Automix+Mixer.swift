@@ -86,6 +86,21 @@ extension Automix {
         return (sin(angle), max(cos(angle), 0))
     }
 
+    /// A plain fade's curves at `t` along `curve`; the branch is the same every frame, so it predicts free
+    @inline(__always)
+    static func faded(_ curve: FadeCurve, _ t: Float) -> (rise: Float, fall: Float) {
+        switch curve {
+        case .equalPower:
+            return equalPower(t)
+        case .linear:
+            let t = min(max(t, 0), 1)
+            return (t, 1 - t)
+        case .smooth:
+            let s = ease(t)
+            return (s, 1 - s)
+        }
+    }
+
     /// Eased from 0 to 1, so a change neither clicks nor lingers
     @inline(__always)
     private static func ease(_ s: Float) -> Float {
@@ -233,6 +248,8 @@ extension Automix {
                 state.mixSweep(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight, skewed: skewed)
             case .echo:
                 state.mixEcho(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight)
+            case .fade(let curve):
+                state.mixFade(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight, curve: curve)
             }
         }
 
@@ -325,14 +342,29 @@ extension Automix {
                         outRight[i] = sum.y
                     }
                 } else {
-                    for i in 0..<count {
-                        let fade = equalPower(Float(position + i) * step)
-                        let new = Self.sample(incoming, i)
-                        let old = Self.sample(outgoing, i)
-                        let sum = new * (fade.rise * gains.incoming.at(offset + i)) + old * (fade.fall * gains.outgoing.at(offset + i))
-                        outLeft[i] = sum.x
-                        outRight[i] = sum.y
-                    }
+                    mixFade(incoming: incoming, outgoing: outgoing, gains: gains, count: count, at: position, offset: offset, outLeft: outLeft, outRight: outRight, curve: .equalPower)
+                }
+            }
+
+            /// A plain crossfade along `curve`, nothing filtered
+            mutating func mixFade(
+                incoming: Crossfade.Channels?,
+                outgoing: Crossfade.Channels?,
+                gains: (incoming: Crossfade.Ramp, outgoing: Crossfade.Ramp),
+                count: Int,
+                at position: Int,
+                offset: Int,
+                outLeft: UnsafeMutablePointer<Float>,
+                outRight: UnsafeMutablePointer<Float>,
+                curve: FadeCurve
+            ) {
+                for i in 0..<count {
+                    let fade = faded(curve, Float(position + i) * step)
+                    let new = Self.sample(incoming, i)
+                    let old = Self.sample(outgoing, i)
+                    let sum = new * (fade.rise * gains.incoming.at(offset + i)) + old * (fade.fall * gains.outgoing.at(offset + i))
+                    outLeft[i] = sum.x
+                    outRight[i] = sum.y
                 }
             }
 
