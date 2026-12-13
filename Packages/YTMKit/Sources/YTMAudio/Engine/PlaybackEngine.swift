@@ -19,8 +19,8 @@ actor PlaybackEngine {
 
     static let bufferSeconds = 0.5
     static let aheadSeconds = 3.5
-    /// Long enough for the mixer's volume ramp to reach silence.
-    static let pauseRamp = DispatchTimeInterval.milliseconds(60)
+    /// Slack past the pause fade and the device's buffers before the output stops.
+    static let pauseRamp = DispatchTimeInterval.milliseconds(50)
     /// After this long with nothing playing, the output stops so the device can sleep.
     static let idleAfter = DispatchTimeInterval.seconds(30)
     /// Shorter idle wait for a pre-started output so a failed resolve doesn't hold hardware awake
@@ -77,6 +77,10 @@ actor PlaybackEngine {
     var skippedFrom: Track?
     /// The item heard has ended, and the next is still opening.
     var awaitingNext = false
+    /// The A-B loop in song seconds, which holds off any fade or next
+    var loop: ClosedRange<Double>?
+    /// What followed the loop's end, faded out under its start once the jump's made
+    var loopTail: LoopTail?
 
     /// Oldest first.
     var scheduled: [Scheduled] = []
@@ -113,6 +117,13 @@ actor PlaybackEngine {
         let song: Int64
         /// Its first frame on the player's timeline.
         var start: Int64 = 0
+    }
+
+    struct LoopTail {
+        let buffer: AVAudioPCMBuffer
+        var jumped = false
+        /// Frames of the fade already mixed under the loop's start
+        var faded = 0
     }
 
     init(output: Output, source: any ByteSource, cache: AudioCache.Location, events: AsyncStream<Stamped>.Continuation) {
@@ -159,12 +170,15 @@ actor PlaybackEngine {
 
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool = false, session: UInt64) {
         self.session = session
+        // Before the blend, which skips `clear`
+        loop = nil
         if blending, !paused, blend(into: item, from: seconds) { return }
         observeOutputChanges()
         clear(keeping: item)
         self.paused = paused
         pauseToken += 1
-        graph.setSilenced(paused)
+        graph.setSilenced(false)
+        graph.setPaused(paused)
         // As a pause does, so iOS stops counting a song loaded paused as playing.
         if paused { stopOutput() }
         guard let track = open(item, at: seconds, announcingStart: true) else {
@@ -186,6 +200,7 @@ actor PlaybackEngine {
     func hear(_ track: Track, from seconds: Double) {
         heard = track
         producing = track
+        loopTail = nil
         clock.pin(seconds, since: nil)
         describeHeard()
     }
@@ -203,7 +218,8 @@ actor PlaybackEngine {
         }
     }
 
-    func seek(to seconds: Double, session: UInt64) {
+    /// `joining` remakes the schedule back to back, unbroken only from the frame after the last render at 1x
+    func seek(to seconds: Double, joining: Bool = false, session: UInt64) {
         guard session == self.session, let heard else { return }
         // A seek lands in the item heard, so a next that already follows it is dropped; the controller queues it again.
         if let switched = producing, switched !== heard {
@@ -213,20 +229,54 @@ actor PlaybackEngine {
         producing = heard
         fade = nil
         plan = nil
+        // A tail already jumped would fade under the join otherwise
+        loopTail = nil
         awaitingNext = false
         heard.resetRate()
         heard.seek(to: max(seconds, 0))
         clock.pin(max(seconds, 0), since: nil)
-        restartPlayer(dropping: true)
+        if joining, joinPlayer() {
+            fill()
+        } else {
+            restartPlayer(dropping: true)
+        }
+    }
+
+    /// A loop already behind the sound jumps back at once; sound queued past a new end, or a jump the change undoes, is
+    /// made again from where it plays, as the player can't take back single buffers
+    func setLoop(_ span: ClosedRange<Double>?, session: UInt64) {
+        // A shorter one would jump back before the start's queued, over and over
+        guard session == self.session, let heard, span != loop,
+              span.map({ $0.lowerBound >= 0 && $0.upperBound - $0.lowerBound >= AudioPlayer.shortestLoop }) != false else { return }
+        loop = span
+        plan = nil
+        let sound = unrendered(heard)
+        let at = sound.map { Double($0.frame) / $0.rate } ?? clock.position()
+        if let span, at >= span.upperBound {
+            seek(to: span.lowerBound, blending: true, session: session)
+        } else if producing !== heard || fade != nil || !runsOn(heard, within: span) {
+            // As a skip's blend, off 1x held sound would double, and a deck holds frames the decoder has passed
+            let joining = sound != nil && !paused && graph.speed == 1 && fade == nil && heard.deck == nil
+            seek(to: at, joining: joining, session: session)
+        }
+    }
+
+    /// The sound queued of `track` runs on unbroken to where it decodes, short of `span`'s end
+    private func runsOn(_ track: Track, within span: ClosedRange<Double>?) -> Bool {
+        // Nothing queued, so nextBuffer meets the new end itself, unless a tail it began holds frames
+        guard let run = queuedRun(of: track) else { return loopTail == nil }
+        guard let rate = track.sampleRate else { return false }
+        return run.whole && run.end == track.position && span.map { run.end <= Int64(($0.upperBound * rate).rounded()) } != false
     }
 
     func pause() {
         paused = true
         pauseToken += 1
         let token = pauseToken
-        graph.setSilenced(true)
-        // The mixer's ramp must pass the time-pitch before the output stops, or it clicks
-        queue.asyncAfter(deadline: .now() + pauseRamp + graph.held / graph.speed) { [weak self] in
+        graph.setPaused(true)
+        let quiet = mach_absolute_time() + AVAudioTime.hostTime(forSeconds: PauseFade.seconds)
+        // Past the time-pitch, so a buffer for the fade to start and one to play out, long on a locked phone
+        queue.asyncAfter(deadline: .now() + PauseFade.seconds + 2 * graph.renderSeconds + pauseRamp) { [weak self] in
             guard let self else { return }
             self.assumeIsolated { engine in
                 guard engine.paused, engine.pauseToken == token else { return }
@@ -235,7 +285,10 @@ actor PlaybackEngine {
                 if engine.heard == nil {
                     engine.stopOutputWhenIdle(after: engine.prepareIdleAfter)
                 } else {
+                    // Back to where the fade went quiet, so resume skips none of the silence drained since
+                    let faded = engine.clock.position(at: quiet)
                     engine.stopOutput(unlessInterrupted: true)
+                    engine.clock.pin(faded, since: nil)
                 }
             }
         }
@@ -245,7 +298,7 @@ actor PlaybackEngine {
     func resume() {
         paused = false
         pauseToken += 1
-        graph.setSilenced(false)
+        graph.setPaused(false)
         if heard != nil, !graph.engine.isRunning {
             // The output stopped while paused, idle or interrupted and took the player's schedule with it, so it is
             // remade from where the sound stopped.
@@ -277,7 +330,7 @@ actor PlaybackEngine {
         graph.setEqualiser(enabled: enabled, gains: gains)
     }
 
-    func setStereo(crossfeed: Bool, widen: Bool, mono: Bool, balance: Float) {
+    func setStereo(crossfeed: Float, widen: Bool, mono: Bool, balance: Float) {
         graph.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance)
     }
 
@@ -291,6 +344,11 @@ actor PlaybackEngine {
     /// Live between presets, on or off rewires as a speed to or from 1x does
     func setReverb(_ preset: AVAudioUnitReverbPreset?) {
         if graph.setReverb(preset) { carryOnRewired() }
+    }
+
+    /// Always live, as it never rewires
+    func setReverbMix(_ mix: Float) {
+        graph.setReverbMix(mix)
     }
 
     private func carryOnRewired() {

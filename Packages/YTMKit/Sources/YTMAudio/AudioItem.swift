@@ -77,4 +77,6 @@ public enum AudioEvent: Sendable, Equatable {
     case buffering(Bool)
     /// A seek in the current item dropped the next one, which had already started following it; queue it again.
     case nextDropped
+    /// The item ended before this loop's start, so the loop's gone
+    case loopDropped(ClosedRange<Double>)
 }

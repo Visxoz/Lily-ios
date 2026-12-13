@@ -43,6 +43,11 @@ extension PlayerController {
             publishPlayback()
         case .nextDropped:
             gapless.unqueue(into: &prefetcher)
+        case .loopDropped(let span):
+            // Not one set since it went
+            guard span == loop else { return }
+            (loopStart, loopEnd) = (nil, nil)
+            armSegmentSkip(at: currentTime)
         }
     }
 

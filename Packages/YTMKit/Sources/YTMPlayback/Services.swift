@@ -48,7 +48,7 @@ extension YTMusic: MusicService {
     var bufferedFraction: Double { get }
     var equaliser: (enabled: Bool, gains: [Float]) { get set }
     var normalise: Float? { get set }
-    var crossfeed: Bool { get set }
+    var crossfeed: Float { get set }
     var widen: Bool { get set }
     var mono: Bool { get set }
     var balance: Float { get set }
@@ -60,6 +60,7 @@ extension YTMusic: MusicService {
     var fade: Float { get set }
     var speed: Double { get set }
     var reverb: AVAudioUnitReverbPreset? { get set }
+    var reverbMix: Float { get set }
     func play(_ item: AudioItem, from seconds: Double, paused: Bool, blending: Bool)
     func setNext(_ item: AudioItem?, _ transition: Transition, sung: Sung)
     func updateNextSung(_ sung: Sung)
@@ -68,6 +69,7 @@ extension YTMusic: MusicService {
     func resume()
     func stop(keepingOutput: Bool)
     func seek(to seconds: Double, blending: Bool)
+    func setLoop(_ span: ClosedRange<Double>?)
     func prepare()
     func rebuild()
     nonisolated func cachedRecords(prefix: String) async -> [Data]

@@ -165,7 +165,8 @@ extension PlayerController {
     func armSegmentSkip(at position: Double) {
         skipping.timer?.cancel()
         skipping.timer = nil
-        guard isAdvancing, let segment = segments.first(where: { position < min($0.start + Self.segmentReach, $0.end) && !skipping.passed.contains($0.start) })
+        // A loop over a part would only jump out of it
+        guard isAdvancing, loop == nil, let segment = segments.first(where: { position < min($0.start + Self.segmentReach, $0.end) && !skipping.passed.contains($0.start) })
         else { return }
         let wait = (segment.start - position) / max(audio.speed, 0.1)
         guard wait > 0 else { return skipSegment(segment) }

@@ -134,4 +134,55 @@ struct PlayerSegmentsTests {
         #expect(rig.player.segments.map(\.start) == [5, 180])
         #expect(rig.player.segments.map(\.end) == [15, 200])
     }
+
+    @Test func partsAreNotSkippedWhileLooping() async {
+        let rig = await started()
+        rig.music.set { $0.segments["v"] = [SkipSegment(category: .musicOfftopic, start: 100, end: 110, length: nil)] }
+        await rig.play([song("v", video: true)])
+        await rig.settle()
+        rig.player.setLoop(start: 90, end: 120)
+        await rig.tick(at: 100.5)
+        #expect(rig.audio.seeks.isEmpty, "the loop runs over the part")
+        rig.player.setLoop(start: nil, end: nil)
+        #expect(rig.audio.seeks == [110], "cleared, the part is skipped again")
+        #expect(rig.audio.loops == [90...120, nil])
+    }
+
+    @Test func aLoopNeedsAnEndAndTwoSeconds() async {
+        let rig = await started()
+        await rig.play(songs("a"))
+        var toasts = rig.player.toasts.makeAsyncIterator()
+        rig.player.setLoop(start: 10, end: 11)
+        #expect(rig.player.loop == nil && rig.audio.loops.isEmpty, "too short")
+        #expect(await toasts.next() == "A loop's end needs to be at least 2 seconds after its start")
+        rig.player.setLoop(start: 10, end: nil)
+        #expect(rig.player.loopStart == 10 && rig.player.loop == nil, "a start alone doesn't lap")
+        rig.player.setLoop(start: nil, end: 2)
+        #expect(rig.player.loop == 0...2, "with no start it laps from the song's")
+    }
+
+    @Test func aLoopTheEngineDropsIsCleared() async {
+        let rig = await started()
+        await rig.play(songs("a"))
+        rig.player.setLoop(start: 10, end: 30)
+        rig.player.handle(.loopDropped(5...30))
+        #expect(rig.player.loop == 10...30, "one set since stays")
+        rig.player.handle(.loopDropped(10...30))
+        #expect(rig.player.loop == nil && rig.player.loopStart == nil)
+    }
+
+    @Test func aNewSongClearsTheLoopAndAReloadSendsItAgain() async throws {
+        let rig = await started()
+        await rig.play(songs("a", "b"))
+        rig.player.setLoop(start: 10, end: 30)
+        rig.audio.currentTime = 1
+        rig.player.previous()
+        await rig.settle()
+        try #require(rig.audio.played.count == 2, "a restart this early loads the song again")
+        #expect(rig.audio.loops == [10...30, 10...30], "the load dropped the engine's")
+        #expect(rig.player.loop == 10...30)
+        rig.player.next()
+        await rig.settle()
+        #expect(rig.player.loop == nil && rig.player.loopStart == nil)
+    }
 }

@@ -74,6 +74,22 @@ enum Crossfade {
         vDSP_vrampmul(channels.right, 1, &start, &step, out[1] + offset, 1, vDSP_Length(count))
     }
 
+    /// Fades `tail` out under `out` with equal power over `length` frames, `out` starting `offset` frames in; past
+    /// the tail's `frames` it's silence
+    static func fadeUnder(
+        _ tail: Channels, frames: Int, into out: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, over length: Int, at offset: Int
+    ) {
+        for frame in 0..<count {
+            let at = offset + frame
+            let (rise, fall) = Automix.equalPower(Float(at) / Float(length))
+            out[0][frame] *= rise
+            out[1][frame] *= rise
+            guard at < frames else { continue }
+            out[0][frame] += tail.left[at] * fall
+            out[1][frame] += tail.right[at] * fall
+        }
+    }
+
     /// The sound after a start, seek or stall would otherwise step in and click
     static func fadeIn(_ out: UnsafePointer<UnsafeMutablePointer<Float>>, count: Int, over length: Int) {
         let frames = min(count, length)

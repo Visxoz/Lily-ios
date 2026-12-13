@@ -18,6 +18,9 @@ struct Scrubber: View {
         // Sorted, as the gaps are cut in order
         let edges: [Double] = chapters.map(\.start) + segments.flatMap { [$0.start, $0.end] }
         let marks: [Double] = edges.map { $0 / length }.filter { $0 > 0 && $0 < 1 }.sorted()
+        // A start alone shows as one tick
+        let span = player.loop ?? player.loopStart.map { $0...$0 }
+        let loop = length > 0 ? span.map { min($0.lowerBound / length, 1)...min($0.upperBound / length, 1) } : nil
         Playhead(interval: 0.25, held: scrubbing != nil) { time in
             let position = scrubbing.map { $0 * length } ?? time
             let played = Formatting.duration(Int(position))
@@ -29,6 +32,9 @@ struct Scrubber: View {
                     buffered: player.bufferedFraction,
                     marks: marks,
                     valueText: chapter.map { String(localized: "\(played) of \(total), \($0)") } ?? String(localized: "\(played) of \(total)"),
+                    loop: loop,
+                    // 5 s a swipe whatever the length, the bar's off at 0
+                    step: length > 0 ? 5 / length : 0.05,
                     changed: { scrubbing = $0 }
                 ) { fraction in
                     player.seek(to: fraction * length)

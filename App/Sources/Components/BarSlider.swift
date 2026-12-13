@@ -11,6 +11,10 @@ struct BarSlider: View {
     var marks: [Double] = []
     /// Read by VoiceOver in place of the percentage.
     var valueText: String?
+    /// Between 0 and 1, tinted with a tick at each edge
+    var loop: ClosedRange<Double>?
+    /// One swipe of VoiceOver's adjust.
+    var step = 0.05
     let changed: (Double) -> Void
     let committed: (Double) -> Void
 
@@ -26,8 +30,6 @@ struct BarSlider: View {
     static let touchHeight: CGFloat = 32
     static let barHeight: CGFloat = 4
     private static let knob: CGFloat = 12
-    /// One swipe of VoiceOver's adjust.
-    private static let step = 0.05
 
     var body: some View {
         let shown = min(max(value, 0), 1)
@@ -65,8 +67,8 @@ struct BarSlider: View {
         .accessibilityValue(valueText.map { Text($0) } ?? Text(shown, format: .percent.precision(.fractionLength(0))))
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: committed(min(shown + Self.step, 1))
-            case .decrement: committed(max(shown - Self.step, 0))
+            case .increment: committed(min(shown + step, 1))
+            case .decrement: committed(max(shown - step, 0))
             @unknown default: break
             }
         }
@@ -96,6 +98,15 @@ struct BarSlider: View {
                 .fill(dragging ? theme.accent : theme.text)
                 // Scaled rather than resized, so a moving bar never lays out.
                 .scaleEffect(x: shown, anchor: .leading)
+            if let loop {
+                // Over the fill, so the part already played still shows it
+                Rectangle()
+                    .fill(theme.accent.opacity(0.35))
+                    .frame(width: width * (loop.upperBound - loop.lowerBound))
+                    .overlay(alignment: .leading) { Rectangle().fill(theme.accent).frame(width: 2) }
+                    .overlay(alignment: .trailing) { Rectangle().fill(theme.accent).frame(width: 2) }
+                    .offset(x: width * loop.lowerBound)
+            }
         }
         .frame(height: Self.barHeight)
     }

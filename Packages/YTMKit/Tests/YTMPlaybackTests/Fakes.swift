@@ -206,7 +206,7 @@ final class FakeMusic: MusicService {
     }
 
     func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool) {
-        guard case .tracks(let token, _, _)? = page.more, let id = token.split(separator: "#").first.map(String.init),
+        guard case .tracks(let token, _, _, _)? = page.more, let id = token.split(separator: "#").first.map(String.init),
               let step = token.split(separator: "#").last.flatMap({ Int($0) }),
               case .tracks(var section)? = page.sections.first else { return (page, true) }
         log("more \(token)")
@@ -319,7 +319,7 @@ final class FakeMusic: MusicService {
     var bufferedFraction = 0.0
     var equaliser: (enabled: Bool, gains: [Float]) = (false, [])
     var normalise: Float? = 1
-    var crossfeed = false
+    var crossfeed: Float = 0
     var widen = false
     var mono = false
     var balance: Float = 0
@@ -331,6 +331,7 @@ final class FakeMusic: MusicService {
     var fade: Float = 1
     var speed = 1.0
     var reverb: AVAudioUnitReverbPreset?
+    var reverbMix: Float = 0.5
     private(set) var played: [(item: AudioItem, from: Double, paused: Bool)] = []
     private(set) var next: AudioItem?
     private(set) var warmed: [AudioItem] = []
@@ -338,6 +339,7 @@ final class FakeMusic: MusicService {
     private(set) var nextTransition = Transition.gapless
     private(set) var nextSung = Sung()
     private(set) var seeks: [Double] = []
+    private(set) var loops: [ClosedRange<Double>?] = []
     private(set) var log: [String] = []
     /// Items that blended out of the one before
     private(set) var blended: [String] = []
@@ -400,6 +402,10 @@ final class FakeMusic: MusicService {
     func seek(to seconds: Double, blending: Bool) {
         seeks.append(seconds)
         currentTime = seconds
+    }
+
+    func setLoop(_ span: ClosedRange<Double>?) {
+        loops.append(span)
     }
 
     func prepare() {

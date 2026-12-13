@@ -1,5 +1,6 @@
 import Foundation
 import os
+import YTMAudio
 import YTMCore
 
 extension ContinuousClock.Instant {
@@ -89,6 +90,23 @@ extension PlayerController {
         // Parts from where it lands play again so get skipped again
         if !skipping.passed.isEmpty { skipping.passed = skipping.passed.filter { $0 < seconds } }
         move(to: seconds)
+    }
+
+    /// Laps from `loopStart`, or the song's start, to `loopEnd` once there is one
+    public var loop: ClosedRange<Double>? {
+        loopEnd.map { (loopStart ?? 0)...$0 }
+    }
+
+    /// Nil for both clears it. Ignored while casting, and turned down with a toast for one under `AudioPlayer.shortestLoop`
+    public func setLoop(start: Double?, end: Double?) {
+        guard castLink == nil else { return }
+        guard end.map({ $0 - max(start ?? 0, 0) >= AudioPlayer.shortestLoop }) != false else {
+            say(String(localized: "A loop's end needs to be at least 2 seconds after its start"))
+            return
+        }
+        (loopStart, loopEnd) = (start.map { max($0, 0) }, end)
+        audio.setLoop(loop)
+        armSegmentSkip(at: currentTime)
     }
 
     func seekTarget(_ seconds: Double) -> Double {
@@ -357,18 +375,23 @@ extension PlayerController {
                 resolving = Task { [weak self] in
                     _ = await activating.value
                     guard let self, !Task.isCancelled, playback.generation == generation else { return }
-                    playback.itemID = item.id
-                    audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending)
+                    play(item, blending: blending)
                 }
             } else {
-                playback.itemID = item.id
-                audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending)
+                play(item, blending: blending)
             }
         } catch {
             // The old song was left sounding for the blend
             if blending { audio.stop(keepingOutput: true) }
             playbackFailed(track.title, error.message)
         }
+    }
+
+    /// A load drops the engine's loop, so one kept through a reload of the same song goes again
+    private func play(_ item: AudioItem, blending: Bool) {
+        playback.itemID = item.id
+        audio.play(item, from: resumePosition(), paused: !isPlaying, blending: blending)
+        if let loop { audio.setLoop(loop) }
     }
 
     private func resumePosition() -> Double {

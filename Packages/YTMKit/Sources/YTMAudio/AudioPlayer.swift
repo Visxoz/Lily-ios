@@ -1,10 +1,11 @@
 import AVFoundation
-import Network
 
 /// Every call returns at once; the work happens on the engine's own queue, in the order called.
 @MainActor public final class AudioPlayer {
     /// The most silence cut from either side of a blend, so a quiet passage or a hidden track is not taken for the end.
     nonisolated static let silenceTrimSeconds = 4.0
+    /// The shortest A-B loop `setLoop` takes
+    public nonisolated static let shortestLoop = 2.0
 
     /// For one consumer. Events of an item replaced by `play` or `stop` never arrive after the call.
     public let events: AsyncStream<AudioEvent>
@@ -17,8 +18,8 @@ import Network
         }
     }
 
-    /// For headphones: each side's lows fed a little into the other, as from speakers.
-    public var crossfeed = false {
+    /// For headphones: G, the share of each side's lows fed into the other, as from speakers; 0 is off.
+    public var crossfeed: Float = 0 {
         didSet { sendStereo() }
     }
 
@@ -68,8 +69,16 @@ import Network
         }
     }
 
+    /// How much of the reverb's space is heard, 0 dry to 1, with 0.5 the space's own level; clamped to that
+    public var reverbMix: Float = 0.5 {
+        didSet {
+            let mix = reverbMix
+            engine.send { $0.setReverbMix(mix) }
+        }
+    }
+
     /// The level items are normalised to, 1 for YouTube's reference loudness, 0.5 for 6 dB under, nil plays them as is
-    /// Boosts cap at 3 dB, a limiter keeps peaks under full scale, and a change reaches the playing item after the seconds already scheduled
+    /// Boosts cap at 6 dB, a limiter keeps peaks under -1 dBFS, and a change reaches the playing item after the seconds already scheduled
     public var normalise: Float? = 1 {
         didSet {
             let normalise = normalise
@@ -118,11 +127,11 @@ import Network
     private var session: UInt64 = 0
     private var currentID: String?
 
-    /// `proxies` is asked for at the first download, off the main actor.
-    public convenience init(proxies: @escaping @Sendable () -> [ProxyConfiguration]) {
+    /// `proxy` sets up the session at the first download, off the main actor.
+    public convenience init(proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
         // Unbounded until the saved settings set the cap, so a launch never trims to the default.
         let cache = AudioCache.Location(directory: AudioCache.defaultDirectory, limit: .max)
-        self.init(output: .device, source: HTTPByteSource(proxies: proxies), cache: cache)
+        self.init(output: .device, source: HTTPByteSource(proxy: proxy), cache: cache)
     }
 
     init(output: PlaybackEngine.Output, source: any ByteSource, cache: AudioCache.Location) {
@@ -210,6 +219,13 @@ import Network
     public func seek(to seconds: Double, blending: Bool = false) {
         let session = session
         engine.send { $0.seek(to: seconds, blending: blending, session: session) }
+    }
+
+    /// Laps `span` of the item playing, in song seconds, holding off the next; nil plays on. `play` drops it, and one
+    /// shorter than `shortestLoop` is ignored
+    public func setLoop(_ span: ClosedRange<Double>?) {
+        let session = session
+        engine.send { $0.setLoop(span, session: session) }
     }
 
     /// Of the sound heard; cheap enough to read every frame.

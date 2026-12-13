@@ -136,6 +136,7 @@ extension PlaybackEngine {
         plan = nil
         fade = nil
         awaitingNext = false
+        loop = nil
         resetPlayer(dropping: dropping)
     }
 }

@@ -119,6 +119,8 @@ extension PlayerController {
             stop()
         }
         castLink = link
+        // A receiver can't lap, so the loop goes with the phone's sound
+        (loopStart, loopEnd) = (nil, nil)
         castLink?.listening = Task { [weak self] in
             for await update in session.updates {
                 self?.castUpdated(update)
@@ -302,6 +304,7 @@ extension PlayerController {
         case .idle:
             switch status.idleReason {
             case .finished where link.sent.last?.entry == currentEntry:
+                endPlace()
                 next(user: false)
                 return
             case .error:
@@ -333,7 +336,10 @@ extension PlayerController {
 
     /// Moves the phone's queue on to the entry the receiver plays, without a sound here
     private func followCast(to entry: Int, at position: Double) {
-        guard let index = queue.entries.firstIndex(where: { $0.id == entry }), let track = queue.jump(to: index) else { return }
+        guard let index = queue.entries.firstIndex(where: { $0.id == entry }) else { return }
+        // The receiver moving past a song counts as finishing it, so its place goes
+        endPlace()
+        guard let track = queue.jump(to: index) else { return }
         let shown = withPickedVersion(track)
         playback.generation += 1
         playback.duration = shown.seconds

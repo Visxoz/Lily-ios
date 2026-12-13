@@ -61,13 +61,7 @@ extension PlaybackEngine {
         if let resume, frames > 0 {
             from.seek(to: Double(resume.frame) / resume.rate)
             fade = Fade(from: from, length: frames, mixer: Automix.Mixer(frames: Int(frames), style: .crossfade, rate: resume.rate))
-            // Made before the stop, so the restart is back to back
-            if let (buffer, entry) = nextBuffer() {
-                // At 1x nothing is held, and the reverb's tail rings on
-                resetPlayer(joining: true)
-                schedule(buffer, entry)
-                return true
-            }
+            if joinPlayer() { return true }
         }
         fade = nil
         resetPlayer(dropping: true)
@@ -75,7 +69,7 @@ extension PlaybackEngine {
     }
 
     /// The frame after the last render, which the device plays regardless
-    private func unrendered(_ track: Track) -> (frame: Int64, rate: Double)? {
+    func unrendered(_ track: Track) -> (frame: Int64, rate: Double)? {
         guard let rate = track.sampleRate, let (seconds, _, pace) = sounding(track) else { return nil }
         return (Int64(((seconds + graph.renderSeconds * pace) * rate).rounded()), rate)
     }

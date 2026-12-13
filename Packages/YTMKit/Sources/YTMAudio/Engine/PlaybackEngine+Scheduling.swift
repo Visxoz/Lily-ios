@@ -24,26 +24,51 @@ extension PlaybackEngine {
             if let fade {
                 return mixedBuffer(track, under: fade)
             }
-            // Automix analyses for long enough to hold up a first sound, so ones not yet kept wait for a cushion unless the track is nearly over
-            let analysed = track.analyses.tail != nil && next?.analyses.intro != nil
-            let nearEnd = track.length.map { $0 - track.position <= Int64(frames(Self.aheadSeconds)) } == true
-            if nextTransition != .automix || analysed || nearEnd || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds) {
-                planFade()
-            }
             var limit = frames(Self.bufferSeconds)
-            if let plan, plan.from === track {
-                // As it is up to the fade, so any deck joins it there
-                let left = plan.start - track.position
-                guard left > 0 else {
-                    beginFade(plan)
+            if let loop, let rate = track.sampleRate {
+                let left = Int64((loop.upperBound * rate).rounded()) - track.position
+                if left <= 0 || track.finished {
+                    // A download that died in the loop ends it so the failure's reported, not lapped over forever
+                    guard track.failure == nil || !track.finished else { return nil }
+                    // Nothing past the start ever plays, so it ends as usual rather than spinning here
+                    guard track.position > Int64((loop.lowerBound * rate).rounded()) || !track.finished else {
+                        self.loop = nil
+                        loopTail = nil
+                        emit(.loopDropped(loop))
+                        continue
+                    }
+                    // Past the end with no tail begun, a seek overshot it, so the restart fades in instead; a begun one waited on the file
+                    if left == 0 || track.finished || loopTail?.jumped == false {
+                        guard decodeTail(track) else { return nil }
+                    }
+                    track.seek(to: loop.lowerBound)
+                    // Nothing's queued to pin the clock back, so the time doesn't run on past the end for a buffer
+                    if track === heard, scheduled.isEmpty { clock.pin(loop.lowerBound, since: nil) }
+                    loopTail?.jumped = true
                     continue
                 }
                 limit = min(limit, Int(left))
+            } else {
+                // Automix analyses for long enough to hold up a first sound, so ones not yet kept wait for a cushion unless the track is nearly over
+                let analysed = track.analyses.tail != nil && next?.analyses.intro != nil
+                let nearEnd = track.length.map { $0 - track.position <= Int64(frames(Self.aheadSeconds)) } == true
+                if nextTransition != .automix || analysed || nearEnd || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds) {
+                    planFade()
+                }
+                if let plan, plan.from === track {
+                    // As it is up to the fade, so any deck joins it there
+                    let left = plan.start - track.position
+                    guard left > 0 else {
+                        beginFade(plan)
+                        continue
+                    }
+                    limit = min(limit, Int(left))
+                }
             }
             if let made = decodedBuffer(track, frames: limit) {
                 return made
             }
-            guard track.finished, followOn() else { return nil }
+            guard track.finished, loop != nil || followOn() else { return nil }
         }
         return nil
     }
@@ -51,8 +76,26 @@ extension PlaybackEngine {
     private func decodedBuffer(_ track: Track, frames limit: Int) -> (AVAudioPCMBuffer, Scheduled)? {
         guard case .frames = track.supply(), let (buffer, out) = Self.buffer(track, frames: limit) else { return nil }
         let first = track.position
+        let filled = decode(track, into: out, from: 0, to: limit)
+        guard filled > 0 else { return nil }
+        if let tail = loopTail, tail.jumped, let held = tail.buffer.floatChannelData {
+            let length = frames(Self.fadeInSeconds)
+            let count = min(filled, length - tail.faded)
+            Crossfade.fadeUnder(
+                (UnsafePointer(held[0]), UnsafePointer(held[1])), frames: Int(tail.buffer.frameLength), into: out, count: count, over: length, at: tail.faded
+            )
+            loopTail?.faded += count
+            if tail.faded + count >= length { loopTail = nil }
+        }
+        buffer.frameLength = AVAudioFrameCount(filled)
+        return (buffer, Scheduled(track: track, first: first, frames: filled, song: track.position - first))
+    }
+
+    /// Copies frames at the track's gain into `out` from frame `start` until `limit` or a pause in its supply,
+    /// returning where it got to
+    private func decode(_ track: Track, into out: UnsafePointer<UnsafeMutablePointer<Float>>, from start: Int, to limit: Int) -> Int {
         let gain = gainRamp(track, frames: limit)
-        var filled = 0
+        var filled = start
         while filled < limit, case .frames(let count) = track.supply(), let channels = track.channels {
             let taken = min(count, limit - filled)
             Crossfade.copy(channels, gain: gain, count: taken, into: out, at: filled)
@@ -60,9 +103,22 @@ extension PlaybackEngine {
             filled += taken
         }
         track.gain = gain.at(filled)
-        guard filled > 0 else { return nil }
-        buffer.frameLength = AVAudioFrameCount(filled)
-        return (buffer, Scheduled(track: track, first: first, frames: filled, song: track.position - first))
+        return filled
+    }
+
+    /// The fade's length of what follows the loop's end, so the jump back fades it out rather than clicking; false
+    /// while it waits on the file, silence once the item's ended
+    private func decodeTail(_ track: Track) -> Bool {
+        let length = frames(Self.fadeInSeconds)
+        if loopTail == nil {
+            // Without room for one, it jumps unfaded
+            guard let (buffer, _) = Self.buffer(track, frames: length) else { return true }
+            loopTail = LoopTail(buffer: buffer)
+        }
+        guard let tail = loopTail?.buffer, let out = tail.floatChannelData else { return true }
+        let filled = decode(track, into: UnsafePointer(out), from: Int(tail.frameLength), to: length)
+        tail.frameLength = AVAudioFrameCount(filled)
+        return filled == length || track.finished
     }
 
     /// Counts as the incoming item's buffer: the switch is heard as the fade starts.
@@ -113,9 +169,9 @@ extension PlaybackEngine {
         return (buffer, Scheduled(track: track, first: first, frames: filled, song: track.position - first))
     }
 
-    /// The most a quiet track is turned up, +3 dB, as its peaks are unknown and quiet tracks are often the
-    /// dynamic ones; the sound unit's limiter catches the rest.
-    static let maxBoost: Float = 1.412_537_5
+    /// The most a quiet track is turned up, +6 dB, as its peaks are unknown and quiet tracks are often the
+    /// dynamic ones; the sound unit's lookahead limiter catches the rest.
+    static let maxBoost: Float = 1.995_262_3
 
     /// The gain played for a track whose loudness correction is `gain`. The cap comes after the level, so Quiet
     /// turns up as far as Normal does.
@@ -232,7 +288,8 @@ extension PlaybackEngine {
         if let following = scheduled.first, following.track !== done.track {
             crossed(into: following.track, first: following.first)
         }
-        pinClock()
+        // Paused, the player still runs silently till its stop, and a pin then would move resume past the fade
+        if !paused { pinClock() }
         fill()
     }
 
@@ -330,6 +387,15 @@ extension PlaybackEngine {
         fill()
     }
 
+    /// Restarts on the next buffer, made before the stop so it's back to back; false with none ready
+    func joinPlayer() -> Bool {
+        guard let (buffer, entry) = nextBuffer() else { return false }
+        // At 1x nothing is held, and the reverb's tail rings on
+        resetPlayer(joining: true)
+        schedule(buffer, entry)
+        return true
+    }
+
     /// `dropping` cuts held sound and the reverb's tail, `joining` resets no sound and fades in briefly
     func resetPlayer(dropping: Bool = false, joining: Bool = false) {
         generation += 1
@@ -339,6 +405,8 @@ extension PlaybackEngine {
         playerFrames = 0
         playerRunning = false
         fadeInNext = joining ? Self.joinFadeInSeconds : Self.fadeInSeconds
+        // Its jump goes with the queue, the restart fading in instead
+        loopTail = nil
         if !joining { graph.resetSound(dropping: dropping) }
         // Nothing left to blend out of
         skippedFrom?.cancel()
@@ -364,17 +432,32 @@ extension PlaybackEngine {
 
     /// Pins the clock to `heard`'s audible frame, the rendered one less what the time-pitch holds
     func pinClock() {
-        guard let heard, let rate = heard.sampleRate,
-              let first = scheduled.first(where: { $0.track === heard }),
-              let last = scheduled.last(where: { $0.track === heard }) else { return }
-        let start = Double(first.first) / rate
-        let end = Double(last.first + last.song) / rate
+        guard let heard, let rate = heard.sampleRate, let run = queuedRun(of: heard) else { return }
+        let start = Double(run.first) / rate
+        let end = Double(run.end) / rate
         guard let (seconds, hostTime, pace) = sounding(heard) else {
             let current = clock.position()
             clock.pin(current > end + 1 ? start : min(current, end), since: nil)
             return
         }
         clock.pin(seconds, since: hostTime, limit: end, pace: pace)
+    }
+
+    /// The item frames `track`'s queued sound covers up to any loop's jump back, `whole` with none after
+    func queuedRun(of track: Track) -> (first: Int64, end: Int64, whole: Bool)? {
+        var run: (first: Int64, end: Int64, whole: Bool)?
+        for entry in scheduled where entry.track === track {
+            guard let found = run else {
+                run = (entry.first, entry.first + entry.song, true)
+                continue
+            }
+            if entry.first < found.end {
+                run?.whole = false
+                break
+            }
+            run?.end = entry.first + entry.song
+        }
+        return run
     }
 
     /// `track`'s second at the last render's host time, and its song seconds per second
