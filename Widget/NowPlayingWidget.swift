@@ -11,7 +11,7 @@ struct NowPlayingWidget: Widget {
         .configurationDisplayName("Now Playing")
         .description("The song playing in Lily, with its controls.")
         // Extra large is iPad's alone, laid out as medium is
-        .supportedFamilies([.systemSmall, .systemMedium, .systemExtraLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -36,7 +36,7 @@ nonisolated struct NowPlayingProvider: TimelineProvider {
     private func entry(_ family: WidgetFamily) -> NowPlayingEntry {
         guard let folder = NowPlayingSnapshot.folder, let song = NowPlayingSnapshot.saved else { return NowPlayingEntry() }
         // The Lock Screen ones show no art, so they don't decode it
-        let shown = [.systemSmall, .systemMedium, .systemExtraLarge].contains(family) ? song.artwork : nil
+        let shown = [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge].contains(family) ? song.artwork : nil
         let artwork = shown.flatMap { UIImage(contentsOfFile: folder.appending(path: $0).path(percentEncoded: false)) }
         return NowPlayingEntry(song: song, artwork: artwork)
     }
@@ -90,18 +90,16 @@ struct NowPlayingView: View {
                     Spacer(minLength: 0)
                     bar(song)
                 }
+            case .systemLarge:
+                VStack(spacing: 14) {
+                    cover
+                    // Held at its natural height so the art takes only what's left
+                    details(song).fixedSize(horizontal: false, vertical: true)
+                }
             default:
                 HStack(spacing: 14) {
-                    artwork
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: 12))
-                    VStack(spacing: 0) {
-                        titles(song, font: .headline)
-                        Spacer(minLength: 0)
-                        controls(song)
-                        Spacer(minLength: 0)
-                        bar(song)
-                    }
+                    cover
+                    details(song)
                 }
             }
         } else {
@@ -140,6 +138,22 @@ struct NowPlayingView: View {
         }
         .clipped()
         .accessibilityHidden(true)
+    }
+
+    private var cover: some View {
+        artwork
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: 12))
+    }
+
+    private func details(_ song: NowPlayingSnapshot) -> some View {
+        VStack(spacing: 0) {
+            titles(song, font: .headline)
+            Spacer(minLength: 0)
+            controls(song)
+            Spacer(minLength: 0)
+            bar(song)
+        }
     }
 
     private func titles(_ song: NowPlayingSnapshot, font: Font) -> some View {
@@ -200,7 +214,7 @@ struct NowPlayingView: View {
             let span = timing.start...timing.end
             VStack(spacing: 4) {
                 progress(timing).progressViewStyle(.linear)
-                if family == .systemMedium || family == .systemExtraLarge, let total = timing.total {
+                if [.systemMedium, .systemLarge, .systemExtraLarge].contains(family), let total = timing.total {
                     HStack {
                         Text(timerInterval: span, pauseTime: timing.paused, countsDown: false)
                         Text(verbatim: total).layoutPriority(1)
