@@ -19,11 +19,15 @@ public actor CastSession {
     private var transport: String?
     public private(set) var appSession: String?
     private var mediaSession: Int?
+    /// The media session a load replaced, whose late word mustn't become the one commands name
+    private var superseded: Int?
     private var requests = 0
     /// Only a refusal of the latest load or jump counts, earlier ones were replaced on purpose
     private var loadRequest: (id: Int, jump: Bool)?
     /// Play or pause asked while a load is on its way, sent once the receiver names the new media session
     private var wanted: Bool?
+    /// A seek asked while a load is on its way, sent once the receiver names the new media session
+    private var seekWanted: Double?
     private var asked: [Int: CheckedContinuation<[Int]?, Never>] = [:]
     /// Counted rather than timed, as a clock runs on while iOS suspends Lily
     private var unanswered = 0
@@ -135,8 +139,12 @@ public actor CastSession {
     /// Replaces the receiver's queue with `items`, the first starting at `position`, sounding only if `playing`
     public func load(_ items: [CastItem], from position: Double, playing: Bool) {
         guard let transport else { return }
+        // Two loads before word of either keep the session both replaced
+        superseded = mediaSession ?? superseded
         mediaSession = nil
         wanted = nil
+        // The load carries its own start
+        seekWanted = nil
         loadRequest = (request(CastMessage.Namespace.media, Self.queueLoad(items, from: position, playing: playing), to: transport), false)
     }
 
@@ -178,7 +186,9 @@ public actor CastSession {
         wanted = media(["type": playing ? "PLAY" : "PAUSE"]) == nil ? playing : nil
     }
 
-    public func seek(to position: Double) { media(["type": "SEEK", "currentTime": position]) }
+    public func seek(to position: Double) {
+        seekWanted = media(["type": "SEEK", "currentTime": position]) == nil ? position : nil
+    }
 
     public func setVolume(_ volume: CastVolume) {
         request(CastMessage.Namespace.receiver, ["type": "SET_VOLUME", "volume": ["level": volume.level, "muted": volume.muted]], to: CastMessage.receiver)
@@ -238,6 +248,12 @@ public actor CastSession {
         latest.flatMap { $0.id == request ? $0.jump : nil }
     }
 
+    /// Whether commands should name `status`'s media session: not the replaced one ending, though a receiver
+    /// reusing its id for the new song says so by playing on under it
+    static func adopts(_ status: CastMediaStatus, superseded: Int?) -> Bool {
+        status.session != superseded || status.state != .idle
+    }
+
     private func send(_ namespace: String, _ object: [String: Any], to destination: String) {
         let message = CastMessage(destination: destination, namespace: namespace, payload: CastMessage.json(object))
         connection.send(content: message.framed, completion: .idempotent)
@@ -266,8 +282,12 @@ public actor CastSession {
             failLaunch()
         case (CastMessage.Namespace.media, "MEDIA_STATUS"):
             guard let status = CastMediaStatus(object) else { return }
-            mediaSession = status.session
-            if let wanted { setPlaying(wanted) }
+            if Self.adopts(status, superseded: superseded) {
+                mediaSession = status.session
+                superseded = nil
+                if let wanted { setPlaying(wanted) }
+                if let seekWanted { seek(to: seekWanted) }
+            }
             sink.yield(.media(status))
         case (CastMessage.Namespace.media, "QUEUE_ITEM_IDS"):
             if let request = object["requestId"] as? Int { answer(request, object["itemIds"] as? [Int]) }

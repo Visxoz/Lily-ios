@@ -45,6 +45,8 @@ struct CastLink {
     var confirmed: Int?
     /// Echoes of levels from before the finger last moved would drag the bar back
     var volumeSetAt: ContinuousClock.Instant?
+    /// The last seek until the receiver reports near it, as statuses sent before it took the seek would drag the bar back
+    var seeked: (at: ContinuousClock.Instant, to: Double)?
     /// Play or pause pressed while rejoining, sent once joined
     var wanted: Bool?
     var state = CastMediaStatus.State.idle
@@ -67,6 +69,9 @@ extension PlayerController {
     /// Songs the receiver holds past the one playing, so it plays on while iOS suspends Lily
     static let castAhead = 3
     private static let volumeSettle = Duration.seconds(1)
+    private static let seekSettle = Duration.seconds(2)
+    /// Seconds from a seek's target within which the receiver's position counts as having taken it
+    private static let seekNear = 1.0
     private nonisolated static let uncastable = YTMError(.unplayable, String(localized: "Cast devices can't play this song's stream."))
 
     /// Stops the phone's own sound and carries the song on there
@@ -173,6 +178,7 @@ extension PlayerController {
         castLink?.syncing = nil
         castLink?.resync = false
         castLink?.expecting = entry
+        castLink?.seeked = nil
         castLink?.hold(at: position, .idle)
         isBuffering = true
         // Sent once joined again
@@ -189,7 +195,8 @@ extension PlayerController {
         castLink?.loading = Task { [weak self] in
             // Paused it loads, as a jump would sound
             if let target, playing, let ids = await session.itemIDs(), ids.count == held, let self, !Task.isCancelled,
-               self.isPlaying, self.castLink?.session === session, await session.jump(to: ids[target], from: position) {
+               self.isPlaying, self.castLink?.session === session,
+               await session.jump(to: ids[target], from: self.castLink?.position ?? position) {
                 if !Task.isCancelled { self.castLink?.loading = nil }
                 return
             }
@@ -213,8 +220,8 @@ extension PlayerController {
             let items = [first] + following
             castLink?.sent = items
             castLink?.spare = []
-            // The play state now, so a pause pressed while it resolved holds
-            await session.load(items.map(\.item), from: position, playing: isPlaying)
+            // The play state and position now, so a pause or seek made while it resolved holds
+            await session.load(items.map(\.item), from: castLink?.position ?? position, playing: isPlaying)
             if !Task.isCancelled { castLink?.loading = nil }
         }
     }
@@ -241,7 +248,11 @@ extension PlayerController {
         let target = seekTarget(seconds)
         castLink?.hold(at: target, link.state)
         lastSeek = Seek(count: lastSeek.count + 1, to: target)
-        Task { await link.session.seek(to: target) }
+        // A pending load starts from the held position, as the session would drop the seek or give it to the song before
+        if link.loading == nil {
+            castLink?.seeked = (.now, target)
+            Task { await link.session.seek(to: target) }
+        }
         nowPlaying?.setPlayback(playing: isPlaying, advancing: link.state == .playing, elapsed: target)
     }
 
@@ -277,6 +288,13 @@ extension PlayerController {
         }
     }
 
+    /// Whether a status at `position` predates the receiver taking `seek`; another song's position is never stale
+    static func holdsSeek(
+        _ seek: (at: ContinuousClock.Instant, to: Double), at position: Double, otherSong: Bool, now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        !otherSong && now - seek.at < seekSettle && abs(position - seek.to) > seekNear
+    }
+
     private func castMediaChanged(_ status: CastMediaStatus) {
         guard let link = castLink, link.loading == nil else { return }
         let playing = link.sent.first { $0.item.isCurrent(in: status) }
@@ -286,7 +304,21 @@ extension PlayerController {
             guard playing?.entry == expecting || (failed && playing == nil) else { return }
             castLink?.expecting = nil
         }
-        castLink?.hold(at: status.position, status.state)
+        var position = status.position
+        if var seek = link.seeked {
+            // A seek made since the load is held by the session until this, the new song's first word, so it's sent only now
+            if link.expecting != nil {
+                seek.at = .now
+                castLink?.seeked = seek
+            }
+            // Receivers name the item only when it changes, so a status naming none is about this song
+            if Self.holdsSeek(seek, at: position, otherSong: playing.map { $0.entry != currentEntry } ?? false) {
+                position = link.now
+            } else {
+                castLink?.seeked = nil
+            }
+        }
+        castLink?.hold(at: position, status.state)
         if let playing { castLink?.confirmed = playing.entry }
         // The item changes as the receiver moves on by itself
         if let playing, playing.entry != currentEntry {
@@ -317,7 +349,7 @@ extension PlayerController {
                 break
             }
         }
-        nowPlaying?.setPlayback(playing: isPlaying, advancing: status.state == .playing, elapsed: status.position)
+        nowPlaying?.setPlayback(playing: isPlaying, advancing: status.state == .playing, elapsed: position)
         castSync()
     }
 

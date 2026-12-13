@@ -122,4 +122,14 @@ import Testing
         #expect(CastSession.refusedJump(5, latest: (6, true)) == nil, "replaced on purpose")
         #expect(CastSession.refusedJump(6, latest: nil) == nil)
     }
+
+    @Test func leavesTheReplacedMediaSessionBe() throws {
+        func status(_ session: Int, _ state: String) throws -> CastMediaStatus {
+            try #require(CastMediaStatus(["status": [["mediaSessionId": session, "playerState": state] as [String: Any]]]))
+        }
+        #expect(try !CastSession.adopts(status(4, "IDLE"), superseded: 4), "the song before ending late")
+        #expect(try CastSession.adopts(status(5, "BUFFERING"), superseded: 4), "the new song")
+        #expect(try CastSession.adopts(status(4, "PLAYING"), superseded: 4), "a receiver reusing the id")
+        #expect(try CastSession.adopts(status(4, "IDLE"), superseded: nil))
+    }
 }
