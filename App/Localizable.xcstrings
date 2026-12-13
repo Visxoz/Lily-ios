@@ -23621,66 +23621,66 @@
         }
       }
     },
-    "Experimental. Leaves out songs by artists on a community list." : {
+    "Experimental. Leaves out songs YouTube Music labels as AI, and songs by artists on a community list." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Experimentell. Lässt Titel von Künstlern auf einer Community-Liste weg."
+            "value" : "Experimentell. Lässt Titel weg, die YouTube Music als KI kennzeichnet, sowie Titel von Künstlern auf einer Community-Liste."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Experimental. Omite canciones de artistas de una lista comunitaria."
+            "value" : "Experimental. Omite canciones que YouTube Music etiqueta como IA y canciones de artistas de una lista comunitaria."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Expérimental. Exclut les morceaux des artistes figurant sur une liste communautaire."
+            "value" : "Expérimental. Exclut les morceaux que YouTube Music signale comme IA, ainsi que ceux des artistes figurant sur une liste communautaire."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sperimentale. Esclude i brani degli artisti presenti in un elenco della community."
+            "value" : "Sperimentale. Esclude i brani che YouTube Music etichetta come IA e i brani degli artisti presenti in un elenco della community."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "試験的な機能です。コミュニティのリストに載っているアーティストの曲を除外します。"
+            "value" : "試験的な機能です。YouTube MusicがAIとラベル付けした曲と、コミュニティのリストに載っているアーティストの曲を除外します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "실험적 기능입니다. 커뮤니티 목록에 있는 아티스트의 노래를 제외합니다."
+            "value" : "실험적 기능입니다. YouTube Music에서 AI로 표시한 노래와 커뮤니티 목록에 있는 아티스트의 노래를 제외합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Experimental. Deixa de fora músicas de artistas de uma lista da comunidade."
+            "value" : "Experimental. Deixa de fora músicas que o YouTube Music rotula como IA e músicas de artistas de uma lista da comunidade."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Экспериментальная функция. Исключает песни артистов из списка, составленного сообществом."
+            "value" : "Экспериментальная функция. Исключает песни, которые YouTube Music помечает как ИИ, и песни артистов из списка, составленного сообществом."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deneysel. Bir topluluk listesindeki sanatçıların parçalarını dışarıda bırakır."
+            "value" : "Deneysel. YouTube Music’in yapay zekâ olarak etiketlediği parçaları ve bir topluluk listesindeki sanatçıların parçalarını dışarıda bırakır."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "实验性功能。略过社区列表中艺人的歌曲。"
+            "value" : "实验性功能。略过 YouTube Music 标记为 AI 的歌曲，以及社区列表中艺人的歌曲。"
           }
         }
       }
@@ -66549,66 +66549,66 @@
         }
       }
     },
-    "This is experimental. Songs by artists on a community list of AI-generated music are left out of queues, radios and shuffles, matched by name. The list comes from a third party, not from Lily, and Lily can't check it: it may name real artists, and anyone sharing a listed artist's name is left out too. A song you pick to play still plays." : {
+    "This is experimental. Songs YouTube Music labels as made with AI, and songs by artists on a community list of AI-generated music, are left out of queues, radios and shuffles. YouTube's label is checked as each song comes up, so a labelled song may start before it is skipped. The list is matched by name, comes from a third party, not from Lily, and Lily can't check it: it may name real artists, and anyone sharing a listed artist's name is left out too. A song you pick to play still plays." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diese Funktion ist experimentell. Titel von Künstlern auf einer Community-Liste KI-generierter Musik werden anhand des Namens aus Wartelisten, Radios und Zufallswiedergaben herausgelassen. Die Liste stammt von Dritten, nicht von Lily, und Lily kann sie nicht prüfen: Sie kann echte Künstler nennen, und wer denselben Namen wie ein gelisteter Künstler trägt, wird ebenfalls herausgelassen. Ein Titel, den du selbst auswählst, wird trotzdem gespielt."
+            "value" : "Diese Funktion ist experimentell. Titel, die YouTube Music als mit KI erstellt kennzeichnet, und Titel von Künstlern auf einer Community-Liste KI-generierter Musik werden aus Wartelisten, Radios und Zufallswiedergaben herausgelassen. Die Kennzeichnung von YouTube wird geprüft, sobald ein Titel an der Reihe ist, daher kann ein gekennzeichneter Titel anlaufen, bevor er übersprungen wird. Die Liste wird anhand des Namens abgeglichen, stammt von Dritten, nicht von Lily, und Lily kann sie nicht prüfen: Sie kann echte Künstler nennen, und wer denselben Namen wie ein gelisteter Künstler trägt, wird ebenfalls herausgelassen. Ein Titel, den du selbst auswählst, wird trotzdem gespielt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto es experimental. Las canciones de artistas que figuran en una lista comunitaria de música generada con IA se omiten de colas, radios y reproducciones aleatorias, por coincidencia de nombre. La lista es de terceros, no de Lily, y Lily no puede verificarla: puede incluir artistas reales, y también se omite a cualquiera que comparta el nombre de un artista de la lista. Una canción que elijas reproducir sí suena."
+            "value" : "Esto es experimental. Las canciones que YouTube Music etiqueta como hechas con IA, y las de artistas que figuran en una lista comunitaria de música generada con IA, se omiten de colas, radios y reproducciones aleatorias. La etiqueta de YouTube se comprueba cuando le toca a cada canción, así que una canción etiquetada puede empezar a sonar antes de saltarse. La lista se compara por nombre, es de terceros, no de Lily, y Lily no puede verificarla: puede incluir artistas reales, y también se omite a cualquiera que comparta el nombre de un artista de la lista. Una canción que elijas reproducir sí suena."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette fonction est expérimentale. Les morceaux des artistes figurant sur une liste communautaire de musique générée par IA sont exclus des files d’attente, des radios et des lectures aléatoires, d’après leur nom. La liste provient d’un tiers, pas de Lily, et Lily ne peut pas la vérifier : elle peut citer de vrais artistes, et tout artiste portant le même nom qu’un artiste listé est aussi exclu. Un morceau que vous choisissez de lire est tout de même lu."
+            "value" : "Cette fonction est expérimentale. Les morceaux que YouTube Music signale comme créés avec l’IA, et ceux des artistes figurant sur une liste communautaire de musique générée par IA, sont exclus des files d’attente, des radios et des lectures aléatoires. Le signalement de YouTube est vérifié quand vient le tour de chaque morceau, donc un morceau signalé peut commencer avant d’être passé. La liste est comparée d’après le nom, provient d’un tiers, pas de Lily, et Lily ne peut pas la vérifier : elle peut citer de vrais artistes, et tout artiste portant le même nom qu’un artiste listé est aussi exclu. Un morceau que vous choisissez de lire est tout de même lu."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Funzione sperimentale. I brani degli artisti presenti in un elenco della community di musica generata dall’IA vengono esclusi da code, radio e riproduzioni casuali, in base al nome. L’elenco proviene da terzi, non da Lily, e Lily non può verificarlo: potrebbe includere artisti reali e viene escluso anche chiunque abbia lo stesso nome di un artista dell’elenco. Un brano che scegli di riprodurre viene comunque riprodotto."
+            "value" : "Funzione sperimentale. I brani che YouTube Music etichetta come creati con l’IA e i brani degli artisti presenti in un elenco della community di musica generata dall’IA vengono esclusi da code, radio e riproduzioni casuali. L’etichetta di YouTube viene controllata quando arriva il turno di ciascun brano, quindi un brano etichettato potrebbe iniziare prima di essere saltato. L’elenco viene confrontato in base al nome, proviene da terzi, non da Lily, e Lily non può verificarlo: potrebbe includere artisti reali e viene escluso anche chiunque abbia lo stesso nome di un artista dell’elenco. Un brano che scegli di riprodurre viene comunque riprodotto."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これは試験的な機能です。AI生成音楽のコミュニティリストに載っているアーティストの曲を、名前で照合してキュー、ラジオ、シャッフルから除外します。リストはLilyではなく第三者が提供しているもので、Lilyでは内容を確認できません。実在のアーティストが含まれている可能性があり、リストのアーティストと同じ名前のアーティストも除外されます。自分で選んだ曲は再生されます。"
+            "value" : "これは試験的な機能です。YouTube MusicがAIで作成されたとラベル付けした曲と、AI生成音楽のコミュニティリストに載っているアーティストの曲を、キュー、ラジオ、シャッフルから除外します。YouTubeのラベルは各曲の順番が来た時点で確認されるため、ラベル付きの曲がスキップされる前に再生が始まることがあります。リストは名前で照合され、Lilyではなく第三者が提供しているもので、Lilyでは内容を確認できません。実在のアーティストが含まれている可能性があり、リストのアーティストと同じ名前のアーティストも除外されます。自分で選んだ曲は再生されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "실험적 기능입니다. AI 생성 음악에 대한 커뮤니티 목록에 있는 아티스트의 노래를 이름으로 대조해 대기 목록, 라디오 및 임의 재생에서 제외합니다. 이 목록은 Lily가 아닌 제3자가 제공하며 Lily는 이를 확인할 수 없습니다. 실제 아티스트가 포함될 수 있으며, 목록에 있는 아티스트와 이름이 같은 아티스트도 제외됩니다. 직접 선택한 노래는 계속 재생됩니다."
+            "value" : "실험적 기능입니다. YouTube Music에서 AI로 만들었다고 표시한 노래와 AI 생성 음악에 대한 커뮤니티 목록에 있는 아티스트의 노래를 대기 목록, 라디오 및 임의 재생에서 제외합니다. YouTube의 표시는 각 노래의 차례가 올 때 확인하므로, 표시된 노래가 건너뛰어지기 전에 재생이 시작될 수 있습니다. 목록은 이름으로 대조하며, Lily가 아닌 제3자가 제공하고 Lily는 이를 확인할 수 없습니다. 실제 아티스트가 포함될 수 있으며, 목록에 있는 아티스트와 이름이 같은 아티스트도 제외됩니다. 직접 선택한 노래는 계속 재생됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este recurso é experimental. Músicas de artistas que estão em uma lista da comunidade de música gerada por IA ficam de fora das filas, rádios e reproduções aleatórias, identificadas pelo nome. A lista vem de terceiros, não do Lily, e o Lily não consegue verificá-la: ela pode incluir artistas reais, e quem tiver o mesmo nome de um artista da lista também fica de fora. Uma música que você escolher reproduzir continua tocando."
+            "value" : "Este recurso é experimental. Músicas que o YouTube Music rotula como feitas com IA, e músicas de artistas que estão em uma lista da comunidade de música gerada por IA, ficam de fora das filas, rádios e reproduções aleatórias. O rótulo do YouTube é verificado quando chega a vez de cada música, então uma música rotulada pode começar a tocar antes de ser pulada. A lista é comparada pelo nome, vem de terceiros, não do Lily, e o Lily não consegue verificá-la: ela pode incluir artistas reais, e quem tiver o mesmo nome de um artista da lista também fica de fora. Uma música que você escolher reproduzir continua tocando."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Это экспериментальная функция. Песни артистов из составленного сообществом списка ИИ-музыки исключаются из очередей, радио и перемешивания; совпадение определяется по имени. Список ведет третья сторона, а не Lily, и Lily не может его проверить: в нем могут оказаться реальные артисты, а любой артист с тем же именем, что и в списке, тоже будет исключен. Песня, выбранная вручную, все равно воспроизводится."
+            "value" : "Это экспериментальная функция. Песни, которые YouTube Music помечает как созданные с помощью ИИ, и песни артистов из составленного сообществом списка ИИ-музыки исключаются из очередей, радио и перемешивания. Метка YouTube проверяется, когда подходит очередь каждой песни, поэтому помеченная песня может начать играть, прежде чем будет пропущена. Список сопоставляется по имени, его ведет третья сторона, а не Lily, и Lily не может его проверить: в нем могут оказаться реальные артисты, а любой артист с тем же именем, что и в списке, тоже будет исключен. Песня, выбранная вручную, все равно воспроизводится."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu deneysel bir özelliktir. Yapay zekâ ile üretilmiş müziklere ait bir topluluk listesindeki sanatçıların parçaları, ada göre eşleştirilerek sıralardan, radyolardan ve karıştırmalardan çıkarılır. Liste Lily’den değil, üçüncü bir taraftan gelir ve Lily onu denetleyemez: listede gerçek sanatçılar da olabilir ve listedeki bir sanatçıyla aynı adı taşıyan herkes de dışarıda kalır. Çalmak için kendiniz seçtiğiniz bir parça yine çalınır."
+            "value" : "Bu deneysel bir özelliktir. YouTube Music’in yapay zekâ ile yapılmış olarak etiketlediği parçalar ve yapay zekâ ile üretilmiş müziklere ait bir topluluk listesindeki sanatçıların parçaları sıralardan, radyolardan ve karıştırmalardan çıkarılır. YouTube’un etiketi her parçanın sırası geldiğinde denetlenir, bu yüzden etiketli bir parça atlanmadan önce çalmaya başlayabilir. Liste ada göre eşleştirilir, Lily’den değil, üçüncü bir taraftan gelir ve Lily onu denetleyemez: listede gerçek sanatçılar da olabilir ve listedeki bir sanatçıyla aynı adı taşıyan herkes de dışarıda kalır. Çalmak için kendiniz seçtiğiniz bir parça yine çalınır."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这是一项实验性功能。社区整理的 AI 生成音乐列表中的艺人，其歌曲将按名称匹配，并从队列、电台和随机播放中略过。该列表来自第三方，而非 Lily，Lily 无法核实：其中可能包含真实艺人，与列表中艺人同名的人也会被略过。你亲自选择播放的歌曲仍会播放。"
+            "value" : "这是一项实验性功能。YouTube Music 标记为 AI 制作的歌曲，以及社区整理的 AI 生成音乐列表中艺人的歌曲，将从队列、电台和随机播放中略过。YouTube 的标记会在轮到每首歌时检查，因此带标记的歌曲可能会先开始播放再被跳过。该列表按名称匹配，来自第三方，而非 Lily，Lily 无法核实：其中可能包含真实艺人，与列表中艺人同名的人也会被略过。你亲自选择播放的歌曲仍会播放。"
           }
         }
       }

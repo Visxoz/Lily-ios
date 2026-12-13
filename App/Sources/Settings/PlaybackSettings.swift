@@ -126,7 +126,7 @@ struct PlaybackSettings: View {
             }
             ToggleRow(
                 label: "Block AI music",
-                detail: "Experimental. Leaves out songs by artists on a community list.",
+                detail: "Experimental. Leaves out songs YouTube Music labels as AI, and songs by artists on a community list.",
                 // On only once the alert is confirmed, off at once
                 isOn: Binding(get: { settings.value.blockAI }, set: { on in
                     if on { confirmingBlockAI = true } else { settings.value.blockAI = false }
@@ -136,7 +136,7 @@ struct PlaybackSettings: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Turn on") { settings.value.blockAI = true }
             } message: {
-                Text("This is experimental. Songs by artists on a community list of AI-generated music are left out of queues, radios and shuffles, matched by name. The list comes from a third party, not from Lily, and Lily can't check it: it may name real artists, and anyone sharing a listed artist's name is left out too. A song you pick to play still plays.")
+                Text("This is experimental. Songs YouTube Music labels as made with AI, and songs by artists on a community list of AI-generated music, are left out of queues, radios and shuffles. YouTube's label is checked as each song comes up, so a labelled song may start before it is skipped. The list is matched by name, comes from a third party, not from Lily, and Lily can't check it: it may name real artists, and anyone sharing a listed artist's name is left out too. A song you pick to play still plays.")
             }
             SettingRow(
                 label: "Explicit songs",
