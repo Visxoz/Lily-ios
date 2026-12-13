@@ -37,6 +37,9 @@ struct PageStatus: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: app.player.downloads.online) { was, now in
+            if case .failed(_, let retry) = phase, was == false, now == true { retry() }
+        }
         .background(alignment: .top) {
             PageTint(colour: tint, top: 0)
                 .ignoresSafeArea(edges: .top)
