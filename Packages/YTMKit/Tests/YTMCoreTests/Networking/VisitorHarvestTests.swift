@@ -118,7 +118,7 @@ import Testing
         #expect(playlistTracks.contains("appendContinuationItemsAction.continuationItems"))
         #expect(FieldMasks.rating.contains("playerOverlays.playerOverlayRenderer.actions.likeButtonRenderer.likeStatus"))
         #expect(FieldMasks.rating.contains("responseContext.serviceTrackingParams"))
-        #expect(FieldMasks.rating.contains("watchNextTabbedResultsRenderer.tabs.tabRenderer.endpoint.browseEndpoint"))
+        #expect(FieldMasks.rating.contains("watchNextTabbedResultsRenderer.tabs.tabRenderer(unselectable,endpoint.browseEndpoint"))
         let radio = FieldMasks.radio(authenticated: true)
         #expect(radio.contains("responseContext(visitorData,serviceTrackingParams)"))
         #expect(radio.contains("playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer"))

@@ -43,7 +43,10 @@ final class APICache: Sendable {
     private struct State: Sendable {
         /// Bumped by `clearAccountState`, so calls the old account started are not joined
         var account: UInt64 = 0
-        var lyricsBrowseIds = LRUCache<String, String?>(limit: 256)
+        /// Both tabs come from one `/next`, so they're kept and evicted together
+        var tabIds = LRUCache<String, (lyrics: String?, related: String?)>(limit: 256)
+        /// So flipping back to the Related tab or reopening Now Playing asks nothing
+        var related = LRUCache<String, [Section]>(limit: 8)
         var timedLyrics = LRUCache<String, Lyrics?>(limit: 32)
         var credits = LRUCache<String, [Credit]>(limit: 64)
         var suggestions = LRUCache<String, [String]>(limit: 64)
@@ -57,11 +60,26 @@ final class APICache: Sendable {
 
     /// Nil means uncached, `.some(nil)` means YouTube confirmed the song has no lyrics tab
     func lyricsBrowseId(for videoId: String) -> String?? {
-        state.withLock { $0.lyricsBrowseIds.value(for: videoId) }
+        // `map`, not `?.`, which would flatten a miss into `.some(nil)`
+        state.withLock { $0.tabIds.value(for: videoId).map(\.lyrics) }
     }
 
-    func storeLyricsBrowseId(_ browseId: String?, for videoId: String) {
-        state.withLock { $0.lyricsBrowseIds.set(browseId, for: videoId) }
+    /// Nil means uncached, `.some(nil)` means YouTube confirmed the song has no Related tab
+    func relatedBrowseId(for videoId: String) -> String?? {
+        state.withLock { $0.tabIds.value(for: videoId).map(\.related) }
+    }
+
+    func storeTabIds(lyrics: String?, related: String?, for videoId: String) {
+        state.withLock { $0.tabIds.set((lyrics, related), for: videoId) }
+    }
+
+    /// Keyed by locale too, so a fetch that lands after a locale change never serves the old language
+    func related(for browseId: String, locale: ContentLocale) -> [Section]? {
+        state.withLock { $0.related.value(for: Self.localeKey(browseId, locale)) }
+    }
+
+    func storeRelated(_ sections: [Section], for browseId: String, locale: ContentLocale) {
+        state.withLock { $0.related.set(sections, for: Self.localeKey(browseId, locale)) }
     }
 
     /// Nil means uncached, `.some(nil)` means YouTube answered with no lyrics available
@@ -82,11 +100,11 @@ final class APICache: Sendable {
     }
 
     func suggestions(for query: String, locale: ContentLocale) -> [String]? {
-        state.withLock { $0.suggestions.value(for: Self.suggestionKey(query, locale: locale)) }
+        state.withLock { $0.suggestions.value(for: Self.localeKey(SearchShelfKey.normalise(query), locale)) }
     }
 
     func storeSuggestions(_ list: [String], for query: String, locale: ContentLocale) {
-        state.withLock { $0.suggestions.set(list, for: Self.suggestionKey(query, locale: locale)) }
+        state.withLock { $0.suggestions.set(list, for: Self.localeKey(SearchShelfKey.normalise(query), locale)) }
     }
 
     func searchShelf(
@@ -184,7 +202,7 @@ final class APICache: Sendable {
         RatingKey(account: state.withLock { $0.account }, videoId: videoId)
     }
 
-    private static func suggestionKey(_ query: String, locale: ContentLocale) -> String {
-        "\(locale.hl)|\(locale.gl ?? "")|\(SearchShelfKey.normalise(query))"
+    private static func localeKey(_ key: String, _ locale: ContentLocale) -> String {
+        "\(locale.hl)|\(locale.gl ?? "")|\(key)"
     }
 }

@@ -206,23 +206,49 @@ extension YTMusic {
     /// Where the song's lyrics are browsed, from cache, an already-fetched `next` answer, or a minimal `/next` call
     func lyricsBrowseId(_ videoId: String, next fetched: JSON? = nil) async throws -> String? {
         if let fetched {
-            let browseId = Lyrics.browseId(in: fetched)
-            if !Renderers.watchNextTabs(fetched).isEmpty {
-                apiCache.storeLyricsBrowseId(browseId, for: videoId)
-            }
-            return browseId
+            return storeTabIds(from: fetched, for: videoId) ?? nil
         }
         if let cached = apiCache.lyricsBrowseId(for: videoId) {
             return cached
         }
         return try await apiCache.coalesceLyricsBrowseId(for: videoId) {
-            let next = try await self.innerTube.next(["videoId": videoId], authenticated: false, fieldMask: FieldMasks.lyricsNext)
-            let browseId = Lyrics.browseId(in: next)
-            if !Renderers.watchNextTabs(next).isEmpty {
-                self.apiCache.storeLyricsBrowseId(browseId, for: videoId)
-            }
-            return browseId
+            try await self.storeTabIds(from: self.tabsNext(videoId), for: videoId) ?? nil
         }
+    }
+
+    /// A minimal `/next` with just the tabs' endpoints
+    private func tabsNext(_ videoId: String) async throws -> JSON {
+        try await innerTube.next(["videoId": videoId], authenticated: false, fieldMask: FieldMasks.lyricsNext)
+    }
+
+    /// Caches the Lyrics and Related tabs' IDs from any `/next` with tabs; nil without, so nothing's marked missing
+    @discardableResult
+    func storeTabIds(from next: JSON, for videoId: String) -> String?? {
+        guard !Renderers.watchNextTabs(next).isEmpty else { return nil }
+        let lyrics = Renderers.tabBrowseId(in: next, pageType: Renderers.lyricsTab)
+        let related = Renderers.tabBrowseId(in: next, pageType: Renderers.relatedTab)
+        apiCache.storeTabIds(lyrics: lyrics, related: related, for: videoId)
+        return .some(lyrics)
+    }
+
+    /// The song's Related tab: songs, playlists and artists like it; none when it has no tab
+    @concurrent
+    public func related(videoId: String) async throws -> [Section] {
+        let id = try Self.videoId(videoId)
+        guard let browseId = try await relatedBrowseId(id) else { return [] }
+        let locale = innerTube.currentLocale()
+        if let cached = apiCache.related(for: browseId, locale: locale) { return cached }
+        let response = try await innerTube.browse(browseId, authenticated: false, fieldMask: FieldMasks.related, locale: locale)
+        let sections = Renderers.related(in: response, language: locale.hl)
+        apiCache.storeRelated(sections, for: browseId, locale: locale)
+        return sections
+    }
+
+    /// Rides the lyrics lookup, which joins a rating `/next` in flight and caches both tabs together
+    private func relatedBrowseId(_ videoId: String) async throws -> String? {
+        if let cached = apiCache.relatedBrowseId(for: videoId) { return cached }
+        _ = try await lyricsBrowseId(videoId)
+        return apiCache.relatedBrowseId(for: videoId) ?? nil
     }
 
     /// The track with its length, which the other sites need and home tiles lack, and the `next` answer read for it.
@@ -232,9 +258,7 @@ extension YTMusic {
         let next = try await innerTube.next(
             ["videoId": track.id], authenticated: false, fieldMask: FieldMasks.lyricsNextWithLength, locale: locale
         )
-        if !Renderers.watchNextTabs(next).isEmpty {
-            apiCache.storeLyricsBrowseId(Lyrics.browseId(in: next), for: track.id)
-        }
+        storeTabIds(from: next, for: track.id)
         var known = track
         known.duration = Self.queueLength(in: next, videoId: track.id)
         return (known, next)
@@ -392,15 +416,6 @@ extension Lyrics {
     static func checked(_ other: Lyrics?, against own: Lyrics?) -> Lyrics? {
         guard let other, let own else { return other }
         return LyricsMatch.agrees(own, other) ? other : nil
-    }
-
-    /// The Lyrics tab's browse ID, which a song without lyrics leaves out.
-    static func browseId(in next: JSON) -> String? {
-        Renderers.watchNextTabs(next).lazy.compactMap { tab -> String? in
-            let endpoint = tab["endpoint"]
-            guard Renderers.pageType(endpoint) == "MUSIC_PAGE_TYPE_TRACK_LYRICS" else { return nil }
-            return endpoint["browseEndpoint", "browseId"].string
-        }.first
     }
 
     /// Nil when the answer isn't in the shape expected or has no lines. Starts and ends are each kept only if every

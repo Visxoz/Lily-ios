@@ -21,10 +21,8 @@ extension YTMusic {
             authenticated: false, fieldMask: FieldMasks.radio(authenticated: false), locale: locale
         )
         let tracks = try Renderers.queue(in: next, language: locale.hl)
-        // Harvest the Lyrics tab when the radio starts on the seed song so lyrics skip a second /next
-        if tracks.first?.id == videoId, let browseId = Lyrics.browseId(in: next) {
-            apiCache.storeLyricsBrowseId(browseId, for: videoId)
-        }
+        // Harvest the tabs when the radio starts on the seed song so lyrics and Related skip a second /next
+        if tracks.first?.id == videoId { storeTabIds(from: next, for: videoId) }
         return tracks
     }
 
@@ -54,6 +52,26 @@ extension Renderers {
             .array.map { $0["tabRenderer"] }
     }
 
+    static let lyricsTab = "MUSIC_PAGE_TYPE_TRACK_LYRICS"
+    static let relatedTab = "MUSIC_PAGE_TYPE_TRACK_RELATED"
+
+    /// The browse ID of the tab opening `pageType`, which a song without that tab, or with it greyed out, leaves out
+    static func tabBrowseId(in next: JSON, pageType: String) -> String? {
+        watchNextTabs(next).lazy.compactMap { tab -> String? in
+            let endpoint = tab["endpoint"]
+            guard tab["unselectable"].bool != true, Renderers.pageType(endpoint) == pageType,
+                  let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty
+            else { return nil }
+            return id
+        }.first
+    }
+
+    /// The Related tab's shelves, songs playing with their radio; the artist's About shelf has no section
+    static func related(in response: JSON, language: String) -> [Section] {
+        // Carousels like Windows, as the panel draws no grids
+        sections(response["contents", "sectionListRenderer"], context: ItemContext(language: language), mode: .radio, layout: .carousel)
+    }
+
     /// Fails when there is no queue, which is how YouTube answers for a radio it can't make.
     static func queue(in next: JSON, language: String) throws -> [Track] {
         guard let panel = watchNextTabs(next).lazy
@@ -81,7 +99,7 @@ extension Renderers {
         // Without a video type, videos show by their wide thumbnails, and an item without any counts as one.
         let isVideo = isVideo(type: type) ?? !(first.exists && first["width"].int == first["height"].int)
 
-        return Track(
+        var track = Track(
             id: id,
             title: title,
             artists: artists(byline, type: type, language: language, else: [byline]),
@@ -94,5 +112,7 @@ extension Renderers {
             episode: type == episodeType ? "" : nil,
             showId: type == episodeType ? showId(byline) : nil
         )
+        track.rating = Rating(menu: renderer["menu"])
+        return track
     }
 }

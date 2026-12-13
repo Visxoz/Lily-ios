@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum PanelTab: Int {
-    case upNext, lyrics
+    case upNext, lyrics, related
 
     /// An episode never has lyrics, so the tab holds its chapters
     static func lyricsTitle(episode: Bool) -> LocalizedStringResource {
@@ -50,7 +50,7 @@ struct SidePanel: View {
                 lyricsOptionsButton
             }
             PillGroup(
-                titles: ["Up next", PanelTab.lyricsTitle(episode: app.player.current?.isEpisode == true)],
+                titles: ["Up next", PanelTab.lyricsTitle(episode: app.player.current?.isEpisode == true), "Related"],
                 selection: Binding { tab.rawValue } set: { PanelTab(rawValue: $0).map(select) }
             )
             if let close {
@@ -83,6 +83,8 @@ struct SidePanel: View {
             } else {
                 Color.clear
             }
+        case .related:
+            RelatedPanel(isShown: isShown) { close?() }
         }
     }
 }

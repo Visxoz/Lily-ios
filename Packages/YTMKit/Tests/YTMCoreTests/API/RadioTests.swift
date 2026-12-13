@@ -60,8 +60,38 @@ private let next = #"""
         #expect(throws: YTMError.self) { try Renderers.queue(in: JSON(data: Data("{}".utf8)), language: InnerTube.english) }
     }
 
-    @Test func findsTheLyricsTab() throws {
-        #expect(Lyrics.browseId(in: try JSON(data: Data(next.utf8))) == "MPLYt_lyrics")
-        #expect(Lyrics.browseId(in: try JSON(data: Data("{}".utf8))) == nil)
+    @Test func findsTheTabs() throws {
+        let tabs = try JSON(data: Data(next.utf8))
+        #expect(Renderers.tabBrowseId(in: tabs, pageType: Renderers.lyricsTab) == "MPLYt_lyrics")
+        #expect(Renderers.tabBrowseId(in: tabs, pageType: Renderers.relatedTab) == "MPTRt_related")
+        #expect(Renderers.tabBrowseId(in: try JSON(data: Data("{}".utf8)), pageType: Renderers.lyricsTab) == nil)
+        let greyed = try JSON(data: Data(next.replacingOccurrences(of: #"{"tabRenderer":{"endpoint""#, with: #"{"tabRenderer":{"unselectable":true,"endpoint""#).utf8))
+        #expect(Renderers.tabBrowseId(in: greyed, pageType: Renderers.lyricsTab) == nil, "a greyed-out tab is no tab")
+        let blank = try JSON(data: Data(next.replacingOccurrences(of: "MPTRt_related", with: "").utf8))
+        #expect(Renderers.tabBrowseId(in: blank, pageType: Renderers.relatedTab) == nil, "nor is an empty ID")
+    }
+
+    @Test func readsRelatedShelves() throws {
+        let json = #"""
+        {"contents":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"You might also like"}]}}},
+            "contents":[{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"TjsfgUkT0eg"},
+              "flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Plug Walk"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Rich The Kid","navigationEndpoint":{"browseEndpoint":{"browseId":"UCr"}}}]}}}]}},
+              {"musicResponsiveListItemRenderer":{}}]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Similar artists"}]}}},
+            "contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Lil Uzi Vert"}]},
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"UCu","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Empty"}]}}},"contents":[]}},
+          {"musicDescriptionShelfRenderer":{"header":{"runs":[{"text":"About the artist"}]}}}]}}}
+        """#
+        let shelves = Renderers.related(in: try JSON(data: Data(json.utf8)), language: InnerTube.english)
+        #expect(shelves.map(\.title) == ["You might also like", "Similar artists"])
+        guard case .tracks(let songs) = shelves.first else { Issue.record("expected songs"); return }
+        #expect(songs.tracks.map(\.id) == ["TjsfgUkT0eg"], "the odd row is skipped")
+        #expect(songs.mode == .radio)
+        guard case .cards(let cards) = shelves.last else { Issue.record("expected cards"); return }
+        #expect(cards.cards.first?.kind == .artist)
     }
 }

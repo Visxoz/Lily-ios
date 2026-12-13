@@ -27,11 +27,17 @@ import Testing
         let en = ContentLocale(language: "en", region: "GB")
         let ja = ContentLocale(language: "ja", region: "JP")
 
-        cache.storeLyricsBrowseId("MPLYt_1", for: "v1")
-        cache.storeLyricsBrowseId(nil, for: "v2")
+        cache.storeTabIds(lyrics: "MPLYt_1", related: "MPTRt_1", for: "v1")
+        cache.storeTabIds(lyrics: nil, related: nil, for: "v2")
         #expect(cache.lyricsBrowseId(for: "v1") == .some("MPLYt_1"))
+        #expect(cache.relatedBrowseId(for: "v1") == .some("MPTRt_1"))
         #expect(cache.lyricsBrowseId(for: "v2") == .some(nil))
+        #expect(cache.relatedBrowseId(for: "v2") == .some(nil))
         #expect(cache.lyricsBrowseId(for: "v3") == nil)
+        #expect(cache.relatedBrowseId(for: "v3") == nil)
+        cache.storeRelated([], for: "MPTRt_1", locale: en)
+        #expect(cache.related(for: "MPTRt_1", locale: en) == [])
+        #expect(cache.related(for: "MPTRt_1", locale: ja) == nil)
 
         let synced = Lyrics(lines: ["One"], starts: [1], ends: [2])
         cache.storeTimedLyrics(synced, for: "MPLYt_1")
@@ -57,6 +63,8 @@ import Testing
 
         cache.clearAccountState()
         #expect(cache.lyricsBrowseId(for: "v1") == nil)
+        #expect(cache.relatedBrowseId(for: "v1") == nil)
+        #expect(cache.related(for: "MPTRt_1", locale: en) == nil)
         #expect(cache.suggestions(for: "daft pu", locale: en) == nil)
     }
 
@@ -65,7 +73,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
         _ = api.setContentLocale(language: "en", region: "GB")
-        api.apiCache.storeLyricsBrowseId("MPLYt_1", for: "v1")
+        api.apiCache.storeTabIds(lyrics: "MPLYt_1", related: nil, for: "v1")
 
         let unchanged = api.setContentLocale(language: "en", region: "GB")
         #expect(!unchanged.language && !unchanged.region)
@@ -75,7 +83,7 @@ import Testing
         #expect(changed.language && !changed.region)
         #expect(api.apiCache.lyricsBrowseId(for: "v1") == nil, "locale change clears cache synchronously")
 
-        api.apiCache.storeLyricsBrowseId("MPLYt_2", for: "v2")
+        api.apiCache.storeTabIds(lyrics: "MPLYt_2", related: nil, for: "v2")
         api.forgetSavedContentPages()
         #expect(api.apiCache.lyricsBrowseId(for: "v2") == nil, "account reset clears cache synchronously")
     }
@@ -105,10 +113,14 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
 
-        api.apiCache.storeLyricsBrowseId("MPLYt_cached", for: "song1234567")
-        api.apiCache.storeLyricsBrowseId(nil, for: "none1234567")
+        api.apiCache.storeTabIds(lyrics: "MPLYt_cached", related: nil, for: "song1234567")
+        api.apiCache.storeTabIds(lyrics: nil, related: nil, for: "none1234567")
         #expect(try await api.lyricsBrowseId("song1234567") == "MPLYt_cached")
         #expect(try await api.lyricsBrowseId("none1234567") == nil)
+        #expect(try await api.related(videoId: "none1234567").isEmpty, "no Related tab asks nothing")
+        api.apiCache.storeTabIds(lyrics: nil, related: "MPTRt_cached", for: "rel12345678")
+        api.apiCache.storeRelated([], for: "MPTRt_cached", locale: api.innerTube.currentLocale())
+        #expect(try await api.related(videoId: "rel12345678").isEmpty, "a cached Related tab asks nothing")
 
         let timed = Lyrics(lines: ["Hello world"], starts: [2.0], ends: [5.0], source: "Source: Musixmatch")
         api.apiCache.storeTimedLyrics(timed, for: "MPLYt_cached")
@@ -295,7 +307,7 @@ import Testing
         let ratingTask = Task {
             try await cache.coalesceRating(for: "vidJoin") {
                 await ratingGate.enter()
-                cache.storeLyricsBrowseId("MPLYt_join", for: "vidJoin")
+                cache.storeTabIds(lyrics: "MPLYt_join", related: nil, for: "vidJoin")
                 return (.like, .some("MPLYt_join"))
             }
         }

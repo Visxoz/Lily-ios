@@ -169,8 +169,8 @@ struct NowPlayingScreen: View {
                     .padding(Self.padding)
             }
         } secondary: {
-            // On the queue alone, even for the frame before a change of layout resets the tab.
-            if page == .panel, tab == .upNext {
+            // Never on lyrics, even for the frame before a change of layout resets the tab.
+            if page == .panel, tab != .lyrics {
                 panelPage(track, select: standSelect)
             } else {
                 VStack(spacing: 0) {
@@ -183,14 +183,14 @@ struct NowPlayingScreen: View {
         .arrangementViewStyle(.split)
     }
 
-    /// Lyrics swap in for the artwork above, and back again; the queue opens below.
+    /// Lyrics swap in for the artwork above, and back again; the queue and Related open below.
     private func standSelect(_ next: PanelTab) {
         withAnimation(Theme.normal) {
             if next == .lyrics {
                 tab = lyricsShown ? .upNext : .lyrics
                 page = .artwork
             } else {
-                tab = .upNext
+                tab = next
                 page = .panel
             }
         }
