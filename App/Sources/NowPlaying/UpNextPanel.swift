@@ -64,7 +64,7 @@ struct UpNextPanel: View, Equatable {
             if editing {
                 Group {
                     PanelAction(title: "Play next") { app.player.playNext(queueOffsets: offsets(selection)) }
-                    PanelAction(title: "Remove") { app.player.removeFromQueue(atOffsets: offsets(selection)) }
+                    PanelAction(title: "Remove") { remove(selection) }
                 }
                 .disabled(selection.isEmpty)
                 IconButton(icon: .close, size: 28, iconSize: 16) { stopSelecting() }
@@ -75,7 +75,9 @@ struct UpNextPanel: View, Equatable {
                 }
                 if count > 1 {
                     PanelAction(title: "Select") { editMode = .active }
-                    PanelAction(title: "Clear") { app.player.clearUpcoming() }
+                    PanelAction(title: "Clear") {
+                        if let taken = app.player.clearUpcoming() { offerUndo("Queue cleared", taken) }
+                    }
                 }
             }
         }
@@ -136,18 +138,29 @@ struct UpNextPanel: View, Equatable {
         .listRowSeparator(.hidden)
         .swipeActions(edge: .trailing) {
             if !current {
-                Button("Remove", role: .destructive) { app.player.removeFromQueue(atOffsets: offsets([entry.id])) }
+                Button("Remove", role: .destructive) { remove([entry.id]) }
             }
         }
         .contextMenu {
             Button("Play next") { app.player.playNext(queueOffsets: offsets([entry.id])) }
                 .disabled(current)
-            Button("Remove from queue") { app.player.removeFromQueue(atOffsets: offsets([entry.id])) }
+            Button("Remove from queue") { remove([entry.id]) }
                 .disabled(current)
             TrackDownloadItem(track: entry.item)
             LinkItems(link: entry.item.link, title: entry.item.title)
             if let artist = entry.item.artists.first { BlockItem(artist: artist) }
             TrackLibraryMenu(track: entry.item)
+        }
+    }
+
+    private func remove(_ ids: Set<Queue<Track>.Entry.ID>) {
+        guard let taken = app.player.removeFromQueue(atOffsets: offsets(ids)) else { return }
+        offerUndo("Removed \(taken.count) songs from the queue", taken)
+    }
+
+    private func offerUndo(_ message: LocalizedStringResource, _ taken: Queue<Track>.Taken) {
+        app.showToast(message) { [app] in
+            if !app.player.putBack(taken) { app.showToast("The queue has changed, so that can't be undone") }
         }
     }
 

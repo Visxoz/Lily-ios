@@ -9,8 +9,39 @@ extension PlayerController {
     }
 
     /// Removes the entries at `offsets`, all but the song playing.
-    public func removeFromQueue(atOffsets offsets: IndexSet) {
-        if !queue.removeMany(offsets).isEmpty { queueEdited() }
+    @discardableResult
+    public func removeFromQueue(atOffsets offsets: IndexSet) -> Queue<Track>.Taken? {
+        holdingUndo(queue.removeMany(offsets))
+    }
+
+    /// Undoes a removal or Clear, false once the queue has changed since
+    public func putBack(_ taken: Queue<Track>.Taken) -> Bool {
+        guard queue.putBack(taken) else { return false }
+        queueEdited()
+        return true
+    }
+
+    /// A little past the app's toast, `AppModel.toastFor`, so keep the two in step
+    static let undoFor = Duration.seconds(6)
+
+    var holdsUndo: Bool {
+        guard let undoHold else { return false }
+        return undoHold.revision == queue.revision && ContinuousClock.now < undoHold.until
+    }
+
+    /// From the tick: Smart Shuffle only tops up on a queue change, so a hold that timed out gets its missed one now
+    func undoHoldEnded() {
+        let timedOut = undoHold?.revision == queue.revision
+        undoHold = nil
+        if timedOut, settings.value.shuffle == .smart { queueEdited() }
+    }
+
+    /// Held before `queueEdited`, whose Smart Shuffle top-up would otherwise refuse the Undo at once
+    private func holdingUndo(_ taken: Queue<Track>.Taken?) -> Queue<Track>.Taken? {
+        guard taken != nil else { return nil }
+        undoHold = (queue.revision, .now + Self.undoFor)
+        queueEdited()
+        return taken
     }
 
     /// Moves the entries to right after the song playing, in their queue order.
@@ -19,12 +50,11 @@ extension PlayerController {
     }
 
     /// Also drops the rest of a playlist, or a radio, still on its way.
-    public func clearUpcoming() {
+    @discardableResult
+    public func clearUpcoming() -> Queue<Track>.Taken? {
         continuing?.cancel()
         cancelExtending()
-        let before = queue.revision
-        queue.clearUpcoming()
-        if queue.revision != before { queueEdited() }
+        return holdingUndo(queue.clearUpcoming())
     }
 
     /// Saves the queue as a private playlist, such as "Queue 14 November 2026", answering its card for Library to

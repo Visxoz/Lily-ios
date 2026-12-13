@@ -25,9 +25,26 @@ actor BeatTracker: BeatTracking {
     /// Reusable input tensor and feature provider so each window avoids a 768 KB ANE allocation
     private var inputArray: MLMultiArray?
     private var inputProvider: MLDictionaryFeatureProvider?
+    private let memoryPressure: any DispatchSourceMemoryPressure
 
     init(url: URL) {
         self.url = url
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
+        memoryPressure = source
+        // Fires on the actor's own queue, so it's already isolated there
+        source.setEventHandler { [weak self] in self?.assumeIsolated { $0.evict() } }
+        source.resume()
+    }
+
+    deinit {
+        memoryPressure.cancel()
+    }
+
+    /// Lets go of the weights under memory pressure, the next window loading them again
+    private func evict() {
+        model = nil
+        inputArray = nil
+        inputProvider = nil
     }
 
     /// Loads ahead of the first window as compiling for the Neural Engine can take 20 s

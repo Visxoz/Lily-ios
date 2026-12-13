@@ -240,6 +240,48 @@ struct PlayerReuseTests {
         #expect(!rig.player.playback.extending, "the end of the queue may ask for a radio again")
     }
 
+    @Test func autoplayWaitsOutAClearsUndo() async throws {
+        let rig = await started()
+        rig.music.set { $0.radios["a"] = songs("x", "y") }
+        await rig.play(songs("a", "b", "c"))
+        await rig.tick(at: 100)
+        let taken = try #require(rig.player.clearUpcoming())
+        await rig.tick(at: 110)
+        #expect(rig.player.queue.items.map(\.id) == ["a"], "past halfway, autoplay waits on the Undo")
+        #expect(rig.player.putBack(taken))
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"])
+        #expect(!rig.player.putBack(taken), "only once")
+    }
+
+    @Test func autoplayStillQueuesNearTheEndDuringAClearsUndo() async throws {
+        let rig = await started()
+        rig.music.set { $0.radios["a"] = songs("x", "y") }
+        await rig.play(songs("a", "b"))
+        try #require(rig.player.clearUpcoming() != nil)
+        await rig.tick(at: 190)
+        #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y"], "too close to the end to wait")
+    }
+
+    @Test func smartShuffleTopsUpOnceARemovalsUndoRunsOut() async throws {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.anyRadio = (0..<12).map { song("r\($0)") }
+        }
+        await rig.player.start()
+        rig.settings.value.shuffle = .smart
+        rig.player.apply(rig.settings.value)
+        await rig.play((0..<20).map { song("\($0)") })
+        let pick = try #require(rig.player.queue.recommendedIndices.first)
+        let picks = rig.player.queue.recommendedIndices.count
+        try #require(rig.player.removeFromQueue(atOffsets: [pick]) != nil)
+        await rig.tick(at: 10)
+        #expect(rig.player.queue.recommendedIndices.count == picks - 1, "held while Undo can put it back")
+        rig.player.undoHold?.until = .now
+        await rig.tick(at: 11)
+        #expect(rig.player.queue.recommendedIndices.count >= picks)
+    }
+
     @Test func clearingUpNextLeavesACardStillLoadingToPlay() async {
         let rig = await started()
         rig.player.play(songs("a", "b"))

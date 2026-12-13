@@ -9,6 +9,8 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
     /// Left nearer the start than this, or nearer the end than `endSeconds`, an episode starts over
     static let startSeconds = 10.0
     static let endSeconds = 30.0
+    /// Tracks this long keep their place as episodes do
+    static let longSeconds = 20.0 * 60
 
     private struct Kept: Codable, Equatable, Sendable {
         let id: String
@@ -36,8 +38,14 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         listened = try file.decodeIfPresent([String].self, forKey: .listened) ?? []
     }
 
+    /// Whether it keeps its place, `length` being the player's, 0 when unknown
+    static func keeps(_ track: Track, length: Double) -> Bool {
+        track.isEpisode || max(length, track.seconds) >= longSeconds
+    }
+
+    /// Only ever kept for an episode or a long track
     func position(of track: Track) -> Double? {
-        track.isEpisode ? positions.first { $0.id == track.id }?.value : nil
+        positions.first { $0.id == track.id }?.value
     }
 
     func isListened(_ track: Track) -> Bool {
@@ -61,12 +69,14 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         track.flatMap { $0.isEpisode ? $0.showId : nil }
     }
 
-    /// Songs are never kept, `length` is 0 when unknown
+    /// Shorter songs are never kept, `length` is 0 when unknown
     mutating func leave(_ track: Track, at position: Double, length: Double) {
-        guard track.isEpisode else { return }
-        let ended = length > 0 && position > length - Self.endSeconds
-        // An end marks it listened
-        if ended, !listened.contains(track.id) { listened.putFirst(track.id, limit: Self.listenedLimit) }
+        guard Self.keeps(track, length: length) else { return }
+        // Never over on its first ticks, and one of 30 s or less only in its last second
+        let tail = length > Self.endSeconds ? Self.endSeconds : 1
+        let ended = length > 0 && position >= Self.startSeconds && position > length - tail
+        // An episode's end marks it listened
+        if ended, track.isEpisode, !listened.contains(track.id) { listened.putFirst(track.id, limit: Self.listenedLimit) }
         let kept = position < Self.startSeconds || ended ? nil : Kept(id: track.id, value: position, length: length > 0 ? length : nil)
         Self.set(&positions, track.id, kept, limit: Self.positionLimit)
     }
@@ -140,9 +150,21 @@ extension PlayerController {
     func keepEpisodePosition() {
         episodeTicks = 0
         // Stopped, it was kept then
-        guard let current, current.isEpisode, playback.started || playback.resume?.id == current.id else { return }
+        guard let current, EpisodeMemory.keeps(current, length: playback.duration),
+              playback.started || playback.resume?.id == current.id else { return }
+        leave(current, at: sessionPosition, length: playback.duration)
+    }
+
+    /// On a gapless advance, as a trimmed tail can move on before the last 30 s
+    func endPlace() {
+        guard let current else { return }
+        let length = max(playback.duration, current.seconds)
+        leave(current, at: length, length: length)
+    }
+
+    private func leave(_ track: Track, at position: Double, length: Double) {
         var kept = episodes
-        kept.leave(current, at: sessionPosition, length: playback.duration)
+        kept.leave(track, at: position, length: length)
         guard kept != episodes else { return }
         episodes = kept
         // Off screen iOS may suspend the app before a waiting write
@@ -170,9 +192,9 @@ extension PlayerController {
         episodes.part(of: track)
     }
 
-    /// Left part way, known even without a length
+    /// An episode left part way, known even without a length
     public func hasPlace(_ track: Track) -> Bool {
-        episodes.position(of: track) != nil
+        track.isEpisode && episodes.position(of: track) != nil
     }
 
     /// For Hide listened, newest first

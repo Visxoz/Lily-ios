@@ -358,17 +358,46 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
 
     // MARK: Editing
 
-    /// Removes the entries at `indices`, all but the current one. Returns the indices removed, in order.
+    /// Entries taken out with where each was, to put back while the queue is as they left it
+    public struct Taken: Sendable {
+        fileprivate let entries: [(Int, Entry)]
+        fileprivate let revision: Int
+        public var count: Int { entries.count }
+    }
+
+    /// Removes the entries at `indices`, all but the current one. Nil when none went.
     @discardableResult
-    public mutating func removeMany(_ indices: some Sequence<Int>) -> [Int] {
-        guard let current = currentIndex else { return [] }
+    public mutating func removeMany(_ indices: some Sequence<Int>) -> Taken? {
+        guard let current = currentIndex else { return nil }
         var drop = [Bool](repeating: false, count: entries.count)
         for index in indices where index != current && drop.indices.contains(index) {
             drop[index] = true
         }
-        let removed = drop.indices.filter { drop[$0] }
-        if !removed.isEmpty { remove(keeping: current) { index, _ in drop[index] } }
-        return removed
+        let removed = drop.indices.compactMap { drop[$0] ? ($0, entries[$0]) : nil }
+        guard !removed.isEmpty else { return nil }
+        remove(keeping: current) { index, _ in drop[index] }
+        return Taken(entries: removed, revision: revision)
+    }
+
+    /// Back where they were, the current entry staying current, unless anything edited the queue since
+    public mutating func putBack(_ taken: Taken) -> Bool {
+        guard taken.revision == revision else { return false }
+        // By id, as a song may have ended meanwhile, which edits nothing
+        let playing = currentIndex.map { entries[$0].id }
+        var merged: [Entry] = []
+        merged.reserveCapacity(entries.count + taken.entries.count)
+        var rest = entries[...]
+        for (at, entry) in taken.entries {
+            let before = at - merged.count
+            merged.append(contentsOf: rest.prefix(before))
+            rest = rest.dropFirst(before)
+            merged.append(entry)
+        }
+        merged.append(contentsOf: rest)
+        entries = merged
+        currentIndex = playing.flatMap { id in entries.firstIndex { $0.id == id } }
+        revision += 1
+        return true
     }
 
     /// Drops every entry but `current` that `drop` picks; the current index follows its entry.
@@ -452,10 +481,14 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         return replaced
     }
 
-    public mutating func clearUpcoming() {
-        guard let current = currentIndex, current + 1 < entries.count else { return }
+    /// Nil when nothing followed the current entry
+    @discardableResult
+    public mutating func clearUpcoming() -> Taken? {
+        guard let current = currentIndex, current + 1 < entries.count else { return nil }
+        let removed = Array(zip((current + 1)..., entries[(current + 1)...]))
         entries.removeSubrange((current + 1)...)
         revision += 1
+        return Taken(entries: removed, revision: revision)
     }
 }
 

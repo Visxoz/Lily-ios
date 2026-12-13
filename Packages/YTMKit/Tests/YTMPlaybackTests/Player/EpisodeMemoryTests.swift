@@ -40,6 +40,74 @@ struct EpisodeMemoryTests {
         #expect(memory.speed(of: song("a")) == nil)
     }
 
+    @Test func longTracksKeepTheirPlaceButAreNeverMarkedListened() {
+        #expect(!EpisodeMemory.keeps(song("a", seconds: 1199), length: 0))
+        #expect(EpisodeMemory.keeps(song("a", seconds: 1200), length: 0))
+        #expect(EpisodeMemory.keeps(song("a", seconds: 0), length: 1500), "the player's length")
+        #expect(!EpisodeMemory.keeps(song("a", seconds: 0), length: 0))
+
+        var memory = EpisodeMemory()
+        let mix = song("mix", seconds: 3600)
+        memory.leave(mix, at: 900, length: 3600)
+        #expect(memory.position(of: mix) == 900)
+        memory.leave(mix, at: 3590, length: 3600)
+        #expect(memory.position(of: mix) == nil, "all but over")
+        #expect(memory.listened.isEmpty, "only episodes are")
+    }
+
+    @Test func aShortTrailerIsNotMarkedListenedOnItsFirstTick() {
+        var memory = EpisodeMemory()
+        let trailer = Track(id: "t", title: "Trailer", duration: 20, episode: "", showId: "PLshow")
+        memory.leave(trailer, at: 0.5, length: 20)
+        #expect(!memory.isListened(trailer) && memory.position(of: trailer) == nil)
+        memory.leave(trailer, at: 15, length: 20)
+        #expect(!memory.isListened(trailer) && memory.position(of: trailer) == 15)
+        memory.leave(trailer, at: 20, length: 20)
+        #expect(memory.isListened(trailer) && memory.position(of: trailer) == nil, "heard to its end, it starts over")
+        let short = Track(id: "s", title: "Short", duration: 35, episode: "", showId: "PLshow")
+        memory.leave(short, at: 6, length: 35)
+        #expect(!memory.isListened(short), "past the end's margin but barely begun")
+    }
+
+    @Test func aLongTrackPicksUpWhereItWasLeft() async throws {
+        let mix = song("mix", seconds: 3600)
+        let rig = await started().play([mix])
+        await rig.tick(at: 900)
+        await rig.play(songs("a"))
+        await rig.play([mix])
+        #expect(try #require(rig.audio.played.last).from == 900)
+        #expect(!rig.player.isListened(mix) && !rig.player.hasPlace(mix), "Podcasts lists only episodes")
+    }
+
+    @Test func aLongTrackWithAPlaceIsNeverQueuedGapless() async throws {
+        let mix = song("mix", seconds: 3600)
+        let rig = await started().play([mix])
+        await rig.tick(at: 900)
+        await rig.play([song("a"), mix])
+        rig.player.prefetcher.remove(mix.id)
+        await rig.tick(at: 190)
+        #expect(rig.audio.next == nil, "loaded afresh, so it picks up its place")
+        #expect(rig.player.prefetcher.has(mix.id), "resolved ahead all the same")
+        rig.player.handle(.finished)
+        await rig.settle()
+        #expect(try #require(rig.audio.played.last).from == 900)
+    }
+
+    @Test func aGaplessEndForgetsALongTracksPlace() async throws {
+        let mix = song("mix", seconds: 3600)
+        let rig = await started().play([mix, song("a")])
+        await rig.tick(at: 900)
+        rig.player.setPaused(true)
+        rig.player.setPaused(false)
+        #expect(rig.player.episodes.position(of: mix) == 900)
+        await rig.tick(at: 3590)
+        let next = try #require(rig.audio.next, "a song after it still runs straight on")
+        rig.player.handle(.advanced(id: next.id))
+        await rig.settle()
+        #expect(rig.player.current?.id == "a")
+        #expect(rig.player.episodes.position(of: mix) == nil, "its end reached gapless")
+    }
+
     @Test func keepsOnlyTheNewest() {
         var memory = EpisodeMemory()
         for n in 0...EpisodeMemory.positionLimit { memory.leave(episode("e\(n)"), at: 60, length: 3600) }

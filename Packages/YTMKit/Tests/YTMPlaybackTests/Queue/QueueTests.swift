@@ -213,13 +213,56 @@ struct QueueTests {
     @Test func removesManyButNeverTheCurrent() {
         var q = queue(7)
         q.jump(to: 3)
-        #expect(q.removeMany([5, 0, 3, 1, 99, 5]) == [0, 1, 5])
+        #expect(q.removeMany([5, 0, 3, 1, 99, 5])?.count == 3)
         #expect(items(q) == [2, 3, 4, 6])
         #expect(q.current == 3)
         #expect(q.currentIndex == 1)
         let revision = q.revision
-        #expect(q.removeMany([1]).isEmpty, "only the current: nothing")
+        #expect(q.removeMany([1]) == nil, "only the current: nothing")
         #expect(q.revision == revision)
+    }
+
+    @Test func putsBackRemovalsExactlyWhileUntouched() throws {
+        var q = queue(8)
+        q.jump(to: 1)
+        q.setShuffle(true)
+        q.enqueue([9], next: true)
+        let before = items(q)
+        let removed = q.removeMany([0, 2, 5, 7])
+        let taken = try #require(removed)
+        // A song ending meanwhile edits nothing, and stays current
+        q.advance(user: false, repeat: .off)
+        let playing = q.current
+        let restored = q.putBack(taken)
+        #expect(restored)
+        #expect(items(q) == before)
+        #expect(q.current == playing)
+        #expect(q.entries[2].isQueued, "flags come back with the entry")
+        q.setShuffle(false)
+        #expect(items(q) == [0, 1, 9, 2, 3, 4, 5, 6, 7], "and so does the order shuffling replaced")
+
+        let removedAgain = q.removeMany([0])
+        let again = try #require(removedAgain)
+        q.append(contentsOf: [42])
+        let after = items(q)
+        let refused = !q.putBack(again)
+        #expect(refused, "anything put in since refuses it")
+        #expect(items(q) == after)
+    }
+
+    @Test func putsBackAClearedQueue() throws {
+        var q = queue(6)
+        q.jump(to: 2)
+        let revision = q.revision
+        let cleared = q.clearUpcoming()
+        let taken = try #require(cleared)
+        #expect(taken.count == 3)
+        #expect(q.clearUpcoming() == nil, "nothing left to clear")
+        let restored = q.putBack(taken)
+        #expect(restored)
+        #expect(items(q) == [0, 1, 2, 3, 4, 5])
+        #expect(q.currentIndex == 2)
+        #expect(q.revision > revision + 1, "never back to an older revision")
     }
 
     @Test func playsASelectionNextInQueueOrder() {
@@ -299,10 +342,10 @@ struct QueueTests {
         q.enqueue([7], next: true)
         #expect(items(q) == [0, 7, 1, 2])
         q.jump(to: 2)
-        #expect(q.removeMany([0]) == [0])
+        #expect(q.removeMany([0])?.count == 1)
         #expect(q.current == 1)
         let current = try #require(q.currentIndex)
-        #expect(q.removeMany([current]).isEmpty, "cannot remove the current track")
+        #expect(q.removeMany([current]) == nil, "cannot remove the current track")
     }
 
     @Test func emptyQueueStartsWithFirstPush() {
@@ -448,7 +491,7 @@ struct QueueTests {
         let movedNext = q.playNextMany([5])
         #expect(movedNext && kept())
         let removed = q.removeMany([3])
-        #expect(!removed.isEmpty && kept() && ids().count == 5)
+        #expect(removed != nil && kept() && ids().count == 5)
         q.setShuffle(true)
         #expect(kept())
         q.setShuffle(false)

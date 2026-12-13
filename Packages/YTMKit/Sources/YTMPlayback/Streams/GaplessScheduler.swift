@@ -93,8 +93,8 @@ extension PlayerController {
         if plan.stale { dropQueuedNext() }
         guard let (nextID, transition) = plan.due, let next else { return }
         gapless.markTried(nextID)
-        // Only resolved ahead, as `startCurrent` gives an episode its place and its show's speed
-        if next.isEpisode || queue.current?.isEpisode == true { return resolveAhead(next) }
+        // Only resolved ahead, as `startCurrent` gives an episode or long track its place and a show its speed
+        if next.isEpisode || episodes.position(of: next) != nil || queue.current?.isEpisode == true { return resolveAhead(next) }
         // A resolve ahead is only waited on, so a skip that cancels this still starts the song from it; one handed
         // back keeps its resolve time.
         let source = streamSource(for: next, owning: false)
@@ -128,6 +128,7 @@ extension PlayerController {
 
     /// The queued song became audible: moves the queue on without loading anything.
     func advanceGapless(to queued: GaplessScheduler.Queued) {
+        endPlace()
         guard let track = queue.advance(user: false, repeat: repeatMode), track.id == queued.trackID else {
             // The queue changed under the engine; play what it says now.
             startCurrent()
@@ -158,6 +159,14 @@ extension PlayerController {
 extension Settings {
     /// As set, Automix over a crossfade left on beneath it; `plan` still runs album tracks in order straight on.
     var transition: Transition {
-        automix ? .automix : crossfade ? .crossfade(crossfadeSeconds) : .gapless
+        automix ? .automix : crossfade ? .crossfade(crossfadeSeconds, fadeCurve) : .gapless
+    }
+
+    private var fadeCurve: FadeCurve {
+        switch crossfadeCurve {
+        case .equalPower: .equalPower
+        case .linear: .linear
+        case .smooth: .smooth
+        }
     }
 }

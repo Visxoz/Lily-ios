@@ -117,7 +117,7 @@ struct SmartShuffle {
 extension PlayerController {
     /// Runs from `prefetchNext`, so at each song start.
     func topUpSmartShuffle() {
-        guard settings.value.shuffle == .smart else { return }
+        guard settings.value.shuffle == .smart, !holdsUndo else { return }
         let recent = history.history.tracks.prefix(SmartShuffle.recent).lazy.map(\.id)
         // On a copy, written back only when something was placed: the queue is observed, and most calls place nothing.
         var upcoming = queue
