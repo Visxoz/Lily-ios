@@ -203,6 +203,8 @@ extension AppModel {
         guard settings.value.blockAI else { return nil }
         let open = track.artists.filter { !isBlocked($0) }
         if let held = open.first(where: { settings.isAIListed($0) && !isSpared($0) }) { return held }
+        // YouTube's own label is spared by any one artist, so the spared one is offered back first
+        if settings.isAITagged(track) { return open.first(where: isSpared) ?? open.first }
         // Only one the list names now, or un-sparing would claim a block that never comes
         return open.first { settings.isAIListed($0) && isSpared($0) }
     }
