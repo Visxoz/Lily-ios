@@ -409,6 +409,15 @@ import Testing
         let saved = try roundTripped(chosen)
         #expect(saved.contentLanguage == "zh-Hant" && saved.contentRegion == "TW")
     }
+
+    @Test func keepsArtistsSparedFromTheAIList() throws {
+        #expect(try settings("{}").sparedArtists.isEmpty, "none in a file from before them")
+        var chosen = Settings()
+        chosen.sparedArtists = [ArtistRef(id: "UC1", name: "Tame Impala"), ArtistRef(id: nil, name: "Pond")]
+        #expect(try roundTripped(chosen) == chosen)
+        let file = #"{"sparedArtists": [{"id": "UC1", "name": "Tame Impala"}, {"id": 3}, {"name": "Pond"}]}"#
+        #expect(try settings(file).sparedArtists == chosen.sparedArtists, "one that won't read loses only itself")
+    }
 }
 
 @Suite struct HistoryTests {

@@ -39,7 +39,7 @@ extension PlayerController {
                     // First, so Smart Shuffle's top-up after the purge honours it
                     settings.listed = loaded.listed
                     // Only after the switch goes on, launch and daily loads leave the queue alone
-                    if aiArtistsPurgeOwed { leaveOut(Blocked(listed: loaded.listed)) }
+                    if aiArtistsPurgeOwed { leaveOut(Blocked(listed: loaded.listed, spared: settings.value.sparedArtists)) }
                     aiArtistsFailures = 0
                     // Never zero once held so this ends, nil meanwhile so a refresh can't restart it
                     guard loaded.due == .zero else {

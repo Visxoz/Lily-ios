@@ -54,7 +54,21 @@ struct TrackLinks: View {
         SongInfoItems(track: track)
         LinkItems(link: track.link, title: track.title)
         if let artist = track.artists.first { BlockItem(artist: artist) }
+        SpareItem(track: track)
         BlockSongItem(track: track)
+    }
+}
+
+/// Undoes the AI list for an artist it names wrongly, its own view so only it follows the settings
+struct SpareItem: View {
+    let track: Track
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let artist = app.aiListedArtist(of: track) {
+            Button(app.spareTitle(artist)) { app.toggleSpared(artist) }
+        }
     }
 }
 

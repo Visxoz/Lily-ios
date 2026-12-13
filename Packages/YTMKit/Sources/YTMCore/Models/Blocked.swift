@@ -43,16 +43,19 @@ public struct Blocked: Sendable {
     let songs: Set<String>
     /// This session's ratings, which beat a row's own, while disliked songs are skipped; nil when they aren't
     let disliked: [String: Rating]?
+    /// Exempt from `listed` alone, so one blocked by hand stays blocked
+    let spared: [ArtistRef]
 
     public init(
         artists: [ArtistRef] = [], listed: ListedArtists? = nil, explicit: Bool = false, songs: Set<String> = [],
-        disliked: [String: Rating]? = nil
+        disliked: [String: Rating]? = nil, spared: [ArtistRef] = []
     ) {
         self.artists = artists
         self.listed = listed
         self.explicit = explicit
         self.songs = songs
         self.disliked = disliked
+        self.spared = spared
     }
 
     public var isEmpty: Bool { artists.isEmpty && listed == nil && !explicit && songs.isEmpty && disliked == nil }
@@ -64,7 +67,11 @@ public struct Blocked: Sendable {
         if let disliked, (disliked[track.id] ?? track.rating) == .dislike { return true }
         if track.isBy(anyOf: artists) { return true }
         guard let listed else { return false }
-        return track.artists.contains { listed.has($0.name) }
+        return track.artists.contains { artist in listed.has(artist.name) && !isSpared(artist) }
+    }
+
+    private func isSpared(_ artist: ArtistRef) -> Bool {
+        spared.contains(where: artist.matches)
     }
 }
 

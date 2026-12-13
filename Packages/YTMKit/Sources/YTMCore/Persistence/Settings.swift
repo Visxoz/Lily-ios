@@ -127,6 +127,8 @@ public struct Settings: Codable, Equatable, Sendable {
     var parkedPins: [ParkedPins] = []
     /// Artists whose songs play only when chosen, oldest first; unlike pins, every account's on this phone.
     public var blockedArtists: [ArtistRef] = []
+    /// Artists the AI list names wrongly, played all the same unless blocked by hand
+    public var sparedArtists: [ArtistRef] = []
     /// Songs that play only when chosen, oldest first, as untracked cards so the file stays small
     public var blockedSongs: [Card] = []
     /// Tiles taken off Home's Speed dial, as untracked cards so Settings can list them for restoring
@@ -434,6 +436,7 @@ public struct Settings: Codable, Equatable, Sendable {
             pinsAccount = account
         }
         if let artists: [ArtistRef] = file.readEach(.blockedArtists) { blockedArtists = artists }
+        if let artists: [ArtistRef] = file.readEach(.sparedArtists) { sparedArtists = artists }
         if let songs: [Card] = file.readEach(.blockedSongs) { blockedSongs = songs }
         if let hidden: [Card] = file.readEach(.hiddenFromSpeedDial) { hiddenFromSpeedDial = hidden }
         file.read(&blockAI, .blockAI)

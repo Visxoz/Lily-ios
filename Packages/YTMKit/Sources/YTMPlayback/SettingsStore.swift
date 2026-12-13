@@ -32,8 +32,13 @@ import YTMCore
     var blocked: Blocked {
         Blocked(
             artists: value.blockedArtists, listed: listed, explicit: value.explicitFilter != .off, songs: value.blockedSongIDs,
-            disliked: value.skipDisliked ? ratings : nil
+            disliked: value.skipDisliked ? ratings : nil, spared: value.sparedArtists
         )
+    }
+
+    /// Whether the AI list, loaded only while blocking it is on, names `artist`
+    public func isAIListed(_ artist: ArtistRef) -> Bool {
+        listed?.has(artist.name) == true
     }
 
     @ObservationIgnored private let store: FileStore

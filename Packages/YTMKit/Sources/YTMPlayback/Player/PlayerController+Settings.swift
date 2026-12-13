@@ -162,6 +162,11 @@ extension PlayerController {
             )
             if !added.isEmpty { leaveOutBlocked(added) }
         }
+        // Only those no longer spared and still listed, the playing song kept as the list keeps it
+        if old.sparedArtists != new.sparedArtists, let listed = settings.listed {
+            let unspared = old.sparedArtists.filter { listed.has($0.name) && !new.sparedArtists.contains(where: $0.matches) }
+            if !unspared.isEmpty { leaveOut(Blocked(artists: unspared)) }
+        }
         if old.blockAI != new.blockAI { blockAIChanged(to: new.blockAI) }
         if old.explicitFilter == .off, new.explicitFilter != .off { leaveOut(Blocked(explicit: true)) }
         if !old.skipDisliked, new.skipDisliked { leaveOut(Blocked(disliked: settings.ratings)) }

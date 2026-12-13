@@ -290,4 +290,34 @@ struct BlockedArtistsTests {
         let minutes = (0..<9).map { PlayerController.aiArtistsRetry(after: $0) / .seconds(60) }
         #expect(minutes == [15, 30, 60, 120, 240, 480, 960, 1440, 1440])
     }
+
+    @Test func aSparedArtistOutlastsTheListUntilUnspared() async throws {
+        let rig = await started()
+        try keepAIList(in: rig)
+        rig.settings.value.sparedArtists = [ArtistRef(id: nil, name: "artist 0")]
+        await rig.play([aiSong("a"), song("b"), aiSong("c"), song("d")])
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        await rig.player.aiArtistsLoad?.value
+        await rig.settle()
+        #expect(rig.settings.isAIListed(ArtistRef(id: nil, name: "Artist 0")))
+        #expect(!rig.settings.blocked.has(aiSong("x")), "plays in queues, radios and smart downloads")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c", "d"], "the purge leaves it")
+        rig.settings.value.sparedArtists = []
+        rig.player.apply(rig.settings.value)
+        await rig.settle()
+        #expect(rig.player.current?.id == "a" && rig.player.isPlaying, "not skipped, as the list skips none")
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "d"])
+        #expect(rig.settings.blocked.has(aiSong("x")))
+    }
+
+    @Test func sparingKeepsAnArtistBlockedByHandBlocked() {
+        let artist = ArtistRef(id: nil, name: "Artist 0")
+        let blocked = Blocked(artists: [artist], listed: ListedArtists(["Artist 0"]), spared: [artist])
+        #expect(blocked.has(aiSong("a")))
+        #expect(!Blocked(listed: ListedArtists(["Artist 0"]), spared: [artist]).has(aiSong("a")))
+        var byTwo = aiSong("b")
+        byTwo.artists.append(ArtistRef(id: nil, name: "Artist 1"))
+        #expect(Blocked(listed: ListedArtists(["Artist 0", "Artist 1"]), spared: [artist]).has(byTwo), "another listed artist still blocks")
+    }
 }

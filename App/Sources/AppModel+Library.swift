@@ -198,6 +198,30 @@ extension AppModel {
         showToast(settings.value.toggleBlock(artist) ? "Blocked \(artist.name)" : "Unblocked \(artist.name)")
     }
 
+    /// One still held by the AI list before one spared, none blocked by hand as sparing can't unblock it
+    func aiListedArtist(of track: Track) -> ArtistRef? {
+        guard settings.value.blockAI else { return nil }
+        let open = track.artists.filter { !isBlocked($0) }
+        if let held = open.first(where: { settings.isAIListed($0) && !isSpared($0) }) { return held }
+        // Only one the list names now, or un-sparing would claim a block that never comes
+        return open.first { settings.isAIListed($0) && isSpared($0) }
+    }
+
+    func isSpared(_ artist: ArtistRef) -> Bool {
+        settings.value.sparedArtists.contains(where: artist.matches)
+    }
+
+    func spareTitle(_ artist: ArtistRef) -> String {
+        isSpared(artist) ? String(localized: "Mark \(artist.name) as AI") : String(localized: "Mark \(artist.name) as not AI")
+    }
+
+    /// Sparing unblocks the list's hold alone, so its toasts are blocking's
+    func toggleSpared(_ artist: ArtistRef) {
+        let sparing = !isSpared(artist)
+        if sparing { settings.value.sparedArtists.append(artist) } else { settings.value.sparedArtists.removeAll(where: artist.matches) }
+        showToast(sparing ? "Unblocked \(artist.name)" : "Blocked \(artist.name)")
+    }
+
     func isBlocked(song track: Track) -> Bool {
         blockedSongIDs.contains(track.id)
     }
