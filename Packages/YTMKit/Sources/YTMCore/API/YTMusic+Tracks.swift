@@ -16,13 +16,13 @@ extension YTMusic {
 
     @concurrent
     public func playlistTracks(_ playlistId: String) async throws -> [Track] {
-        try await playlistTracks(playlistId, limit: Self.playlistLimit, asOwner: true)
+        try await playlistTracks(playlistId, limit: Self.cap(for: playlistId), asOwner: true)
     }
 
-    /// Throws rather than end short, so a downloaded playlist kept in step never loses songs to a bad connection.
+    /// Throws rather than end short, so a downloaded or exported playlist never loses songs to a bad connection.
     @concurrent
     public func wholePlaylistTracks(_ playlistId: String) async throws -> [Track] {
-        try await playlistTracks(playlistId, limit: Self.playlistLimit, asOwner: true, whole: true)
+        try await playlistTracks(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)
     }
 
     /// Found by title and artists. Uploads, such as slowed or sped-up edits, have none.

@@ -40,8 +40,12 @@ final class PageModel {
     /// Wall-clock time when the shown page was fetched, so Home ages out after its TTL
     @ObservationIgnored private var shownAt: Date?
     @ObservationIgnored private var loadingMore = false
+    /// Rows are being searched, so every batch loads for the search to cover them all
+    @ObservationIgnored var searching = false
     /// The entry of the account's own playlist being dragged, which the rows it passes over mark the side of.
     @ObservationIgnored var dragged: String?
+    /// A sorted playlist or album as shown but in its own order, which a download keeps
+    @ObservationIgnored private(set) var ownOrder: Page?
     /// What Delete from uploads asks about, on the page so a row's menu can ask
     var deletingUpload: UploadDeletion?
 
@@ -67,6 +71,8 @@ final class PageModel {
 
     /// The layouts of Home's shelves yet to come: neither sent (YouTube's may be dropped) nor shown.
     var shelvesToCome: [CardLayout?] {
+        // A mood's shelves are its own, mostly carousels
+        guard route == .home else { return [.carousel] }
         let arrived = Set(((source?.sections ?? []) + (page?.sections ?? [])).map(\.title))
         return YTMusic.homeShelves.filter { !arrived.contains($0.title) }.map(\.layout)
     }
@@ -91,7 +97,7 @@ final class PageModel {
     /// True when remaining batches should drain automatically rather than waiting for the user to scroll
     func loadsWhole(in app: AppModel) -> Bool {
         guard let source, source.more != nil else { return false }
-        return !route.pagesOnScroll || app.needsFullPage(for: route, page: source)
+        return !route.pagesOnScroll || searching || app.needsFullPage(for: route, page: source)
     }
 
     /// The page shown while its later batches are still to come in the order it shows, for a row tap to queue them too,
@@ -171,7 +177,7 @@ final class PageModel {
         defer { if generation == self.generation { loadingMore = false } }
         // Only Home's and History's pages start from the top, and only when changed; others keep the reader's place.
         func present(_ page: Page, saved: Bool = false) {
-            if cached, let shown = source, route == .home || route == .history,
+            if cached, let shown = source, route.isHome || route == .history,
                shown.sections != page.sections || shown.header != page.header {
                 replacements += 1
             }
@@ -188,7 +194,7 @@ final class PageModel {
             guard !kept.isFresh(for: route), !route.isSearchKind, let fresh = await app.refreshPage(route, since: kept.version) else { return }
             // Home's shelves differ on every load and Home never moves what is shown, so its fresh feed waits.
             let onScreen = isCurrent(generation, pageGeneration, in: app)
-            let current = onScreen && (route != .home || !app.isSignedIn)
+            let current = onScreen && (!route.isHome || !app.isSignedIn)
             let swap = current && (fresh.sections != source?.sections || fresh.header != source?.header)
             // Whether the refresh cached what it brought, not merely that another load replaced the copy.
             let ours = app.pageCache[route]?.page == fresh
@@ -237,6 +243,10 @@ final class PageModel {
             if route == .home, self.page == nil, let standIn = await app.homeStandIn() {
                 guard isCurrent(generation, pageGeneration, in: app) else { return }
                 present(standIn, saved: true)
+            } else if case .homeMood = route, self.page == nil {
+                // Back to Home's own feed, as its error page has no pills to leave by
+                app.homeMood = nil
+                app.showToast("\(sentence(for: error))")
             } else if self.page == nil {
                 phase = .failed(sentence(for: error))
             } else {
@@ -253,10 +263,10 @@ final class PageModel {
     }
 
     /// Home ages out after its TTL, other pages once the cache's copy isn't fresh unless `returning`.
-    /// A search kind never reloads, as that would lose the reader's place.
+    /// A search kind keeps the reader's place, bar a single-batch library search whose cached copy a library edit forgot.
     private func isStale(in app: AppModel, returning: Bool) -> Bool {
-        if route.isSearchKind { return false }
-        guard route == .home else { return !returning && app.keptPage(route)?.isFresh(for: route) != true }
+        if route.isSearchKind { return route.isLibrarySearch && app.keptPage(route) == nil }
+        guard route.isHome else { return !returning && app.keptPage(route)?.isFresh(for: route) != true }
         guard let shownAt else { return false }
         let age = Date.now.timeIntervalSince(shownAt)
         return age < 0 || age >= AppModel.freshFor(.home)
@@ -308,6 +318,9 @@ final class PageModel {
         }
         if route.listsPlaylists { page = page.leavingOut(filed: app.filed) }
         if route == .libraryPodcasts { page = page.withEpisodes(started: app.startedEpisodes, listened: Set(app.player.listenedEpisodes)) }
+        let sort = app.listSort(on: route)
+        ownOrder = sort == nil ? nil : page
+        if let sort { return arranging(page, by: sort) { $0.sorted(sort) } }
         guard route.sortsLibrary else { return page }
         let sorts = app.librarySorts
         return arranging(page, by: sorts) { $0.sorted(sorts, on: route) }
@@ -339,6 +352,13 @@ final class PageModel {
 extension Route {
     var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
     var sortsLibrary: Bool { self == .library || self == .libraryUploadedAlbums || LibraryList(self) != nil }
+    /// The playlist or album whose song order is kept
+    var listID: String? {
+        switch self {
+        case .playlist(let id), .album(let id): id
+        default: nil
+        }
+    }
     var listsUploadedSongs: Bool { self == .libraryUploads || isUpload }
     static let uploadLists: [Route] = [.libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists]
     var listsUploads: Bool { Self.uploadLists.contains(self) }
@@ -367,9 +387,12 @@ extension Route {
     var isSearchKind: Bool {
         if case .search(_, _?) = self { true } else { false }
     }
+    var isLibrarySearch: Bool {
+        if case .search(_, let kind?) = self { kind.scoped } else { false }
+    }
     var isSearch: Bool {
         if case .search = self { true } else { false }
     }
     /// What Hide podcasts clears, History keeping plays made
-    var losesPodcasts: Bool { listsPlaylists || self == .home || isSearch }
+    var losesPodcasts: Bool { listsPlaylists || isHome || isSearch }
 }

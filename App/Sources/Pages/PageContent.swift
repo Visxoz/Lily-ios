@@ -20,6 +20,7 @@ struct PageContent: View {
     @State private var isWide = false
     @State private var dialog: PlaylistDialog?
     @State private var newName = ""
+    @State private var newDescription = ""
     /// Past its own fade in.
     @State private var arrived = false
     /// The page awaits a further step; set after each change, so the change still reads the page before it.
@@ -124,6 +125,11 @@ struct PageContent: View {
         }
         .modifier(Refresh(model: model))
         .modifier(RowSearchField(query: $query, enabled: route.searchesRows))
+        // Initial too, so a model outliving its view never keeps draining for a cleared field
+        .onChange(of: query.isEmpty, initial: true) { _, empty in
+            model?.searching = !empty
+            if !empty { model?.drainIfNeeded(in: app) }
+        }
         .task(id: SearchKey(query: query, sections: searched)) { await search(searched) }
         .task(id: source) {
             // Cleared, as a refreshed search may lose its top artist
@@ -152,7 +158,7 @@ struct PageContent: View {
         .environment(\.showsPinBadges, route.showsPinBadges)
         .environment(\.trackSelection, selection)
         .environment(\.historyRows, route == .history ? model.map(HistoryRows.youtube) ?? HistoryRows.local : nil)
-        .modifier(PlaylistDialogs(dialog: $dialog, name: $newName, title: page.header?.title ?? "", model: model))
+        .modifier(PlaylistDialogs(dialog: $dialog, name: $newName, description: $newDescription, title: page.header?.title ?? "", model: model))
         .modifier(UploadDialog(model: model))
     }
 
@@ -216,12 +222,13 @@ struct PageContent: View {
             bannerPixels: source?.pixels,
             extendsBanner: frame.side > 0,
             isWide: isWide,
-            download: canPlay && Downloads.isDownloadable(route) ? DownloadButton(route: route, page: page) : nil,
+            download: canPlay && Downloads.isDownloadable(route) ? DownloadButton(route: route, page: model?.ownOrder ?? page) : nil,
             link: artist?.link ?? route.link,
             model: model,
             topResult: artist,
             edit: app.ownPlaylist(model) == nil ? nil : { which in
                 newName = header.title
+                newDescription = header.description ?? ""
                 dialog = which
             }
         ) { action in
@@ -238,8 +245,9 @@ struct PageContent: View {
         let searching = matches != nil
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if route == .home {
+                if route.isHome {
                     Greeting()
+                    HomeChips()
                 }
                 if route == .library {
                     let found = libraryFound(in: searched)
@@ -528,6 +536,9 @@ private struct RowSearchField: ViewModifier {
 
 private extension Continuation {
     var isShelves: Bool {
-        if case .shelves = self { true } else { false }
+        switch self {
+        case .shelves, .moodShelves: true
+        default: false
+        }
     }
 }

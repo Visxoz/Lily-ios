@@ -3,6 +3,11 @@ import Foundation
 extension YTMusic {
     static let playlistLimit = 500
 
+    /// An endless RD mix stops at `playlistLimit`; real playlists (Liked music passes 5000) get a backstop past any real one
+    static func cap(for id: String) -> Int {
+        id.hasPrefix("RD") ? playlistLimit : 50_000
+    }
+
     func playlistPage(_ id: String, locale: ContentLocale? = nil) async throws -> Page {
         let locale = locale ?? innerTube.currentLocale()
         return try Renderers.playlistPage(
@@ -19,16 +24,19 @@ extension YTMusic {
         var seen = Set<String>()
         var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].array, language: locale.hl, seen: &seen)
         var token = Renderers.continuation(shelf)
-        while let current = token, fetched < limit {
+        var followed = Set<String>()
+        while let current = token, fetched < limit, followed.insert(current).inserted {
+            let before = seen.count
             guard let batch = try await playlistBatch(
                 after: current, asOwner: asOwner, fieldMask: { FieldMasks.playlistTracks(authenticated: $0) }, locale: locale, seen: &seen
             ) else {
                 if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
             }
-            guard batch.fetched > 0 else { break }
+            guard !Renderers.wentRound(fetched: batch.fetched, kept: batch.tracks.count, newEntries: seen.count > before) else { break }
             tracks += batch.tracks
-            fetched += batch.fetched
+            // A page all greyed out still leads on, and still counts so the cap bounds the walk
+            fetched += max(batch.fetched, 1)
             token = batch.next
         }
         return tracks
@@ -45,7 +53,8 @@ extension YTMusic {
         var ids = Set(first.ids)
         var fetched = first.fetched
         var token = Renderers.continuation(shelf)
-        while let current = token, fetched < limit {
+        var followed = Set<String>()
+        while let current = token, fetched < limit, followed.insert(current).inserted {
             let response: JSON
             do {
                 response = try await asAccount(asOwner) {
@@ -60,9 +69,10 @@ extension YTMusic {
             }
             let (items, next) = Renderers.continuationItems(in: response)
             let batch = Renderers.playlistVideoIds(items, seen: &seen)
-            guard batch.fetched > 0 else { break }
+            // Every new entry keeps its id here, so nothing kept means nothing new
+            guard !Renderers.wentRound(fetched: batch.fetched, kept: batch.ids.count, newEntries: false) else { break }
             ids.formUnion(batch.ids)
-            fetched += batch.fetched
+            fetched += max(batch.fetched, 1)
             token = next
         }
         return ids
@@ -183,20 +193,28 @@ extension Renderers {
         return (ids, fetched)
     }
 
-    /// `page` with a later batch from `YTMusic.playlistBatch` and the next step, if one is due. A batch of only
-    /// repeats carries on, as the next may hold new songs. `fetched`, the tracks before this batch with repeats,
-    /// counts towards `YTMusic.playlistLimit`.
+    /// A batch with rows but nothing kept and no new entry means the tokens looped back to songs listed before.
+    static func wentRound(fetched: Int, kept: Int, newEntries: Bool) -> Bool {
+        fetched > 0 && kept == 0 && !newEntries
+    }
+
+    /// `page` with the batch `YTMusic.playlistBatch` fetched after the last of `followed`, and the next step if one is
+    /// due. `fetched`, the tracks before this batch with repeats, counts towards `YTMusic.cap(for:)`.
     static func addingBatch(
-        _ batch: (tracks: [Track], fetched: Int, next: String?), to page: Page, seen: Set<String>, fetched: Int
+        _ batch: (tracks: [Track], fetched: Int, next: String?), to page: Page, followed: Set<String>,
+        seen: Set<String>, newEntries: Bool, fetched: Int
     ) -> Page {
         var page = page
         page.more = nil
         guard case .tracks(var section)? = page.sections.first else { return page }
         section.tracks += batch.tracks
         page.sections[0] = .tracks(section)
-        let total = fetched + batch.fetched
-        if let next = batch.next, batch.fetched > 0, total < YTMusic.playlistLimit {
-            page.more = .tracks(token: next, seen: seen, fetched: total)
+        // A batch all greyed out still leads on, counted so the cap bounds it
+        let total = fetched + max(batch.fetched, 1)
+        if let next = batch.next, !followed.contains(next),
+           total < YTMusic.cap(for: page.header?.playlistId ?? ""),
+           !wentRound(fetched: batch.fetched, kept: batch.tracks.count, newEntries: newEntries) {
+            page.more = .tracks(token: next, seen: seen, fetched: total, followed: followed)
         }
         if page.header != nil {
             // YouTube's count if it gave one, else once all loaded

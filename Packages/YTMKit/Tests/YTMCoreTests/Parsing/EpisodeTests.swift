@@ -111,8 +111,10 @@ import Testing
         var loading = page
         loading.more = .tracks(token: "next", seen: [], fetched: tracks.count)
         #expect(loading.episodes(oldestFirst: true) == loading, "a part-loaded list would reshuffle with every batch")
-        let capped = (0..<YTMusic.playlistLimit).map { episode("e\($0)", Double($0)) }
-        let full = Page(header: PageHeader(title: "Quiet Hours"), sections: [Section.tracks("", capped, mode: .section)].compactMap(\.self))
+        let long = (0..<YTMusic.playlistLimit).map { episode("e\($0)", Double($0)) }
+        var full = Page(header: PageHeader(title: "Quiet Hours", playlistId: "PLshow"), sections: [Section.tracks("", long, mode: .section)].compactMap(\.self))
+        #expect(full.sortsOldestFirst && full.episodes(oldestFirst: true).headerTracks.first?.id == "e0", "a show of 500 episodes or more still loads whole")
+        full.header?.count = YTMusic.cap(for: "PLshow")
         #expect(!full.sortsOldestFirst && full.episodes(oldestFirst: true).headerTracks.first?.id == "e\(YTMusic.playlistLimit - 1)", "past the cap the oldest never loaded")
     }
 

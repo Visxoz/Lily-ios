@@ -12,6 +12,7 @@ extension YTMusic {
     public func page(_ route: Route, sorts: [LibraryList: LibrarySort] = [:], includePodcasts: Bool) async throws -> Page {
         switch route {
         case .home: try await homePage()
+        case .homeMood(let params): try await homePage(mood: params)
         case .explore: try await explorePage()
         case .library: try await libraryPage(sorts, includePodcasts: includePodcasts)
         case .history: try await historyPage()
@@ -54,19 +55,22 @@ extension YTMusic {
         switch page.more {
         case nil:
             break
-        case .tracks(let token, var seen, let fetched)?:
+        case .tracks(let token, var seen, let fetched, let followed)?:
             page.more = nil
             guard case .tracks(let list)? = page.sections.first else { return (page, whole) }
             let entries = page.header?.editable == true
             let hasUploads = list.tracks.contains(where: \.isUpload)
             let locale = innerTube.currentLocale()
             let mask: (Bool) -> String = { FieldMasks.playlistTracks(authenticated: $0, includeDeleteMenu: hasUploads) }
+            let before = seen.count
             guard let batch = try await playlistBatch(
                 after: token, asOwner: true, entries: entries, fieldMask: mask, locale: locale, seen: &seen
             ) else {
                 return (page, false)
             }
-            page = Renderers.addingBatch(batch, to: page, seen: seen, fetched: fetched)
+            page = Renderers.addingBatch(
+                batch, to: page, followed: followed.union([token]), seen: seen, newEntries: seen.count > before, fetched: fetched
+            )
         case .search(let token, let stepsLeft)?:
             guard !page.sections.isEmpty else {
                 page.more = nil
@@ -94,6 +98,16 @@ extension YTMusic {
             page.sections += HomeFeed.release(&held, after: page.sections, done: done)
             if let next, !done, !HomeFeed.isComplete(page.sections) {
                 page.more = .shelves(token: next, pagesLeft: pagesLeft - pagesRead, held: held)
+            }
+        case .moodShelves(let token, let pagesLeft)?:
+            page.more = nil
+            do {
+                let step = try await moodShelves(token: token, pagesLeft: pagesLeft)
+                page.sections += step.sections
+                page.more = step.more
+            } catch {
+                try Task.checkCancellation()
+                whole = false
             }
         }
         return (page, whole)

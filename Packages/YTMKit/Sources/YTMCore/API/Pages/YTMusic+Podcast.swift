@@ -60,7 +60,7 @@ extension Page {
     /// Past the playlist cap the oldest episodes never load, so oldest first would mislead, YouTube's count
     /// telling from the first batch
     public var sortsOldestFirst: Bool {
-        max(header?.count ?? 0, headerTracks.count) < YTMusic.playlistLimit
+        max(header?.count ?? 0, headerTracks.count) < YTMusic.cap(for: header?.playlistId ?? "")
     }
 
     /// A show's episodes by day once all have loaded, as YouTube's order isn't strictly by date, undated ones

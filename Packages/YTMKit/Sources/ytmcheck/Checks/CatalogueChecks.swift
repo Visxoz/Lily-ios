@@ -79,7 +79,9 @@ enum CatalogueChecks {
             var page = try await Live.api.page(.playlist(Live.longPlaylist))
             let first = page.headerTracks.count
             var steps = 0
-            while page.more != nil, steps < 10 {
+            // About 100 songs a step, so a longer list gets more
+            let bound = 10 + (page.header?.count ?? 0) / 100
+            while page.more != nil, steps < bound {
                 page = try await Live.api.loadMore(page)
                 steps += 1
             }
@@ -88,7 +90,7 @@ enum CatalogueChecks {
             let stated = page.header?.count ?? 0
             findings.expect(page.more == nil, "loadMore didn't finish in \(steps) steps")
             findings.expect(first == 100 && steps >= 1, "first batch \(first), \(steps) steps")
-            findings.expect(total == min(stated, YTMusic.playlistLimit), "\(total) tracks loaded, the header says \(stated)")
+            findings.expect(total == min(stated, YTMusic.cap(for: Live.longPlaylist)), "\(total) tracks loaded, the header says \(stated)")
             findings.note("\(first) then \(total) tracks in \(steps) more steps; header \(page.header?.meta ?? "")")
         }
 

@@ -197,6 +197,17 @@ public enum Formatting {
         String(localized: "\(n) songs")
     }
 
+    /// A card's subtitle with the count `songs` wrote in it moved by `change`, never below none; nil without one
+    public static func recountSongs(_ subtitle: String, by change: Int) -> String? {
+        var parts = subtitle.components(separatedBy: " • ")
+        for (at, part) in parts.enumerated() {
+            guard let n = number(part), songs(n) == part else { continue }
+            parts[at] = songs(max(0, n + change))
+            return parts.joined(separator: " • ")
+        }
+        return nil
+    }
+
     public static func plays(_ n: Int) -> String {
         String(localized: "\(n) plays")
     }
@@ -228,9 +239,9 @@ public enum Formatting {
 
     /// `count` if YouTube gave it, else the tracks once the list is `whole`
     static func playlistMeta(count: Int?, tracks: [Track], whole: Bool = true) -> String {
-        // Counting a partial list would undercount
+        // A partial list's own count or time would undercount
         guard let n = count ?? (whole ? tracks.count : nil) else { return "" }
-        return counted(tracks.areEpisodes ? String(localized: "\(n) episodes") : songs(n), seconds: length(of: tracks))
+        return counted(tracks.areEpisodes ? String(localized: "\(n) episodes") : songs(n), seconds: whole ? length(of: tracks) : 0)
     }
 
     static func seconds(_ text: String) -> Int? {

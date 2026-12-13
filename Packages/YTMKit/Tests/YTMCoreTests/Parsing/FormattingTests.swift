@@ -47,6 +47,7 @@ import Testing
         #expect(Formatting.totalTime(seconds: 61) == "2 min")
         #expect(Formatting.totalTime(seconds: Formatting.length(of: [])) == nil)
         #expect(Formatting.playlistMeta(count: 120, tracks: [t(61)]) == "120 songs • 2 min")
+        #expect(Formatting.playlistMeta(count: 120, tracks: [t(61)], whole: false) == "120 songs", "a part's time beside the whole count would mislead")
         #expect(Formatting.playlistMeta(count: nil, tracks: [Track(id: "x", title: "x"), Track(id: "y", title: "y")]) == "2 songs")
     }
 
@@ -109,6 +110,16 @@ import Testing
 
         #expect(Formatting.count("42\u{00A0}k vistas", language: "es-419") == 42_000)
         #expect(Formatting.count("7.5\u{00A0}M", language: "es-419") == 7_500_000)
+    }
+
+    @Test func movesTheSongCountACardShows() {
+        let songs: (Int) -> String = Formatting.songs
+        #expect(Formatting.recountSongs("Playlist • \(songs(0))", by: 2) == "Playlist • \(songs(2))")
+        #expect(Formatting.recountSongs("Auto playlist • \(songs(3))", by: -1) == "Auto playlist • \(songs(2))")
+        #expect(Formatting.recountSongs("Playlist • Band 7 • \(songs(12))", by: 1) == "Playlist • Band 7 • \(songs(13))", "a number in a name isn't the count")
+        #expect(Formatting.recountSongs("Playlist • \(songs(0))", by: -1) == "Playlist • \(songs(0))", "never below none")
+        #expect(Formatting.recountSongs("Auto playlist", by: 1) == nil)
+        #expect(Formatting.recountSongs("Playlist • 12 views", by: 1) == nil)
     }
 
     @Test func parsesGroupedNumbersAndYears() {

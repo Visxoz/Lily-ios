@@ -9,16 +9,8 @@ extension YTMusic {
         let id = try Self.videoId(videoId)
         return try await apiCache.coalesceRating(for: id) {
             let next = try await self.edit("next", ["videoId": id], fieldMask: FieldMasks.rating)
-            // Harvest the Lyrics tab browse ID from the same /next answer to save a separate lookup
-            let browseId: String??
-            if !Renderers.watchNextTabs(next).isEmpty {
-                let found = Lyrics.browseId(in: next)
-                self.apiCache.storeLyricsBrowseId(found, for: id)
-                browseId = .some(found)
-            } else {
-                browseId = nil
-            }
-            return (Rating(next: next), browseId)
+            // Harvest the tabs' browse IDs from the same /next answer to save a separate lookup
+            return (Rating(next: next), self.storeTabIds(from: next, for: id))
         }
     }
 
@@ -51,18 +43,19 @@ extension YTMusic {
         try await editPlaylist(playlistId, actions: actions)
     }
 
-    /// YouTube refuses an add naming a song the playlist holds, so then only the ones it lacks go
-    /// Songs past `playlistLimit` read as missing so still refuse, page further should big playlists need it
+    /// YouTube refuses an add naming a song the playlist holds, so then only the ones it lacks go; answers how many went
     @concurrent
-    public func addMissing(to playlistId: String, videoIds: [String]) async throws {
+    public func addMissing(to playlistId: String, videoIds: [String]) async throws -> Int {
         do {
             try await addToPlaylist(playlistId, videoIds: videoIds)
+            return videoIds.count
         } catch let error as YTMError where error.kind == .refused && videoIds.count > 1 {
-            let held = try await playlistVideoIds(playlistId, limit: Self.playlistLimit, asOwner: true, whole: true)
+            let held = try await playlistVideoIds(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)
             let missing = Self.missing(videoIds, from: held)
             guard missing.count < videoIds.count else { throw error }
-            guard !missing.isEmpty else { return }
+            guard !missing.isEmpty else { return 0 }
             try await addToPlaylist(playlistId, videoIds: missing)
+            return missing.count
         }
     }
 
@@ -118,10 +111,26 @@ extension YTMusic {
         try await editPlaylist(playlistId, actions: [action])
     }
 
+    /// Renames and describes in one call, nil leaving either as it is
     @concurrent
-    public func renamePlaylist(_ playlistId: String, title: String) async throws {
-        guard let title = Settings.named(title) else { throw YTMError(.refused, String(localized: "A playlist needs a name.")) }
-        try await editPlaylist(playlistId, actions: [["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title]])
+    public func editPlaylistDetails(_ playlistId: String, title: String?, description: String?) async throws {
+        let actions = try Self.detailsActions(title: title, description: description)
+        guard !actions.isEmpty else { return }
+        try await editPlaylist(playlistId, actions: actions)
+    }
+
+    /// A blank name refused, an empty description clearing it
+    static func detailsActions(title: String?, description: String?) throws -> [[String: String]] {
+        var actions: [[String: String]] = []
+        if let title {
+            guard let title = Settings.named(title) else { throw YTMError(.refused, String(localized: "A playlist needs a name.")) }
+            actions.append(["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title])
+        }
+        if let description {
+            let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+            actions.append(["action": "ACTION_SET_PLAYLIST_DESCRIPTION", "playlistDescription": trimmed])
+        }
+        return actions
     }
 
     @concurrent
@@ -153,6 +162,19 @@ extension YTMusic {
     public func setSaved(_ saved: Bool, playlistId: String) async throws {
         let target = ["target": ["playlistId": try Self.youtubeId(playlistId)]]
         try Self.performed(try await edit(saved ? "like/like" : "like/removelike", target, fieldMask: FieldMasks.editResponse))
+    }
+
+    /// Whether a song is in the library, read off the menu YouTube's queue gives it; nil when it can't be kept there
+    @concurrent
+    public func songLibrary(videoId: String) async throws -> SongLibrary? {
+        let reply = try await edit("music/get_queue", ["videoIds": [try Self.videoId(videoId)]], fieldMask: FieldMasks.songLibrary)
+        return SongLibrary(queue: reply)
+    }
+
+    /// Saves a song to the library or takes it out, by one of `SongLibrary`'s tokens
+    @concurrent
+    public func setSongLibrary(token: String) async throws {
+        try await feedback(token, "Sign in to change your library.", refused: String(localized: "YouTube didn't make the change."))
     }
 
     /// Subscribes to an artist by the channel its header carries, or unsubscribes.
@@ -233,9 +255,51 @@ public struct PartlySaved: Error {
     public let reason: any Error
 }
 
+/// A song's place in the library, with the tokens its menu carries to change that
+public struct SongLibrary: Sendable, Equatable {
+    public var saved: Bool
+    public let add: String
+    public let remove: String
+
+    /// The token that flips it
+    public var toggle: String { saved ? remove : add }
+}
+
+extension SongLibrary {
+    /// The default icon says which way the default endpoint goes, `isToggled` whether the other one is showing
+    init?(queue reply: JSON) {
+        let content = reply["queueDatas"][0]["content"]
+        let plain = content["playlistPanelVideoRenderer"]
+        let song = plain.exists ? plain : content["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"]
+        for item in song["menu", "menuRenderer", "items"].array {
+            let toggle = item["toggleMenuServiceItemRenderer"]
+            let removes: Bool
+            switch toggle["defaultIcon", "iconType"].string ?? "" {
+            case "BOOKMARK_BORDER", "LIBRARY_ADD": removes = false
+            case "BOOKMARK", "LIBRARY_SAVED": removes = true
+            default: continue
+            }
+            guard let first = YTMusic.feedbackToken(toggle["defaultServiceEndpoint", "feedbackEndpoint", "feedbackToken"].string),
+                  let second = YTMusic.feedbackToken(toggle["toggledServiceEndpoint", "feedbackEndpoint", "feedbackToken"].string)
+            else { continue }
+            add = removes ? second : first
+            remove = removes ? first : second
+            saved = removes != (toggle["isToggled"].bool == true)
+            return
+        }
+        return nil
+    }
+}
+
 extension Rating {
     init(next: JSON) {
         let status = next["playerOverlays", "playerOverlayRenderer", "actions"][0]["likeButtonRenderer", "likeStatus"].string
+        self = status.flatMap(Rating.init(rawValue:)) ?? .none
+    }
+
+    /// From a row's menu, whose like button needn't come first
+    init(menu: JSON) {
+        let status = menu["menuRenderer", "topLevelButtons"].array.lazy.compactMap { $0["likeButtonRenderer", "likeStatus"].string }.first
         self = status.flatMap(Rating.init(rawValue:)) ?? .none
     }
 }

@@ -30,7 +30,7 @@ private let editablePlaylist = #"""
         let page = try Renderers.playlistPage(try json(editablePlaylist), id: "PLroad")
         let header = try #require(page.header)
         #expect(header.title == "Road trip" && header.label == "Playlist" && header.subtitle == "Alex")
-        #expect(header.meta == "1,204 songs • 3 min", "the whole list's count, the loaded tracks' length")
+        #expect(header.meta == "1,204 songs", "the whole list's count, no time till every track has loaded")
         #expect(header.description == "For the car")
         #expect(header.radioId == "RDAMPLPLroad" && header.playlistId == "PLroad")
         #expect(header.thumbnail == "https://lh3.googleusercontent.com/p=w544-h544-l80-rj")
@@ -500,5 +500,19 @@ private let artist = #"""
         #expect(grid.cards.count == 1)
         #expect(YTMusic.addingSearchBatch(([], "t2"), to: page, stepsLeft: 5).page.more == nil, "an empty batch ends it")
         #expect(YTMusic.addingSearchBatch((album, "t2"), to: page, stepsLeft: 1).page.more == nil, "the last step ends it")
+
+        let ok = try json(#"""
+        [{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"OK Computer"}]},"subtitle":{"runs":[{"text":"Album"}]},
+          "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_okc","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]
+        """#).array
+        let mixed = YTMusic.addingSearchBatch((album + ok + ok, "t3"), to: next.page, stepsLeft: 4)
+        guard case .cards(let grown)? = mixed.page.sections.first else {
+            Issue.record("expected a card section")
+            return
+        }
+        #expect(grown.cards.map(\.id) == ["MPREb_kida", "MPREb_okc"], "repeats across and within batches go once")
+        #expect(mixed.page.more == .search(token: "t3", stepsLeft: 3))
+        let repeats = YTMusic.addingSearchBatch((album, "t3"), to: next.page, stepsLeft: 4)
+        #expect(repeats.whole && repeats.page.more == nil, "a batch of only repeats ends it")
     }
 }
