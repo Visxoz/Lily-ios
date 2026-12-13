@@ -77,6 +77,8 @@ private struct VersionRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @Environment(\.openURL) private var openURL
+    @State private var notes: (version: String, text: String)?
+    @State private var showsNotes = false
 
     var body: some View {
         let name = "Lily \(version)"
@@ -86,12 +88,22 @@ private struct VersionRow: View {
                     .buttonStyle(PressScale(scale: 0.95))
             }
         }
+        .task(id: app.hasUpdate) {
+            if app.hasUpdate { notes = await AppRelease.notes() }
+        }
+        .sheet(isPresented: $showsNotes) {
+            if let notes {
+                WhatsNewSheet(version: notes.version, notes: notes.text)
+                    .preferredColorScheme(theme.colorScheme)
+                    .cappedTypeSize()
+            }
+        }
     }
 
     /// iOS can't say which installer Lily came from, so it offers each one on the phone, or GitHub without any.
     @ViewBuilder private var update: some View {
         let installers = Installer.onPhone
-        if installers.isEmpty {
+        if installers.isEmpty, notes == nil {
             Button(action: openReleasePage) { label }
         } else {
             Menu {
@@ -99,6 +111,9 @@ private struct VersionRow: View {
                     Button("Update with \(installer.name)") { openURL(installer.link) }
                 }
                 Button("Download from GitHub", action: openReleasePage)
+                if notes != nil {
+                    Button("What's new") { showsNotes = true }
+                }
             } label: {
                 label
             }

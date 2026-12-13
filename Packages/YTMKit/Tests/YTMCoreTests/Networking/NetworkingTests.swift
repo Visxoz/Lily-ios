@@ -423,6 +423,32 @@ private func gunzip(_ data: Data) -> Data? {
         #expect(afterValid.etag == "\"rel-2\"", "valid updated ETag on 304 replaces previous ETag")
     }
 
+    @Test func appReleaseKeepsNotesThrough304AndRefetchesAPreNotesCache() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-release-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = dir.appending(path: "app-release.json", directoryHint: .notDirectory)
+        let start = Date(timeIntervalSince1970: 1_750_000_000)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Written before notes were kept, so the ETag mustn't be sent
+        try JSONEncoder().encode(AppRelease.CachedCheck(etag: "\"old\"", checkedAt: start, latestTag: "v1.2.0")).write(to: cache)
+
+        Self.stub.reset([
+            .init(status: 200, headers: ["ETag": "\"rel-1\""], body: Data(###"{"tag_name":"v1.2.0","body":"## Changelog\n\n- Fixed."}"###.utf8)),
+            .init(status: 304, headers: ["ETag": "\"rel-1\""], body: Data()),
+        ])
+        let nextDay = start.addingTimeInterval(25 * 3_600)
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay))
+        #expect(await AppRelease.hasUpdate(current: "1.1.0", cacheFile: cache, session: session, now: nextDay.addingTimeInterval(25 * 3_600)))
+
+        let seen = Self.stub.seenRequests.withLock(\.self)
+        try #require(seen.count == 2)
+        #expect(seen[0].value(forHTTPHeaderField: "If-None-Match") == nil)
+        #expect(seen[1].value(forHTTPHeaderField: "If-None-Match") == "\"rel-1\"")
+        let notes = AppRelease.notes(cacheFile: cache)
+        #expect(notes?.version == "1.2.0")
+        #expect(notes?.text == "## Changelog\n\n- Fixed.")
+    }
+
     @Test func conditionalFilePreservesETagOnInvalidOrUnchanged304AndUpdatesWhenValid() async throws {
         let dir = URL.temporaryDirectory.appending(path: "ytm-condfile-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -715,5 +741,25 @@ private final class ChunkStub: URLProtocol {
         #expect(!AppRelease.isNewer("v1.0.4", than: "1.0.4"))
         #expect(!AppRelease.isNewer("v1.0.3", than: "1.0.4"))
         #expect(AppRelease.isNewer("1.1", than: "1.0.4"))
+    }
+
+    @Test func notesDropTheBannerAndInstallSteps() {
+        let body = "<img src=\"banner.svg\">\r\n\r\n## Top Features\r\n\r\n- **Bold** and `code`.\r\n\r\n## Install\r\n\r\n<p>buttons</p>"
+        #expect(AppRelease.readableNotes(body) == "## Top Features\n\n- **Bold** and `code`.")
+        #expect(AppRelease.readableNotes("<img>\n\n").isEmpty)
+    }
+
+    @Test func notesSplitAtHeadingsKeepingOnlyWebLinks() {
+        let notes = "Intro\n\n## Top Features\n\n- **Fast** [site](https://a.com) [bad](javascript:alert(1))\n- Two\n\n## Changelog\n\n- Fixed."
+        let sections = AppRelease.sections(of: notes)
+        #expect(sections.map { $0.heading } == [nil, "Top Features", "Changelog"])
+        #expect(String(sections[0].body.characters) == "Intro")
+        #expect(String(sections[1].body.characters) == "• Fast site bad\n• Two")
+        #expect(sections[1].body.runs.compactMap { $0.link?.absoluteString } == ["https://a.com"], "a script link is dropped")
+        #expect(String(sections[2].body.characters) == "• Fixed.")
+        #expect(AppRelease.sections(of: "## Only\n\n- One").map { $0.heading } == ["Only"])
+        let bare = AppRelease.sections(of: "Changes: https://b.com/c...d.")[0].body
+        #expect(String(bare.characters) == "Changes: https://b.com/c...d.")
+        #expect(bare.runs.compactMap { $0.link?.absoluteString } == ["https://b.com/c...d"], "a bare address links, without the full stop")
     }
 }

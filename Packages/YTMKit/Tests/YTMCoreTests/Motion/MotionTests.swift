@@ -585,6 +585,20 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         #expect(await motion.source(.tall, for: Track(id: "u", title: "u"), fetching: false, cellular: false) == nil)
     }
 
+    @Test func clearingTakesOnlyClipsAndStillsNeverTheMissesOrSignIns() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = ["misses.json", "token", "spotify.json"]
+        for name in kept + ["x-canvas3x4.mp4", "x-canvas3x4.jpg"] { try Data("x".utf8).write(to: folder.appending(path: name)) }
+        let motion = MotionArtwork(directory: folder, storefront: "us")
+        let counted = await motion.clipBytes()
+        #expect(counted > 0 && counted < folder.folderBytes(), "only the clip and its still count")
+        await motion.clearClips()
+        #expect(await motion.clipBytes() == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == kept.sorted())
+    }
+
     @Test func anUploadHasNone() async {
         let motion = MotionArtwork(directory: URL.temporaryDirectory.appending(path: UUID().uuidString), storefront: "us")
         let upload = Track(id: "t", title: "t", album: AlbumRef(id: "MPREb_x", name: "x"), isUpload: true)

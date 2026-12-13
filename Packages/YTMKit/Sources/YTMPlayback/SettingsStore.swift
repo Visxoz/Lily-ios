@@ -20,9 +20,20 @@ import YTMCore
     /// The AI artists list while wanted, never saved, unobserved as no view shows it
     @ObservationIgnored var listed: ListedArtists?
 
+    /// Ratings set or read this session by video ID, never saved, cleared as the account changes
+    public internal(set) var ratings: [String: Rating] = [:]
+
+    /// This session's rating of `track`, else what its list said
+    public func rating(of track: Track) -> Rating {
+        ratings[track.id] ?? track.rating
+    }
+
     /// What every queue, radio, shuffle and smart download leaves out
     var blocked: Blocked {
-        Blocked(artists: value.blockedArtists, listed: listed, explicit: value.explicitFilter != .off, songs: value.blockedSongIDs)
+        Blocked(
+            artists: value.blockedArtists, listed: listed, explicit: value.explicitFilter != .off, songs: value.blockedSongIDs,
+            disliked: value.skipDisliked ? ratings : nil
+        )
     }
 
     @ObservationIgnored private let store: FileStore
@@ -33,13 +44,19 @@ import YTMCore
         self.store = store
     }
 
-    /// Reads once; later calls wait for the first. A missing or unreadable file leaves the defaults.
+    /// Reads once; later calls wait for the first, or read again if the file was locked. A missing file leaves the
+    /// defaults, and an undecodable one is set aside first.
     public func load() async {
         if loading == nil {
             let store = store
             loading = Task { [weak self] in
                 let saved = await Self.read(store)
                 guard let self else { return }
+                // Stays unloaded, so nothing saves defaults over the locked file
+                guard let saved else {
+                    loading = nil
+                    return
+                }
                 if let saved { value = saved }
                 isLoaded = true
             }
@@ -57,7 +74,8 @@ import YTMCore
     }
 
     @concurrent
-    private static func read(_ store: FileStore) async -> Settings? {
-        store.load(Settings.self, from: .settings)
+    private static func read(_ store: FileStore) async -> Settings?? {
+        // Nil while locked, `.some(nil)` with no file or one set aside, so what's set already stays
+        store.loadSettingAside(Settings?.self, from: .settings, or: nil)
     }
 }

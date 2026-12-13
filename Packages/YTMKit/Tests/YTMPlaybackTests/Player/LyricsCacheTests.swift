@@ -9,6 +9,22 @@ struct LyricsCacheTests {
         return (LyricsCache(directory: dir, limit: limit), dir)
     }
 
+    @Test func clearingEmptiesTheFolderButStillRefusesAnOlderSave() async {
+        let (cache, dir) = makeCache()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lyrics = Lyrics(lines: ["la"], starts: [1])
+        await cache.save(lyrics, for: "a", picked: LyricsPick(), generation: 2)
+        #expect(await cache.bytes() > 0)
+
+        await cache.clear()
+        #expect(await cache.bytes() == 0)
+        #expect(await cache.read("a", picked: LyricsPick()) == nil)
+        await cache.save(lyrics, for: "a", picked: LyricsPick(), generation: 1)
+        #expect(await cache.read("a", picked: LyricsPick()) == nil, "a stale save landing after the clear is refused")
+        await cache.save(lyrics, for: "a", picked: LyricsPick(), generation: 3)
+        #expect(await cache.read("a", picked: LyricsPick()) != nil)
+    }
+
     @Test func persistsHitsAndMissesHonouringTTLsAndPicks() async {
         let (cache, dir) = makeCache()
         defer { try? FileManager.default.removeItem(at: dir) }

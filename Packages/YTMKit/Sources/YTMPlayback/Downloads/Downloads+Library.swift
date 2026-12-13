@@ -83,7 +83,12 @@ extension Downloads {
     func rated(_ track: Track, _ rating: Rating) {
         guard let at = index.collections.firstIndex(where: { $0.route == .likedSongs }) else { return }
         index.collections[at].tracks.removeAll { $0.id == track.id }
-        if rating == .like { index.collections[at].tracks.insert(track, at: 0) }
+        if rating == .like {
+            // The row's copy still holds its list's old rating, which is saved now
+            var liked = track
+            liked.rating = .like
+            index.collections[at].tracks.insert(liked, at: 0)
+        }
         changed()
     }
 
@@ -146,7 +151,7 @@ extension Downloads {
 
     /// Syncs playlists with YouTube and picks smart downloads afresh, each when due.
     func refreshIfDue() {
-        guard canDownload, !held, refreshing == nil else { return }
+        guard canDownload, !held, !indexHeld, refreshing == nil else { return }
         let syncing = !dueCollections.isEmpty
         let picking = settings.value.smartDownloads && Self.isDue(index.smartRefreshed)
         guard syncing || picking else { return }

@@ -75,6 +75,17 @@ actor LyricsCache {
         deleteFile(url)
     }
 
+    func bytes() -> Int64 {
+        directory.folderBytes()
+    }
+
+    /// Generations stay, so an older save still on its way can't land after a newer one
+    func clear() {
+        directory.removeFiles()
+        // Counted afresh at the next save, in case a file wouldn't go
+        knownCount = nil
+    }
+
     private func accepts(generation: UInt64, for id: String) -> Bool {
         guard generation > 0 else { return true }
         guard generation > forgotten, generation > generations[id] ?? 0 else { return false }

@@ -36,6 +36,14 @@ struct PlaybackSettings: View {
                             .labelsHidden()
                     }
                 }
+                if settings.value.crossfade {
+                    SettingRow(label: "Crossfade curve", detail: "How one song's volume gives way to the next's.") {
+                        ChoiceMenu(
+                            label: "Crossfade curve", choices: CrossfadeCurve.allCases.map { ($0, "\($0.name)") },
+                            selection: $settings.value.crossfadeCurve
+                        )
+                    }
+                }
             }
             ToggleRow(
                 label: "Fade on skip",
@@ -58,6 +66,11 @@ struct PlaybackSettings: View {
                 label: "Pause at zero volume",
                 detail: "Pauses when the volume is turned all the way down. Press play to carry on.",
                 isOn: $settings.value.pauseAtZeroVolume
+            )
+            ToggleRow(
+                label: "Resume on open",
+                detail: "Opening Lily plays the last song from where it stopped.",
+                isOn: $settings.value.resumeOnOpen
             )
         }
         SkipSegmentRows()
@@ -97,6 +110,13 @@ struct PlaybackSettings: View {
                 detail: "They are left out of what plays unless you pick one yourself. Block an artist or a song from its menu."
             ) {
                 PillLink(title: "Manage", page: .blockedArtists)
+            }
+            if app.isSignedIn {
+                ToggleRow(
+                    label: "Skip disliked songs",
+                    detail: "Songs you've disliked are skipped when they come up, unless you play one yourself.",
+                    isOn: $settings.value.skipDisliked
+                )
             }
             SettingRow(
                 label: "Hidden from Speed dial",

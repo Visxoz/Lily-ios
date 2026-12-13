@@ -78,8 +78,17 @@ public final class PageStore: Sendable {
         url(route) != nil
     }
 
-    func removeAll() {
+    /// On the queue, so a save already asked for can't bring a page back
+    public func removeAll() {
         queue.async { [directory] in try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// After queued saves and removals
+    @concurrent
+    public func bytes() async -> Int64 {
+        await withCheckedContinuation { (sized: CheckedContinuation<Int64, Never>) in
+            queue.async { [directory] in sized.resume(returning: directory.folderBytes()) }
+        }
     }
 
     /// Nil for other pages or a non-YouTube ID, so none reaches outside the folder

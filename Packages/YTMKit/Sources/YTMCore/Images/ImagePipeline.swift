@@ -52,6 +52,18 @@ public final class ImagePipeline: Sendable {
         self.loader = loader
     }
 
+    /// The disk cache's size, apart from downloaded songs' artwork
+    @concurrent
+    public func diskCacheBytes() async -> Int64 {
+        Int64(cache.currentDiskUsage)
+    }
+
+    /// Downloaded songs' artwork stays, as does what's decoded in memory
+    @concurrent
+    public func clearDiskCache() async {
+        cache.removeAllCachedResponses()
+    }
+
     /// Snaps square requests into three shared tiers so rows, cards, headers and Now Playing share cached bytes
     public static func canonicalEdge(for pixelEdge: Int) -> Int {
         if pixelEdge <= 168 { return smallEdge }

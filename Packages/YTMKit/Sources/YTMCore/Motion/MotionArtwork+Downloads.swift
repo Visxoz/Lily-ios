@@ -151,11 +151,25 @@ extension MotionArtwork {
         }
     }
 
+    /// Clips and stills only, as the misses and sign-ins beside them are no cache to clear
+    public func clipBytes() -> Int64 {
+        directory.folderBytes(counting: Self.isCover)
+    }
+
+    /// One playing keeps going, as its open file outlives the removal
+    public func clearClips() {
+        directory.removeFiles(where: Self.isCover)
+    }
+
+    private static func isCover(_ file: URL) -> Bool {
+        ["mp4", "jpg"].contains(file.pathExtension)
+    }
+
     /// Deletes the clips and stills used longest ago until the rest fit the limit, never the cover just kept
     static func trim(_ directory: URL, keeping kept: URL, limit: Int = diskLimit) {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
-        let entries = files.filter { ["mp4", "jpg"].contains($0.pathExtension) }.compactMap { file -> (file: URL, used: Date, size: Int)? in
+        let entries = files.filter(isCover).compactMap { file -> (file: URL, used: Date, size: Int)? in
             guard let values = try? file.resourceValues(forKeys: keys), let used = values.contentModificationDate,
                   let size = values.fileSize
             else { return nil }

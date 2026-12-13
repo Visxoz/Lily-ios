@@ -18,6 +18,7 @@ enum AppSheet: Identifiable, Hashable {
     case importFromSpotify
     case importHistory(HistoryImport)
     case addFiles(PickedFiles)
+    case whatsNew(version: String, notes: String)
 
     var id: Self { self }
 }
