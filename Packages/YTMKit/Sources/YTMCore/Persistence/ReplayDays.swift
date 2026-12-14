@@ -73,7 +73,7 @@ extension ReplayStats {
             if let origin = gregorianOrigin, let year, let month, let day,
                (1...12).contains(month), (1...Self.daysInMonth(year: year, month: month)).contains(day) {
                 let civil = Self.civilDays(year: year, month: month, day: day)
-                // Negative intervals truncate toward zero in Calendar, so only days from the epoch onward match
+                // Negative intervals truncate towards zero in Calendar, so only days from the epoch onwards match
                 if civil >= origin { return civil - origin }
             }
             return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
@@ -122,7 +122,7 @@ extension ReplayStats {
             }
         }
         guard whole else {
-            return ReplaySummary(minutes: Self.minutes(seconds), plays: 0, songs: [], topSongPlays: 0, artists: [], albums: [], partial: true)
+            return ReplaySummary(minutes: Self.minutes(seconds), plays: 0, songs: [], artists: [], albums: [], partial: true)
         }
         var songs: [String: Tally] = [:]
         var total = Tally()

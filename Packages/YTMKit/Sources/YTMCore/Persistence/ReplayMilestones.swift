@@ -50,8 +50,14 @@ extension ReplayStats {
         let epoch = Self.DayEpoch(calendar)
         var seconds = 0
         var days = Set<Int>()
+        days.reserveCapacity(months.reduce(0) { $0 + $1.days.count })
+        var yearArtists: [Int: [String: Ranked<ArtistRef>]] = [:]
         for month in months {
             seconds += month.total.seconds
+            for (id, tally) in month.songs {
+                guard let song = tracks[id] else { continue }
+                Self.addArtists(of: song, tally: tally, to: &yearArtists[month.key.year, default: [:]])
+            }
             // A month's days run on from its first, so the calendar is asked once
             guard let firstDay = epoch.dayNumber(year: month.key.year, month: month.key.month, day: 1) else { continue }
             for (index, heard) in month.days.enumerated() where heard > 0 { days.insert(firstDay + index) }
@@ -67,60 +73,30 @@ extension ReplayStats {
         // Counted from each run's first day only
         let longest = days.lazy.filter { !days.contains($0 - 1) }.map { run in (run...).prefix { days.contains($0) }.count }.max() ?? 0
         let first = Self.playSteps[0]
-        let played: [(id: String, total: Int, song: Song)]
-        if count > 0, count <= 64 {
-            var best: [(id: String, total: Int, song: Song)] = []
-            best.reserveCapacity(count)
-            for (id, total) in plays where total >= first {
-                guard let song = tracks[id] else { continue }
-                if best.count == count {
-                    let worst = best[count - 1]
-                    if total < worst.total || (total == worst.total && !(song.title < worst.song.title)) { continue }
-                    var at = count - 1
-                    while at > 0 {
-                        let prev = best[at - 1]
-                        if !(total != prev.total ? total > prev.total : song.title < prev.song.title) { break }
-                        best[at] = prev
-                        at -= 1
-                    }
-                    best[at] = (id, total, song)
-                } else {
-                    best.append((id, total, song))
-                    var at = best.count - 1
-                    while at > 0 {
-                        let prev = best[at - 1]
-                        if !(total != prev.total ? total > prev.total : song.title < prev.song.title) { break }
-                        best[at] = prev
-                        at -= 1
-                    }
-                    best[at] = (id, total, song)
-                }
-            }
-            played = best
-        } else {
-            played = plays.compactMap { id, total -> (id: String, total: Int, song: Song)? in
-                guard total >= first, let song = tracks[id] else { return nil }
-                return (id, total, song)
-            }
-            .sorted { $0.total != $1.total ? $0.total > $1.total : $0.song.title < $1.song.title }
-            .prefix(max(0, count))
-            .map { $0 }
+        let eligible = plays.lazy.compactMap { id, total -> Ranked<SongEntry>? in
+            guard total >= first, let song = tracks[id] else { return nil }
+            return Ranked(item: SongEntry(id: id, song: song), tally: Tally(plays: total, seconds: 0))
+        }
+        let played = Self.top(eligible, count, by: Self.songComesBefore)
+        let topArtists: [ReplayMilestones.Year] = yearArtists.keys.sorted(by: >).compactMap { year in
+            guard let artists = yearArtists[year],
+                  let top = Self.top(artists.values.lazy.filter { $0.item.id != nil }, 1, name: \.name).first,
+                  let id = top.item.id
+            else { return nil }
+            return ReplayMilestones.Year(
+                year: year,
+                artist: Card(kind: .artist, id: id, title: top.item.name, subtitle: Formatting.plays(top.tally.plays))
+            )
         }
         return ReplayMilestones(
             hours: Self.step(seconds / 3600, of: Self.hourSteps),
             streak: streak,
             longestStreak: longest,
-            songs: played.compactMap { id, total, song in
-                guard let step = Self.step(total, of: Self.playSteps) else { return nil }
-                return ReplayMilestones.Song(track: song.track(id: id), plays: step)
+            songs: played.compactMap { ranked in
+                guard let step = Self.step(ranked.tally.plays, of: Self.playSteps) else { return nil }
+                return ReplayMilestones.Song(track: ranked.item.song.track(id: ranked.item.id), plays: step)
             },
-            topArtists: Set(months.map(\.key.year)).sorted(by: >).compactMap { year in
-                guard let top = topArtists(songs(of: .year(year)).songs, 1).first, let id = top.item.id else { return nil }
-                return ReplayMilestones.Year(
-                    year: year,
-                    artist: Card(kind: .artist, id: id, title: top.item.name, subtitle: Formatting.plays(top.tally.plays))
-                )
-            },
+            topArtists: topArtists,
             artistRun: topArtistRun(now: now, calendar: calendar)
         )
     }
