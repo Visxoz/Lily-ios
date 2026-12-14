@@ -32,9 +32,13 @@ struct MiniPlayer: View {
         if let track = app.player.current, Self.shown(on: tab, in: app) {
             let compact = !docked && TabBar.shown(on: tab, in: app) && app.navigation(for: tab).compact
             let height = compact ? TabBar.compactSize : Self.height
-            let shape = docked ? AnyShape(Rectangle()) : AnyShape(Capsule())
-            HStack(spacing: 12) {
-                ArtworkView(url: track.thumbnail, size: compact ? Self.compactArt : Self.art, radius: compact ? 6 : 8)
+            let content = HStack(spacing: 12) {
+                ArtworkView(
+                    url: track.thumbnail,
+                    size: compact ? Self.compactArt : Self.art,
+                    radius: compact ? 6 : 8,
+                    pixelEdge: ImagePipeline.smallEdge
+                )
                 CompactTransport(playSize: compact ? 34 : 42, skipping: !compact) {
                     MiniTitle(track: track, drag: $drag)
                 }
@@ -50,29 +54,42 @@ struct MiniPlayer: View {
                     .padding(.horizontal, docked ? 0 : compact ? 24 : 28)
                     .padding(.bottom, docked ? 0 : compact ? 3 : 4)
             }
-            .background { if docked { theme.panel.ignoresSafeArea(edges: .bottom) } }
-            .contentShape(shape)
-            .glassEffect(docked ? .identity : .regular.interactive(), in: shape)
-            // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
-            // on the last frame.
-            .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: docked ? 0 : height / 2)) }
-            .onTapGesture { app.sheet = .nowPlaying }
-            .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
-            // Long press likes or queues the song without opening Now Playing
-            .contentShape(.contextMenuPreview, shape)
-            .contextMenu { TrackMenu(track: track) }
-            .haptic(.skip, trigger: skips)
-            .accessibilityElement(children: .contain)
-            .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
-            .accessibilityActions {
-                if compact { Button("Next") { app.player.next() } }
-            }
-            // Laid out at full height either way, so compacting moves nothing else
-            .frame(height: Self.height)
-            .padding(.horizontal, docked ? 0 : compact ? Self.compactMargin : TabBar.margin)
-            .padding(.bottom, docked ? 0 : Self.bottomGap)
-            .offset(y: compact ? Self.compactDrop : 0)
-            .animation(Theme.normal, value: compact)
+            chrome(content, docked: docked)
+                // Shaped as the capsule, so Now Playing shrinks into its rounded ends rather than a rectangle they replace
+                // on the last frame.
+                .matchedTransitionSource(id: tab, in: transition) { $0.clipShape(.rect(cornerRadius: docked ? 0 : height / 2)) }
+                .onTapGesture { app.sheet = .nowPlaying }
+                .gesture(SidewaysPan(moved: { drag = $0 }, ended: ended))
+                // Long press likes or queues the song without opening Now Playing
+                .contextMenu { TrackMenu(track: track) }
+                .haptic(.skip, trigger: skips)
+                .accessibilityElement(children: .contain)
+                .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
+                .accessibilityActions {
+                    if compact { Button("Next") { app.player.next() } }
+                }
+                // Laid out at full height either way, so compacting moves nothing else
+                .frame(height: Self.height)
+                .padding(.horizontal, docked ? 0 : compact ? Self.compactMargin : TabBar.margin)
+                .padding(.bottom, docked ? 0 : Self.bottomGap)
+                .offset(y: compact ? Self.compactDrop : 0)
+        }
+    }
+
+    /// Concrete shapes rather than AnyShape so the floating glass capsule clips and morphs smoothly
+    @ViewBuilder
+    private func chrome<Content: View>(_ content: Content, docked: Bool) -> some View {
+        if docked {
+            content
+                .background { theme.panel.ignoresSafeArea(edges: .bottom) }
+                .contentShape(Rectangle())
+                .contentShape(.contextMenuPreview, Rectangle())
+        } else {
+            content
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .contentShape(.contextMenuPreview, Capsule())
         }
     }
 

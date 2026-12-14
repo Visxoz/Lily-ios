@@ -42,7 +42,10 @@ struct TabBar: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
+    /// Concrete width for the floating bar so the tab pill interpolates cleanly instead of snapping to infinity
+    @State private var barWidth: CGFloat = 0
 
     var body: some View {
         if rail {
@@ -69,48 +72,70 @@ struct TabBar: View {
             .ignoresSafeArea(.keyboard, edges: .bottom)
         } else if Self.shown(on: tab, in: app) {
             let compact = app.navigation(for: tab).compact
+            let expandedWidth = barWidth > 0 ? max(Self.compactSize, barWidth - Self.height - Self.spacing) : nil
+            let pillWidth = compact ? Self.compactSize : expandedWidth
+            let pillHeight = compact ? Self.compactSize : Self.height
+            let searchSize = compact ? Self.compactSize : Self.height
             GlassEffectContainer(spacing: Self.spacing) {
                 HStack(spacing: Self.spacing) {
-                    if compact {
-                        let page = tab == .search ? app.searchedFrom : tab
-                        // A tap mid-scroll stops it, so this opens the bar a moment sooner, on Search it goes back
-                        circle(page, size: Self.compactSize, id: "tabs") {
-                            if page == tab {
-                                let nav = app.navigation(for: tab)
-                                if nav.compact { nav.compact = false }
-                            } else {
-                                select(page)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    } else {
-                        HStack(spacing: 0) {
-                            ForEach(AppTab.pages, id: \.self) { item($0) }
-                        }
-                        .padding(4)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                        .glassEffectID("tabs", in: glass)
-                    }
-                    circle(.search, size: compact ? Self.compactSize : Self.height, id: "search") { select(.search) }
+                    tabPill(expandedWidth: expandedWidth, width: pillWidth, height: pillHeight, compact: compact)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    iconButton(.search, size: searchSize) { select(.search) }
+                        .glassEffect(.regular.interactive(), in: Circle())
+                        .glassEffectID("search", in: glass)
                 }
             }
             .buttonStyle(.plain)
             .frame(height: Self.height)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
             .padding(.horizontal, Self.margin)
             .dynamicTypeSize(...DynamicTypeSize.large)
-            .animation(Theme.normal, value: compact)
         }
     }
 
-    private func circle(_ page: AppTab, size: CGFloat, id: String, action: @escaping () -> Void) -> some View {
+    /// One persistent capsule that morphs smoothly between the compact circle and the full 4-tab bar
+    private func tabPill(expandedWidth: CGFloat?, width: CGFloat?, height: CGFloat, compact: Bool) -> some View {
+        let page = tab == .search ? app.searchedFrom : tab
+        return ZStack(alignment: .leading) {
+            // Kept at its full expanded width inside the clip mask so labels never squish or truncate mid-morph
+            HStack(spacing: 0) {
+                ForEach(AppTab.pages, id: \.self) { item($0) }
+            }
+            .padding(4)
+            .frame(width: expandedWidth, height: Self.height)
+            .frame(maxWidth: expandedWidth == nil ? .infinity : nil)
+            .opacity(compact ? 0 : 1)
+            .scaleEffect(compact ? 0.92 : 1, anchor: .leading)
+            .allowsHitTesting(!compact)
+            .accessibilityHidden(compact)
+
+            // A tap mid-scroll stops it, so this opens the bar a moment sooner, on Search it goes back
+            iconButton(page, size: Self.compactSize) {
+                if page == tab {
+                    app.navigation(for: tab).setCompact(false, reduceMotion: reduceMotion)
+                } else {
+                    select(page)
+                }
+            }
+            .opacity(compact ? 1 : 0)
+            .scaleEffect(compact ? 1 : 0.72)
+            .allowsHitTesting(compact)
+            .accessibilityHidden(!compact)
+        }
+        .frame(width: width, height: height, alignment: .leading)
+        .clipShape(Capsule())
+        .contentShape(Capsule())
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffectID("tabs", in: glass)
+    }
+
+    private func iconButton(_ page: AppTab, size: CGFloat, action: @escaping () -> Void) -> some View {
         let selected = page == tab
         return Button(action: action) {
             IconView(icon: page.icon(selected: selected), colour: selected ? theme.accent : theme.text)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }
-        .glassEffect(.regular.interactive(), in: Circle())
-        .glassEffectID(id, in: glass)
         .accessibilityLabel(Text(plain: page.title))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

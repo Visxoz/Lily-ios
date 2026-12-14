@@ -86,7 +86,9 @@ struct TabRoot<Content: View>: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !rail {
                 VStack(spacing: 0) {
+                    // Stays above the tab bar while rising out of and dropping into its row
                     MiniPlayer(tab: tab, transition: transition)
+                        .zIndex(1)
                     TabBar(tab: tab)
                 }
             }

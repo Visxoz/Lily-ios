@@ -11,21 +11,21 @@ struct CompactTransport<Title: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Play and next outside, so they keep their state as previous comes and goes
-            if skipping {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        title
-                        skip(forward: false)
-                    }
+            // Keep the title in one structural spot so it glides rather than crossfading itself when skipping flips
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
                     title
+                    if skipping {
+                        skip(forward: false)
+                            .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    }
                 }
-            } else {
                 title
             }
             PlayPauseButton(size: playSize)
             if skipping {
                 skip(forward: true)
+                    .transition(.scale(scale: 0.72).combined(with: .opacity))
             }
         }
         .haptic(.skip, trigger: skips)
