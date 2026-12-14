@@ -293,6 +293,12 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var prefetchPending: Task<Void, Never>?
     /// True when a pending prefetch was cancelled by a pause so resuming can arm it again
     @ObservationIgnored var prefetchDeferredOnPause = false
+    /// Saved queue and position while Replay's top-song soundtrack is playing
+    var storySoundtrack: StorySoundtrack? {
+        didSet { recorder.suspended = isPlayingStorySoundtrack }
+    }
+    /// Temporary mute state while Replay is open, nil follows Settings
+    var storySoundtrackMuteOverride: Bool?
     /// Next-track artwork prefetch, cancelled on skip
     @ObservationIgnored var artworkPrefetch: Task<Void, Never>?
     /// Dwell timer before resolving a page's likely tap
@@ -453,7 +459,7 @@ public struct MotionClip: Sendable {
         syncPremiumStatus()
         guard let position = countHeard() else { return }
         if let current, EpisodeMemory.keeps(current, length: playback.duration) { keepEpisodeEachMinute() }
-        if undoHold != nil, !holdsUndo { undoHoldEnded() }
+        if !isPlayingStorySoundtrack, undoHold != nil, !holdsUndo { undoHoldEnded() }
         updateGapless(at: position)
         extendWithRadioIfEnding(at: position)
         nowPlaying?.keep(elapsed: position, advancing: isAdvancing)
@@ -475,7 +481,7 @@ public struct MotionClip: Sendable {
     /// True when the current network and settings ask for High quality streams
     public var wantsHighQuality: Bool { streamQuality == .high }
 
-    var repeatMode: RepeatMode { settings.value.repeatMode }
+    var repeatMode: RepeatMode { isPlayingStorySoundtrack ? .all : settings.value.repeatMode }
 
     /// Nothing is loaded for the song shown.
     var isStopped: Bool { !playback.started && !playback.loading }
@@ -511,6 +517,9 @@ public struct MotionClip: Sendable {
     func forgetInterruptionResume() {
         audioSession?.forgetResume()
     }
+
+    /// A call's end is due to resume playback
+    var awaitsInterruptionResume: Bool { audioSession?.resumesAfterInterruption ?? false }
 
     /// Only while Pause at zero volume is on
     func watchVolume(_ on: Bool) {
@@ -607,15 +616,24 @@ public struct MotionClip: Sendable {
 
     /// Also drops what was on its way for the old queue.
     func replaceQueue(with tracks: [Track], start: Int? = nil, shuffle: Bool) {
-        playback.failures = 0
         // Before its place to start is dropped
         keepEpisodePosition()
-        // Chosen afresh, a song restored or dropped starts over
-        playback.reopen = nil
-        playback.resume = nil
+        cancelStorySoundtrack()
+        resetQueueWork()
+        pendingPlay?.cancel()
+        continuing?.cancel()
         let picked = start ?? (shuffle ? queue.randomBelow(tracks.count) : 0)
         queue.set(items: tracks, start: picked, shuffle: shuffle)
         forgetCurrentRefusal()
+    }
+
+    /// What a new queue drops, shared with Replay's soundtrack taking over and handing back
+    func resetQueueWork() {
+        playback.failures = 0
+        // Chosen afresh, a song restored or dropped starts over
+        playback.reopen = nil
+        playback.resume = nil
+        playback.extending = false
         smart.reset()
         autoplayed = nil
         autoplayTriedGeneration = nil
@@ -624,12 +642,9 @@ public struct MotionClip: Sendable {
         autoplay?.cancel()
         smartShuffleTask?.cancel()
         smartShuffleTask = nil
-        pendingPlay?.cancel()
-        continuing?.cancel()
         cancelAfterStart()
         cancelPrefetchNext()
         cancelPrefetchLyrics()
-        playback.extending = false
     }
 
     /// A chosen song gets a real try despite a refusal within the hour, or a dislike found as it plays

@@ -25,6 +25,7 @@ import UIKit
     private var volumeGeneration: UInt64 = 0
     /// Playing when the system took the session away, so it resumes only then.
     private var resumeAfterInterruption = false
+    var resumesAfterInterruption: Bool { resumeAfterInterruption }
     /// iOS said to resume, waiting for the route to settle
     private var resumeRecommended = false
     private var settling: Task<Void, Never>?
@@ -362,6 +363,8 @@ import UIKit
     func activate(player _: PlayerController) -> Task<Bool, Never>? { nil }
 
     func forgetResume() {}
+
+    var resumesAfterInterruption: Bool { false }
 
     func watchVolume(_: Bool, player _: PlayerController) {}
     #endif

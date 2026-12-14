@@ -232,7 +232,7 @@ extension PlayerController {
 
     /// Queues a radio once the last song has played past halfway or nears its end, so early skips cost nothing
     func extendWithRadioIfEnding(at position: Double? = nil) {
-        guard settings.value.autoplay, repeatMode == .off, queue.peekNext(repeat: repeatMode) == nil,
+        guard !isPlayingStorySoundtrack, settings.value.autoplay, repeatMode == .off, queue.peekNext(repeat: repeatMode) == nil,
               !playback.extending, autoplayTriedGeneration != playback.generation,
               let seed = queue.current, seed.seedsRadio, exhaustedAutoplaySeed != seed.id,
               readyForAutoplayRadio(at: position ?? currentTime) else { return }
@@ -304,6 +304,12 @@ extension PlayerController {
     /// While shuffled, among the songs still to play, so one may now be next
     private func appendShuffledIn(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
+        // Replay's soundtrack holds the queue, so the user's own takes the batch
+        if case .saved(var saved) = storySoundtrack {
+            saved.queue.extend(tracks)
+            storySoundtrack = .saved(saved)
+            return
+        }
         queue.extend(tracks)
         dropStaleNext()
         prefetchNext()

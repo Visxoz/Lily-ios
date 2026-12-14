@@ -160,6 +160,7 @@ extension PlayerController {
             castSetPaused(paused)
             return
         }
+        if user { noteStoryUserPlayOrPause() }
         if !paused, user { wakeFromSleepFade() }
         // A play or pause since a call began outranks resuming when it ends
         forgetInterruptionResume()
@@ -235,7 +236,7 @@ extension PlayerController {
             startCurrent(blending: blending)
             return
         }
-        guard settings.value.autoplay, !queue.isEmpty, let current = queue.current, current.seedsRadio else {
+        guard !isPlayingStorySoundtrack, settings.value.autoplay, !queue.isEmpty, let current = queue.current, current.seedsRadio else {
             if !user { stopAtQueueEnd() }
             return
         }
@@ -300,12 +301,10 @@ extension PlayerController {
         forgetInterruptionResume()
         let recorded = playback.playRecorded == playback.generation
         playback.generation += 1
-        // A song opened again carries on without a second play.
-        if !playback.reopening(track.id) {
-            playback.reopen = nil
-        } else if recorded {
-            playback.playRecorded = playback.generation
-        }
+        // A song opened again or restored paused carries on without a second play
+        let carryingPlay = playback.reopening(track.id) || playback.resume?.id == track.id
+        if !playback.reopening(track.id) { playback.reopen = nil }
+        if carryingPlay, recorded { playback.playRecorded = playback.generation }
         playback.started = false
         playback.loading = true
         playback.stalled = false
@@ -325,8 +324,8 @@ extension PlayerController {
         sessionResume?.cancel()
         sessionResume = nil
         cancelPrefetchNext(keepingVersionFor: track.isVideo ? track.id : nil)
-        // A restart may carry the same play on, whose first sound sends the update still owed
-        if track.id == current?.id { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
+        // A restart or story restore may carry the same play on, whose first sound sends the update still owed
+        if track.id == current?.id || carryingPlay { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
         let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
@@ -446,6 +445,10 @@ extension PlayerController {
         Logger.playback.warning("lost the connection")
         // Resolved afresh, as on Windows, which offline fails at once rather than riding out another minute.
         prefetcher.remove(id)
+        if isPlayingStorySoundtrack {
+            stop()
+            return
+        }
         if reopen(id, wait: { Self.reopenAfter * $0 }, maxTries: Self.maxReopens, trying: "Lost the connection; trying again",
                   gaveUp: "Lost the connection. Press play to carry on."), playback.carriedOn != id {
             carryOnWhenOnline()
@@ -470,11 +473,11 @@ extension PlayerController {
         playback.heldPosition = resumePosition()
         guard isPlaying, tries <= maxTries else {
             let playing = isPlaying
-            if tries > maxTries { say(String(localized: gaveUp)) }
+            if tries > maxTries, !isPlayingStorySoundtrack { say(String(localized: gaveUp)) }
             stop()
             return playing
         }
-        if tries == 1, let trying { say(String(localized: trying)) }
+        if tries == 1, let trying, !isPlayingStorySoundtrack { say(String(localized: trying)) }
         playback.loading = true
         playback.itemID = nil
         updateBuffering()
@@ -523,6 +526,15 @@ extension PlayerController {
             return
         }
         playback.failures += 1
+        if isPlayingStorySoundtrack {
+            // Temporary Replay soundtrack skips bad tracks silently and stops quietly once every candidate fails
+            if playback.failures < queue.count, queue.peekNext(repeat: .all) != nil {
+                next(user: true)
+            } else {
+                stop()
+            }
+            return
+        }
         // Offline, YouTube Music skips songs with no copy on the phone without a word, through the whole queue.
         let offline = downloads.online == false
         // A Cast device can't play the phone's own files

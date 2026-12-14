@@ -26,7 +26,7 @@ import AppKit
     /// True once full-size art is already in metadata for this song
     private var artworkLoaded = false
     /// Last published cover, reused across repeats and consecutive tracks on the same album
-    private var cachedArtwork: (url: String, loaded: Bool, item: MPMediaItemArtwork)?
+    private var cachedArtwork: (url: String, edge: Int, loaded: Bool, item: MPMediaItemArtwork)?
     private var showingSkips: Bool?
     private var shownRating: (rating: Rating, enabled: Bool)?
     /// Local sources found in pass 1 for `motionFor`, avoiding duplicate lookups in pass 2
@@ -109,7 +109,10 @@ import AppKit
         motionLapse?.cancel()
     }
 
-    func show(_ track: Track, duration: Double, animatedArt: AnimatedArt, fetching: Bool = true, deferring: Bool = false) {
+    func show(
+        _ track: Track, duration: Double, animatedArt: AnimatedArt, fetching: Bool = true, deferring: Bool = false,
+        maxArtworkEdge: Int = ImagePipeline.playerEdge
+    ) {
         artwork?.cancel()
         artwork = nil
         artworkLoaded = false
@@ -129,14 +132,14 @@ import AppKit
         setDuration(duration)
         showMotion(of: track, animatedArt, fetching: fetching, deferring: deferring)
         guard let url = track.thumbnail else { return }
-        if let cached = cachedArtwork, cached.url == url, cached.loaded {
+        if let cached = cachedArtwork, cached.url == url, cached.loaded, cached.edge >= maxArtworkEdge {
             metadata[MPMediaItemPropertyArtwork] = cached.item
             artworkLoaded = true
             return
-        } else if let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
+        } else if let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: maxArtworkEdge) {
             let item = Self.artwork(image)
             metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, true, item)
+            cachedArtwork = (url, maxArtworkEdge, true, item)
             artworkLoaded = true
             return
         } else if let cached = cachedArtwork, cached.url == url {
@@ -145,9 +148,36 @@ import AppKit
             // The row's small copy, scaled up by the system, so the lock screen has artwork while the large one loads
             let item = Self.artwork(small)
             metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, false, item)
+            cachedArtwork = (url, ImagePipeline.smallEdge, false, item)
         }
-        if fetching { fetchArtwork(for: track, checkCache: false) }
+        if fetching { fetchArtwork(for: track, checkCache: false, maxEdge: maxArtworkEdge) }
+    }
+
+    /// Drops lock screen metadata, artwork and motion tasks when returning to an empty queue
+    func clear() {
+        artwork?.cancel()
+        artwork = nil
+        artworkLoaded = false
+        motion?.cancel()
+        motion = nil
+        motionLapse?.cancel()
+        motionLapse = nil
+        motionRun += 1
+        motionFor = nil
+        motionFetched = false
+        motionLocalDone = false
+        motionTallFetched = false
+        localSources = [:]
+        motionHandlers = [:]
+        motionWanted = [:]
+        trackID = nil
+        metadata = [:]
+        published = nil
+        player?.motionClip = nil
+        setRating(.none, enabled: false)
+        guard publishToSystem else { return }
+        info.nowPlayingInfo = nil
+        info.playbackState = .stopped
     }
 
     /// Network passes held back until first sound, so lock-screen art and clips don't race the stream
@@ -157,12 +187,12 @@ import AppKit
         fetchArtwork(for: track)
     }
 
-    private func fetchArtwork(for track: Track, checkCache: Bool = true) {
+    func fetchArtwork(for track: Track, checkCache: Bool = true, maxEdge: Int = ImagePipeline.playerEdge) {
         guard !artworkLoaded, let url = track.thumbnail else { return }
-        if checkCache, let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: ImagePipeline.playerEdge) {
+        if checkCache, let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: maxEdge) {
             let item = Self.artwork(image)
             metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, true, item)
+            cachedArtwork = (url, maxEdge, true, item)
             artworkLoaded = true
             republish()
             return
@@ -170,11 +200,11 @@ import AppKit
         let id = track.id
         artwork?.cancel()
         artwork = Task { [weak self] in
-            guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.playerEdge),
+            guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: maxEdge),
                   let self, !Task.isCancelled, trackID == id else { return }
             let item = Self.artwork(image)
             metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, true, item)
+            cachedArtwork = (url, maxEdge, true, item)
             artworkLoaded = true
             republish()
         }

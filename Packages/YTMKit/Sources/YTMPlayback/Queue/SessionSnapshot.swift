@@ -103,7 +103,8 @@ extension PlayerController {
         else if playback.started { audio.currentTime } else { 0.0 }
     }
 
-    private func writeSession() {
+    func writeSession() {
+        guard !isPlayingStorySoundtrack else { return }
         keepEpisodePosition()
         guard let currentIndex = queue.currentIndex else { return }
         let position = sessionPosition

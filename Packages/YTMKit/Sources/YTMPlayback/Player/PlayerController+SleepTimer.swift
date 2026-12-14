@@ -43,8 +43,11 @@ extension PlayerController {
                 }
                 guard let self, !Task.isCancelled else { return }
                 sleepTimer = nil
-                // Later means the app was suspended, so paused: a Play since is the user's.
-                if isPlaying, date.timeIntervalSinceNow > -Self.sleepLateness { setPaused(true) }
+                // Later means the app was suspended, so paused, a Play since is the user's
+                if date.timeIntervalSinceNow > -Self.sleepLateness {
+                    noteStorySleepTimerFired()
+                    if isPlaying { setPaused(true) }
+                }
                 // After the pause, so the engine's already silenced when the level comes back
                 if audio.fade != 1 { audio.fade = 1 }
                 forgetInterruptionResume()
@@ -65,17 +68,19 @@ extension PlayerController {
 
     /// Play or a skip mid-fade means they're awake, so the timer goes and the level comes back
     func wakeFromSleepFade() {
+        guard !isPlayingStorySoundtrack else { return }
         if audio.fade < 1 { setSleepTimer(nil) }
     }
 
     /// Never below one, so skipping the last song moves the stop on
     func countSleepSong() {
+        guard !isPlayingStorySoundtrack else { return }
         if case .songs(let left) = sleepTimer, left > 1 { sleepTimer = .songs(left - 1) }
     }
 
     /// Moves on, or stops on the timer's last song as at the queue's end
     func songEnded() {
-        guard sleepTimer == .endOfSong else {
+        guard !isPlayingStorySoundtrack, sleepTimer == .endOfSong else {
             countSleepSong()
             return next(user: false)
         }
@@ -85,7 +90,7 @@ extension PlayerController {
 
     /// Ends a song count so it isn't left armed for the next play
     func stopAtQueueEnd() {
-        if case .songs = sleepTimer { sleepTimer = nil }
+        if !isPlayingStorySoundtrack, case .songs = sleepTimer { sleepTimer = nil }
         stop()
     }
 }

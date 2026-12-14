@@ -25,6 +25,8 @@ import YTMCore
     private var pendingNowPlayingTrack: Track?
 
     var heardSeconds: Double { scrobbler.heardSeconds }
+    /// Set while Replay's soundtrack plays, so none of it reaches history, Replay, YouTube or scrobblers
+    var suspended = false
 
     init(history: LocalHistory, replay: ReplayStore, settings: SettingsStore, music: any MusicService, scrobbling: [any Scrobbling], lastFM: any Loving) {
         self.history = history
@@ -41,6 +43,7 @@ import YTMCore
 
     /// Cancels a pending debounced `nowPlaying` update, as on skip, stop or new play
     func cancelNowPlaying() {
+        guard !suspended else { return }
         nowPlayingPending?.cancel()
         nowPlayingPending = nil
         pendingNowPlayingTrack = nil
@@ -48,19 +51,21 @@ import YTMCore
 
     /// Stops the timer while paused or restarting, keeping the unsent track so resuming can send it
     func pauseNowPlaying() {
+        guard !suspended else { return }
         nowPlayingPending?.cancel()
         nowPlayingPending = nil
     }
 
     /// Re-arms an unsent `nowPlaying` update after a pause or a restart of the same play
     func resumeNowPlaying() {
-        guard nowPlayingPending == nil, let track = pendingNowPlayingTrack else { return }
+        guard !suspended, nowPlayingPending == nil, let track = pendingNowPlayingTrack else { return }
         armNowPlaying(track)
     }
 
     /// `reportToYouTube` adds the song to the account's history so recommendations and Listen again follow, false while history is paused, so only scrobbling hears of it
     /// The last play's time goes first, as gapless, repeat and restart never stop
     func record(_ track: Track, reportToYouTube: Bool, paused: Bool, onScreen: Bool) {
+        guard !suspended else { return }
         flushWatch(.last, paused: paused, reporting: reportToYouTube, onScreen: onScreen)
         kept = !settings.value.historyPaused
         if kept { history.record(track) }
@@ -86,6 +91,7 @@ import YTMCore
     /// Lets the song into Speed dial, then scrobbles it, once enough of its `length` seconds has been heard, and
     /// sends its watch time when due.
     func heard(position: Double, length: Double, speed: Double, reporting: Bool) {
+        guard !suspended else { return }
         let now = ContinuousClock.now
         if watch != nil {
             watch?.tick(position: position, speed: speed, at: now)
@@ -131,6 +137,7 @@ import YTMCore
     /// Without `reporting`, signed out or with the YouTube history off, the play's watch time is dropped.
     /// Quitting mid-song loses what was heard since the last ping, as on Windows.
     func flushWatch(_ flush: WatchReport.Flush, paused: Bool, reporting: Bool, onScreen: Bool, at now: ContinuousClock.Instant = .now) {
+        guard !suspended else { return }
         // Replay takes the play's time on pause and end
         if flush != .due { addToReplay(plays: 0) }
         // Off screen suspension comes before a waiting write
@@ -153,6 +160,7 @@ import YTMCore
     }
 
     func seeked() {
+        guard !suspended else { return }
         watch?.seeked()
         scrobbler.seeked()
     }

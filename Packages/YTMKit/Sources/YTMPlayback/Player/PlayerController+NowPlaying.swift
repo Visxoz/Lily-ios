@@ -89,7 +89,7 @@ extension PlayerController {
 
     /// After signing in to Spotify or out, which changes what moving art a song has.
     public func refreshMotion() {
-        guard let current else { return }
+        guard let current, !isPlayingStorySoundtrack else { return }
         nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped, again: true)
     }
 
@@ -99,7 +99,7 @@ extension PlayerController {
         nowPlayingVisible = visible
         let cancelled = nowPlaying?.setNowPlayingVisible(visible) == true
         guard visible || cancelled else { return }
-        if let current, animatedArt != .off, !isStopped {
+        if let current, !isPlayingStorySoundtrack, animatedArt != .off, !isStopped {
             nowPlaying?.showMotion(of: current, animatedArt, fetching: playback.started || deferredStart == nil)
         }
     }
@@ -123,7 +123,11 @@ extension PlayerController {
         playback.heldPosition = position
         if isPlaying != playing { isPlaying = playing }
         let immediate = playback.started
-        nowPlaying?.show(track, duration: duration, animatedArt: animatedArt, fetching: immediate, deferring: !immediate)
+        let story = isPlayingStorySoundtrack
+        nowPlaying?.show(
+            track, duration: duration, animatedArt: story ? .off : animatedArt, fetching: immediate, deferring: !immediate,
+            maxArtworkEdge: story ? ImagePipeline.cardEdge : ImagePipeline.playerEdge
+        )
         persistSoon()
         if newSong {
             exhaustedAutoplaySeed = nil
@@ -235,7 +239,11 @@ extension PlayerController {
             // Unless a rating or a newer load has moved on since
             if ratingGeneration == owed { loadRating(of: deferred.track.id) }
         }
-        nowPlaying?.fetchArtworkAndMotion(for: deferred.track, animatedArt: animatedArt)
+        if isPlayingStorySoundtrack {
+            nowPlaying?.fetchArtwork(for: deferred.track, maxEdge: ImagePipeline.cardEdge)
+        } else {
+            nowPlaying?.fetchArtworkAndMotion(for: deferred.track, animatedArt: animatedArt)
+        }
         if deferred.wantsLyrics {
             if showsLyrics {
                 loadLyrics()

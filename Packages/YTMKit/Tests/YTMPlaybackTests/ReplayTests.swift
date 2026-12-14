@@ -144,4 +144,81 @@ struct ReplayTests {
         let saved = try #require(store.load(ReplayStats.self, from: .replay))
         #expect(["a", "b", "c"].allSatisfy { saved.months.first?.songs[$0] == ReplayStats.Tally(plays: 1, seconds: 60) })
     }
+
+    @Test func bulkRevisionTracksBulkMutationsAndRolloverEviction() async throws {
+        let calendar = Calendar.autoupdatingCurrent
+        let emptyDir = URL.temporaryDirectory.appending(path: "ytm-bulk-empty-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+        let emptyReplay = ReplayStore(store: FileStore(directory: emptyDir))
+        await emptyReplay.load()
+        #expect(emptyReplay.revision == 0 && emptyReplay.bulkRevision == 0)
+
+        // Seeded load bumps both once, second load bumps neither
+        let seededDir = URL.temporaryDirectory.appending(path: "ytm-bulk-seeded-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: seededDir) }
+        let seededStore = FileStore(directory: seededDir)
+        var initial = ReplayStats()
+        initial.add(song("seed"), plays: 1, seconds: 60, at: .now, calendar: calendar)
+        seededStore.save(initial, to: .replay)
+        let replay = ReplayStore(store: seededStore)
+        await replay.load()
+        #expect(replay.revision == 1 && replay.bulkRevision == 1)
+        await replay.load()
+        #expect(replay.revision == 1 && replay.bulkRevision == 1)
+
+        // Live same-year play bumps revision only, no-ops bump neither
+        replay.add(song("a"), plays: 1, seconds: 60, startedAt: .now)
+        #expect(replay.revision == 2 && replay.bulkRevision == 1)
+        replay.add(song("a"), plays: 0, seconds: 0.2, startedAt: .now)
+        #expect(replay.revision == 2 && replay.bulkRevision == 1)
+        let uncounted = try #require(calendar.date(byAdding: .month, value: -2, to: .now))
+        replay.add(song("x"), plays: 0, seconds: 30, startedAt: uncounted)
+        #expect(replay.revision == 2 && replay.bulkRevision == 1)
+
+        // Cross-year play bumps both
+        let previousYear = try #require(calendar.date(byAdding: .year, value: -1, to: .now))
+        replay.add(song("b"), plays: 1, seconds: 60, startedAt: previousYear)
+        #expect(replay.revision == 3 && replay.bulkRevision == 2)
+
+        // History import bumps both once, duplicate import bumps neither
+        var history = ListeningHistory(source: .lastFM)
+        let importDate = try #require(calendar.date(byAdding: .month, value: -18, to: .now))
+        history.append(title: "Imported", artist: "Band", album: "", at: importDate)
+        #expect(await replay.add(history, songs: [:]) == true)
+        #expect(replay.revision == 4 && replay.bulkRevision == 3)
+        #expect(await replay.add(history, songs: [:]) == false)
+        #expect(replay.revision == 4 && replay.bulkRevision == 3)
+
+        // Locked file import returns nil and bumps neither
+        let lockedDir = URL.temporaryDirectory.appending(path: "ytm-bulk-locked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: lockedDir) }
+        try FileManager.default.createDirectory(at: lockedDir, withIntermediateDirectories: true)
+        let lockedFile = lockedDir.appending(path: "replay.json")
+        try JSONEncoder().encode(initial).write(to: lockedFile)
+        let lockedPath = lockedFile.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: lockedPath)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: lockedPath) }
+        let lockedReplay = ReplayStore(store: FileStore(directory: lockedDir))
+        #expect(await lockedReplay.add(history, songs: [:]) == nil)
+        #expect(lockedReplay.revision == 0 && lockedReplay.bulkRevision == 0)
+
+        // Restore and clear each bump both
+        replay.restore(initial)
+        #expect(replay.revision == 5 && replay.bulkRevision == 4)
+        replay.clear()
+        #expect(replay.revision == 6 && replay.bulkRevision == 5)
+
+        // 36-month rollover eviction bumps bulkRevision even on a live current-year play
+        var full = ReplayStats()
+        for offset in 1...ReplayStats.monthLimit {
+            let date = try #require(calendar.date(byAdding: .month, value: -offset, to: .now))
+            full.add(song("m\(offset)"), plays: 1, seconds: 60, at: date, calendar: calendar)
+        }
+        replay.restore(full)
+        let revBefore = replay.revision
+        let bulkBefore = replay.bulkRevision
+        replay.add(song("rollover"), plays: 1, seconds: 60, startedAt: .now)
+        #expect(replay.revision == revBefore + 1)
+        #expect(replay.bulkRevision == bulkBefore + 1)
+    }
 }

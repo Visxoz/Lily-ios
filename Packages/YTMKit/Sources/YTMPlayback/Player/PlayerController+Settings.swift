@@ -7,6 +7,7 @@ import YTMCore
 /// crossfade and Automix from the next song queued, speed and the cache's cap at once.
 extension PlayerController {
     public func toggleMute() {
+        if storySoundtrackMuteOverride != nil { storySoundtrackMuteOverride = nil }
         settings.value.muted.toggle()
         apply(settings.value)
     }
@@ -44,6 +45,8 @@ extension PlayerController {
 
     /// Call after signing in or out. Dropping the saved Home, the old account's, is the caller's job.
     public func accountDidChange() async {
+        // Hands the user's queue back paused, so a quiet sign-out can't lose it or start it under Replay
+        endStorySoundtrack(resuming: false)
         recorder.forgetWatch()
         // The old account's, which the app sends before switching
         heldUnlikes.removeAll()
@@ -109,7 +112,8 @@ extension PlayerController {
         let old = applied
         if let old, old == new { return }
         applied = new
-        if audio.isMuted != new.muted { audio.isMuted = new.muted }
+        let muted = storySoundtrackMuteOverride ?? new.muted
+        if audio.isMuted != muted { audio.isMuted = muted }
         let level = Self.level(new.normalise)
         if audio.normalise != level { audio.normalise = level }
         let crossfeed = Self.crossfeed(new.crossfeed)
@@ -139,7 +143,9 @@ extension PlayerController {
         }
         downloads.settingsChanged(from: old, to: new)
         // A song not yet played only shows what is on the phone, as at restore.
-        if old.animatedArt != new.animatedArt, let current { nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped) }
+        if old.animatedArt != new.animatedArt, let current, !isPlayingStorySoundtrack {
+            nowPlaying?.showMotion(of: current, animatedArt, fetching: !isStopped)
+        }
         if (old.quality != .high && new.quality == .high) || (old.meteredQuality != .high && new.meteredQuality == .high) {
             chooser.resetRecheck()
         }

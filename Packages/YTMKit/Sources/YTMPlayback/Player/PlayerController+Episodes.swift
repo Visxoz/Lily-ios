@@ -244,8 +244,8 @@ extension PlayerController {
     /// On a skip, pause, stop or session save, and each minute playing
     func keepEpisodePosition() {
         episodeTicks = 0
-        // Stopped, it was kept then
-        guard let current, EpisodeMemory.keeps(current, length: playback.duration),
+        // Stopped, it was kept then, and Replay's soundtrack never touches a place
+        guard !isPlayingStorySoundtrack, let current, EpisodeMemory.keeps(current, length: playback.duration),
               playback.started || playback.resume?.id == current.id else { return }
         leave(current, at: sessionPosition, length: playback.duration)
     }
@@ -274,7 +274,7 @@ extension PlayerController {
 
     /// Where it was left, unless told where to start
     func resumeEpisode(_ track: Track) {
-        guard playback.resume?.id != track.id, let position = episodesStorage.position(of: track) else { return }
+        guard !isPlayingStorySoundtrack, playback.resume?.id != track.id, let position = episodesStorage.position(of: track) else { return }
         playback.resume = (track.id, position)
     }
 

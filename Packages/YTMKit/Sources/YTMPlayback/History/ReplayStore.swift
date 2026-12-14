@@ -7,6 +7,9 @@ import YTMCore
     public private(set) var stats = ReplayStats()
     /// Lets a view see a change without comparing the stats
     public private(set) var revision = 0
+    /// Bumped on load, import, restore or clear, and by a play that drops an old month or lands in last year on
+    /// New Year's Eve, so past-year caches survive other live plays
+    public private(set) var bulkRevision = 0
 
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let saving = Debounce(after: .seconds(15 * 60))
@@ -14,6 +17,8 @@ import YTMCore
     @ObservationIgnored private let loader = LockedFileLoader()
     /// Bumped on clear or restore, so an awaiting write never saves stale data over it
     @ObservationIgnored private var replaceGeneration: UInt64 = 0
+    /// Most recent month touched by a counted play, so same-month plays skip rollover checks
+    @ObservationIgnored private var lastMonth: ReplayMonth?
 
     init(store: FileStore) {
         self.store = store
@@ -33,7 +38,9 @@ import YTMCore
             // Keeps plays recorded before the read
             if !stats.isEmpty { merged.merge(stats) }
             stats = merged
+            lastMonth = nil
             revision += 1
+            bulkRevision += 1
         }
     }
 
@@ -41,8 +48,18 @@ import YTMCore
     func add(_ track: Track, plays: Int, seconds: Double, startedAt: Date) {
         // Check before mutating `stats`, as `@Observable`'s `_modify` notifies even on a no-op
         guard plays > 0 || Int(seconds.rounded()) > 0 else { return }
-        guard stats.add(track, plays: plays, seconds: seconds, at: startedAt, calendar: .autoupdatingCurrent) else { return }
+        let calendar = Calendar.autoupdatingCurrent
+        let month = ReplayMonth(startedAt, calendar: calendar)
+        let checkRollover = plays > 0 && month != lastMonth
+        let periodsBefore = checkRollover ? stats.periods(now: startedAt, calendar: calendar) : nil
+        guard stats.add(track, plays: plays, seconds: seconds, at: startedAt, calendar: calendar) else { return }
+        if plays > 0 { lastMonth = month }
         revision += 1
+        let rolledOver = periodsBefore.map { $0 != stats.periods(now: startedAt, calendar: calendar) } ?? false
+        // A play before midnight on New Year's Eve updates the previous year, and a rollover drops an old month
+        if rolledOver || calendar.component(.year, from: startedAt) != calendar.component(.year, from: .now) {
+            bulkRevision += 1
+        }
         // A waiting write takes this change too
         guard !saving.isPending else { return }
         saving.schedule { [weak self] in self?.write() }
@@ -60,7 +77,9 @@ import YTMCore
             guard revision == start else { continue }
             guard let added else { return false }
             self.stats = added
+            lastMonth = nil
             revision += 1
+            bulkRevision += 1
             saving.cancel()
             write()
             return true
@@ -118,7 +137,9 @@ import YTMCore
         saving.cancel()
         loader.markLoaded()
         stats = new
+        lastMonth = nil
         revision += 1
+        bulkRevision += 1
     }
 
     /// Nil while the file is locked, empty for none or one set aside

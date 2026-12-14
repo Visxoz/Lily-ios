@@ -193,7 +193,7 @@ extension PlayerController {
     /// Fetches only the player tier, as ImagePipeline derives smaller sizes locally at zero wire cost
     func prefetchArtwork(of track: Track) {
         artworkPrefetch?.cancel()
-        guard !downloads.constrained, !savingPower, let art = track.thumbnail else {
+        guard !isPlayingStorySoundtrack, !downloads.constrained, !savingPower, let art = track.thumbnail else {
             artworkPrefetch = nil
             return
         }

@@ -85,6 +85,7 @@ extension PlayerController {
 
     /// Stops the phone's own sound and carries the song on there
     public func startCasting(to device: CastDevice) {
+        endStorySoundtrack()
         stopCasting()
         casting = Casting(device: device)
         castOpening = Task { [weak self] in
