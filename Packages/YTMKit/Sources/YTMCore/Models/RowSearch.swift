@@ -70,7 +70,11 @@ public struct RowQuery: Sendable {
 
     /// Compose once so canonically equivalent characters have the same bytes in rows and queries
     private static func canonical(_ text: String) -> String {
-        text.utf8.allSatisfy { $0 < 0x80 } ? text : text.precomposedStringWithCanonicalMapping
+        guard !text.utf8.allSatisfy({ $0 < 0x80 }) else { return text }
+        // Foundation hands back a bridged string, so make it native once rather than on every match
+        var composed = text.precomposedStringWithCanonicalMapping
+        composed.makeContiguousUTF8()
+        return composed
     }
 
     private static func contains(

@@ -696,4 +696,162 @@ private actor RequestRecorder {
             #expect(ImagePipeline.parseHTTPDate(text) == nil, "\(text)")
         }
     }
+
+    @Test func cachedImagePrefersTheNearestLargerTierThenTheLargestSmaller() throws {
+        let pipeline = ImagePipeline()
+        let url = "https://lh3.googleusercontent.com/tiers=w120-h120-l80-rj"
+        // Widths tell the tiers apart
+        func store(_ edge: Int, width: Int) throws {
+            pipeline.memory.insert(try image(width, width) { _, _ in (0, 0, 0) }, for: ImagePipeline.key(url, edge))
+        }
+        #expect(pipeline.cachedImage(for: url, atLeast: ImagePipeline.cardEdge, orSmaller: true) == nil)
+        try store(ImagePipeline.smallEdge, width: 1)
+        #expect(pipeline.cachedImage(for: url, atLeast: ImagePipeline.cardEdge, orSmaller: false) == nil, "never smaller unless asked")
+        #expect(pipeline.cachedImage(for: url, atLeast: ImagePipeline.cardEdge, orSmaller: true)?.width == 1)
+        try store(ImagePipeline.playerEdge, width: 3)
+        #expect(pipeline.cachedImage(for: url, atLeast: ImagePipeline.cardEdge, orSmaller: true)?.width == 3, "larger beats smaller")
+        try store(ImagePipeline.cardEdge, width: 2)
+        #expect(pipeline.cachedImage(for: url, atLeast: 300, orSmaller: false)?.width == 2, "snaps to the card tier")
+        #expect(pipeline.cachedImage(for: url, atLeast: ImagePipeline.smallEdge, orSmaller: false)?.width == 1)
+    }
+
+    @Test func cachedOnDiskRespectsAllowStaleAndCancellationWithoutNetwork() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ytm-cached-stale-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 16 << 20, directory: root.appending(path: "cache"))
+        let recorder = RequestRecorder()
+        let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { request, _, _, _ in
+            await recorder.record(request)
+            throw YTMError(.network, "network disabled in test")
+        }
+
+        let staleJPEG = try #require(ImagePipeline.jpeg(image(800, 800) { x, _ in (UInt8(x % 256), 90, 180) }))
+
+        // Stale exact card tier is rejected by default and decoded into memory when allowStale is true
+        let exactCover = "https://lh3.googleusercontent.com/staleexact=w120-h120-l80-rj"
+        let exactURL = try #require(ImagePipeline.requestURL(exactCover, edge: ImagePipeline.cardEdge))
+        let exactResp = try #require(HTTPURLResponse(
+            url: exactURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Date": "Sun, 06 Nov 1994 08:49:37 GMT"]
+        ))
+        cache.storeCachedResponse(
+            CachedURLResponse(response: exactResp, data: staleJPEG, userInfo: nil, storagePolicy: .allowed),
+            for: URLRequest(url: exactURL)
+        )
+        #expect(await pipeline.cachedOnDisk(for: exactCover, pixelEdge: ImagePipeline.cardEdge) == nil)
+        #expect(pipeline.cachedImage(for: exactCover, pixelEdge: ImagePipeline.cardEdge) == nil)
+        let exactDecoded = try #require(await pipeline.cachedOnDisk(for: exactCover, pixelEdge: ImagePipeline.cardEdge, allowStale: true))
+        #expect((exactDecoded.width, exactDecoded.height) == (384, 384))
+        #expect(pipeline.cachedImage(for: exactCover, pixelEdge: ImagePipeline.cardEdge) != nil)
+
+        // Stale larger player tier probed at smallEdge also honours allowStale and populates memory
+        let largerCover = "https://lh3.googleusercontent.com/stalelarger=w120-h120-l80-rj"
+        let playerURL = try #require(ImagePipeline.requestURL(largerCover, edge: ImagePipeline.playerEdge))
+        let playerResp = try #require(HTTPURLResponse(
+            url: playerURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Date": "Sun, 06 Nov 1994 08:49:37 GMT"]
+        ))
+        cache.storeCachedResponse(
+            CachedURLResponse(response: playerResp, data: staleJPEG, userInfo: nil, storagePolicy: .allowed),
+            for: URLRequest(url: playerURL)
+        )
+        #expect(await pipeline.cachedOnDisk(for: largerCover, pixelEdge: ImagePipeline.smallEdge) == nil)
+        #expect(pipeline.cachedImage(for: largerCover, pixelEdge: ImagePipeline.smallEdge) == nil)
+        let smallDecoded = try #require(await pipeline.cachedOnDisk(for: largerCover, pixelEdge: ImagePipeline.smallEdge, allowStale: true))
+        #expect((smallDecoded.width, smallDecoded.height) == (128, 128))
+        #expect(pipeline.cachedImage(for: largerCover, pixelEdge: ImagePipeline.smallEdge) != nil)
+        #expect(await recorder.requests.isEmpty)
+
+        // Pre-cancelled task returns nil without populating memory
+        let uncached = "https://lh3.googleusercontent.com/stalecancel=w120-h120-l80-rj"
+        let cancelURL = try #require(ImagePipeline.requestURL(uncached, edge: ImagePipeline.cardEdge))
+        let cancelResp = try #require(HTTPURLResponse(
+            url: cancelURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Date": "Sun, 06 Nov 1994 08:49:37 GMT"]
+        ))
+        cache.storeCachedResponse(
+            CachedURLResponse(response: cancelResp, data: staleJPEG, userInfo: nil, storagePolicy: .allowed),
+            for: URLRequest(url: cancelURL)
+        )
+        let (gate, openGate) = AsyncStream.makeStream(of: Void.self)
+        let cancelled = Task {
+            for await _ in gate { break }
+            return await pipeline.cachedOnDisk(for: uncached, pixelEdge: ImagePipeline.cardEdge, allowStale: true)
+        }
+        cancelled.cancel()
+        openGate.finish()
+        #expect(await cancelled.value == nil)
+    }
+
+    @Test func prefetchClampsConcurrencyDeduplicatesVariantsAndSkipsLargerMemory() async throws {
+        final class ConcurrencyTracker: Sendable {
+            let state = Mutex((active: 0, peak: 0, total: 0))
+
+            func reset() {
+                state.withLock { $0 = (0, 0, 0) }
+            }
+
+            func enter() {
+                state.withLock { s in
+                    s.active += 1
+                    s.total += 1
+                    if s.active > s.peak { s.peak = s.active }
+                }
+            }
+
+            func leave() {
+                state.withLock { $0.active -= 1 }
+            }
+
+            func snapshot() -> (active: Int, peak: Int, total: Int) {
+                state.withLock(\.self)
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appending(path: "ytm-prefetch-width-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 4 << 20, directory: root.appending(path: "cache"))
+        let tracker = ConcurrencyTracker()
+        let jpeg = try #require(ImagePipeline.jpeg(image(64, 64) { _, _ in (40, 160, 220) }))
+        let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { _, _, _, _ in
+            tracker.enter()
+            defer { tracker.leave() }
+            try? await Task.sleep(for: .milliseconds(20))
+            return jpeg
+        }
+
+        func urls(_ prefix: String, count: Int) -> [String] {
+            (0..<count).map { "https://lh3.googleusercontent.com/\(prefix)\($0)=w120-h120-l80-rj" }
+        }
+
+        // Non-positive widths clamp to 1 so every URL completes sequentially without hanging
+        await pipeline.prefetch(urls("zero", count: 3), pixelEdge: ImagePipeline.smallEdge, width: 0)
+        #expect(tracker.snapshot().total == 3)
+        #expect(tracker.snapshot().peak == 1)
+
+        tracker.reset()
+        await pipeline.prefetch(urls("neg", count: 3), pixelEdge: ImagePipeline.smallEdge, width: -5)
+        #expect(tracker.snapshot().total == 3)
+        #expect(tracker.snapshot().peak == 1)
+
+        // Explicit width caps concurrent loader calls to at most two
+        tracker.reset()
+        await pipeline.prefetch(urls("two", count: 6), pixelEdge: ImagePipeline.smallEdge, width: 2)
+        #expect(tracker.snapshot().total == 6)
+        #expect(tracker.snapshot().peak <= 2)
+
+        // Oversized width clamps to the internal maximum of eight
+        tracker.reset()
+        await pipeline.prefetch(urls("cap", count: 12), pixelEdge: ImagePipeline.smallEdge, width: 64)
+        #expect(tracker.snapshot().total == 12)
+        #expect(tracker.snapshot().peak <= 8)
+
+        // FIFE size variants dedupe to one request and a larger in-memory tier skips network entirely
+        tracker.reset()
+        let hotInMemory = "https://lh3.googleusercontent.com/hotmem=w120-h120-l80-rj"
+        pipeline.memory.insert(try image(128, 128) { _, _ in (120, 80, 200) }, for: ImagePipeline.key(hotInMemory, ImagePipeline.playerEdge))
+        await pipeline.prefetch([
+            "https://lh3.googleusercontent.com/samefife=w120-h120-l80-rj",
+            "https://lh3.googleusercontent.com/samefife=w544-h544-l80-rj",
+            hotInMemory,
+        ], pixelEdge: ImagePipeline.smallEdge, width: 4)
+        #expect(tracker.snapshot().total == 1)
+    }
 }
