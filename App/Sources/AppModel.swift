@@ -115,6 +115,8 @@ final class AppModel {
     private(set) var albumsByArtist = false
     /// Library's orders, kept apart likewise
     private(set) var librarySorts: [LibraryList: LibrarySort] = [:]
+    /// Library's flipped lists, kept apart likewise
+    private(set) var libraryReversed: Set<LibraryList> = []
     /// Playlists' and albums' song orders, kept apart likewise
     private(set) var listSorts: [ListSort] = []
     /// Keyed by playlist or album ID, so `listSort(on:)` is O(1)
@@ -442,6 +444,7 @@ final class AppModel {
                 swipeLeft: s.swipeLeft,
                 swipeRight: s.swipeRight,
                 librarySorts: s.librarySorts,
+                libraryReversed: s.libraryReversed,
                 settingsRead: settings.isLoaded,
                 oldestFirstShows: s.oldestFirstShows,
                 libraryLayout: s.libraryLayout,
@@ -471,6 +474,7 @@ final class AppModel {
                 if wasRead { reorder(from: librarySorts, to: next.librarySorts) }
                 librarySorts = next.librarySorts
             }
+            if next.libraryReversed != libraryReversed { libraryReversed = next.libraryReversed }
             sortsRead = next.settingsRead
             if next.oldestFirstShows != oldestFirstShows { oldestFirstShows = next.oldestFirstShows }
             if next.listSorts != listSorts {
@@ -929,6 +933,7 @@ private nonisolated struct MirroredSettings: Equatable, Sendable {
     let swipeLeft: SwipeAction
     let swipeRight: SwipeAction
     let librarySorts: [LibraryList: LibrarySort]
+    let libraryReversed: Set<LibraryList>
     let settingsRead: Bool
     let oldestFirstShows: Set<String>
     let libraryLayout: LibraryLayout

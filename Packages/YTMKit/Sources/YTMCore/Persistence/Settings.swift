@@ -142,6 +142,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var albumsByArtist = false
     /// Each Library list's order, Recently added until chosen
     public var librarySorts: [LibraryList: LibrarySort] = [:]
+    /// Which Library lists are flipped upside down
+    public var libraryReversed: Set<LibraryList> = []
     /// Playlists' and albums' song orders by ID, latest first, at most `maxListSorts`
     public private(set) var listSorts: [ListSort] = []
     static let maxListSorts = 100
@@ -452,6 +454,8 @@ public struct Settings: Codable, Equatable, Sendable {
         if !file.contains(.librarySorts), (try? file.decodeIfPresent(Bool.self, forKey: .albumsByArtist)) == true {
             librarySorts[.albums] = .artist
         }
+        // Drop unknown lists on their own so future values don't wipe the rest
+        if let reversed: [LibraryList] = file.readEach(.libraryReversed) { libraryReversed = Set(reversed) }
         // Orders lists don't offer, their own and repeated IDs dropped
         if let sorts: [ListSort] = file.readEach(.listSorts) {
             var seen = Set<String>()

@@ -49,7 +49,7 @@ struct FolderScreen: View {
                 .navigationTitle(folder.name)
         } else {
             let header = PageHeader(label: String(localized: "Folder"), title: folder.name, subtitle: folder.countLabel)
-            PageContent(page: YTMusic.cardsPage(header, cards), route: route)
+            LocalSortedPage(page: YTMusic.cardsPage(header, cards), route: route, sorts: LibrarySort.cardSorts)
         }
     }
 }

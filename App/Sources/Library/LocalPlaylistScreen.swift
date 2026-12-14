@@ -56,8 +56,11 @@ struct LocalPlaylistScreen: View {
                 label: String(localized: "Playlist"), title: playlist.title, subtitle: String(localized: "On this phone"),
                 meta: Formatting.songs(playlist.tracks.count)
             )
-            PageContent(page: Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: playlist.tracks, mode: .section))]), route: route)
-                .environment(\.localPlaylist, id)
+            LocalSortedPage(
+                page: Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: playlist.tracks, mode: .section))]),
+                route: route
+            )
+            .environment(\.localPlaylist, id)
         }
     }
 }

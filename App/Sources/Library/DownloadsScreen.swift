@@ -1,5 +1,6 @@
 import SwiftUI
 import YTMCore
+import YTMPlayback
 
 /// Built from what the phone holds, so it opens offline.
 struct DownloadsScreen: View {
@@ -9,7 +10,11 @@ struct DownloadsScreen: View {
         // One view, so the task doesn't run again when the first saved song swaps the branch
         ZStack {
             if let page = app.player.downloads.page {
-                PageContent(page: page, route: .downloads)
+                // Songs lead only once there are some, else the first section is the download queue
+                LocalSortedPage(
+                    page: page, route: .downloads, usesDefaultLabel: false,
+                    sortable: page.sections.first?.title == Downloads.songsTitle
+                )
             } else {
                 PageStatus(phase: .empty("Songs, albums and playlists you download show up here."), tint: Theme.routeTint(.downloads))
                     .navigationTitle("Downloads")

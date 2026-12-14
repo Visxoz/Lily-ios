@@ -10,6 +10,7 @@ extension Downloads {
     /// Smart downloads mix the latest plays with radios of this many of them.
     static let smartSeeds = 3
     /// The Downloads page's own sections, which the app finds by title to give their rows extra actions
+    public static var songsTitle: String { String(localized: "Songs") }
     public static var failedTitle: String { String(localized: "Couldn't download") }
     public static var savedTitle: String { String(localized: "Saved while playing") }
 
@@ -124,7 +125,7 @@ extension Downloads {
         let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + held
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
-            Section.tracks(String(localized: "Songs"), songs, mode: .section),
+            Section.tracks(Self.songsTitle, songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
             Section.tracks(Self.failedTitle, failedTracks, mode: .section),
             Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),

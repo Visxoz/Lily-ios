@@ -160,6 +160,10 @@ private struct PageBody: View {
                 model.drainIfNeeded(in: app)
             }
         }
+        .onChange(of: route.sortsLibrary ? app.libraryReversed : []) {
+            model.rearrange(in: app)
+            model.drainIfNeeded(in: app)
+        }
         // Library's artists once a session, and Release Radar's due artists on each visit
         .task(id: route.listsNewReleases && app.newReleases == .yourArtists ? [app.accountGeneration, app.artistsAsked] : nil) {
             // A task runs on every appear whatever its id
@@ -177,7 +181,7 @@ private struct PageBody: View {
         if route.listsUploads && app.isSignedIn {
             ToolbarItem(placement: .topBarTrailing) { UploadButton() }
         }
-        if let list = LibraryList(route) {
+        if let list = route.librarySortList {
             ToolbarItem(placement: .topBarTrailing) { SortMenu(list: list, whole: true) { Image(icon: .sort) } }
         }
         // Explore's own lists have it in their headers
@@ -185,7 +189,14 @@ private struct PageBody: View {
             ToolbarItem(placement: .topBarTrailing) { ReleasesMenu { Image(icon: .filter) } }
         }
         if let id = sortableList {
-            ToolbarItem(placement: .topBarTrailing) { ListSortMenu(id: id, sort: listSort) }
+            ToolbarItem(placement: .topBarTrailing) {
+                ListSortMenu(
+                    id: id,
+                    sort: listSort,
+                    sorts: route == .libraryUploadedArtists ? LibrarySort.cardSorts : LibrarySort.listSorts,
+                    usesDefaultLabel: !route.listsUploads
+                )
+            }
         }
         if let show, model.sortsOldestFirst {
             ToolbarItem(placement: .topBarTrailing) { EpisodeSortMenu(show: show) }
@@ -200,9 +211,9 @@ private struct PageBody: View {
         if case .podcast(let id) = route { id } else { nil }
     }
 
-    /// A playlist's or album's ID while it has songs to order
+    /// The page's sort ID once its first section has something to order
     private var sortableList: String? {
-        guard let id = route.listID, case .tracks(let shown)? = model.page?.sections.first, shown.tracks.count > 1 else { return nil }
+        guard let id = route.listID, let first = model.page?.sections.first, first.itemCount > 1 else { return nil }
         return id
     }
 
@@ -241,30 +252,6 @@ private struct EpisodeSortMenu: View {
                 app.settings.value.oldestFirstShows = shows
             }
         ) { _ in Image(icon: .sort) }
-    }
-}
-
-/// A playlist's or album's song order, kept in Settings by its ID, a new order starts unreversed
-private struct ListSortMenu: View {
-    let id: String
-    let sort: ListSort?
-
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        let by = sort?.by ?? .added
-        Menu {
-            Picker(selection: Binding { by } set: { if $0 != by { app.settings.value.setListSort(id, by: $0, reversed: false) } }) {
-                ForEach(LibrarySort.listSorts, id: \.self) { Text($0.listName).tag($0) }
-            } label: {
-                Text("Sort by")
-            }
-            Toggle("Reverse order", isOn: Binding { sort?.reversed == true } set: { app.settings.value.setListSort(id, by: by, reversed: $0) })
-        } label: {
-            Image(icon: .sort)
-        }
-        .accessibilityLabel("Sort by")
-        .accessibilityValue(sort?.reversed == true ? String(localized: "\(by.listName), reversed") : by.listName)
     }
 }
 

@@ -44,6 +44,37 @@ import Testing
         #expect(try roundTripped(sorted) == sorted)
     }
 
+    @Test func librarySortsAcceptSongAlbumAndDurationAndLibraryReversedDecodesResiliently() throws {
+        #expect(LibrarySort.cardSorts == [.added, .title])
+        #expect(LibrarySort.listSorts == [.added, .title, .artist, .album, .duration])
+        #expect(Settings().libraryReversed.isEmpty)
+        #expect(try settings("{}").libraryReversed.isEmpty)
+
+        // Songs can now be sorted by album and duration in settings
+        let songAlbum = try settings(#"{"librarySorts": {"songs": "album"}}"#)
+        #expect(songAlbum.librarySorts == [.songs: .album])
+        var songDuration = Settings()
+        songDuration.librarySorts = [.songs: .duration]
+        songDuration.libraryReversed = [.songs, .albums]
+        #expect(try roundTripped(songDuration) == songDuration)
+
+        // Unknown future list names or bad entries drop only themselves
+        let resilient = try settings(#"{"libraryReversed": ["songs", "radio", 42, "playlists"]}"#)
+        #expect(resilient.libraryReversed == [.songs, .playlists])
+        #expect(try settings(#"{"libraryReversed": "songs"}"#).libraryReversed.isEmpty)
+
+        // Backups that don't name libraryReversed keep the phone's existing choices
+        var base = Settings()
+        base.libraryReversed = [.songs, .albums]
+        let backup = Data(#"{"app": "Lily", "version": 1, "settings": {"haptics": false}}"#.utf8)
+        let restored = try SettingsBackup.settings(from: backup, over: base)
+        #expect(restored.libraryReversed == [.songs, .albums])
+
+        let clearedBackup = Data(#"{"app": "Lily", "version": 1, "settings": {"libraryReversed": []}}"#.utf8)
+        let cleared = try SettingsBackup.settings(from: clearedBackup, over: base)
+        #expect(cleared.libraryReversed.isEmpty)
+    }
+
     @Test func listSortsKeepTheLatestAndForgetTheDefault() throws {
         let read = try settings(#"""
         {"listSorts": [{"id": "PLa", "by": "title", "reversed": true}, {"id": "PLb", "by": "year", "reversed": false},

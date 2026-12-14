@@ -18,7 +18,7 @@ struct YourFilesScreen: View {
         let page = files.page
         Group {
             if let page {
-                PageContent(page: page, route: .yourFiles)
+                LocalSortedPage(page: page, route: .yourFiles, usesDefaultLabel: false)
             } else {
                 PageStatus(phase: .empty("Add FLAC or M4A files from the Files app, and each plays in place of its song wherever it comes up."), tint: Theme.routeTint(.yourFiles))
                     .navigationTitle("Your files")

@@ -91,6 +91,8 @@ public enum LibrarySort: String, Codable, CaseIterable, Sendable {
 
     /// What a playlist's or album's songs offer, Default being its own order
     public static let listSorts: [LibrarySort] = [.added, .title, .artist, .album, .duration]
+    /// Card grids only have titles to sort by, Default keeping their own order
+    public static let cardSorts: [LibrarySort] = [.added, .title]
 
     public var name: String {
         switch self {
@@ -114,6 +116,13 @@ public struct ListSort: Codable, Hashable, Sendable {
     public let id: String
     public let by: LibrarySort
     public let reversed: Bool
+
+    /// Nil or Default in place of an order this view doesn't offer, so its menu and rows agree
+    public func clamped(to allowed: [LibrarySort]) -> ListSort? {
+        let kept = allowed.contains(by) ? by : .added
+        guard kept != .added || reversed else { return nil }
+        return ListSort(id: id, by: kept, reversed: reversed)
+    }
 }
 
 /// Skip leaves explicit songs out of what plays as blocked artists are, Hide takes them off pages too

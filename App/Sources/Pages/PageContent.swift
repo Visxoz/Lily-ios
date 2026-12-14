@@ -353,7 +353,9 @@ struct PageContent: View {
         .modifier(PastEdgesClip(top: frame.top, bottom: frame.bottom))
         .scrollPosition($position)
         // Off while searching, as its letters go by the whole list
-        .modifier(FastScroller(position: $position, enabled: page.wantsFastScroller(on: route) && !searching) { page.letter(at: $0, sorts: app.librarySorts, on: route) })
+        .modifier(FastScroller(position: $position, enabled: page.wantsFastScroller(on: route) && !searching) {
+            page.letter(at: $0, sorts: app.librarySorts, listSort: app.listSort(on: route), on: route)
+        })
         .onChange(of: model?.replacements) { position.scrollTo(edge: .top) }
         .modifier(StickyEdge(state: sticky, isSplit: isSplit))
         // Beside the header, the tracks' half alone.

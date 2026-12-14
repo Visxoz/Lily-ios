@@ -138,9 +138,10 @@ extension AppModel {
             return shows.contains(show) && page.sortsOldestFirst
         case .librarySongs:
             let sorts = settings.isLoaded ? settings.value.librarySorts : librarySorts
+            let reversed = settings.isLoaded ? settings.value.libraryReversed : libraryReversed
             let sort = sorts[.songs, default: .added]
-            return sort != .added && !LibraryList.songs.sortedByYouTube(sort)
-        case .playlist, .album:
+            return reversed.contains(.songs) || sort != .added && !LibraryList.songs.sortedByYouTube(sort)
+        case _ where route.listID != nil:
             return listSort(on: route) != nil
         default:
             return false

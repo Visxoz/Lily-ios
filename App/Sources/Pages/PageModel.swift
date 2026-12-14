@@ -58,13 +58,13 @@ final class PageModel {
     var deletingUpload: UploadDeletion?
 
     /// Threshold above which local sorts hop off the main actor
-    private nonisolated static let offMainThreshold = 150
+    nonisolated static let offMainThreshold = 150
 
     private nonisolated enum ArrangeKey: Hashable, Sendable {
         case releases(YourReleases?)
         case podcast(Bool)
         case list(ListSort)
-        case library([LibraryList: LibrarySort])
+        case library([LibraryList: LibrarySort], Set<LibraryList>)
     }
 
     /// Pre-sort filter inputs, keyed with `sourceVersion` so `arranged` skips deep `Page` equality
@@ -91,6 +91,7 @@ final class PageModel {
         let podcastListened: [String]
         let listSort: ListSort?
         let librarySorts: [LibraryList: LibrarySort]
+        let libraryReversed: Set<LibraryList>
         let listsPlaylists: Bool
         let listsNewReleases: Bool
         let sortsLibrary: Bool
@@ -431,6 +432,7 @@ final class PageModel {
             podcastListened: podcastListened,
             listSort: app.listSort(on: route),
             librarySorts: route.sortsLibrary ? app.librarySorts : [:],
+            libraryReversed: route.sortsLibrary ? app.libraryReversed : [],
             listsPlaylists: route.listsPlaylists,
             listsNewReleases: route.listsNewReleases,
             sortsLibrary: route.sortsLibrary,
@@ -449,7 +451,7 @@ final class PageModel {
         if key.listsNewReleases { return .releases(key.yourReleases) }
         if key.isPodcast { return .podcast(key.oldestFirst) }
         if let sort = key.listSort { return .list(sort) }
-        if key.sortsLibrary { return .library(key.librarySorts) }
+        if key.sortsLibrary { return .library(key.librarySorts, key.libraryReversed) }
         return nil
     }
 
@@ -457,10 +459,7 @@ final class PageModel {
         guard sortKey(for: key) != nil else { return false }
         var count = 0
         for section in page.sections {
-            switch section {
-            case .tracks(let s): count += s.tracks.count
-            case .cards(let s): count += s.cards.count
-            }
+            count += section.itemCount
             if count > offMainThreshold { return true }
         }
         return false
@@ -508,10 +507,10 @@ final class PageModel {
         guard key.sortsLibrary else {
             return Transformed(page: page, ownOrder: ownOrder, pinned: pinned, arrangedKey: nil, arrangedPage: nil)
         }
-        let shown = cached ?? page.sorted(key.librarySorts, on: route)
+        let shown = cached ?? page.sorted(key.librarySorts, reversed: key.libraryReversed, on: route)
         return Transformed(
             page: shown, ownOrder: ownOrder, pinned: pinned,
-            arrangedKey: .library(key.librarySorts), arrangedPage: shown
+            arrangedKey: .library(key.librarySorts, key.libraryReversed), arrangedPage: shown
         )
     }
 
@@ -585,11 +584,19 @@ final class PageModel {
 
 extension Route {
     var listsPlaylists: Bool { self == .library || self == .libraryPlaylists }
-    var sortsLibrary: Bool { self == .library || self == .libraryUploadedAlbums || LibraryList(self) != nil }
-    /// The playlist or album whose song order is kept
+    /// The Library list whose order this page follows, uploaded albums going with Albums
+    var librarySortList: LibraryList? { LibraryList(self) ?? (self == .libraryUploadedAlbums ? .albums : nil) }
+    var sortsLibrary: Bool { self == .library || librarySortList != nil }
+    /// Pages whose order is kept by ID, fixed names for local ones so they never clash with YouTube's
     var listID: String? {
         switch self {
         case .playlist(let id), .album(let id): id
+        case .libraryUploads: "uploads"
+        case .libraryUploadedArtists: "uploadedArtists"
+        case .downloads: "downloads"
+        case .yourFiles: "yourFiles"
+        case .localPlaylist(let id): "local:\(id.uuidString)"
+        case .folder(let id): "folder:\(id.uuidString)"
         default: nil
         }
     }
