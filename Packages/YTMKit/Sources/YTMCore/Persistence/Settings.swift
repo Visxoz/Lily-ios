@@ -154,6 +154,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var hidesListened = false
     /// Shows and episodes leave Home, Library and search, History and Replay keeping plays made
     public var hidesPodcasts = false
+    /// Home's mood pills, All, Energise and the rest
+    public var showsHomeChips = true
     public var newReleases = NewReleases.everyone
     /// Taptic taps as Lily's own controls are used
     public var haptics = true
@@ -467,6 +469,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&oldestFirstShows, .oldestFirstShows)
         file.read(&hidesListened, .hidesListened)
         file.read(&hidesPodcasts, .hidesPodcasts)
+        file.read(&showsHomeChips, .showsHomeChips)
         file.read(&newReleases, .newReleases)
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)

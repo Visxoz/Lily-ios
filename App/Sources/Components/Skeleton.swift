@@ -159,7 +159,7 @@ struct PageSkeleton: View {
                         .padding(.horizontal, Metrics.pagePadding)
                     }
                     // Room for the live pills laid over the bones, fixed 32 pt pill plus 16 pt vertical padding
-                    if app.isSignedIn, !app.homeChips.isEmpty {
+                    if app.isSignedIn, app.settings.value.showsHomeChips, !app.homeChips.isEmpty {
                         Color.clear.frame(height: 48)
                     }
                     if route != .home {

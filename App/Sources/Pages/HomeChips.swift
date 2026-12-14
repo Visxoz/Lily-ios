@@ -7,7 +7,7 @@ struct HomeChips: View {
 
     var body: some View {
         let chips = app.homeChips
-        if app.isSignedIn, !chips.isEmpty {
+        if app.isSignedIn, app.settings.value.showsHomeChips, !chips.isEmpty {
             PillGroup(
                 titles: ["All"] + chips.map { "\($0.title)" },
                 selection: Binding {

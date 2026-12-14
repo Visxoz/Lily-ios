@@ -76,6 +76,20 @@ struct AppearanceSettings: View {
                 detail: "Takes shows and episodes off Home, Library and search. History and Replay keep what you've played.",
                 isOn: $settings.value.hidesPodcasts
             )
+            if app.isSignedIn {
+                ToggleRow(
+                    label: "Mood pills on Home",
+                    detail: "All, Energise, Podcasts and the rest above Home's feed.",
+                    keywords: "chips filters",
+                    isOn: Binding {
+                        settings.value.showsHomeChips
+                    } set: {
+                        settings.value.showsHomeChips = $0
+                        // Back to the full feed, else a picked mood would stick with no way out
+                        if !$0 { app.homeMood = nil }
+                    }
+                )
+            }
             SettingRow(
                 label: "Music language",
                 detail: "Song titles, artist names and descriptions from YouTube Music."
