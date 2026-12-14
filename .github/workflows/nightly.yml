@@ -4,6 +4,10 @@ name: Nightly
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to name it after, when the next one is not the next patch
+        required: false
 
 permissions: {}
 
@@ -38,6 +42,8 @@ jobs:
           persist-credentials: false
 
       - id: version
+        env:
+          NEXT: ${{ inputs.version }}
         run: |
           skip() {
             echo "$1"
@@ -57,7 +63,14 @@ jobs:
           fi
           # An untagged version is mid release, its build would never be offered that release
           git rev-parse -q --verify "refs/tags/v$version" > /dev/null || skip "$version is being released."
-          version=$(awk -F. -v OFS=. '{ while (NF < 3) $(NF + 1) = 0; $NF++; print }' <<< "$version")
+          if [[ -z $NEXT ]]; then
+            version=$(awk -F. -v OFS=. '{ while (NF < 3) $(NF + 1) = 0; $NF++; print }' <<< "$version")
+          elif [[ $NEXT =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            version=$NEXT
+          else
+            echo "::error::The version should look like 1.1.0, not: $NEXT"
+            exit 1
+          fi
           day=$(date -u +%Y%m%d)
           build=$day
           n=1
