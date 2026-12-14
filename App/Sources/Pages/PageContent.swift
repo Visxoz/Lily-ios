@@ -428,23 +428,11 @@ struct PageContent: View {
 
     /// Off the main actor, as reading 5,000 rows in Latin takes a while the first time
     private func search(_ sections: [YTMCore.Section]) async {
+        guard !Task.isCancelled else { return }
         let text = query
         guard !sections.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             if matches != nil { matches = nil }
             return
-        }
-        // Short pause on large lists so rapid typing doesn't churn searches
-        var rowCount = 0
-        for section in sections {
-            switch section {
-            case .tracks(let s): rowCount += s.tracks.count
-            case .cards(let s): rowCount += s.cards.count
-            }
-            if rowCount > 200 { break }
-        }
-        if rowCount > 200 {
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !Task.isCancelled else { return }
         }
         let typed = await offMain { RowQuery(text) }
         guard let typed, !Task.isCancelled else {

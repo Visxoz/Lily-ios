@@ -85,13 +85,22 @@ import Testing
             }
             return UInt64(total)
         }
+        let scripts = try ["Земфира", "東京", "ミッド", "ночь", "Дафт", "愛", "あ", "Прости", "東京 love", "서울"]
+            .map { try #require(RowQuery($0)) }
+        let mixed = await CoreBench.runAsync("rowsearch_warm_mixed_script_2000", samples: 21, unit: "query10") {
+            var total = 0
+            for q in scripts {
+                total &+= await warmSearch.matches(q, in: sections)?.rows(0, in: sections).count ?? 0
+            }
+            return UInt64(total)
+        }
         let matched = try #require(first)
         let diff = CoreBench.run("rowmatches_unchanged_diff_2000", samples: 25, batch: 20, unit: "check") {
             let rows = matched.rows(0, in: sections)
             let empty = matched.foundNone(in: sections) ? 1 : 0
             return UInt64(rows.count &+ empty)
         }
-        #expect(cold.digest > 0 && warm.digest > 0 && diff.digest > 0)
+        #expect(cold.digest > 0 && warm.digest > 0 && mixed.digest > 0 && diff.digest > 0)
     }
 
     @Test func librarySort3000Tracks() {

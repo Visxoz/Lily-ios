@@ -31,96 +31,68 @@ extension StringProtocol {
 /// A search typed over rows already loaded, every word must turn up in a row, whatever its case, accents, width,
 /// Chinese form or script
 public struct RowQuery: Sendable {
-    private let words: [String]
-    /// UTF-8 bytes of `words` when every word is pure ASCII, enabling direct byte scans over pre-folded keys
-    private let asciiWords: [[UInt8]]?
+    private enum Boundary { case none, character, wordStart }
+
+    private let words: [[UInt8]]
+    private let boundary: Boundary
     /// The words as read in Latin, so Земфира finds "Zemfira"
-    private let latin: [String]?
+    private let latin: [[UInt8]]?
 
     /// Nil for a blank search
     public init?(_ text: String) {
         let plain = LyricsMatch.folded(text)
-        let split = plain.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !split.isEmpty else { return nil }
-        words = split
-        asciiWords = split.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } } ? split.map { Array($0.utf8) } : nil
-        latin = Self.latin(text, plain: plain)?.split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = Self.words(plain)
+        guard !words.isEmpty else { return nil }
+        self.words = words
+        boundary = words.allSatisfy { $0.allSatisfy { $0 < 0x80 } } ? .none : .character
+        latin = Self.latin(text, plain: plain).map(Self.words)
     }
 
+    private static func words(_ text: String) -> [[UInt8]] {
+        canonical(text).split(whereSeparator: \.isWhitespace).map { Array($0.utf8) }
+    }
+
+    /// Compares a key prepared by `RowQuery.key(_:)`
     public func matches(_ key: String) -> Bool {
-        let direct: Bool
-        if let asciiWords {
-            if let matched = key.utf8.withContiguousStorageIfAvailable({ buf in
-                asciiWords.allSatisfy { Self.containsBytes($0, in: buf) }
-            }) {
-                direct = matched
-            } else {
-                // Small strings have no contiguous buffer pointer, so walk `utf8` directly
-                let utf8 = key.utf8
-                direct = asciiWords.allSatisfy { Self.containsBytes($0, in: utf8) }
-            }
-        } else {
-            direct = words.allSatisfy { key.contains($0) }
+        var contiguous = key
+        return contiguous.withUTF8 { bytes in
+            words.allSatisfy { Self.contains($0, in: key, bytes: bytes, boundary: boundary) }
+                || latin?.allSatisfy { Self.contains($0, in: key, bytes: bytes, boundary: .wordStart) } == true
         }
-        return direct || latin?.allSatisfy { Self.startsWord($0, in: key) } == true
     }
 
     /// What a query is matched against, slow on other scripts, so worked out once a row and kept
     public static func key(_ text: String) -> String {
         let plain = LyricsMatch.folded(text)
-        guard let latin = Self.latin(text, plain: plain) else { return plain }
-        return plain + "\n" + latin
+        guard let latin = Self.latin(text, plain: plain) else { return canonical(plain) }
+        return canonical(plain + "\n" + latin)
     }
 
-    private static func containsBytes(_ needle: [UInt8], in haystack: UnsafeBufferPointer<UInt8>) -> Bool {
-        let n = needle.count
-        let h = haystack.count
-        guard n > 0, n <= h else { return n == 0 }
-        let first = needle[0]
-        let lastStart = h - n
-        var i = 0
-        while i <= lastStart {
-            if haystack[i] == first {
-                var j = 1
-                while j < n, haystack[i + j] == needle[j] { j += 1 }
-                if j == n { return true }
-            }
-            i += 1
-        }
-        return false
+    /// Compose once so canonically equivalent characters have the same bytes in rows and queries
+    private static func canonical(_ text: String) -> String {
+        text.utf8.allSatisfy { $0 < 0x80 } ? text : text.precomposedStringWithCanonicalMapping
     }
 
-    private static func containsBytes(_ needle: [UInt8], in haystack: String.UTF8View) -> Bool {
-        let n = needle.count
-        let h = haystack.count
-        guard n > 0, n <= h else { return n == 0 }
-        let first = needle[0]
-        var start = haystack.startIndex
-        var remaining = h
-        while remaining >= n {
-            if haystack[start] == first {
-                var i = haystack.index(after: start)
-                var j = 1
-                while j < n, haystack[i] == needle[j] {
-                    haystack.formIndex(after: &i)
-                    j += 1
-                }
-                if j == n { return true }
-            }
-            haystack.formIndex(after: &start)
-            remaining -= 1
-        }
-        return false
-    }
-
-    /// A word read in Latin is short and loose, one kana being "a", so it only counts at the start of a word
-    private static func startsWord(_ word: String, in key: String) -> Bool {
-        var rest = key[...]
-        while let found = rest.firstRange(of: word) {
-            if found.lowerBound == key.startIndex { return true }
-            let before = key[key.index(before: found.lowerBound)]
+    private static func contains(
+        _ word: [UInt8], in key: String, bytes: UnsafeBufferPointer<UInt8>, boundary: Boundary
+    ) -> Bool {
+        guard let base = bytes.baseAddress, let first = word.first else { return false }
+        // Only look for starts with room for the whole word
+        let limit = bytes.count - word.count + 1
+        var offset = 0
+        while offset < limit, let hit = memchr(base + offset, Int32(first), limit - offset) {
+            let i = UnsafeRawPointer(base).distance(to: hit)
+            offset = i + 1
+            guard bytes[i..<(i + word.count)].elementsEqual(word) else { continue }
+            if boundary == .none { return true }
+            // A byte match may cover only part of a character
+            let start = key.utf8.index(key.startIndex, offsetBy: i)
+            let end = key.utf8.index(start, offsetBy: word.count)
+            guard let lower = start.samePosition(in: key), end.samePosition(in: key) != nil else { continue }
+            // One kana can read as just "a", so Latin readings only count at the start of a word
+            if boundary != .wordStart || lower == key.startIndex { return true }
+            let before = key[key.index(before: lower)]
             if !before.isLetter && !before.isNumber { return true }
-            rest = key[key.index(after: found.lowerBound)...]
         }
         return false
     }

@@ -23,6 +23,22 @@ import Testing
     #expect(RowQuery("  ") == nil)
 }
 
+@Test func rowQueryMatchesWholeCharactersAndOnlyStartsLatinReadingsAtWords() throws {
+    func finds(_ query: String, in text: String) throws -> Bool {
+        try #require(RowQuery(query)).matches(RowQuery.key(text))
+    }
+    // Mid-word so the Latin reading alone can't match
+    #expect(try finds("음", in: "x\u{110B}\u{1173}\u{11B7}"))
+    #expect(try finds("\u{110B}\u{1173}\u{11B7}", in: "x음"))
+    #expect(try !finds("👩", in: "👩‍🎤"))
+    #expect(try !finds("🎤", in: "👩‍🎤"))
+    #expect(try finds("🎤", in: "👩‍🎤 🎤"))
+    #expect(try !finds("アド", in: "7ado 春ado"))
+    #expect(try finds("アド", in: "7ado 🎧ado"))
+    #expect(try finds("東京 love", in: "First Love\n東京"))
+    #expect(try !finds("東京 love", in: "東京"))
+}
+
 @Test func rowSearchMatchesSongsByAlbumAndKeepsRowsThroughABatch() async throws {
     let first = Track(id: "a", title: "Intro", artists: [ArtistRef(id: nil, name: "Pond")], album: AlbumRef(id: "x", name: "Glass"))
     let other = Track(id: "b", title: "Outro", artists: [ArtistRef(id: nil, name: "Lake")])
