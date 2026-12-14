@@ -53,6 +53,7 @@ extension AppModel {
             // Short-circuit before reading player state so unused or disabled Discord has zero observation cost
             guard self.discordUser != nil, self.discordPreferences.enabled else { return nil }
             let player = self.player
+            guard !player.isPlayingStorySoundtrack else { return nil }
             let track = player.current
             return DiscordSnapshot(
                 trackID: track?.id,
@@ -126,13 +127,13 @@ extension AppModel {
     /// Snapshot of the current track for Discord presence, advancing the seek clock
     private func currentDiscordTrack() -> DiscordTrack? {
         // Don't publish a restored paused track on launch until playback has actually started
-        guard discordHasPlayed || player.isPlaying, let track = player.current else { return nil }
+        guard !player.isPlayingStorySoundtrack, discordHasPlayed || player.isPlaying, let track = player.current else { return nil }
         return discordTrack(for: track, position: currentPlaybackTime())
     }
 
     /// Snapshot for the Settings preview card without advancing seek tracking
     func previewDiscordTrack() -> DiscordTrack? {
-        guard let track = player.current else { return nil }
+        guard !player.isPlayingStorySoundtrack, let track = player.current else { return nil }
         return discordTrack(for: track, position: peekPlaybackTime())
     }
 

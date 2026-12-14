@@ -107,16 +107,7 @@ struct ArtworkImage: View {
         if let width = key.width, let image = ImagePipeline.shared.cachedImage(for: key.url, pixelEdge: key.pixels, maxWidth: width) {
             return image
         }
-        return Self.cachedAnySize(key.url, preferring: key.pixels)
-    }
-
-    /// `pixels` first, then the three canonical tiers, so opening a card's page or playing it never waits on a
-    /// download for art already decoded at another size.
-    static func cachedAnySize(_ url: String, preferring pixels: Int? = nil) -> CGImage? {
-        let edges = [pixels, ImagePipeline.playerEdge, ImagePipeline.cardEdge, ImagePipeline.smallEdge]
-        return edges.lazy.compactMap { $0 }
-            .compactMap { ImagePipeline.shared.cachedImage(for: url, pixelEdge: $0) }
-            .first
+        return ImagePipeline.shared.cachedImage(for: key.url, atLeast: key.pixels, orSmaller: true)
     }
 
     private func load(_ key: Key?, cachedOnly: Bool) async {
@@ -130,7 +121,8 @@ struct ArtworkImage: View {
             return
         }
         if cachedOnly {
-            if let image = Self.cachedAnySize(key.url, preferring: key.pixels) {
+            // Any size in memory, so opening a card's page or playing it never waits on a download
+            if let image = ImagePipeline.shared.cachedImage(for: key.url, atLeast: key.pixels, orSmaller: true) {
                 loaded = Loaded(key: key, image: image, exact: false)
             }
             return

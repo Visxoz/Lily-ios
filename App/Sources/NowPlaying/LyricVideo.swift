@@ -23,7 +23,7 @@ enum LyricVideo {
         let url = try URL.sharedFile(named: card.shared.track.title, extension: "mp4")
         var still = card
         still.layer = .still
-        guard let background = AppModel.render(still)?.cgImage else {
+        guard let background = LyricExport.renderCGImage(still) else {
             discard(url)
             throw failed
         }

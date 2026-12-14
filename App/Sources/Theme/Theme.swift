@@ -183,10 +183,10 @@ nonisolated struct Theme: Equatable, Sendable {
         }
     }
 
-    /// The tint of a page without artwork, nil for Home, Explore, History and Downloads, whose tint follows the accent
+    /// The tint of a page without artwork, nil for Home, Explore, History, Downloads and Replay, whose tint follows the accent
     static func routeTint(_ route: Route) -> RGB? {
         switch route {
-        case .home, .homeMood, .explore, .history, .downloads: nil
+        case .home, .homeMood, .explore, .history, .downloads, .replay: nil
         case .library, .folder, .localPlaylist: RGB(hex: 0x3d1f5c)
         case .search: RGB(hex: 0x2a2a2a)
         default: RGB(hex: 0x333333)

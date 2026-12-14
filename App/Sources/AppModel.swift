@@ -266,8 +266,7 @@ final class AppModel {
 
     /// True when speculative artwork prefetching should stand down to save data or battery
     var skipsPrefetch: Bool {
-        player.downloads.online != true || player.downloads.metered || player.downloads.constrained
-            || ProcessInfo.processInfo.isLowPowerModeEnabled
+        player.downloads.online != true || player.downloads.metered || player.downloads.constrained || player.savingPower
     }
 
     /// Signed in, Home's feed is asked for at once and the launch's other requests wait for it (two seconds at most).

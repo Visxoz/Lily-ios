@@ -51,10 +51,9 @@ struct LyricCard: View {
         }
     }
 
-    /// Small, as a card draws it, reusing memory or disk cache at any tier before touching the wire
+    /// Small, as a card draws it, downscaling any larger cached tier locally instead of pinning a 1080p bitmap
     static func artwork(_ url: String?) async -> CGImage? {
         guard let url else { return nil }
-        if let image = ArtworkImage.cachedAnySize(url, preferring: ImagePipeline.smallEdge) { return image }
         return await ImagePipeline.shared.image(for: url, pixelEdge: ImagePipeline.smallEdge)
     }
 
@@ -114,22 +113,21 @@ struct LyricCard: View {
 }
 
 extension View {
-    /// A shared card's size, look and type, the lyric card's and Replay's
-    func shareCard(size: CGSize = LyricCard.size, @ViewBuilder background: () -> some View) -> some View {
-        padding(28)
+    /// A shared card's size, padding, look and type, reused by lyric cards and Replay exports
+    func shareCard(
+        size: CGSize = LyricCard.size,
+        padding: CGFloat = 28,
+        theme: Theme = LyricCard.theme,
+        @ViewBuilder background: () -> some View
+    ) -> some View {
+        self.padding(padding)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .background(background())
             .clipped()
-            .environment(\.theme, LyricCard.theme)
+            .environment(\.theme, theme)
             // Bold Text too, unseen by the renderer, so preview and export match
             .dynamicTypeSize(.large)
             .environment(\.legibilityWeight, .regular)
-    }
-
-    func shareCard(mesh: [RGB]?) -> some View {
-        shareCard {
-            if let mesh { ArtworkMesh(mesh: mesh) } else { LyricCard.theme.panel }
-        }
     }
 
     /// A card shrunk to fit rather than laid out again, so it shows as sent
