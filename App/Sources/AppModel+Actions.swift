@@ -155,20 +155,6 @@ extension AppModel {
         share(SharedItem(item: image, title: title))
     }
 
-    /// Replay's card drawn as it is sent
-    func share(card: some View, title: String) {
-        guard let image = Self.render(card) else { return }
-        share(image, title: title)
-    }
-
-    /// A card as sent, opaque at the export scale
-    static func render(_ card: some View) -> UIImage? {
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = LyricCard.exportScale
-        renderer.isOpaque = true
-        return renderer.uiImage
-    }
-
     /// A file from `URL.sharedFile`, discarded with its folder once the sheet closes, then `closed`, `preview` as the thumbnail
     func share(file url: URL, preview: UIImage? = nil, title: String, closed: @escaping @MainActor () -> Void = {}) {
         let remove: @Sendable () -> Void = {
@@ -224,10 +210,22 @@ nonisolated private final class SharedItem: NSObject, UIActivityItemSource {
             metadata.originalURL = url
             metadata.url = url
         } else if let image {
-            let provider = NSItemProvider(object: image)
+            let provider = NSItemProvider(object: Self.metadataPreview(for: image))
             metadata.imageProvider = provider
             metadata.iconProvider = provider
         }
         return metadata
+    }
+
+    /// Downscales share-sheet header previews so LinkPresentation never encodes a full 1080p card
+    private static func metadataPreview(for image: UIImage) -> UIImage {
+        let maxEdge = 192
+        guard let cgImage = image.cgImage else { return image }
+        let longest = max(cgImage.width, cgImage.height)
+        guard longest > maxEdge else { return image }
+        // scaleDown sizes the shorter side, so that's scaled to keep the longer one at maxEdge
+        let shorterEdge = max(1, min(cgImage.width, cgImage.height) * maxEdge / longest)
+        guard let scaled = autoreleasepool(invoking: { ImagePipeline.scaleDown(cgImage, edge: shorterEdge) }) else { return image }
+        return UIImage(cgImage: scaled, scale: 1, orientation: image.imageOrientation)
     }
 }

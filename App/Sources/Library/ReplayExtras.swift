@@ -2,7 +2,7 @@ import SwiftUI
 import YTMCore
 
 /// Precomputed chart data, built off the main actor
-nonisolated struct ReplayChartData: Equatable, Sendable {
+private nonisolated struct ReplayChartData: Equatable, Sendable {
     let minutes: [Int]
     let best: Int
     let bestMinutes: Int
@@ -11,7 +11,7 @@ nonisolated struct ReplayChartData: Equatable, Sendable {
 }
 
 /// Precomputed month grid data, built off the main actor
-nonisolated struct ReplayCalendarData: Equatable, Sendable {
+private nonisolated struct ReplayCalendarData: Equatable, Sendable {
     let count: Int
     let blanks: Int
     let minutes: [Int]
@@ -31,31 +31,33 @@ nonisolated struct MilestoneTile: Equatable, Sendable {
 /// Worked out off the main actor with the summary
 nonisolated struct ReplayExtras: Equatable, Sendable {
     /// Twenty four, nil for plays from before hours were kept
-    let clock: ReplayChartData?
+    fileprivate let clock: ReplayChartData?
     /// A month period's days, nil for others or with none kept
-    let days: ReplayCalendarData?
+    fileprivate let days: ReplayCalendarData?
     /// Seven, the phone's first weekday first, nil under two heard, as one bar only repeats the summary
-    let weekdays: ReplayChartData?
+    fileprivate let weekdays: ReplayChartData?
     /// Against as many days just before
-    let changeTile: MilestoneTile?
+    fileprivate let changeTile: MilestoneTile?
 
     private static let hourStyle = Date.FormatStyle(timeZone: .gmt).hour()
+    private static let peakDayStyle = Date.FormatStyle().weekday(.wide).day().month(.wide)
+    private static let yearOverYearStyle: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0)).sign(strategy: .always())
 
-    init(_ stats: ReplayStats, period: ReplayPeriod, now: Date = .now, calendar: Calendar = .autoupdatingCurrent) {
+    init(_ stats: ReplayStats, period: ReplayPeriod, calendar: Calendar, change periodChange: (change: Double, days: Int)?) {
         let clockMinutes = stats.minutesByHour(of: period)
         if clockMinutes.contains(where: { $0 > 0 }) {
             let best = Self.bestIndex(in: clockMinutes)
-            let labels = (0..<clockMinutes.count).map { $0 % 6 == 0 ? Self.hour($0) : " " }
+            let labels = (0..<clockMinutes.count).map { $0 % 6 == 0 ? Self.formatHour($0) : " " }
             clock = ReplayChartData(
                 minutes: clockMinutes, best: best, bestMinutes: clockMinutes[best],
-                peakTitle: String(localized: "Most around \(Self.hour(best))"), labels: labels
+                peakTitle: String(localized: "Most around \(Self.formatHour(best))"), labels: labels
             )
         } else {
             clock = nil
         }
 
-        let weekMinutes = stats.minutesByWeekday(of: period, calendar: calendar)
         let shortSymbols = calendar.veryShortStandaloneWeekdaySymbols
+        let weekMinutes = stats.minutesByWeekday(of: period, calendar: calendar)
         if weekMinutes.count(where: { $0 > 0 }) > 1 {
             let best = Self.bestIndex(in: weekMinutes)
             let names = calendar.standaloneWeekdaySymbols
@@ -68,8 +70,8 @@ nonisolated struct ReplayExtras: Equatable, Sendable {
             weekdays = nil
         }
 
-        if let change = stats.change(of: period, now: now, calendar: calendar) {
-            let value = change.change.formatted(.percent.precision(.fractionLength(0)).sign(strategy: .always()))
+        if let change = periodChange {
+            let value = Self.formatYearOverYear(change.change)
             changeTile = MilestoneTile(value: value, label: String(localized: "Against the \(change.days) days before"))
         } else {
             changeTile = nil
@@ -81,10 +83,10 @@ nonisolated struct ReplayExtras: Equatable, Sendable {
                 let first = calendar.date(from: DateComponents(year: month.year, month: month.month))
                 let count = first.flatMap { calendar.range(of: .day, in: .month, for: $0)?.count } ?? dayMinutes.count
                 let blanks = first.map { (calendar.component(.weekday, from: $0) - calendar.firstWeekday + 7) % 7 } ?? 0
-                let peak = Double(max(dayMinutes.max() ?? 0, 1))
                 let best = Self.bestIndex(in: dayMinutes)
+                let peak = Double(max(dayMinutes[best], 1))
                 let bestDay = calendar.date(from: DateComponents(year: month.year, month: month.month, day: best + 1))
-                let peakTitle = bestDay?.formatted(.dateTime.weekday(.wide).day().month(.wide)) ?? ""
+                let peakTitle = bestDay?.formatted(Self.peakDayStyle) ?? ""
                 let weekdayHeaders = shortSymbols.indices.map { calendar.weekday($0, of: shortSymbols) }
                 let dayLabels = (1...max(count, 1)).map { $0.formatted() }
                 days = ReplayCalendarData(
@@ -128,8 +130,13 @@ nonisolated struct ReplayExtras: Equatable, Sendable {
     }
 
     /// In GMT, so a clock change day never skips an hour
-    private static func hour(_ hour: Int) -> String {
-        Date(timeIntervalSinceReferenceDate: Double(hour) * 3600).formatted(hourStyle)
+    static func formatHour(_ hour: Int) -> String {
+        Date(timeIntervalSinceReferenceDate: Double(((hour % 24) + 24) % 24) * 3600).formatted(hourStyle)
+    }
+
+    /// Signed whole-percent change shared across Replay summaries and Story slides
+    static func formatYearOverYear(_ ratio: Double) -> String {
+        ratio.formatted(yearOverYearStyle)
     }
 }
 
@@ -161,7 +168,7 @@ struct ReplayExtrasView: View, Equatable {
 }
 
 /// Bars to scale, `best` in the accent, a label under each
-struct ReplayBars: View {
+private struct ReplayBars: View {
     let minutes: [Int]
     let best: Int
     let height: CGFloat
