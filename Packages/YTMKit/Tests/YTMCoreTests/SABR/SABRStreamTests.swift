@@ -44,6 +44,7 @@ private final class FakeGooglevideo: Sendable {
     /// Mints nothing once tokens were discarded, as POTokens while it cools off
     private let coolsOff: Bool
     private let state = Mutex(State())
+    private let backoffDurations = Mutex<[Duration]>([])
 
     init(coolsOff: Bool = false, script: @escaping Script = { _, _ in nil }) {
         self.coolsOff = coolsOff
@@ -54,6 +55,7 @@ private final class FakeGooglevideo: Sendable {
     var minted: Int { state.withLock(\.minted) }
     var discards: Int { state.withLock(\.discards) }
     var reloads: Int { state.withLock(\.reloads) }
+    var backoffs: [Duration] { backoffDurations.withLock(\.self) }
 
     /// The usual answer, the initialisation segment unless held then segments from the time asked or past the run
     static func answer(to asked: Asked) -> [UInt8] {
@@ -122,7 +124,14 @@ private final class FakeGooglevideo: Sendable {
                 }
             }
         )
-        return SABRStream(stream: resolved, details: details, transport: { [self] in answer($0) }, tokens: tokens) { [self] in
+        return SABRStream(
+            stream: resolved, details: details, transport: { [self] in answer($0) }, tokens: tokens,
+            sleep: { [self] duration in
+                // Keep cancellation behaviour intact while avoiding real wall-clock waits in tests
+                try Task.checkCancellation()
+                backoffDurations.withLock { $0.append(duration) }
+            }
+        ) { [self] in
             state.withLock { $0.reloads += 1 }
             return (reloaded, details)
         }
@@ -274,6 +283,7 @@ private final class FakeGooglevideo: Sendable {
         let fake = FakeGooglevideo { number, _ in number == 0 ? .failure(.status(503)) : nil }
         let (data, error) = try await read(fake, 0..<total)
         #expect(error == nil && data == file && fake.reloads == 0, "asked again after a pause")
+        #expect(fake.backoffs == [.milliseconds(1000)])
     }
 
     @Test func stallsOnSegmentsAlreadyHeld() async throws {

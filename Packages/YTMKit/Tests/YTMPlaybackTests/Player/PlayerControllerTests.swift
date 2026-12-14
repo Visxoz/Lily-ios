@@ -984,7 +984,10 @@ struct PlayerControllerTests {
         rig.player.afterStartDelay = .seconds(5)
         let undated = Track(id: "a", title: "Undated", duration: nil)
         rig.player.showsLyrics = true
-        await rig.play([undated])
+        // Resolve then signal first sound directly so `settle()` never waits out the 5 s fallback timer
+        rig.player.play([undated])
+        await rig.player.resolving?.value
+        await rig.soundStarts()
         await rig.player.lyricsLoad?.value
         let call = rig.music.state.withLock(\.lyricsCalls).first
         #expect(call?.id == "a")

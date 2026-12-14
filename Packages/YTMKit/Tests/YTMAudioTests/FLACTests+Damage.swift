@@ -194,12 +194,15 @@ extension FLACTests {
         #expect(try DecodableFile(file).decode() == expected)
     }
 
-    /// A frame whose CRC checks but which the decoder fails costs that frame alone, not the rest of its batch, whether later in the call
-    /// after the restart, in a later batch or first in a call, while a failure straight after one costs the rest of the batch, and blocks of 1,152 straddle the decoder's 8,192 frames of output
-    @Test(arguments: [
+    // Explicit type keeps @Test macro expansion from triggering exponential tuple-literal type-checking.
+    private static let decodeFailureCases: [(Int, [Int], [Int])] = [
         (64, [3, 100, 150], [3, 100, 150]), (64, [3, 132], [3, 132]), (64, [3, 4], Array(3..<68)),
         (1_152, [7], [7]), (1_152, [8], [8]), (1_152, [2, 15], [2, 15]),
-    ])
+    ]
+
+    /// A frame whose CRC checks but which the decoder fails costs that frame alone, not the rest of its batch, whether later in the call
+    /// after the restart, in a later batch or first in a call, while a failure straight after one costs the rest of the batch, and blocks of 1,152 straddle the decoder's 8,192 frames of output
+    @Test(arguments: decodeFailureCases)
     func decodesPastAFrameItCannotDecode(size: Int, failed: [Int], lost: [Int]) throws {
         let blocks = distinctBlocks(200, size: size)
         var frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
@@ -218,45 +221,60 @@ extension FLACTests {
     /// Files from servers and the user's own may be anything, so every cut and flipped byte must fail cleanly
     @Test func failsCleanlyOnHostileInput() throws {
         let (file, _) = try Fixtures.lossless(frames: 5_000, bits: 16, rate: 44_100)
+        // Reuse one scratch file across hostile inputs to avoid hundreds of temp-file create/unlink cycles.
+        let scratch = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
         // Each of the first bytes, STREAMINFO among them, then enough of the rest to stay quick
         let head = min(file.count, 96)
         for place in Array(0..<head) + Array(stride(from: head, to: file.count, by: max(file.count / 32, 1))) {
-            survives(file.prefix(place))
+            survives(file.prefix(place), scratch: scratch)
             var flipped = file
             flipped[place] ^= 0xFF
-            survives(flipped)
+            survives(flipped, scratch: scratch)
         }
         // Long runs of sync bytes and zeros past where reading resumes, after the last frame and within a damaged
         // one, each read in time in proportion to its length
         var damaged = file
         damaged[file.count / 2] ^= 0x55
         for (input, byte) in [(file, UInt8(0xFF)), (file, 0), (damaged.prefix(file.count / 2 + 100), 0xFF), (damaged.prefix(file.count / 2 + 100), 0)] {
+            // Pre-build both payloads outside the timing loop so only parsing and decoding are measured.
+            let shortInput = input + Data(repeating: byte, count: 100_000)
+            let longInput = input + Data(repeating: byte, count: 400_000)
             // Thread CPU time, short and long in turn, the quickest of three each as other tests share the machine
-            let time = { (count: Int) -> UInt64 in
+            let time = { (data: Data) -> UInt64 in
                 let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-                survives(input + Data(repeating: byte, count: count))
+                survives(data, scratch: scratch)
                 return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
             }
             var (short, long) = (UInt64.max, UInt64.max)
             for _ in 0..<3 {
-                (short, long) = (min(short, time(100_000)), min(long, time(400_000)))
+                (short, long) = (min(short, time(shortInput)), min(long, time(longInput)))
             }
             #expect(long < short * 8, "runs of \(byte) took \(short) and \(long) ns")
         }
     }
 
     /// Reading and decoding `file` works or throws AudioFailure, the reader never holding back more than a header
-    private func survives(_ file: Data) {
+    private func survives(_ file: Data, scratch: URL) {
         do {
-            let source = try file.withUnsafeBytes { try PacketSources.make(sniffing: $0) }
             var held = 0
-            for start in stride(from: 0, to: file.count, by: 7) {
-                try file[start..<min(start + 7, file.count)].withUnsafeBytes { try source.parse($0) }
-                held = max(held, (source as? FLACDemuxer)?.carry.count ?? 0)
+            let source = try file.withUnsafeBytes { bytes in
+                let source = try PacketSources.make(sniffing: bytes)
+                // One cast rather than one per piece
+                let flac = source as? FLACDemuxer
+                for start in stride(from: 0, to: bytes.count, by: 7) {
+                    try source.parse(UnsafeRawBufferPointer(rebasing: bytes[start..<min(start + 7, bytes.count)]))
+                    if let flac {
+                        held = max(held, flac.carry.count)
+                    }
+                }
+                return source
             }
             #expect(held < FLAC.maxFrameHeaderLength)
             if source.format != nil {
-                _ = try DecodableFile(file).decode()
+                let decodable = try DecodableFile(file, at: scratch)
+                defer { try? decodable.file.close() }
+                _ = try decodable.decode()
             }
         } catch {
             #expect(error is AudioFailure, "\(error)")

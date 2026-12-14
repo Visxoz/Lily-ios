@@ -41,7 +41,12 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let output = await playback.render(seconds: 0.5)
         let steady = output[12_000..<24_000]
-        let crossings = zip(steady, steady.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count
+        var crossings = 0
+        if steady.count > 1 {
+            for index in (steady.startIndex + 1)..<steady.endIndex where (steady[index - 1] < 0) != (steady[index] < 0) {
+                crossings += 1
+            }
+        }
         #expect(abs(crossings - 220) < 22, "still 440 Hz, not the 550 Hz a record would give")
         // Behind the player's frame by what the time-pitch holds, as heard
         let position = await playback.pinnedPosition()
@@ -138,8 +143,11 @@ struct PlaybackEngineTests {
         let lead = incoming.leadingSound
         // The blend's length is where the second item carries on after the first's sound ends.
         let after = output[end..<end + 480]
+        let firstAfter = after[after.startIndex]
         let length = try #require((432_000...480_000).first { length in
-            zip(after, incoming[(lead + length)...]).allSatisfy { abs($0 - $1) < 1e-6 }
+            lead + length < incoming.count
+                && abs(firstAfter - incoming[lead + length]) < 1e-6
+                && largestError(after, incoming[(lead + length)...]) < 1e-6
         }, "over the fade, 9 to 10 s, ending where the first item's sound does")
         expectSame(output[480..<end - length], outgoing[480...], "the first item up to the blend")
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
@@ -182,7 +190,7 @@ struct PlaybackEngineTests {
         playback.engine.send { $0.seek(to: 0, session: 1) }
         let boosted = await playback.render(seconds: 1)
         #expect(abs(balance(boosted) - flat - 12) < 1.5, "62 Hz lifted 12 dB against 1 kHz")
-        #expect((boosted.map(abs).max() ?? 2) < 1, "lowered by the boost, so it never clips")
+        #expect(!boosted.isEmpty && peak(boosted) < 1, "lowered by the boost, so it never clips")
     }
 
     @Test func pausesWithAFadeAndResumesWhereItLeftOff() async throws {
@@ -201,7 +209,8 @@ struct PlaybackEngineTests {
         let half = playback.held + Int(PauseFade.seconds * Fixtures.rate) / 2 - 1
         #expect(largestError(fade[(half - 50)...(half + 50)], decoded[(before.count + half - 50)...].lazy.map { $0 / 4 }) < 0.01, "a quarter half way")
         #expect(fade.suffix(100).allSatisfy { $0 == 0 }, "silent once the fade has passed")
-        for _ in 0..<250 where await playback.state({ $0.playerRunning }) {
+        for _ in 0..<250 {
+            guard await playback.state({ $0.playerRunning }) else { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         playback.engine.send { $0.resume() }
@@ -268,7 +277,8 @@ struct PlaybackEngineTests {
         _ = await playback.render(seconds: 0.3)
         playback.engine.send { $0.pause() }
         // Past the fade, when the stopped output reports all it had scheduled as played.
-        for _ in 0..<250 where await playback.state({ $0.playerRunning }) {
+        for _ in 0..<250 {
+            guard await playback.state({ $0.playerRunning }) else { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         let (heard, running) = await playback.state { ($0.heard?.item.id, $0.playerRunning) }
@@ -298,10 +308,10 @@ struct PlaybackEngineTests {
         expectSame(output[480..<scheduled], decoded[480..<scheduled].map { $0 * gain }[...], "at -6 dB until then")
         let glided = Int((0.25 + PlaybackEngine.aheadSeconds + 2 * PlaybackEngine.bufferSeconds) * Fixtures.rate)
         expectSame(output[glided...], decoded[glided...], "then as decoded")
-        func largestStep(_ samples: [Float]) -> Float {
-            zip(samples[scheduled..<glided], samples[(scheduled + 1)...]).map { abs($1 - $0) }.max() ?? 1
-        }
-        #expect(largestStep(output) < largestStep(decoded) + 0.01, "with no click")
+        #expect(
+            maxStep(output[scheduled..<min(glided + 1, output.count)]) < maxStep(decoded[scheduled..<min(glided + 1, decoded.count)]) + 0.01,
+            "with no click"
+        )
     }
 
     @Test func carriesOnFromTheStartAWarmUpFetched() async throws {
@@ -336,7 +346,8 @@ struct PlaybackEngineTests {
         let next = try AudioItem.fixture("two", in: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(next, .gapless, session: 1) }
-        for _ in 0..<1_000 where await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(half) {
+        for _ in 0..<1_000 {
+            guard await playback.state({ $0.next?.loader.available ?? 0 }) < Int64(half) else { break }
             try await Task.sleep(for: .milliseconds(1))
         }
         // A skip to the queued item, the engine stops, then plays it.
@@ -381,7 +392,8 @@ struct PlaybackEngineTests {
             return engine.graph.engine.isRunning
         }
         #expect(stillRunning)
-        for _ in 0..<250 where await playback.state({ $0.graph.engine.isRunning }) {
+        for _ in 0..<250 {
+            guard await playback.state({ $0.graph.engine.isRunning }) else { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await playback.state { !$0.graph.engine.isRunning }, "second prepare still shuts down when idle")
@@ -391,7 +403,8 @@ struct PlaybackEngineTests {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 96_000))
         await playback.state { engine in
             engine.prepareIdleAfter = .milliseconds(60)
-            engine.pauseRamp = .milliseconds(250)
+            // Wide enough that a 90 ms sleep never overshoots the ramp on a busy CI runner
+            engine.pauseRamp = .milliseconds(800)
             engine.prepare()
         }
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
@@ -400,7 +413,8 @@ struct PlaybackEngineTests {
         // Past the stale prepare timer, still inside pause's ramp
         try await Task.sleep(for: .milliseconds(90))
         #expect(await playback.state { $0.graph.engine.isRunning }, "stale prepare timer left pause's ramp alone")
-        for _ in 0..<400 where await playback.state({ $0.graph.engine.isRunning }) {
+        for _ in 0..<1_000 {
+            guard await playback.state({ $0.graph.engine.isRunning }) else { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await playback.state { !$0.graph.engine.isRunning }, "pause stops output once its ramp finishes")
@@ -419,7 +433,8 @@ struct PlaybackEngineTests {
             return engine.graph.engine.isRunning
         }
         #expect(runningAfterFailure)
-        for _ in 0..<250 where await playback.state({ $0.graph.engine.isRunning }) {
+        for _ in 0..<250 {
+            guard await playback.state({ $0.graph.engine.isRunning }) else { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         #expect(await playback.state { !$0.graph.engine.isRunning }, "failed open still shuts the prepared output down")
@@ -428,12 +443,26 @@ struct PlaybackEngineTests {
 
 /// Clicks at `bpm` from 0.125 s, over a faint steady floor, which Opus filters out as it does any DC
 func clicks(_ bpm: Double, seconds: Double, rate: Double = Fixtures.rate, floor: Float = 0.002) -> [Float] {
+    let total = Int(seconds * rate)
     let first = Int(0.125 * rate)
     let width = 0.005 * rate
     let period = 60 / bpm * rate
-    return (0..<Int(seconds * rate)).map { frame in
-        frame >= first && Double(frame - first).truncatingRemainder(dividingBy: period) < width ? 0.4 : floor
+    var samples = [Float](repeating: floor, count: total)
+    samples.withUnsafeMutableBufferPointer { buffer in
+        guard let base = buffer.baseAddress else { return }
+        // Only visit frames around each click pulse rather than testing every sample in debug builds.
+        var beat = 0
+        while true {
+            let start = max(first, first + Int((Double(beat) * period).rounded(.down)))
+            guard start < total else { break }
+            let end = min(total, first + Int((Double(beat) * period + width).rounded(.up)) + 1)
+            for frame in start..<end where Double(frame - first).truncatingRemainder(dividingBy: period) < width {
+                base[frame] = 0.4
+            }
+            beat += 1
+        }
     }
+    return samples
 }
 
 extension [Float] {

@@ -25,17 +25,58 @@ private final class Beatless: BeatTracking {
 /// the onsets', or no steady beat unless `hears`
 private final class Late: BeatTracking {
     static let shift = 0.1
-    let released = Mutex(false)
+    private struct Gate {
+        var released = false
+        var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    }
+    private let gate = Mutex(Gate())
     let hears: Bool
 
     init(hears: Bool = true) {
         self.hears = hears
     }
 
-    func seed(_ mel: [Float]) async throws -> Automix.Seed? {
-        while !released.withLock({ $0 }) {
-            try await Task.sleep(for: .milliseconds(1))
+    /// Wakes every waiting beat request immediately rather than polling a flag.
+    func release() {
+        let waiters = gate.withLock { state -> [CheckedContinuation<Void, any Error>] in
+            state.released = true
+            let pending = Array(state.waiters.values)
+            state.waiters.removeAll()
+            return pending
         }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private func waitForRelease() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                enum Action { case resume, cancel, wait }
+                let action = gate.withLock { state -> Action in
+                    if state.released { return .resume }
+                    if Task.isCancelled { return .cancel }
+                    state.waiters[id] = continuation
+                    return .wait
+                }
+                switch action {
+                case .resume:
+                    continuation.resume()
+                case .cancel:
+                    continuation.resume(throwing: CancellationError())
+                case .wait:
+                    break
+                }
+            }
+        } onCancel: {
+            let waiter = gate.withLock { $0.waiters.removeValue(forKey: id) }
+            waiter?.resume(throwing: CancellationError())
+        }
+    }
+
+    func seed(_ mel: [Float]) async throws -> Automix.Seed? {
+        try await waitForRelease()
         guard hears else { return nil }
         // Each frame's loudness over the window's mean, so the clicks peak
         let bands = BeatMel.bands
@@ -75,10 +116,10 @@ extension PlaybackEngineTests {
 
     @Test func plansAgainWithTheModelsBeatsBeforeTheBlend() async throws {
         let late = Late()
-        defer { late.released.withLock { $0 = true } }
+        defer { late.release() }
         let playback = try await plannedBlend(try stretched(), tracker: late).playback
         let (onsets, kept) = await playback.state { engine in (engine.producing?.beatAsks[.tail]?.unseeded?.beats, Kept(engine.plan?.mixer)) }
-        late.released.withLock { $0 = true }
+        late.release()
         await answers(playback)
         let (remade, modelled, tail) = await playback.state { engine in
             (
@@ -99,10 +140,10 @@ extension PlaybackEngineTests {
 
     @Test func keepsTheOnsetsPlanWhenTheModelHearsNoBeat() async throws {
         let late = Late(hears: false)
-        defer { late.released.withLock { $0 = true } }
+        defer { late.release() }
         let playback = try await plannedBlend(try stretched(), tracker: late).playback
         let kept = await playback.state { Kept($0.plan?.mixer) }
-        late.released.withLock { $0 = true }
+        late.release()
         await answers(playback)
         let left = await playback.state { engine in kept.value.map { $0 === engine.plan?.mixer } == true }
         #expect(left, "the onsets' plan stands")
@@ -110,17 +151,17 @@ extension PlaybackEngineTests {
 
     @Test func leavesABlendUnderWayAsPlannedOnTheOnsets() async throws {
         let late = Late()
-        defer { late.released.withLock { $0 = true } }
+        defer { late.release() }
         let files = try stretched()
         let planned = try await plannedBlend(files, tracker: late)
         let blend = await played(planned, to: planned.start)
         try #require(await blend.playback.state { $0.fade != nil && $0.producing?.deck != nil }, "mid blend")
-        late.released.withLock { $0 = true }
+        late.release()
         await answers(blend.playback)
         let modelled = await blend.playback.state { $0.fade?.from.analyses.fresh(modelling: true)?.tail != nil }
         #expect(modelled, "the answer still kept")
         // The model's beats come too late to move it, so it hands back where the onsets planned
-        expectHandedBack(await playedOut(blend), try DecodableFile("two", in: files).decode(), blend)
+        expectHandedBack(await playedOut(blend), try await decodedStretchedTwo(), blend)
     }
 
     /// Waits for every window asked of the beat model to be answered
@@ -168,7 +209,8 @@ extension PlaybackEngineTests {
         playback.engine.send { $0.beatTracker = Silent() }
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
-        for _ in 0..<300 where await playback.state({ $0.producing?.beatTasks.isEmpty != false }) {
+        for _ in 0..<300 {
+            guard await playback.state({ $0.producing?.beatTasks.isEmpty != false }) else { break }
             _ = await playback.render(seconds: 0.1)
         }
         let asks = await playback.state { engine in
@@ -190,7 +232,8 @@ extension PlaybackEngineTests {
         playback.engine.send { $0.beatTracker = Silent() }
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
-        for _ in 0..<300 where await playback.state({ $0.producing?.beatTasks.isEmpty != false }) {
+        for _ in 0..<300 {
+            guard await playback.state({ $0.producing?.beatTasks.isEmpty != false }) else { break }
             _ = await playback.render(seconds: 0.1)
         }
         let asks = await playback.state { engine -> [Task<Void, Never>] in

@@ -208,14 +208,20 @@ import Testing
     private func firstStream(
         _ answers: [String: JSON], delays: [String: Duration] = [:], hedgeAfter: Duration = .seconds(60), itag: Int? = nil
     ) async throws -> (ResolvedStream, failing: [String]?) {
-        let start = ContinuousClock.now
-        // A missed cancel or hedge would wait out a delay or the hedge
-        defer { #expect(start.duration(to: .now) < .seconds(5)) }
-        return try await StreamResolver.firstStream(of: ClientProfile.plainStreamClients, maxKbps: nil, itag: itag, hedgeAfter: hedgeAfter) { client in
+        try await firstStream(hedgeAfter: hedgeAfter, itag: itag) { client in
             if let delay = delays[client.name] { try await Task.sleep(for: delay) }
             guard let json = answers[client.name] else { throw YTMError(.network, "No connection.") }
             return json
         }
+    }
+
+    private func firstStream(
+        hedgeAfter: Duration, itag: Int? = nil, ask: @escaping @Sendable (ClientProfile) async throws -> JSON
+    ) async throws -> (ResolvedStream, failing: [String]?) {
+        let start = ContinuousClock.now
+        // A missed cancel or hedge would wait out a delay or the hedge
+        defer { #expect(start.duration(to: .now) < .seconds(5)) }
+        return try await StreamResolver.firstStream(of: ClientProfile.plainStreamClients, maxKbps: nil, itag: itag, hedgeAfter: hedgeAfter, ask: ask)
     }
 
     @Test func onlyAFailedRequestCountsAgainstAClient() async throws {
@@ -240,9 +246,7 @@ import Testing
 
         // Answers only once the next client is asked, however late a busy runner fires the hedge
         let hedged = AsyncStream<Void>.makeStream()
-        let (first, unanswered) = try await StreamResolver.firstStream(
-            of: ClientProfile.plainStreamClients, maxKbps: nil, itag: nil, hedgeAfter: .milliseconds(10)
-        ) { client in
+        let (first, unanswered) = try await firstStream(hedgeAfter: .milliseconds(10)) { client in
             guard client.name == "VISIONOS" else {
                 hedged.continuation.yield()
                 throw YTMError(.network, "No connection.")
@@ -253,12 +257,32 @@ import Testing
             return playable
         }
         #expect(first.client == "VISIONOS" && unanswered == ["IOS_PRODUCER"], "a late first answer still wins")
-        let pending = try await firstStream(both, delays: ["VISIONOS": .milliseconds(50), "IOS_PRODUCER": .seconds(60)], hedgeAfter: .milliseconds(10))
+
+        let pendingHedged = AsyncStream<Void>.makeStream()
+        let pending = try await firstStream(hedgeAfter: .milliseconds(10)) { client in
+            guard client.name == "VISIONOS" else {
+                pendingHedged.continuation.yield()
+                try await Task.sleep(for: .seconds(60))
+                return playable
+            }
+            for await _ in pendingHedged.stream { break }
+            return playable
+        }
         #expect(pending.failing == nil, "one still asking when the first answers isn't held against it")
 
         let privateVideo = try JSON(data: Data(#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"This video is private"}}"#.utf8))
+        let orderHedged = AsyncStream<Void>.makeStream()
         await #expect(throws: YTMError(.unavailable, "This video is private"), "errors keep client order") {
-            try await firstStream(["VISIONOS": privateVideo, "IOS_PRODUCER": refused], delays: ["VISIONOS": .milliseconds(50)], hedgeAfter: .milliseconds(10))
+            try await firstStream(hedgeAfter: .milliseconds(10)) { client in
+                guard client.name == "VISIONOS" else {
+                    orderHedged.continuation.yield()
+                    return refused
+                }
+                for await _ in orderHedged.stream { break }
+                // Lets the second client's refusal land before the first answers
+                try await Task.sleep(for: .milliseconds(50))
+                return privateVideo
+            }
         }
     }
 

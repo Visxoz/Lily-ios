@@ -24,8 +24,12 @@ extension PlaybackEngineTests {
         for frame in at..<output.count {
             let (count, into) = (frame - at).quotientAndRemainder(dividingBy: length)
             let curve = Automix.equalPower(Float(into) / Float(fade))
-            let tail = count == 0 ? before.dropFirst(into).first : lap.dropFirst(length + into).first
-            error = max(error, abs(output[frame] - (lap[into] * curve.rise + (tail ?? 0) * curve.fall)))
+            let tail: Float = if count == 0 {
+                into < before.count ? before[before.startIndex + into] : 0
+            } else {
+                length + into < lap.count ? lap[length + into] : 0
+            }
+            error = max(error, abs(output[frame] - (lap[into] * curve.rise + tail * curve.fall)))
         }
         #expect(error < 1e-5, comment)
     }
@@ -141,7 +145,7 @@ extension PlaybackEngineTests {
             engine.setLoop(1...3.0125, session: 1)
         }
         let output = await playback.render(seconds: 6)
-        let worst = zip(output, output.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+        let worst = maxStep(output)
         #expect(worst < 0.05, "stepped by \(worst)")
     }
 
@@ -155,7 +159,13 @@ extension PlaybackEngineTests {
             engine.setLoop(1...4, session: 1)
         }
         _ = await playback.render(seconds: 6)
-        #expect(playback.events.contains { if case .failed(id: "one", _, _) = $0 { true } else { false } }, "\(playback.events)")
+        // Wait for the async event relay to drain the `.failed` event once offline rendering finishes.
+        let failed = { playback.events.contains { if case .failed(id: "one", _, _) = $0 { true } else { false } } }
+        for _ in 0..<500 {
+            guard !failed() else { break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(failed(), "\(playback.events)")
     }
 
     @Test func aSkipToAnotherItemDropsTheLoop() async throws {

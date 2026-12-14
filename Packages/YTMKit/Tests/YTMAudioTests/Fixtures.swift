@@ -1,4 +1,6 @@
+import Accelerate
 import AVFoundation
+import CryptoKit
 import Synchronization
 import Testing
 @testable import YTMAudio
@@ -9,57 +11,104 @@ enum Fixtures {
 
     /// `data` read by the source it sniffs as, in pieces of `piece` bytes
     static func parse(_ data: Data, piece: Int) throws -> any PacketSource {
-        let source = try data.withUnsafeBytes { try PacketSources.make(sniffing: $0) }
-        var offset = 0
-        while offset < data.count {
-            let end = min(offset + piece, data.count)
-            try data[offset..<end].withUnsafeBytes { try source.parse($0) }
-            offset = end
+        try data.withUnsafeBytes { bytes in
+            let source = try PacketSources.make(sniffing: bytes)
+            var offset = 0
+            while offset < bytes.count {
+                let end = min(offset + piece, bytes.count)
+                try source.parse(UnsafeRawBufferPointer(rebasing: bytes[offset..<end]))
+                offset = end
+            }
+            return source
         }
-        return source
     }
 
     static func entries(_ source: any PacketSource) -> [[Int]] {
         source.packets.entries.map { [Int($0.offset), Int($0.size), Int($0.frames)] }
     }
 
-    private struct SignalKey: Hashable {
+    typealias ContentHash = SHA256Digest
+
+    /// Thread-safe cache that coalesces concurrent builds per key so parallel tests never duplicate encoding.
+    final class CoalescedCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
+        private final class Entry: Sendable {
+            let value = Mutex<Value?>(nil)
+        }
+
+        private let entries = Mutex<[Key: Entry]>([:])
+
+        func value(for key: Key, build: () throws -> Value) rethrows -> Value {
+            try entry(for: key).value.withLock { cached in
+                if let cached { return cached }
+                let built = try build()
+                cached = built
+                return built
+            }
+        }
+
+        private func entry(for key: Key) -> Entry {
+            entries.withLock { map in
+                if let existing = map[key] { return existing }
+                let created = Entry()
+                map[key] = created
+                return created
+            }
+        }
+    }
+
+    private struct SignalKey: Hashable, Sendable {
         let frames: Int
         let silence: Int
     }
 
-    private struct OpusKey: Hashable {
-        let count: Int
-        let hash: UInt64
+    private struct EncodeKey: Hashable, Sendable {
+        let hash: ContentHash
+        let format: AudioFormatID
+        let rate: UInt64
+    }
+
+    private struct OpusKey: Hashable, Sendable {
+        let hash: ContentHash
         let chunked: Bool
         let cues: Bool
         let filler: Int
     }
 
-    private static let signalCache = Mutex<[SignalKey: [Float]]>([:])
-    private static let opusCache = Mutex<[OpusKey: Data]>([:])
+    private struct AACMP4Key: Hashable, Sendable {
+        let hash: ContentHash
+        let rate: UInt64
+        let edited: Bool
+        let editStart: UInt64?
+        let indexed: Bool
+        let filler: Int
+    }
 
-    private static func hashSamples(_ samples: [Float]) -> UInt64 {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for sample in samples {
-            hash ^= UInt64(sample.bitPattern)
-            hash &*= 1_099_511_628_211
-        }
-        return hash
+    private static let signalCache = CoalescedCache<SignalKey, [Float]>()
+    private static let encodeCache = CoalescedCache<EncodeKey, Encoded>()
+    private static let opusCache = CoalescedCache<OpusKey, Data>()
+    private static let aacMP4Cache = CoalescedCache<AACMP4Key, Data>()
+
+    /// Hardware-accelerated full-buffer digest so cache keys stay collision-free and fast in debug builds.
+    static func sampleHash(_ samples: [Float]) -> ContentHash {
+        samples.withUnsafeBytes(bytesHash)
+    }
+
+    static func bytesHash(_ bytes: UnsafeRawBufferPointer) -> ContentHash {
+        var hasher = SHA256()
+        hasher.update(bufferPointer: bytes)
+        return hasher.finalize()
     }
 
     /// A tone that changes pitch every 10 ms and starts after `silence`
     /// frames, so any frame lost, repeated or shifted shows.
     static func signal(frames: Int, silence: Int = 0) -> [Float] {
-        let key = SignalKey(frames: frames, silence: silence)
-        if let cached = signalCache.withLock({ $0[key] }) { return cached }
-        let built = (0..<frames).map { frame -> Float in
-            guard frame >= silence else { return 0 }
-            let step = Double(frame / 480 % 7 + 2)
-            return Float(0.4 * sin(Double(frame) * step * 0.01))
+        signalCache.value(for: SignalKey(frames: frames, silence: silence)) {
+            (0..<frames).map { frame -> Float in
+                guard frame >= silence else { return 0 }
+                let step = Double(frame / 480 % 7 + 2)
+                return Float(0.4 * sin(Double(frame) * step * 0.01))
+            }
         }
-        signalCache.withLock { $0[key] = built }
-        return built
     }
 
     /// Seeded white noise, steady and without a beat, at a quarter of full scale, as Opus overshoots on noise and
@@ -69,13 +118,25 @@ enum Fixtures {
         return (0..<frames).map { _ in draw() / 2 }
     }
 
-    /// White noise in -0.5..<0.5, the same from each `seed`.
-    static func white(_ seed: UInt32) -> () -> Float {
-        var seed = seed
-        return {
+    /// Deterministic white-noise generator in -0.5..<0.5, value-typed so tight loops avoid closure overhead.
+    struct WhiteNoise {
+        private var seed: UInt32
+
+        init(seed: UInt32) {
+            self.seed = seed
+        }
+
+        @inline(__always)
+        mutating func next() -> Float {
             seed = seed &* 1_664_525 &+ 1_013_904_223
             return Float(seed >> 8) / Float(1 << 24) - 0.5
         }
+    }
+
+    /// White noise in -0.5..<0.5, the same from each `seed`.
+    static func white(_ seed: UInt32) -> () -> Float {
+        var rng = WhiteNoise(seed: seed)
+        return { rng.next() }
     }
 
     /// Mono `samples`, as `Track.Meters` downmixes them, handed to `add` `piece` frames at a time, unevenly as decoders hand them
@@ -86,19 +147,6 @@ enum Fixtures {
                 add(base + start, min(piece, samples.count - start))
             }
         }
-    }
-
-    /// Two channels downmixed by the helper `Track.Meters` uses
-    static func downmix(_ left: [Float], _ right: [Float]) -> [Float] {
-        let held = StereoBuffer(left, right)
-        var mono = [Float](repeating: 0, count: held.count)
-        withExtendedLifetime(held) {
-            mono.withUnsafeMutableBufferPointer { mono in
-                guard let base = mono.baseAddress else { return }
-                Crossfade.mono(held.channels, count: mono.count, into: base)
-            }
-        }
-        return mono
     }
 
     /// Every pitch class alike, so no key
@@ -122,13 +170,20 @@ enum Fixtures {
 
     // MARK: Opus in WebM
 
-    struct Encoded {
+    struct Encoded: Sendable {
         var packets: [[UInt8]]
         var leadingFrames: Int
         var cookie: Data?
     }
 
     static func encode(_ samples: [Float], format id: AudioFormatID, rate: Double = rate) throws -> Encoded {
+        let key = EncodeKey(hash: sampleHash(samples), format: id, rate: rate.bitPattern)
+        return try encodeCache.value(for: key) {
+            try buildEncoded(samples, format: id, rate: rate)
+        }
+    }
+
+    private static func buildEncoded(_ samples: [Float], format id: AudioFormatID, rate: Double) throws -> Encoded {
         let pcm = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false))
         var description = AudioStreamBasicDescription(
             mSampleRate: rate, mFormatID: id, mFormatFlags: 0, mBytesPerPacket: 0,
@@ -140,9 +195,10 @@ enum Fixtures {
         let input = try #require(AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(samples.count)))
         input.frameLength = AVAudioFrameCount(samples.count)
         let channels = try #require(input.floatChannelData)
-        for (frame, sample) in samples.enumerated() {
-            channels[0][frame] = sample
-            channels[1][frame] = sample
+        samples.withUnsafeBufferPointer { source in
+            guard let base = source.baseAddress else { return }
+            channels[0].update(from: base, count: source.count)
+            channels[1].update(from: base, count: source.count)
         }
         var packets: [[UInt8]] = []
         var given = false
@@ -168,11 +224,10 @@ enum Fixtures {
     /// The signal as Opus in WebM, its length set by DiscardPadding on the last block, `chunked` sizes Segment and Clusters unknown as live encoders do
     /// `cues` writes a Cluster a second, each led by `filler` bytes of Void to span blocks, and Cues before them a millisecond late as YouTube's are
     static func opusWebM(_ samples: [Float], chunked: Bool = false, cues: Bool = false, filler: Int = 0) throws -> Data {
-        let key = OpusKey(count: samples.count, hash: hashSamples(samples), chunked: chunked, cues: cues, filler: filler)
-        if let cached = opusCache.withLock({ $0[key] }) { return cached }
-        let built = try buildOpusWebM(samples, chunked: chunked, cues: cues, filler: filler)
-        opusCache.withLock { $0[key] = built }
-        return built
+        let key = OpusKey(hash: sampleHash(samples), chunked: chunked, cues: cues, filler: filler)
+        return try opusCache.value(for: key) {
+            try buildOpusWebM(samples, chunked: chunked, cues: cues, filler: filler)
+        }
     }
 
     private static func buildOpusWebM(_ samples: [Float], chunked: Bool, cues: Bool, filler: Int) throws -> Data {
@@ -228,6 +283,17 @@ enum Fixtures {
     static func aacMP4(
         _ samples: [Float], rate: Double = 44_100, edited: Bool = false, editStart: UInt64? = nil, indexed: Bool = false,
         filler: Int = 0
+    ) throws -> Data {
+        let key = AACMP4Key(
+            hash: sampleHash(samples), rate: rate.bitPattern, edited: edited, editStart: editStart, indexed: indexed, filler: filler
+        )
+        return try aacMP4Cache.value(for: key) {
+            try buildAACMP4(samples, rate: rate, edited: edited, editStart: editStart, indexed: indexed, filler: filler)
+        }
+    }
+
+    private static func buildAACMP4(
+        _ samples: [Float], rate: Double, edited: Bool, editStart: UInt64?, indexed: Bool, filler: Int
     ) throws -> Data {
         let encoded = try encode(samples, format: kAudioFormatMPEG4AAC, rate: rate)
         let cookie = try #require(encoded.cookie)
@@ -316,13 +382,93 @@ enum MP4Writer {
     }
 }
 
+/// Maximum absolute difference across `count` paired floats via Accelerate, avoiding debug generic overhead.
+private func maxAbsDiff(_ lhs: UnsafePointer<Float>, _ rhs: UnsafePointer<Float>, count: Int) -> Float {
+    guard count > 0 else { return .infinity }
+    let chunkSize = min(count, 4_096)
+    return withUnsafeTemporaryAllocation(of: Float.self, capacity: chunkSize) { scratch -> Float in
+        guard let scratchBase = scratch.baseAddress else { return .infinity }
+        var worst: Float = 0
+        var offset = 0
+        while offset < count {
+            let length = min(chunkSize, count - offset)
+            vDSP_vsub(rhs + offset, 1, lhs + offset, 1, scratchBase, 1, vDSP_Length(length))
+            var chunkMax: Float = 0
+            vDSP_maxmgv(scratchBase, 1, &chunkMax, vDSP_Length(length))
+            var chunkSum: Float = 0
+            vDSP_sve(scratchBase, 1, &chunkSum, vDSP_Length(length))
+            // `vDSP_maxmgv` ignores NaNs, so check the chunk sum to surface any non-finite values.
+            if chunkSum.isNaN {
+                return chunkMax.isInfinite ? .infinity : .nan
+            }
+            if chunkMax > worst { worst = chunkMax }
+            offset += length
+        }
+        return worst
+    }
+}
+
 /// Infinity when there's nothing to compare
 func largestError(_ output: some Sequence<Float>, _ expected: some Sequence<Float>) -> Float {
-    zip(output, expected).lazy.map { abs($0 - $1) }.max() ?? .infinity
+    let accelerated = output.withContiguousStorageIfAvailable { lhs in
+        expected.withContiguousStorageIfAvailable { rhs -> Float in
+            let count = min(lhs.count, rhs.count)
+            guard count > 0, let lhsBase = lhs.baseAddress, let rhsBase = rhs.baseAddress else {
+                return .infinity
+            }
+            return maxAbsDiff(lhsBase, rhsBase, count: count)
+        }
+    }.flatMap { $0 }
+    if let accelerated { return accelerated }
+    var worst: Float = -1
+    for (a, b) in zip(output, expected) {
+        let diff = abs(a - b)
+        if diff.isNaN { return .nan }
+        if diff > worst { worst = diff }
+    }
+    return worst < 0 ? .infinity : worst
 }
 
 func peak(_ samples: some Sequence<Float>) -> Float {
-    samples.lazy.map(abs).max() ?? 0
+    if let accelerated = samples.withContiguousStorageIfAvailable({ buffer -> Float in
+        guard !buffer.isEmpty, let base = buffer.baseAddress else { return 0 }
+        var result: Float = 0
+        vDSP_maxmgv(base, 1, &result, vDSP_Length(buffer.count))
+        var sum: Float = 0
+        vDSP_sve(base, 1, &sum, vDSP_Length(buffer.count))
+        if sum.isNaN { return result.isInfinite ? .infinity : .nan }
+        return result
+    }) {
+        return accelerated
+    }
+    var worst: Float = 0
+    for sample in samples {
+        let magnitude = abs(sample)
+        if magnitude.isNaN { return .nan }
+        if magnitude > worst { worst = magnitude }
+    }
+    return worst
+}
+
+/// Largest adjacent sample-to-sample step, or infinity when fewer than two samples exist
+func maxStep(_ samples: some Sequence<Float>) -> Float {
+    if let accelerated = samples.withContiguousStorageIfAvailable({ buffer -> Float in
+        let steps = buffer.count - 1
+        guard steps > 0, let base = buffer.baseAddress else { return .infinity }
+        return maxAbsDiff(base + 1, base, count: steps)
+    }) {
+        return accelerated
+    }
+    var iterator = samples.makeIterator()
+    guard var previous = iterator.next() else { return .infinity }
+    var worst: Float = -1
+    while let next = iterator.next() {
+        let step = abs(next - previous)
+        if step.isNaN { return .nan }
+        if step > worst { worst = step }
+        previous = next
+    }
+    return worst < 0 ? .infinity : worst
 }
 
 extension DecodableFile {

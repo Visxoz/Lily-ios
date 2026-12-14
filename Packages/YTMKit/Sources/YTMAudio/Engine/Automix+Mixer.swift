@@ -29,29 +29,25 @@ extension Automix {
     /// Most the shelf lifts a deck's lows to undo its fade, +12 dB, so a fade near silence doesn't blow up
     private static let maxBassLift: Float = 4
     /// Filter memory below this is flushed, as denormal floats are slow
-    private static let denormal: Float = 1e-20
+    static let denormal: Float = 1e-20
     /// Damping factor `1 / Q` for a 2nd-order Butterworth stage, cascaded for 24 dB an octave without resonant ringing
     private static let butterworthK = 2.0.squareRoot()
     /// A frame's two channels, so each sum and gain is one expression for both
     private typealias Pair = SIMD2<Float>
     private typealias DoublePair = SIMD2<Double>
 
-    /// Two one-pole low-passes in series over two lanes, vectorising stereo echo damping and meter bass/high bands
+    /// Two one-pole low-passes in series over two lanes, vectorising stereo echo damping
     struct Lows {
         let coefficient: SIMD2<Float>
         var a: SIMD2<Float> = .zero
         var b: SIMD2<Float> = .zero
 
-        private static func pole(hz: Double, rate: Double) -> Float {
+        static func pole(hz: Double, rate: Double) -> Float {
             1 - exp(-4 * quarterTurn * Float(hz) / Float(rate))
         }
 
         init(hz: Double, rate: Double) {
             coefficient = SIMD2<Float>(repeating: Self.pole(hz: hz, rate: rate))
-        }
-
-        init(hz: (Double, Double), rate: Double) {
-            coefficient = SIMD2<Float>(Self.pole(hz: hz.0, rate: rate), Self.pole(hz: hz.1, rate: rate))
         }
 
         @inline(__always)

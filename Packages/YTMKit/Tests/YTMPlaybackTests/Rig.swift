@@ -50,13 +50,29 @@ private final class TempFolder: Sendable {
         player = PlayerController(
             music: music, settings: settings, history: history, scrobbling: scrobblers, lastFM: scrobblers[0], audio: audio, store: resolvedStore, system: false
         )
-        // No pauses or settle waits in tests unless a test explicitly sets one
+        // No pauses, settle waits or live network monitor in tests unless a test explicitly sets one
+        player.downloads.watchesNetwork = false
         player.downloads.lyrics.pause = .zero
         player.afterStartDelay = .zero
         player.prefetchDelay = .zero
         player.guessDelay = .zero
         player.markersDelay = .zero
         player.recorder.nowPlayingDelay = .zero
+    }
+
+    private var trackedTasks: [Task<Void, Never>?] {
+        [
+            player.resolving,
+            player.afterStart,
+            player.prefetchPending,
+            player.guessing,
+            player.versionLookup,
+            player.queueing,
+            player.extending,
+            player.autoplay,
+            player.pendingPlay,
+            player.continuing,
+        ]
     }
 
     /// Lets the tasks the player started run as far as they can, waiting on none.
@@ -66,19 +82,32 @@ private final class TempFolder: Sendable {
 
     /// Lets the tasks the player started run to their end.
     func settle() async {
-        for _ in 0..<3 {
+        // One yield pass per round avoids piling up 3x yields on @MainActor while still settling spawned task chains
+        var awaited = [Task<Void, Never>?](repeating: nil, count: trackedTasks.count)
+        for _ in 0..<8 {
             await yieldToTasks()
-            await player.resolving?.value
-            await player.afterStart?.value
-            await player.prefetchPending?.value
-            await player.guessing?.value
-            await player.versionLookup?.value
-            await player.queueing?.value
-            await player.extending?.value
-            await player.autoplay?.value
-            await player.pendingPlay?.value
-            await player.continuing?.value
+            var waited = false
+            for (index, task) in trackedTasks.enumerated() {
+                guard let task, task != awaited[index] else { continue }
+                awaited[index] = task
+                await task.value
+                waited = true
+            }
+            if !waited { return }
         }
+    }
+
+    /// Waits for the launch task to release downloads, recording an issue if it never does.
+    func untilReleased() async {
+        for attempt in 0..<200 {
+            guard player.downloads.held else { return }
+            if attempt < 20 {
+                await Task.yield()
+            } else {
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        Issue.record("downloads stayed held after launch")
     }
 
     var playing: AudioItem? { audio.played.last?.item }
@@ -133,9 +162,8 @@ func lockedStore<Value: Codable & Equatable & Sendable>(_ value: Value, in file:
 
 @MainActor func started(_ rig: Rig = Rig()) async -> Rig {
     await rig.player.start()
-    // Wi-Fi, not the test Mac's network, once a report already on its way lands
-    rig.player.downloads.watching?.cancel()
-    await rig.yieldToTasks()
+    // The launch task (`warmUp` and `downloads.release`) finishes before tests touch downloads
+    await rig.untilReleased()
     rig.player.downloads.follow(online: true, metered: false)
     return rig
 }

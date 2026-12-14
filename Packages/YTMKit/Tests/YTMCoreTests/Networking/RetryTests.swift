@@ -45,7 +45,10 @@ private final class FlakyServer: URLProtocol {
     private func ask(_ statuses: [Int], retries: Int, body: String = "{}", refusals: Refusals? = nil) async throws -> Int {
         FlakyServer.reset(statuses, body: body)
         let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
-        return try await HTTP.data(for: URLRequest(url: url), session: session, retries: retries, refusals: refusals).1.statusCode
+        // Zero retry delay keeps retry-flow tests instant while `retriesAsRustypipeDoes` covers `HTTP.retryDelay` directly
+        return try await HTTP.data(
+            for: URLRequest(url: url), session: session, retries: retries, refusals: refusals, retryDelay: { _ in .zero }
+        ).1.statusCode
     }
 
     @Test func signsEachAttemptAndSeesEveryAnswer() async throws {
@@ -54,7 +57,7 @@ private final class FlakyServer: URLProtocol {
         var signed = 0
         var answers: [Int] = []
         let (_, response) = try await HTTP.data(
-            for: URLRequest(url: url), session: session, retries: 1,
+            for: URLRequest(url: url), session: session, retries: 1, retryDelay: { _ in .zero },
             sign: { request in
                 signed += 1
                 request.setValue("\(signed)", forHTTPHeaderField: "X-Attempt")

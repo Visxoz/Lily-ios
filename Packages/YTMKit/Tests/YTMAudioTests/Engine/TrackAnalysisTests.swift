@@ -13,8 +13,9 @@ struct TrackAnalysisTests {
         let item = try AudioItem.fixture("next", length: file.count)
         let driver = try TrackDriver(item: item, upcomingCap: StreamLoader.upcomingLimit)
         await driver.start(source: source)
-        for _ in 0..<200 where await driver.available() < megabyte {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1_000 {
+            guard await driver.available() < megabyte else { break }
+            try await Task.sleep(for: .milliseconds(1))
         }
         try await Task.sleep(for: .milliseconds(30))
         #expect(await driver.available() == megabyte, "upcoming cap holds at 1 MiB before intro analysis")
@@ -22,12 +23,12 @@ struct TrackAnalysisTests {
 
         let frames = Int64(25 * Fixtures.rate)
         var analysed = false
-        for _ in 0..<200 {
+        for _ in 0..<1_000 {
             if await driver.intro(frames: frames) {
                 analysed = true
                 break
             }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(for: .milliseconds(1))
         }
         #expect(analysed, "intro demanded past upcomingCap and completed")
         #expect(await driver.available() > megabyte)
@@ -42,8 +43,9 @@ struct TrackAnalysisTests {
         let item = try AudioItem.fixture("plain", length: file.count)
         let driver = try TrackDriver(item: item, upcomingCap: StreamLoader.upcomingLimit)
         await driver.start(source: source)
-        for _ in 0..<200 where await driver.available() < megabyte {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1_000 {
+            guard await driver.available() < megabyte else { break }
+            try await Task.sleep(for: .milliseconds(1))
         }
         try await Task.sleep(for: .milliseconds(30))
         #expect(await driver.available() == megabyte)
@@ -51,12 +53,12 @@ struct TrackAnalysisTests {
 
         let frames = Int64(20 * 44_100)
         var analysed = false
-        for _ in 0..<200 {
+        for _ in 0..<1_000 {
             if await driver.intro(frames: frames) {
                 analysed = true
                 break
             }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(for: .milliseconds(1))
         }
         #expect(analysed, "intro demanded the packet bytes past upcomingCap and completed")
         #expect(await driver.available() > megabyte)
@@ -71,8 +73,9 @@ struct TrackAnalysisTests {
         let item = try AudioItem.fixture("tail", length: file.count)
         let driver = try TrackDriver(item: item, upcomingCap: nil)
         await driver.start(source: source)
-        for _ in 0..<200 where await driver.available() < StreamLoader.secondRangeLength {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1_000 {
+            guard await driver.available() < StreamLoader.secondRangeLength else { break }
+            try await Task.sleep(for: .milliseconds(1))
         }
         try await Task.sleep(for: .milliseconds(30))
         #expect(await driver.available() == StreamLoader.secondRangeLength, "paced loader holds at 512 KiB")
@@ -89,15 +92,20 @@ struct TrackAnalysisTests {
 }
 
 private actor TrackDriver {
+    private let directory: URL
     private let cache: AudioCache
     private let track: Track
 
     init(item: AudioItem, upcomingCap: Int64?) throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         cache = AudioCache(.init(directory: directory, limit: 16 << 20))
         let loader = try StreamLoader(item: item, cache: cache, paced: true)
         loader.setUpcomingCap(upcomingCap)
         track = Track(item: item, loader: loader, startAt: 0, announcesStart: false, modelling: false)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     func start(source: any ByteSource) {
@@ -119,5 +127,6 @@ private actor TrackDriver {
         let task = track.download
         track.cancel()
         await task?.value
+        try? FileManager.default.removeItem(at: directory)
     }
 }

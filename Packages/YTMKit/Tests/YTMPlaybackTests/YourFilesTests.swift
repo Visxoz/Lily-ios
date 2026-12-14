@@ -126,8 +126,9 @@ struct YourFilesTests {
         let rig = await started()
         rig.music.set { $0.held.insert("a") }
         let adding = Task { try await add("a", to: rig, gain: nil) }
-        for _ in 0..<500 where !rig.music.calls.contains("loudness a") {
-            try await Task.sleep(for: .milliseconds(10))
+        for _ in 0..<5000 {
+            guard !rig.music.calls.contains("loudness a") else { break }
+            try await Task.sleep(for: .milliseconds(1))
         }
         #expect(rig.store.load([String: YourFile].self, from: .files)?["a"].map { $0.loudness == nil } == true)
         rig.music.release("a")
@@ -491,8 +492,9 @@ struct YourFilesTests {
         let rig = await started()
         rig.player.downloads.follow(online: false, metered: false)
         try await add("a", to: rig, song: pictured("a"))
-        for _ in 0..<200 where !rig.player.files.embeddedChecked.contains("a") {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard !rig.player.files.embeddedChecked.contains("a") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(rig.player.files.embeddedChecked.contains("a"), "marked checked after finding no embedded picture")
         #expect(rig.player.files.artworkDue.contains("a"), "still due for network fetch once online")

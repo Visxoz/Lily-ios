@@ -15,8 +15,7 @@ struct DownloadsTests {
         let rig = Rig()
         #expect(rig.player.downloads.held, "not competing with Home")
         await rig.player.start()
-        await rig.yieldToTasks()
-        #expect(!rig.player.downloads.held)
+        await rig.untilReleased()
     }
 
     @Test func removingAPlaylistKeepsTheSongsSomethingElseHolds() {
@@ -319,8 +318,9 @@ struct DownloadsTests {
             return false
         }
         rig.player.downloads.download(song("a"))
-        for _ in 0..<200 where rig.player.downloads.isActive {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard rig.player.downloads.isActive else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(adopted.happened)
         #expect(rig.player.downloads.state(of: "a") == .downloaded)
@@ -463,8 +463,9 @@ struct DownloadsTests {
             more: .tracks(token: "PL#1")
         )
         let downloading = Task { await rig.player.downloads.download(page, from: .playlist("PL")) }
-        for _ in 0..<200 where !rig.music.calls.contains("more PL#1") {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard !rig.music.calls.contains("more PL#1") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         // User stops downloading mid-batch
         rig.player.downloads.remove(.playlist("PL"))

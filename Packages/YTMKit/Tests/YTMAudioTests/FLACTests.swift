@@ -50,8 +50,8 @@ struct FLACTests {
             try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyDataFormat, &size, &description) == noErr)
             #expect(description.mFormatFlags == format.description.mFormatFlags)
             #expect(description.mFramesPerPacket == format.description.mFramesPerPacket)
+            #expect(try Fixtures.audioToolboxPackets(from: audioFile, byteCount: file.count) == Fixtures.entries(source).map { Array($0.prefix(2)) })
         }
-        #expect(try Fixtures.audioToolboxPackets(file) == Fixtures.entries(source).map { Array($0.prefix(2)) })
     }
 
     /// One block past the decoder's 8,192 frames of output
@@ -204,21 +204,30 @@ struct FLACTests {
         #expect(try DecodableFile(file).decode() == decoded(Array(repeating: tone, count: 3)))
     }
 
+    private func expectZeroPaddingHandled(_ file: Data, left: [Float]) throws {
+        let zeros = Data(count: 70_000)
+        let expectedFrames = try Fixtures.parse(file, piece: 4_096).packets.frames
+        for padded in [file + zeros, file + zeros + Self.id3v1] {
+            #expect(try Fixtures.parse(padded, piece: 4_096).packets.frames == expectedFrames)
+            #expect(try DecodableFile(padded).decode() == left)
+        }
+    }
+
     /// Zeros keep the last frame's CRC at zero, so its end moves through them as far as a verbatim frame AudioToolbox takes
     /// whether STREAMINFO's longest frame is unknown, understated or overstated, and a tag after them leaves it there
     @Test(arguments: [0, 100, 65_535])
     func decodesALastFrameFollowedByZeros(maxFrameSize: Int) throws {
         let blocks = distinctBlocks(3)
         let frames = blocks.enumerated().map { FLACWriter.frame($1, number: $0) }
-        var files = [(file: FLACWriter.stream(frames, blockSizes: 64...64, total: 192, maxFrameSize: maxFrameSize), left: decoded(blocks))]
-        files += try [16, 24].map { try Fixtures.lossless(frames: 30_000, bits: $0, rate: 96_000) }
-        let zeros = Data(count: 70_000)
-        for (file, left) in files {
-            for padded in [file + zeros, file + zeros + Self.id3v1] {
-                #expect(try Fixtures.parse(padded, piece: 4_096).packets.frames == Fixtures.parse(file, piece: 4_096).packets.frames)
-                #expect(try DecodableFile(padded).decode() == left)
-            }
-        }
+        let file = FLACWriter.stream(frames, blockSizes: 64...64, total: 192, maxFrameSize: maxFrameSize)
+        try expectZeroPaddingHandled(file, left: decoded(blocks))
+    }
+
+    /// AudioToolbox's own 16 and 24 bit FLAC followed by zeros and a trailing tag still decodes identically
+    @Test(arguments: [16, 24])
+    func decodesAnAudioToolboxLastFrameFollowedByZeros(bits: Int) throws {
+        let (file, left) = try Fixtures.lossless(frames: 30_000, bits: bits, rate: 96_000)
+        try expectZeroPaddingHandled(file, left: left)
     }
 
     static let id3v1 = Data(Array("TAG".utf8) + [UInt8](repeating: 0x20, count: 125))
@@ -249,9 +258,13 @@ struct FLACTests {
         }
     }
 
+    private static let decoderBlockSizes: [ClosedRange<Int>] = [
+        4_096...4_096, 1_152...1_152, 192...192, 64...64, 16...16, 32_768...32_768, 64...4_096, 16...32_768,
+    ]
+
     /// AudioToolbox's decoder opens only 192 to 32,768 frames a packet, so smaller and varying blocks are described
     /// by the largest that opens
-    @Test(arguments: [1, 2], [4_096...4_096, 1_152...1_152, 192...192, 64...64, 16...16, 32_768...32_768, 64...4_096, 16...32_768])
+    @Test(arguments: [1, 2], decoderBlockSizes)
     func opensADecoder(channels: Int, blockSizes: ClosedRange<Int>) throws {
         let file = FLACWriter.stream([], blockSizes: blockSizes, total: 0, channels: channels)
         let format = try #require(try Fixtures.parse(file, piece: file.count).format)

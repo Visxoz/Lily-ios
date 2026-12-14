@@ -8,9 +8,10 @@ struct MP4TagsTests {
     private let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]
     private let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 4, 5]
 
-    private func file(_ items: [[UInt8]], layout: MP4Writer.Layout = .init()) throws -> Data {
+    private func file(_ items: [[UInt8]] = [], itemData: [Data] = [], layout: MP4Writer.Layout = .init()) throws -> Data {
         var layout = layout
         layout.items = items
+        layout.itemData = itemData
         return try Fixtures.plainAAC(samples, layout: layout).file
     }
 
@@ -56,8 +57,9 @@ struct MP4TagsTests {
         #expect(try picture(file([gif, MP4Writer.item(MP4.covr, png, type: 14)])) == Data(png))
         #expect(try picture(file([text(MP4.title, "Title"), MP4Writer.item(MP4.covr, jpeg, type: 13)])) == Data(jpeg))
         #expect(try picture(file([gif])) == nil)
-        let large = jpeg + [UInt8](repeating: 0, count: Int(FileTags.largestPicture) - jpeg.count + 1)
-        #expect(try picture(file([MP4Writer.item(MP4.covr, large, type: 13)])) == nil, "over the bound")
+        // Build the oversized cover as Data so debug runs avoid multi-megabyte [UInt8] copies.
+        let large = MP4Writer.itemData(MP4.covr, jpeg, zeroPadding: Int(FileTags.largestPicture) - jpeg.count + 1, type: 13)
+        #expect(try picture(file(itemData: [large])) == nil, "over the bound")
     }
 
     @Test func refusesAFileTheEngineWontPlayWhole() throws {
@@ -65,8 +67,8 @@ struct MP4TagsTests {
         #expect(throws: AudioFailure.damaged) { try read(whole.dropLast()) }
         #expect(throws: AudioFailure.unsupported) { try read(Fixtures.aacMP4(samples)) }
         // A movie past playback's bound, and media data running to the end before the movie
-        let cover = MP4Writer.item(MP4.covr, jpeg + [UInt8](repeating: 0, count: Int(ElementWalker.maxReadLength)))
-        #expect(throws: AudioFailure.damaged) { try read(file([cover])) }
+        let cover = MP4Writer.itemData(MP4.covr, jpeg, zeroPadding: Int(ElementWalker.maxReadLength))
+        #expect(throws: AudioFailure.damaged) { try read(file(itemData: [cover])) }
         let last = try file([], layout: .init(moovLast: true))
         let open = try #require(last.firstRange(of: Data("mdat".utf8)))
         var endless = last
@@ -76,13 +78,17 @@ struct MP4TagsTests {
 
     @Test func aFileCutAnywhereFailsCleanly() throws {
         let data = try file([text(MP4.title, "Title"), MP4Writer.item(MP4.covr, jpeg, type: 13)])
-        for length in 0..<data.count {
-            do {
-                _ = try read(data.prefix(length))
-            } catch {
-                #expect(error is AudioFailure, "cut at \(length)")
+        // One file rewritten for every cut rather than a folder each
+        try Fixtures.onDisk(Data(), named: "Song.m4a") { url in
+            for length in 0..<data.count {
+                try data.prefix(length).write(to: url)
+                do {
+                    _ = try FileTags(reading: url)
+                } catch {
+                    #expect(error is AudioFailure, "cut at \(length)")
+                }
+                _ = FileTags.picture(reading: url)
             }
-            _ = try picture(data.prefix(length))
         }
     }
 }

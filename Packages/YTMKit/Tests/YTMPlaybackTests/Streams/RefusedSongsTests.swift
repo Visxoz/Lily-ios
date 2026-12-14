@@ -69,7 +69,10 @@ struct RefusedSongsTests {
         }
         let chooser = StreamChooser(music: music)
         let pending = Task { try? await chooser.resolve(videoId: "x", wantPremium: false, signedIn: false, quality: .high) }
-        for _ in 0..<1000 where !music.calls.contains("stream x") { await Task.yield() }
+        for _ in 0..<1000 {
+            guard !music.calls.contains("stream x") else { break }
+            await Task.yield()
+        }
         chooser.reset()
         music.release("x")
         _ = await pending.value

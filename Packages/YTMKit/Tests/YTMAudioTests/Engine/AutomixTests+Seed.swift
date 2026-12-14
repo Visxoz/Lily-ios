@@ -212,15 +212,16 @@ extension AutomixTests {
         let rate = Fixtures.rate
         let (period, first) = (60 / 124 * rate, 0.13 * rate)
         let samples = clicks(124, from: 0.13, for: 20)
+        let clicksMeter = metered(samples)
         // 25 ms late, its bar from the third beat, so it lands where the onsets' own grid does with its bar kept
         let late = Automix.Beats(period: period, first: first + 0.025 * rate, downbeat: first + 0.025 * rate + 2 * period)
-        let beats = try #require(analysed(samples, seed: late).beats)
-        let own = try #require(analysed(samples).beats)
+        let beats = try #require(clicksMeter.analysis(seed: late).beats)
+        let own = try #require(clicksMeter.analysis().beats)
         #expect(abs(beats.first - own.first) < 0.001 * rate && seconds(abs(beats.first - first)) < 0.003, "\(beats) against \(own)")
         #expect(beats.period == period && abs((beats.downbeat ?? .nan) - beats.first - 2 * period) < 1e-6, "\(beats)")
         // Half a beat off, further than it moves, so kept
         let off = Automix.Beats(period: period, first: first + period / 2, downbeat: nil)
-        #expect(analysed(samples, seed: off).beats == off)
+        #expect(clicksMeter.analysis(seed: off).beats == off)
         // Over onsets tied to no beat, kept too
         let draw = Fixtures.white(7)
         var scattered = [Float](repeating: 0, count: samples.count)
@@ -233,8 +234,9 @@ extension AutomixTests {
         #expect(analysed(scattered, seed: seed).beats == seed)
         // Its bars agreed on none, so none from the bass either
         let barless = Automix.Beats(period: period, first: first, downbeat: nil)
-        let kept = try #require(analysed(accented(124, 20, 1), seed: barless).beats)
-        #expect(analysed(accented(124, 20, 1)).beats?.downbeat != nil && kept.period == period && kept.downbeat == nil, "\(kept)")
+        let accentedMeter = metered(accented(124, 20, 1))
+        let kept = try #require(accentedMeter.analysis(seed: barless).beats)
+        #expect(accentedMeter.analysis().beats?.downbeat != nil && kept.period == period && kept.downbeat == nil, "\(kept)")
     }
 
     @Test func mergesThreeFrameFlatLogitPlateausIntoOnePeak() {

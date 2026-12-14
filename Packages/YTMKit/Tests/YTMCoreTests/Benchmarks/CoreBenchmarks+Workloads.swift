@@ -185,28 +185,33 @@ enum BenchFixtures {
         return (censored, [donor, donor])
     }
 
-    static func replayDataset() throws -> (ReplayStats, ReplayDays) {
+    static func replayDataset(full: Bool = CoreBench.full) throws -> (ReplayStats, ReplayDays) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         var stats = ReplayStats()
-        let pool = tracks(count: 320)
+        let months = full ? 36 : 3
+        let playsPerMonth = full ? 80 : 10
+        let recentDays = full ? 90 : 7
+        let playsPerDay = full ? 8 : 2
+        let pool = tracks(count: full ? 320 : 40)
         var rng = CoreBench.RNG(seed: 0x1234_5678_9ABC_DEF0)
-        // Populate 36 months and recent 95 daily buckets
+        // Populate 36 months and recent 90 daily buckets in full mode, smaller sample in smoke mode
         let start = Date(timeIntervalSince1970: 1_704_067_200)
-        for monthOffset in 0..<36 {
+        for monthOffset in 0..<months {
             guard let monthDate = calendar.date(byAdding: .month, value: monthOffset, to: start) else { continue }
-            for i in 0..<80 {
+            for i in 0..<playsPerMonth {
                 let track = pool[rng.int(below: pool.count)]
                 let dayDate = calendar.date(byAdding: .day, value: i % 27, to: monthDate) ?? monthDate
                 stats.add(track, plays: 1, seconds: Double(150 + (i % 120)), at: dayDate, calendar: calendar)
             }
         }
-        let latest = calendar.date(byAdding: .day, value: 27, to: calendar.date(byAdding: .month, value: 35, to: start) ?? start) ?? start
-        let from = calendar.date(byAdding: .day, value: -89, to: latest) ?? latest
-        for offset in 0..<90 {
+        let latest = calendar.date(byAdding: .day, value: 27, to: calendar.date(byAdding: .month, value: months - 1, to: start) ?? start) ?? start
+        let from = calendar.date(byAdding: .day, value: -(recentDays - 1), to: latest) ?? latest
+        let recentPool = min(120, pool.count)
+        for offset in 0..<recentDays {
             let dayDate = calendar.date(byAdding: .day, value: offset, to: from) ?? from
-            for _ in 0..<8 {
-                let track = pool[rng.int(below: 120)]
+            for _ in 0..<playsPerDay {
+                let track = pool[rng.int(below: recentPool)]
                 stats.add(track, plays: 1, seconds: 195, at: dayDate, calendar: calendar)
             }
         }
@@ -307,5 +312,13 @@ enum BenchFixtures {
         _result.n = function(s) { return s.split('').reverse().join(''); };
         _result.sig = function(s) { return s.toUpperCase(); };
         """
+    }
+
+    /// Byte `i` is `i &* 131` truncated, which repeats every 256 bytes, so one tile is repeated
+    static func tiledPayload(bytes: Int) -> Data {
+        let tile = (0..<256).map { UInt8(truncatingIfNeeded: $0 &* 131) }
+        var data = Data(capacity: bytes)
+        while data.count < bytes { data.append(contentsOf: tile.prefix(bytes - data.count)) }
+        return data
     }
 }

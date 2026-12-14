@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import Testing
 @testable import YTMAudio
@@ -20,27 +21,48 @@ struct ToneMeterTests {
         Automix.harmony(out: out?.key, next: next?.key)
     }
 
+    /// Cached 48 kHz concert-pitch cadence shared across tests that modify or append to it
+    private static let baseCadence = cadence(cents: 0)
+
     /// C, F, G and C major triads around middle C for two and a half seconds each, sharp by cents and sped up by speed
-    private func cadence(cents: Double, speed: Double = 1, rate: Double = Fixtures.rate) -> [Float] {
-        let chords: [[Double]] = [[60, 64, 67], [60, 65, 69], [59, 62, 67], [60, 64, 67]]
+    private static func cadence(cents: Double, speed: Double = 1, rate: Double = Fixtures.rate) -> [Float] {
+        let chords: [(Double, Double, Double)] = [(60, 64, 67), (60, 65, 69), (59, 62, 67)]
         let length = Int(2.5 * rate)
-        return chords.flatMap { notes in
-            let hz = notes.map { 440 * pow(2, ($0 - 69 + cents / 100) / 12) * speed }
-            return (0..<length).map { n in Float(hz.reduce(0) { $0 + 0.2 * sin(2 * .pi * $1 * Double(n) / rate) }) }
+        var samples = [Float](repeating: 0, count: length * 4)
+        let angular = 2 * Double.pi / rate
+        for (chordIndex, notes) in chords.enumerated() {
+            let w0 = 440 * pow(2, (notes.0 - 69 + cents / 100) / 12) * speed * angular
+            let w1 = 440 * pow(2, (notes.1 - 69 + cents / 100) / 12) * speed * angular
+            let w2 = 440 * pow(2, (notes.2 - 69 + cents / 100) / 12) * speed * angular
+            let base = chordIndex * length
+            for n in 0..<length {
+                let dn = Double(n)
+                samples[base + n] = Float(0.2 * (sin(w0 * dn) + sin(w1 * dn) + sin(w2 * dn)))
+            }
         }
+        // Fourth chord repeats the opening C major triad identically
+        samples.replaceSubrange((3 * length)..<(4 * length), with: samples[0..<length])
+        return samples
+    }
+
+    private func scaled(_ samples: [Float], by factor: Float) -> [Float] {
+        var out = [Float](repeating: 0, count: samples.count)
+        var gain = factor
+        vDSP_vsmul(samples, 1, &gain, &out, 1, vDSP_Length(samples.count))
+        return out
     }
 
     // YouTube's AAC decodes at 44100 Hz and the FFT size follows the rate
     @Test(arguments: [44_100, Fixtures.rate, 96_000])
     func readsADetunedCadencesKeyAndTuning(rate: Double) throws {
-        let tone = try #require(try measured(cadence(cents: 30, rate: rate), rate: rate))
+        let tone = try #require(try measured(Self.cadence(cents: 30, rate: rate), rate: rate))
         let key = try #require(tone.key)
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(rate) Hz \(key)")
         #expect(abs(tone.cents - 30) < 3, "\(rate) Hz \(tone.cents) cents")
     }
 
     @Test func readsASemitoneUpWhenSpedUpByOne() throws {
-        let tone = try #require(try measured(cadence(cents: 30, speed: pow(2, 1.0 / 12))))
+        let tone = try #require(try measured(Self.cadence(cents: 30, speed: pow(2, 1.0 / 12))))
         let key = try #require(tone.key)
         #expect(key.tonic == 1 && !key.minor && key.confident, "\(key)")
         #expect(abs(tone.cents - 30) < 3, "\(tone.cents) cents")
@@ -59,8 +81,15 @@ struct ToneMeterTests {
 
     @Test func leavesHumUnderTheSoundEndOut() throws {
         // 20 s of D sharp quieter than silence after the cadence, as a tail is fed past its sound end
-        let hum = (0..<20 * Int(Fixtures.rate)).map { Float(0.0007 * sin(2 * .pi * 311.13 * Double($0) / Fixtures.rate)) }
-        let key = try #require(try measured(cadence(cents: 0) + hum)?.key)
+        let humFrames = 20 * Int(Fixtures.rate)
+        let base = Self.baseCadence
+        var samples = [Float](repeating: 0, count: base.count + humFrames)
+        samples.replaceSubrange(0..<base.count, with: base)
+        let angular = 2 * Double.pi * 311.13 / Fixtures.rate
+        for n in 0..<humFrames {
+            samples[base.count + n] = Float(0.0007 * sin(angular * Double(n)))
+        }
+        let key = try #require(try measured(samples)?.key)
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
     }
 
@@ -97,12 +126,24 @@ struct ToneMeterTests {
 
     @Test func staysConfidentThroughAQuietFadeOutAndNoiseTail() throws {
         // 15 s of quiet out-of-key wash and hiss 30 dB below the cadence, still above the silence gate
-        let wash = [61.0, 63, 66, 68, 70].map { 440 * pow(2, ($0 - 69) / 12) }
-        let draw = Fixtures.white(1)
-        let tail = (0..<15 * Int(Fixtures.rate)).map { n in
-            Float(wash.reduce(0) { $0 + 0.006 * sin(2 * .pi * $1 * Double(n) / Fixtures.rate) }) + 0.02 * draw()
+        let angular = 2 * Double.pi / Fixtures.rate
+        let w0 = 440 * pow(2, (61.0 - 69) / 12) * angular
+        let w1 = 440 * pow(2, (63.0 - 69) / 12) * angular
+        let w2 = 440 * pow(2, (66.0 - 69) / 12) * angular
+        let w3 = 440 * pow(2, (68.0 - 69) / 12) * angular
+        let w4 = 440 * pow(2, (70.0 - 69) / 12) * angular
+        let tailFrames = 15 * Int(Fixtures.rate)
+        let base = Self.baseCadence
+        var samples = [Float](repeating: 0, count: base.count + tailFrames)
+        samples.replaceSubrange(0..<base.count, with: base)
+        var rng = Fixtures.WhiteNoise(seed: 1)
+        for n in 0..<tailFrames {
+            let dn = Double(n)
+            let tone = Float(0.006 * (sin(w0 * dn) + sin(w1 * dn) + sin(w2 * dn) + sin(w3 * dn) + sin(w4 * dn)))
+            let hiss = 0.02 * rng.next()
+            samples[base.count + n] = tone + hiss
         }
-        let key = try #require(try measured(cadence(cents: 0) + tail)?.key)
+        let key = try #require(try measured(samples)?.key)
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
     }
 
@@ -122,7 +163,7 @@ struct ToneMeterTests {
     }
 
     @Test func ignoresNonFiniteSamples() throws {
-        var samples = cadence(cents: 0)
+        var samples = Self.baseCadence
         samples[samples.count / 2] = .infinity
         let key = try #require(try measured(samples)?.key)
         #expect(key.tonic == 0 && !key.minor && key.confident, "\(key)")
@@ -131,11 +172,11 @@ struct ToneMeterTests {
 
     @Test func staysSafeOnExtremeFiniteSamples() throws {
         // Extreme finite peaks below Float32 square overflow must normalise cleanly without NaN
-        let huge = cadence(cents: 0).map { $0 * 1e17 }
+        let huge = scaled(Self.baseCadence, by: 1e17)
         let tone = try #require(try measured(huge))
         #expect(tone.cents.isFinite && tone.chroma.allSatisfy(\.isFinite))
         #expect(tone.key?.tonic == 0 && tone.key?.minor == false && tone.key?.confident == true)
         // Samples that overflow Float32 inside the FFT magnitude must be ignored safely rather than returning NaN
-        #expect(try measured(cadence(cents: 0).map { $0 * 1e35 }) == nil)
+        #expect(try measured(scaled(Self.baseCadence, by: 1e35)) == nil)
     }
 }

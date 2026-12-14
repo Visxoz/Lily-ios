@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func jsonPlaylist500Tracks() throws {
-        let data = try BenchFixtures.playlistTracksJSON(count: 500)
+        let data = try BenchFixtures.playlistTracksJSON(count: CoreBench.full ? 500 : 50)
         let json = try JSON(data: data)
         let items = json["items"].array
         let report = CoreBench.run("json_playlist_500_tracks", samples: 25, batch: 2, unit: "list") {
@@ -67,7 +67,8 @@ import Testing
     }
 
     @Test func rowSearchColdAndWarm2000() async throws {
-        let sections = BenchFixtures.mixedScriptSections(count: 2_000)
+        // Full 2,000-track corpus when benchmarking, scaled down in smoke mode so routine `swift test` stays fast
+        let sections = BenchFixtures.mixedScriptSections(count: CoreBench.full ? 2_000 : 100)
         let query = try #require(RowQuery("midnight synth"))
         let cold = await CoreBench.runAsync("rowsearch_cold_index_2000", warmup: 2, samples: 11, batch: 1, unit: "index") {
             let search = RowSearch()
@@ -104,7 +105,7 @@ import Testing
     }
 
     @Test func librarySort3000Tracks() {
-        let tracks = BenchFixtures.tracks(count: 3_000)
+        let tracks = BenchFixtures.tracks(count: CoreBench.full ? 3_000 : 120)
         let page = Page(sections: [.tracks(TrackSection(title: "Songs", tracks: tracks, mode: .section))])
         let sort = ListSort(id: "bench", by: .artist, reversed: false)
         let report = CoreBench.run("library_sort_3000_tracks", samples: 15, batch: 1, unit: "sort") {
@@ -116,7 +117,7 @@ import Testing
     }
 
     @Test func blockedHasCheck2000() {
-        let tracks = BenchFixtures.tracks(count: 2_000)
+        let tracks = BenchFixtures.tracks(count: CoreBench.full ? 2_000 : 120)
         let blocked = BenchFixtures.blockedPolicy()
         let report = CoreBench.run("blocked_has_2000_tracks", samples: 25, batch: 5, unit: "scan") {
             var hits = 0
@@ -128,22 +129,29 @@ import Testing
 
     @Test func filterMixedScriptQueue2000() {
         let names = ["Artist", "Beyoncé", "東京", "Земфира", "Pond"]
-        let artists = (0..<1_000).map { ArtistRef(id: "UC\($0)", name: "\(names[$0 % names.count]) \($0)") }
-        let blocked = Blocked(artists: Array(artists.prefix(50)))
-        let tracks = (0..<2_000).map { Track(id: "t\($0)", title: "Song \($0)", artists: [artists[$0 % artists.count]]) }
+        let artistCount = CoreBench.full ? 1_000 : 100
+        let blockedCount = CoreBench.full ? 50 : 10
+        let trackCount = CoreBench.full ? 2_000 : 200
+        let spared = CoreBench.full ? 1_010 : 101
+        let artists = (0..<artistCount).map { ArtistRef(id: "UC\($0)", name: "\(names[$0 % names.count]) \($0)") }
+        let blocked = Blocked(artists: Array(artists.prefix(blockedCount)))
+        let tracks = (0..<trackCount).map { Track(id: "t\($0)", title: "Song \($0)", artists: [artists[$0 % artists.count]]) }
         let report = CoreBench.run("filter_mixed_script_queue_2000", samples: 25, unit: "queue") {
-            let kept = tracks.removingSongs(by: blocked, sparing: 1_010)
+            let kept = tracks.removingSongs(by: blocked, sparing: spared)
             return UInt64(kept.tracks.count + (kept.index ?? 0))
         }
         #expect(report.digest > 0)
     }
 
     @Test func lruCacheChurn1000() {
-        let keys = (0..<2_000).map { "key_\($0)" }
+        let keyCount = CoreBench.full ? 2_000 : 200
+        let limit = CoreBench.full ? 1_000 : 100
+        let steps = CoreBench.full ? 10_000 : 500
+        let keys = (0..<keyCount).map { "key_\($0)" }
         let report = CoreBench.run("lrucache_churn_10k", samples: 21, batch: 1, unit: "10k_ops") {
-            var cache = LRUCache<String, Int>(limit: 1_000)
+            var cache = LRUCache<String, Int>(limit: limit)
             var sum: UInt64 = 0
-            for step in 0..<10_000 {
+            for step in 0..<steps {
                 let key = keys[(step &* 37) % keys.count]
                 if step % 3 == 0 {
                     cache.set(step, for: key)
@@ -190,7 +198,7 @@ import Testing
     }
 
     @Test func httpBody1MBStream() async throws {
-        let payload = Data((0..<(1 << 20)).map { UInt8(truncatingIfNeeded: $0 &* 131) })
+        let payload = BenchFixtures.tiledPayload(bytes: 1 << 20)
         let url = try #require(URL(string: "https://music.youtube.com/bench-body"))
         let session = StubServer<CoreBenchmarks>.session
         let report = try await CoreBench.runAsync("http_body_1mb_stream", warmup: 1, samples: 7, batch: 1, unit: "MB") {
@@ -226,7 +234,7 @@ import Testing
     }
 
     @Test func csvAndM3U8RoundTrip1000() {
-        let tracks = BenchFixtures.tracks(count: 1_000)
+        let tracks = BenchFixtures.tracks(count: CoreBench.full ? 1_000 : 100)
         let csvReport = CoreBench.run("playlist_csv_roundtrip_1000", samples: 15, batch: 1, unit: "1k_rows") {
             let data = PlaylistExport.csv.data(of: tracks)
             let parsed = ImportRow.rows(in: data)
@@ -274,7 +282,7 @@ import Testing
     }
 
     @Test func solverRunnerWarmSolve() async throws {
-        let script = BenchFixtures.largeSolverScript(paddingKB: 250)
+        let script = BenchFixtures.largeSolverScript(paddingKB: CoreBench.full ? 250 : 8)
         let runner = Solver.Runner(idleTimeout: .seconds(60), timeLimit: .seconds(5))
         _ = try await runner.solve(script, n: "warm0", signature: "sig0")
         let report = try await CoreBench.runAsync("solver_runner_warm_solve", warmup: 2, samples: 15, batch: 5, unit: "solve") {

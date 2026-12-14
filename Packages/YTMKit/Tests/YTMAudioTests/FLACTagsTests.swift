@@ -133,18 +133,23 @@ struct FLACTagsTests {
     @Test func aHeadCutAnywhereFailsCleanly() throws {
         let whole = file([(6, [1, 2, 3]), (4, FLACWriter.comments(["TITLE=Title", "ARTIST=Artist"]))])
         let tagged = FLACWriter.rewrapped(whole, audioStart: whole.count, blocks: [(4, FLACWriter.comments(["TITLE=Title"]))], tag: 16)
-        for data in [whole, tagged] {
-            for length in 0..<data.count {
-                do {
-                    _ = try read(data.prefix(length))
-                } catch {
-                    #expect(error is AudioFailure, "cut at \(length)")
+        let pictured = file([(6, FLACWriter.picture(jpeg))])
+        // One file rewritten for every cut rather than a folder each
+        try Fixtures.onDisk(Data(), named: "Song.flac") { url in
+            for data in [whole, tagged] {
+                for length in 0..<data.count {
+                    try data.prefix(length).write(to: url)
+                    do {
+                        _ = try FileTags(reading: url)
+                    } catch {
+                        #expect(error is AudioFailure, "cut at \(length)")
+                    }
                 }
             }
-        }
-        let pictured = file([(6, FLACWriter.picture(jpeg))])
-        for length in 0..<pictured.count {
-            #expect(try picture(pictured.prefix(length)) == nil, "cut at \(length)")
+            for length in 0..<pictured.count {
+                try pictured.prefix(length).write(to: url)
+                #expect(FileTags.picture(reading: url) == nil, "cut at \(length)")
+            }
         }
     }
 }

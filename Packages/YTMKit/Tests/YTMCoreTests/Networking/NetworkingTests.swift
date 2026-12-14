@@ -535,11 +535,13 @@ private final class ChunkStub: URLProtocol {
 
     static let modes = Mutex<[Mode]>([])
     static let stopped = Mutex(0)
+    static let held = Mutex(0)
     static let pendingError = Mutex<HeldChunkError?>(nil)
 
     static func reset(_ modes: [Mode]) {
         self.modes.withLock { $0 = modes }
         stopped.withLock { $0 = 0 }
+        held.withLock { $0 = 0 }
         pendingError.withLock { $0 = nil }
     }
 
@@ -574,6 +576,7 @@ private final class ChunkStub: URLProtocol {
             guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/octet-stream"]) else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: first)
+            Self.held.withLock { $0 += 1 }
         case .chunks(let status, let headers, let parts, let errorAfter):
             var allHeaders = headers
             if allHeaders["Content-Type"] == nil { allHeaders["Content-Type"] = "application/octet-stream" }
@@ -645,8 +648,9 @@ private final class ChunkStub: URLProtocol {
                 break
             }
         }
-        for _ in 0..<50 where ChunkStub.stopped.withLock(\.self) == beforeStops {
-            try await Task.sleep(for: .milliseconds(10))
+        for _ in 0..<250 {
+            if ChunkStub.stopped.withLock(\.self) > beforeStops { break }
+            try await Task.sleep(for: .milliseconds(2))
         }
         #expect(ChunkStub.stopped.withLock(\.self) > beforeStops)
 
@@ -676,8 +680,13 @@ private final class ChunkStub: URLProtocol {
         let headerOverflow = try await HTTP.body(of: URLRequest(url: url), session: session, limit: 5)
         #expect(headerOverflow == nil, "oversized Content-Length aborts early")
 
+        let beforeHeld = ChunkStub.held.withLock(\.self)
         let task = Task { try await HTTP.body(of: URLRequest(url: url), session: session, limit: 100) }
-        try await Task.sleep(for: .milliseconds(25))
+        // Cancel only once the first chunk is in flight rather than racing a fixed sleep
+        for _ in 0..<250 {
+            if ChunkStub.held.withLock(\.self) > beforeHeld { break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }
     }

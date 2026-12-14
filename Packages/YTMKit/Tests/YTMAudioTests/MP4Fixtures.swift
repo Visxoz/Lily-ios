@@ -4,14 +4,31 @@ import Testing
 @testable import YTMAudio
 
 extension Fixtures {
+    private struct M4AKey: Hashable, Sendable {
+        let hash: ContentHash
+        let rate: UInt64
+        let format: AudioFormatID
+    }
+
+    private static let m4aCache = CoalescedCache<M4AKey, Data>()
+
     /// `samples` in both channels as AudioToolbox's own encoder writes AAC or HE-AAC in an `.m4a`, with Apple's gapless note
     static func m4a(_ samples: [Float], rate: Double = 44_100, format: AudioFormatID = kAudioFormatMPEG4AAC) throws -> Data {
-        let stored = AudioStreamBasicDescription(
-            mSampleRate: rate, mFormatID: format, mFormatFlags: 0, mBytesPerPacket: 0,
-            mFramesPerPacket: format == kAudioFormatMPEG4AAC ? 1_024 : 2_048, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
-        )
-        let levels = samples.flatMap { sample in Array(repeating: Int32((sample * 32_767).rounded()) << 16, count: 2) }
-        return try written(levels, as: stored, in: kAudioFileM4AType)
+        let key = M4AKey(hash: sampleHash(samples), rate: rate.bitPattern, format: format)
+        return try m4aCache.value(for: key) {
+            let stored = AudioStreamBasicDescription(
+                mSampleRate: rate, mFormatID: format, mFormatFlags: 0, mBytesPerPacket: 0,
+                mFramesPerPacket: format == kAudioFormatMPEG4AAC ? 1_024 : 2_048, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+            )
+            var levels: [Int32] = []
+            levels.reserveCapacity(samples.count * 2)
+            for sample in samples {
+                let level = Int32((sample * 32_767).rounded()) << 16
+                levels.append(level)
+                levels.append(level)
+            }
+            return try written(levels, as: stored, in: kAudioFileM4AType)
+        }
     }
 
     /// `samples` encoded as AAC in a plain file laid out as `layout` has it, Apple's gapless note giving their
@@ -60,6 +77,8 @@ extension MP4Writer {
         var items: [[UInt8]] = []
         /// QuickTime's meta has no version and flags
         var versionedMeta = true
+        /// Items ahead of `items`, as `Data` so a multi-megabyte one is never copied as `[UInt8]`
+        var itemData: [Data] = []
     }
 
     /// A sample entry around its cookie, AAC's in esds or with `type` alac ALAC's in alac
@@ -89,7 +108,11 @@ extension MP4Writer {
     }
 
     static func movie(scale: UInt32, _ children: [UInt8]) -> [UInt8] {
-        box("moov", box("mvhd", [0, 0, 0, 0] + u32(0) + u32(0) + u32(scale) + [UInt8](repeating: 0, count: 84)) + children)
+        box("moov", movieHeader(scale: scale) + children)
+    }
+
+    static func movieHeader(scale: UInt32) -> [UInt8] {
+        box("mvhd", [0, 0, 0, 0] + u32(0) + u32(0) + u32(scale) + [UInt8](repeating: 0, count: 84))
     }
 
     /// `packets` of 1,024 frames at 44.1 kHz in a plain file
@@ -102,11 +125,17 @@ extension MP4Writer {
         }
         var media: [UInt8] = []
         var starts: [Int] = []
-        for (index, count) in counts.enumerated() {
-            media += [UInt8](repeating: 0, count: layout.gap)
+        starts.reserveCapacity(counts.count)
+        var first = 0
+        for count in counts {
+            if layout.gap > 0 {
+                media.append(contentsOf: repeatElement(0, count: layout.gap))
+            }
             starts.append(media.count)
-            let first = counts.prefix(index).reduce(0, +)
-            media += packets[first..<first + count].joined()
+            for packet in packets[first..<first + count] {
+                media.append(contentsOf: packet)
+            }
+            first += count
         }
         let runs = counts.indices.filter { $0 == 0 || counts[$0] != counts[$0 - 1] }
         let chunking = u32(UInt32(runs.count)) + runs.flatMap { u32(UInt32($0 + 1)) + u32(UInt32(counts[$0])) + u32(1) }
@@ -115,29 +144,80 @@ extension MP4Writer {
             ?? u32(1) + u32(UInt32(packets.count)) + u32(delta)
         let sizes = layout.uniform ? u32(UInt32(packets[0].count)) + u32(UInt32(packets.count))
             : u32(0) + u32(UInt32(packets.count)) + packets.flatMap { u32(UInt32($0.count)) }
-        let meta = (layout.versionedMeta ? [0, 0, 0, 0] : []) + box("hdlr", [UInt8](repeating: 0, count: 8) + Array("mdirappl".utf8)
-            + [UInt8](repeating: 0, count: 9)) + box("ilst", Array(layout.items.joined()))
-        let items = layout.items.isEmpty ? [] : box("udta", box("meta", meta))
+        let hasItems = !layout.items.isEmpty || !layout.itemData.isEmpty
+        let hdlr = hasItems ? box("hdlr", [UInt8](repeating: 0, count: 8) + Array("mdirappl".utf8) + [UInt8](repeating: 0, count: 9)) : []
+        let ilstBodyCount = layout.items.reduce(0) { $0 + $1.count } + layout.itemData.reduce(0) { $0 + $1.count }
+        let ilstCount = 8 + ilstBodyCount
+        let metaBodyCount = (layout.versionedMeta ? 4 : 0) + hdlr.count + ilstCount
+        let metaCount = 8 + metaBodyCount
+        let udtaCount = hasItems ? 8 + metaCount : 0
         let other = layout.otherTrack ? track(box("text", []), scale: 1_000, duration: 0, handler: "text") : []
-        func movie(at base: Int) -> [UInt8] {
-            let offsets = starts.flatMap { layout.wide ? u64(UInt64(base + $0)) : u32(UInt32(base + $0)) }
+        let mvhd = movieHeader(scale: 44_100)
+        func sound(at base: Int) -> [UInt8] {
+            var offsets: [UInt8] = []
+            offsets.reserveCapacity(starts.count * (layout.wide ? 8 : 4))
+            for start in starts {
+                offsets.append(contentsOf: layout.wide ? u64(UInt64(base + start)) : u32(UInt32(base + start)))
+            }
             let tables = box("stts", [0, 0, 0, 0] + times) + box("stsc", [0, 0, 0, 0] + chunking) + box("stsz", [0, 0, 0, 0] + sizes)
                 + box(layout.wide ? "co64" : "stco", [0, 0, 0, 0] + u32(UInt32(starts.count)) + offsets)
-            let sound = track(entry, tables: tables, scale: UInt32(layout.scale), duration: UInt32(packets.count) * delta, edits: layout.edits)
-            return MP4Writer.movie(scale: 44_100, other + sound + items)
+            return track(entry, tables: tables, scale: UInt32(layout.scale), duration: UInt32(packets.count) * delta, edits: layout.edits)
         }
         let head = box("ftyp", Array("M4A ".utf8) + [0, 0, 0, 0] + Array("M4A mp42isom".utf8))
         let data = box("mdat", media)
+        // Measure moov without materialising potentially multi-megabyte metadata boxes.
+        let base = layout.moovLast ? head.count + 8 : head.count + 8 + mvhd.count + other.count + sound(at: 0).count + udtaCount + 8
+        let trackBytes = sound(at: base)
+        let moovBodyCount = mvhd.count + other.count + trackBytes.count + udtaCount
+        var result = Data()
+        result.reserveCapacity(head.count + 8 + moovBodyCount + data.count)
+        result.append(contentsOf: head)
         if layout.moovLast {
-            return Data(head + data + movie(at: head.count + 8))
+            result.append(contentsOf: data)
         }
-        return Data(head + movie(at: head.count + movie(at: 0).count + 8) + data)
+        result.append(contentsOf: u32(UInt32(moovBodyCount + 8)))
+        result.append(contentsOf: "moov".utf8)
+        result.append(contentsOf: mvhd)
+        result.append(contentsOf: other)
+        result.append(contentsOf: trackBytes)
+        // Stream udta/meta/ilst headers and item payloads straight into `result` to avoid multi-megabyte copies.
+        if hasItems {
+            result.append(contentsOf: u32(UInt32(udtaCount)))
+            result.append(contentsOf: "udta".utf8)
+            result.append(contentsOf: u32(UInt32(metaCount)))
+            result.append(contentsOf: "meta".utf8)
+            if layout.versionedMeta {
+                result.append(contentsOf: [0, 0, 0, 0])
+            }
+            result.append(contentsOf: hdlr)
+            result.append(contentsOf: u32(UInt32(ilstCount)))
+            result.append(contentsOf: "ilst".utf8)
+            for item in layout.itemData {
+                result.append(item)
+            }
+            for item in layout.items {
+                result.append(contentsOf: item)
+            }
+        }
+        if !layout.moovLast {
+            result.append(contentsOf: data)
+        }
+        return result
     }
 
     /// An item of `value`, its type 1 UTF-8 text, 13 JPEG and 14 PNG
     static func item(_ code: UInt32, _ value: [UInt8], type: UInt32 = 1) -> [UInt8] {
-        let data = box("data", u32(type) + u32(0) + value)
-        return u32(UInt32(data.count + 8)) + u32(code) + data
+        Array(itemData(code, value, type: type))
+    }
+
+    /// An item of `value` then `zeroPadding` zero bytes, as `Data` so a multi-megabyte one is never copied as `[UInt8]`
+    static func itemData(_ code: UInt32, _ value: [UInt8], zeroPadding: Int = 0, type: UInt32 = 1) -> Data {
+        let size = UInt32(value.count + zeroPadding + 16)
+        var result = Data(capacity: Int(size) + 8)
+        result.append(contentsOf: u32(size + 8) + u32(code) + u32(size) + Array("data".utf8) + u32(type) + u32(0) + value)
+        // Growing `count` fills with zeros
+        result.count += zeroPadding
+        return result
     }
 
     /// A freeform item, as taggers write ReplayGain

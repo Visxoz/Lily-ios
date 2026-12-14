@@ -8,11 +8,14 @@ struct DecodableFile {
     let file: FileHandle
     let state: PacketDecoder.SourceState
 
-    init(_ data: Data) throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    /// `data` parsed in one call and written to `scratch`, which the caller reuses, else to a temporary file
+    init(_ data: Data, at scratch: URL? = nil) throws {
+        let url = scratch ?? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try data.write(to: url)
         file = try FileHandle(forReadingFrom: url)
-        try FileManager.default.removeItem(at: url)
+        if scratch == nil {
+            try FileManager.default.removeItem(at: url)
+        }
         let source = try data.withUnsafeBytes { try PacketSources.make(sniffing: $0) }
         try data.withUnsafeBytes { try source.parse($0) }
         self.source = source
@@ -40,15 +43,35 @@ struct DecodableFile {
 
 /// The shift of `signal` against `reference` that matches best, within `search` frames.
 func bestLag(_ signal: ArraySlice<Float>, in reference: [Float], at start: Int, search: Int = 200) -> Int {
-    (-search...search).min { a, b in
-        mismatch(signal, reference, start + a) < mismatch(signal, reference, start + b)
-    } ?? 0
-}
-
-private func mismatch(_ signal: ArraySlice<Float>, _ reference: [Float], _ start: Int) -> Float {
-    zip(signal.indices, signal).reduce(0) { total, pair in
-        let index = start + pair.0 - signal.startIndex
-        return total + (reference.indices.contains(index) ? abs(pair.1 - reference[index]) : 1)
+    signal.withUnsafeBufferPointer { sig in
+        reference.withUnsafeBufferPointer { ref in
+            let count = sig.count
+            let refCount = ref.count
+            guard let sigBase = sig.baseAddress, let refBase = ref.baseAddress else { return -search }
+            var best = -search
+            var bestScore = Float.infinity
+            // Sums in index order, 1 for each frame outside `reference`; a partial sum only grows, so stopping at the best is safe
+            for lag in -search...search {
+                let offset = start + lag
+                let lo = min(max(0, -offset), count)
+                let hi = max(lo, min(count, refCount - offset))
+                var total = Float(lo)
+                var i = lo
+                while i < hi && total < bestScore {
+                    total += abs(sigBase[i] - refBase[offset + i])
+                    i += 1
+                }
+                while i < count && total < bestScore {
+                    total += 1
+                    i += 1
+                }
+                if total < bestScore {
+                    bestScore = total
+                    best = lag
+                }
+            }
+            return best
+        }
     }
 }
 

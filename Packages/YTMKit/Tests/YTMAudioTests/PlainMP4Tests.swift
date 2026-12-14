@@ -154,14 +154,16 @@ struct PlainMP4Tests {
     @Test func survivesAnyByteOfItsMovieOverwritten() throws {
         let data = try Fixtures.plainAAC(Fixtures.signal(frames: 4_096), layout: .init(items: [MP4Writer.item(MP4.title, Array("Title".utf8))])).file
         let movie = try #require(data.firstRange(of: Data("moov".utf8)))
-        for index in movie.lowerBound..<data.count {
-            var file = data
+        var file = data
+        for index in movie.lowerBound..<file.count {
+            let original = file[index]
             file[index] = 0xFF
             do {
                 _ = try Fixtures.parse(file, piece: 64)
             } catch {
                 #expect(error is AudioFailure)
             }
+            file[index] = original
         }
     }
 }

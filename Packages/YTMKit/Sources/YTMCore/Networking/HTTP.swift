@@ -173,6 +173,7 @@ package enum HTTP {
     /// once its turn comes, and `answered` sees every answer.
     static func data(
         for request: URLRequest, session: URLSession = api, retries: Int = 0, refusals: Refusals? = nil,
+        retryDelay: (Int) -> Duration = HTTP.retryDelay(after:),
         sign: (inout URLRequest) async -> Void = { _ in },
         answered: (HTTPURLResponse) async -> Void = { _ in }
     ) async throws -> (Data, HTTPURLResponse) {
@@ -196,7 +197,7 @@ package enum HTTP {
             } catch let error as URLError {
                 guard attempt < retries, error.code == .timedOut else { throw surfaced(error) }
             }
-            try await Task.sleep(for: retryDelay(after: attempt))
+            try await Task.sleep(for: retryDelay(attempt))
             attempt += 1
         }
     }

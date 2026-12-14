@@ -3,13 +3,18 @@ import Testing
 @testable import YTMAudio
 
 struct AutomixAnalysesTests {
-    private func bothWindows() -> AutomixAnalyses {
+    /// Cached once so Codable, version and merge tests avoid re-synthesising and re-metering 32 s of audio each time
+    private static let cachedBothWindows: AutomixAnalyses = {
         let tone = Automix.Tone(chroma: Automix.Tone.major, cents: 12)
         let tail = analysed(clicks(120, from: 0, for: 20), voice: .sung(first: 0, last: 48_000), tone: tone)
         var kept = AutomixAnalyses()
         kept.intro = analysed(clicks(120, from: 0.1, for: 12), voice: .unsung)
         kept.tail = .init(end: Int64(tail.frames), analysis: tail)
         return kept
+    }()
+
+    private func bothWindows() -> AutomixAnalyses {
+        Self.cachedBothWindows
     }
 
     @Test func readsBackTheAnalysesKept() throws {

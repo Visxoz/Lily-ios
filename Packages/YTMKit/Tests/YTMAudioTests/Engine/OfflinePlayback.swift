@@ -3,14 +3,56 @@ import Synchronization
 @testable import YTMAudio
 
 private final class EventLog: Sendable {
-    let events = Mutex<[AudioEvent]>([])
+    private struct State {
+        var events: [AudioEvent] = []
+        var flushes: [CheckedContinuation<Void, Never>] = []
+        var finished = false
+    }
+
+    private let state = Mutex(State())
+
+    var events: [AudioEvent] { state.withLock(\.events) }
+
+    func append(_ event: AudioEvent) {
+        state.withLock { $0.events.append(event) }
+    }
+
+    func finishFlush() {
+        let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.flushes.isEmpty ? nil : state.flushes.removeFirst()
+        }
+        waiter?.resume()
+    }
+
+    func close() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.finished = true
+            defer { state.flushes.removeAll() }
+            return state.flushes
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+
+    func enqueueFlush(_ yieldFence: () -> Void) async {
+        await withCheckedContinuation { continuation in
+            let alreadyFinished = state.withLock { state -> Bool in
+                if state.finished { return true }
+                state.flushes.append(continuation)
+                yieldFence()
+                return false
+            }
+            if alreadyFinished { continuation.resume() }
+        }
+    }
 }
 
 /// The engine rendering offline, faster than real time, with every event it sends.
 final class OfflinePlayback: Sendable {
+    private static let flushSession = UInt64.max
     let engine: PlaybackEngine
     let rate: Double
     private let cacheDirectory: URL
+    private let sink: AsyncStream<PlaybackEngine.Stamped>.Continuation
     private let received = EventLog()
     private let relay: Task<Void, Never>
 
@@ -22,18 +64,25 @@ final class OfflinePlayback: Sendable {
     init(source: any ByteSource, rate: Double = Fixtures.rate) {
         self.rate = rate
         let (stream, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)
+        self.sink = sink
         let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-offline-\(UUID().uuidString)")
         cacheDirectory = directory
         let cache = AudioCache.Location(directory: directory, limit: 64 << 20)
         engine = PlaybackEngine(output: .offline(sampleRate: rate), source: source, cache: cache, events: sink)
         relay = Task { [received] in
             for await stamped in stream {
-                received.events.withLock { $0.append(stamped.event) }
+                if stamped.session == Self.flushSession {
+                    received.finishFlush()
+                } else {
+                    received.append(stamped.event)
+                }
             }
+            received.close()
         }
     }
 
     deinit {
+        sink.finish()
         relay.cancel()
         let directory = cacheDirectory
         engine.send {
@@ -60,7 +109,7 @@ final class OfflinePlayback: Sendable {
         )
     }
 
-    var events: [AudioEvent] { received.events.withLock { $0 } }
+    var events: [AudioEvent] { received.events }
 
     /// Pins first, as offline the clock moves only when pinned
     func pinnedPosition() async -> Double {
@@ -78,7 +127,7 @@ final class OfflinePlayback: Sendable {
 
     /// The left channel of `seconds` rendered.
     func render(seconds: Double) async -> [Float] {
-        await renderBoth(seconds: seconds).left
+        await render(seconds: seconds, stereo: false).left
     }
 
     /// Frames the sound unit's limiter holds back, so what a command changes reaches a render this late.
@@ -91,31 +140,76 @@ final class OfflinePlayback: Sendable {
 
     /// Both channels of `seconds` rendered, each piece once the engine has sound ahead of it.
     func renderBoth(seconds: Double) async -> (left: [Float], right: [Float]) {
+        await render(seconds: seconds, stereo: true)
+    }
+
+    private func render(seconds: Double, stereo: Bool) async -> (left: [Float], right: [Float]) {
+        let target = Int(seconds * rate)
+        let aligned = ((max(target, 0) + 1_023) / 1_024) * 1_024
         var out: (left: [Float], right: [Float]) = ([], [])
-        while out.left.count < Int(seconds * rate) {
-            for _ in 0..<500 where !(await state(Self.ready)) {
-                try? await Task.sleep(for: .milliseconds(1))
-            }
-            let piece = await state(Self.piece)
+        out.left.reserveCapacity(aligned)
+        if stereo { out.right.reserveCapacity(aligned) }
+        while out.left.count < target {
+            let piece = await nextPiece(stereo: stereo)
             out.left += piece.left
-            out.right += piece.right
+            if stereo { out.right += piece.right }
+        }
+        // Drain any events already yielded to `AsyncStream` so `playback.events` is up to date on return.
+        await received.enqueueFlush {
+            sink.yield(PlaybackEngine.Stamped(session: Self.flushSession, event: .finished))
         }
         return out
     }
 
+    private func nextPiece(stereo: Bool) async -> (left: [Float], right: [Float]) {
+        for _ in 0..<5_000 {
+            if let piece = await state({ Self.pieceIfReady($0, stereo: stereo) }) {
+                return piece
+            }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return await state { Self.piece($0, stereo: stereo) }
+    }
+
     /// Both channels of the next 1,024 frames, silent if the render failed.
     static func piece(_ engine: isolated PlaybackEngine) -> (left: [Float], right: [Float]) {
+        piece(engine, stereo: true)
+    }
+
+    private static func pieceIfReady(_ engine: isolated PlaybackEngine, stereo: Bool) -> (left: [Float], right: [Float])? {
+        guard ready(engine) else { return nil }
+        return piece(engine, stereo: stereo)
+    }
+
+    private static func piece(_ engine: isolated PlaybackEngine, stereo: Bool) -> (left: [Float], right: [Float]) {
+        let frames: AVAudioFrameCount = 1_024
+        let count = Int(frames)
         let format = engine.graph.engine.manualRenderingFormat
-        guard engine.graph.engine.isRunning, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1_024),
-              (try? engine.graph.engine.renderOffline(1_024, to: buffer)) != nil, let channels = buffer.floatChannelData,
+        guard engine.graph.engine.isRunning, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              (try? engine.graph.engine.renderOffline(frames, to: buffer)) != nil, let channels = buffer.floatChannelData,
               buffer.format.channelCount == 2
-        else { return ([Float](repeating: 0, count: 1_024), [Float](repeating: 0, count: 1_024)) }
-        let frames = Int(buffer.frameLength)
-        return (Array(UnsafeBufferPointer(start: channels[0], count: frames)), Array(UnsafeBufferPointer(start: channels[1], count: frames)))
+        else { return ([Float](repeating: 0, count: count), stereo ? [Float](repeating: 0, count: count) : []) }
+        let rendered = Int(buffer.frameLength)
+        let left = Array(UnsafeBufferPointer(start: channels[0], count: rendered))
+        let right = stereo ? Array(UnsafeBufferPointer(start: channels[1], count: rendered)) : []
+        return (left, right)
     }
 
     private static func ready(_ engine: isolated PlaybackEngine) -> Bool {
         guard let producing = engine.producing, !engine.paused, !engine.awaitingNext else { return true }
-        return engine.playerRunning && (engine.aheadFrames >= 4_096 || producing.finished || engine.fade != nil)
+        guard engine.playerRunning else { return false }
+        let rendered: Int64
+        if let nodeTime = engine.graph.player.lastRenderTime, nodeTime.isSampleTimeValid || nodeTime.isHostTimeValid,
+           let time = engine.graph.player.playerTime(forNodeTime: nodeTime) {
+            rendered = time.sampleTime
+        } else {
+            rendered = 0
+        }
+        // Wait for AVAudioPlayerNode's async `.dataRendered` callback before pulling further ahead.
+        if let first = engine.scheduled.first, rendered >= first.start + Int64(first.frames) {
+            return false
+        }
+        let unrendered = engine.playerFrames - rendered
+        return (engine.aheadFrames >= 4_096 && unrendered >= 4_096) || producing.finished || engine.fade != nil
     }
 }

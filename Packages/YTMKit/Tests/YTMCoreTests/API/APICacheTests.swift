@@ -274,6 +274,13 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func inFlightCoalescingSharesAndroidLyricsAndRatingNextLookups() async throws {
+        /// Waits until a spawned task starts, then long enough for it to join inside APICache's private `Joined` actor
+        func waitForJoin(_ started: AsyncStream<Void>) async throws {
+            var iterator = started.makeAsyncIterator()
+            _ = await iterator.next()
+            try await Task.sleep(for: .milliseconds(45))
+        }
+
         let cache = APICache()
         let timed = Lyrics(lines: ["Hello"], starts: [1], ends: [2], source: "Source: Musixmatch")
 
@@ -286,14 +293,16 @@ import Testing
                 return .resolved(timed)
             }
         }
-        while await androidGate.runs == 0 { await Task.yield() }
+        await androidGate.waitUntilEntered()
+        let (androidJoined, markAndroidJoined) = AsyncStream.makeStream(of: Void.self)
         let secondAndroid = Task {
-            try await cache.coalesceAndroidLyrics(for: "MPLYt_coal") {
+            markAndroidJoined.yield()
+            return try await cache.coalesceAndroidLyrics(for: "MPLYt_coal") {
                 await androidGate.enter()
                 return .resolved(timed)
             }
         }
-        try await Task.sleep(for: .milliseconds(45))
+        try await waitForJoin(androidJoined)
         firstAndroid.cancel()
         await #expect(throws: CancellationError.self) { try await firstAndroid.value }
         await androidGate.open()
@@ -311,14 +320,16 @@ import Testing
                 return (.like, .some("MPLYt_join"))
             }
         }
-        while await ratingGate.runs == 0 { await Task.yield() }
+        await ratingGate.waitUntilEntered()
+        let (ratingJoined, markRatingJoined) = AsyncStream.makeStream(of: Void.self)
         let joinedLyrics = Task {
-            try await cache.coalesceLyricsBrowseId(for: "vidJoin") {
+            markRatingJoined.yield()
+            return try await cache.coalesceLyricsBrowseId(for: "vidJoin") {
                 await lyricsGate.enter()
                 return "MPLYt_fallback"
             }
         }
-        try await Task.sleep(for: .milliseconds(45))
+        try await waitForJoin(ratingJoined)
         await ratingGate.open()
         #expect(try await ratingTask.value == .like)
         #expect(try await joinedLyrics.value == "MPLYt_join")
@@ -334,7 +345,7 @@ import Testing
                 return (.like, nil)
             }
         }
-        while await oldAccountGate.runs == 0 { await Task.yield() }
+        await oldAccountGate.waitUntilEntered()
         cache.clearAccountState()
         #expect(try await cache.coalesceRating(for: "vidSwap") { (.dislike, nil) } == .dislike)
         await oldAccountGate.open()
@@ -350,14 +361,16 @@ import Testing
                 throw YTMError(.notSignedIn, "signed out")
             }
         }
-        while await failGate.runs == 0 { await Task.yield() }
+        await failGate.waitUntilEntered()
+        let (failJoined, markFailJoined) = AsyncStream.makeStream(of: Void.self)
         let fallbackLyrics = Task {
-            try await cache.coalesceLyricsBrowseId(for: "vidFail") {
+            markFailJoined.yield()
+            return try await cache.coalesceLyricsBrowseId(for: "vidFail") {
                 await fallbackGate.enter()
                 return "MPLYt_own"
             }
         }
-        try await Task.sleep(for: .milliseconds(45))
+        try await waitForJoin(failJoined)
         await failGate.open()
         await #expect(throws: YTMError.self) { try await failingRating.value }
         #expect(try await fallbackLyrics.value == "MPLYt_own")
@@ -373,14 +386,16 @@ import Testing
                 return (.dislike, .some("MPLYt_kept"))
             }
         }
-        while await cancelRatingGate.runs == 0 { await Task.yield() }
+        await cancelRatingGate.waitUntilEntered()
+        let (cancelJoined, markCancelJoined) = AsyncStream.makeStream(of: Void.self)
         let survivingLyrics = Task {
-            try await cache.coalesceLyricsBrowseId(for: "vidCancel") {
+            markCancelJoined.yield()
+            return try await cache.coalesceLyricsBrowseId(for: "vidCancel") {
                 await unusedFallback.enter()
                 return "MPLYt_fallback"
             }
         }
-        try await Task.sleep(for: .milliseconds(45))
+        try await waitForJoin(cancelJoined)
         cancellingRating.cancel()
         await #expect(throws: CancellationError.self) { try await cancellingRating.value }
         await cancelRatingGate.open()
@@ -396,14 +411,16 @@ import Testing
                 return "MPLYt_two"
             }
         }
-        while await browseGate.runs == 0 { await Task.yield() }
+        await browseGate.waitUntilEntered()
+        let (browseJoined, markBrowseJoined) = AsyncStream.makeStream(of: Void.self)
         let secondBrowse = Task {
-            try await cache.coalesceLyricsBrowseId(for: "vidTwo") {
+            markBrowseJoined.yield()
+            return try await cache.coalesceLyricsBrowseId(for: "vidTwo") {
                 await browseGate.enter()
                 return "MPLYt_two"
             }
         }
-        try await Task.sleep(for: .milliseconds(45))
+        try await waitForJoin(browseJoined)
         firstBrowse.cancel()
         await #expect(throws: CancellationError.self) { try await firstBrowse.value }
         await browseGate.open()
@@ -511,11 +528,19 @@ private actor CallGate {
     private(set) var runs = 0
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var entered: [CheckedContinuation<Void, Never>] = []
 
     func enter() async {
         runs += 1
+        for waiter in entered { waiter.resume() }
+        entered = []
         guard !isOpen else { return }
         await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func waitUntilEntered() async {
+        guard runs == 0 else { return }
+        await withCheckedContinuation { entered.append($0) }
     }
 
     func open() {

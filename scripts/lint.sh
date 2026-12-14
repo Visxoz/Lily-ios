@@ -12,6 +12,8 @@ report=$(xcrun swift-format lint --recursive --parallel $swift 2>&1) || { print 
 problems=$(
   print -r -- $report | grep -E "\[($rules)\]" || :
   grep -rnE '\b(TODO|FIXME)\b' $swift || :
+  # CI runs swift test --disable-xctest; forbid XCTest imports so nothing is silently skipped.
+  grep -rnE '^\s*import\s+XCTest\b' Packages/YTMKit/Tests || :
   # Untranslated, empty, stale or missing plural forms
   jq -r --argjson forms '{"en":"one other","tr":"one other","de":"one other","es":"many one other","pt":"many one other",
     "fr":"many one other","it":"many one other","ja":"other","ko":"other","zh-Hans":"other","ru":"few many one other"}' '

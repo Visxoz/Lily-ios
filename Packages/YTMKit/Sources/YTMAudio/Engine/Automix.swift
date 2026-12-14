@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import os
 
@@ -162,54 +163,138 @@ enum Automix {
 
     /// Measures each hop's energy as frames are decoded, so no samples are kept
     struct Meter {
+        /// Immutable cascaded 1-pole biquad setups cached per sample rate so copied meters share them without lifetime ownership
+        private struct BandSetups: @unchecked Sendable {
+            let low: vDSP_biquad_Setup
+            let high: vDSP_biquad_Setup
+        }
+
+        private static let cachedSetups = OSAllocatedUnfairLock<[UInt64: BandSetups]>(initialState: [:])
+
         private let rate: Double
         private let hop: Int
         private let invHop: Float
+        private let setups: BandSetups?
         private(set) var frames = 0
-        private var bands: Lows
+        /// Value-typed delay buffers (2 * 2 + 2 = 6 floats each) so copying a meter never shares filter state
+        private var lowDelay: (Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0)
+        private var highDelay: (Float, Float, Float, Float, Float, Float) = (0, 0, 0, 0, 0, 0)
         /// Running sums of each hop's energy, whole, bass and highs, so a stretch's mean is two lookups, in Double so
         /// a quiet stretch after a loud one keeps its precision
         private var all: [Double] = [0]
         private var low: [Double] = [0]
         private var high: [Double] = [0]
-        private var sums: (all: Float, low: Float, high: Float) = (0, 0, 0)
+        /// Buffers partial hops so `vDSP_svesq` reduces identical hop-sized blocks regardless of chunking
+        private var pending: [Float]
         private var inHop = 0
 
         init(rate: Double, frames capacity: Int) {
             self.rate = rate
             hop = max(Int(rate) / hopsPerSecond, 1)
             invHop = 1 / Float(hop)
-            bands = Lows(hz: (bassHz, highHz), rate: rate)
+            setups = Self.sharedSetups(rate: rate)
+            pending = [Float](repeating: 0, count: hop)
             all.reserveCapacity(capacity / hop + 1)
             low.reserveCapacity(capacity / hop + 1)
             high.reserveCapacity(capacity / hop + 1)
         }
 
+        private static func sharedSetups(rate: Double) -> BandSetups? {
+            cachedSetups.withLock { cache in
+                let key = rate.bitPattern
+                if let existing = cache[key] { return existing }
+                let cLow = Double(Lows.pole(hz: bassHz, rate: rate))
+                let cHigh = Double(Lows.pole(hz: highHz, rate: rate))
+                // Each section is one of `Lows.step`'s one-pole stages, so the cascade equals it to within float rounding
+                let lowCoeffs: [Double] = [cLow, 0, 0, cLow - 1, 0, cLow, 0, 0, cLow - 1, 0]
+                let highCoeffs: [Double] = [cHigh, 0, 0, cHigh - 1, 0, cHigh, 0, 0, cHigh - 1, 0]
+                guard let low = vDSP_biquad_CreateSetup(lowCoeffs, 2) else { return nil }
+                guard let high = vDSP_biquad_CreateSetup(highCoeffs, 2) else {
+                    vDSP_biquad_DestroySetup(low)
+                    return nil
+                }
+                let made = BandSetups(low: low, high: high)
+                cache[key] = made
+                return made
+            }
+        }
+
+        private static func flush(_ delay: UnsafeMutablePointer<Float>) {
+            let limit = Automix.denormal
+            if abs(delay[0]) < limit { delay[0] = 0 }
+            if abs(delay[1]) < limit { delay[1] = 0 }
+            if abs(delay[2]) < limit { delay[2] = 0 }
+            if abs(delay[3]) < limit { delay[3] = 0 }
+            if abs(delay[4]) < limit { delay[4] = 0 }
+            if abs(delay[5]) < limit { delay[5] = 0 }
+        }
+
         /// Feeds pre-mixed mono samples so `Track.Meters` only downmixes each decoded chunk once
         mutating func add(mono: UnsafePointer<Float>, count: Int) {
-            var (bands, sums, inHop) = (self.bands, self.sums, self.inHop)
-            var done = 0
-            while done < count {
-                let run = min(count - done, hop - inHop)
-                for frame in done..<(done + run) {
-                    let x = mono[frame]
-                    let filtered = bands.step(SIMD2<Float>(repeating: x))
-                    let highs = x - filtered.y
-                    sums.all += x * x
-                    sums.low += filtered.x * filtered.x
-                    sums.high += highs * highs
-                }
-                done += run
-                inHop += run
-                if inHop == hop {
-                    bands.flush()
-                    all.append(all[all.count - 1] + Double(sums.all * invHop))
-                    low.append(low[low.count - 1] + Double(sums.low * invHop))
-                    high.append(high[high.count - 1] + Double(sums.high * invHop))
-                    (sums, inHop) = ((0, 0, 0), 0)
+            guard count > 0 else { return }
+            var (lowDelay, highDelay, inHop) = (self.lowDelay, self.highDelay, self.inHop)
+            let (hop, invHop, setups) = (self.hop, self.invHop, self.setups)
+            let n = vDSP_Length(hop)
+            withUnsafeTemporaryAllocation(of: Float.self, capacity: hop) { scratch in
+                guard let buf = scratch.baseAddress else { return }
+                withUnsafeMutablePointer(to: &lowDelay) { lowRaw in
+                    withUnsafeMutablePointer(to: &highDelay) { highRaw in
+                        lowRaw.withMemoryRebound(to: Float.self, capacity: 6) { lowPtr in
+                            highRaw.withMemoryRebound(to: Float.self, capacity: 6) { highPtr in
+                                func consumeHop(_ src: UnsafePointer<Float>) {
+                                    var (eAll, eLow, eHigh): (Float, Float, Float) = (0, 0, 0)
+                                    vDSP_svesq(src, 1, &eAll, n)
+                                    // A failed setup only silences the bands, so level and hop indices stay whole
+                                    if let setups {
+                                        vDSP_biquad(setups.low, lowPtr, src, 1, buf, 1, n)
+                                        vDSP_svesq(buf, 1, &eLow, n)
+                                        vDSP_biquad(setups.high, highPtr, src, 1, buf, 1, n)
+                                        // vDSP_vsub(B, A, C) sets C = A - B, so buf becomes src minus its low-pass, the highs
+                                        vDSP_vsub(buf, 1, src, 1, buf, 1, n)
+                                        vDSP_svesq(buf, 1, &eHigh, n)
+                                        Self.flush(lowPtr)
+                                        Self.flush(highPtr)
+                                    }
+                                    all.append(all[all.count - 1] + Double(eAll * invHop))
+                                    low.append(low[low.count - 1] + Double(eLow * invHop))
+                                    high.append(high[high.count - 1] + Double(eHigh * invHop))
+                                }
+
+                                var done = 0
+                                if inHop > 0 {
+                                    let run = min(count, hop - inHop)
+                                    pending.withUnsafeMutableBufferPointer { dst in
+                                        guard let base = dst.baseAddress else { return }
+                                        (base + inHop).update(from: mono, count: run)
+                                    }
+                                    done += run
+                                    inHop += run
+                                    if inHop == hop {
+                                        pending.withUnsafeBufferPointer { src in
+                                            guard let base = src.baseAddress else { return }
+                                            consumeHop(base)
+                                        }
+                                        inHop = 0
+                                    }
+                                }
+                                while count - done >= hop {
+                                    consumeHop(mono + done)
+                                    done += hop
+                                }
+                                let remaining = count - done
+                                if remaining > 0 {
+                                    pending.withUnsafeMutableBufferPointer { dst in
+                                        guard let base = dst.baseAddress else { return }
+                                        base.update(from: mono + done, count: remaining)
+                                    }
+                                    inHop = remaining
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            (self.bands, self.sums, self.inHop) = (bands, sums, inHop)
+            (self.lowDelay, self.highDelay, self.inHop) = (lowDelay, highDelay, inHop)
             frames += count
         }
 

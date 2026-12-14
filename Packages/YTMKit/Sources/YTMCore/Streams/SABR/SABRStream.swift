@@ -7,6 +7,7 @@ import Synchronization
 final class SABRStream: Sendable {
     typealias Transport = @Sendable (URLRequest) -> AsyncThrowingStream<Data, any Error>
     typealias Reload = @Sendable () async throws -> (url: URL, details: SABRDetails)
+    typealias Sleep = @Sendable (Duration) async throws -> Void
     /// A video's PO token, and dropping every token once googlevideo refuses them
     struct Tokens: Sendable {
         var token: @Sendable (String) async throws -> String = { try await POTokens.shared.token(for: $0) }
@@ -79,11 +80,12 @@ final class SABRStream: Sendable {
     private let userAgent: String?
     private let transport: Transport
     private let tokens: Tokens
+    private let sleep: Sleep
     private let reload: Reload
 
     init(
         stream: ResolvedStream, details: SABRDetails, transport: @escaping Transport = SABRStream.live, tokens: Tokens = Tokens(),
-        reload: @escaping Reload
+        sleep: @escaping Sleep = { try await Task.sleep(for: $0) }, reload: @escaping Reload
     ) {
         state = Mutex(State(url: stream.url, details: details))
         itag = stream.itag
@@ -91,6 +93,7 @@ final class SABRStream: Sendable {
         userAgent = stream.headers["User-Agent"]
         self.transport = transport
         self.tokens = tokens
+        self.sleep = sleep
         self.reload = reload
     }
 
@@ -207,7 +210,7 @@ final class SABRStream: Sendable {
             stalls = answer.progressed ? 0 : stalls + 1
             guard stalls <= Self.maxStalls else { throw SABRFailure.stalled }
             if let run { playerMs = run.endMs }
-            if answer.backoffMs > 0 { try await Task.sleep(for: min(.milliseconds(answer.backoffMs), Self.maxBackoff)) }
+            if answer.backoffMs > 0 { try await sleep(min(.milliseconds(answer.backoffMs), Self.maxBackoff)) }
         }
     }
 

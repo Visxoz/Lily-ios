@@ -73,7 +73,7 @@ struct SeekAheadTests {
         playback.engine.send { $0.seek(to: 2.0125, session: 1) }
         let output = before + (await playback.render(seconds: 0.3))
         // A cut there would step by about 0.4
-        let worst = zip(output, output.dropFirst()).map { abs($1 - $0) }.max() ?? 1
+        let worst = maxStep(output)
         #expect(worst < 0.1, "stepped by \(worst)")
     }
 
@@ -96,7 +96,8 @@ struct SeekAheadTests {
         let item = try AudioItem.fixture("long", length: file.count)
         playback.engine.send { $0.play(item, from: Double(start) / Fixtures.rate, paused: false, session: 1) }
         var output: [Float] = []
-        for _ in 0..<200 where !playback.events.contains(.finished) {
+        for _ in 0..<200 {
+            guard !playback.events.contains(.finished) else { break }
             output += await playback.render(seconds: 0.1)
         }
         #expect(playback.events.last == .finished)
@@ -115,8 +116,9 @@ struct SeekAheadTests {
         let item = try AudioItem.fixture("one", length: file.count)
         playback.engine.send { $0.play(item, from: Double(point.frame + 24_000) / Fixtures.rate, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)
-        for _ in 0..<200 where await playback.state({ $0.heard?.loader.runEnd(from: point.offset) ?? 0 }) <= later.offset + 50_000 {
-            try await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1_000 {
+            guard await playback.state({ $0.heard?.loader.runEnd(from: point.offset) ?? 0 }) <= later.offset + 50_000 else { break }
+            try await Task.sleep(for: .milliseconds(1))
         }
         _ = await playback.render(seconds: 0.1)
         // Paused, so the allowed end is the playback byte plus `pauseCushion` and tells it apart from the run's start

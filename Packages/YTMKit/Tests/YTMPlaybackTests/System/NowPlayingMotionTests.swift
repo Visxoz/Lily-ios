@@ -192,8 +192,9 @@ struct NowPlayingMotionTests {
         }
         let track = song("a", album: "ALB")
         await rig.play([track])
-        for _ in 0..<200 where !loader.calls.contains("video ALB-tall") {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard !loader.calls.contains("video ALB-tall") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(loader.calls.contains("video ALB-tall"))
         #expect(rig.player.motionClip?.file == nil, "eager tall download still in flight")
@@ -264,8 +265,9 @@ struct NowPlayingMotionTests {
         await center.motion?.value
         let midFlightC = try #require(center.motionHandlers[.tall]?.handlers)
         let request = Task { await midFlightC.video() }
-        for _ in 0..<200 where !loader.calls.contains("source-net tall c") {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard !loader.calls.contains("source-net tall c") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         center.show(trackB, duration: 200, animatedArt: .on, fetching: true)
         loader.release("source tall c")
@@ -304,8 +306,9 @@ struct NowPlayingMotionTests {
             $0.held = ["video B-tall"]
         }
         await rig.play([song("b", album: "B")])
-        for _ in 0..<200 where !loader.calls.contains("video B-tall") {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard !loader.calls.contains("video B-tall") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         let inFlight = try #require(center.motion)
         rig.player.stop()

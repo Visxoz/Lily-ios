@@ -175,8 +175,9 @@ struct StreamChooserTests {
         // Seed as non-Premium with due recheck, triggering background recheck on resolve
         chooser.seed(known: false, none: true, recheckAt: .distantPast)
         _ = try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high)
-        for _ in 0..<200 where !music.calls.contains("premium a") {
-            try? await Task.sleep(for: .milliseconds(5))
+        for _ in 0..<1000 {
+            guard !music.calls.contains("premium a") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(music.calls.contains("premium a"))
 

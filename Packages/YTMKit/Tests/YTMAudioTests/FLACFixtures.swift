@@ -4,19 +4,44 @@ import Testing
 @testable import YTMAudio
 
 extension Fixtures {
+    private struct LosslessKey: Hashable, Sendable {
+        let frames: Int
+        let bits: Int
+        let rate: UInt64
+        let format: AudioFormatID
+    }
+
+    private struct LosslessFixture: Sendable {
+        let file: Data
+        let left: [Float]
+    }
+
+    private static let losslessCache = CoalescedCache<LosslessKey, LosslessFixture>()
+
     /// The signal on the left and inverted on the right, rounded to whole steps of `bits` so the round trip is exact,
     /// as AudioToolbox's own encoder writes FLAC in fixed blocks or ALAC in an `.m4a`, with the left as it should decode
     static func lossless(frames: Int, bits: Int, rate: Double, format: AudioFormatID = kAudioFormatFLAC) throws -> (file: Data, left: [Float]) {
-        let scale = Float(1 << (bits - 1))
-        let levels = signal(frames: frames).map { Int32(($0 * scale).rounded()) }
-        let shift = Int32(32 - bits)
-        let stored = AudioStreamBasicDescription(
-            mSampleRate: rate, mFormatID: format, mFormatFlags: try SourceFormat.losslessFlags(bits: bits), mBytesPerPacket: 0,
-            mFramesPerPacket: 4_096, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
-        )
-        let type = format == kAudioFormatFLAC ? kAudioFileFLACType : kAudioFileM4AType
-        let file = try written(levels.flatMap { [$0 << shift, -$0 << shift] }, as: stored, in: type)
-        return (file, levels.map { Float($0) / scale })
+        let key = LosslessKey(frames: frames, bits: bits, rate: rate.bitPattern, format: format)
+        let cached = try losslessCache.value(for: key) {
+            let scale = Float(1 << (bits - 1))
+            let levels = signal(frames: frames).map { Int32(($0 * scale).rounded()) }
+            let shift = Int32(32 - bits)
+            let stored = AudioStreamBasicDescription(
+                mSampleRate: rate, mFormatID: format, mFormatFlags: try SourceFormat.losslessFlags(bits: bits), mBytesPerPacket: 0,
+                mFramesPerPacket: 4_096, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
+            )
+            let type = format == kAudioFormatFLAC ? kAudioFileFLACType : kAudioFileM4AType
+            var interleaved: [Int32] = []
+            interleaved.reserveCapacity(levels.count * 2)
+            for level in levels {
+                let shifted = level << shift
+                interleaved.append(shifted)
+                interleaved.append(-shifted)
+            }
+            let file = try written(interleaved, as: stored, in: type)
+            return LosslessFixture(file: file, left: levels.map { Float($0) / scale })
+        }
+        return (cached.file, cached.left)
     }
 
     /// Stereo 32 bit `interleaved` as AudioToolbox's own encoder writes it, as afconvert does
@@ -58,19 +83,24 @@ extension Fixtures {
     /// The offset and size of each packet as AudioToolbox's own reader lists them
     static func audioToolboxPackets(_ file: Data, as type: AudioFileTypeID = kAudioFileFLACType) throws -> [[Int]] {
         try withAudioToolbox(file, as: type) { audioFile in
-            var count: UInt64 = 0
-            var size = UInt32(MemoryLayout<UInt64>.size)
-            try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyAudioDataPacketCount, &size, &count) == noErr)
-            var dataOffset: Int64 = 0
-            size = UInt32(MemoryLayout<Int64>.size)
-            try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyDataOffset, &size, &dataOffset) == noErr)
-            var descriptions = [AudioStreamPacketDescription](repeating: AudioStreamPacketDescription(), count: Int(count))
-            var buffer = [UInt8](repeating: 0, count: file.count)
-            var bytes = UInt32(buffer.count)
-            var packets = UInt32(count)
-            try #require(AudioFileReadPacketData(audioFile, false, &bytes, &descriptions, 0, &packets, &buffer) == noErr && packets == count)
-            return descriptions.map { [Int(dataOffset + $0.mStartOffset), Int($0.mDataByteSize)] }
+            try audioToolboxPackets(from: audioFile, byteCount: file.count)
         }
+    }
+
+    /// The offset and size of each packet from an already-opened AudioToolbox reader
+    static func audioToolboxPackets(from audioFile: AudioFileID, byteCount: Int) throws -> [[Int]] {
+        var count: UInt64 = 0
+        var size = UInt32(MemoryLayout<UInt64>.size)
+        try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyAudioDataPacketCount, &size, &count) == noErr)
+        var dataOffset: Int64 = 0
+        size = UInt32(MemoryLayout<Int64>.size)
+        try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyDataOffset, &size, &dataOffset) == noErr)
+        var descriptions = [AudioStreamPacketDescription](repeating: AudioStreamPacketDescription(), count: Int(count))
+        var buffer = [UInt8](repeating: 0, count: byteCount)
+        var bytes = UInt32(buffer.count)
+        var packets = UInt32(count)
+        try #require(AudioFileReadPacketData(audioFile, false, &bytes, &descriptions, 0, &packets, &buffer) == noErr && packets == count)
+        return descriptions.map { [Int(dataOffset + $0.mStartOffset), Int($0.mDataByteSize)] }
     }
 }
 
@@ -82,13 +112,26 @@ enum FLACWriter {
         var header: [UInt8] = [0xFF, varies ? 0xF9 : 0xF8, deferring ? 0x70 : 0x79, UInt8(channels - 1) << 4 | 0x08]
         header += coded(number) + MP4Writer.u16(UInt16(samples.count - 1))
         header.append(header.withUnsafeBytes { FLAC.crc8($0) })
-        let subframe: [UInt8] = [0x02] + samples.flatMap { MP4Writer.u16(UInt16(bitPattern: $0)) }
+        var subframe: [UInt8] = []
+        subframe.reserveCapacity(1 + samples.count * 2)
+        subframe.append(0x02)
+        for sample in samples {
+            let bits = UInt16(bitPattern: sample)
+            subframe.append(UInt8(bits >> 8))
+            subframe.append(UInt8(bits & 0xFF))
+        }
         let body = header + Array(repeatElement(subframe, count: channels).joined())
         return body + MP4Writer.u16(crc16(body))
     }
 
     static func crc16(_ bytes: some Sequence<UInt8>) -> UInt16 {
-        FLAC.crc16Table.withUnsafeBufferPointer { table in bytes.reduce(0) { FLAC.crc16($0, $1, table) } }
+        FLAC.crc16Table.withUnsafeBufferPointer { table in
+            var crc: UInt16 = 0
+            for byte in bytes {
+                crc = FLAC.crc16(crc, byte, table)
+            }
+            return crc
+        }
     }
 
     /// As UTF8 codes characters

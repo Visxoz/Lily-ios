@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import Testing
 @testable import YTMAudio
@@ -5,15 +6,60 @@ import Testing
 /// Rounded to nearest as Windows' is, where `Float.pi` rounds towards zero, so the signals match its sample for sample
 private let tau = Float(2 * Double.pi)
 
-/// Interleaved stereo `length` seconds long, as the Windows tests write their signals, each sample `at(frame)`
+/// Immutable post-metering snapshot; `Automix.Meter` holds value-only state and `analysis` is non-mutating.
+struct Metered: @unchecked Sendable {
+    let meter: Automix.Meter
+
+    func analysis(
+        frames: Int? = nil, seed: Automix.Beats? = nil, voice: Automix.Voice? = nil, tone: Automix.Tone? = nil
+    ) -> Automix.Analysis {
+        meter.analysis(frames: frames ?? meter.frames, seed: seed, voice: voice, tone: tone)
+    }
+}
+
+/// Interleaved stereo `length` seconds long, as the Windows tests write their signals, each frame evaluated once for both channels
 func stereo(_ length: Double, rate: Double = Fixtures.rate, _ at: (Int) -> Float) -> [Float] {
-    (0..<Int(length * rate) * 2).map { at($0 / 2) }
+    let frames = Int(length * rate)
+    var samples = [Float](repeating: 0, count: frames * 2)
+    for frame in 0..<frames {
+        let value = at(frame)
+        let index = frame * 2
+        samples[index] = value
+        samples[index + 1] = value
+    }
+    return samples
 }
 
 /// Interleaved stereo a channel each
 private func split(_ samples: [Float]) -> (left: [Float], right: [Float]) {
     let frames = samples.count / 2
-    return ((0..<frames).map { samples[2 * $0] }, (0..<frames).map { samples[2 * $0 + 1] })
+    var left = [Float](repeating: 0, count: frames)
+    var right = [Float](repeating: 0, count: frames)
+    for frame in 0..<frames {
+        let index = frame * 2
+        left[frame] = samples[index]
+        right[frame] = samples[index + 1]
+    }
+    return (left, right)
+}
+
+/// Interleaved stereo measured `piece` frames at a time, ready for repeated analyses without re-filtering
+func metered(_ samples: [Float], rate: Double = Fixtures.rate, piece: Int = .max) -> Metered {
+    let frames = samples.count / 2
+    var mono = [Float](repeating: 0, count: frames)
+    if frames > 0 {
+        samples.withUnsafeBufferPointer { src in
+            mono.withUnsafeMutableBufferPointer { dst in
+                guard let base = src.baseAddress, let out = dst.baseAddress else { return }
+                // Strided vDSP average matches `Crossfade.mono` without splitting or copying into a StereoBuffer
+                var half: Float = 0.5
+                vDSP_vasm(base, 2, base + 1, 2, &half, out, 1, vDSP_Length(frames))
+            }
+        }
+    }
+    var meter = Automix.Meter(rate: rate, frames: frames)
+    Fixtures.feed(mono, piece: piece) { meter.add(mono: $0, count: $1) }
+    return Metered(meter: meter)
 }
 
 /// Interleaved stereo measured `piece` frames at a time, as the engine feeds it, and analysed up to `frames`, the
@@ -22,10 +68,7 @@ func analysed(
     _ samples: [Float], rate: Double = Fixtures.rate, piece: Int = .max, frames: Int? = nil, seed: Automix.Beats? = nil,
     voice: Automix.Voice? = nil, tone: Automix.Tone? = nil
 ) -> Automix.Analysis {
-    let (left, right) = split(samples)
-    var meter = Automix.Meter(rate: rate, frames: left.count)
-    Fixtures.feed(Fixtures.downmix(left, right), piece: piece) { meter.add(mono: $0, count: $1) }
-    return meter.analysis(frames: frames ?? meter.frames, seed: seed, voice: voice, tone: tone)
+    metered(samples, rate: rate, piece: piece).analysis(frames: frames, seed: seed, voice: voice, tone: tone)
 }
 
 func seconds(_ frames: Double) -> Double {
@@ -76,22 +119,65 @@ func clicks(_ bpm: Double, from offset: Double, for length: Double) -> [Float] {
 
 /// Steady stereo noise at `gain(t)`, `t` in seconds, each channel drawn on its own
 func noise(_ length: Double, _ gain: (Double) -> Float) -> [Float] {
-    let draw = Fixtures.white(1)
-    return stereo(length) { draw() * gain(Double($0) / Fixtures.rate) }
+    let frames = Int(length * Fixtures.rate)
+    var samples = [Float](repeating: 0, count: frames * 2)
+    var rng = Fixtures.WhiteNoise(seed: 1)
+    for frame in 0..<frames {
+        let factor = gain(Double(frame) / Fixtures.rate)
+        let left = rng.next() * factor
+        let right = rng.next() * factor
+        let index = frame * 2
+        samples[index] = left
+        samples[index + 1] = right
+    }
+    return samples
 }
 
 /// `samples` scaled by `gain(t)`, `t` in seconds
 func shaped(_ samples: [Float], _ gain: (Double) -> Float) -> [Float] {
-    samples.enumerated().map { i, sample in sample * gain(Double(i / 2) / Fixtures.rate) }
+    let frames = samples.count / 2
+    var out = [Float](repeating: 0, count: samples.count)
+    for frame in 0..<frames {
+        let factor = gain(Double(frame) / Fixtures.rate)
+        let index = frame * 2
+        out[index] = samples[index] * factor
+        out[index + 1] = samples[index + 1] * factor
+    }
+    return out
 }
 
 /// `samples` silenced outside `range`, in seconds
 func gated(_ samples: [Float], _ range: Range<Double>) -> [Float] {
-    shaped(samples) { range.contains($0) ? 1 : 0 }
+    let frames = samples.count / 2
+    var out = [Float](repeating: 0, count: samples.count)
+    guard !range.isEmpty, frames > 0 else { return out }
+    var start = max(0, min(frames, Int((range.lowerBound * Fixtures.rate).rounded(.up))))
+    var end = max(start, min(frames, Int((range.upperBound * Fixtures.rate).rounded(.up))))
+    // Match `range.contains(Double(frame) / Fixtures.rate)` exactly at the boundaries before bulk-copying
+    while start > 0 && range.contains(Double(start - 1) / Fixtures.rate) { start -= 1 }
+    while start < frames && !range.contains(Double(start) / Fixtures.rate) { start += 1 }
+    while end > start && !range.contains(Double(end - 1) / Fixtures.rate) { end -= 1 }
+    while end < frames && range.contains(Double(end) / Fixtures.rate) { end += 1 }
+    if start < end {
+        out.replaceSubrange((start * 2)..<(end * 2), with: samples[(start * 2)..<(end * 2)])
+    }
+    return out
 }
 
 func mixed(_ parts: [[Float]]) -> [Float] {
-    parts[0].indices.map { i in parts.reduce(Float(0)) { $0 + $1[i] } }
+    guard let first = parts.first else { return [] }
+    var out = first
+    let count = vDSP_Length(out.count)
+    guard count > 0 else { return out }
+    for part in parts.dropFirst() {
+        part.withUnsafeBufferPointer { src in
+            out.withUnsafeMutableBufferPointer { dst in
+                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
+                vDSP_vadd(d, 1, s, 1, d, 1, count)
+            }
+        }
+    }
+    return out
 }
 
 /// A sine at `hz` and `gain`, in stereo
@@ -112,28 +198,45 @@ func saw(_ hz: Float, _ length: Double, _ gain: Float) -> [Float] {
 
 /// A kick at `bpm` from 0.13 s, the `k`th at `gain(k)`, a falling 60 Hz thump over 150 ms
 func kicks(_ bpm: Double, _ length: Double, _ gain: (Int) -> Float) -> [Float] {
+    let frames = Int(length * Fixtures.rate)
+    var samples = [Float](repeating: 0, count: frames * 2)
     let period = 60 / bpm
-    return stereo(length) { frame in
+    let firstFrame = max(0, min(frames, Int((0.13 * Fixtures.rate).rounded(.down))))
+    for frame in firstFrame..<frames {
         let t = Double(frame) / Fixtures.rate - 0.13
-        guard t >= 0 else { return 0 }
+        guard t >= 0 else { continue }
+        let level = gain(Int(t / period))
+        guard level != 0 else { continue }
         let since = Float(euclid(t, period))
         let decay: Float = exp(-since / 0.05)
         let phase: Float = tau * 60 * since
-        return gain(Int(t / period)) * decay * sin(phase)
+        let value = level * decay * sin(phase)
+        let index = frame * 2
+        samples[index] = value
+        samples[index + 1] = value
     }
+    return samples
 }
 
 /// Hats or snares, noise bursts fading over 30 ms, `perBeat` to a beat at `bpm` from 0.13 s, the `k`th at `gain(k)`
 func taps(_ bpm: Double, _ perBeat: Double, _ length: Double, _ gain: (Int) -> Float) -> [Float] {
+    let frames = Int(length * Fixtures.rate)
+    var samples = [Float](repeating: 0, count: frames * 2)
     let step = 60 / bpm / perBeat
-    let draw = Fixtures.white(7)
-    return stereo(length) { frame in
-        let x = draw()
+    var rng = Fixtures.WhiteNoise(seed: 7)
+    for frame in 0..<frames {
+        let left = rng.next()
+        let right = rng.next()
         let t = Double(frame) / Fixtures.rate - 0.13
-        guard t >= 0 else { return 0 }
-        let decay: Float = exp(-Float(euclid(t, step)) / 0.03)
-        return gain(Int(t / step)) * decay * x
+        guard t >= 0 else { continue }
+        let level = gain(Int(t / step))
+        guard level != 0 else { continue }
+        let scale = level * exp(-Float(euclid(t, step)) / 0.03)
+        let index = frame * 2
+        samples[index] = scale * left
+        samples[index + 1] = scale * right
     }
+    return samples
 }
 
 /// Kicks as `kicks` plays them over a little noise, each bar's `phase`th beat of four accented
@@ -141,10 +244,12 @@ func accented(_ bpm: Double, _ length: Double, _ phase: Int) -> [Float] {
     mixed([kicks(bpm, length) { $0 % 4 == phase ? 0.6 : 0.25 }, noise(length) { _ in 0.05 }])
 }
 
+/// Cached 12 s loud intro shared across `blendSeconds` checks
+private let loudShortIntro = analysed(noise(12) { _ in 1 })
+
 /// The blend, in seconds, from `tail` into a steady loud intro
 func blendSeconds(_ tail: [Float]) -> Double {
-    let intro = analysed(noise(12) { _ in 1 })
-    return seconds(Double(plan(analysed(tail), intro).frames))
+    seconds(Double(plan(analysed(tail), loudShortIntro).frames))
 }
 
 /// How far `at` lies from the nearest of `every` from `from`, in seconds
@@ -262,9 +367,12 @@ struct AutomixTests {
 
     /// Mono sine wave at `hz` over `frames`, shifted by `phase` radians and scaled by `amplitude`
     private func tone(_ hz: Float, frames: Int, rate: Double = Fixtures.rate, phase: Float = 0, amplitude: Float = 1) -> [Float] {
-        (0..<frames).map { i -> Float in
-            sin(tau * hz * Float(i) / Float(rate) + phase) * amplitude
+        var out = [Float](repeating: 0, count: frames)
+        let rateFloat = Float(rate)
+        for i in 0..<frames {
+            out[i] = sin(tau * hz * Float(i) / rateFloat + phase) * amplitude
         }
+        return out
     }
 
     /// RMS amplitude scaled to sine peak over one cycle centred on `centre`, divided by the fade curve

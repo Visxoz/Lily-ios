@@ -12,7 +12,12 @@ private extension Stretch {
 }
 
 private func sine(_ hz: Double, _ frames: Int, amplitude: Float = 0.5) -> [Float] {
-    (0..<frames).map { amplitude * Float(sin(2 * Double.pi * hz * Double($0) / Fixtures.rate)) }
+    var out = [Float](repeating: 0, count: frames)
+    let scale = 2 * Double.pi * hz / Fixtures.rate
+    for frame in 0..<frames {
+        out[frame] = amplitude * Float(sin(scale * Double(frame)))
+    }
+    return out
 }
 
 private func noise(_ frames: Int, seed: UInt32) -> Stereo {
@@ -35,40 +40,87 @@ private func stretch(
     take: Int = .max
 ) throws -> Stereo {
     let reader = try #require(Stretch.Reader(curve: curve, from: Int64(origin), rate: rate))
+    let expected = min(frames, max(input.left.count - origin, 0))
     var (fed, out) = (origin, Stereo([], []))
-    while out.left.count < frames {
-        let ready = reader.render()
-        if ready > 0 {
-            let count = min(ready, take, frames - out.left.count)
-            out.left += UnsafeBufferPointer(start: reader.channels.left, count: count)
-            out.right += UnsafeBufferPointer(start: reader.channels.right, count: count)
-            reader.consume(count)
-        } else if reader.inputEnded {
-            break
-        } else if fed < input.left.count {
-            let end = min(fed + piece, input.left.count)
-            append(input, fed..<end, to: reader)
-            fed = end
-        } else {
-            reader.endInput()
+    out.left.reserveCapacity(expected)
+    out.right.reserveCapacity(expected)
+    // Hoist buffer pointer acquisition out of the render loop so single-frame chunking avoids 200k closure entries
+    input.left.withUnsafeBufferPointer { leftBuf in
+        input.right.withUnsafeBufferPointer { rightBuf in
+            let leftBase = leftBuf.baseAddress
+            let rightBase = rightBuf.baseAddress
+            while out.left.count < frames {
+                let ready = reader.render()
+                if ready > 0 {
+                    let count = min(ready, take, frames - out.left.count)
+                    if count == 1 {
+                        out.left.append(reader.channels.left[0])
+                        out.right.append(reader.channels.right[0])
+                    } else {
+                        out.left.append(contentsOf: UnsafeBufferPointer(start: reader.channels.left, count: count))
+                        out.right.append(contentsOf: UnsafeBufferPointer(start: reader.channels.right, count: count))
+                    }
+                    reader.consume(count)
+                } else if reader.inputEnded {
+                    break
+                } else if fed < input.left.count, let leftBase, let rightBase {
+                    let end = min(fed + piece, input.left.count)
+                    reader.append((leftBase + fed, rightBase + fed), count: end - fed)
+                    fed = end
+                } else {
+                    reader.endInput()
+                }
+            }
         }
     }
     return out
 }
 
-private func bits(_ x: Stereo) -> [UInt32] { (x.left + x.right).map(\.bitPattern) }
+/// Bit-exact comparison of two contiguous float slices, distinguishing -0 and NaN payloads without copying
+private func bitEqual(_ lhs: ArraySlice<Float>, _ rhs: ArraySlice<Float>) -> Bool {
+    guard lhs.count == rhs.count else { return false }
+    let bytes = lhs.count * MemoryLayout<Float>.stride
+    guard bytes > 0 else { return true }
+    return lhs.withUnsafeBytes { l in
+        rhs.withUnsafeBytes { r in
+            guard let lb = l.baseAddress, let rb = r.baseAddress else { return false }
+            return memcmp(lb, rb, bytes) == 0
+        }
+    }
+}
+
+private func bitEqual(_ a: Stereo, _ b: Stereo) -> Bool {
+    bitEqual(a.left[...], b.left[...]) && bitEqual(a.right[...], b.right[...])
+}
+
+private func bitEqual(_ a: Stereo, from offset: Int, _ b: Stereo) -> Bool {
+    bitEqual(a.left[offset...], b.left[offset...]) && bitEqual(a.right[offset...], b.right[offset...])
+}
 
 /// Each click, a song frame, heard once and within 1 ms of where `curve` plays it
 private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch, radius: Int = 2_400) throws {
-    // High passed, so the bed doesn't count
-    let edges = zip(out, out.dropFirst()).map { abs($1 - $0) }
+    // Evaluate high-passed edges directly within each click's window so the bed never allocates a full-length buffer
     for click in clicks {
         let at = curve.playedFrames(Double(click))
-        let near = (Int(at) - radius)..<(Int(at) + radius)
-        let peak = try #require(near.max { edges[$0] < edges[$1] })
+        let low = Int(at) - radius
+        let high = Int(at) + radius
+        try #require(low < high)
+        var peak = low
+        var peakEdge: Float = -1
+        for i in low..<high {
+            let edge = abs(out[i + 1] - out[i])
+            if edge > peakEdge {
+                peakEdge = edge
+                peak = i
+            }
+        }
         #expect(abs(Double(peak) - at) <= 48, "within 1 ms at \(click)")
-        let echo = near.filter { abs($0 - peak) > 48 }.map { edges[$0] }.max() ?? 0
-        #expect(echo < edges[peak] / 4, "single at \(click)")
+        var echo: Float = 0
+        for i in low..<high where abs(i - peak) > 48 {
+            let edge = abs(out[i + 1] - out[i])
+            if edge > echo { echo = edge }
+        }
+        #expect(echo < peakEdge / 4, "single at \(click)")
     }
 }
 
@@ -77,12 +129,16 @@ private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch
 private func watch(_ input: Stereo, _ curve: Stretch) throws -> (out: Stereo, source: [Int], dry: [Bool], asks: [(played: Int, past: Int)]) {
     let reader = try #require(Stretch.Reader(curve: curve, from: 0, rate: Fixtures.rate))
     var (fed, out, source, dry, asks) = (0, Stereo([], []), [Int](), [Bool](), [(played: Int, past: Int)]())
+    out.left.reserveCapacity(input.left.count)
+    out.right.reserveCapacity(input.right.count)
+    source.reserveCapacity(input.left.count)
+    dry.reserveCapacity(input.left.count)
     while true {
         let before = reader.dry
         let ready = reader.render()
         if ready > 0 {
-            out.left += UnsafeBufferPointer(start: reader.channels.left, count: ready)
-            out.right += UnsafeBufferPointer(start: reader.channels.right, count: ready)
+            out.left.append(contentsOf: UnsafeBufferPointer(start: reader.channels.left, count: ready))
+            out.right.append(contentsOf: UnsafeBufferPointer(start: reader.channels.right, count: ready))
             source += Int(reader.position)..<(Int(reader.position) + ready)
             dry += repeatElement(before && reader.dry, count: ready)
             reader.consume(ready)
@@ -123,27 +179,45 @@ private func allocations(_ body: () -> Void) throws -> Int {
 }
 
 struct StretchTests {
+    /// Cached test fixtures shared across parameterised cases so identical signals are not re-synthesised per argument
+    private static let chunkTestInput: Stereo = {
+        var left = Fixtures.noise(frames: 200_000, seed: 3)
+        for click in stride(from: 6_000, to: 200_000, by: 9_000) { left[click] += 0.8 }
+        return (left, sine(220, 200_000))
+    }()
+    private static let clickBed = sine(55, 144_000, amplitude: 0.1)
+    private static let rollBed: [Float] = {
+        let low = sine(55, 96_000, amplitude: 0.1)
+        let high = sine(440, 96_000, amplitude: 0.15)
+        var out = [Float](repeating: 0, count: 96_000)
+        for i in 0..<96_000 { out[i] = low[i] + high[i] }
+        return out
+    }()
+    private static let pitchTone = sine(1_000, 96_000)
+    private static let midSongTone = sine(440, 96_000)
+
     @Test(arguments: [44_100.0, 48_000.0])
     func playsTheSongAsItIsFromFrame0AtSpeed1(rate: Double) throws {
         let input = noise(96_000, seed: 1)
         // Started mid song with nothing appended from before
         let out = try stretch(input, try #require(Stretch([(0, 1)])), from: 10_000, rate: rate)
-        #expect(bits(out) == bits((Array(input.left[10_000...]), Array(input.right[10_000...]))), "bit for bit, the tail drained with not a frame more")
+        #expect(
+            bitEqual(out.left[...], input.left[10_000...]) && bitEqual(out.right[...], input.right[10_000...]),
+            "bit for bit, the tail drained with not a frame more"
+        )
     }
 
     @Test(arguments: [16_000.0, 44_100.0, 48_000.0, 192_000.0])
     func soundsTheSameHoweverItIsFedOrTaken(rate: Double) throws {
-        var left = Fixtures.noise(frames: 200_000, seed: 3)
-        for click in stride(from: 6_000, to: 200_000, by: 9_000) { left[click] += 0.8 }
-        let input = (left, sine(220, 200_000))
+        let input = Self.chunkTestInput
         // Through both ends of the speeds allowed, where reads reach furthest, then dry for longer than any input held and stretched again
         let ramp: [Stretch.Point] = [(0, 1), (12_000, 1.3), (30_000, 0.7), (48_000, 1)]
         let curve = try #require(Stretch(ramp + ramp.map { ($0.frame + 130_000, $0.speed) }))
         let whole = try stretch(input, curve, rate: rate, piece: 200_000)
         #expect(whole.left.count == 201_800, "47,100 song frames over each 48,000 played, the rest at speed 1")
-        // 30,000 grows the input while it holds frames
+        // 30,000 grows the input while it holds frames; every chunking runs at every rate, including 192 kHz where held hits its cap
         for (piece, take) in [(1, Int.max), (977, 333), (8_192, 1), (30_000, 4_096)] {
-            #expect(bits(try stretch(input, curve, rate: rate, piece: piece, take: take)) == bits(whole), "fed \(piece), taken \(take)")
+            #expect(bitEqual(try stretch(input, curve, rate: rate, piece: piece, take: take), whole), "fed \(piece), taken \(take)")
         }
     }
 
@@ -191,7 +265,7 @@ struct StretchTests {
     // Half a second apart once the speed is held, then close onsets at the ends allowed, then all through a slow ramp
     @Test(arguments: [(24_000, 0.94, 6_000.0), (24_000, 1.06, 6_000), (24_000, 1.12, 6_000), (5_600, 0.8, 6_000), (5_600, 1.25, 6_000), (5_600, 0.8, 120_000), (5_600, 1.25, 120_000)])
     func keepsEachClickSingleAndOnTime(gap: Int, speed: Double, ramp: Double) throws {
-        var left = sine(55, 144_000, amplitude: 0.1)
+        var left = Self.clickBed
         let clicks = Array(stride(from: 12_000, to: 132_000, by: gap))
         for click in clicks { left[click] += 0.8 }
         let curve = try #require(Stretch(ramp: ramp, speed: speed))
@@ -201,13 +275,18 @@ struct StretchTests {
     @Test(arguments: [0.8, 1.25])
     func handlesCloseOnsetLocksWithoutAliasing(speed: Double) throws {
         // 16th-note drum roll at 2,800 frames over a harmonic bed, forcing forward past half-window and backward lock jumps
-        var left = zip(sine(55, 96_000, amplitude: 0.1), sine(440, 96_000, amplitude: 0.15)).map(+)
+        var left = Self.rollBed
         let clicks = Array(stride(from: 12_000, to: 84_000, by: 2_800))
         for click in clicks { left[click] += 0.8 }
         let curve = try #require(Stretch(ramp: 6_000, speed: speed))
         let out = try stretch((left, left), curve)
         #expect(out.left.allSatisfy(\.isFinite) && out.right.allSatisfy(\.isFinite))
-        #expect((out.left.map(abs).max() ?? .infinity) < 2, "no blowup from phase unwrapping")
+        var maxPeak: Float = 0
+        for sample in out.left {
+            let level = abs(sample)
+            if level > maxPeak { maxPeak = level }
+        }
+        #expect(maxPeak < 2, "no blowup from phase unwrapping")
         try expectSingleAndOnTime(out.left, clicks: clicks, curve: curve, radius: 1_000)
     }
 
@@ -233,7 +312,7 @@ struct StretchTests {
 
     @Test(arguments: [0.94, 1.06, 1.12])
     func keepsASinesPitch(speed: Double) throws {
-        let tone = sine(1_000, 96_000)
+        let tone = Self.pitchTone
         let out = try stretch((tone, tone), try #require(Stretch([(0, speed)]))).left
         let rises = { (x: ArraySlice<Float>) in zip(x, x.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count }
         // A second from the middle rises 1,000 times as the input does, followed tempo would move it by 1,000 times speed less 1
@@ -245,7 +324,11 @@ struct StretchTests {
         let curve = try #require(Stretch([(0, 1), (24_000, 1), (48_000, 1.06), (72_000, 1), (120_000, 1), (144_000, 0.94), (168_000, 1)]))
         let (out, source, dry, asks) = try watch(input, curve)
         #expect(out.left.count == 220_000, "as many frames ahead of the song through each ramp as behind")
-        let error = out.left.indices.map { max(abs(out.left[$0] - input.left[source[$0]]), abs(out.right[$0] - input.right[source[$0]])) }
+        var error = [Float](repeating: 0, count: out.left.count)
+        for i in 0..<out.left.count {
+            let src = source[i]
+            error[i] = max(abs(out.left[i] - input.left[src]), abs(out.right[i] - input.right[src]))
+        }
         #expect(dry.indices.allSatisfy { !dry[$0] || error[$0] == 0 }, "as it is while dry")
         // Windows from 22,528 and 118,784 on reach where the speed moves
         #expect(dry[..<22_528].allSatisfy { $0 } && dry[90_000..<118_784].allSatisfy { $0 } && dry[190_000...].allSatisfy { $0 })
@@ -280,12 +363,11 @@ struct StretchTests {
         let never = try stretch(input, try #require(Stretch([(0, 1 + 4e-9), (24_000, 1 + 4e-9), (48_000, 1.06)])))
         #expect(idling.left.count == never.left.count)
         // From the block its restart hands on first
-        let tail = { (x: Stereo, from: Int) in bits((Array(x.left[from...]), Array(x.right[from...]))) }
-        #expect(tail(idling, 22_528) == tail(never, 22_528), "bit for bit through the ramp and after")
+        #expect(bitEqual(idling, from: 22_528, never), "bit for bit through the ramp and after")
         // A stretch before leaves nothing behind, the same song played without it starts 720 frames on
         let again = try stretch(input, try #require(Stretch([(0, 1), (6_000, 1.06), (12_000, 1.06), (18_000, 1), (60_000, 1), (84_000, 1.06)])))
         let fresh = try stretch((Array(chord[720...]), Array(input.1[720...])), try #require(Stretch([(0, 1), (60_000, 1), (84_000, 1.06)])))
-        #expect(tail(again, 58_880) == tail(fresh, 58_880))
+        #expect(bitEqual(again, from: 58_880, fresh))
     }
 
     @Test func handsBackTheHeldInputAsItIsAndDrains() throws {
@@ -359,7 +441,7 @@ struct StretchTests {
             reader.handBack()
             try #require(reader.position == position, "handed back once")
         }
-        #expect(bits(out) == bits(input), "each frame once as it is")
+        #expect(bitEqual(out, input), "each frame once as it is")
         #expect(reader.drained && reader.position == 20_700)
     }
 
@@ -399,7 +481,7 @@ struct StretchTests {
     // Dry, and stretched from its first frame as an incoming song is
     @Test(arguments: [1, 0.943, 1.06])
     func startsMidSongWithoutAClick(speed: Double) throws {
-        let tone = sine(440, 96_000)
+        let tone = Self.midSongTone
         // Off a zero crossing, so a step out of silence would show
         let origin = 30_013
         let curve = try #require(Stretch([(0, speed), (24_000, 1.06)]))

@@ -38,12 +38,19 @@ private final class Fetches: Sendable {
 /// Items whose bytes come through `fetch`, as SABR streams do, never through the loader's source
 struct StreamLoaderFetchTests {
     private let megabyte = StreamLoader.rangeLength
-    private let cache = AudioCache(.init(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), limit: 16 << 20))
+    private let tempDirectory: TempDirectory
+    private let cache: AudioCache
     /// Any request here is a failure
     private let source = RecordingByteSource(MemoryByteSource(files: [:])) { $2 }
 
+    init() {
+        let directory = TempDirectory()
+        tempDirectory = directory
+        cache = AudioCache(.init(directory: directory.url, limit: 16 << 20))
+    }
+
     private func file(megabytes: Int64) -> Data {
-        Data((0..<Int(megabytes * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        StreamLoaderTests.patternData(count: Int(megabytes * megabyte + 100))
     }
 
     private func item(_ fetches: Fetches, length: Int) throws -> AudioItem {
@@ -165,7 +172,8 @@ struct StreamLoaderFetchTests {
         let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
-        for _ in 0..<500 where probe.counts.saved == 0 {
+        for _ in 0..<500 {
+            guard probe.counts.saved == 0 else { break }
             try await Task.sleep(for: .milliseconds(1))
         }
         #expect(await driver.available() == StreamLoader.initialRangeLength)
@@ -183,18 +191,12 @@ struct StreamLoaderFetchTests {
         let driver = try LoaderDriver(item: item, directory: directory, limit: 16 << 20, paced: true)
         await driver.setPaused(true)
         await driver.start(source: source)
-        for _ in 0..<500 where await driver.available() < StreamLoader.initialRangeLength {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        try await Task.sleep(for: .milliseconds(12))
+        try await waitSettled(settle: .milliseconds(12)) { await driver.available() >= StreamLoader.initialRangeLength }
         #expect(fetches.asked == [0..<StreamLoader.initialRangeLength])
 
         // Demanding 1 byte past available must floor the fetch to the next paced range, never 1 byte
         await driver.demand(upTo: StreamLoader.initialRangeLength + 1)
-        for _ in 0..<500 where await driver.available() < StreamLoader.secondRangeLength {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        try await Task.sleep(for: .milliseconds(12))
+        try await waitSettled(settle: .milliseconds(12)) { await driver.available() >= StreamLoader.secondRangeLength }
         #expect(
             fetches.asked == [
                 0..<StreamLoader.initialRangeLength,
@@ -205,15 +207,9 @@ struct StreamLoaderFetchTests {
         // Past 1 MiB under upcomingCap, demanding 1 byte still fetches a full 1 MiB range
         await driver.setUpcomingCap(StreamLoader.upcomingLimit)
         await driver.setPaused(false)
-        for _ in 0..<500 where await driver.available() < megabyte {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        try await Task.sleep(for: .milliseconds(12))
+        try await waitSettled(settle: .milliseconds(12)) { await driver.available() >= megabyte }
         await driver.demand(upTo: megabyte + 1)
-        for _ in 0..<500 where await driver.available() < 2 * megabyte {
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        try await Task.sleep(for: .milliseconds(12))
+        try await waitSettled(settle: .milliseconds(12)) { await driver.available() >= 2 * megabyte }
         #expect(fetches.asked.last == megabyte..<2 * megabyte)
         await driver.cancel()
         _ = await driver.finish()

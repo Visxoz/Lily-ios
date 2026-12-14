@@ -162,7 +162,9 @@ import YTMCore
     /// A song held as the user's file is had, so never fetched while it is
     @ObservationIgnored lazy var files = YourFiles(music: music, store: store, toasts: toasts, downloads: self)
     @ObservationIgnored private nonisolated let onlineState = Mutex<Bool?>(nil)
-    @ObservationIgnored private let monitor = NWPathMonitor()
+    /// Disabled in tests so unit tests never spin up a live `NWPathMonitor` against the host network
+    @ObservationIgnored var watchesNetwork = true
+    @ObservationIgnored private var monitor: NWPathMonitor?
 
     init(
         music: any MusicService, chooser: StreamChooser, settings: SettingsStore, history: LocalHistory,
@@ -181,7 +183,7 @@ import YTMCore
 
     isolated deinit {
         indexSaving.cancel()
-        monitor.cancel()
+        monitor?.cancel()
         for task in [watching, refreshing, resting, collectionArtworkTask] { task?.cancel() }
         for download in active.values { download.task.cancel() }
     }
@@ -707,6 +709,9 @@ import YTMCore
     }
 
     private func watchNetwork() {
+        guard watchesNetwork, monitor == nil else { return }
+        let monitor = NWPathMonitor()
+        self.monitor = monitor
         let (paths, sink) = AsyncStream.makeStream(
             of: (online: Bool, metered: Bool, constrained: Bool).self, bufferingPolicy: .bufferingNewest(1)
         )

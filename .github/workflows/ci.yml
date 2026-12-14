@@ -36,11 +36,60 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
+      # History for commit timestamps so cached incremental builds skip untouched files.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
-      - run: swift test -Xswiftc -warnings-as-errors
+      - name: Restore package timestamps
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          out = subprocess.check_output(
+              ["git", "log", "--first-parent", "--diff-merges=first-parent", "--format=%ct", "--name-only", "--", "Packages/YTMKit"],
+              text=True,
+          )
+          seen = set()
+          ts = None
+          for line in out.splitlines():
+              if not line:
+                  continue
+              if line.isdigit():
+                  ts = int(line)
+              elif ts is not None and line not in seen:
+                  seen.add(line)
+                  if os.path.isfile(line):
+                      os.utime(line, (ts, ts))
+          PY
+      - id: swift
+        run: echo "version=$(swift --version | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Packages/YTMKit/.build
+          key: ytmkit-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('Packages/YTMKit/Package.swift') }}-${{ hashFiles('Packages/YTMKit/Sources/**', 'Packages/YTMKit/Tests/**') }}
+          restore-keys: |
+            ytmkit-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('Packages/YTMKit/Package.swift') }}-
+      # swiftbuild skips a file whose mtime matches the cache even if its contents differ; bump any file changed since the cached commit.
+      - name: Invalidate changed package files
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          base_file="Packages/YTMKit/.build/.cache-base-sha"
+          if [[ -d Packages/YTMKit/.build ]]; then
+            if [[ -f "$base_file" ]] && base=$(cat "$base_file") && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              while IFS= read -r -d '' file; do
+                [[ -f "$file" ]] && touch "$file"
+              done < <(git diff -z --name-only "$base" HEAD -- Packages/YTMKit)
+            else
+              find Packages/YTMKit/Sources Packages/YTMKit/Tests -type f -exec touch {} +
+            fi
+          fi
+      # No index store or DWARF debug info: CI only runs Swift Testing suites (lint forbids XCTest).
+      - run: swift test --disable-index-store -debug-info-format none --disable-xctest -Xswiftc -warnings-as-errors
         working-directory: Packages/YTMKit
+      - name: Record cached commit
+        run: git rev-parse HEAD > Packages/YTMKit/.build/.cache-base-sha
 
   build:
     name: Build

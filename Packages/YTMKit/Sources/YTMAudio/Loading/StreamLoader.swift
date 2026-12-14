@@ -49,11 +49,19 @@ final class StreamLoader {
     private var fetch: AudioItem.Fetch?
     private var writer: FileHandle?
     private var part: URL?
+    /// The first retry's wait, which later ones multiply: `retryDelay` but in tests
+    private let baseRetryDelay: Duration
     let pace: Pace
 
-    init(item: AudioItem, cache: AudioCache, paced: Bool = false) throws(AudioFailure) {
+    init(
+        item: AudioItem,
+        cache: AudioCache,
+        paced: Bool = false,
+        baseRetryDelay: Duration = StreamLoader.retryDelay
+    ) throws(AudioFailure) {
         self.item = item
         self.cache = cache
+        self.baseRetryDelay = baseRetryDelay
         url = item.url
         headers = item.headers
         fetch = item.fetch
@@ -279,7 +287,7 @@ final class StreamLoader {
                         url = second
                         continue
                     }
-                    guard let delay = Self.rideOutDelay(drops: drops, failingFor: .now - since) else {
+                    guard let delay = Self.rideOutDelay(drops: drops, failingFor: .now - since, base: baseRetryDelay) else {
                         Logger.audio.warning("A download lost its connection for good: \(Self.reason(error), privacy: .public)")
                         return .dropped
                     }
@@ -295,7 +303,7 @@ final class StreamLoader {
                 }
                 retries += 1
                 Logger.audio.debug("Download range failed, retry \(retries): \(Self.reason(error), privacy: .public)")
-                try? await Task.sleep(for: Self.retryDelay * retries)
+                try? await Task.sleep(for: baseRetryDelay * retries)
             }
         }
         try? writer?.close()
@@ -474,8 +482,8 @@ final class StreamLoader {
     }
 
     /// The wait before retrying after `drops` lost connections in a row, doubling, or nil once past `rideOut`.
-    static func rideOutDelay(drops: Int, failingFor: Duration) -> Duration? {
-        failingFor < rideOut ? min(retryDelay * (1 << min(drops, 16)), maxRetryDelay) : nil
+    static func rideOutDelay(drops: Int, failingFor: Duration, base: Duration = StreamLoader.retryDelay) -> Duration? {
+        failingFor < rideOut ? min(base * (1 << min(drops, 16)), maxRetryDelay) : nil
     }
 
     /// Whether the connection failed, rather than googlevideo answering with an error or bytes that don't fit:

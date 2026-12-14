@@ -13,6 +13,7 @@ struct LimiterTests {
 
     @Test func delaysQuietMusicByAConstantAndLeavesItAlone() {
         var limiter = limiter()
+        defer { limiter.deallocate() }
         let held = Limiter.delay(rate: Self.rate)
         #expect(held == 95, "2 ms at 48 kHz")
         let music = (0..<9_600).map { Float(sin(Double($0) * 0.3) * 0.8) }
@@ -27,6 +28,7 @@ struct LimiterTests {
 
     @Test func easesDownBeforeAPeakAndHoldsTheCeiling() {
         var limiter = limiter()
+        defer { limiter.deallocate() }
         let held = Limiter.delay(rate: Self.rate)
         var samples = [Float](repeating: 0.5, count: 4_800)
         samples[2_000] = 4
@@ -36,13 +38,14 @@ struct LimiterTests {
         #expect(out.allSatisfy { abs($0) <= Limiter.ceiling + 1e-6 })
         #expect(abs(out[2_000] - Limiter.ceiling) < 1e-4, "\(out[2_000])")
         // Gently down over the lookahead, no step.
-        #expect((zip(out[1_900..<2_000], out[1_901..<2_000]).map { abs($1 - $0) }.max() ?? 1) < 0.01)
+        #expect(maxStep(out[1_900..<2_000]) < 0.01)
         #expect(out[1_904] == 0.5, "untouched until the lookahead")
         #expect(out[1_905] < 0.5 && out[1_905] > 0.49)
     }
 
     @Test func letsGoInAboutATenthOfASecondAndRestsBitExact() {
         var limiter = limiter()
+        defer { limiter.deallocate() }
         let loud = (0..<9_600).map { Float(sin(Double($0) * 0.3) * 4) }
         var (left, right) = (stride(from: 0, to: loud.count, by: 2).map { loud[$0] }, stride(from: 1, to: loud.count, by: 2).map { loud[$0] })
         Fixtures.stereo(&left, &right) { limiter.process($0, $1) }
@@ -65,6 +68,7 @@ struct LimiterTests {
 
     @Test func aCutFadesOutWhatItHeldThenStartsAfresh() {
         var limiter = limiter()
+        defer { limiter.deallocate() }
         let held = Limiter.delay(rate: Self.rate)
         var loud = [Float](repeating: 4, count: 200)
         Fixtures.mono(&loud) { limiter.process($0, $1) }

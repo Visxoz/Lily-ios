@@ -2,6 +2,10 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
+/// Shared 20 s clicks-over-bass fixture reused by both tempo and chunked-metering tests
+private let clicksOverBass = mixed([clicks(124, from: 0.13, for: 20), bass(55, 20, 0.3)])
+private let clicksOverBassWhole = analysed(clicksOverBass)
+
 extension AutomixTests {
     @Test func findsTheTempoAndPhaseOfClicks() throws {
         for bpm in [92.0, 120, 128, 174] {
@@ -38,16 +42,15 @@ extension AutomixTests {
     }
 
     @Test func hearsClicksOverAHeldBassNote() throws {
-        let samples = mixed([clicks(124, from: 0.13, for: 20), bass(55, 20, 0.3)])
-        let beats = try #require(analysed(samples).beats)
+        let beats = try #require(clicksOverBassWhole.beats)
         let found = tempo(beats)
         #expect(abs(found - 124) < 0.25, "found \(found)")
         #expect(offGrid(seconds(beats.first), 0.13, 60 / 124.0) < 0.006, "\(beats)")
     }
 
     @Test func measuresInPiecesAndShortOfAllMeasuredAsInOne() throws {
-        let samples = mixed([clicks(124, from: 0.13, for: 20), bass(55, 20, 0.3)])
-        let whole = analysed(samples)
+        let samples = clicksOverBass
+        let whole = clicksOverBassWhole
         let beats = try #require(whole.beats)
         // Hops split across pieces, and 2 s past the end measured but left out, as a track's tail is
         let more = samples + noise(2) { _ in 0.5 }
@@ -73,9 +76,14 @@ extension AutomixTests {
 
     @Test func hearsABeatThatComesInLateOrStops() throws {
         // Kicks in for the intro's last 5 s, and out for the tail's last 10
+        let fullKicks = kicks(124, 20) { _ in 0.6 }
+        let fullBed = mixed([saw(41.2, 20, 0.25), noise(20) { _ in 0.2 }])
         let cases: [(Double, Range<Double>)] = [(12, 7..<12), (20, 0..<10)]
         for (length, kicking) in cases {
-            let samples = mixed([gated(kicks(124, length) { _ in 0.6 }, kicking), saw(41.2, length, 0.25), noise(length) { _ in 0.2 }])
+            let count = Int(length * Fixtures.rate) * 2
+            let kickSlice = count == fullKicks.count ? fullKicks : Array(fullKicks.prefix(count))
+            let bedSlice = count == fullBed.count ? fullBed : Array(fullBed.prefix(count))
+            let samples = mixed([gated(kickSlice, kicking), bedSlice])
             let beats = try #require(analysed(samples).beats)
             #expect(abs(tempo(beats) - 124) < 0.25, "\(beats)")
             // On the kicks, where they play

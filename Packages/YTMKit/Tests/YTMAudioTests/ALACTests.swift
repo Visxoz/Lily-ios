@@ -31,8 +31,8 @@ struct ALACTests {
             var cookie = [UInt8](repeating: 0, count: Int(cookieSize))
             try #require(AudioFileGetProperty(audioFile, kAudioFilePropertyMagicCookieData, &cookieSize, &cookie) == noErr)
             #expect(format.cookie == Data(cookie.prefix(Int(cookieSize))))
+            #expect(try Fixtures.audioToolboxPackets(from: audioFile, byteCount: file.count) == Fixtures.entries(source).map { Array($0.prefix(2)) })
         }
-        #expect(try Fixtures.audioToolboxPackets(file, as: kAudioFileM4AType) == Fixtures.entries(source).map { Array($0.prefix(2)) })
         #expect(format.leadingFrames == 0 && source.trailingFrames == 0 && source.packets.frames == 30_000)
         for piece in [7, 4_096] {
             #expect(try Fixtures.entries(Fixtures.parse(file, piece: piece)) == Fixtures.entries(source), "pieces of \(piece) bytes")
