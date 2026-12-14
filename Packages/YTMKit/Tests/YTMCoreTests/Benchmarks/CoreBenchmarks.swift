@@ -117,6 +117,18 @@ import Testing
         #expect(report.digest > 0)
     }
 
+    @Test func filterMixedScriptQueue2000() {
+        let names = ["Artist", "Beyoncé", "東京", "Земфира", "Pond"]
+        let artists = (0..<1_000).map { ArtistRef(id: "UC\($0)", name: "\(names[$0 % names.count]) \($0)") }
+        let blocked = Blocked(artists: Array(artists.prefix(50)))
+        let tracks = (0..<2_000).map { Track(id: "t\($0)", title: "Song \($0)", artists: [artists[$0 % artists.count]]) }
+        let report = CoreBench.run("filter_mixed_script_queue_2000", samples: 25, unit: "queue") {
+            let kept = tracks.removingSongs(by: blocked, sparing: 1_010)
+            return UInt64(kept.tracks.count + (kept.index ?? 0))
+        }
+        #expect(report.digest > 0)
+    }
+
     @Test func lruCacheChurn1000() {
         let keys = (0..<2_000).map { "key_\($0)" }
         let report = CoreBench.run("lrucache_churn_10k", samples: 21, batch: 1, unit: "10k_ops") {

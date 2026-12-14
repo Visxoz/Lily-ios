@@ -1,3 +1,5 @@
+import Foundation
+
 /// Sorted hashes of lower-cased names, far smaller than strings, clashes accepted
 public struct ListedArtists: Sendable {
     private let keys: [Int]
@@ -49,55 +51,26 @@ public struct ListedArtists: Sendable {
 public struct Blocked: Sendable {
     private struct ArtistLookup: Sendable {
         let ids: Set<String>
-        let asciiNames: Set<String>
-        let nonASCII: [ArtistRef]
-        let all: [ArtistRef]
+        let names: [String: [ArtistRef]]
 
         init(_ list: [ArtistRef]) {
-            var ids: Set<String> = []
-            ids.reserveCapacity(list.count)
-            var asciiNames: Set<String> = []
-            asciiNames.reserveCapacity(list.count)
-            var nonASCII: [ArtistRef] = []
-            for artist in list {
-                if let id = artist.id { ids.insert(id) }
-                if let ascii = Self.asciiLower(artist.name) {
-                    asciiNames.insert(ascii)
-                } else {
-                    nonASCII.append(artist)
-                }
-            }
-            self.ids = ids
-            self.asciiNames = asciiNames
-            self.nonASCII = nonASCII
-            all = list
+            ids = Set(list.lazy.compactMap(\.id))
+            names = Dictionary(grouping: list) { Self.key($0.name) }
         }
 
         func contains(_ artist: ArtistRef) -> Bool {
             if let id = artist.id, ids.contains(id) { return true }
-            if let ascii = Self.asciiLower(artist.name) {
-                return asciiNames.contains(ascii) || (!nonASCII.isEmpty && nonASCII.contains(where: artist.matches))
-            }
-            // Non-ASCII queries check the full list so Kelvin/long-s match ASCII entries too
-            return all.contains(where: artist.matches)
+            // Folding can group distinct names, so keep the same check as a short list
+            return names[Self.key(artist.name)]?.contains(where: artist.matches) == true
         }
 
-        private static func asciiLower(_ name: String) -> String? {
-            let utf8 = name.utf8
-            var hasUpper = false
-            for byte in utf8 {
-                if byte >= 0x80 { return nil }
-                if byte >= 65, byte <= 90 { hasUpper = true }
-            }
-            if !hasUpper { return name }
-            return String(unsafeUninitializedCapacity: utf8.count) { buf in
-                var i = 0
-                for byte in utf8 {
-                    buf[i] = byte >= 65 && byte <= 90 ? byte | 0x20 : byte
-                    i += 1
-                }
-                return i
-            }
+        private static func key(_ name: String) -> String {
+            if name.utf8.allSatisfy({ $0 < 0x80 }) { return name.lowercased() }
+            let folded = name.folding(options: .caseInsensitive, locale: nil)
+            // Case folding can move a combining mark, leave accents to the final comparison
+            return String(folded.decomposedStringWithCanonicalMapping.unicodeScalars.filter {
+                $0.properties.canonicalCombiningClass == .notReordered
+            })
         }
     }
 

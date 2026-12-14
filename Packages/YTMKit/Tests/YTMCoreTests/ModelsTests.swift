@@ -20,6 +20,36 @@ import Testing
     #expect(Blocked().isEmpty && !Blocked().has(listed))
 }
 
+@Test func indexedBlockedAndSparedArtistsMatchTheSameNamesAsIndividualChecks() {
+    let artists = [
+        ArtistRef(id: "UC1", name: "Beyoncé"),
+        ArtistRef(id: nil, name: "Земфира"),
+        ArtistRef(id: nil, name: "東京"),
+        ArtistRef(id: "UC2", name: "Kelvin"),
+        ArtistRef(id: nil, name: "Straße"),
+        ArtistRef(id: nil, name: "ſound"),
+        ArtistRef(id: nil, name: "𐐀"),
+        ArtistRef(id: nil, name: "ᾳ\u{327}"),
+    ]
+    let blocked = Blocked(artists: artists)
+    let tagged = Blocked(spared: artists, tagged: ["t"])
+    let names = ["BEYONCE\u{301}", "Beyonce", "ЗЕМФИРА", "東京", "東京駅", "KELVIN", "STRASSE", "Sound", "𐐨", "Α\u{327}\u{345}", "Pond"]
+    let listed = Blocked(listed: ListedArtists(names.map { $0[...] }), spared: artists)
+    for name in names {
+        let track = Track(id: "t", title: "", artists: [ArtistRef(id: "UC3", name: name)])
+        let matches = track.isBy(anyOf: artists)
+        #expect(blocked.has(track) == matches)
+        #expect(tagged.has(track) == !matches)
+        #expect(listed.has(track) == !matches)
+    }
+    let alias = Track(id: "t", title: "", artists: [ArtistRef(id: nil, name: "Pond"), ArtistRef(id: "UC1", name: "Alias")])
+    #expect(blocked.has(alias) && !tagged.has(alias))
+    let other = Track(id: "o", title: "", artists: [ArtistRef(id: nil, name: "Beyonce")])
+    let picked = Track(id: "p", title: "", artists: [ArtistRef(id: nil, name: "BEYONCÉ")])
+    let kept = [alias, other, picked, picked].removingSongs(by: blocked, sparing: 2)
+    #expect(kept.tracks.map(\.id) == ["o", "p"] && kept.index == 1)
+}
+
 @Test func explicitSongsAreSkippedOrHidden() {
     let explicit = Track(id: "e", title: "", isExplicit: true)
     let clean = Track(id: "c", title: "")
