@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// Tencent Music's word-timed lyrics: KuGou's KRC and QQ Music's QRC, lines of `[startMs,lengthMs]` and their words.
@@ -51,14 +52,23 @@ enum Tencent {
         var bytes = [UInt8](data.dropFirst(4))
         for i in bytes.indices { bytes[i] ^= krcKey[i & 15] }
         // Apple's zlib is raw DEFLATE, so the stream's two-byte header goes; its checksum after is ignored.
-        guard bytes.count > 2, bytes[0] == 0x78,
-              let inflated = try? (Data(bytes.dropFirst(2)) as NSData).decompressed(using: .zlib) as Data
-        else { return nil }
+        guard bytes.count > 2, bytes[0] == 0x78 else { return nil }
+        let inflated = [UInt8](unsafeUninitializedCapacity: krcLimit) { out, count in
+            bytes.withUnsafeBufferPointer { packed in
+                guard let to = out.baseAddress, let from = packed.baseAddress else { return }
+                count = compression_decode_buffer(to, krcLimit, from + 2, packed.count - 2, nil, COMPRESSION_ZLIB)
+            }
+        }
+        // Filled to the limit, it was cut short
+        guard !inflated.isEmpty, inflated.count < krcLimit else { return nil }
         return String(decoding: inflated, as: UTF8.self)
     }
 
+    /// Far past any song's lyrics, as a small download can inflate a thousandfold
+    static let krcLimit = 1 << 20
+
     /// The mask every KuGou client shares.
-    private static let krcKey: [UInt8] = [0x40, 0x47, 0x61, 0x77, 0x5E, 0x32, 0x74, 0x47, 0x51, 0x36, 0x31, 0x2D, 0xCE, 0xD2, 0x6E, 0x69]
+    static let krcKey: [UInt8] = [0x40, 0x47, 0x61, 0x77, 0x5E, 0x32, 0x74, 0x47, 0x51, 0x36, 0x31, 0x2D, 0xCE, 0xD2, 0x6E, 0x69]
 
     private struct Row {
         var start: Double

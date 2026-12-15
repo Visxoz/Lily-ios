@@ -504,7 +504,7 @@ public struct MotionClip: Sendable {
     }
 
     func say(_ message: String) {
-        Logger.playback.info("\(message, privacy: .public)")
+        Logger.playback.info("\(message, privacy: .private)")
         toastSink.yield(message)
     }
 
@@ -534,12 +534,15 @@ public struct MotionClip: Sendable {
         let reopening = playback.reopening(videoId)
         // Uploads still get 256 kbps without Premium, while regular songs on a free account reuse any copy
         let premiumCopy = wantPremium && (upload || chooser.status != .notPremium)
-        return cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy) {
+        let resolve: @Sendable () async throws -> ResolvedStream = {
             try await chooser.resolve(
                 videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, upload: upload, counting: counting,
                 reopening: reopening, video: video
             )
         }
+        // Uploads play only signed in, so signed out the chooser refuses one before its cached copy could play
+        if upload, !signedIn { return resolve }
+        return cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy, resolve)
     }
 
     /// The user's file, else a download, plays even online until it fails to play, then the song streams

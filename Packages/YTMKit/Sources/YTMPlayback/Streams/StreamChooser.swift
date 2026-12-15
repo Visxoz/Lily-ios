@@ -211,7 +211,7 @@ final class StreamChooser: Sendable {
     func refresh(
         videoId: String, wasPremium: Bool, itag: Int, cutOff: String?, signedIn: Bool, quality: AudioQuality, upload: Bool
     ) async throws -> ResolvedStream {
-        Logger.playback.info("\(videoId, privacy: .public): stream refused partway; asking for a fresh URL")
+        Logger.playback.info("\(videoId, privacy: .private): stream refused partway; asking for a fresh URL")
         if upload {
             // Same player script as Premium URLs
             await music.suspectPremiumPlayer()
@@ -266,17 +266,17 @@ final class StreamChooser: Sendable {
             throw CancellationError()
         } catch let error as YTMError where error == .playerUnprepared {
             // Not the account's fault, so not counted.
-            Logger.playback.info("\(videoId, privacy: .public): could not prepare the player; using the free stream")
+            Logger.playback.info("\(videoId, privacy: .private): could not prepare the player; using the free stream")
         } catch let error as YTMError where error.kind == .unavailable {
             // The song's fault, not the account's or the player script's
-            Logger.playback.info("\(videoId, privacy: .public): Premium path refused it: \(error.message, privacy: .public)")
+            Logger.playback.info("\(videoId, privacy: .private): Premium path refused it: \(error.message, privacy: .public)")
             webRefused = true
         } catch let error as YTMError where counting && error.kind == .network {
             // No answer says nothing of Premium and the free clients would get none either, so a cached copy plays,
             // a download still asks them as the web client alone may be slow
             throw error
         } catch {
-            Logger.playback.info("\(videoId, privacy: .public): Premium path failed, using the free stream: \(sentence(for: error), privacy: .public)")
+            Logger.playback.info("\(videoId, privacy: .private): Premium path failed, using the free stream: \(sentence(for: error), privacy: .public)")
             if counting, !reopening {
                 await music.suspectPremiumPlayer()
                 if counterState.withLock({ $0.epoch == epoch && $0.counters.recordError(at: .now) }) {
@@ -321,7 +321,7 @@ final class StreamChooser: Sendable {
                 if update.changed { persistRecheck(update.next) }
             }
         } catch {
-            Logger.playback.info("\(videoId, privacy: .public): Premium check failed: \(sentence(for: error), privacy: .public)")
+            Logger.playback.info("\(videoId, privacy: .private): Premium check failed: \(sentence(for: error), privacy: .public)")
         }
     }
 
@@ -343,7 +343,7 @@ final class StreamChooser: Sendable {
             if signedIn, !webRefused {
                 do {
                     if case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) {
-                        Logger.playback.info("\(videoId, privacy: .public): no client gave a plain URL; playing through the web client")
+                        Logger.playback.info("\(videoId, privacy: .private): no client gave a plain URL; playing through the web client")
                         return stream
                     }
                     refusal = nil
@@ -351,7 +351,7 @@ final class StreamChooser: Sendable {
                     throw CancellationError()
                 } catch let fallback {
                     if (fallback as? YTMError)?.kind != .unavailable { refusal = nil }
-                    Logger.playback.debug("\(videoId, privacy: .public): web client fallback failed: \(sentence(for: fallback), privacy: .public)")
+                    Logger.playback.debug("\(videoId, privacy: .private): web client fallback failed: \(sentence(for: fallback), privacy: .public)")
                 }
             }
             if let refusal { refused.withLock { if $0.epoch == epoch { $0.insert(videoId, refusal) } } }

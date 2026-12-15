@@ -1,6 +1,5 @@
 import Foundation
 import os
-import Security
 import Synchronization
 
 /// Last.fm or ListenBrainz. Plays are queued on disk until the service takes them, the session is in the Keychain.
@@ -384,31 +383,6 @@ public actor ScrobbleService {
         request.allowsConstrainedNetworkAccess = allowsConstrained
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         return request
-    }
-}
-
-extension Keychain {
-    enum ReadResult {
-        case data(Data)
-        case missing
-        case unavailable
-    }
-
-    /// Distinguishes a missing item from a locked or temporarily unavailable Keychain
-    static func read(for key: String) -> ReadResult {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "Lily",
-            kSecAttrAccount: key,
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecSuccess, let data = result as? Data {
-            return .data(data)
-        }
-        return status == errSecItemNotFound ? .missing : .unavailable
     }
 }
 

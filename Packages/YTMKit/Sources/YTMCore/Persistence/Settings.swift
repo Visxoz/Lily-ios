@@ -423,7 +423,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&downloadQuality, .downloadQuality)
         file.read(&downloadOnWiFiOnly, .downloadOnWiFiOnly)
         file.read(&smartDownloads, .smartDownloads)
-        file.read(&smartDownloadCount, .smartDownloadCount) { $0 > 0 }
+        file.read(&smartDownloadCount, .smartDownloadCount) { (1...200).contains($0) }
         file.read(&foldToScrub, .foldToScrub)
         file.read(&startTab, .startTab)
         file.read(&keepScreenOn, .keepScreenOn)
@@ -493,6 +493,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Older versions' six bands interpolated in log frequency onto the ten, to the whole dB the sliders step in so
     /// old presets land on the new ones, nil for any other count
     static func equaliserGains(_ gains: [Float]) -> [Float]? {
+        // The sliders' range, as a backup's huge ones would overflow to infinity, which JSON can't save
+        let gains = gains.map { min(max($0, -12), 12) }
         if gains.count == equaliserFrequencies.count { return gains }
         let old: [Double] = [60, 150, 400, 1_000, 2_400, 15_000]
         guard gains.count == old.count else { return nil }

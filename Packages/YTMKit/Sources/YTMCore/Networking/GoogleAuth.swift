@@ -85,6 +85,15 @@ public actor GoogleAuth {
         lost = continuation
     }
 
+    /// Waits for the first unlock after a restart, as the logins and proxy are read once and locked ones would pass
+    /// for none until the app next starts
+    @concurrent
+    public static func waitForUnlock() async throws {
+        while [sessionsKey, legacyKey, Proxy.keychainKey].contains(where: Keychain.isLocked) {
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
     public var isSignedIn: Bool { cookie != nil }
 
     /// The stored `Cookie` header, kept current by the cookies signed-in answers set.

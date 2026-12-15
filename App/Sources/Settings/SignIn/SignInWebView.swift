@@ -61,7 +61,7 @@ struct SignInWebView<Session>: UIViewRepresentable {
             // Only the main frame is kept to the chain; new-window links go on to `createWebViewWith`.
             guard let frame = action.targetFrame, frame.isMainFrame, let url = action.request.url else { return .allow }
             guard parent.site.allows(url) else {
-                leave(for: url)
+                leave(for: url, by: action)
                 return .cancel
             }
             // Hand over without loading the signed-in page, which also keeps iOS
@@ -88,7 +88,7 @@ struct SignInWebView<Session>: UIViewRepresentable {
                 if parent.site.allows(url) {
                     webView.load(action.request)
                 } else {
-                    leave(for: url)
+                    leave(for: url, by: action)
                 }
             }
             return nil
@@ -129,9 +129,10 @@ struct SignInWebView<Session>: UIViewRepresentable {
             parent.onFailure(String(localized: parent.site.failure(error.localizedDescription)))
         }
 
-        private func leave(for url: URL) {
-            log.info("sign-in page: refused \(url.host() ?? "", privacy: .public)\(url.path(), privacy: .private)")
-            if parent.site.opensInBrowser(url) {
+        /// Only tapped links open in the browser, as a redirect's URL may carry the sign-in
+        private func leave(for url: URL, by action: WKNavigationAction) {
+            log.info("sign-in page: refused \(url.host() ?? "", privacy: .private)\(url.path(), privacy: .private)")
+            if action.navigationType == .linkActivated, parent.site.opensInBrowser(url) {
                 openURL?(url)
             }
         }

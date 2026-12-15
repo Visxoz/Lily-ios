@@ -240,7 +240,8 @@ public struct CastMediaStatus: Equatable, Sendable {
         self.session = session
         self.state = state
         idleReason = (status["idleReason"] as? String).flatMap(IdleReason.init)
-        position = (status["currentTime"] as? Double) ?? 0
+        // Within a day, as the screens turn it into an Int
+        position = min(max((status["currentTime"] as? Double) ?? 0, 0), 86_400)
         contentId = (status["media"] as? [String: Any])?["contentId"] as? String
     }
 }

@@ -35,7 +35,8 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
 
     init(from decoder: any Decoder) throws {
         let file = try decoder.container(keyedBy: CodingKeys.self)
-        positions = try file.decode([Kept].self, forKey: .positions)
+        // Within a day, as a backup's could be too big to seek to
+        positions = try file.decode([Kept].self, forKey: .positions).filter { (0...86_400).contains($0.value) }
         speeds = try file.decode([Kept].self, forKey: .speeds)
         // Older files have none
         listened = try file.decodeIfPresent([String].self, forKey: .listened) ?? []

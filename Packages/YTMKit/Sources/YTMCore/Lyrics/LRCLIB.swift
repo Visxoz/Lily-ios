@@ -78,7 +78,7 @@ enum LRCLIB {
             let plain = record["plainLyrics"].string
             guard synced != nil || plain != nil else { return nil }
             let artist = record["artistName"].string ?? ""
-            let duration = record["duration"].double.map { Int($0.rounded()) }
+            let duration = record["duration"].double.flatMap { Int(exactly: $0.rounded()) }
             // Skip parsing duplicate uploads before touching LRC when every possible listing is already taken
             let syncedKey = Listing(title: title, artist: artist, duration: duration, synced: true)
             let plainKey = Listing(title: title, artist: artist, duration: duration, synced: false)

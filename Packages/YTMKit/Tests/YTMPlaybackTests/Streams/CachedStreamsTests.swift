@@ -44,6 +44,17 @@ struct CachedStreamsTests {
         #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") }, "nor Premium errors counted")
     }
 
+    @Test(arguments: [true, false])
+    func aCachedUploadPlaysOnlySignedIn(signedIn: Bool) async throws {
+        let rig = Rig()
+        rig.music.set { $0.signedIn = signedIn }
+        _ = await started(rig)
+        try cache("u", asked: Self.premium, in: rig)
+        rig.player.play([Track(id: "u", title: "Upload", artists: [], isUpload: true)])
+        await rig.settle()
+        #expect(rig.audio.played.contains { $0.item.cacheKey == "u-251" } == signedIn)
+    }
+
     @Test func theRecordKeepsOnlyWhatNamesTheFile() throws {
         var stream = FakeMusic.stream("a")
         stream.url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?expire=1&ip=203.0.113.9&itag=251&clen=1000&lmt=1&sig=x"))

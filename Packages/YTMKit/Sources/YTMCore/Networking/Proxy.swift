@@ -47,7 +47,7 @@ public enum Proxy: Sendable {
         }
     }
 
-    private static let keychainKey = "proxy"
+    static let keychainKey = "proxy"
     /// Saved for no proxy at all, which older builds refuse as an address and so follow iOS, as Windows does.
     static let direct = "direct://"
     private static let log = Logger(subsystem: "Lily", category: "proxy")

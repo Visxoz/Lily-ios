@@ -18,6 +18,12 @@ private func lockedStore() throws -> (FileStore, unlock: () throws -> Void) {
 
 @MainActor
 struct EpisodeMemoryTests {
+    @Test func dropsAPlaceTooFarToSeekTo() throws {
+        let file = #"{"positions":[{"id":"far","value":1e20},{"id":"e","value":600}],"speeds":[]}"#
+        let memory = try JSONDecoder().decode(EpisodeMemory.self, from: Data(file.utf8))
+        #expect(memory.position(of: episode("far")) == nil && memory.position(of: episode("e")) == 600)
+    }
+
     @Test func keepsAPlaceAwayFromEitherEnd() {
         var memory = EpisodeMemory()
         let kept = episode("e")

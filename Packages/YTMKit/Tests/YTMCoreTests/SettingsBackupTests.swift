@@ -155,6 +155,13 @@ import Testing
         #expect(phone.restoring(try SettingsBackup.settings(from: windows, over: phone)) == expected)
     }
 
+    @Test func hugeNumbersCantBreakTheApp() throws {
+        let huge = file(#"{"smartDownloadCount": \#(Int.max), "equaliserGains": [-3e38, 3e38, 0, 0, 0, 0]}"#)
+        let read = try SettingsBackup.settings(from: huge, over: Settings())
+        #expect(read.smartDownloadCount == Settings().smartDownloadCount)
+        #expect(read.equaliserGains.first == -12 && read.equaliserGains.allSatisfy { abs($0) <= 12 })
+    }
+
     @Test func refusesAnyOtherFile() throws {
         let data = try SettingsBackup.data(of: Settings())
         #expect(throws: YTMError.self) { try SettingsBackup.settings(from: data.prefix(data.count / 2), over: Settings()) }

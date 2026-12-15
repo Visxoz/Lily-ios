@@ -74,7 +74,7 @@ private nonisolated enum SpotifyHosts {
     }
 
     static func opensInBrowser(_ url: URL) -> Bool {
-        guard url.scheme == "https" || url.scheme == "http", let host = url.host() else { return false }
+        guard url.scheme == "https", let host = url.host() else { return false }
         return !host.hasPrefix("accounts.") && !keptDomains.contains { HostAllowlist.isHost(host, within: $0) }
     }
 

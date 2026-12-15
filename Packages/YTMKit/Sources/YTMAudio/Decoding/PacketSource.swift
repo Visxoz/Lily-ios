@@ -44,6 +44,12 @@ struct SourceFormat {
 
     /// No file plays longer than this; one that says so is damaged.
     static let longestSeconds = 24 * 60 * 60.0
+
+    /// Nil for a stated length no file could have, which the screens couldn't turn into an Int
+    static func stated(_ seconds: Double?) -> Double? {
+        seconds.flatMap { (0...longestSeconds).contains($0) ? $0 : nil }
+    }
+
     /// Lossless rates outside these leave the engine's buffers empty or huge
     static let losslessRates = 8_000...384_000
 

@@ -52,7 +52,7 @@ nonisolated enum SignInHosts {
     /// Refused links open in the browser, except sign-in hops, whose URLs carry
     /// tokens, and YouTube's, which iOS gives to the YouTube apps.
     static func opensInBrowser(_ url: URL) -> Bool {
-        guard url.scheme == "https" || url.scheme == "http", let host = url.host() else { return false }
+        guard url.scheme == "https", let host = url.host() else { return false }
         return !host.hasPrefix(accountsPrefix) && !host.hasSuffix("youtube.com")
     }
 

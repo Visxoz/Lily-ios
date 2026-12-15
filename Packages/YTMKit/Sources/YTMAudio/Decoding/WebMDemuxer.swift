@@ -128,7 +128,7 @@ final class WebMDemuxer: PacketSource {
     }
 
     private var duration: Double? {
-        durationTicks.map { $0 * timecodeScale / 1e9 }
+        SourceFormat.stated(durationTicks.map { $0 * timecodeScale / 1e9 })
     }
 
     private func readGroup(_ body: UnsafeRawBufferPointer, at offset: Int64) throws {

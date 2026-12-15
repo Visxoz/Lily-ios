@@ -13,8 +13,9 @@ public struct CastDevice: Identifiable, Hashable, Sendable {
     init?(_ result: NWBrowser.Result) {
         guard case .service(let service, _, _, _) = result.endpoint else { return nil }
         let txt: NWTXTRecord? = if case .bonjour(let record) = result.metadata { record } else { nil }
-        // "id" stays put across renames, "fn" is the name people gave it
-        id = txt?["id"] ?? service
+        // Not the record's "id", which another device could copy to take this one's place in the list
+        id = service
+        // The name people gave it
         let name = txt?["fn"] ?? service
         let model = txt?["md"]
         self.name = name

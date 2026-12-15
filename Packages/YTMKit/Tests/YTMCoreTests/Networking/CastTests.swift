@@ -48,6 +48,9 @@ import Testing
         let playing = try #require(CastMediaStatus(bare))
         #expect(playing.state == .playing && playing.idleReason == nil && playing.contentId == nil, "no media unless the item changed")
         #expect(CastMediaStatus(["status": [] as [Any]]) == nil, "nothing loaded")
+
+        let far = try #require(CastMessage(destination: "d", namespace: "n", payload: #"{"status":[{"mediaSessionId":1,"playerState":"PLAYING","currentTime":1e20}]}"#).object)
+        #expect(CastMediaStatus(far)?.position == 86_400, "past what an Int holds")
     }
 
     @Test func readsReceiverStatus() throws {

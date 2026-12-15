@@ -390,7 +390,7 @@ final class SABRStream: Sendable {
         guard let token = try? await tokens.token(videoId) else {
             // A refused token is never sent again
             state.withLock { $0.token = nil }
-            Self.log.info("\(videoId, privacy: .public): SABR goes on without a PO token")
+            Self.log.info("\(videoId, privacy: .private): SABR goes on without a PO token")
             return false
         }
         state.withLock { $0.token = Data(base64URLEncoded: token) }

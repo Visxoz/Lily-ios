@@ -61,6 +61,13 @@ import Testing
         #expect(Tencent.qrcContent("<QrcInfos/>") == nil)
         #expect(Tencent.krc("[inf,500]<0,500,0>One\n[1000,500]<nan,500,0>Two", source: "") == nil, "times that aren't whole numbers")
     }
+
+    @Test(arguments: [(1_000, true), (Tencent.krcLimit, false)])
+    func refusesADownloadThatInflatesPastTheLimit(size: Int, reads: Bool) throws {
+        let packed = try (Data(repeating: 0x61, count: size) as NSData).compressed(using: .zlib) as Data
+        let masked = (Data([0x78, 0x9C]) + packed).enumerated().map { $1 ^ Tencent.krcKey[$0 & 15] }
+        #expect((Tencent.krcText((Data("krc1".utf8) + masked).base64EncodedString())?.utf8.count == size) == reads)
+    }
 }
 
 @Suite struct KuGouTests {

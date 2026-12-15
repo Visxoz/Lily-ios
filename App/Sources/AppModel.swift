@@ -240,6 +240,7 @@ final class AppModel {
         // Detached, as the main actor builds the first frame before any task of its own runs, serving fresh disk Home
         // with zero wire bytes when valid, else starting the network request immediately.
         homeAhead = Task.detached(priority: .userInitiated) { [api] in
+            try await GoogleAuth.waitForUnlock()
             if await api.auth.isSignedIn, let cached = await Self.freshSavedHome() {
                 return HomeAhead(page: cached.page, fetchedAt: cached.fetchedAt, fromDisk: true)
             }
@@ -273,6 +274,7 @@ final class AppModel {
     func start() async {
         // Registered synchronously at launch so early song taps never miss pass renewal
         LyricsHub.useCheck { await LyricsPassCheck.run() }
+        guard (try? await GoogleAuth.waitForUnlock()) != nil else { return }
         Task { [weak self] in await self?.loadSettings() }
         let signedIn = await api.auth.isSignedIn
         if isSignedIn != signedIn { isSignedIn = signedIn }
@@ -770,7 +772,8 @@ final class AppModel {
         if !quietly { await sendHeldEdits() }
         await api.auth.signOut()
         let handsOver = await api.auth.isSignedIn
-        if handsOver { player.setPaused(true) }
+        // Uploads play only signed in
+        if handsOver || player.current?.isUpload == true { player.setPaused(true) }
         await accountChanged(quietly: quietly && !handsOver)
         return handsOver
     }

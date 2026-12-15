@@ -11,14 +11,32 @@ enum Keychain {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: key]
     }
 
-    static func data(for key: String) -> Data? {
+    enum ReadResult {
+        case data(Data)
+        case missing
+        case unavailable
+    }
+
+    private static func copy(_ key: String) -> (status: OSStatus, data: Data?) {
         var query = query(key)
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return (status, result as? Data)
     }
+
+    static func data(for key: String) -> Data? { copy(key).data }
+
+    /// Distinguishes a missing item from a locked or temporarily unavailable Keychain
+    static func read(for key: String) -> ReadResult {
+        let (status, data) = copy(key)
+        if let data { return .data(data) }
+        return status == errSecItemNotFound ? .missing : .unavailable
+    }
+
+    /// Whether the item is there but unreadable, as all are from a restart to the first unlock
+    static func isLocked(_ key: String) -> Bool { copy(key).status == errSecInteractionNotAllowed }
 
     /// Stores `data` under `key`, or deletes the item when `data` is nil. Returns false on failure, which is also
     /// logged, as otherwise it shows only at the next launch.

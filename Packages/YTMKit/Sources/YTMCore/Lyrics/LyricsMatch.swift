@@ -76,6 +76,9 @@ enum LyricsMatch {
         parts(title, versions: editionWords).versions == parts(other, versions: editionWords).versions
     }
 
+    /// Both sides' words, well past the wordiest song, as comparing takes memory by their square and anyone can post lyrics
+    static let maxTokens = 6_000
+
     /// Pre-tokenised reference lyrics, reused across multiple donor checks
     struct Prepared {
         let tokens: [Token]
@@ -96,6 +99,7 @@ enum LyricsMatch {
         let ours = reference.tokens
         guard !ours.isEmpty else { return false }
         let theirs = tokens(candidate)
+        guard ours.count + theirs.count <= maxTokens else { return false }
         let needed = 0.6 * Double(ours.count)
         // Intern words to ints while counting overlaps so Myers diff compares ints instead of graphemes
         var interned: [Substring: (id: Int, count: Int)] = [:]

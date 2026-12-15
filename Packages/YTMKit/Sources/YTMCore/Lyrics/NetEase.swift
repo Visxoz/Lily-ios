@@ -38,7 +38,7 @@ enum NetEase {
             return texts[index].map {
                 LyricsSearch.Result(
                     source: .netease, record: song.id, title: song.title, artist: song.artist,
-                    duration: Int(song.duration.rounded()), lyrics: $0
+                    duration: Int(exactly: song.duration.rounded()), lyrics: $0
                 )
             }
         }

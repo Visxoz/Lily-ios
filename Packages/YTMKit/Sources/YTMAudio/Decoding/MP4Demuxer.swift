@@ -166,7 +166,7 @@ final class MP4Demuxer: PacketSource {
             ?? (mediaDuration > 0 ? Double(mediaDuration) / Double(mediaScale) - Double(priming) / rate : nil)
         format = SourceFormat(
             description: description, cookie: description.mFormatID == kAudioFormatAppleLossless ? Data(cookie) : nil,
-            leadingFrames: priming, duration: duration
+            leadingFrames: priming, duration: SourceFormat.stated(duration)
         )
     }
 

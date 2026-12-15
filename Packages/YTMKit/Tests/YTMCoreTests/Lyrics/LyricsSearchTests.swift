@@ -15,6 +15,8 @@ import Testing
         #expect(found[0].title == "Other Song" && found[0].artist == "Someone" && found[0].duration == 199 && !found[0].lyrics.isSynced)
         #expect(found[1].artist == "" && found[1].lyrics == Lyrics(lines: ["Timed"], starts: [1], source: "Source: LRCLIB"))
         #expect(LRCLIB.results(Data("{}".utf8)).isEmpty)
+        let endless = LRCLIB.results(Data(#"[{"id":14,"trackName":"Song","duration":1e300,"plainLyrics":"Plain"}]"#.utf8))
+        #expect(endless.count == 1 && endless.first?.duration == nil, "a length past what an Int holds")
     }
 
     @Test func listsRepeatUploadsOnce() {

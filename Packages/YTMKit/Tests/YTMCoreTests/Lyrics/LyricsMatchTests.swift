@@ -109,6 +109,8 @@ import Testing
         #expect(!LyricsMatch.agrees(reference, Lyrics(lines: other, starts: starts)))
         #expect(!LyricsMatch.agrees(reference, Lyrics(lines: lines, starts: starts.map { $0 + 3 })))
         #expect(!LyricsMatch.agrees(Lyrics(lines: ["", "..."]), reference), "a reference without words agrees with nothing")
+        let padded = lines + [String(repeating: "晴", count: LyricsMatch.maxTokens)]
+        #expect(!LyricsMatch.agrees(Lyrics(lines: lines), Lyrics(lines: padded)), "too long to compare")
     }
 
     @Test func linesSplitDifferentlyStillAgree() {
