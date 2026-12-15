@@ -80,6 +80,21 @@ import Testing
         #expect(order(q) == ["a", "b"])
     }
 
+    @Test func restoresScatteredEntriesAfterAPartialRefresh() throws {
+        var original = page(["a", "b", "c", "d", "e", "f", "g"])
+        let removed = original.takeEntries(["a", "c", "f", "g"])
+        let taken = try #require(removed)
+        var refreshed = page(["b", "c", "x"])
+        let restored = refreshed.putEntries(taken + taken)
+        #expect(restored == 3)
+        #expect(order(refreshed) == ["a", "b", "c", "x", "f", "g"])
+        #expect(refreshed.header?.count == 506)
+
+        let reversed = original.putEntries(taken.reversed())
+        #expect(reversed == 4)
+        #expect(order(original) == ["a", "b", "d", "c", "e", "g", "f"])
+    }
+
     @Test func findsDuplicatesAndTakesThemOutAndBackInOneGo() throws {
         func entry(_ entry: String?, _ id: String, _ title: String, _ duration: Int?, by artist: String = "Tame Impala") -> Track {
             var track = Track(id: id, title: title, artists: [ArtistRef(id: nil, name: artist)], duration: duration)

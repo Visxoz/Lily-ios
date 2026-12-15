@@ -116,6 +116,25 @@ import Testing
         #expect(report.digest > 0)
     }
 
+    @Test func undoBulkPlaylistRemoval() throws {
+        var tracks = BenchFixtures.tracks(count: CoreBench.full ? 5_000 : 100)
+        for i in tracks.indices { tracks[i].setVideoId = "entry\(i)" }
+        var header = PageHeader(title: "Playlist")
+        header.count = tracks.count
+        var page = Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
+        let ids = Set(stride(from: 0, to: tracks.count, by: 2).map { "entry\($0)" })
+        let removed = page.takeEntries(ids)
+        let taken = try #require(removed)
+        let report = CoreBench.run("playlist_undo_half_5000", samples: 15, unit: "undo") {
+            var copy = page
+            let restored = copy.putEntries(taken) ?? 0
+            return UInt64(restored + copy.headerTracks.count)
+        }
+        #expect(report.digest > 0)
+        _ = page.putEntries(taken)
+        #expect(page.headerTracks == tracks)
+    }
+
     @Test func blockedHasCheck2000() {
         let tracks = BenchFixtures.tracks(count: CoreBench.full ? 2_000 : 120)
         let blocked = BenchFixtures.blockedPolicy()

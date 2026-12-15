@@ -61,12 +61,26 @@ extension Page {
         let put = editSongs { tracks -> Int? in
             var existing = Set<String?>(minimumCapacity: tracks.count + taken.count)
             for track in tracks { existing.insert(track.setVideoId) }
-            var added = 0
+            // takeEntries gives ascending positions, so copy each stretch of surviving songs just once
+            var restored: [Track] = []
+            var remaining = tracks[...]
             for entry in taken where existing.insert(entry.track.setVideoId).inserted {
-                tracks.insert(entry.track, at: min(entry.at, tracks.count))
-                added += 1
+                if restored.isEmpty { restored.reserveCapacity(tracks.count + taken.count) }
+                if entry.at < restored.count {
+                    // Keep insertion order for callers supplying positions out of sequence
+                    restored.insert(entry.track, at: max(0, entry.at))
+                    continue
+                }
+                let before = min(entry.at - restored.count, remaining.count)
+                restored.append(contentsOf: remaining.prefix(before))
+                remaining = remaining.dropFirst(before)
+                restored.append(entry.track)
             }
-            return added > 0 ? added : nil
+            guard !restored.isEmpty else { return nil }
+            restored.append(contentsOf: remaining)
+            let added = restored.count - tracks.count
+            tracks = restored
+            return added
         }
         guard let put else { return nil }
         recount(put)
