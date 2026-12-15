@@ -13,7 +13,7 @@ final class AudioCache {
     final class Index: Sendable {
         private enum Names {
             case uninitialized(removed: Set<String>)
-            case ready(Set<String>)
+            case ready([String])
         }
 
         let directory: URL
@@ -24,17 +24,36 @@ final class AudioCache {
         }
 
         func populate(_ entries: Set<String>) {
+            // Directory listings can give us bridged strings, convert them once before searching
+            var sorted = Array(entries)
+            for i in sorted.indices { sorted[i].makeContiguousUTF8() }
+            sorted.sort(by: Self.precedes)
             names.withLock { names in
-                switch names {
-                case .uninitialized(let removed):
-                    names = .ready(removed.isEmpty ? entries : entries.subtracting(removed))
-                case .ready:
-                    names = .ready(entries)
+                if case .uninitialized(let removed) = names, !removed.isEmpty {
+                    names = .ready(sorted.filter { !removed.contains($0) })
+                } else {
+                    names = .ready(sorted)
                 }
             }
         }
 
+        // Order by whole characters like hasPrefix, so combining marks cannot split a run of matches
+        private static func precedes(_ lhs: String, _ rhs: String) -> Bool {
+            lhs.lexicographicallyPrecedes(rhs)
+        }
+
+        private static func lowerBound(_ key: String, in entries: [String]) -> Int {
+            var low = 0, high = entries.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if precedes(entries[mid], key) { low = mid + 1 } else { high = mid }
+            }
+            return low
+        }
+
         func insert(_ name: String) {
+            var name = name
+            name.makeContiguousUTF8()
             names.withLock { names in
                 switch names {
                 case .uninitialized(var removed):
@@ -42,8 +61,10 @@ final class AudioCache {
                     removed.remove(name)
                     names = .uninitialized(removed: removed)
                 case .ready(var entries):
+                    let at = Self.lowerBound(name, in: entries)
+                    guard at == entries.count || entries[at] != name else { return }
                     names = .ready([])
-                    entries.insert(name)
+                    entries.insert(name, at: at)
                     names = .ready(entries)
                 }
             }
@@ -57,8 +78,10 @@ final class AudioCache {
                     removed.insert(name)
                     names = .uninitialized(removed: removed)
                 case .ready(var entries):
+                    let at = Self.lowerBound(name, in: entries)
+                    guard at < entries.count, entries[at] == name else { return }
                     names = .ready([])
-                    entries.remove(name)
+                    entries.remove(at: at)
                     names = .ready(entries)
                 }
             }
@@ -74,7 +97,7 @@ final class AudioCache {
                     names = .uninitialized(removed: removed)
                 case .ready(var entries):
                     names = .ready([])
-                    entries.subtract(dropped)
+                    entries.removeAll(where: dropped.contains)
                     names = .ready(entries)
                 }
             }
@@ -87,7 +110,7 @@ final class AudioCache {
                     break
                 case .ready(var entries):
                     names = .ready([])
-                    entries.formIntersection(kept)
+                    entries.removeAll { !kept.contains($0) }
                     names = .ready(entries)
                 }
             }
@@ -96,9 +119,10 @@ final class AudioCache {
         /// Nil until the cache has scanned its folder once, drops names whose files are gone on disk
         func records(prefix: String) -> [Data]? {
             let prefix = AudioCache.safeName(prefix)
-            guard let matches = names.withLock({ names -> Set<String>? in
+            guard let matches = names.withLock({ names -> [String]? in
                 guard case .ready(let entries) = names else { return nil }
-                return entries.filter { $0.hasPrefix(prefix) }
+                let start = Self.lowerBound(prefix, in: entries)
+                return Array(entries[start...].prefix { $0.hasPrefix(prefix) })
             }) else { return nil }
             var found: [Data] = []
             var missing: Set<String> = []
@@ -318,6 +342,13 @@ final class AudioCache {
 
     /// Keys are video IDs and itags, but nothing from outside names a path unchecked.
     static func safeName(_ key: String) -> String {
-        String(key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ? Character($0) : "_" })
+        // Video IDs and format numbers already fit, so an offline queue search needn't rebuild each key
+        if key.utf8.allSatisfy({ byte in
+            switch byte {
+            case 48...57, 65...90, 97...122, UInt8(ascii: "-"), UInt8(ascii: "_"): true
+            default: false
+            }
+        }) { return key }
+        return String(key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ? Character($0) : "_" })
     }
 }

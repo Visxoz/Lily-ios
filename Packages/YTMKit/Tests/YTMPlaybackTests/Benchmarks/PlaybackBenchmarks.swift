@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+@testable import YTMAudio
 @testable import YTMCore
+import struct YTMCore.Track
 @testable import YTMPlayback
 
 /// Deterministic playback timing helper, 1-iteration smoke pass unless `YTM_BENCH=1`
@@ -35,6 +37,14 @@ private enum PlaybackBench {
             let us = Double(parts.seconds) * 1_000_000 + Double(parts.attoseconds) / 1_000_000_000_000
             timings.append(us / Double(inner))
         }
+        return report(name, timings, batch: inner, unit: unit, digest: digest)
+    }
+
+    static func report(_ name: String, _ timings: [Double], batch: Int, unit: String, digest: UInt64) -> UInt64 {
+        guard !timings.isEmpty else {
+            Issue.record("No timing samples for \(name)")
+            return 0
+        }
         let sorted = timings.sorted()
         let median = sorted[sorted.count / 2]
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * 0.95))]
@@ -45,7 +55,7 @@ private enum PlaybackBench {
             print(
                 String(
                     format: "[BENCH] YTMPlayback/%@ | n=%dx%d | median=%.2f us | p95=%.2f us | min=%.2f us | rate=%.1f %@/s | chk=%llu",
-                    name, rounds, inner, median, p95, lowest, rate, unit, finalDigest
+                    name, timings.count, batch, median, p95, lowest, rate, unit, finalDigest
                 )
             )
         }
@@ -69,6 +79,47 @@ private enum PlaybackBench {
 }
 
 @Suite(.serialized) struct PlaybackBenchmarks {
+    @Test func offlineQueueCacheSearch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Shared leading characters make a linear scan look much slower than it is for real video IDs
+        let count = PlaybackBench.full ? 500 : 10
+        let alphabet = Array("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_".utf8)
+        var seed: UInt64 = 67_132_747
+        let ids = (0..<(2 * count)).map { _ in
+            String(decoding: (0..<11).map { _ in
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1
+                return alphabet[Int(seed >> 58)]
+            }, as: UTF8.self)
+        }
+        try #require(Set(ids).count == ids.count)
+        for id in ids.prefix(count) {
+            let file = directory.appending(path: "\(id)-251")
+            try Data(count: 1_000).write(to: file)
+            AudioCache.keep(try JSONEncoder().encode(FakeMusic.stream(id)), on: file)
+        }
+        let audio = await AudioPlayer(
+            output: .offline(sampleRate: 48_000), source: HTTPByteSource(), cache: .init(directory: directory, limit: .max)
+        )
+        var candidates = ids.dropFirst(count).enumerated().map { (entry: $0.offset, id: $0.element) }
+        candidates.append((count, ids[0]))
+        let clock = ContinuousClock()
+        var timings: [Double] = []
+        var digest: UInt64 = 0
+        for sample in 0...(PlaybackBench.full ? 15 : 1) {
+            let started = clock.now
+            let hit = await PlayerController.firstCachedEntry(in: candidates, audio: audio)
+            let elapsed = started.duration(to: clock.now).components
+            #expect(hit == count)
+            // The first search also waits for the engine's initial directory scan
+            if sample == 0 { continue }
+            timings.append(Double(elapsed.seconds) * 1_000_000 + Double(elapsed.attoseconds) / 1_000_000_000_000)
+            digest &+= UInt64(hit ?? 0)
+        }
+        _ = PlaybackBench.report("offline_queue_cache_search_500", timings, batch: 1, unit: "search", digest: digest)
+    }
+
     @Test func queueAdvanceWithUpNext2000() {
         var queue = Queue<Track>(seed: 42)
         queue.set(items: PlaybackBench.tracks(count: 2_000), start: 0, shuffle: false)

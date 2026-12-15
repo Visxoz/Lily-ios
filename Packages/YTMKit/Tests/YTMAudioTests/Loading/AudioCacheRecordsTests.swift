@@ -23,6 +23,51 @@ struct AudioCacheRecordsTests {
         #expect(Set(AudioCache.recordedKeys(in: directory)) == ["song-251", "song-140", "songs-251"], "only whole files with a record")
     }
 
+    @Test func prefixLookupKeepsFormatsTogetherAcrossEdits() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AudioCache(.init(directory: directory, limit: 1 << 20))
+        for key in ["z-251", "a-b-251", "a-ba-251", "a-140", "a-b-140"] {
+            try commit(key, record: Data(key.utf8), in: cache)
+        }
+        try commit("a-b-251", record: Data("replacement".utf8), in: cache)
+        func records(_ prefix: String) -> [String] {
+            cache.records(prefix: prefix).map { String(decoding: $0, as: UTF8.self) }.sorted()
+        }
+        #expect(records("a-b-") == ["a-b-140", "replacement"])
+        #expect(records("a-b") == ["a-b-140", "a-ba-251", "replacement"])
+        #expect(records("a-140") == ["a-140"])
+        #expect(records("z-") == ["z-251"])
+        #expect(records("0").isEmpty && records("b-").isEmpty && records("zz").isEmpty)
+        cache.remove("a-b-140")
+        cache.remove("a-b-249")
+        cache.remove("zzz")
+        #expect(records("a-b-") == ["replacement"])
+        cache.index.remove(["a-ba-251", "z-251"])
+        #expect(records("") == ["a-140", "replacement"])
+        cache.removeAll(except: ["a-b-251"])
+        #expect(records("") == ["replacement"])
+    }
+
+    @Test func prefixLookupMatchesWholeCharactersBeforeAndAfterReload() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let location = AudioCache.Location(directory: directory, limit: 1 << 20)
+        let cache = AudioCache(location)
+        let keys = ["b-\u{301}-251", "b-π-251", "b-251", "café-251"]
+        for key in keys { try commit(key, record: Data(key.utf8), in: cache) }
+        for opened in [cache, AudioCache(location)] {
+            for prefix in ["b-", "b-\u{301}", "cafe\u{301}-"] {
+                let expected = keys.filter { $0.hasPrefix(prefix) }.map { Data($0.utf8) }
+                #expect(Set(opened.records(prefix: prefix)) == Set(expected))
+            }
+        }
+    }
+
+    @Test func safeNamesKeepOnlyLettersNumbersDashesAndUnderscores() {
+        #expect(AudioCache.safeName("aZ09_-251") == "aZ09_-251")
+        #expect(AudioCache.safeName("../a/b?c") == "___a_b_c")
+        #expect(AudioCache.safeName("café/東京-251") == "café_東京-251")
+    }
+
     @Test func aFinishedDownloadKeepsItsItemsRecord() async throws {
         let cache = AudioCache(.init(directory: directory, limit: 1 << 20))
         let file = Data(count: 3_000)
