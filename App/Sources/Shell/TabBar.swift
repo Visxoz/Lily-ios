@@ -32,8 +32,19 @@ struct TabBar: View {
     static let compactSize: CGFloat = 48
     static let margin: CGFloat = 20
     static let spacing: CGFloat = 10
+    private static let pillInset: CGFloat = 4
     private static let railWidth: CGFloat = 88
     private static let railItem: CGFloat = 60
+
+    private static func pillWidth(in barWidth: CGFloat) -> CGFloat {
+        max(compactSize, barWidth - height - spacing)
+    }
+
+    /// Measured from the leading edge shared with the mini player
+    static func firstTabCentre(in barWidth: CGFloat) -> CGFloat {
+        let itemWidth = (pillWidth(in: barWidth) - 2 * pillInset) / CGFloat(AppTab.pages.count)
+        return pillInset + itemWidth / 2
+    }
 
     /// The tab in view, as each tab has its own bar
     let tab: AppTab
@@ -72,7 +83,7 @@ struct TabBar: View {
             .ignoresSafeArea(.keyboard, edges: .bottom)
         } else if Self.shown(on: tab, in: app) {
             let compact = app.navigation(for: tab).compact
-            let expandedWidth = barWidth > 0 ? max(Self.compactSize, barWidth - Self.height - Self.spacing) : nil
+            let expandedWidth = barWidth > 0 ? Self.pillWidth(in: barWidth) : nil
             let pillWidth = compact ? Self.compactSize : expandedWidth
             let pillHeight = compact ? Self.compactSize : Self.height
             let searchSize = compact ? Self.compactSize : Self.height
@@ -101,7 +112,7 @@ struct TabBar: View {
             HStack(spacing: 0) {
                 ForEach(AppTab.pages, id: \.self) { item($0) }
             }
-            .padding(4)
+            .padding(Self.pillInset)
             .frame(width: expandedWidth, height: Self.height)
             .frame(maxWidth: expandedWidth == nil ? .infinity : nil)
             .opacity(compact ? 0 : 1)

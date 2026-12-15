@@ -12,7 +12,7 @@ struct MiniPlayer: View {
     static let room = height + bottomGap
     private static let compactArt: CGFloat = 32
     /// Clear of the shrunk bar's buttons either side
-    private static let compactMargin = TabBar.margin + TabBar.compactSize + TabBar.spacing
+    private static let compactInset = TabBar.compactSize + TabBar.spacing
     /// From its centre above the bar to the bar's centre
     private static let compactDrop = height / 2 + bottomGap + TabBar.height / 2
 
@@ -29,13 +29,34 @@ struct MiniPlayer: View {
     @State private var skips = 0
 
     var body: some View {
-        if let track = app.player.current, Self.shown(on: tab, in: app) {
-            let compact = !docked && TabBar.shown(on: tab, in: app) && app.navigation(for: tab).compact
+        if Self.shown(on: tab, in: app) {
+            let hasTabs = !docked && TabBar.shown(on: tab, in: app)
+            let compact = hasTabs && app.navigation(for: tab).compact
+            GeometryReader { space in
+                let firstTabCentre = hasTabs && !compact ? TabBar.firstTabCentre(in: space.size.width) : nil
+                bar(compact: compact, firstTabCentre: firstTabCentre)
+                    .frame(maxHeight: .infinity)
+                    // Measure the full bar even while the player springs back out
+                    .padding(.horizontal, compact ? Self.compactInset : 0)
+            }
+            .frame(height: Self.height)
+            .padding(.horizontal, docked ? 0 : TabBar.margin)
+            .padding(.bottom, docked ? 0 : Self.bottomGap)
+            .offset(y: compact ? Self.compactDrop : 0)
+        }
+    }
+
+    @ViewBuilder
+    private func bar(compact: Bool, firstTabCentre: CGFloat?) -> some View {
+        if let track = app.player.current {
             let height = compact ? TabBar.compactSize : Self.height
+            let artSize = compact ? Self.compactArt : Self.art
+            let artInset = (firstTabCentre ?? height / 2) - artSize / 2
+            let progressInset = compact ? TabBar.compactSize / 2 : TabBar.height / 2
             let content = HStack(spacing: 12) {
                 ArtworkView(
                     url: track.thumbnail,
-                    size: compact ? Self.compactArt : Self.art,
+                    size: artSize,
                     radius: compact ? 6 : 8,
                     pixelEdge: ImagePipeline.smallEdge
                 )
@@ -43,7 +64,7 @@ struct MiniPlayer: View {
                     MiniTitle(track: track, drag: $drag)
                 }
             }
-            .padding(.leading, docked ? Metrics.pagePadding : compact ? 8 : 10)
+            .padding(.leading, docked ? Metrics.pagePadding : artInset)
             .padding(.trailing, docked ? Metrics.pagePadding : 8)
             // Two lines of the largest text overflow the compact height
             .dynamicTypeSize(...(compact ? DynamicTypeSize.xLarge : .xxxLarge))
@@ -51,7 +72,8 @@ struct MiniPlayer: View {
             // Inside the capsule, clear of its rounded ends, or along the docked bar's top edge
             .overlay(alignment: docked ? .top : .bottom) {
                 MiniProgress()
-                    .padding(.horizontal, docked ? 0 : compact ? 24 : 28)
+                    .padding(.leading, docked ? 0 : firstTabCentre ?? progressInset)
+                    .padding(.trailing, docked ? 0 : progressInset)
                     .padding(.bottom, docked ? 0 : compact ? 3 : 4)
             }
             chrome(content, docked: docked)
@@ -68,11 +90,6 @@ struct MiniPlayer: View {
                 .accessibilityActions {
                     if compact { Button("Next") { app.player.next() } }
                 }
-                // Laid out at full height either way, so compacting moves nothing else
-                .frame(height: Self.height)
-                .padding(.horizontal, docked ? 0 : compact ? Self.compactMargin : TabBar.margin)
-                .padding(.bottom, docked ? 0 : Self.bottomGap)
-                .offset(y: compact ? Self.compactDrop : 0)
         }
     }
 
