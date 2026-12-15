@@ -24,6 +24,20 @@ struct QueueTests {
         #expect(q.current == 2)
     }
 
+    @Test func advancingSharesUpNextEntriesUntilAQueuedSongPlays() {
+        var q = queue(4)
+        q.mark(recommended: [], queued: [2])
+        let shown = q.entries
+        #expect(q.advance(user: true, repeat: .off) == 1)
+        let shared = shown.withUnsafeBufferPointer { before in
+            q.entries.withUnsafeBufferPointer { $0.baseAddress == before.baseAddress }
+        }
+        #expect(shared)
+        #expect(q.advance(user: false, repeat: .off) == 2)
+        #expect(shown[2].isQueued)
+        #expect(!q.entries[2].isQueued)
+    }
+
     @Test func repeatModes() {
         var q = queue(2)
         q.advance(user: false, repeat: .all)

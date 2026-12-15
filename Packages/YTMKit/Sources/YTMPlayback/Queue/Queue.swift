@@ -216,7 +216,8 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     /// Heard now, so no longer one the user queued, nor carried into a new list
     private mutating func play(at index: Int) -> Element {
         currentIndex = index
-        entries[index].isQueued = false
+        // Up Next holds the array, so even writing false over false would copy the whole queue
+        if entries[index].isQueued { entries[index].isQueued = false }
         return entries[index].item
     }
 

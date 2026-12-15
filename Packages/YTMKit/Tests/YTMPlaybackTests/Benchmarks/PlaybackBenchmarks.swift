@@ -69,6 +69,19 @@ private enum PlaybackBench {
 }
 
 @Suite(.serialized) struct PlaybackBenchmarks {
+    @Test func queueAdvanceWithUpNext2000() {
+        var queue = Queue<Track>(seed: 42)
+        queue.set(items: PlaybackBench.tracks(count: 2_000), start: 0, shuffle: false)
+        let digest = PlaybackBench.run("queue_advance_with_up_next_2000", batch: 64, unit: "skip") {
+            // Up Next keeps the previous entries alive until the list redraws
+            withExtendedLifetime(queue.entries) {
+                let next = queue.advance(user: true, repeat: .all)
+                return UInt64(next?.id.utf8.count ?? 0)
+            }
+        }
+        #expect(digest > 0)
+    }
+
     @Test func queueSetShuffleUnshuffle2000() {
         let items = PlaybackBench.tracks(count: 2_000)
         let digest = PlaybackBench.run("queue_set_shuffle_unshuffle_2000", samples: 15, batch: 1, unit: "cycle") {
