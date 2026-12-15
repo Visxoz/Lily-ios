@@ -3,28 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-URAi1P4sU0yu3o4FkYQv5gSX2txqLt9oEU3h08vp/tc='; script-src 'sha256-qIk5oHwDrLnjW83jV2Gt116+gDN8PKm6wiHwEjoBY1o='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-8BHVHGNHYfy0ZM5VD8y9nl4z61f7CtqcFbRkEkgLd8g='; script-src 'sha256-qIk5oHwDrLnjW83jV2Gt116+gDN8PKm6wiHwEjoBY1o='">
 <meta name="referrer" content="no-referrer">
 <title>Join a Jam in Lily</title>
 <style>
-  :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
-  body { min-height: 100svh; margin: 0; display: grid; place-items: center; text-align: center; }
-  main { max-width: 22rem; padding: 2rem; }
-  h1 { font-size: 2.2rem; line-height: 1.1; letter-spacing: -.04em; }
-  button { font: inherit; font-weight: 650; color: white; background: #6847c7; border: 0;
-           border-radius: 1.7rem; padding: .85rem 2rem; margin: 1rem auto 2rem; cursor: pointer; }
-  a { color: inherit; }
+  :root {
+    color-scheme: light dark;
+    font: 100%/1.55 system-ui, sans-serif;
+    --paper: #fdfbfe;
+    --ink: #201727;
+    --muted: #655b70;
+    --orchid: #ae277f;
+    --violet: #753bd1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #0e0b12;
+      --ink: #fcf8ff;
+      --muted: #c3b8ce;
+      --orchid: #ff87d9;
+      --violet: #b58aff;
+    }
+  }
+  body {
+    min-height: 100svh;
+    margin: 0;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    color: var(--ink);
+    background:
+      radial-gradient(ellipse 24rem 21rem at 40% 34%, #d65db11c, transparent),
+      radial-gradient(ellipse 26rem 23rem at 60% 42%, #9b5cff1a, transparent),
+      var(--paper);
+  }
+  main { width: min(23rem, 88%); padding: 2rem 0; }
+  .art { display: block; width: min(100%, 21rem); margin: auto; }
+  h1, p { text-wrap: balance; }
+  h1 {
+    margin: 1.6rem 0 .85rem;
+    font-size: clamp(1.8rem, 8.8vw, 2.5rem);
+    line-height: 1.1;
+    letter-spacing: -.045em;
+  }
+  @media screen and (forced-colors: none) {
+    h1 span {
+      background: linear-gradient(135deg, var(--orchid) 20%, var(--violet) 80%);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+  p { margin: 0 auto; max-width: 21rem; color: var(--muted); }
+  a, button {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .8rem 1.6rem;
+    border: 0;
+    border-radius: 2rem;
+    background: var(--ink);
+    color: var(--paper);
+    font: inherit;
+    font-weight: 650;
+    text-decoration: none;
+    cursor: pointer;
+    margin-top: 1.6rem;
+  }
+  #valid:not([hidden]) + a {
+    margin-top: .35rem;
+    padding-inline: .5rem;
+    background: none;
+    color: var(--violet);
+    font-size: .95rem;
+  }
+  :is(a, button):hover { text-decoration: underline; text-underline-offset: .2em; }
+  :focus-visible { outline: 3px solid var(--violet); outline-offset: 4px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Join a Jam in Lily</h1>
-  <p id="invalid">Open the full invite link your host sent you in a browser with JavaScript enabled.</p>
+  <svg class="art" viewBox="0 0 336 114" aria-hidden="true">
+    <defs>
+      <linearGradient id="wave">
+        <stop stop-color="#f472d0" stop-opacity=".12"/>
+        <stop offset=".29" stop-color="#f472d0"/>
+        <stop offset=".71" stop-color="#9b5cff"/>
+        <stop offset="1" stop-color="#9b5cff" stop-opacity=".12"/>
+      </linearGradient>
+      <linearGradient id="tile" x2="0" y2="1">
+        <stop stop-color="#32213f"/>
+        <stop offset="1" stop-color="#0b0a0f"/>
+      </linearGradient>
+      <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="240" y1="180" x2="784" y2="864">
+        <stop stop-color="#f472d0"/>
+        <stop offset="1" stop-color="#9b5cff"/>
+      </linearGradient>
+    </defs>
+    <path stroke="url(#wave)" stroke-width="4" stroke-linecap="round"
+      d="M4 56v2 M12 54v6 M20 50v14 M28 53v8 M36 48v18 M44 41v32 M52 46v22 M60 52v10 M68 43v28 M76 33v48 M84 39v36 M92 47v20 M100 52v10
+         M236 51v12 M244 45v24 M252 36v42 M260 42v30 M268 49v16 M276 53v8 M284 46v22 M292 40v34 M300 47v20 M308 53v8 M316 50v14 M324 54v6 M332 56v2"/>
+    <rect x="118" y="7" width="100" height="100" rx="23" fill="url(#tile)" stroke="#ffffff30"/>
+    <svg x="118" y="7" width="100" height="100" viewBox="0 0 1024 1024">
+      <path fill="none" stroke="url(#ink)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round" d="M 478 845 C 494 786 500 726 498 677 C 520 674 543 669 564 661 C 644 635 716 585 753 518 C 774 479 813 474 844 503 C 826 431 778 380 729 392 C 688 401 629 548 564 661 M 476 655 C 374 627 290 553 265 458 C 255 415 218 401 180 420 C 215 357 273 317 319 341 C 363 364 405 578 476 655 M 474 536 C 449 459 429 340 425 225 M 503 528 C 514 439 536 320 565 213 M 532 540 C 579 469 631 374 690 283"/>
+      <g fill="url(#ink)">
+        <circle cx="425" cy="225" r="35"/>
+        <circle cx="565" cy="213" r="35"/>
+        <circle cx="690" cy="283" r="35"/>
+      </g>
+    </svg>
+  </svg>
+  <h1>Join a Jam in <span>Lily</span></h1>
+  <p id="invalid">To listen together, open the full invite link your host sent you.</p>
+  <noscript><p>Turn on JavaScript to open the invite in Lily.</p></noscript>
   <div id="valid" hidden>
-    <p>Choose a name in Lily and ask the host to let you in. Only open invites you trust.</p>
+    <p>Choose a name in Lily and ask to join. Only open invites from people you trust.</p>
     <button id="open" type="button">Open in Lily</button>
   </div>
-  <a href="https://github.com/Visxoz/Lily-ios" rel="noreferrer">Get Lily for iOS</a>
+  <a href="https://github.com/Visxoz/Lily-ios" rel="noreferrer">Get Lily for iOS
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 13 13 3M4 3h9v9"/>
+    </svg>
+  </a>
 </main>
 <script>
   (() => {
