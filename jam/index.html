@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-URAi1P4sU0yu3o4FkYQv5gSX2txqLt9oEU3h08vp/tc='; script-src 'sha256-qIk5oHwDrLnjW83jV2Gt116+gDN8PKm6wiHwEjoBY1o='">
+<meta name="referrer" content="no-referrer">
+<title>Join a Jam in Lily</title>
+<style>
+  :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+  body { min-height: 100svh; margin: 0; display: grid; place-items: center; text-align: center; }
+  main { max-width: 22rem; padding: 2rem; }
+  h1 { font-size: 2.2rem; line-height: 1.1; letter-spacing: -.04em; }
+  button { font: inherit; font-weight: 650; color: white; background: #6847c7; border: 0;
+           border-radius: 1.7rem; padding: .85rem 2rem; margin: 1rem auto 2rem; cursor: pointer; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Join a Jam in Lily</h1>
+  <p id="invalid">Open the full invite link your host sent you in a browser with JavaScript enabled.</p>
+  <div id="valid" hidden>
+    <p>Choose a name in Lily and ask the host to let you in. Only open invites you trust.</p>
+    <button id="open" type="button">Open in Lily</button>
+  </div>
+  <a href="https://github.com/Visxoz/Lily-ios" rel="noreferrer">Get Lily for iOS</a>
+</main>
+<script>
+  (() => {
+    const { origin, pathname, search, hash } = location;
+    history.replaceState(null, "", pathname);
+    if (self !== top || origin !== "https://visxoz.github.io" || pathname !== "/Lily-ios/jam/" || search) return;
+    const invite = hash.slice(1);
+    if (!/^[A-Za-z0-9_-]{66}$/.test(invite)) return;
+    const button = document.getElementById("open");
+    document.getElementById("invalid").hidden = true;
+    document.getElementById("valid").hidden = false;
+    const open = () => location.replace("lily://jam/" + invite);
+    button.addEventListener("click", open);
+    open();
+  })();
+</script>
+</body>
+</html>
