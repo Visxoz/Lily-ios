@@ -98,7 +98,7 @@ extension Downloads {
     }
 
     /// Nil when nothing is downloaded or on its way. Kept until the index, failed songs or the network
-    /// change, as it sorts every song.
+    /// change. A download finishing only changes the order of the newest songs.
     public var page: Page? {
         let key = PageKey(revision: revision, canDownload: canDownload, online: online)
         if let builtPage, builtPage.key == key { return builtPage.page }
@@ -113,7 +113,9 @@ extension Downloads {
         var held: [Track] = []
         var coming: [Track] = []
         var failedTracks: [Track] = []
-        for track in wanted where index.songs[track.id] == nil {
+        let downloads = latestDownloads
+        for position in downloads.missing {
+            let track = wanted[position]
             if files.holds(track.id) {
                 held.append(track)
             } else if failed[track.id] == nil {
@@ -122,7 +124,7 @@ extension Downloads {
                 failedTracks.append(track)
             }
         }
-        let songs = index.songs.values.sorted { $0.added > $1.added }.map(\.track) + held
+        let songs = held.isEmpty ? downloads.tracks : downloads.tracks + held
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
             Section.tracks(Self.songsTitle, songs, mode: .section),

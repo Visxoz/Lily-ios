@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import YTMAudio
 @testable import YTMCore
@@ -76,9 +77,79 @@ private enum PlaybackBench {
         }
         return list
     }
+
+    static func downloads(_ tracks: [Track]) -> DownloadIndex {
+        let songs = Dictionary(uniqueKeysWithValues: tracks.enumerated().map { offset, track in
+            let date = Date(timeIntervalSinceReferenceDate: Double(offset))
+            return (track.id, DownloadedSong(track: track, stream: FakeMusic.stream(track.id), added: date))
+        })
+        return DownloadIndex(songs: songs, singles: tracks)
+    }
 }
 
 @Suite(.serialized) struct PlaybackBenchmarks {
+    @Test(.timeLimit(.minutes(1))) @MainActor func adoptingABatchWithDownloadsOpen() async throws {
+        let existing = PlaybackBench.tracks(count: PlaybackBench.full ? 2_000 : 20)
+        let additions = PlaybackBench.tracks(count: PlaybackBench.full ? 100 : 4, prefix: "add")
+        let index = PlaybackBench.downloads(existing)
+        var records: [String: Data] = [:]
+        for track in additions {
+            var stream = FakeMusic.stream(track.id)
+            stream.asked = StreamAsk(quality: .normal, premiumPath: false)
+            records["\(track.id)-251"] = try JSONEncoder().encode(stream)
+        }
+        var timings: [Double] = []
+        var digest: UInt64 = 0
+        for iteration in 0..<(PlaybackBench.full ? 9 : 1) {
+            let rig = await started()
+            rig.music.set { $0.unreachable = true }
+            rig.audio.cached = records
+            let downloads = rig.player.downloads
+            downloads.adoptCached = { _, _ in true }
+            downloads.index = index
+            downloads.reconcile()
+            _ = downloads.page
+            let start = ContinuousClock.now
+            downloads.download(additions)
+            // As the open page does, materialise revisions as they arrive, including the final one
+            for await active in Observations({ _ = downloads.revision; return downloads.isActive }) {
+                _ = downloads.page
+                if !active { break }
+            }
+            let saves = DispatchGroup()
+            rig.store.finishSaves(in: saves)
+            await withCheckedContinuation { done in saves.notify(queue: .main) { done.resume() } }
+            let elapsed = start.duration(to: .now).components
+            if !PlaybackBench.full || iteration >= 2 {
+                timings.append(Double(elapsed.seconds) * 1_000_000 + Double(elapsed.attoseconds) / 1_000_000_000_000)
+            }
+            let tracks = try #require(downloads.page?.headerTracks)
+            #expect(tracks.count == existing.count + additions.count)
+            #expect(Set(tracks.prefix(additions.count).map(\.id)) == Set(additions.map(\.id)))
+            #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") })
+            digest &+= UInt64(tracks.count)
+        }
+        _ = PlaybackBench.report("downloads_adopt_100_showing_2000", timings, batch: 1, unit: "batch", digest: digest)
+    }
+
+    @MainActor @Test func maintainingDownloads() {
+        let rig = Rig()
+        let downloads = rig.player.downloads
+        let tracks = PlaybackBench.tracks(count: PlaybackBench.full ? 5_000 : 50)
+        downloads.index = PlaybackBench.downloads(tracks)
+        downloads.reconcile()
+        // Audio and lyrics completions both check the queue without changing the requested library
+        PlaybackBench.run("downloads_reconcile_5000", batch: 100) {
+            downloads.reconcile()
+            return UInt64(downloads.revision)
+        }
+        PlaybackBench.run("downloads_rebuild_page_5000") {
+            downloads.revision += 1
+            return UInt64(downloads.page?.headerTracks.count ?? 0)
+        }
+        #expect(downloads.page?.headerTracks == Array(tracks.reversed()))
+    }
+
     @Test func offlineQueueCacheSearch() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

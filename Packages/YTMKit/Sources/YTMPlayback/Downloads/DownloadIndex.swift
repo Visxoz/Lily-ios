@@ -33,6 +33,46 @@ struct PageKey: Equatable {
     var online: Bool?
 }
 
+/// Only dates and positions need sorting. Replacing the index invalidates this snapshot and its wanted positions.
+struct DownloadListing {
+    private(set) var tracks: [Track]
+    private(set) var bytes: Int64
+    private(set) var missing: [Int]
+    private var arrivals: [Track] = []
+    private var newest: Date?
+
+    init(_ songs: [String: DownloadedSong], wanted: [Track]) {
+        var total: Int64 = 0
+        var order = songs.indices.map { position in
+            let song = songs[position].value
+            total += song.stream.contentLength
+            return (position, song.added)
+        }
+        order.sort { $0.1 > $1.1 }
+        tracks = order.map { songs[$0.0].value.track }
+        missing = wanted.indices.filter { songs[wanted[$0].id] == nil }
+        newest = order.first?.1
+        bytes = total
+    }
+
+    /// A clock put back or a tie needs the dictionary's full stable ordering again
+    mutating func record(_ song: DownloadedSong) -> Bool {
+        if let newest, newest >= song.added { return false }
+        newest = song.added
+        bytes += song.stream.contentLength
+        arrivals.append(song.track)
+        return true
+    }
+
+    /// Several downloads can finish between page reads. Copy the visible list at most once per read.
+    mutating func includeArrivals(_ songs: [String: DownloadedSong], wanted: [Track]) {
+        guard !arrivals.isEmpty else { return }
+        tracks.insert(contentsOf: arrivals.reversed(), at: 0)
+        arrivals.removeAll()
+        missing.removeAll { songs[wanted[$0].id] != nil }
+    }
+}
+
 /// What the phone keeps, saved as `downloads.json`.
 struct DownloadIndex: Codable, Sendable {
     private static let nextWantedGeneration = Atomic<UInt64>(0)

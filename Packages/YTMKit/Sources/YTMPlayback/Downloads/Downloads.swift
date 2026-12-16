@@ -13,6 +13,9 @@ import YTMCore
     static let retryAfter = Duration.seconds(60)
 
     @ObservationIgnored private var indexStorage = DownloadIndex()
+    /// Replacing the index can orphan songs, finishing a wanted download cannot
+    @ObservationIgnored private var needsPruning = false
+    @ObservationIgnored private var listing: DownloadListing?
     @ObservationIgnored private var progressStorage: [String: DownloadProgress] = [:]
     @ObservationIgnored private var failedStorage: [String: String] = [:]
     @ObservationIgnored private let songSlots = StripedObservation()
@@ -25,6 +28,8 @@ import YTMCore
         set {
             let old = indexStorage
             indexStorage = newValue
+            needsPruning = true
+            listing = nil
             revision += 1
             if newValue.wantedGeneration != old.wantedGeneration {
                 let oldWanted = wantedIDs
@@ -305,18 +310,28 @@ import YTMCore
     /// Songs on the phone, nil until the index is read so an unread one never reads as none
     public var downloadedTracks: [Track]? {
         _ = revision
-        return indexRead ? indexStorage.songs.values.map(\.track) : nil
+        guard indexRead else { return nil }
+        return listing == nil ? indexStorage.songs.values.map(\.track) : latestDownloads.tracks
+    }
+
+    /// A network change or failed song redraws the page without reordering every downloaded song
+    var latestDownloads: DownloadListing {
+        listing?.includeArrivals(indexStorage.songs, wanted: wanted)
+        if let listing { return listing }
+        let ordered = DownloadListing(indexStorage.songs, wanted: wanted)
+        listing = ordered
+        return ordered
     }
 
     /// Those held as the user's files too, as the page lists them
     public var songCount: Int {
         _ = revision
-        return indexStorage.songs.count + heldAsFiles.count
+        return indexStorage.songs.count + (files.files.isEmpty ? 0 : heldAsFiles.count)
     }
 
     public var bytes: Int64 {
         _ = revision
-        return bytes(with: heldAsFiles)
+        return files.files.isEmpty ? downloadedBytes : bytes(with: heldAsFiles)
     }
 
     /// Wanted, not downloaded, and had as the user's files
@@ -324,9 +339,12 @@ import YTMCore
         wanted.lazy.filter { self.indexStorage.songs[$0.id] == nil && self.files.holds($0.id) }
     }
 
-    /// The downloads' and these files'
+    private var downloadedBytes: Int64 {
+        listing?.bytes ?? indexStorage.songs.values.reduce(0) { $0 + $1.stream.contentLength }
+    }
+
     func bytes(with held: some Sequence<Track>) -> Int64 {
-        indexStorage.songs.values.reduce(0) { $0 + $1.stream.contentLength } + held.reduce(0) { $0 + (files.files[$1.id]?.bytes ?? 0) }
+        downloadedBytes + held.reduce(0) { $0 + (files.files[$1.id]?.bytes ?? 0) }
     }
 
     /// Lets downloads start, once the launch has settled.
@@ -480,12 +498,14 @@ import YTMCore
             active[id] = nil
             setProgress(nil, for: id)
         }
-        let unwanted = indexStorage.songs.values.filter { !wantedIDs.contains($0.track.id) }
+        let unwanted = needsPruning ? indexStorage.songs.values.filter { !wantedIDs.contains($0.track.id) } : []
+        needsPruning = false
         if !unwanted.isEmpty {
             // The download took their play cache copies, so they no longer play offline
             let gone = Set(unwanted.map(\.track.id))
             saved.removeAll { gone.contains($0.id) }
             for id in gone { indexStorage.songs.removeValue(forKey: id) }
+            listing = nil
             revision += 1
             songSlots.notify(gone)
             outOfRoom = false
@@ -624,7 +644,9 @@ import YTMCore
     }
 
     private func recordDownloadedSong(_ song: DownloadedSong, for id: String) {
-        indexStorage.songs[id] = song
+        let replaced = indexStorage.songs.updateValue(song, forKey: id) != nil
+        if replaced || listing?.record(song) == false { listing = nil }
+        if !wantedIDs.contains(id) { needsPruning = true }
         revision += 1
         songSlots.notify(id)
     }

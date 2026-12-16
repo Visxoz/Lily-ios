@@ -33,6 +33,50 @@ struct DownloadsTests {
         #expect(downloads.canRemove("a"))
     }
 
+    @Test func pruningAfterAnIndexChangeHonoursReplacementsOfTheSameSize() {
+        let downloads = Rig().player.downloads
+        let (a, b, c) = (song("a"), song("b"), song("c"))
+        downloads.index = DownloadIndex(songs: ["a": downloaded(a), "b": downloaded(b)], singles: [a, b])
+        downloads.reconcile()
+        #expect(downloads.page?.headerTracks.count == 2)
+        let bytes = downloads.bytes
+        downloads.reconcile()
+        downloads.index.songs = ["c": downloaded(c), "b": downloaded(b)]
+        downloads.reconcile()
+        #expect(downloads.index.songs.keys.sorted() == ["b"])
+        #expect(downloads.page?.headerTracks == [b])
+        #expect(downloads.bytes == bytes / 2)
+        #expect(downloads.state(of: "a") == .waiting)
+        downloads.index.singles = [a]
+        downloads.reconcile()
+        #expect(downloads.index.songs.isEmpty)
+        #expect(downloads.bytes == 0)
+    }
+
+    @Test func downloadListingStaysNewestFirstAndRejectsClockChanges() {
+        let a = downloaded(song("a"))
+        var b = downloaded(song("b"))
+        b.added = a.added.addingTimeInterval(5)
+        var c = downloaded(song("c"))
+        c.added = b.added.addingTimeInterval(1)
+        let wanted = [c.track, a.track, song("d"), b.track]
+        var listing = DownloadListing(["a": a], wanted: wanted)
+        #expect(listing.missing == [0, 2, 3])
+        let newer = listing.record(b)
+        let tied = listing.record(b)
+        let earlier = listing.record(a)
+        let latest = listing.record(c)
+        #expect(newer)
+        #expect(!tied)
+        #expect(!earlier)
+        #expect(latest)
+        #expect(listing.tracks.map(\.id) == ["a"])
+        #expect(listing.bytes == a.stream.contentLength + b.stream.contentLength + c.stream.contentLength)
+        listing.includeArrivals(["a": a, "b": b, "c": c], wanted: wanted)
+        #expect(listing.tracks.map(\.id) == ["c", "b", "a"])
+        #expect(listing.missing == [2])
+    }
+
     /// A store whose downloads index holds `bytes`, with one song's audio beside it
     private func storeWithIndex(_ bytes: String) throws -> (FileStore, index: URL, song: URL) {
         let directory = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
