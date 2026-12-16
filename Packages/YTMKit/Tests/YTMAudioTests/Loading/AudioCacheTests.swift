@@ -121,6 +121,46 @@ struct AudioCacheTests {
         #expect(part.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL)
     }
 
+    @Test func scansPackedRecordsWithShortLongAndMultibyteNames() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let names = (0..<160).map { "\($0)-音楽-" + String(repeating: "a", count: ($0 * 37) % 230) }
+        for name in names { try Data([1]).write(to: directory.appending(path: name)) }
+        let files = AudioCache.cachedFiles(in: directory, prefix: "")
+        #expect(Set(files.map(\.lastPathComponent)) == Set(names))
+        #expect(AudioCache(.init(directory: directory, limit: .max)).size() == Int64(names.count))
+    }
+
+    @Test func ignoresDirectoriesAndLinksWhenScanningAndClearing() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = FileManager.default
+        let nested = directory.appending(path: "nested")
+        let audio = nested.appending(path: "item")
+        let link = directory.appending(path: "link-251")
+        try files.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data(count: 20).write(to: audio)
+        try files.createSymbolicLink(at: link, withDestinationURL: audio)
+        let cache = AudioCache(.init(directory: directory, limit: 10))
+        #expect(cache.size() == 0)
+        #expect(AudioCache.cachedFiles(in: directory, prefix: "").isEmpty)
+        #expect(!cache.hasComplete(cacheKey: "link-251"))
+        #expect(!cache.hasComplete(cacheKey: "nested"))
+        cache.clear()
+        #expect(files.fileExists(atPath: audio.path))
+        #expect(files.fileExists(atPath: link.path))
+    }
+
+    @Test func externalRemovalLeavesRoomForTheNextCommit() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AudioCache(.init(directory: directory, limit: 20))
+        try store("old", bytes: 10, age: 600, in: cache)
+        try store("saved", bytes: 10, age: 300, in: cache)
+        try FileManager.default.removeItem(at: directory.appending(path: "saved"))
+        try store("new", bytes: 10, age: 0, in: cache)
+        #expect(cache.hasComplete(cacheKey: "old"))
+        #expect(cache.size() == 20)
+    }
+
     @Test func adoptsCompletePlayCacheCopiesWithoutNetwork() async throws {
         let playCache = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: playCache, withIntermediateDirectories: true)

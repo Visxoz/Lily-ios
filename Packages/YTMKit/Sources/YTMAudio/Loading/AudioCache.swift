@@ -24,10 +24,13 @@ final class AudioCache {
         }
 
         func populate(_ entries: Set<String>) {
-            // Directory listings can give us bridged strings, convert them once before searching
             var sorted = Array(entries)
-            for i in sorted.indices { sorted[i].makeContiguousUTF8() }
-            sorted.sort(by: Self.precedes)
+            // Printable ASCII sorts identically by character and by byte, as all video IDs do
+            if sorted.allSatisfy({ $0.utf8.allSatisfy { (32...126).contains($0) } }) {
+                sorted.sort()
+            } else {
+                sorted.sort(by: Self.precedes)
+            }
             names.withLock { names in
                 if case .uninitialized(let removed) = names, !removed.isEmpty {
                     names = .ready(sorted.filter { !removed.contains($0) })
@@ -147,7 +150,7 @@ final class AudioCache {
     private let files = FileManager.default
     /// Loaders on each file name, as the same song can play twice at once.
     private var reading: [String: Int] = [:]
-    private static let partExtension = "part"
+    private static let partSuffix = ".part"
 
     /// Works on the disk, so it is made on the engine's queue. Trims to the cap, if it has one.
     init(_ location: Location, index: Index? = nil) {
@@ -156,13 +159,15 @@ final class AudioCache {
         self.index = index ?? Index(directory: location.directory)
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
         var names: Set<String> = []
-        for url in contents() {
-            if url.pathExtension == Self.partExtension {
-                try? files.removeItem(at: url)
+        var stale: [String] = []
+        Self.visitFiles(in: directory) { name, _ in
+            if name.hasSuffix(Self.partSuffix) {
+                stale.append(name)
             } else {
-                names.insert(url.lastPathComponent)
+                names.insert(name)
             }
         }
+        for name in stale { discard(directory.appending(path: name)) }
         if limit < .max {
             names.subtract(evict())
         }
@@ -176,8 +181,9 @@ final class AudioCache {
     /// Whether `url` holds a whole copy: there, and of the expected length, as a file of another length is another
     /// encode.
     static func isWhole(_ url: URL, length: Int64) -> Bool {
-        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
-        return size > 0 && (length <= 0 || Int64(size) == length)
+        var info = stat()
+        guard url.isFileURL, lstat(url.path(percentEncoded: false), &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        return info.st_size > 0 && (length <= 0 || info.st_size == length)
     }
 
     /// Whether a complete copy is on disk without updating its modification time
@@ -219,7 +225,7 @@ final class AudioCache {
     }
 
     func discard(_ part: URL) {
-        try? files.removeItem(at: part)
+        _ = removeFile(at: part)
     }
 
     /// APFS clones the copy, so it takes no time.
@@ -237,7 +243,9 @@ final class AudioCache {
 
     /// The bytes of complete files.
     func size() -> Int64 {
-        completeFiles().reduce(0) { $0 + $1.size }
+        var total: Int64 = 0
+        visitCompleteFiles { _, info in total += info.st_size }
+        return total
     }
 
     /// Downloads under way carry on, and files still being read stay readable until closed.
@@ -256,10 +264,12 @@ final class AudioCache {
     func removeAll(except keys: Set<String>) {
         let kept = Set(keys.map(Self.safeName))
         var failed: Set<String> = []
-        for entry in completeFiles() {
-            let name = entry.url.lastPathComponent
-            guard !kept.contains(name) else { continue }
-            if !removeFile(at: entry.url) { failed.insert(name) }
+        var dropped: [String] = []
+        Self.visitFiles(in: directory) { name, _ in
+            if !name.hasSuffix(Self.partSuffix), !kept.contains(name) { dropped.append(name) }
+        }
+        for name in dropped {
+            if !removeFile(at: directory.appending(path: name)) { failed.insert(name) }
         }
         index.retain(failed.isEmpty ? kept : kept.union(failed))
     }
@@ -280,17 +290,25 @@ final class AudioCache {
         if let count = reading[name] { reading[name] = count > 1 ? count - 1 : nil }
     }
 
-    /// By name, as the listing's URLs start /private/var where a built one has /var.
+    /// Use the current directory contents as offline downloads can remove cached copies
     @discardableResult
     private func evict(sparing kept: String? = nil) -> Set<String> {
         guard limit < .max else { return [] }
-        let entries = completeFiles().sorted { $0.used < $1.used }
-        var total = entries.reduce(0) { $0 + $1.size }
+        var entries: [(name: String, size: Int64, used: timespec)] = []
+        var total: Int64 = 0
+        visitCompleteFiles { name, info in
+            total += info.st_size
+            if name != kept, reading[name] == nil {
+                entries.append((name, info.st_size, info.st_mtimespec))
+            }
+        }
+        guard total > limit else { return [] }
+        entries.sort { ($0.used.tv_sec, $0.used.tv_nsec) < ($1.used.tv_sec, $1.used.tv_nsec) }
         var removed: Set<String> = []
-        for entry in entries where total > limit {
-            let name = entry.url.lastPathComponent
-            guard name != kept, reading[name] == nil else { continue }
-            guard removeFile(at: entry.url) else { continue }
+        for entry in entries {
+            guard total > limit else { break }
+            let name = entry.name
+            guard removeFile(at: directory.appending(path: name)) else { continue }
             removed.insert(name)
             total -= entry.size
         }
@@ -300,16 +318,7 @@ final class AudioCache {
 
     /// True if the file was deleted or already missing so the index stays honest
     private func removeFile(at url: URL) -> Bool {
-        do {
-            try files.removeItem(at: url)
-            return true
-        } catch let error as CocoaError where error.code == .fileNoSuchFile {
-            return true
-        } catch let error as POSIXError where error.code == .ENOENT {
-            return true
-        } catch {
-            return false
-        }
+        url.path(percentEncoded: false).withCString { unlink($0) == 0 || errno == ENOENT }
     }
 
     private func file(for key: String) -> URL {
@@ -317,26 +326,49 @@ final class AudioCache {
     }
 
     private func partURL(for key: String) -> URL {
-        directory.appending(path: "\(Self.safeName(key)).\(UUID().uuidString).\(Self.partExtension)")
+        directory.appending(path: "\(Self.safeName(key)).\(UUID().uuidString)\(Self.partSuffix)")
     }
 
     /// Static, as an instance trims parts on the engine's queue
     static func cachedFiles(in directory: URL, prefix: String) -> [URL] {
         let prefix = safeName(prefix)
-        let contents = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [])) ?? []
-        return contents.filter { $0.pathExtension != partExtension && $0.lastPathComponent.hasPrefix(prefix) }
+        var matches: [URL] = []
+        visitFiles(in: directory) { name, _ in
+            if name.hasPrefix(prefix), !name.hasSuffix(partSuffix) {
+                matches.append(directory.appending(path: name))
+            }
+        }
+        return matches
     }
 
-    private func contents(keys: [URLResourceKey] = []) -> [URL] {
-        (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
+    /// Read names directly, creating a Foundation URL for each song dominates large cache scans
+    private static func visitFiles(in directory: URL, _ visit: (String, Int32) -> Void) {
+        guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name),
+              let dir = opendir(directory.path(percentEncoded: false)) else { return }
+        defer { closedir(dir) }
+        let fd = dirfd(dir)
+        while let entry = readdir(dir) {
+            let type = entry.pointee.d_type
+            guard type == DT_REG || type == DT_UNKNOWN else { continue }
+            let length = Int(entry.pointee.d_namlen)
+            // Darwin packs variable-length records, including only the bytes needed for this name
+            guard length > 0, nameOffset + length < Int(entry.pointee.d_reclen) else { continue }
+            let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(entry) + nameOffset, count: length)
+            guard let name = String(validating: bytes, as: UTF8.self), name != ".", name != ".." else { continue }
+            if type == DT_UNKNOWN {
+                var info = stat()
+                guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
+            }
+            visit(name, fd)
+        }
     }
 
-    private func completeFiles() -> [(url: URL, size: Int64, used: Date)] {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        return contents(keys: Array(keys)).compactMap { url in
-            guard url.pathExtension != Self.partExtension, let values = try? url.resourceValues(forKeys: keys),
-                  let size = values.fileSize else { return nil }
-            return (url, Int64(size), values.contentModificationDate ?? .distantPast)
+    private func visitCompleteFiles(_ visit: (String, stat) -> Void) {
+        Self.visitFiles(in: directory) { name, fd in
+            var info = stat()
+            guard !name.hasSuffix(Self.partSuffix), fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_mode & S_IFMT == S_IFREG else { return }
+            visit(name, info)
         }
     }
 
