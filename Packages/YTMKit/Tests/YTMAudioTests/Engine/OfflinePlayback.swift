@@ -210,6 +210,10 @@ final class OfflinePlayback: Sendable {
             return false
         }
         let unrendered = engine.playerFrames - rendered
-        return (engine.aheadFrames >= 4_096 && unrendered >= 4_096) || producing.finished || engine.fade != nil
+        // Keep four output pulls in reserve. One 1,024-frame pull at 48 kHz consumes 4,096 player frames at 192 kHz.
+        let outputRate = engine.graph.engine.manualRenderingFormat.sampleRate
+        let playerRate = engine.graph.playerFormat?.sampleRate ?? outputRate
+        let reserve = Int((4_096 * max(1, playerRate / outputRate)).rounded(.up))
+        return (engine.aheadFrames >= reserve && unrendered >= reserve) || producing.finished || engine.fade != nil
     }
 }
