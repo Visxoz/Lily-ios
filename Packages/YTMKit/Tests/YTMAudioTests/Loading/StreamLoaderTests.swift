@@ -261,6 +261,7 @@ struct StreamLoaderTests {
         #expect(StreamLoader.rangeEnd(from: 1_048_576, total: 4_171_552) == 2_097_152)
         #expect(StreamLoader.rangeEnd(from: 4_000_000, total: 4_171_552) == 4_171_552)
         #expect(StreamLoader.rangeEnd(from: 0, total: 0) == .max, "of unknown length")
+        #expect(StreamLoader.rangeEnd(from: .max - 100, total: .max) == .max)
     }
 
     @Test func retriesADroppedConnectionUntilItHasBeenGoneAWhile() {

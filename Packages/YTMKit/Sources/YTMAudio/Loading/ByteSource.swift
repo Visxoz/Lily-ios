@@ -140,6 +140,7 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
     let range: Range<Int64>
     let expectedLength: Int64?
     let domain: String?
+    private let remaining = Mutex<Int64?>(nil)
 
     init(
         continuation: AsyncThrowingStream<Data, any Error>.Continuation,
@@ -194,6 +195,13 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
             expectedContentLength: response.expectedContentLength,
             expectedLength: expectedLength
         ) else {
+            // A server can ignore the warm-up range and start sending the whole song
+            if range.upperBound != .max {
+                let limit = range.upperBound - range.lowerBound
+                if response.expectedContentLength < 0 || response.expectedContentLength > limit {
+                    remaining.withLock { $0 = limit }
+                }
+            }
             completionHandler(.allow)
             return
         }
@@ -202,7 +210,18 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        continuation.yield(data)
+        let (count, done) = remaining.withLock { left -> (Int, Bool) in
+            guard let bytes = left else { return (data.count, false) }
+            let take = min(bytes, Int64(data.count))
+            left = bytes - take
+            return (Int(take), take == bytes)
+        }
+        if count > 0 {
+            let piece = count == data.count ? data : data.subdata(in: data.startIndex..<(data.startIndex + count))
+            continuation.yield(piece)
+        }
+        // Finishing cancels the task even while the playback engine is busy with another track
+        if done { continuation.finish() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

@@ -2,7 +2,38 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
+/// Answers a range with the entire song in chunks that straddle the requested boundary
+private final class WholeSongServer: URLProtocol {
+    static let song = Data((0..<150_000).map { UInt8(truncatingIfNeeded: $0 ^ ($0 >> 8) ^ ($0 >> 16)) })
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let headers = url.lastPathComponent == "known" ? ["Content-Length": String(Self.song.count)] : [:]
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.song.prefix(48_000))
+        client?.urlProtocol(self, didLoad: Self.song.dropFirst(48_000))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 struct ByteSourceTests {
+    @Test(arguments: ["known", "unknown"])
+    func limitsWholeSongAnswersBeforeTheLoaderConsumesThem(_ length: String) async throws {
+        let source = HTTPByteSource { $0.protocolClasses = [WholeSongServer.self] }
+        let url = try #require(URL(string: "https://example.invalid/\(length)"))
+        for end in [StreamLoader.warmLength, Int64.max] {
+            var received = Data()
+            for try await data in source.bytes(of: url, headers: [:], range: 0..<end) { received.append(data) }
+            let wanted = min(end, Int64(WholeSongServer.song.count))
+            #expect(received == WholeSongServer.song.prefix(Int(wanted)))
+        }
+    }
+
     @Test func usesQueryRangeOnGooglevideoPreservingPercentEncoding() throws {
         let base = "https://rr1---sn-aa1.googlevideo.com/videoplayback?expire=1&sparams=expire%2Cei%2Cip&mn=sn-aa1%2Csn-bb2&sig=a%2Bb%3Dc%2Fd"
         let url = try #require(URL(string: base))

@@ -216,6 +216,40 @@ private enum AudioBench {
         #expect(us >= 0)
     }
 
+    @Test func loaderLongStreamSeek() {
+        // Six hours at 256 kbps, starting 90 minutes in with a 64 KiB delivery size
+        let total: Int64 = 691_200_000
+        let seek: Int64 = 172_800_000
+        let block = HeldBlocks.length
+        var complete: Int64 = 0
+        AudioBench.run("loader_long_stream_seek", warmup: 3, samples: 21, batch: 3, realtimeBlock: false) {
+            var held = HeldBlocks(total: total)
+            var sum: Int64 = 0
+            while let start = held.nextRange(readingAt: seek) {
+                let end = min(total, (start / block + 1) * block)
+                if end < total {
+                    sum &+= held.nextRange(readingAt: seek, afterFilling: start..<end) ?? 0
+                }
+                var at = start
+                while at < end {
+                    let received = min(65_536, end - at)
+                    held.put(at: at, count: received)
+                    at += received
+                    sum &+= held.runEnd(from: 0)
+                    if start > 0 {
+                        sum &+= held.runEnd(from: seek)
+                        if seek / block != start / block, at < end {
+                            sum &+= held.nextRange(readingAt: seek) ?? 0
+                        }
+                    }
+                }
+            }
+            complete = held.runEnd(from: 0)
+            return Float(sum)
+        }
+        #expect(complete == total)
+    }
+
     private func makeSoundUnit(frames: Int, configure: (inout SoundUnit.Pending) -> Void) throws -> SoundUnit {
         let unit = try SoundUnit(componentDescription: SoundUnit.component)
         unit.maximumFramesToRender = AUAudioFrameCount(frames)

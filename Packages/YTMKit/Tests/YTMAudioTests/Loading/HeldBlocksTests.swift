@@ -6,8 +6,9 @@ struct HeldBlocksTests {
 
     private func fill(_ held: inout HeldBlocks, _ block: Int64) {
         let length = min(held.total - block * megabyte, megabyte)
-        let have = held.held(Int(block))
-        held.put(at: block * megabyte + have, count: length - have)
+        let start = block * megabyte
+        let next = held.runEnd(from: start)
+        if next < start + length { held.put(at: next, count: start + length - next) }
     }
 
     @Test func fetchesASeekFirstThenFillsTheGaps() {
@@ -36,8 +37,19 @@ struct HeldBlocksTests {
     @Test func aStreamOfUnknownLengthRunsOnAcrossBlocks() {
         var held = HeldBlocks(total: 0)
         held.put(at: 0, count: megabyte + 5)
-        #expect(held.held(1) == 5)
+        #expect(held.runEnd(from: megabyte) == megabyte + 5)
         #expect(held.nextRange(readingAt: 3 * megabyte) == megabyte + 5, "only ever on from the start")
+        let next = (megabyte + 5)..<(2 * megabyte)
+        #expect(held.nextRange(readingAt: 3 * megabyte, afterFilling: next) == next.upperBound)
+        #expect(held.nextRange(readingAt: 0, afterFilling: (2 * megabyte)..<(3 * megabyte)) == next.lowerBound)
+    }
+
+    @Test func predictsCompletionWhenARequestStartsInsideThePrefix() {
+        var held = HeldBlocks(total: 3 * megabyte)
+        fill(&held, 0)
+        fill(&held, 2)
+        #expect(held.nextRange(readingAt: 0, afterFilling: 0..<(2 * megabyte)) == nil)
+        #expect(held.nextRange(readingAt: 0) == megabyte, "prediction leaves the gap untouched")
     }
 
     @Test func longFileSoughtPastItsStartFetchesThePrefixOnceTheTailIsHeld() {
@@ -48,5 +60,34 @@ struct HeldBlocksTests {
         #expect(long.nextRange(readingAt: 3 * megabyte) == 13 * megabyte, "the tail first")
         fill(&long, 13)
         #expect(long.nextRange(readingAt: 3 * megabyte) == 0, "then the prefix, so the file completes and is cached")
+    }
+
+    @Test func predictsRequestsAcrossPartialBlocksAndSeparateSeekRuns() {
+        var held = HeldBlocks(total: 9 * megabyte + 7)
+        for block: Int64 in [6, 8, 4, 2, 7, 1, 5, 9, 3, 0] {
+            let start = block * megabyte
+            let end = min(start + megabyte, held.total)
+            let middle = start + (end - start) / 2
+            for piece in [start..<middle, middle..<end] {
+                var written = held
+                written.put(at: piece.lowerBound, count: Int64(piece.count))
+                for reader in stride(from: Int64(0), through: held.total, by: Int(megabyte / 2)) {
+                    #expect(held.nextRange(readingAt: reader, afterFilling: piece) == written.nextRange(readingAt: reader))
+                }
+                held = written
+            }
+        }
+        #expect(held.runEnd(from: 1) == held.total)
+        #expect(held.nextRange(readingAt: 0) == nil)
+    }
+
+    @Test func fileLengthAloneCannotAllocateBlocksOrOverflowTheSearch() {
+        var held = HeldBlocks(total: .max)
+        let start = Int64.max / megabyte * megabyte
+        #expect(held.nextRange(readingAt: .max) == start)
+        held.put(at: start, count: held.total - start)
+        #expect(held.gapEnd(from: 0) == start)
+        #expect(held.runEnd(from: start) == .max)
+        #expect(held.nextRange(readingAt: start) == 0)
     }
 }

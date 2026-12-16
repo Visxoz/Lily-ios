@@ -234,7 +234,7 @@ final class StreamLoader {
                         if total > 0 {
                             let sameBlock = !isFetch && Int(max(readPosition, 0) / HeldBlocks.length) == Int(start / HeldBlocks.length)
                             if !sameBlock {
-                                let range = !isFetch ? start..<end : at..<min(at + Self.rangeLength, end)
+                                let range = !isFetch ? start..<end : at..<(at + min(end - at, Self.rangeLength))
                                 if held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
                                     break
                                 }
@@ -329,7 +329,7 @@ final class StreamLoader {
             }
             return min(boundary, total)
         }
-        return min((start / rangeLength + 1) * rangeLength, total)
+        return start + min(total - start, rangeLength - start % rangeLength)
     }
 
     /// Only a head start for `run`, so it never retries.
@@ -356,9 +356,7 @@ final class StreamLoader {
         from at: Int64, upTo end: Int64, source: any ByteSource
     ) -> (start: Int64, bytes: AsyncThrowingStream<Data, any Error>)? {
         // Dropped next time round should the reader have moved by then
-        var after = held
-        after.put(at: at, count: end - at)
-        guard let next = after.nextRange(readingAt: readPosition) else { return nil }
+        guard let next = held.nextRange(readingAt: readPosition, afterFilling: at..<end) else { return nil }
         let paced = pace.isPaced
         if paced, pace.shouldWait(for: next) { return nil }
         return (next, request(next..<Self.rangeEnd(from: next, total: total, paced: paced), from: source))
