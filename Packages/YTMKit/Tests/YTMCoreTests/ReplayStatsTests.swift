@@ -29,6 +29,15 @@ struct ReplayStatsTests {
         #expect(summary.minutes == (180 + 300 + 600) / 60)
     }
 
+    @Test func mostPlayedRanksByPlaysAndIDAndFillsGapsInOldFiles() throws {
+        let json = #"{"months":[{"key":{"year":2026,"month":11},"songs":{"missing":{"plays":99,"seconds":60},"a":{"plays":2,"seconds":1},"b":{"plays":2,"seconds":600},"c":{"plays":1,"seconds":60}}}],"tracks":{"a":{"title":"Last"},"b":{"title":"First"},"c":{"title":"Other"}}}"#
+        var stats = try JSONDecoder().decode(ReplayStats.self, from: Data(json.utf8))
+        play(song("c"), &stats, times: 2, in: day(2026, 12))
+        #expect(stats.mostPlayed(top: 0).isEmpty)
+        #expect(stats.mostPlayed(top: 2).map(\.id) == ["c", "a"])
+        #expect(stats.mostPlayed(top: .max).map(\.id) == ["c", "a", "b"])
+    }
+
     @Test func timeOnlyJoinsAPlayAlreadyCounted() {
         var stats = ReplayStats()
         let early = stats.add(song("a"), plays: 0, seconds: 30, at: day(2026, 11), calendar: calendar)

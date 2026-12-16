@@ -134,6 +134,56 @@ struct ReplayImportTests {
         #expect(stats.importable(between, calendar: calendar).plays.count == 1, "only runs of plays count as imported")
     }
 
+    @Test func nonAdjacentMonthRunsKeepOrderAndRecheckCoverageAfterMatching() {
+        var stats = ReplayStats()
+        let first = spotify("January", ms: 60_000, ending: "2026-01-05T12:01:00Z")
+        let middle = spotify("Covered", ms: 90_000, ending: "2026-01-12T12:01:30Z")
+        let last = spotify("January", ms: 60_000, ending: "2026-01-16T12:01:00Z")
+        let other = spotify("February", ms: 120_000, ending: "2026-02-02T12:02:00Z")
+        let ranked = stats.importable(history([other, first, middle, last, other, last]), calendar: calendar)
+        let found = Dictionary(uniqueKeysWithValues: ranked.songs.map { ($0, Track(id: $0.title, title: $0.title)) })
+        let covered = stats.add(history([middle]), songs: [:], calendar: calendar)
+        #expect(covered)
+        let fresh = stats.importable(ranked, calendar: calendar)
+        #expect(fresh.songs.map(\.title) == ["January", "February"])
+        #expect(fresh.plays.map(\.song) == [1, 0, 0, 1, 0])
+        #expect(fresh.plays.map(\.seconds) == [120, 60, 60, 120, 60])
+        let added = stats.add(ranked, songs: found, calendar: calendar)
+        #expect(added)
+        #expect(stats.months.map(\.total.plays) == [2, 4])
+        #expect(stats.months.map(\.total.seconds) == [240, 270])
+        #expect(stats.tracks["Covered"] == nil)
+        let again = stats.add(ranked, songs: found, calendar: calendar)
+        #expect(!again)
+    }
+
+    @Test func aMonthlyTieAtTheSearchLimitKeepsSourceOrder() {
+        let entries = (0...ReplayStats.songLimit).map { id in
+            spotify("Track \(id)", ms: 60_000, ending: "2026-11-01T12:01:00Z")
+        }
+        let read = history(entries)
+        let ranked = ReplayStats().importable(read, calendar: calendar)
+        #expect(ranked.searched == ReplayStats.songLimit)
+        #expect(ranked.songs == read.songs)
+    }
+
+    @Test func repeatedLocalHourAndTwoRowsMatchingOneSong() throws {
+        var london = calendar
+        london.timeZone = try #require(TimeZone(identifier: "Europe/London"))
+        let read = history([
+            spotify("A", ms: 60_000, ending: "2026-10-25T00:31:00Z"),
+            spotify("Other name", ms: 120_000, ending: "2026-10-25T01:32:00Z"),
+        ])
+        let found = Dictionary(uniqueKeysWithValues: read.songs.map { ($0, Track(id: "same", title: $0.title)) })
+        var stats = ReplayStats()
+        let added = stats.add(read, songs: found, calendar: london)
+        #expect(added)
+        #expect(stats.minutesByHour(of: .allTime)[1] == 3)
+        #expect(stats.months.first?.songs["same"] == ReplayStats.Tally(plays: 2, seconds: 180))
+        #expect(stats.daily.first?.songs["same"] == ReplayStats.Tally(plays: 2, seconds: 180))
+        #expect(stats.tracks["same"]?.title == "A")
+    }
+
     @Test func playsOlderThanTheMonthsKeptAreLeftOut() {
         let ends = (0...ReplayStats.monthLimit).map { month in
             String(format: "%04d-%02d-10T12:01:00Z", 2023 + month / 12, month % 12 + 1)

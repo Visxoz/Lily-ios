@@ -197,13 +197,19 @@ public struct ReplayStats: Codable, Sendable {
 
     /// Each song's tally over the whole months in `period`
     func songs(of period: ReplayPeriod) -> (songs: [String: Tally], total: Tally) {
-        var estimated = 0
-        for month in months where period.contains(month.key) { estimated += month.songs.count }
-        var songs: [String: Tally] = [:]
-        songs.reserveCapacity(min(estimated, tracks.count))
         var total = Tally()
+        var first: [String: Tally] = [:]
+        var estimated = 0
         for month in months where period.contains(month.key) {
             total += month.total
+            estimated += month.songs.count
+            if first.isEmpty { first = month.songs }
+        }
+        // The current month is Replay's opening view, its per-song totals are already complete
+        if estimated == first.count { return (first, total) }
+        var songs: [String: Tally] = [:]
+        songs.reserveCapacity(min(estimated, tracks.count))
+        for month in months where period.contains(month.key) {
             for (id, tally) in month.songs { songs[id, default: Tally()] += tally }
         }
         return (songs, total)
@@ -211,7 +217,7 @@ public struct ReplayStats: Codable, Sendable {
 
     /// Ranks songs heard over a period into the lists
     func summary(_ songs: [String: Tally], total: Tally, top count: Int) -> ReplaySummary {
-        var heard: [Ranked<SongEntry>] = []
+        var heard: [Ranked<(id: String, title: String)>] = []
         heard.reserveCapacity(songs.count)
         var albums: [String: Ranked<Song>] = [:]
         albums.reserveCapacity(min(songs.count, 512))
@@ -219,15 +225,15 @@ public struct ReplayStats: Codable, Sendable {
         artists.reserveCapacity(min(songs.count, 512))
         for (id, tally) in songs {
             guard let song = tracks[id] else { continue }
-            heard.append(Ranked(item: SongEntry(id: id, song: song), tally: tally))
+            heard.append(Ranked(item: (id: id, title: song.title), tally: tally))
             if let album = song.album { albums[album.id, default: Ranked(item: song)].tally += tally }
             Self.addArtists(of: song, tally: tally, to: &artists)
         }
-        let top = Self.top(heard, count, by: Self.songComesBefore)
+        let top = Self.top(heard, count) { ($0.title, $0.id) < ($1.title, $1.id) }
         return ReplaySummary(
             minutes: Self.minutes(total.seconds),
             plays: total.plays,
-            songs: top.map { $0.item.song.track(id: $0.item.id) },
+            songs: top.compactMap { tracks[$0.item.id]?.track(id: $0.item.id) },
             artists: Self.top(artists.values.lazy.filter { $0.item.id != nil }, count, name: \.name).compactMap { ranked in
                 ranked.item.id.map { Card(kind: .artist, id: $0, title: ranked.item.name, subtitle: Formatting.plays(ranked.tally.plays)) }
             },
@@ -379,10 +385,21 @@ public struct ReplayStats: Codable, Sendable {
     /// Most played over all time, by ID on a tie so each call keeps the same songs
     public func mostPlayed(top count: Int) -> [Track] {
         guard count > 0 else { return [] }
-        let ranked = playsByID().lazy.compactMap { id, total in
-            tracks[id].map { Ranked(item: (id: id, song: $0), tally: Tally(plays: total, seconds: 0)) }
+        // Sort only the ties that can reach the list, most songs have just a few plays
+        var byPlays: [Int: [String]] = [:]
+        for (id, plays) in playsByID() { byPlays[plays, default: []].append(id) }
+        var songs: [Track] = []
+        songs.reserveCapacity(min(count, tracks.count))
+        for plays in byPlays.keys.sorted(by: >) {
+            guard var ids = byPlays.removeValue(forKey: plays) else { continue }
+            ids.sort()
+            for id in ids {
+                guard let song = tracks[id] else { continue }
+                songs.append(song.track(id: id))
+                if songs.count == count { return songs }
+            }
         }
-        return Self.top(ranked, count, by: { $0.id < $1.id }).map { $0.item.song.track(id: $0.item.id) }
+        return songs
     }
 
     /// Each song's plays over every month kept
