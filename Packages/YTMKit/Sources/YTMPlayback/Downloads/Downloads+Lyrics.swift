@@ -108,18 +108,25 @@ extension Downloads {
         guard lyrics.onScreen, !constrained, !lyrics.halted, progress.isEmpty, lyrics.loading?.isCancelled != false,
               !music.lyricsHeld(since: .now), let player = lyrics.player
         else { return }
-        let due = { [lyrics] (id: String) in !lyrics.saved.contains(id) && !lyrics.asked.contains(id) }
-        let pending = index.songs.keys.filter(due) + files.files.keys.filter(due)
-        // Failed ones last, so one always refused holds up no other
-        guard let id = pending.first(where: { !lyrics.failed.contains($0) }) ?? pending.first,
+        // Keep failed songs in their original order without rescanning the library after each cache hit
+        var retries: [String] = []
+        func pending(_ ids: some Sequence<String>, retry: Bool = false) -> String? {
+            let lyrics = self.lyrics
+            for id in ids where !lyrics.saved.contains(id) && !lyrics.asked.contains(id) {
+                if !retry, lyrics.failed.contains(id) {
+                    retries.append(id)
+                    continue
+                }
+                guard let held = player.lyricsCache.peek(id), held.picked == player.lyricsPicks[id].untimed else { return id }
+                lyrics.asked.insert(id)
+                keepLyrics(held.lyrics, for: id)
+            }
+            return nil
+        }
+
+        guard let id = pending(index.songs.keys) ?? pending(files.files.keys) ?? pending(retries, retry: true),
               let song = index.songs[id]?.track ?? files.files[id]?.track
         else { return }
-        // The player's cached lyrics for the current pick need no request
-        if let held = player.lyricsCache.peek(id), held.picked == player.lyricsPicks[id].untimed {
-            lyrics.asked.insert(id)
-            keepLyrics(held.lyrics, for: id)
-            return fetchLyrics()
-        }
         lyrics.loadingGeneration += 1
         let generation = lyrics.loadingGeneration
         let (picked, fetch) = player.lyricsFetch(for: song)

@@ -28,6 +28,43 @@ struct DownloadedLyricsTests {
         rig.music.calls.filter { $0.hasPrefix("lyrics") || $0.hasPrefix("sources") }
     }
 
+    @Test func aBatchOfCacheHitsIncludesMissesAndFilesWithoutFetchingTwice() async {
+        let rig = await holding("a", "b", "c")
+        let downloads = rig.player.downloads
+        for id in ["b", "file"] {
+            downloads.files.files[id] = YourFile(track: song(id), bytes: 10, seconds: 100, added: .now)
+        }
+        for id in ["a", "b", "c", "file"] {
+            rig.player.lyricsCache.set(CachedLyrics(lyrics: id == "b" ? nil : own, picked: LyricsPick()), for: id)
+        }
+        downloads.lyrics.failed = ["b", "file"]
+        downloads.fetchLyrics()
+        #expect(downloads.lyrics.loading == nil)
+        #expect(downloads.lyrics.asked == ["a", "b", "c", "file"])
+        #expect(downloads.lyrics.saved == downloads.lyrics.asked)
+        #expect(await downloads.lyrics.read("b") == .some(nil))
+        #expect(await downloads.lyrics.read("file") == .some(own))
+        #expect(asked(rig).isEmpty)
+    }
+
+    @Test func aChangedPickFetchesBeforeRetryingEvenACachedFailure() async {
+        let rig = await holding("retry", "fresh")
+        let downloads = rig.player.downloads
+        downloads.lyrics.failed.insert("retry")
+        for id in ["fresh", "retry"] {
+            rig.player.lyricsCache.set(CachedLyrics(lyrics: own, picked: LyricsPick()), for: id)
+        }
+        rig.player.lyricsPicks["fresh"] = LyricsPick(source: .kugou)
+        rig.music.set { [kugou] in $0.lyricsSources["fresh"] = [.kugou: kugou] }
+        downloads.fetchLyrics()
+        #expect(downloads.lyrics.loading != nil)
+        #expect(downloads.lyrics.saved.isEmpty)
+        await fetched(downloads)
+        #expect(asked(rig) == ["sources fresh kugou"])
+        #expect(await downloads.lyrics.read("fresh") == .some(kugou))
+        #expect(await downloads.lyrics.read("retry") == .some(own))
+    }
+
     @Test func eachSongsLyricsAreFetchedOnceAndPlayFromThePhone() async {
         let rig = await holding("a", "b")
         let downloads = rig.player.downloads
