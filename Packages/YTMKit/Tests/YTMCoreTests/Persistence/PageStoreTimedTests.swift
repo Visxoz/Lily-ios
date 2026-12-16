@@ -38,6 +38,53 @@ import Testing
         #expect(loaded.fetchedAt == .distantPast)
     }
 
+    @Test func largePlaylistKeepsTimestampAndDropsAllPrivateFields() async throws {
+        let store = PageStore(directory: directory)
+        let route = Route.playlist("PLlarge")
+        let url = try #require(store.url(route))
+        let savedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let tracks = (0..<500).map { i in
+            var track = Track(id: "song\(i)", title: "Music \(i)", artists: [.init(id: "abc", name: "Artist")])
+            track.setVideoId = "private-entry-\(i)"
+            track.historyToken = "private-history-\(i)"
+            track.uploadEntity = "private-upload-\(i)"
+            return track
+        }
+        var page = Page(header: PageHeader(title: "Songs"), sections: [.tracks(.init(title: "", tracks: tracks, mode: .section))])
+        page.header?.editable = true
+        page.header?.saved = true
+        store.save(page, for: route, fetchedAt: savedAt)
+        let loaded = try #require(await store.loadTimed(route))
+        #expect(loaded.fetchedAt == savedAt)
+        #expect(loaded.page == page.kept)
+        #expect(page.headerTracks.first?.historyToken != nil)
+        let packed = try Data(contentsOf: url)
+        let json = try #require(PageData.unpack(packed))
+        #expect(packed.count < json.count / 2)
+        #expect(json.range(of: Data("private-".utf8)) == nil)
+
+        try packed.prefix(packed.count / 2).write(to: url, options: .atomic)
+        #expect(await store.loadTimed(route) == nil)
+        store.save(samplePage("Fresh"), for: route)
+        #expect(await store.loadTimed(route)?.page.header?.title == "Fresh")
+    }
+
+    @Test func unpackRejectsBadSizesAndTruncatedHeaders() throws {
+        let plain = Data("{}".utf8)
+        #expect(PageData.pack(plain) == plain)
+        #expect(PageData.unpack(plain) == plain)
+        let json = Data(repeating: 65, count: 20_000)
+        let packed = PageData.pack(json)
+        #expect(packed.count < json.count)
+        #expect(PageData.unpack(packed) == json)
+        #expect(PageData.unpack(packed.prefix(6)) == nil)
+        for declared: UInt32 in [0, 19_999, 20_001, .max] {
+            var damaged = packed
+            damaged.withUnsafeMutableBytes { $0.storeBytes(of: declared.littleEndian, toByteOffset: 4, as: UInt32.self) }
+            #expect(PageData.unpack(damaged) == nil)
+        }
+    }
+
     @Test func persistsExpandedExploreAndLibraryRoutesSafely() async throws {
         let store = PageStore(directory: directory)
         let routes: [Route] = [

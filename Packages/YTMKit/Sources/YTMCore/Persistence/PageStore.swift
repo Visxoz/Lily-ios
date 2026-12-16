@@ -45,15 +45,19 @@ public final class PageStore: Sendable {
             }
         }
         guard let data else { return nil }
-        let decoder = JSONDecoder()
-        if let saved = try? decoder.decode(SavedPage.self, from: data) {
-            return (saved.page, saved.fetchedAt)
-        }
         do {
-            return (try decoder.decode(Page.self, from: data), .distantPast)
+            guard let json = PageData.unpack(data) else { throw CocoaError(.fileReadCorruptFile) }
+            let decoder = JSONDecoder()
+            if let saved = try? decoder.decode(SavedPage.self, from: json) {
+                return (saved.page, saved.fetchedAt)
+            }
+            return (try decoder.decode(Page.self, from: json), .distantPast)
         } catch {
             Self.log.error("A saved page could not be read: \(error.localizedDescription, privacy: .private)")
-            remove(route)
+            queue.async {
+                // A new save may have landed while decoding the bad copy
+                if (try? Data(contentsOf: url)) == data { try? FileManager.default.removeItem(at: url) }
+            }
             return nil
         }
     }
@@ -64,7 +68,6 @@ public final class PageStore: Sendable {
         guard page.more == nil, let name = Self.fileName(for: route) else { return }
         let url = directory.appending(path: name, directoryHint: .notDirectory)
         let (generation, ticket) = nextTicket(for: name)
-        let envelope = SavedPage(fetchedAt: fetchedAt, page: page.kept)
         queue.async { [directory, limit] in
             defer { self.finishTicket(ticket, generation: generation, for: name) }
             guard self.isLatest(ticket, generation: generation, for: name) else { return }
@@ -72,12 +75,15 @@ public final class PageStore: Sendable {
             let added = !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
             let data: Data
             do {
+                // Track.CodingKeys already drops edit tokens, so the rows can share their original storage
+                let envelope = SavedPage(fetchedAt: fetchedAt, page: page.readOnly)
                 data = try self.encoder.encode(envelope)
             } catch {
                 Self.log.error("A page could not be saved: \(error.localizedDescription, privacy: .private)")
                 return
             }
-            guard url.save(data, log: Self.log) else { return }
+            guard self.isLatest(ticket, generation: generation, for: name),
+                  url.save(PageData.pack(data), log: Self.log) else { return }
             if added { FileStore.trimDirectory(directory, keeping: limit) }
         }
     }
@@ -164,11 +170,16 @@ public final class PageStore: Sendable {
 }
 
 extension Page {
-    /// As its file reads back, an own playlist as anyone's since its entry IDs aren't saved
-    public var kept: Page {
+    fileprivate var readOnly: Page {
         var page = self
         if page.header?.editable == true { page.header?.saved = nil }
         page.header?.editable = nil
+        return page
+    }
+
+    /// As its file reads back, an own playlist as anyone's since its entry IDs aren't saved
+    public var kept: Page {
+        var page = readOnly
         for (index, section) in sections.enumerated() {
             // Most pages carry neither, so copy nothing
             guard case .tracks(var list) = section,

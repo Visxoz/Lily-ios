@@ -30,7 +30,7 @@ extension StringProtocol {
 
 /// A search typed over rows already loaded, every word must turn up in a row, whatever its case, accents, width,
 /// Chinese form or script
-public struct RowQuery: Sendable {
+public struct RowQuery: Sendable, Equatable {
     private enum Boundary { case none, character, wordStart }
 
     private let words: [[UInt8]]
@@ -50,6 +50,13 @@ public struct RowQuery: Sendable {
 
     private static func words(_ text: String) -> [[UInt8]] {
         canonical(text).split(whereSeparator: \.isWhitespace).map { Array($0.utf8) }
+    }
+
+    /// Only plain byte searches narrow predictably, another letter can change a whole word's Latin reading
+    fileprivate func narrows(_ previous: Self) -> Bool {
+        guard boundary == .none, previous.boundary == .none, latin == nil, previous.latin == nil,
+              words.count >= previous.words.count else { return false }
+        return previous.words.indices.allSatisfy { words[$0].starts(with: previous.words[$0]) }
     }
 
     /// Compares a key prepared by `RowQuery.key(_:)`
@@ -126,44 +133,68 @@ public struct RowQuery: Sendable {
 public actor RowSearch {
     private var indexed: [Section] = []
     private var rowKeys: [[String]] = []
-    /// By a row's text, so a further batch or an edit only works out the rows it brings
-    private var keys: [String: String] = [:]
+    private var last: (query: RowQuery, rows: [[Int]])?
 
     public init() {}
 
     /// Nil once a newer search has taken over
     public func matches(_ query: RowQuery, in sections: [Section]) -> RowMatches? {
+        guard !Task.isCancelled else { return nil }
         if !Section.sameSections(sections, indexed) {
-            let totalRows = sections.reduce(0) { $0 + $1.rowCount }
-            var kept: [String: String] = [:]
-            kept.reserveCapacity(totalRows)
-            var nextKeys: [[String]] = []
-            nextKeys.reserveCapacity(sections.count)
-            for section in sections {
-                var sectionKeys: [String] = []
-                sectionKeys.reserveCapacity(section.rowCount)
-                section.forEachRowText { text in
-                    let key = keys[text] ?? RowQuery.key(text)
-                    kept[text] = key
-                    sectionKeys.append(key)
-                }
-                nextKeys.append(sectionKeys)
-            }
-            keys = kept
+            guard let nextKeys = keys(for: sections) else { return nil }
             rowKeys = nextKeys
             indexed = sections
+            last = nil
         }
+        if let last, last.query == query { return RowMatches(sections: sections, rows: last.rows) }
+        let candidates = last.flatMap { query.narrows($0.query) ? $0.rows : nil }
         var rows: [[Int]] = []
         rows.reserveCapacity(rowKeys.count)
-        for section in rowKeys {
+        for (offset, section) in rowKeys.enumerated() {
             var matched: [Int] = []
-            for index in section.indices {
-                if index & 255 == 0, Task.isCancelled { return nil }
+            let previous = candidates?[offset]
+            for i in 0..<(previous?.count ?? section.count) {
+                if i & 255 == 0, Task.isCancelled { return nil }
+                let index = previous?[i] ?? i
                 if query.matches(section[index]) { matched.append(index) }
             }
             rows.append(matched)
         }
+        last = (query, rows)
         return RowMatches(sections: sections, rows: rows)
+    }
+
+    /// Appending a batch only needs new keys, build a temporary lookup if an edit moved existing rows
+    private func keys(for sections: [Section]) -> [[String]]? {
+        var result: [[String]] = []
+        for (offset, section) in sections.enumerated() {
+            let old = indexed.indices.contains(offset) && section.sameKind(as: indexed[offset]) ? indexed[offset] : nil
+            let oldKeys = old == nil ? [] : rowKeys[offset]
+            var keys: [String] = []
+            keys.reserveCapacity(section.rowCount)
+            var moved: [String: String]?
+            for i in 0..<section.rowCount {
+                if i & 31 == 0, Task.isCancelled { return nil }
+                if let old, oldKeys.indices.contains(i) {
+                    if section.sameText(i, in: old) {
+                        keys.append(oldKeys[i])
+                        continue
+                    }
+                    if moved == nil {
+                        var lookup = [String: String](minimumCapacity: oldKeys.count - i)
+                        for j in i..<oldKeys.count {
+                            if j & 31 == 0, Task.isCancelled { return nil }
+                            lookup[old.rowText(j)] = oldKeys[j]
+                        }
+                        moved = lookup
+                    }
+                }
+                let text = section.rowText(i)
+                keys.append(moved?[text] ?? RowQuery.key(text))
+            }
+            result.append(keys)
+        }
+        return result
     }
 }
 
@@ -230,17 +261,35 @@ private extension Section {
         }
     }
 
+    func sameKind(as other: Section) -> Bool {
+        switch (self, other) {
+        case (.tracks, .tracks), (.cards, .cards): true
+        default: false
+        }
+    }
+
+    /// A like or a new thumbnail leaves the search key alone
+    func sameText(_ index: Int, in other: Section) -> Bool {
+        switch (self, other) {
+        case (.tracks(let a), .tracks(let b)):
+            let x = a.tracks[index], y = b.tracks[index]
+            return x.title == y.title && x.album?.name == y.album?.name && x.artists == y.artists
+        case (.cards(let a), .cards(let b)):
+            let x = a.cards[index], y = b.cards[index]
+            return x.title == y.title && x.subtitle == y.subtitle
+        default: return false
+        }
+    }
+
     /// A song's title, artists and album, or a card's title and subtitle
-    func forEachRowText(_ body: (String) -> Void) {
+    func rowText(_ index: Int) -> String {
         switch self {
         case .tracks(let s):
-            for track in s.tracks {
-                body("\(track.title)\n\(track.artistNames)\n\(track.album?.name ?? "")")
-            }
+            let track = s.tracks[index]
+            return "\(track.title)\n\(track.artistNames)\n\(track.album?.name ?? "")"
         case .cards(let s):
-            for card in s.cards {
-                body("\(card.title)\n\(card.subtitle)")
-            }
+            let card = s.cards[index]
+            return "\(card.title)\n\(card.subtitle)"
         }
     }
 

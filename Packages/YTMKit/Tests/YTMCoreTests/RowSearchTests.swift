@@ -60,3 +60,41 @@ import Testing
     let missed = try #require(await search.matches(none, in: after))
     #expect(missed.foundNone(in: after))
 }
+
+@Test func typingEditingAndSwitchingScriptsMatchAnIndependentScan() async throws {
+    let search = RowSearch()
+    let cards = ["東京 Love", "Zemfira", "ＡＢＢＡ", "Rain", "Ado", "Apple", "🎤"].map {
+        Card(kind: .album, id: $0, title: $0, subtitle: "New")
+    }
+    let songs = ["Abba", "Ado", "Shadow", "愛", "love", "Zemfira", "👩‍🎤"].map { Track(id: $0, title: $0) }
+    let queries = try [
+        "a", "ab", "abb", "ＡＢＢＡ", "abba new", "A", "ad", "ado", "アド", "あ", "愛", "no match",
+        "no matches", "no", "love", "東京 love", "🎤", "Земфира", "zem", "zem", "a",
+    ].map { try #require(RowQuery($0)) }
+    for list in [songs, Array(songs.reversed()), Array(songs.dropFirst(2)), []] {
+        let sections: [Section] = [
+            .tracks(.init(title: "", tracks: list, mode: .section)),
+            .cards(.init(title: "", cards: cards, layout: .grid)),
+        ]
+        let keys = [list.map { RowQuery.key("\($0.title)\n\n") }, cards.map { RowQuery.key("\($0.title)\nNew") }]
+        for query in queries {
+            let found = try #require(await search.matches(query, in: sections))
+            for i in sections.indices {
+                #expect(found.rows(i, in: sections) == keys[i].indices.filter { query.matches(keys[i][$0]) })
+            }
+        }
+    }
+}
+
+@Test func cancelledSearchDoesNotReplaceThePreviousIndex() async throws {
+    let search = RowSearch()
+    let sections: [Section] = [.tracks(.init(title: "", tracks: [Track(id: "id", title: "Title")], mode: .section))]
+    let query = try #require(RowQuery("title"))
+    _ = await search.matches(query, in: sections)
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return await search.matches(query, in: [])
+    }
+    #expect(await cancelled.value == nil)
+    #expect(await search.matches(query, in: sections)?.rows(0, in: sections) == [0])
+}
