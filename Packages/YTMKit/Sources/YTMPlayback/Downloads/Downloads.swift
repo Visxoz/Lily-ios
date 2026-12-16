@@ -307,7 +307,7 @@ import YTMCore
         return wanted.isEmpty && indexStorage.songs.isEmpty && !(indexRead && !indexWhole)
     }
 
-    /// Songs on the phone, nil until the index is read so an unread one never reads as none
+    /// Songs on the phone in unspecified order, nil until the index is read. The page orders them newest first.
     public var downloadedTracks: [Track]? {
         _ = revision
         guard indexRead else { return nil }

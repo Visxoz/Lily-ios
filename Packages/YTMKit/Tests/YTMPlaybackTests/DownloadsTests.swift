@@ -77,6 +77,27 @@ struct DownloadsTests {
         #expect(listing.missing == [2])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aDownloadAfterAClockChangeRebuildsTheOpenPage() async throws {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let (a, b) = (song("a"), song("b"))
+        var existing = downloaded(a)
+        existing.added = .distantFuture
+        var stream = FakeMusic.stream(b.id)
+        stream.asked = StreamAsk(quality: .normal, premiumPath: false)
+        rig.audio.cached["b-251"] = try JSONEncoder().encode(stream)
+        downloads.adoptCached = { _, _ in true }
+        downloads.index = DownloadIndex(songs: [a.id: existing], singles: [a, b])
+        downloads.reconcile()
+        #expect(downloads.page?.headerTracks == [a])
+        #expect(downloads.bytes == existing.stream.contentLength)
+
+        for await active in Observations({ downloads.isActive }) where !active { break }
+        #expect(downloads.page?.headerTracks == [a, b])
+        #expect(downloads.bytes == existing.stream.contentLength + stream.contentLength)
+        #expect(downloads.page?.sections.count == 1)
+    }
+
     /// A store whose downloads index holds `bytes`, with one song's audio beside it
     private func storeWithIndex(_ bytes: String) throws -> (FileStore, index: URL, song: URL) {
         let directory = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
