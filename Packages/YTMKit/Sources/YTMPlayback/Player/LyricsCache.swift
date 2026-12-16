@@ -31,7 +31,7 @@ actor LyricsCache {
 
     init(directory: URL, limit: Int = LyricsCache.limit) {
         self.directory = directory
-        maxEntries = limit
+        maxEntries = max(0, limit)
     }
 
     /// Nil on miss, expired entry or changed pick, `.some(nil)` for a fresh confirmed miss
@@ -60,14 +60,10 @@ actor LyricsCache {
         guard url.save(data, log: .playback) else { return }
         url.touch(at: now)
         guard !existed else { return }
-        if let count = knownCount {
+        if let count = knownCount, count < maxEntries {
             knownCount = count + 1
         } else {
-            knownCount = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).count) ?? 1
-        }
-        if let count = knownCount, count > maxEntries {
-            FileStore.trimDirectory(directory, keeping: maxEntries)
-            knownCount = max(0, maxEntries)
+            knownCount = FileStore.trimDirectory(directory, keeping: maxEntries)
         }
     }
 

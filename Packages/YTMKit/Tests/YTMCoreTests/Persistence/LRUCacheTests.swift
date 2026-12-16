@@ -116,6 +116,52 @@ import Testing
         #expect(optionalCache.peek("a") == nil && optionalCache.keys == ["b", "c"])
     }
 
+    @Test func trimmingRechecksACountCachedBeforeTheWrite() throws {
+        let folder = URL.temporaryDirectory.appending(path: "ytm-count-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = try folder.resourceValues(forKeys: [.directoryEntryCountKey])
+        try Data([1]).write(to: folder.appending(path: "new"))
+        #expect(FileStore.trimDirectory(folder, keeping: 0) == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).isEmpty)
+    }
+
+    @Test func trimmingSkipsDirectoriesAndDoesNotFollowLinks() throws {
+        let folder = URL.temporaryDirectory.appending(path: "ytm-trim-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let nested = folder.appending(path: "nested", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let target = nested.appending(path: "target")
+        try Data([1]).write(to: target)
+        let link = folder.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        try Data([2]).write(to: folder.appending(path: "ordinary"))
+        #expect(FileStore.trimDirectory(folder, keeping: 0) == 0)
+        #expect(try Data(contentsOf: link) == Data([1]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == ["link", "nested"])
+    }
+
+    #if os(macOS)
+    @Test func trimmingContinuesAfterAnUndeletableFileAndRetriesLater() throws {
+        let folder = URL.temporaryDirectory.appending(path: "ytm-locked-trim-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = (0..<3).map { folder.appending(path: "file\($0)") }
+        for (i, url) in files.enumerated() {
+            try Data([1]).write(to: url)
+            #expect(url.touch(at: Date(timeIntervalSince1970: Double(100 + i))))
+        }
+        let path = files[0].path(percentEncoded: false)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: path) }
+        #expect(FileStore.trimDirectory(folder, keeping: 1) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == ["file0", "file2"])
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: path)
+        #expect(FileStore.trimDirectory(folder, keeping: 1) == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) == ["file2"])
+    }
+    #endif
+
     @Test func fileStoreReportsModifiedAtAndTrimsOldestFiles() throws {
         let directory = URL.temporaryDirectory.appending(path: "ytm-filestore-helpers-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }

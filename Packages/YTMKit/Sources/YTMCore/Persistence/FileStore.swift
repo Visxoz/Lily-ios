@@ -241,17 +241,52 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Removes the oldest files by modification date once `folder` grows past `limit`
-    package static func trimDirectory(_ folder: URL, keeping limit: Int) {
+    /// Returns the remaining count, nil if a later insert should retry
+    @discardableResult
+    package static func trimDirectory(_ folder: URL, keeping limit: Int) -> Int? {
         let keep = max(0, limit)
-        let key = URLResourceKey.contentModificationDateKey
-        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [key]),
-              files.count > keep
-        else { return }
-        let dated = files.map { (file: $0, at: (try? $0.resourceValues(forKeys: [key]))?.contentModificationDate ?? .distantPast) }
-        for entry in dated.sorted(by: { $0.at < $1.at }).prefix(files.count - keep) {
-            try? FileManager.default.removeItem(at: entry.file)
+        // APFS can count entries without listing them, discard any count cached before the write
+        var current = folder
+        current.removeCachedResourceValue(forKey: .directoryEntryCountKey)
+        if let count = try? current.resourceValues(forKeys: [.directoryEntryCountKey]).directoryEntryCount, count <= keep {
+            return count
         }
+        let path = folder.path(percentEncoded: false)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return nil }
+        guard names.count > keep else { return names.count }
+        // Read dates relative to one open directory, without building a URL per song
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        typealias Entry = (name: String, time: timespec)
+        var dated: [Entry] = []
+        var complete = true
+        dated.reserveCapacity(names.count)
+        for name in names {
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno != ENOENT { complete = false }
+                continue
+            }
+            guard info.st_mode & S_IFMT == S_IFREG else { continue }
+            dated.append((name, info.st_mtimespec))
+        }
+        let excess = dated.count - keep
+        guard excess > 0 else { return complete ? dated.count : nil }
+        func older(_ a: Entry, _ b: Entry) -> Bool {
+            (a.time.tv_sec, a.time.tv_nsec) < (b.time.tv_sec, b.time.tv_nsec)
+        }
+        // A single new file normally displaces just one other file
+        if excess == 1, let oldest = dated.indices.min(by: { older(dated[$0], dated[$1]) }) {
+            dated.swapAt(0, oldest)
+        } else {
+            dated.sort(by: older)
+        }
+        // Still try the other victims if one fails, then count afresh on the next insert
+        for entry in dated.prefix(excess) {
+            if unlinkat(fd, entry.name, 0) != 0, errno != ENOENT { complete = false }
+        }
+        return complete ? keep : nil
     }
 
     /// For an undecodable file, one locked before first unlock stays

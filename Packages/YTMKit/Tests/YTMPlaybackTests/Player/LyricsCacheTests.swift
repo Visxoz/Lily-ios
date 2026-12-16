@@ -67,6 +67,27 @@ struct LyricsCacheTests {
         #expect(await cache.read("b", picked: pick, now: start.addingTimeInterval(40)) == nil, "oldest untouched file evicted")
     }
 
+    @Test func evictionUsesFilesStillOnDiskAndHonoursBackdatedWrites() async throws {
+        let (cache, dir) = makeCache(limit: 2)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pick = LyricsPick()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        func save(_ id: String, _ offset: Double) async {
+            await cache.save(nil, for: id, picked: pick, now: start.addingTimeInterval(offset))
+        }
+        await save("a", 1)
+        await save("b", 2)
+        try FileManager.default.removeItem(at: dir.appending(path: "b"))
+        await save("c", 3)
+        await save("a", 4)
+        await save("d", 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false)).sorted() == ["a", "c"])
+        await cache.remove("a")
+        await save("e", 5)
+        await save("f", 6)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false)).sorted() == ["e", "f"])
+    }
+
     @MainActor
     @Test func streamedLyricsSurviveRelaunchViaDiskCache() async {
         let first = await started()
