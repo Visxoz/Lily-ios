@@ -205,6 +205,28 @@ struct ReplayImportTests {
         #expect(stats.imports.count == ReplayStats.monthLimit, "the oldest month's span goes with it")
     }
 
+    @Test func aFullMonthCombinesPreviousPlaysBeforeRankingAnImport() throws {
+        var stats = ReplayStats()
+        let key = ReplayMonth(year: 2026, month: 11)
+        for i in 0..<ReplayStats.songLimit {
+            let id = "S\(i)"
+            let plays = i == 0 ? 1 : 3
+            stats.add(id, ReplayStats.Song(Track(id: id, title: id)), .init(plays: plays, seconds: plays * 60), in: key)
+        }
+        let read = history(["New", "New", "S0", "S0", "S0"].map {
+            spotify($0, ms: 60_000, ending: "2026-11-10T12:01:00Z")
+        })
+        let found = Dictionary(uniqueKeysWithValues: read.songs.map { ($0, Track(id: $0.title, title: $0.title)) })
+        let added = stats.add(read, songs: found, calendar: calendar)
+        #expect(added)
+        let month = try #require(stats.months.first)
+        #expect(month.songs["S0"] == ReplayStats.Tally(plays: 4, seconds: 240))
+        #expect(month.songs["New"] == nil)
+        #expect(month.songs.count == ReplayStats.songLimit)
+        #expect(month.total.plays == ReplayStats.songLimit * 3 + 3)
+        #expect(stats.daily.first?.songs["New"]?.plays == 2)
+    }
+
     @Test func aFullMonthKeepsItsMostPlayed() {
         var stats = ReplayStats()
         var entries: [String] = []

@@ -211,34 +211,28 @@ extension ReplayStats {
         }
         for batch in taken { collect(batch, into: &heard[batch.month, default: Heard()]) }
         let epoch = Self.DayEpoch(calendar)
-        // Newest month first so the oldest go, least played first as a full month spares the song just added
+        // Newest month first so the oldest go
         for (key, var month) in heard.sorted(by: { $0.key > $1.key }) {
-            let existing = monthIndex(key, making: false)
-            let existingCount = existing.map { months[$0].songs.count } ?? 0
-            if month.songs.count + existingCount <= Self.songLimit {
-                for (id, entry) in month.songs { add(id, song(at: entry.position), entry.tally, in: key) }
-            } else if month.songs.count > Self.songLimit {
-                let ranked = month.songs.sorted { $0.value.tally > $1.value.tally }
-                var kept: [MatchedSongs.Element] = []
-                kept.reserveCapacity(Self.songLimit)
-                var newKept = 0
-                for entry in ranked {
-                    if let existing, months[existing].songs[entry.key] != nil {
-                        kept.append(entry)
-                    } else if newKept < Self.songLimit {
-                        kept.append(entry)
-                        newKept += 1
-                    } else {
-                        month.unmatched += entry.value.tally
-                    }
+            guard let index = monthIndex(key, making: true) else { continue }
+            // Rank the combined plays before any new song can evict one still awaiting its update.
+            var kept: Set<String>?
+            if month.songs.count + months[index].songs.count > Self.songLimit {
+                var combined = months[index].songs
+                for (id, entry) in month.songs { combined[id, default: Tally()] += entry.tally }
+                if combined.count > Self.songLimit {
+                    let ranked = combined.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+                    let ids = Set(ranked.prefix(Self.songLimit).map(\.key))
+                    retainSongs(ids, at: index)
+                    kept = ids
                 }
-                for (id, entry) in kept.reversed() { add(id, song(at: entry.position), entry.tally, in: key) }
-            } else {
-                for (id, entry) in month.songs.sorted(by: { $0.value.tally < $1.value.tally }) {
+            }
+            for (id, entry) in month.songs {
+                if let kept, !kept.contains(id) {
+                    month.unmatched += entry.tally
+                } else {
                     add(id, song(at: entry.position), entry.tally, in: key)
                 }
             }
-            guard let index = monthIndex(key, making: true) else { continue }
             addTime(month.unmatched, days: month.days, hours: month.hours, at: index)
             // A month's days run on from its first, so the calendar is asked once
             guard !month.detail.isEmpty, let first = epoch.dayNumber(year: key.year, month: key.month, day: 1) else { continue }

@@ -39,6 +39,45 @@ import Testing
         #expect(preview.digest > 0 && apply.digest > 0)
     }
 
+    @Test func importBeyondTheMonthlySongLimit() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let date = Date(timeIntervalSince1970: 1_609_459_200)
+        let limit = ReplayStats.songLimit
+        let pool = BenchFixtures.tracks(count: limit + 1)
+        var history = ListeningHistory(source: .lastFM)
+        for track in pool {
+            history.append(title: track.title, artist: "Artist", album: "", at: date)
+        }
+        var stats = ReplayStats()
+        let key = ReplayMonth(date, calendar: calendar)
+        let existing = Track(id: "existing", title: "Existing")
+        let displaced = Track(id: "displaced", title: "Displaced")
+        stats.add(existing.id, ReplayStats.Song(existing), .init(plays: 2, seconds: 360), in: key)
+        stats.add(displaced.id, ReplayStats.Song(displaced), .init(plays: 1, seconds: 30), in: key)
+        let ranked = stats.importable(history, calendar: calendar)
+        try #require(ranked.searched == limit)
+        let found = Dictionary(uniqueKeysWithValues: zip(ranked.songs.prefix(limit), pool))
+        let preview = CoreBench.run("replay_import_preview_over_limit", unit: "history") {
+            let result = stats.importable(history, calendar: calendar)
+            return UInt64(result.searched + result.plays.count)
+        }
+        let apply = CoreBench.run("replay_import_apply_over_limit", unit: "history") {
+            var copy = stats
+            guard copy.add(ranked, songs: found, calendar: calendar), let month = copy.months.first else { return 0 }
+            return UInt64(month.total.plays + month.songs.count)
+        }
+        #expect(preview.digest > 0 && apply.digest > 0)
+        let added = stats.add(ranked, songs: found, calendar: calendar)
+        #expect(added)
+        let month = try #require(stats.months.first)
+        #expect(month.total.plays == limit + 4)
+        #expect(month.songs.count == limit)
+        #expect(month.songs[existing.id]?.plays == 2)
+        #expect(month.songs[displaced.id] == nil)
+        #expect(stats.tracks[displaced.id] == nil)
+    }
+
     @Test func releaseRadarAndReplayAtCapacity() {
         var stats = ReplayStats()
         let months = CoreBench.full ? ReplayStats.monthLimit : 3
@@ -50,6 +89,11 @@ import Testing
             let plays = index % 10 + 1
             stats.add(track.id, ReplayStats.Song(track), .init(plays: plays, seconds: plays * 180), in: key)
         }
+        // Check every ID and tie outside the timed loop, keeping the original benchmark comparable.
+        let expected = pool.indices.sorted { a, b in
+            a % 10 != b % 10 ? a % 10 > b % 10 : pool[a].id < pool[b].id
+        }.prefix(300).map { pool[$0].id }
+        #expect(stats.mostPlayed(top: 300).map(\.id) == expected)
         let radar = CoreBench.run("replay_release_radar_300", unit: "list") {
             let songs = stats.mostPlayed(top: 300)
             return UInt64(songs.count + (songs.first?.title.count ?? 0))

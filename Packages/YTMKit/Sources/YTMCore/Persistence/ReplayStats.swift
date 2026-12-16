@@ -489,6 +489,14 @@ public struct ReplayStats: Codable, Sendable {
         }
     }
 
+    /// Dropped songs still count towards the month and may be held by individual days.
+    mutating func retainSongs(_ ids: Set<String>, at index: Int) {
+        for id in months[index].songs.keys where !ids.contains(id) {
+            months[index].songs[id] = nil
+            forgetIfUnheld(id)
+        }
+    }
+
     private mutating func forgetIfUnheld(_ id: String) {
         if !months.contains(where: { $0.songs[id] != nil }), !daily.contains(where: { $0.songs[id] != nil }) { tracks[id] = nil }
     }
