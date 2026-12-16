@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import os
+import Synchronization
 import UniformTypeIdentifiers
 
 /// Artwork decoded off the main actor at the size shown, from memory, then the downloads' artwork, then
@@ -36,9 +37,10 @@ public final class ImagePipeline: Sendable {
     let memory: MemoryCache
     private let cache: URLCache
     private let keptFolder: URL
-    private let loader: DataLoader
+    let transfers: ArtworkTransfers
     private let downloads = Downloads()
     private let keeping = Joined<String, Void>()
+    private let tierKeys = Mutex([String: [String]]())
 
     init(
         memoryLimit: Int = ImagePipeline.memoryLimit,
@@ -49,7 +51,7 @@ public final class ImagePipeline: Sendable {
         self.memory = MemoryCache(limit: memoryLimit)
         self.cache = cache
         self.keptFolder = keptFolder
-        self.loader = loader
+        self.transfers = ArtworkTransfers(loader: loader, cache: cache)
     }
 
     /// The disk cache's size, apart from downloaded songs' artwork
@@ -62,13 +64,18 @@ public final class ImagePipeline: Sendable {
     @concurrent
     package func clearDiskCache() async {
         cache.removeAllCachedResponses()
+        transfers.clearMisses()
     }
 
     /// Snaps square requests into three shared tiers so rows, cards, headers and Now Playing share cached bytes
     public static func canonicalEdge(for pixelEdge: Int) -> Int {
-        if pixelEdge <= 168 { return smallEdge }
-        if pixelEdge <= 480 { return cardEdge }
-        return playerEdge
+        canonicalTiers[tierIndex(for: pixelEdge)]
+    }
+
+    private static func tierIndex(for pixelEdge: Int) -> Int {
+        if pixelEdge <= 168 { return 0 }
+        if pixelEdge <= 480 { return 1 }
+        return 2
     }
 
     /// Normalises protocol-relative URLs and strips the FIFE size suffix so size variants share one key
@@ -101,11 +108,13 @@ public final class ImagePipeline: Sendable {
     /// Empties memory but for playing's player and row copies, shown on return, held to hiddenLimit in the background
     /// Artwork on screen stays as its views hold it, so only what Back or a scroll reuses is read from disk again
     public func setHidden(_ hidden: Bool, keeping playing: String? = nil) {
+        if hidden { tierKeys.withLock { $0.removeAll() } }
         memory.setLimit(hidden ? Self.hiddenLimit : Self.memoryLimit, keeping: Self.playingKeys(playing))
     }
 
     /// As `setHidden` empties it, leaving the limit, for a memory warning, which may come in either state.
     public func purge(keeping playing: String? = nil) {
+        tierKeys.withLock { $0.removeAll() }
         memory.removeAll(keeping: Self.playingKeys(playing))
     }
 
@@ -115,22 +124,36 @@ public final class ImagePipeline: Sendable {
 
     /// Without fetching or touching disk
     public func cachedImage(for url: String, pixelEdge: Int, maxWidth: Int? = nil) -> CGImage? {
-        let (edge, cut) = Self.resolve(pixelEdge, maxWidth: maxWidth)
-        return memory[Self.key(url, edge, maxWidth: cut)]
+        if let maxWidth, maxWidth > 0 { return memory[Self.key(url, pixelEdge, maxWidth: maxWidth)] }
+        return memory[keys(for: url)[Self.tierIndex(for: pixelEdge)]]
+    }
+
+    /// A row checks its placeholder and exact tier on the main actor, share the URL parsing across both
+    private func keys(for url: String) -> [String] {
+        if let keys = tierKeys.withLock({ $0[url] }) { return keys }
+        let resolved = ResolvedURL(url)
+        let keys = Self.canonicalTiers.map { resolved.key(edge: $0) }
+        if url.utf8.count <= 1024 {
+            tierKeys.withLock { cache in
+                if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+                cache[url] = keys
+            }
+        }
+        return keys
     }
 
     /// Memory only: `pixelEdge`'s tier, else the nearest larger one, else (with `orSmaller`) the largest smaller one
     public func cachedImage(for url: String, atLeast pixelEdge: Int, orSmaller: Bool) -> CGImage? {
-        memoryImage(ResolvedURL(url), atLeast: Self.canonicalEdge(for: pixelEdge), orSmaller: orSmaller)
+        memoryImage(keys(for: url), atLeast: Self.tierIndex(for: pixelEdge), orSmaller: orSmaller)
     }
 
-    private func memoryImage(_ resolved: ResolvedURL, atLeast edge: Int, orSmaller: Bool) -> CGImage? {
-        for tier in Self.canonicalTiers where tier >= edge {
-            if let image = memory[resolved.key(edge: tier)] { return image }
+    private func memoryImage(_ keys: [String], atLeast tier: Int, orSmaller: Bool) -> CGImage? {
+        for key in keys[tier...] {
+            if let image = memory[key] { return image }
         }
         guard orSmaller else { return nil }
-        for tier in Self.canonicalTiers.reversed() where tier < edge {
-            if let image = memory[resolved.key(edge: tier)] { return image }
+        for key in keys[..<tier].reversed() {
+            if let image = memory[key] { return image }
         }
         return nil
     }
@@ -156,19 +179,24 @@ public final class ImagePipeline: Sendable {
     /// Into the disk URL cache without decoding, so memory stays bounded, nothing more starts once cancelled
     public func prefetch(_ urls: [String], pixelEdge: Int, width: Int = 8) async {
         let edge = Self.canonicalEdge(for: pixelEdge)
+        let larger = Self.largerTiers(than: edge)
         let limit = max(1, min(width, Self.prefetchWidth))
         var seen = Set<String>()
         var wanted: [(resolved: ResolvedURL, key: String)] = []
         wanted.reserveCapacity(urls.count)
         for url in urls {
+            if Task.isCancelled { return }
+            // A long prefetch must leave the visible rows' tier keys in place
             let resolved = ResolvedURL(url)
             let key = resolved.key(edge: edge)
-            if memoryImage(resolved, atLeast: edge, orSmaller: false) == nil, seen.insert(key).inserted {
-                wanted.append((resolved, key))
-            }
+            guard seen.insert(key).inserted, memory[key] == nil,
+                  !larger.contains(where: { memory[resolved.key(edge: $0)] != nil }) else { continue }
+            wanted.append((resolved, key))
         }
         await wanted.concurrently(limit) { [self] art -> Void in
-            await self.downloads.prefetch(art.key) { await self.download(art.resolved, edge: edge) }
+            await self.downloads.prefetch(art.key) { delegate in
+                await self.download(art.resolved, edge: edge, delegate: delegate)
+            }
         } take: { _ in true }
     }
 
@@ -177,26 +205,31 @@ public final class ImagePipeline: Sendable {
     package func keep(_ url: String, in downloads: URL) async {
         let folder = Self.artwork(in: downloads)
         let key = Self.hashedFile(Thumbnail.canonicalKey(url), in: folder).path(percentEncoded: false)
-        _ = try? await keeping.value(for: key) { [cache, loader] in
+        _ = try? await keeping.value(for: key) { [cache, transfers] in
             let file = Self.keptFile(url, in: folder)
             guard !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
-            var data: Data?
             if let requestURL = Self.requestURL(url, edge: Self.playerEdge) {
                 let baseRequest = URLRequest(url: requestURL)
                 let lookup = Self.cacheLookup(for: baseRequest, in: cache)
+                let data: Data
                 if case .fresh(let cached) = lookup {
                     data = cached
                 } else {
                     do {
-                        data = try await loader(baseRequest, lookup.stale, .prefetch, cache)
+                        data = try await transfers.data(for: baseRequest, stale: lookup.stale, delegate: .prefetch, saving: true)
                     } catch {
                         // A lost connection or a refusal that may pass leaves it for another time
                         guard let status = (error as? YTMError)?.status, [404, 410].contains(status) else { return }
+                        data = Data()
                     }
                 }
+                // Release the duplicate only once the offline copy is safely on disk
+                if file.save(data, log: Self.log), !data.isEmpty {
+                    cache.removeCachedResponse(for: baseRequest)
+                }
+            } else {
+                file.save(Data(), log: Self.log)
             }
-            // Empty for artwork gone for good or off the allowlist, so it isn't asked again and `fetch` passes over it
-            file.save(data ?? Data(), log: Self.log)
         }
     }
 
@@ -453,7 +486,7 @@ public final class ImagePipeline: Sendable {
             baseRequest.cachePolicy = .reloadIgnoringLocalCacheData
         }
         do {
-            let data = try await loader(baseRequest, lookup.stale, .onDemand, cache)
+            let data = try await transfers.data(for: baseRequest, stale: lookup.stale, delegate: .onDemand)
             try Task.checkCancellation()
             guard let image = Self.decode(data, edge: decodeEdge, maxWidth: decodeMaxWidth) else {
                 Self.log.debug("Undecodable artwork.")
@@ -488,7 +521,7 @@ public final class ImagePipeline: Sendable {
 
     /// For the URL cache to keep, unless it or a larger tier is cached already, the bytes are dropped so `fetch` reads them back
     @concurrent
-    private func download(_ resolved: ResolvedURL, edge: Int) async {
+    private func download(_ resolved: ResolvedURL, edge: Int, delegate: ArtworkDelegate) async {
         let canonicalKey = resolved.canonicalKey
         let files = FileManager.default
         if files.fileExists(atPath: Self.hashedFile(canonicalKey, in: keptFolder).path(percentEncoded: false)) { return }
@@ -499,7 +532,7 @@ public final class ImagePipeline: Sendable {
         let disk = diskFreshness(resolved, edge: edge, exactURL: requestURL)
         guard !disk.isFresh else { return }
         let wireRequest = Self.request(for: requestURL, prefetch: true)
-        _ = try? await loader(wireRequest, disk.exactStale, .prefetch, cache)
+        _ = try? await transfers.data(for: wireRequest, stale: disk.exactStale, delegate: delegate)
     }
 
     static func request(for url: URL, prefetch: Bool = false) -> URLRequest {

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 
 final class MemoryCache: @unchecked Sendable {
     // `@unchecked`: NSCache is thread-safe, and this holds nothing else.
@@ -55,6 +56,7 @@ actor Downloads {
     private struct Prefetch {
         let id: UInt64
         let task: Task<Void, Never>
+        let delegate: ArtworkDelegate
         /// False once the prefetch caller cancels, letting the task stop as soon as no on-demand waiter remains
         var callerActive: Bool
         var attached: Int
@@ -81,6 +83,7 @@ actor Downloads {
                 } else {
                     let prefetch: (id: UInt64, task: Task<Void, Never>)?
                     if var active = prefetches[key] {
+                        active.delegate.promote()
                         active.attached += 1
                         prefetches[key] = active
                         prefetch = (active.id, active.task)
@@ -107,15 +110,16 @@ actor Downloads {
     }
 
     /// Starts `download` unless the image is on its way already, cancelling it if the caller stops with no view waiting
-    func prefetch(_ key: String, download: @escaping @Sendable () async -> Void) async {
+    func prefetch(_ key: String, download: @escaping @Sendable (ArtworkDelegate) async -> Void) async {
         guard !Task.isCancelled, downloads[key] == nil, prefetches[key] == nil else { return }
         let id = nextID
         nextID += 1
+        let delegate = ArtworkDelegate.prefetch
         let task = Task { [weak self] in
-            await download()
+            await download(delegate)
             await self?.finishPrefetch(key, id: id)
         }
-        prefetches[key] = Prefetch(id: id, task: task, callerActive: true, attached: 0)
+        prefetches[key] = Prefetch(id: id, task: task, delegate: delegate, callerActive: true, attached: 0)
         await withTaskCancellationHandler {
             await task.value
         } onCancel: {
@@ -347,16 +351,41 @@ extension ImagePipeline {
 /// Sets task priority so visible artwork beats prefetches, while keeping the host allowlist on redirects
 final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     static let onDemand = ArtworkDelegate(priority: URLSessionTask.highPriority)
-    static let prefetch = ArtworkDelegate(priority: URLSessionTask.lowPriority)
+    // Only this transfer should be promoted when a view starts waiting for it
+    static var prefetch: ArtworkDelegate { ArtworkDelegate(priority: URLSessionTask.lowPriority) }
 
-    let priority: Float
+    private struct State {
+        var priority: Float
+        weak var task: URLSessionTask?
+    }
+
+    private let state: Mutex<State>
+    var priority: Float { state.withLock(\.priority) }
 
     private init(priority: Float) {
-        self.priority = priority
+        state = Mutex(State(priority: priority))
+    }
+
+    func promote() {
+        let task = state.withLock { state in
+            state.priority = URLSessionTask.highPriority
+            return state.task
+        }
+        task?.priority = URLSessionTask.highPriority
     }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        task.priority = priority
+        if self === Self.onDemand {
+            task.priority = URLSessionTask.highPriority
+            return
+        }
+        // Promotion may happen on either side of task creation
+        task.priority = URLSessionTask.lowPriority
+        let priority = state.withLock { state in
+            state.task = task
+            return state.priority
+        }
+        if priority == URLSessionTask.highPriority { task.priority = priority }
     }
 
     func urlSession(
