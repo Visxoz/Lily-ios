@@ -238,6 +238,16 @@ import Testing
             == "https://lh3.googleusercontent.com/abc=w90-h90-l80-rj")
         #expect(Thumbnail.resized("https://example.com/googleusercontent.com/abc=w60-h60", edge: 128)
             == "https://example.com/googleusercontent.com/abc=w60-h60")
+        // Square portraits preserve `-p` smart crops, and wide banners become square smart crops
+        #expect(Thumbnail.resized("https://lh3.googleusercontent.com/p=w240-h240-p-l80-rj", edge: 384)
+            == "https://lh3.googleusercontent.com/p=w384-h384-p-l80-rj")
+        #expect(ImagePipeline.requested("https://lh3.googleusercontent.com/p=w240-h240-p-l80-rj", edge: ImagePipeline.cardEdge)
+            == "https://lh3.googleusercontent.com/p=w384-h384-p-l80-rw")
+        #expect(Thumbnail.portrait("https://lh3.googleusercontent.com/b=w1440-h600-p-l90-rj")
+            == "https://lh3.googleusercontent.com/b=w240-h240-p-l80-rj")
+        #expect(Thumbnail.portrait("https://yt3.ggpht.com/a=s800-c-k-no-rj")
+            == "https://yt3.ggpht.com/a=w240-h240-c-l80-rj")
+        #expect(Thumbnail.allowedPortrait("https://evil.example/avatar.jpg") == nil)
     }
 
     @Test func cropsBannersAndBuildsCanonicalKeys() {

@@ -304,4 +304,84 @@ struct ReplayStatsTests {
         week.addTime(ReplayStats.Tally(seconds: 60), days: [], hours: [], at: october)
         #expect(week.change(of: november, now: moment(2026, 11, 8), calendar: calendar) == nil, "time in no day")
     }
+
+    @Test func artistPortraitsPersistNormaliseAndFeedSummaryAndStory() throws {
+        var stats = ReplayStats()
+        let now = moment(2026, 11, 15, 12)
+        // Dual channel IDs resolve deterministically to the strongest song's channel in both summary and story
+        let main = ArtistRef(id: "UCmain", name: "Aurora")
+        let alias = ArtistRef(id: "UCalias", name: "aurora")
+        play(song("a", by: [main]), &stats, times: 5, seconds: 180, in: now)
+        play(song("b", by: [alias]), &stats, times: 1, seconds: 180, in: now)
+
+        let stored = stats.storeArtistThumbnails([
+            "UCmain": "https://lh3.googleusercontent.com/portrait=w1440-h600-p-l90-rj",
+            "UCbadHost": "https://evil.example/portrait.jpg",
+            "../escape": "https://lh3.googleusercontent.com/escape=w240-h240",
+        ])
+        #expect(stored)
+        let unchanged = stats.storeArtistThumbnails(["UCmain": "https://lh3.googleusercontent.com/portrait=w1440-h600-p-l90-rj"])
+        #expect(!unchanged, "unchanged portrait is a no-op")
+        let expected = "https://lh3.googleusercontent.com/portrait=w240-h240-p-l80-rj"
+        #expect(stats.artistThumbnail(for: "UCmain") == expected)
+        #expect(stats.artistThumbnail(for: "UCbadHost") == nil, "disallowed hosts are refused")
+        #expect(stats.artistThumbnail(for: "../escape") == nil, "non-YouTube IDs are refused")
+
+        let data = try JSONEncoder().encode(stats)
+        let decoded = try JSONDecoder().decode(ReplayStats.self, from: data)
+        let summary = decoded.summary(of: .allTime, top: 5)
+        #expect(summary.artists.first?.id == "UCmain")
+        #expect(summary.artists.first?.thumbnail == expected)
+        let story = try #require(decoded.yearStory(for: 2026, now: now, calendar: calendar))
+        #expect(story.topArtists.first?.channelId == "UCmain")
+        #expect(story.topArtists.first?.thumbnail == expected)
+        let milestones = decoded.milestones(now: now, calendar: calendar, top: 5)
+        #expect(milestones.topArtists.first?.artist.thumbnail == expected)
+
+        // Applying portraits patches both summary and story without rebuilding them
+        var fresh = ReplayStats()
+        play(song("a", by: [main]), &fresh, times: 5, seconds: 180, in: now)
+        play(song("b", by: [alias]), &fresh, times: 1, seconds: 180, in: now)
+        let before = fresh.summary(of: .allTime, top: 5)
+        #expect(before.artists.first?.thumbnail == nil)
+        #expect(before.applyingArtistThumbnails { _ in nil } == nil)
+        let patched = try #require(before.applyingArtistThumbnails { $0 == "UCmain" ? expected : nil })
+        #expect(patched.artists.first?.thumbnail == expected)
+        let storyBefore = try #require(fresh.yearStory(for: 2026, now: now, calendar: calendar))
+        #expect(storyBefore.topArtists.first?.thumbnail != expected)
+        let storyPatched = try #require(storyBefore.applyingArtistThumbnails { $0 == "UCmain" ? expected : nil })
+        #expect(storyPatched.topArtists.first?.thumbnail == expected)
+
+        // Merge preserves artist portraits and decoding sanitises untrusted backups
+        fresh.merge(stats)
+        #expect(fresh.artistThumbnail(for: "UCmain") == expected)
+        let dirty = #"{"months":[],"tracks":{},"artistThumbnails":{"UCok":"https://lh3.googleusercontent.com/ok=w1440-h600","UCbad":"https://evil.example/x.jpg","../bad":"https://lh3.googleusercontent.com/a=w240-h240"}}"#
+        let cleaned = try JSONDecoder().decode(ReplayStats.self, from: Data(dirty.utf8))
+        #expect(cleaned.artistThumbnails == ["UCok": "https://lh3.googleusercontent.com/ok=w240-h240-p-l80-rj"])
+    }
+
+    @Test func artistPortraitCacheRespectsItsCapAndKeepsTopArtists() {
+        var stats = ReplayStats()
+        let now = day(2026, 11)
+        // Alphabetically earliest ID with high plays must survive ahead of low-play and unreferenced artists
+        play(song("top", by: [ArtistRef(id: "UC000top", name: "Top")]), &stats, times: 20, in: now)
+        var bulk: [String: String] = ["UC000top": "https://lh3.googleusercontent.com/top=w240-h240-p-l90-rj"]
+        for i in 0..<ReplayStats.artistThumbnailLimit {
+            let id = "UCref\(i)"
+            if i < 499 {
+                play(song("s\(i)", by: [ArtistRef(id: id, name: "R\(i)")]), &stats, times: 1, in: now)
+            }
+            bulk[id] = "https://lh3.googleusercontent.com/r\(i)=w240-h240-p-l90-rj"
+        }
+        let saved = stats.storeArtistThumbnails(bulk)
+        #expect(saved)
+        #expect(stats.artistThumbnails.count == ReplayStats.artistThumbnailLimit)
+        #expect(stats.artistThumbnail(for: "UC000top") != nil)
+        #expect(stats.artistThumbnail(for: "UCref499") == nil, "unreferenced artist evicted before referenced ones")
+
+        // An unreferenced insert at a full cap of referenced artists is a net no-op
+        let noop = stats.storeArtistThumbnails(["UCunref": "https://lh3.googleusercontent.com/u=w240-h240-p-l90-rj"])
+        #expect(!noop)
+        #expect(stats.artistThumbnail(for: "UCunref") == nil)
+    }
 }

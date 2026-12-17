@@ -44,6 +44,34 @@ public final class PageStore: Sendable {
         return await loadTimed(from: url)
     }
 
+    private struct HeaderThumbnailProbe: Decodable {
+        struct Header: Decodable {
+            let thumbnail: String?
+        }
+
+        struct WrappedPage: Decodable {
+            let header: Header?
+        }
+
+        let page: WrappedPage?
+        let header: Header?
+    }
+
+    /// Reads only the header thumbnail from a saved page without touching its LRU date or decoding shelves
+    @concurrent
+    func cachedHeaderThumbnail(for route: Route) async -> String? {
+        guard !Task.isCancelled, let url = url(route) else { return nil }
+        let data = await withCheckedContinuation { (read: CheckedContinuation<Data?, Never>) in
+            queue.async(qos: .userInitiated, flags: .enforceQoS) {
+                read.resume(returning: try? Data(contentsOf: url))
+            }
+        }
+        guard !Task.isCancelled, let data, let json = PageData.unpack(data),
+              let probe = try? JSONDecoder().decode(HeaderThumbnailProbe.self, from: json)
+        else { return nil }
+        return probe.page?.header?.thumbnail ?? probe.header?.thumbnail
+    }
+
     /// The public charts have their own file. A personal feed never goes in here.
     private static func publicHomeName(_ locale: ContentLocale) -> String {
         "public-home-\(InnerTube.appLanguage)-\(locale.hl)-\(locale.gl ?? "auto").json"

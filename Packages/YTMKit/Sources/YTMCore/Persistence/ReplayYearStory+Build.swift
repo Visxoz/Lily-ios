@@ -212,10 +212,12 @@ extension ReplayStats {
         ).map { ranked in
             ReplayYearStory.RankedArtist(
                 id: ranked.item.key,
+                channelId: ranked.item.channelId,
                 name: ranked.item.name,
                 plays: ranked.tally.plays,
                 minutes: Self.minutes(ranked.tally.seconds),
-                thumbnail: ranked.item.thumbnail.map { Thumbnail.resized($0, edge: Thumbnail.card) }
+                thumbnail: ranked.item.channelId.flatMap { artistThumbnails[$0] }
+                    ?? ranked.item.thumbnail.map { Thumbnail.resized($0, edge: Thumbnail.card) }
             )
         }
 

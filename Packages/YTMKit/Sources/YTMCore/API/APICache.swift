@@ -40,6 +40,7 @@ final class APICache: Sendable {
     let credits = CachedReads<String, [Credit]>(limit: 64)
     let related = CachedReads<String, [Section]>(limit: 8)
     let aiTags = CachedReads<String, Bool>(limit: 256)
+    let artistThumbnails = CachedReads<String, String?>(limit: 256)
     let captions = CachedReads<String, Lyrics?>(limit: 16, lifetime: .seconds(120))
     let radios = Joined<String, [Track]>()
     let playlistRadios = Joined<String, [Track]>()

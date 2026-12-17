@@ -480,6 +480,33 @@ extension AppModel {
         pageCache[route] = CachedPage(page: page, fetchedAt: fetchedAt, version: version, firstVersion: version, accessedAt: .now)
     }
 
+    /// Artist artwork already in memory, preferring square feed avatars over wide page banners
+    func cachedArtistThumbnails(for ids: [String]) -> [String: String] {
+        guard !ids.isEmpty else { return [:] }
+        var found: [String: String] = [:]
+        var remaining = Set(ids)
+        let sources: [Route] = [.libraryArtists, .library, .home, .explore, .charts]
+        for route in sources {
+            guard let page = pageCache[route]?.page else { continue }
+            for section in page.sections {
+                guard case .cards(let shelf) = section else { continue }
+                for card in shelf.cards where card.kind == .artist && remaining.contains(card.id) {
+                    if let thumbnail = card.thumbnail, !thumbnail.isEmpty {
+                        found[card.id] = thumbnail
+                        remaining.remove(card.id)
+                        if remaining.isEmpty { return found }
+                    }
+                }
+            }
+        }
+        for id in remaining {
+            if let thumbnail = pageCache[.artist(id)]?.page.header?.thumbnail, !thumbnail.isEmpty {
+                found[id] = thumbnail
+            }
+        }
+        return found
+    }
+
     /// Prefetches the first screen's art off the main actor, cards then tracks, gated by network and power state
     private func prefetchHomeArt(_ page: Page) {
         homeArtPrefetch?.cancel()

@@ -221,4 +221,38 @@ struct ReplayTests {
         #expect(replay.revision == revBefore + 1)
         #expect(replay.bulkRevision == bulkBefore + 1)
     }
+
+    @Test func storeArtistThumbnailsPersistsAndSurvivesLoadAndImport() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-replay-portraits-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        var initial = ReplayStats()
+        initial.add(Track(id: "seed", title: "Seed", artists: [ArtistRef(id: "UCx", name: "X")]), plays: 1, seconds: 60, at: .now, calendar: .autoupdatingCurrent)
+        store.save(initial, to: .replay)
+
+        // Portraits stored before disk load merge into the loaded stats
+        let replay = ReplayStore(store: store)
+        #expect(replay.isEmpty)
+        replay.storeArtistThumbnails(["UCx": "https://lh3.googleusercontent.com/portrait=w1440-h600-p-l90-rj"])
+        #expect(replay.revision == 0 && replay.bulkRevision == 0 && replay.isEmpty)
+        await replay.load()
+        #expect(!replay.isEmpty)
+        let expected = "https://lh3.googleusercontent.com/portrait=w240-h240-p-l80-rj"
+        #expect(replay.stats.artistThumbnail(for: "UCx") == expected)
+
+        let revBefore = replay.revision
+        let bulkBefore = replay.bulkRevision
+        replay.storeArtistThumbnails(["UCy": "https://lh3.googleusercontent.com/y=w240-h240-p-l90-rj"])
+        #expect(replay.revision == revBefore && replay.bulkRevision == bulkBefore)
+
+        // A history import preserves stored artist portraits
+        var history = ListeningHistory(source: .lastFM)
+        let importedAt = try #require(Calendar.autoupdatingCurrent.date(byAdding: .month, value: -1, to: .now))
+        history.append(title: "Imported", artist: "Band", album: "", at: importedAt)
+        #expect(await replay.add(history, songs: [:]) == true)
+        #expect(replay.stats.artistThumbnail(for: "UCx") == expected)
+        #expect(replay.stats.artistThumbnail(for: "UCy") == "https://lh3.googleusercontent.com/y=w240-h240-p-l80-rj")
+        let saved = try #require(store.load(ReplayStats.self, from: .replay))
+        #expect(saved.artistThumbnail(for: "UCx") == expected)
+    }
 }

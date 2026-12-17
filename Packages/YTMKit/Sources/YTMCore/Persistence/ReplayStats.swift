@@ -43,11 +43,23 @@ public struct ReplaySummary: Sendable {
     public let minutes: Int
     public let plays: Int
     public let songs: [Track]
-    /// Without art, as none is kept for artists
-    public let artists: [Card]
+    /// Artist portraits when known, filled in lazily on Replay
+    public private(set) var artists: [Card]
     public let albums: [Card]
     /// The range reaches past the days whose songs are kept, so only `minutes` is known
     public let partial: Bool
+
+    /// Returns a copy with missing artist portraits filled, nil when nothing changed
+    public func applyingArtistThumbnails(_ lookup: (String) -> String?) -> ReplaySummary? {
+        var copy = self
+        var changed = false
+        for index in copy.artists.indices where copy.artists[index].thumbnail == nil {
+            guard let url = lookup(copy.artists[index].id) else { continue }
+            copy.artists[index].thumbnail = url
+            changed = true
+        }
+        return changed ? copy : nil
+    }
 }
 
 /// On-device listening per month, artists and albums worked out from songs
@@ -56,6 +68,8 @@ public struct ReplayStats: Codable, Sendable {
     static let songLimit = 300
     /// Days whose songs are kept, counted back from the newest
     static let dayLimit = 100
+    /// Upper bound for cached artist portraits so replay.json stays small
+    static let artistThumbnailLimit = 500
 
     struct Tally: Codable, Hashable, Comparable, Sendable {
         var plays = 0
@@ -130,11 +144,20 @@ public struct ReplayStats: Codable, Sendable {
         var tally = Tally()
     }
 
+    /// Keeps the artist's strongest song's channel ID so dual-channel artists resolve deterministically
+    struct ArtistEntry {
+        var artist: ArtistRef
+        var tally: Tally
+        var bestChannelSong: SongRank?
+    }
+
     /// Newest first
     private(set) var months: [Month] = []
     /// Newest first, the last `dayLimit` days at most
     private(set) var daily: [Day] = []
     private(set) var tracks: [String: Song] = [:]
+    /// Resolved artist portrait URLs keyed by channel ID so Replay works offline
+    private(set) var artistThumbnails: [String: String] = [:]
     /// When Lily's own plays began, nil before the first
     private(set) var since: Date?
     /// Spans already imported, so a file read again adds nothing
@@ -143,6 +166,75 @@ public struct ReplayStats: Codable, Sendable {
     package init() {}
 
     public var isEmpty: Bool { months.isEmpty }
+    package var hasArtistThumbnails: Bool { !artistThumbnails.isEmpty }
+
+    public func artistThumbnail(for id: String) -> String? {
+        artistThumbnails[id]
+    }
+
+    /// Validated artist portraits not already kept, so callers can skip mutating when nothing changed
+    package func newArtistThumbnails(_ entries: [String: String]) -> [(id: String, url: String)] {
+        var updates: [(id: String, url: String)] = []
+        updates.reserveCapacity(entries.count)
+        for (id, raw) in entries where !id.isEmpty && id.isYouTubeIDText {
+            guard let url = Thumbnail.allowedPortrait(raw), artistThumbnails[id] != url else { continue }
+            updates.append((id, url))
+        }
+        return updates
+    }
+
+    /// Saves validated artist portraits and enforces the cache cap, false when nothing changed
+    @discardableResult
+    mutating func storeArtistThumbnails(_ entries: [String: String]) -> Bool {
+        let updates = newArtistThumbnails(entries)
+        guard !updates.isEmpty else { return false }
+        return applyArtistThumbnails(updates)
+    }
+
+    @discardableResult
+    package mutating func applyArtistThumbnails(_ updates: [(id: String, url: String)]) -> Bool {
+        let before = artistThumbnails.count >= Self.artistThumbnailLimit ? artistThumbnails : nil
+        for (id, url) in updates { artistThumbnails[id] = url }
+        if artistThumbnails.count > Self.artistThumbnailLimit {
+            trimArtistThumbnails(keeping: Set(updates.map(\.id)))
+        }
+        if let before { return artistThumbnails != before }
+        return true
+    }
+
+    private mutating func trimArtistThumbnails(keeping fresh: Set<String>) {
+        guard artistThumbnails.count > Self.artistThumbnailLimit else { return }
+        var playsByArtist: [String: Int] = [:]
+        playsByArtist.reserveCapacity(artistThumbnails.count)
+        let songPlays = playsByID()
+        for (songId, song) in tracks {
+            guard let artists = song.artists else { continue }
+            let count = max(songPlays[songId] ?? 0, 1)
+            for artist in artists {
+                if let id = artist.id { playsByArtist[id, default: 0] += count }
+            }
+        }
+        // Evict unreferenced artists first, then lowest-play artists, keeping top artists cached
+        let excess = artistThumbnails.count - Self.artistThumbnailLimit
+        let ordered = artistThumbnails.keys.sorted { a, b in
+            let aPlays = playsByArtist[a] ?? 0
+            let bPlays = playsByArtist[b] ?? 0
+            if (aPlays > 0) != (bPlays > 0) { return aPlays == 0 }
+            if aPlays != bPlays { return aPlays < bPlays }
+            let aFresh = fresh.contains(a)
+            let bFresh = fresh.contains(b)
+            if aFresh != bFresh { return !aFresh }
+            return a < b
+        }
+        for id in ordered.prefix(excess) {
+            artistThumbnails.removeValue(forKey: id)
+        }
+    }
+
+    /// Copies already-validated portraits from another stats copy, used when an off-main import lands
+    package mutating func mergeArtistThumbnails(from other: ReplayStats) {
+        _ = storeArtistThumbnails(other.artistThumbnails)
+    }
 
     /// Zero `plays` adds time to one counted, false when nothing changed
     @discardableResult
@@ -171,6 +263,7 @@ public struct ReplayStats: Codable, Sendable {
         for day in newer.daily {
             addDay(day.total, songs: day.songs, on: day.key) { newer.tracks[$0] }
         }
+        _ = storeArtistThumbnails(newer.artistThumbnails)
     }
 
     /// Time into the month at `index`, `total` only for plays no song holds
@@ -221,21 +314,31 @@ public struct ReplayStats: Codable, Sendable {
         heard.reserveCapacity(songs.count)
         var albums: [String: Ranked<Song>] = [:]
         albums.reserveCapacity(min(songs.count, 512))
-        var artists: [String: Ranked<ArtistRef>] = [:]
+        var artists: [String: ArtistEntry] = [:]
         artists.reserveCapacity(min(songs.count, 512))
         for (id, tally) in songs {
             guard let song = tracks[id] else { continue }
             heard.append(Ranked(item: (id: id, title: song.title), tally: tally))
             if let album = song.album { albums[album.id, default: Ranked(item: song)].tally += tally }
-            Self.addArtists(of: song, tally: tally, to: &artists)
+            Self.addArtists(of: song, songId: id, tally: tally, to: &artists)
         }
         let top = Self.top(heard, count) { ($0.title, $0.id) < ($1.title, $1.id) }
         return ReplaySummary(
             minutes: Self.minutes(total.seconds),
             plays: total.plays,
             songs: top.compactMap { tracks[$0.item.id]?.track(id: $0.item.id) },
-            artists: Self.top(artists.values.lazy.filter { $0.item.id != nil }, count, name: \.name).compactMap { ranked in
-                ranked.item.id.map { Card(kind: .artist, id: $0, title: ranked.item.name, subtitle: Formatting.plays(ranked.tally.plays)) }
+            artists: Self.top(
+                artists.values.lazy.compactMap { $0.artist.id != nil ? Ranked(item: $0.artist, tally: $0.tally) : nil },
+                count,
+                name: \.name
+            ).compactMap { ranked in
+                ranked.item.id.map {
+                    Card(
+                        kind: .artist, id: $0, title: ranked.item.name,
+                        subtitle: Formatting.plays(ranked.tally.plays),
+                        thumbnail: artistThumbnails[$0]
+                    )
+                }
             },
             albums: Self.top(albums.values, count) { $0.album?.name ?? "" }.compactMap { ranked in
                 ranked.item.album.map { album in
@@ -249,29 +352,33 @@ public struct ReplayStats: Codable, Sendable {
         )
     }
 
-    /// Folds one song's artists by lowercased name, once each as the story does, keeping any song's channel ID
-    static func addArtists(of song: Song, tally: Tally, to artists: inout [String: Ranked<ArtistRef>]) {
+    /// Folds one song's artists by lowercased name, picking the strongest song's channel ID deterministically
+    static func addArtists(of song: Song, songId: String, tally: Tally, to artists: inout [String: ArtistEntry]) {
+        let rank = SongRank(tally: tally, id: songId)
         uniqueArtists(of: song).forEach { key, artist in
             if let index = artists.index(forKey: key) {
                 artists.values[index].tally += tally
-                if artists.values[index].item.id == nil, artist.id != nil {
-                    artists.values[index].item = artist
+                if artist.id != nil, artists.values[index].bestChannelSong.map({ rank.beats($0) }) ?? true {
+                    artists.values[index].artist = artist
+                    artists.values[index].bestChannelSong = rank
                 }
             } else {
-                artists[key] = Ranked(item: artist, tally: tally)
+                artists[key] = ArtistEntry(
+                    artist: artist, tally: tally, bestChannelSong: artist.id != nil ? rank : nil
+                )
             }
         }
     }
 
-    /// By name, as some rows lack an ID, taking any song's ID
+    /// By name, as some rows lack an ID, taking the strongest song's ID
     func artists(_ songs: [String: Tally]) -> [String: Ranked<ArtistRef>] {
-        var artists: [String: Ranked<ArtistRef>] = [:]
-        artists.reserveCapacity(min(songs.count, 512))
+        var collected: [String: ArtistEntry] = [:]
+        collected.reserveCapacity(min(songs.count, 512))
         for (id, tally) in songs {
             guard let song = tracks[id] else { continue }
-            Self.addArtists(of: song, tally: tally, to: &artists)
+            Self.addArtists(of: song, songId: id, tally: tally, to: &collected)
         }
-        return artists
+        return collected.mapValues { Ranked(item: $0.artist, tally: $0.tally) }
     }
 
     /// Those with no ID anywhere left out, as they open no page
@@ -559,6 +666,8 @@ extension ReplayStats {
         daily = try file.decodeIfPresent([Day].self, forKey: .daily) ?? []
         let oldest = file.contains(.imports) ? nil : months.last.flatMap { Calendar.autoupdatingCurrent.date(from: DateComponents(year: $0.key.year, month: $0.key.month)) }
         since = try file.decodeIfPresent(Date.self, forKey: .since) ?? oldest
+        let savedThumbnails = try file.decodeIfPresent([String: String].self, forKey: .artistThumbnails) ?? [:]
+        _ = storeArtistThumbnails(savedThumbnails)
     }
 }
 

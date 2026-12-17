@@ -31,16 +31,22 @@ extension ReplayStats {
     /// Keyed by lowercased name, as `artists` groups, so the key doubles as a unique ID
     struct ArtistAccumulator {
         let key: String
+        var channelId: String?
         var name: String
         var tally: Tally
         var uniqueSongs = 1
         var thumbnail: String?
         var bestSong: SongRank
+        var bestChannelSong: SongRank?
         var bestArtSong: SongRank?
 
-        mutating func add(_ rank: SongRank, name: String, thumbnail: String?) {
+        mutating func add(_ rank: SongRank, name: String, channelId: String?, thumbnail: String?) {
             tally += rank.tally
             uniqueSongs += 1
+            if let channelId, bestChannelSong.map({ rank.beats($0) }) ?? true {
+                self.channelId = channelId
+                bestChannelSong = rank
+            }
             if rank.beats(bestSong) {
                 self.name = name
                 bestSong = rank
@@ -180,14 +186,16 @@ extension ReplayStats {
         artists.forEach { key, artist in
             let name = artist.name
             if let index = accumulators.index(forKey: key) {
-                accumulators.values[index].add(rank, name: name, thumbnail: thumbnail)
+                accumulators.values[index].add(rank, name: name, channelId: artist.id, thumbnail: thumbnail)
             } else {
                 accumulators[key] = ArtistAccumulator(
                     key: key,
+                    channelId: artist.id,
                     name: name,
                     tally: rank.tally,
                     thumbnail: thumbnail,
                     bestSong: rank,
+                    bestChannelSong: artist.id != nil ? rank : nil,
                     bestArtSong: thumbnail != nil ? rank : nil
                 )
             }

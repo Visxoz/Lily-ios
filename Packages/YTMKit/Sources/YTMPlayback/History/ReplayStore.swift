@@ -5,6 +5,8 @@ import YTMCore
 /// Replay's stats, megabytes, so saved every fifteen minutes or at once off screen
 @MainActor @Observable public final class ReplayStore {
     public private(set) var stats = ReplayStats()
+    /// Observed separately from `stats` so saving artist portraits never wakes the empty-state wrapper
+    public private(set) var isEmpty = true
     /// Lets a view see a change without comparing the stats
     public private(set) var revision = 0
     /// Bumped on load, import, restore or clear, and by a play that drops an old month or lands in last year on
@@ -35,9 +37,10 @@ import YTMCore
             // Merging into none would lose time held only in month totals
             guard !saved.isEmpty else { return }
             var merged = saved
-            // Keeps plays recorded before the read
-            if !stats.isEmpty { merged.merge(stats) }
+            // Keeps plays and portraits recorded before the read
+            if !stats.isEmpty || stats.hasArtistThumbnails { merged.merge(stats) }
             stats = merged
+            isEmpty = merged.isEmpty
             lastMonth = nil
             revision += 1
             bulkRevision += 1
@@ -54,6 +57,7 @@ import YTMCore
         let periodsBefore = checkRollover ? stats.periods(now: startedAt, calendar: calendar) : nil
         guard stats.add(track, plays: plays, seconds: seconds, at: startedAt, calendar: calendar) else { return }
         if plays > 0 { lastMonth = month }
+        if isEmpty != stats.isEmpty { isEmpty = stats.isEmpty }
         revision += 1
         let rolledOver = periodsBefore.map { $0 != stats.periods(now: startedAt, calendar: calendar) } ?? false
         // A play before midnight on New Year's Eve updates the previous year, and a rollover drops an old month
@@ -61,6 +65,15 @@ import YTMCore
             bulkRevision += 1
         }
         // A waiting write takes this change too
+        guard !saving.isPending else { return }
+        saving.schedule { [weak self] in self?.write() }
+    }
+
+    /// Saves resolved artist portraits without invalidating period caches or milestones
+    public func storeArtistThumbnails(_ thumbnails: [String: String]) {
+        guard !thumbnails.isEmpty else { return }
+        let updates = stats.newArtistThumbnails(thumbnails)
+        guard !updates.isEmpty, stats.applyArtistThumbnails(updates) else { return }
         guard !saving.isPending else { return }
         saving.schedule { [weak self] in self?.write() }
     }
@@ -75,8 +88,11 @@ import YTMCore
             guard !Task.isCancelled else { return nil }
             // A play or clear meanwhile means adding again to what's there now
             guard revision == start else { continue }
-            guard let added else { return false }
+            guard var added else { return false }
+            // Keep portraits resolved while the import ran off-main
+            if self.stats.hasArtistThumbnails { added.mergeArtistThumbnails(from: self.stats) }
             self.stats = added
+            isEmpty = added.isEmpty
             lastMonth = nil
             revision += 1
             bulkRevision += 1
@@ -137,6 +153,7 @@ import YTMCore
         saving.cancel()
         loader.markLoaded()
         stats = new
+        isEmpty = new.isEmpty
         lastMonth = nil
         revision += 1
         bulkRevision += 1

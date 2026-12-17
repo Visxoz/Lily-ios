@@ -51,12 +51,12 @@ extension ReplayStats {
         var seconds = 0
         var days = Set<Int>()
         days.reserveCapacity(months.reduce(0) { $0 + $1.days.count })
-        var yearArtists: [Int: [String: Ranked<ArtistRef>]] = [:]
+        var yearArtists: [Int: [String: ArtistEntry]] = [:]
         for month in months {
             seconds += month.total.seconds
             for (id, tally) in month.songs {
                 guard let song = tracks[id] else { continue }
-                Self.addArtists(of: song, tally: tally, to: &yearArtists[month.key.year, default: [:]])
+                Self.addArtists(of: song, songId: id, tally: tally, to: &yearArtists[month.key.year, default: [:]])
             }
             // A month's days run on from its first, so the calendar is asked once
             guard let firstDay = epoch.dayNumber(year: month.key.year, month: month.key.month, day: 1) else { continue }
@@ -80,12 +80,20 @@ extension ReplayStats {
         let played = Self.top(eligible, count, by: Self.songComesBefore)
         let topArtists: [ReplayMilestones.Year] = yearArtists.keys.sorted(by: >).compactMap { year in
             guard let artists = yearArtists[year],
-                  let top = Self.top(artists.values.lazy.filter { $0.item.id != nil }, 1, name: \.name).first,
+                  let top = Self.top(
+                      artists.values.lazy.compactMap { $0.artist.id != nil ? Ranked(item: $0.artist, tally: $0.tally) : nil },
+                      1,
+                      name: \.name
+                  ).first,
                   let id = top.item.id
             else { return nil }
             return ReplayMilestones.Year(
                 year: year,
-                artist: Card(kind: .artist, id: id, title: top.item.name, subtitle: Formatting.plays(top.tally.plays))
+                artist: Card(
+                    kind: .artist, id: id, title: top.item.name,
+                    subtitle: Formatting.plays(top.tally.plays),
+                    thumbnail: artistThumbnails[id]
+                )
             )
         }
         return ReplayMilestones(

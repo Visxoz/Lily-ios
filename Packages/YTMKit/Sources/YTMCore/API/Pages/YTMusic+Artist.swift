@@ -58,6 +58,70 @@ extension YTMusic {
         ).releases
     }
 
+    /// Resolves artist portraits from disk cache first, then lightweight unauthenticated headers
+    @concurrent
+    public func artistThumbnails(for ids: [String], allowNetwork: Bool = true) async -> (found: [String: String], confirmedMissing: Set<String>) {
+        var seen = Set<String>()
+        let unique = ids.filter { !$0.isEmpty && $0.isYouTubeIDText && seen.insert($0).inserted }
+        guard !unique.isEmpty else { return ([:], []) }
+        let locale = allowNetwork ? innerTube.currentLocale() : nil
+        var found: [String: String] = [:]
+        var confirmedMissing = Set<String>()
+        found.reserveCapacity(unique.count)
+        await unique.concurrently(4) { [self] id -> (id: String, url: String?, confirmed: Bool) in
+            guard !Task.isCancelled else { return (id, nil, false) }
+            if !allowNetwork {
+                if let cached = apiCache.artistThumbnails.cached(id) { return (id, cached, cached == nil) }
+                if let saved = await savedArtistThumbnail(for: id) {
+                    apiCache.artistThumbnails.store(saved, for: id)
+                    return (id, saved, false)
+                }
+                return (id, nil, false)
+            }
+            guard let locale else { return (id, nil, false) }
+            do {
+                let url = try await artistThumbnail(id, locale: locale, followAlias: true)
+                return (id, url, url == nil)
+            } catch {
+                // Transient errors stay unconfirmed so a later reconnect can retry
+                return (id, nil, false)
+            }
+        } take: { result in
+            if let url = result.url {
+                found[result.id] = url
+            } else if result.confirmed {
+                confirmedMissing.insert(result.id)
+            }
+            return !Task.isCancelled
+        }
+        return (found, confirmedMissing)
+    }
+
+    private func savedArtistThumbnail(for id: String) async -> String? {
+        guard let saved = await pages.cachedHeaderThumbnail(for: .artist(id)) else { return nil }
+        return Thumbnail.allowedPortrait(saved)
+    }
+
+    private func artistThumbnail(_ id: String, locale: ContentLocale, followAlias: Bool) async throws -> String? {
+        try await apiCache.artistThumbnails.value(for: id) { [self] in
+            if let saved = await savedArtistThumbnail(for: id) { return saved }
+            try Task.checkCancellation()
+            let first = try await fetchArtistThumbnail(id, locale: locale)
+            if first.thumbnail != nil || !followAlias || first.id == id || first.id.isEmpty || !first.id.isYouTubeIDText {
+                return first.thumbnail
+            }
+            // Alias headers can omit artwork, so check the canonical artist once via its own cache entry
+            return try await artistThumbnail(first.id, locale: locale, followAlias: false)
+        }
+    }
+
+    private func fetchArtistThumbnail(_ id: String, locale: ContentLocale) async throws -> (id: String, thumbnail: String?) {
+        let response = try await innerTube.browse(
+            id, authenticated: false, fieldMask: FieldMasks.artistThumbnail, locale: locale
+        )
+        return Renderers.artistThumbnail(response, id: id)
+    }
+
     private func fetchArtist(_ id: String, mask: (Bool) -> String, locale: ContentLocale) async throws -> ArtistDetails {
         let (response, signedIn) = try await asAccount(true) {
             try await self.innerTube.browse(id, authenticated: $0, fieldMask: mask($0), locale: locale)
@@ -135,8 +199,7 @@ extension Renderers {
         guard let name = header["title"].text, !name.isEmpty else {
             throw YTMError(.notFound, String(localized: "This artist isn't available."))
         }
-        let ownId = header["shareEndpoint", "shareEntityEndpoint", "serializedShareEntity"].string
-            .flatMap(sharedChannelId) ?? id
+        let ownId = artistOwnId(in: header, fallback: id)
         let subscription = header["subscriptionButton", "subscribeButtonRenderer"]
         let subscribers = subscription["subscriberCountText"].text.flatMap { Formatting.count($0, language: language) }
         // The largest, whose wide size marks it as a banner for the image pipeline to ask for in its own shape.
@@ -206,6 +269,22 @@ extension Renderers {
             }
         }
         return artist
+    }
+
+    static func artistThumbnail(_ response: JSON, id: String) -> (id: String, thumbnail: String?) {
+        let header = response["header"].first("musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer")
+        let ownId = artistOwnId(in: header, fallback: id)
+        // Visual headers carry a dedicated square avatar ahead of the banner
+        let foreground = header["foregroundThumbnail"]
+            .first("musicThumbnailRenderer", "croppedSquareThumbnailRenderer")["thumbnail", "thumbnails"]
+        let raw = Thumbnail.bestURL(in: foreground, edge: Thumbnail.card)
+            ?? Thumbnail.bestURL(in: Thumbnail.list(in: header), edge: Thumbnail.card)
+        return (ownId, raw.flatMap { Thumbnail.allowedPortrait($0) })
+    }
+
+    private static func artistOwnId(in header: JSON, fallback: String) -> String {
+        header["shareEndpoint", "shareEntityEndpoint", "serializedShareEntity"].string
+            .flatMap(sharedChannelId) ?? fallback
     }
 
     static func release(_ wrapped: JSON, context: ItemContext) -> ArtistRelease? {

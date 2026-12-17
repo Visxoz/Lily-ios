@@ -62,7 +62,7 @@ enum Thumbnail {
         return width != height
     }
 
-    /// Rewrites `=w...` and `=s...` FIFE URLs on Google hosts to `edge` at quality 80, keeping `-c` for square avatars
+    /// Rewrites `=w...` and `=s...` FIFE URLs on Google hosts to `edge` at quality 80, keeping `-c` or `-p` crops
     static func resized(_ url: String, edge: Int) -> String {
         let url = normalised(url)
         guard let eq = fifeIndex(in: url) else { return url }
@@ -80,9 +80,30 @@ enum Thumbnail {
         guard second < utf8.endIndex, utf8[second] >= UInt8(ascii: "0"), utf8[second] <= UInt8(ascii: "9") else {
             return normalised
         }
-        let crop = first == UInt8(ascii: "s") || hasCropFlag(in: utf8, from: start)
-        let suffix = crop ? "=w\(edge)-h\(edge)-c-l\(quality)-rj" : "=w\(edge)-h\(edge)-l\(quality)-rj"
+        let crop = cropFlag(in: utf8, from: start, squareShorthand: first == UInt8(ascii: "s"))
+        let suffix = switch crop {
+        case .smart: "=w\(edge)-h\(edge)-p-l\(quality)-rj"
+        case .centre: "=w\(edge)-h\(edge)-c-l\(quality)-rj"
+        case .none: "=w\(edge)-h\(edge)-l\(quality)-rj"
+        }
         return "\(normalised[..<eq])\(suffix)"
+    }
+
+    /// Square portrait for an artist avatar or banner, smart cropping wide banners so faces stay centred
+    static func portrait(_ url: String) -> String {
+        let normalised = normalised(url)
+        guard let eq = fifeIndex(in: normalised) else { return normalised }
+        if isWide(normalised: normalised, eq: eq) {
+            return cropped(normalised: normalised, eq: eq, width: card, height: card)
+        }
+        return resized(normalised: normalised, eq: eq, edge: card)
+    }
+
+    /// Portrait URL checked against the host allowlist before anything stores or fetches it
+    static func allowedPortrait(_ url: String) -> String? {
+        let resolved = portrait(url)
+        guard let parsed = URL(string: resolved), HTTP.isAllowed(parsed) else { return nil }
+        return resolved
     }
 
     /// Rewrites a FIFE URL to a server-side face-aware crop using a pre-resolved `eq` index
@@ -108,9 +129,8 @@ enum Thumbnail {
         return String(url[..<eq])
     }
 
-    /// Of a `thumbnails` array (`[{url, width, height}]`), the smallest at least `edge` wide, else the largest, sized
-    /// to `edge`.
-    static func pick(_ thumbnails: JSON, edge: Int) -> String? {
+    /// Of a `thumbnails` array, the smallest raw URL at least `edge` wide, else the largest
+    static func bestURL(in thumbnails: JSON, edge: Int) -> String? {
         var smallestFitting: (width: Int, url: String)?
         var largest: (width: Int, url: String)?
         for thumbnail in thumbnails.elements {
@@ -119,7 +139,13 @@ enum Thumbnail {
             if width >= edge, width < smallestFitting?.width ?? .max { smallestFitting = (width, url) }
             if width > largest?.width ?? -1 { largest = (width, url) }
         }
-        return (smallestFitting ?? largest).map { resized($0.url, edge: edge) }
+        return (smallestFitting ?? largest)?.url
+    }
+
+    /// Of a `thumbnails` array (`[{url, width, height}]`), the smallest at least `edge` wide, else the largest, sized
+    /// to `edge`.
+    static func pick(_ thumbnails: JSON, edge: Int) -> String? {
+        bestURL(in: thumbnails, edge: edge).map { resized($0, edge: edge) }
     }
 
     static func list(in renderer: JSON) -> JSON {
@@ -225,18 +251,27 @@ enum Thumbnail {
         return cursor > digitsStart ? value : nil
     }
 
-    private static func hasCropFlag(in utf8: String.UTF8View, from start: String.Index) -> Bool {
+    private enum CropFlag {
+        case none
+        case centre
+        case smart
+    }
+
+    private static func cropFlag(in utf8: String.UTF8View, from start: String.Index, squareShorthand: Bool) -> CropFlag {
+        var found = squareShorthand ? CropFlag.centre : .none
         var cursor = start
         while cursor < utf8.endIndex {
             let tokenStart = cursor
             while cursor < utf8.endIndex, utf8[cursor] != UInt8(ascii: "-") {
                 utf8.formIndex(after: &cursor)
             }
-            if utf8.index(after: tokenStart) == cursor, utf8[tokenStart] == UInt8(ascii: "c") {
-                return true
+            if utf8.index(after: tokenStart) == cursor {
+                let token = utf8[tokenStart]
+                if token == UInt8(ascii: "p") { return .smart }
+                if token == UInt8(ascii: "c") { found = .centre }
             }
             if cursor < utf8.endIndex { utf8.formIndex(after: &cursor) }
         }
-        return false
+        return found
     }
 }

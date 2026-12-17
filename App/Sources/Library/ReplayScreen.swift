@@ -10,7 +10,7 @@ struct ReplayScreen: View {
 
     var body: some View {
         let replay = app.player.replay
-        let isEmpty = offPage ? (lastEmpty ?? replay.stats.isEmpty) : replay.stats.isEmpty
+        let isEmpty = offPage ? (lastEmpty ?? replay.isEmpty) : replay.isEmpty
         Group {
             if isEmpty {
                 PageStatus(phase: .empty("Play some music and your Replay builds here."), tint: Theme.routeTint(.replay))
@@ -34,6 +34,7 @@ private struct ReplayContent: View {
 
     let replay: ReplayStore
 
+    @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @Environment(\.offPage) private var offPage
     /// Nil for this month
@@ -51,6 +52,10 @@ private struct ReplayContent: View {
     @State private var milestonesStamp: LoadStamp?
     @State private var periodChoices: [(value: ReplayPeriod, title: LocalizedStringResource)] = []
     @State private var choicesStamp: ChoicesStamp?
+    /// Artist IDs YouTube confirmed have no portrait, so we don't ask again this visit
+    @State private var confirmedMissingArtistIDs: Set<String> = []
+    /// Offline misses or failed lookups, cleared once the phone reconnects or switches period
+    @State private var skippedArtistIDs: Set<String> = []
 
     private nonisolated struct CalendarStamp: Hashable, Sendable {
         let identifier: Calendar.Identifier
@@ -79,6 +84,11 @@ private struct ReplayContent: View {
     private struct Shown: Hashable {
         let period: ReplayPeriod
         let stamp: LoadStamp
+    }
+
+    private struct ArtistArtKey: Hashable {
+        let ids: [String]
+        let online: Bool
     }
 
     private nonisolated struct CachedStory: Sendable {
@@ -200,12 +210,22 @@ private struct ReplayContent: View {
             }
             guard !Task.isCancelled, let loaded else { return }
             purgeStaleStories(for: choicesKey)
-            summary = loaded.summary
-            sections = loaded.sections
+            // Pick up any portraits stored while `offMain` ran so a live play never wipes them out
+            let lookup: (String) -> String? = { replay.stats.artistThumbnail(for: $0) }
+            let resolvedSummary = loaded.summary.applyingArtistThumbnails(lookup)
+            summary = resolvedSummary ?? loaded.summary
+            sections = resolvedSummary.map(Self.sections) ?? loaded.sections
             extras = loaded.extras
             if case .year(let year) = period, let entry = loaded.storyEntry {
-                cacheStory(entry, for: year)
-                story = entry.story
+                let resolvedStory = entry.story?.applyingArtistThumbnails(lookup)
+                let finalEntry = resolvedStory.map {
+                    CachedStory(
+                        stamp: entry.stamp, seconds: entry.seconds, plays: entry.plays,
+                        yearOverYear: entry.yearOverYear, story: $0
+                    )
+                } ?? entry
+                cacheStory(finalEntry, for: year)
+                story = finalEntry.story
             } else {
                 story = nil
             }
@@ -213,6 +233,65 @@ private struct ReplayContent: View {
             if let choices = loaded.choices { periodChoices = choices; choicesStamp = choicesKey }
             loadedShown = shown
         }
+        .task(id: artistArtKey) { await resolveArtistArt() }
+        // Only watch reachability while some artist still awaits a retry
+        .onChange(of: !offPage && !skippedArtistIDs.isEmpty && app.player.downloads.online == true) { _, reconnected in
+            if reconnected { skippedArtistIDs.removeAll() }
+        }
+    }
+
+    /// Nil while hidden or once every visible top artist has a portrait, avoiding unnecessary observation
+    private var artistArtKey: ArtistArtKey? {
+        guard !offPage, let summary else { return nil }
+        let missing = summary.artists.compactMap { card in
+            card.thumbnail == nil
+                && !confirmedMissingArtistIDs.contains(card.id)
+                && !skippedArtistIDs.contains(card.id)
+                ? card.id : nil
+        }
+        guard !missing.isEmpty else { return nil }
+        return ArtistArtKey(ids: missing, online: app.player.downloads.online != false)
+    }
+
+    /// Fills missing top artist portraits from memory, disk cache or lightweight header reads
+    private func resolveArtistArt() async {
+        guard let key = artistArtKey else { return }
+        var resolved = app.cachedArtistThumbnails(for: key.ids)
+        let remaining = key.ids.filter { resolved[$0] == nil }
+        var confirmedMissing = Set<String>()
+        if !remaining.isEmpty {
+            let batch = await app.api.artistThumbnails(for: remaining, allowNetwork: key.online)
+            guard !Task.isCancelled else { return }
+            for (id, url) in batch.found { resolved[id] = url }
+            confirmedMissing = batch.confirmedMissing
+        }
+        guard !Task.isCancelled else { return }
+        if !confirmedMissing.isEmpty { confirmedMissingArtistIDs.formUnion(confirmedMissing) }
+        if !resolved.isEmpty { replay.storeArtistThumbnails(resolved) }
+        let lookup: (String) -> String? = { replay.stats.artistThumbnail(for: $0) }
+        // Hold unresolved misses out of `artistArtKey` until reconnect so offline partial hits don't rescan disk
+        for id in key.ids where lookup(id) == nil && !confirmedMissing.contains(id) {
+            skippedArtistIDs.insert(id)
+        }
+        guard !resolved.isEmpty else { return }
+        if let updated = summary?.applyingArtistThumbnails(lookup) {
+            summary = updated
+            sections = Self.sections(updated)
+        }
+        var activeStoryPatched = false
+        for (year, entry) in storyCache {
+            if let patched = entry.story?.applyingArtistThumbnails(lookup) {
+                storyCache[year] = CachedStory(
+                    stamp: entry.stamp, seconds: entry.seconds, plays: entry.plays,
+                    yearOverYear: entry.yearOverYear, story: patched
+                )
+                if case .year(year) = chosen {
+                    story = patched
+                    activeStoryPatched = true
+                }
+            }
+        }
+        if !activeStoryPatched, let patched = story?.applyingArtistThumbnails(lookup) { story = patched }
     }
 
     /// Blank until the new period loads, reusing a cached year story immediately when its stamp still matches
@@ -221,6 +300,7 @@ private struct ReplayContent: View {
             let choicesKey = ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: CalendarStamp(calendar))
             let revision = replay.revision
             summary = nil; sections = []; extras = nil; loadedShown = nil
+            if !skippedArtistIDs.isEmpty { skippedArtistIDs.removeAll() }
             purgeStaleStories(for: choicesKey)
             if case .year(let year) = new, let cached = storyCache[year],
                cached.stamp.revision == revision || year < currentYear {

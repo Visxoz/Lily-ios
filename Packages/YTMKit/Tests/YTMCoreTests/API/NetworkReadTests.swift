@@ -91,6 +91,80 @@ import Testing
         }
     }
 
+    @Test func artistThumbnailsFollowAliasesCacheMissesAndUseSavedPages() async throws {
+        let visual = #"""
+        {"header":{"musicVisualHeaderRenderer":{"title":{"runs":[{"text":"Channel"}]},
+          "foregroundThumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[
+            {"url":"https://yt3.ggpht.com/avatar=s800-c-k-no-rj","width":800}]}}},
+          "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[
+            {"url":"https://lh3.googleusercontent.com/banner=w1440-h600","width":1440}]}}}}}}
+        """#
+        let emptyAlias = #"""
+        {"header":{"musicImmersiveHeaderRenderer":{
+          "shareEndpoint":{"shareEntityEndpoint":{"serializedShareEntity":"GhhVQ3JfaXlVQU5jbjlPWF95eTlwaVlvTHc%3D"}}}}}
+        """#
+        // Protobuf field 3 length 0 decodes to an empty string and must not trigger an extra browse
+        let blankAlias = #"""
+        {"header":{"musicImmersiveHeaderRenderer":{
+          "shareEndpoint":{"shareEntityEndpoint":{"serializedShareEntity":"GgA"}}}}}
+        """#
+        let badHost = #"""
+        {"header":{"musicImmersiveHeaderRenderer":{"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[
+          {"url":"https://evil.example/a.jpg","width":544}]}}}}}}
+        """#
+        try await withAPI([
+            reply(visual),
+            reply(emptyAlias),
+            reply(artistFixture),
+            reply(blankAlias),
+            reply(badHost),
+            reply("not json"),
+            reply(visual),
+        ]) { api in
+            let saved = Page(header: PageHeader(label: "Artist", title: "Saved", thumbnail: "https://lh3.googleusercontent.com/saved=w1440-h600", banner: true), sections: [])
+            api.pages.save(saved, for: .artist("UCsaved"))
+            // Offline lookup reads saved pages without touching the network
+            let offline = await api.artistThumbnails(for: ["UCsaved", "UCvisual", "", "../bad"], allowNetwork: false)
+            #expect(offline.found == ["UCsaved": "https://lh3.googleusercontent.com/saved=w240-h240-p-l80-rj"])
+            #expect(offline.confirmedMissing.isEmpty)
+            #expect(requests.isEmpty)
+
+            let first = await api.artistThumbnails(for: ["UCvisual", "UCvisual"])
+            #expect(first.found == ["UCvisual": "https://yt3.ggpht.com/avatar=w240-h240-c-l80-rj"])
+            #expect(first.confirmedMissing.isEmpty)
+
+            // Alias follow caches under both the alias and the canonical channel ID
+            let alias = await api.artistThumbnails(for: ["UCalias"])
+            #expect(alias.found == ["UCalias": "https://lh3.googleusercontent.com/b=w240-h240-p-l80-rj"])
+            let canonical = await api.artistThumbnails(for: ["UCr_iyUANcn9OX_yy9piYoLw"])
+            #expect(canonical.found == ["UCr_iyUANcn9OX_yy9piYoLw": "https://lh3.googleusercontent.com/b=w240-h240-p-l80-rj"])
+            #expect(requests.count == 3)
+
+            // Confirmed nil misses (including empty alias and disallowed hosts) are cached without retries
+            let blank = await api.artistThumbnails(for: ["UCblank"])
+            #expect(blank.found.isEmpty && blank.confirmedMissing == ["UCblank"])
+            let disallowed = await api.artistThumbnails(for: ["UCbadHost"])
+            #expect(disallowed.found.isEmpty && disallowed.confirmedMissing == ["UCbadHost"])
+            #expect(requests.count == 5)
+            let cachedMiss = await api.artistThumbnails(for: ["UCblank", "UCbadHost"])
+            #expect(cachedMiss.found.isEmpty && cachedMiss.confirmedMissing == ["UCblank", "UCbadHost"])
+            #expect(requests.count == 5)
+
+            // Transient HTTP failures stay unconfirmed and retry on the next call
+            let failed = await api.artistThumbnails(for: ["UCflaky"])
+            #expect(failed.found.isEmpty && failed.confirmedMissing.isEmpty)
+            let retried = await api.artistThumbnails(for: ["UCflaky"])
+            #expect(retried.found == ["UCflaky": "https://yt3.ggpht.com/avatar=w240-h240-c-l80-rj"])
+            #expect(requests.count == 7)
+
+            let expectedMask = FieldMasks.artistThumbnail
+            #expect(requests.allSatisfy {
+                let mask = $0.value(forHTTPHeaderField: "X-Goog-FieldMask") ?? ""
+                return mask == expectedMask || mask == "responseContext.visitorData," + expectedMask
+            })
+        }
+    }
+
     @Test func collaboratorsOnlyDateTheSameReleaseOncePerRefresh() async throws {
         // Every reply contains all three parts so either artist can finish first
         let record = reply(#"""

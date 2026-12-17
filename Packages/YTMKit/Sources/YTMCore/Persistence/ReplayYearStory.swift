@@ -37,10 +37,11 @@ public struct ReplayYearStory: Equatable, Sendable {
     public struct RankedArtist: Equatable, Hashable, Sendable, Identifiable {
         /// Lowercased name, as artists are grouped by name
         public let id: String
+        let channelId: String?
         public let name: String
         public let plays: Int
         public let minutes: Int
-        /// Deterministic fallback from this artist's top track in the year with art
+        /// Artist portrait when cached, else top track art in the year
         public let thumbnail: String?
     }
 
@@ -229,7 +230,7 @@ public struct ReplayYearStory: Equatable, Sendable {
     public let eras: [ListeningEra]
 
     public let topSongs: [RankedTrack]
-    public let topArtists: [RankedArtist]
+    public private(set) var topArtists: [RankedArtist]
     public let topAlbums: [RankedAlbum]
 
     /// Nil, like `consistency`, when any month this year lacks full day detail
@@ -240,6 +241,22 @@ public struct ReplayYearStory: Equatable, Sendable {
 
     /// Ordered slides with genuine data for this year
     public let availableSlides: [ReplayStorySlide]
+
+    /// Returns a copy with updated artist portraits, nil when nothing changed
+    public func applyingArtistThumbnails(_ lookup: (String) -> String?) -> ReplayYearStory? {
+        var copy = self
+        var changed = false
+        for index in copy.topArtists.indices {
+            let artist = copy.topArtists[index]
+            guard let channelId = artist.channelId, let url = lookup(channelId), artist.thumbnail != url else { continue }
+            copy.topArtists[index] = RankedArtist(
+                id: artist.id, channelId: channelId, name: artist.name,
+                plays: artist.plays, minutes: artist.minutes, thumbnail: url
+            )
+            changed = true
+        }
+        return changed ? copy : nil
+    }
 
     /// Canonical-deduped artwork needed for `slide` at the edge each slot asks for, keeping first-seen order
     public func artworks(for slide: ReplayStorySlide) -> [ArtworkRequest] {

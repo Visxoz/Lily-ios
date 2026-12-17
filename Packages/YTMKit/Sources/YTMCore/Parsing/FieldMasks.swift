@@ -452,6 +452,11 @@ enum FieldMasks {
         + ".musicCarouselShelfRenderer(header.musicCarouselShelfBasicHeaderRenderer("
         + "title\(textPlain),moreContentButton.buttonRenderer.navigationEndpoint.\(routeEp)),contents.\(twoRow))"
 
+    /// Artist header portraits and alias share token alone, skipping shelves and biography
+    static let artistThumbnail =
+        "header(musicImmersiveHeaderRenderer(thumbnail.musicThumbnailRenderer.\(thumbs),"
+        + "shareEndpoint.shareEntityEndpoint.serializedShareEntity),musicVisualHeaderRenderer)"
+
     /// Artist discography grid (`MPAD`) for full album/single lists
     static let artistDiscography =
         "header.musicHeaderRenderer.title\(textPlain),\(sectionContents).gridRenderer\(cardGrid)"
