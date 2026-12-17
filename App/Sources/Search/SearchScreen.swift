@@ -154,9 +154,16 @@ private struct SearchResultsLayer: View, Equatable {
     let route: Route
     let hidden: Bool
 
+    @Environment(\.offPage) private var offPage
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.route == rhs.route && lhs.hidden == rhs.hidden
+    }
+
     var body: some View {
         PageScreen(route: route)
             .id(route)
+            .environment(\.offPage, offPage || hidden)
             // Covered by the choices while searching, so VoiceOver skips it
             .accessibilityHidden(hidden)
     }

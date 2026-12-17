@@ -48,7 +48,7 @@ private struct ScrubberPlayhead: View {
     var body: some View {
         let player = app.player
         let totalSeconds = Int(length)
-        Playhead(interval: 0.25, held: scrubbing != nil) { time in
+        Playhead(interval: 0.25, held: scrubbing != nil, showsBuffer: true) { time in
             let position = scrubbing.map { $0 * length } ?? time
             let playedSeconds = Int(position)
             let skipped = segments.first { $0.start <= position && position < $0.end }.map { String(localized: $0.category.name) }

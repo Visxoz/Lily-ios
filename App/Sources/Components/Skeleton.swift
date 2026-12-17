@@ -32,12 +32,13 @@ extension View {
 
 private struct SkeletonPulse: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.offPage) private var offPage
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @State private var due = false
 
     func body(content: Content) -> some View {
-        // Holds still during the 250 ms grace period and while backgrounded
-        let pulsing = due && !reduceMotion && scenePhase != .background
+        // Holds still during the 250 ms grace period, off-page and in the background
+        let pulsing = due && !reduceMotion && !offPage && !isBackgrounded
         content
             .phaseAnimator(pulsing ? [1, 0.5] : [1]) { bones, opacity in
                 // The pulse starts with the first layout, which would otherwise slide the bones in from the corner.
@@ -159,7 +160,7 @@ struct PageSkeleton: View {
                         .padding(.horizontal, Metrics.pagePadding)
                     }
                     // Room for the live pills laid over the bones, fixed 32 pt pill plus 16 pt vertical padding
-                    if app.isSignedIn, app.settings.value.showsHomeChips, !app.homeChips.isEmpty {
+                    if app.isSignedIn, app.showsHomeChips, !app.homeChips.isEmpty {
                         Color.clear.frame(height: 48)
                     }
                     if route != .home {

@@ -27,15 +27,20 @@ extension View {
 
 private struct MarkersLoad: ViewModifier {
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @Environment(\.offPage) private var offPage
 
     func body(content: Content) -> some View {
         let player = app.player
-        let track = player.current
         // Uploads and local user files have no YouTube heatmap or chapters
-        let eligible = track.map { !$0.isUpload && !player.files.holds($0.id) } ?? false
-        content.onChange(of: offPage || scenePhase == .background || !eligible ? nil : track?.id, initial: true) {
+        let trackID: String? = if !offPage, !isBackgrounded, let track = player.current,
+            !track.isUpload, !player.files.holds(track.id)
+        {
+            track.id
+        } else {
+            nil
+        }
+        content.onChange(of: trackID, initial: true) {
             if $1 != nil { player.loadMarkers() }
         }
     }

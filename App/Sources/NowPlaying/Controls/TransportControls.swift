@@ -7,13 +7,12 @@ struct TransportControls: View {
 
     var body: some View {
         let player = app.player
-        let settings = app.settings.value
         HStack {
             IconButton(
-                icon: settings.shuffle == .smart ? .sparkle : .shuffle, size: 48, iconSize: 22,
-                active: settings.shuffle != .off, feedback: .selection
+                icon: app.shuffle == .smart ? .sparkle : .shuffle, size: 48, iconSize: 22,
+                active: app.shuffle != .off, feedback: .selection
             ) { player.cycleShuffle() }
-            .accessibilityLabel(Text(plain: shuffleLabel(settings.shuffle)))
+            .accessibilityLabel(Text(plain: shuffleLabel(app.shuffle)))
             Spacer()
             SkipButton(forward: false, size: 56, iconSize: 34, feedback: .skip)
             Spacer()
@@ -22,10 +21,10 @@ struct TransportControls: View {
             SkipButton(forward: true, size: 56, iconSize: 34, feedback: .skip)
             Spacer()
             IconButton(
-                icon: settings.repeatMode == .one ? .repeatOne : .repeat, size: 48, iconSize: 22,
-                active: settings.repeatMode != .off, feedback: .selection
+                icon: app.repeatMode == .one ? .repeatOne : .repeat, size: 48, iconSize: 22,
+                active: app.repeatMode != .off, feedback: .selection
             ) { player.cycleRepeat() }
-            .accessibilityLabel(Text(plain: repeatLabel(settings.repeatMode)))
+            .accessibilityLabel(Text(plain: repeatLabel(app.repeatMode)))
         }
         .padding(.vertical, 8)
     }

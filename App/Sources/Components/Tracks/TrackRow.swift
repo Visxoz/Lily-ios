@@ -166,7 +166,7 @@ private struct TrackRowLeading: View {
             PickMark(picked: selection.contains(track))
         } else if let picked {
             PickMark(picked: picked)
-        } else if app.player.current?.id == track.id {
+        } else if app.isPlaying(track) {
             PlayingEqualizer()
         } else {
             Text(number, format: Self.plainNumber)
@@ -188,7 +188,7 @@ private struct TrackRowTitle: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let playing = app.player.current?.id == trackId
+        let playing = app.player.isCurrent(trackId)
         Text(title)
             .scaledFont(15, weight: .medium)
             .foregroundStyle(playing ? theme.accent : dimmed ? theme.textDim : theme.text)
@@ -216,10 +216,10 @@ struct PlayingEqualizer: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.offPage) private var offPage
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
 
     var body: some View {
-        Equalizer(active: app.player.isPlaying && !offPage && scenePhase != .background, colour: colour)
+        Equalizer(active: !offPage && !isBackgrounded && app.player.isPlaying, colour: colour)
     }
 }
 

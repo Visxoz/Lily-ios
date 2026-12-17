@@ -12,6 +12,7 @@ struct MotionArtworkView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.offPage) private var offPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var video: URL?
     /// Album whose clip `video` belongs to, cleared synchronously on album changes to avoid cross-album bleed
@@ -33,18 +34,18 @@ struct MotionArtworkView: View {
     }
 
     var body: some View {
-        let pausedLaunch = !app.player.isPlaying && app.player.presentations == 0 && app.player.stream == nil
+        let pausedLaunch = !offPage && app.player.presentations == 0 && !app.player.isPlaying && app.player.stream == nil
         let request = Request(
             album: track.album?.id,
             setting: reduceMotion ? .off : app.player.animatedArt,
             hidden: scenePhase == .background,
-            canFetch: !pausedLaunch,
+            canFetch: !pausedLaunch && !offPage,
             retries: retries
         )
         let shown = video != nil && ready == video
         ZStack {
             if let video {
-                LoopingVideo(url: video, playing: app.player.isPlaying && scenePhase == .active) {
+                LoopingVideo(url: video, playing: !offPage && scenePhase == .active && app.player.isPlaying) {
                     ready = video
                 }
                 .id(video)
@@ -119,8 +120,8 @@ struct LoopingVideo: UIViewRepresentable {
 
     func updateUIView(_ view: PlayerView, context: Context) {
         if playing {
-            view.player.play()
-        } else {
+            if view.player.timeControlStatus == .paused { view.player.play() }
+        } else if view.player.timeControlStatus != .paused {
             view.player.pause()
         }
     }
@@ -148,16 +149,24 @@ struct LoopingVideo: UIViewRepresentable {
             layer.videoGravity = .resizeAspectFill
             layer.player = player
             // Sendable, as the layer reports from a decoding thread; `.initial` catches a frame drawn first.
-            observation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { @Sendable _, change in
+            observation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { @Sendable [weak self] _, change in
                 guard change.newValue == true else { return }
-                Task { @MainActor in ready() }
+                Task { @MainActor [weak self] in
+                    // Only the first frame fades in, later loops need no trip back to SwiftUI
+                    guard let self, let first = observation.take() else { return }
+                    first.invalidate()
+                    ready()
+                }
             }
         }
 
         func stop() {
-            observation?.invalidate()
+            observation.take()?.invalidate()
             looper?.disableLooping()
+            looper = nil
             player.pause()
+            player.removeAllItems()
+            (layer as? AVPlayerLayer)?.player = nil
         }
     }
 }

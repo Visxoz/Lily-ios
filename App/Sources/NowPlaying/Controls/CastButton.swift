@@ -26,6 +26,7 @@ private struct CastPicker: View {
     let done: () -> Void
 
     @Environment(AppModel.self) private var app
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @State private var devices: [CastDevice] = []
     /// The list's own height, so the popover fits its rows
     @State private var height: CGFloat = 280
@@ -64,8 +65,16 @@ private struct CastPicker: View {
         } action: { _, next in
             if abs(height - next) > 0.5 { height = next }
         }
-        .task {
-            for await found in CastDevice.browse() { devices = found }
+        // A lock leaves the picker mounted and the receiver playing, only discovery can rest
+        .task(id: isBackgrounded) {
+            guard !isBackgrounded else {
+                if !devices.isEmpty { devices = [] }
+                return
+            }
+            for await found in CastDevice.browse() {
+                guard !Task.isCancelled else { return }
+                devices = found
+            }
         }
     }
 }

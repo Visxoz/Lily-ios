@@ -4,6 +4,8 @@ struct Spinner: View {
     let size: CGFloat
 
     @Environment(\.theme) private var theme
+    @Environment(\.offPage) private var offPage
+    @Environment(\.isBackgrounded) private var isBackgrounded
 
     /// The circle's share of the spinner: radius 10 on a 24-unit grid.
     private static let circle: CGFloat = 20 / 24
@@ -11,7 +13,7 @@ struct Spinner: View {
     var body: some View {
         let line = size / 12
         // 60 a second, as the arc looks no smoother at the display's 120, and it often runs while Now Playing animates.
-        TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: offPage || isBackgrounded)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let breath = 0.5 - 0.5 * cos(t.truncatingRemainder(dividingBy: 1.4) / 1.4 * 2 * .pi)
             let spin = t.truncatingRemainder(dividingBy: 1.1) / 1.1 * 360 + breath * 120

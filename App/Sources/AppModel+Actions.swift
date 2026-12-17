@@ -93,7 +93,7 @@ extension AppModel {
     }
 
     func isPlaying(_ track: Track) -> Bool {
-        player.current?.id == track.id
+        player.isCurrent(track.id)
     }
 
     /// How the account rated `track`, the playing song's as looked up, others as rated this session or listed

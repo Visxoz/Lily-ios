@@ -5,7 +5,7 @@ struct HistoryScreen: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if app.isSignedIn && app.settings.value.youtubeHistory {
+        if app.isSignedIn && app.youtubeHistory {
             PageScreen(route: .history)
         } else {
             LocalHistoryScreen()
@@ -15,12 +15,21 @@ struct HistoryScreen: View {
 
 private struct LocalHistoryScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.offPage) private var offPage
+    /// Held while off-page so background or off-tab plays don't rebuild the list until return
+    @State private var shown: Page?
 
     var body: some View {
-        if let page = app.history.page {
-            PageContent(page: page, route: .history)
-        } else {
-            PageStatus(phase: .empty("Songs you play will show up here."), tint: Theme.routeTint(.history))
+        let page = offPage ? shown : app.history.page
+        Group {
+            if let page {
+                PageContent(page: page, route: .history)
+            } else {
+                PageStatus(phase: .empty("Songs you play will show up here."), tint: Theme.routeTint(.history))
+            }
+        }
+        .onChange(of: page, initial: true) { _, next in
+            if shown != next { shown = next }
         }
     }
 }

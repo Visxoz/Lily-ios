@@ -5,11 +5,14 @@ import YTMPlayback
 /// From the phone's own plays, so it works offline
 struct ReplayScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.offPage) private var offPage
+    @State private var lastEmpty: Bool?
 
     var body: some View {
         let replay = app.player.replay
+        let isEmpty = offPage ? (lastEmpty ?? replay.stats.isEmpty) : replay.stats.isEmpty
         Group {
-            if replay.stats.isEmpty {
+            if isEmpty {
                 PageStatus(phase: .empty("Play some music and your Replay builds here."), tint: Theme.routeTint(.replay))
                     .overlay(alignment: .bottom) { ImportHistoryRow().padding(.bottom, Metrics.pageBottom) }
             } else {
@@ -17,6 +20,9 @@ struct ReplayScreen: View {
             }
         }
         .navigationTitle("Replay")
+        .onChange(of: isEmpty, initial: true) { _, next in
+            if lastEmpty != next { lastEmpty = next }
+        }
     }
 }
 
@@ -29,8 +35,11 @@ private struct ReplayContent: View {
     let replay: ReplayStore
 
     @Environment(\.theme) private var theme
+    @Environment(\.offPage) private var offPage
     /// Nil for this month
     @State private var chosen: ReplayPeriod?
+    /// Last stamp applied, so returning from `offPage` without new plays skips `offMain` work
+    @State private var loadedShown: Shown?
     /// Off the main actor, all time runs to thousands of songs
     @State private var summary: ReplaySummary?
     @State private var sections: [YTMCore.Section] = []
@@ -93,10 +102,16 @@ private struct ReplayContent: View {
         let calendar = Calendar.autoupdatingCurrent
         let now = Date.now
         let today = calendar.startOfDay(for: now)
-        let choicesKey = ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: CalendarStamp(calendar))
-        let stamp = LoadStamp(revision: replay.revision, choices: choicesKey)
         let current = ReplayMonth(now, calendar: calendar)
         let period = chosen ?? .month(current)
+        // Skip observing `replay` while hidden under Now Playing, Replay Story or another tab
+        let shown: Shown? = offPage ? nil : Shown(
+            period: period,
+            stamp: LoadStamp(
+                revision: replay.revision,
+                choices: ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: CalendarStamp(calendar))
+            )
+        )
         // Instant single-item fallback before the off-main menu list lands
         let menuChoices = periodChoices.contains(where: { $0.value == period })
             ? periodChoices
@@ -118,9 +133,9 @@ private struct ReplayContent: View {
                         menu: ChoiceMenu(
                             label: "Period",
                             choices: menuChoices,
-                            selection: Binding { period } set: { choose($0, over: period, currentYear: current.year, stamp: stamp) }
+                            selection: Binding { period } set: { choose($0, over: period, currentYear: current.year, today: today, calendar: calendar) }
                         )
-                    ) { choose(.days($0), over: period, currentYear: current.year, stamp: stamp) }
+                    ) { choose(.days($0), over: period, currentYear: current.year, today: today, calendar: calendar) }
                     ReplayStoryEntry(story: story)
                 }
                 .padding(.horizontal, Metrics.pagePadding)
@@ -138,7 +153,10 @@ private struct ReplayContent: View {
         .tracksScroll()
         .background(alignment: .top) { PageTint(colour: Theme.routeTint(.replay), top: 0).ignoresSafeArea(edges: .top) }
         .background(theme.panel)
-        .task(id: Shown(period: period, stamp: stamp)) {
+        .task(id: shown) {
+            guard let shown, loadedShown != shown else { return }
+            let stamp = shown.stamp
+            let choicesKey = stamp.choices
             let needsMilestones = milestonesStamp != stamp
             let needsChoices = choicesStamp != choicesKey || !periodChoices.contains(where: { $0.value == period })
             let cachedYearStory: CachedStory? = if case .year(let year) = period { storyCache[year] } else { nil }
@@ -193,16 +211,19 @@ private struct ReplayContent: View {
             }
             if let tiles = loaded.milestoneTiles { milestoneTiles = tiles; milestonesStamp = stamp }
             if let choices = loaded.choices { periodChoices = choices; choicesStamp = choicesKey }
+            loadedShown = shown
         }
     }
 
     /// Blank until the new period loads, reusing a cached year story immediately when its stamp still matches
-    private func choose(_ new: ReplayPeriod, over period: ReplayPeriod, currentYear: Int, stamp: LoadStamp) {
+    private func choose(_ new: ReplayPeriod, over period: ReplayPeriod, currentYear: Int, today: Date, calendar: Calendar) {
         if new != period {
-            summary = nil; sections = []; extras = nil
-            purgeStaleStories(for: stamp.choices)
+            let choicesKey = ChoicesStamp(bulkRevision: replay.bulkRevision, day: today, calendar: CalendarStamp(calendar))
+            let revision = replay.revision
+            summary = nil; sections = []; extras = nil; loadedShown = nil
+            purgeStaleStories(for: choicesKey)
             if case .year(let year) = new, let cached = storyCache[year],
-               cached.stamp.revision == stamp.revision || year < currentYear {
+               cached.stamp.revision == revision || year < currentYear {
                 touchStoryCache(year)
                 story = cached.story
             } else {

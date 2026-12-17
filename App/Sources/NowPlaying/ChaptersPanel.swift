@@ -9,6 +9,7 @@ struct ChaptersPanel: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @State private var playing: Int?
+    @State private var seekHold = SeekHold()
     @State private var position = ScrollPosition(idType: Int.self)
 
     var body: some View {
@@ -61,12 +62,11 @@ struct ChaptersPanel: View {
         }
         .mask(SidePanel.fade)
         .background {
-            Playhead(interval: 0.5) { time in
-                Color.clear.onChange(of: chapters.index(at: time), initial: true) { _, index in
-                    // Brought into view once, then left to the user
-                    if playing == nil, let index { position.scrollTo(id: index, anchor: .center) }
-                    playing = index
-                }
+            MarkerClock(rows: .chapters(chapters), seekHold: seekHold) { index in
+                guard playing != index else { return }
+                // Brought into view once, then left to the user
+                if playing == nil, let index { position.scrollTo(id: index, anchor: .center) }
+                playing = index
             }
         }
     }

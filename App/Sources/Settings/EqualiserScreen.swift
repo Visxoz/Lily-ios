@@ -6,6 +6,8 @@ struct EqualiserScreen: View {
     @Environment(AppModel.self) private var app
     @State private var naming = false
     @State private var presetName = ""
+    /// Buffered while dragging so sliders feed audio straight away and save to Settings once let go
+    @State private var draftGains: [Float]?
 
     private static let builtIn = EqualiserBands.presets.map { EqualiserPreset(name: $0.name, gains: $0.gains) }
 
@@ -20,7 +22,7 @@ struct EqualiserScreen: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        let gains = settings.value.equaliserGains
+        let gains = draftGains ?? settings.value.equaliserGains
         let own = settings.value.equaliserPresets
         let presets = Self.builtIn + own
         // Scrolling only where ten bands outgrow the screen, as on iPhone Duo's inner display held landscape.
@@ -58,11 +60,15 @@ struct EqualiserScreen: View {
                     BandRow(
                         label: Self.labels[band],
                         gain: gains.indices.contains(band) ? gains[band] : 0,
-                        enabled: settings.value.equaliserEnabled
-                    ) { set(band, to: $0) }
+                        enabled: settings.value.equaliserEnabled,
+                        changed: { preview(band, to: $0) },
+                        committed: { commit(band, to: $0) }
+                    )
+                    .equatable()
                 }
             }
         }
+        .onDisappear { flushDraft() }
         .alert("Save preset", isPresented: $naming) {
             TextField("Name", text: $presetName)
             Button("Cancel", role: .cancel) {}
@@ -75,6 +81,7 @@ struct EqualiserScreen: View {
 
     /// A preset turns the equaliser on too, in one change.
     private func choose(_ gains: [Float]) {
+        draftGains = nil
         var value = app.settings.value
         value.equaliserEnabled = true
         value.equaliserGains = gains
@@ -82,18 +89,48 @@ struct EqualiserScreen: View {
     }
 
     private func save() {
+        flushDraft()
         if !app.settings.value.saveEqualiserPreset(named: presetName) {
             app.showToast("You can keep \(Settings.maxEqualiserPresets) presets. Delete one to save another.")
         }
     }
 
     /// A drag reports every move, most within the same dB, which change nothing.
-    private func set(_ band: Int, to fraction: Double) {
-        // Adding 0 turns the -0 just left of centre into 0.
-        let gain = ((Float(fraction) * 2 - 1) * EqualiserBands.maxGain).rounded() + 0
-        guard app.settings.value.equaliserGains.indices.contains(band),
-              app.settings.value.equaliserGains[band] != gain else { return }
-        app.settings.value.equaliserGains[band] = gain
+    private func preview(_ band: Int, to fraction: Double) {
+        let gain = Self.quantised(fraction)
+        var next = draftGains ?? app.settings.value.equaliserGains
+        guard next.indices.contains(band), next[band] != gain else { return }
+        next[band] = gain
+        draftGains = next
+        applyAudio(next)
+    }
+
+    private func commit(_ band: Int, to fraction: Double) {
+        let gain = Self.quantised(fraction)
+        var next = draftGains ?? app.settings.value.equaliserGains
+        if next.indices.contains(band) { next[band] = gain }
+        let previous = draftGains
+        draftGains = nil
+        if previous != next { applyAudio(next) }
+        if app.settings.value.equaliserGains != next { app.settings.value.equaliserGains = next }
+    }
+
+    /// Combines the dragged bands with any active AutoEq headphone profile for the current output
+    private func applyAudio(_ gains: [Float]) {
+        var preview = app.settings.value
+        preview.equaliserGains = gains
+        app.audio.equaliser = preview.equaliser(on: app.player.output?.uid)
+    }
+
+    private func flushDraft() {
+        guard let pending = draftGains else { return }
+        draftGains = nil
+        if app.settings.value.equaliserGains != pending { app.settings.value.equaliserGains = pending }
+    }
+
+    /// Whole decibels, adding 0 to turn the -0 just left of centre into 0.
+    private static func quantised(_ fraction: Double) -> Float {
+        ((Float(fraction) * 2 - 1) * EqualiserBands.maxGain).rounded() + 0
     }
 
     /// Built once, as every drag redraws the rows
@@ -103,13 +140,18 @@ struct EqualiserScreen: View {
     }
 }
 
-private struct BandRow: View {
+private struct BandRow: View, Equatable {
     let label: String
     let gain: Float
     let enabled: Bool
-    let set: (Double) -> Void
+    let changed: (Double) -> Void
+    let committed: (Double) -> Void
 
     @Environment(\.theme) private var theme
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.label == rhs.label && lhs.gain == rhs.gain && lhs.enabled == rhs.enabled
+    }
 
     var body: some View {
         let decibels = String(localized: "\(Int(gain.rounded()).formatted(.number.sign(strategy: .always(includingZero: false)))) dB")
@@ -117,7 +159,7 @@ private struct BandRow: View {
             Text(label)
                 .foregroundStyle(theme.textSecondary)
                 .frame(width: 64, alignment: .leading)
-            BarSlider(value: Double(gain / EqualiserBands.maxGain + 1) / 2, valueText: decibels, changed: set, committed: set)
+            BarSlider(value: Double(gain / EqualiserBands.maxGain + 1) / 2, valueText: decibels, changed: changed, committed: committed)
                 .disabled(!enabled)
                 .accessibilityLabel(label)
             // The slider reads it out

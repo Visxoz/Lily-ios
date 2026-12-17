@@ -225,17 +225,18 @@ final class SeekHold {
     }
 }
 
-/// Polled every `interval`, never while paused, `held`, off the page or backgrounded
+/// A local stall freezes the clock, though the buffer can keep filling.
 struct Playhead<Content: View>: View {
     let interval: Double
     var held = false
+    var showsBuffer = false
     /// Shared across a subtree when newly mounted children must see an in-flight seek on frame one
     var seekHold: SeekHold?
     @ViewBuilder let content: (Double) -> Content
 
     @Environment(AppModel.self) private var app
     @Environment(\.offPage) private var offPage
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @State private var ownHold = SeekHold()
     /// Triggers a single draw while paused when a seek lands
     @State private var seekTick = 0
@@ -245,12 +246,13 @@ struct Playhead<Content: View>: View {
         let hold = seekHold ?? ownHold
         // Read so a paused seek still pulls one fresh draw
         let _ = seekTick
-        TimelineView(.animation(minimumInterval: interval, paused: !player.isPlaying || held || offPage || scenePhase == .background)) { _ in
+        let paused = offPage || isBackgrounded || held || !player.isPlaying || (!showsBuffer && player.isBuffering && player.casting == nil)
+        TimelineView(.animation(minimumInterval: interval, paused: paused)) { _ in
             content(hold.time(for: player))
         }
         .onChange(of: player.lastSeek) { _, seek in
             hold.record(seek: seek, presentation: player.presentations)
-            seekTick += 1
+            if !offPage && !isBackgrounded { seekTick += 1 }
         }
         .onChange(of: player.isPlaying) { _, playing in
             if playing { hold.resumed() }

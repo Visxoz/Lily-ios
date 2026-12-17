@@ -10,9 +10,8 @@ enum LyricVideo {
     private nonisolated static let failed = YTMError(.refused, String(localized: "The video couldn't be made."))
 
     private nonisolated struct Frame: Sendable {
-        let index: Int
-        /// Nil when the lines haven't changed since the frame before
-        let lit: CGImage?
+        let indices: Range<Int>
+        let lit: CGImage
     }
 
     /// A new file named for the song in a tmp folder of its own, which the caller discards once shared or saved,
@@ -42,25 +41,25 @@ enum LyricVideo {
             lines.layer = .lines
             let renderer = ImageRenderer(content: lines)
             renderer.scale = scale
-            var lastTime: Double?
+            func timestamp(_ index: Int) -> Double { clip.lowerBound + Double(index) / Double(fps) }
             do {
                 var frame = 0
                 for await _ in slots {
                     try Task.checkCancellation()
-                    let time = clip.lowerBound + Double(frame) / Double(fps)
-                    let dirty = lastTime.map { previous in card.shared.lines.contains { $0.changes(from: previous, to: time) } } ?? true
-                    let lit: CGImage?
-                    if dirty {
-                        lines.time = time
-                        renderer.content = lines
-                        guard let rendered = autoreleasepool(invoking: { renderer.cgImage }) else { throw failed }
-                        lit = rendered
-                        lastTime = time
-                    } else {
-                        lit = nil
+                    let time = timestamp(frame)
+                    lines.time = time
+                    renderer.content = lines
+                    guard let rendered = autoreleasepool(invoking: { renderer.cgImage }) else { throw failed }
+                    // Send a still stretch in one go so the encoder needn't wake the main actor for every frame
+                    var end = frame + 1
+                    while end < count {
+                        try Task.checkCancellation()
+                        let next = timestamp(end)
+                        if card.shared.lines.contains(where: { $0.changes(from: time, to: next) }) { break }
+                        end += 1
                     }
-                    sendFrame.yield(Frame(index: frame, lit: lit))
-                    frame += 1
+                    sendFrame.yield(Frame(indices: frame..<end, lit: rendered))
+                    frame = end
                     if frame >= count { break }
                 }
                 try Task.checkCancellation()
@@ -106,93 +105,77 @@ enum LyricVideo {
             ],
         ])
         input.expectsMediaDataInRealTime = false
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
+        let attributes = CVPixelBufferCreationAttributes(
+            pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+            size: CVImageSize(width: width, height: height)
+        )
+        guard writer.canAdd(input) else { throw failed }
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
         do {
             guard writer.startWriting() else { throw writer.error ?? failed }
             writer.startSession(atSourceTime: .zero)
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw failed }
-            let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-            var cachedStride = 0
-            var backgroundBytes: [UInt8] = []
-            var compositeBytes: [UInt8] = []
-            var lastLit: CGImage?
+            guard let pool = receiver.pixelBufferPool else { throw writer.error ?? failed }
+            var canvas = try Canvas(background: background, width: width, height: height)
             for await frame in frames {
                 defer { releaseSlot.yield() }
                 try Task.checkCancellation()
-                // As fast as the encoder takes them
-                while !input.isReadyForMoreMediaData {
-                    // A writer that failed, say on a full disk, is never ready again
-                    guard writer.status == .writing else { throw writer.error ?? failed }
-                    try await Task.sleep(for: .milliseconds(5))
-                }
-                var made: CVPixelBuffer?
-                if let pool = adaptor.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) }
-                guard let buffer = made else { throw writer.error ?? failed }
-                let stride = CVPixelBufferGetBytesPerRow(buffer)
-                let byteCount = stride * height
-                let strideChanged = stride != cachedStride
-                if strideChanged {
-                    // Rasterise the still once into matching BGRA rows so frames blit with memcpy
-                    backgroundBytes = [UInt8](repeating: 0, count: byteCount)
-                    let ok = backgroundBytes.withUnsafeMutableBytes { raw -> Bool in
-                        guard let base = raw.baseAddress,
-                              let context = CGContext(
-                                  data: base, width: width, height: height, bitsPerComponent: 8,
-                                  bytesPerRow: stride, space: space, bitmapInfo: bitmapInfo
-                              )
-                        else { return false }
-                        context.draw(background, in: bounds)
-                        return true
-                    }
-                    guard ok else { throw failed }
-                    compositeBytes = backgroundBytes
-                    cachedStride = stride
-                }
-                if let lit = frame.lit { lastLit = lit }
-                // Re-composite the last lines if a pool buffer ever changes row stride on a static frame
-                if let lit = frame.lit ?? (strideChanged ? lastLit : nil) {
-                    let ok = compositeBytes.withUnsafeMutableBytes { raw -> Bool in
-                        guard let base = raw.baseAddress else { return false }
-                        backgroundBytes.withUnsafeBytes { src in
-                            if let from = src.baseAddress { base.copyMemory(from: from, byteCount: byteCount) }
-                        }
-                        guard let context = CGContext(
-                            data: base, width: width, height: height, bitsPerComponent: 8,
-                            bytesPerRow: stride, space: space, bitmapInfo: bitmapInfo
-                        ) else { return false }
-                        context.draw(lit, in: bounds)
-                        return true
-                    }
-                    guard ok else { throw failed }
-                }
-                CVPixelBufferLockBaseAddress(buffer, [])
-                let copied: Bool = if let dest = CVPixelBufferGetBaseAddress(buffer) {
-                    compositeBytes.withUnsafeBytes { raw in
-                        guard let src = raw.baseAddress else { return false }
-                        dest.copyMemory(from: src, byteCount: byteCount)
-                        return true
-                    }
-                } else {
-                    false
-                }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-                guard copied, adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame.index), timescale: fps)) else {
-                    throw writer.error ?? failed
+                let picture = try canvas.draw(frame.lit, in: pool)
+                // Between words the encoder can read the same picture at each new timestamp
+                for index in frame.indices {
+                    try Task.checkCancellation()
+                    try await receiver.append(picture, with: CMTime(value: CMTimeValue(index), timescale: fps))
                 }
             }
             try Task.checkCancellation()
-            input.markAsFinished()
+            receiver.finish()
             await writer.finishWriting()
             guard writer.status == .completed else { throw writer.error ?? failed }
         } catch {
             if writer.status == .writing { writer.cancelWriting() }
             throw error
+        }
+    }
+
+    /// Rasterise the still once in the encoder's row layout, then draw straight into its buffers
+    private nonisolated struct Canvas {
+        let background: CGImage
+        let width: Int
+        let height: Int
+        let space: CGColorSpace
+        private var still: CGContext?
+
+        init(background: CGImage, width: Int, height: Int) throws {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw failed }
+            self.background = background
+            self.width = width
+            self.height = height
+            self.space = space
+        }
+
+        mutating func draw(_ lines: CGImage, in pool: CVMutablePixelBuffer.Pool) throws -> CVReadOnlyPixelBuffer {
+            var buffer = try pool.makeMutablePixelBuffer()
+            try buffer.accessUnsafeMutableRawPlaneBytes { planes in
+                guard let plane = planes.first, let base = plane.bytes.baseAddress else { throw failed }
+                let stride = plane.properties.bytesPerRow
+                guard stride >= width * 4, height <= plane.bytes.count / stride else { throw failed }
+                let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+                if still?.bytesPerRow != stride {
+                    still = try context(nil, stride: stride)
+                    still?.draw(background, in: bounds)
+                }
+                guard let source = still?.data else { throw failed }
+                base.copyMemory(from: source, byteCount: stride * height)
+                try context(base, stride: stride).draw(lines, in: bounds)
+            }
+            return CVReadOnlyPixelBuffer(buffer)
+        }
+
+        private func context(_ data: UnsafeMutableRawPointer?, stride: Int) throws -> CGContext {
+            guard let context = CGContext(
+                data: data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { throw failed }
+            return context
         }
     }
 

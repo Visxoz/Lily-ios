@@ -27,6 +27,18 @@ enum Spotlight {
         case tracks([Track])
     }
 
+    fileprivate nonisolated struct DownloadStamp: Equatable, Sendable {
+        let id: String
+        let title: String
+        let byline: String
+
+        init(_ track: Track) {
+            id = track.id
+            title = track.title
+            byline = track.byline
+        }
+    }
+
     /// Monotonic stamp so rapid updates coalesce in exact order
     private static var nextSequence: UInt64 = 0
 
@@ -47,10 +59,9 @@ enum Spotlight {
         }
     }
 
-    /// Rewritten only when it differs from last time, the digest kept as the index's own state so a system reset reindexes
+    /// Sorts and hashes off the main actor so `SpotlightQueue` can skip unchanged updates before touching CoreSpotlight
     @concurrent
-    fileprivate nonisolated static func replace(_ payload: Payload, in list: List) async {
-        guard CSSearchableIndex.isIndexingAvailable() else { return }
+    fileprivate nonisolated static func prepare(_ payload: Payload) async -> (items: [Item], digest: Data) {
         let raw: [Item] = switch payload {
         case .items(let items): items
         case .tracks(let tracks): tracks.map { Item(link: $0.link, title: $0.title, subtitle: $0.byline) }
@@ -63,12 +74,23 @@ enum Spotlight {
             feed(item.title, into: &hash)
             feed(item.subtitle, into: &hash)
         }
-        let digest = Data(hash.finalize())
+        return (items, Data(hash.finalize()))
+    }
+
+    /// Rewritten only when it differs from last time, the digest kept as the index's own state so a system reset reindexes
+    @concurrent
+    fileprivate nonisolated static func replace(_ items: [Item], digest: Data, in list: List) async -> Bool {
+        guard CSSearchableIndex.isIndexingAvailable() else { return false }
         let index = CSSearchableIndex(name: list.rawValue)
-        guard (try? await index.fetchLastClientState()) != digest else { return }
+        if (try? await index.fetchLastClientState()) == digest { return true }
         queueBatch(items, in: list, on: index)
         // A failed batch leaves the old digest, so the next change tries the whole list again
-        try? await index.endBatch(withClientState: digest)
+        do {
+            try await index.endBatch(withClientState: digest)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private nonisolated static func feed(_ text: String, into hash: inout SHA256) {
@@ -132,8 +154,12 @@ extension AppModel {
             return
         }
         let downloads = player.downloads
+        var lastEmitted: [Spotlight.DownloadStamp]?
         for await tracks in Observations({ downloads.downloadedTracks }) {
             guard let tracks else { continue }
+            let stamp = tracks.map(Spotlight.DownloadStamp.init)
+            guard stamp != lastEmitted else { continue }
+            lastEmitted = stamp
             Spotlight.showDownloads(tracks)
             do {
                 try await Task.sleep(for: Spotlight.settle)
@@ -151,6 +177,8 @@ private actor SpotlightQueue {
     private var latestSequence: [Spotlight.List: UInt64] = [:]
     private var pending: [Spotlight.List: Spotlight.Payload] = [:]
     private var running: Set<Spotlight.List> = []
+    /// Cached after the initial CoreSpotlight check so repeat emissions avoid XPC round-trips
+    private var lastDigest: [Spotlight.List: Data] = [:]
 
     func enqueue(_ payload: Spotlight.Payload, in list: Spotlight.List, sequence: UInt64) {
         if let latest = latestSequence[list], sequence < latest { return }
@@ -164,7 +192,11 @@ private actor SpotlightQueue {
 
     private func drain(_ list: Spotlight.List) async {
         while let payload = pending.removeValue(forKey: list) {
-            await Spotlight.replace(payload, in: list)
+            let (items, digest) = await Spotlight.prepare(payload)
+            if lastDigest[list] == digest { continue }
+            if await Spotlight.replace(items, digest: digest, in: list) {
+                lastDigest[list] = digest
+            }
         }
         running.remove(list)
     }

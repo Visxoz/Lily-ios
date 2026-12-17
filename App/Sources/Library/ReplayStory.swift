@@ -110,6 +110,8 @@ struct ReplayStory: View {
         .environment(\.storySavingPower, app.player.savingPower)
         .environment(\.storyOnline, app.player.downloads.online != false)
         .environment(\.storyCompactHeight, compactHeight)
+        // Presented from inside TabRoot, so reset `offPage` that `storyShown` sets on the tabs behind it
+        .environment(\.offPage, false)
         .preferredColorScheme(chromeScheme)
         .cappedTypeSize()
         .accessibilityAction(.escape) { dismiss() }
@@ -128,7 +130,12 @@ struct ReplayStory: View {
         // Siri or an account switch moves the app on behind the cover
         .onChange(of: app.tab) { dismiss() }
         .onChange(of: app.accountGeneration) { dismiss() }
-        .onDisappear { app.player.endStorySoundtrack(); paletteCache.clear() }
+        .onAppear { app.storyShown = true }
+        .onDisappear {
+            app.storyShown = false
+            app.player.endStorySoundtrack()
+            paletteCache.clear()
+        }
     }
 
     private func slideColumn(

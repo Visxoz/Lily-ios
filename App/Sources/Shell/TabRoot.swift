@@ -112,15 +112,18 @@ private struct HomeTopRoom: ViewModifier {
     }
 }
 
-/// Pauses tab clocks under Now Playing, on inactive tabs and while backgrounded
+/// Pauses tab clocks under Now Playing, Replay Story, full compact sheets, on inactive tabs and while backgrounded
 private struct UnderNowPlaying: ViewModifier {
     let tab: AppTab
 
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     func body(content: Content) -> some View {
-        content.environment(\.offPage, app.nowPlayingShown || app.tab != tab || scenePhase == .background)
+        let off = isBackgrounded || app.tab != tab || app.nowPlayingShown || app.storyShown
+            || (sizeClass == .compact && app.sheet?.coversCompactScreen == true)
+        content.environment(\.offPage, off)
     }
 }
 

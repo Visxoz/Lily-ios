@@ -13,7 +13,7 @@ struct FoldToScrub: ViewModifier {
 
     /// Read here rather than by Now Playing, so a change to any setting re-runs only this.
     private var isEnabled: Bool {
-        app.settings.value.foldToScrub && isSideBySide
+        app.foldToScrub && isSideBySide
     }
 
     func body(content: Content) -> some View {

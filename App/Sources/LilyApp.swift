@@ -44,6 +44,7 @@ struct LilyApp: App {
             case .background:
                 app.player.persistSession()
                 app.showInWidget()
+                app.flushAuthInBackground()
                 Task { await app.sendHeldEdits() }
                 // Asked for on every exit, as the last background allowance may have run out.
                 app.flushAuthInBackground()

@@ -30,7 +30,7 @@ struct NowPlayingScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @State private var page: Page? = .artwork
     @State private var tab = PanelTab.upNext
     @State private var shape = Shape()
@@ -88,10 +88,10 @@ struct NowPlayingScreen: View {
             app.player.showsLyrics = false
             app.player.setNowPlayingVisible(false)
         }
-        // Only the pager layout shows tall motion, keeping Duo side-by-side and stand from fetching both shapes
-        .onChange(of: showsTallMotion && scenePhase != .background, initial: true) { app.player.setNowPlayingVisible($1) }
+        // Only the artwork page in pager layout shows tall motion, keeping lyrics, queue and Duo from fetching `.tall` clips
+        .onChange(of: showsTallMotion && page == .artwork && !isBackgrounded, initial: true) { app.player.setNowPlayingVisible($1) }
         // Here, as folding swaps lyrics views in no set order, off once locked as the screen stays up
-        .onChange(of: lyricsShown && scenePhase != .background, initial: true) { app.player.showsLyrics = $1 }
+        .onChange(of: lyricsShown && !isBackgrounded, initial: true) { app.player.showsLyrics = $1 }
         .modifier(FoldToScrub(isSideBySide: layout == .sideBySide))
     }
 
@@ -119,20 +119,19 @@ struct NowPlayingScreen: View {
     }
 
     private func pager(_ track: Track) -> some View {
-        let backgrounded = scenePhase == .background
-        return ScrollView {
+        ScrollView {
             VStack(spacing: 0) {
                 // Each page hidden from VoiceOver while off screen, so it reads one set of controls.
                 ArtworkPageView(track: track, moves: false, stillHidden: tallMotionShown, open: show)
                     .equatable()
                     .containerRelativeFrame(.vertical)
                     .accessibilityHidden(page != .artwork)
-                    .environment(\.offPage, pagerScroll.artworkGone || backgrounded)
+                    .modifier(OffPage(off: pagerScroll.artworkGone || isBackgrounded))
                     .id(Page.artwork)
                 panelPage(track, select: show)
                     .containerRelativeFrame(.vertical)
                     .accessibilityHidden(page != .panel)
-                    .environment(\.offPage, !pagerScroll.paging || backgrounded)
+                    .modifier(OffPage(off: !pagerScroll.paging || isBackgrounded))
                     .id(Page.panel)
             }
             .scrollTargetLayout()
@@ -161,7 +160,7 @@ struct NowPlayingScreen: View {
             SidePanel(tab: tab, isShown: true, select: select, close: nil)
         }
         .arrangementViewStyle(.split)
-        .environment(\.offPage, scenePhase == .background)
+        .modifier(OffPage(off: isBackgrounded))
     }
 
     /// Stood, the upright half is out of reach, so every control is on the flat one.
@@ -187,7 +186,7 @@ struct NowPlayingScreen: View {
             }
         }
         .arrangementViewStyle(.split)
-        .environment(\.offPage, scenePhase == .background)
+        .modifier(OffPage(off: isBackgrounded))
     }
 
     /// Lyrics swap in for the artwork above and back again, the queue and Related open below
@@ -312,15 +311,43 @@ private struct NowPlayingScheme: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// True while a compact modal sheet covers Now Playing completely, keeping iPad form sheets live
+    @Entry var sheetCovered = false
+}
+
+/// Folds `sheetCovered` into `offPage` locally so opening a sheet never rebuilds `NowPlayingScreen`
+private struct OffPage: ViewModifier {
+    let off: Bool
+
+    @Environment(\.sheetCovered) private var sheetCovered
+
+    func body(content: Content) -> some View {
+        content.environment(\.offPage, off || sheetCovered)
+    }
+}
+
 private struct NowPlayingSheets: ViewModifier {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     func body(content: Content) -> some View {
         @Bindable var app = app
+        let covered = sizeClass == .compact && (app.nowPlayingSheet?.coversCompactScreen == true || app.lyricShare != nil)
         content
-            // In the look's own scheme, not the dark one over the clip
-            .sheet(item: $app.nowPlayingSheet) { SheetContent(sheet: $0).preferredColorScheme(app.theme.colorScheme) }
-            .sheet(item: $app.lyricShare) { LyricShareSheet(shared: $0).preferredColorScheme(app.theme.colorScheme).cappedTypeSize() }
+            .environment(\.sheetCovered, covered)
+            // In the look's own scheme, not the dark one over the clip, and never marked covered themselves
+            .sheet(item: $app.nowPlayingSheet) {
+                SheetContent(sheet: $0)
+                    .preferredColorScheme(app.theme.colorScheme)
+                    .environment(\.sheetCovered, false)
+            }
+            .sheet(item: $app.lyricShare) {
+                LyricShareSheet(shared: $0)
+                    .preferredColorScheme(app.theme.colorScheme)
+                    .cappedTypeSize()
+                    .environment(\.sheetCovered, false)
+            }
     }
 }
 
@@ -332,8 +359,6 @@ private struct TallMotion: View {
     let onPage: Bool
 
     @Environment(\.scenePhase) private var scenePhase
-    /// The video has drawn, and fades in over its first frame only to hide the frame's lower resolution.
-    @State private var drawn = false
 
     private static let mask = LinearGradient(
         stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
@@ -352,7 +377,7 @@ private struct TallMotion: View {
                     .scaledToFill()
                 // Likewise in the background.
                 if let file = clip.file, onPage, scenePhase != .background {
-                    TallMotionVideo(file: file, active: active && scenePhase == .active, drawn: $drawn)
+                    TallMotionVideo(file: file, active: active && scenePhase == .active)
                 }
             }
             // A shorter screen, as iPhone Duo's outer one, crops it rather than run it under the controls.
@@ -369,21 +394,22 @@ private struct TallMotion: View {
     }
 }
 
-/// Reads `isPlaying` alone so play and pause never rebuild the tall motion mask or still frame
+/// Reads `isPlaying` and `sheetCovered` alone so play, pause and modal sheets never rebuild the tall motion mask or still frame
 private struct TallMotionVideo: View {
     let file: URL
     let active: Bool
-    @Binding var drawn: Bool
 
     @Environment(AppModel.self) private var app
+    @Environment(\.sheetCovered) private var sheetCovered
+    /// Fade in once per player, even when another sheet covers it for a while
+    @State private var drawn = false
 
     var body: some View {
-        LoopingVideo(url: file, playing: active && app.player.isPlaying) {
+        LoopingVideo(url: file, playing: active && !sheetCovered && app.player.isPlaying) {
             drawn = true
         }
         .opacity(drawn ? 1 : 0)
         .animation(MotionArtworkView.fade, value: drawn)
-        .onDisappear { drawn = false }
     }
 }
 

@@ -15,6 +15,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func applicationWillTerminate(_ application: UIApplication) {
         let group = DispatchGroup()
         AppModel.shared.beginEndingDiscordOnTerminate(in: group)
+        // Flush any debounced cookie rotations off the main thread so force-quit from foreground persists them
+        let auth = AppModel.shared.api.auth
+        group.enter()
+        Task.detached(priority: .high) {
+            await auth.flush()
+            group.leave()
+        }
         // A swipe-kill while playing in the background, so Replay keeps its unsaved plays
         AppModel.shared.player.persistSession()
         FileStore.shared.finishSaves(in: group)

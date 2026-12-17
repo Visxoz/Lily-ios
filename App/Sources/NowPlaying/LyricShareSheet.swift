@@ -6,6 +6,7 @@ struct LyricShareSheet: View {
     let shared: LyricShare
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @State private var choice: Choice
@@ -117,7 +118,7 @@ struct LyricShareSheet: View {
             if choice.format == .video, let clip = shared.clip {
                 ZStack {
                     card(layer: .still)
-                    TimelineView(.animation(minimumInterval: 1 / Double(LyricVideo.fps), paused: task != nil || sharing)) { context in
+                    TimelineView(.animation(minimumInterval: 1 / Double(LyricVideo.fps), paused: task != nil || sharing || isBackgrounded)) { context in
                         let played = context.date.timeIntervalSince(opened).truncatingRemainder(dividingBy: clip.upperBound - clip.lowerBound)
                         card(time: clip.lowerBound + played, layer: .lines)
                     }

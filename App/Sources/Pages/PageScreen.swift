@@ -21,7 +21,8 @@ private struct PageBody: View {
 
     @State private var model: PageModel
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
+    @Environment(\.offPage) private var offPage
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The app went to the background with the page on screen, so the next visit is a return to the app, not the page.
@@ -34,6 +35,12 @@ private struct PageBody: View {
     private struct Visit: Hashable {
         let page: Int
         let foreground: Bool
+    }
+
+    private nonisolated struct PodcastMarks: Equatable {
+        let hidesListened: Bool
+        let listened: [String]?
+        let started: [String]?
     }
 
     init(route: Route, app: AppModel) {
@@ -75,9 +82,10 @@ private struct PageBody: View {
                 model.rearrange(in: app)
                 model.drainIfNeeded(in: app)
             }
-            // Marks read only while hiding, as they change each minute an episode plays
-            .onChange(of: hiddenListened) { model.rearrange(in: app) }
-            .onChange(of: startedEpisodes) { model.rearrange(in: app) }
+            // Marks read only while on page, as they change each minute an episode plays
+            .onChange(of: podcastMarks) {
+                if !offPage { model.rearrange(in: app) }
+            }
             // Here, not in the model, as its init runs mid-body, kept over a mood's feed which lists none
             .onChange(of: route == .home ? model.page?.chips : nil, initial: true) { _, chips in
                 if let chips, !chips.isEmpty, chips != app.homeChips { app.homeChips = chips }
@@ -117,8 +125,8 @@ private struct PageBody: View {
         // Still behind the rising page, so nothing shows through the gap it leaves.
         .background { theme.panel.ignoresSafeArea() }
         .animation(.easeOut(duration: 0.3), value: model.page != nil)
-        .task(id: Visit(page: app.pageGeneration, foreground: scenePhase != .background)) {
-            guard scenePhase != .background else {
+        .task(id: Visit(page: app.pageGeneration, foreground: !isBackgrounded)) {
+            guard !isBackgrounded else {
                 backgrounded = true
                 return
             }
@@ -131,21 +139,17 @@ private struct PageBody: View {
             if model.loadsWhole(in: app) { await model.loadMore(in: app) }
         }
         // After a pause, so flicking through pages warms nothing
-        .task(id: model.step) {
+        .task(id: offPage || isBackgrounded ? nil : model.step) {
+            guard !offPage, !isBackgrounded else { return dropGuess() }
             guard let song = likelyTap, song.id != warmedTrackID else { return }
             guard (try? await Task.sleep(for: Self.warmAfter)) != nil else { return }
-            // Shuffled Play starts anywhere, read here so other settings don't redraw the page
-            guard route.isSearch || app.settings.value.shuffle == .off else { return }
+            // Shuffled Play starts anywhere
+            guard route.isSearch || app.shuffle == .off else { return }
             if let previous = warmedTrackID { app.player.dropGuess(previous) }
             warmedTrackID = song.id
             app.player.warmGuess(song)
         }
-        .onDisappear {
-            if let id = warmedTrackID {
-                app.player.dropGuess(id)
-                warmedTrackID = nil
-            }
-        }
+        .onDisappear(perform: dropGuess)
         // Read only where used, pins lead Library, folders take its playlists, its lists are sorted, and a saved
         // queue joins its playlists
         .onChange(of: route == .library ? app.pinned : []) { model.rearrange(in: app) }
@@ -175,6 +179,12 @@ private struct PageBody: View {
         .onChange(of: route.listsNewReleases ? app.yourReleases : nil) { model.rearrange(in: app) }
         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
         .onChange(of: route.listsUploads ? app.uploadsSent : 0) { Task { await model.refresh(in: app) } }
+    }
+
+    private func dropGuess() {
+        guard let id = warmedTrackID else { return }
+        app.player.dropGuess(id)
+        warmedTrackID = nil
     }
 
     @ToolbarContentBuilder private func toolbarItems(listSort: ListSort?) -> some ToolbarContent {
@@ -221,13 +231,15 @@ private struct PageBody: View {
         show.map { app.oldestFirstShows.contains($0) }
     }
 
-    private var hiddenListened: [String]? {
-        show != nil && app.hidesListened || route == .libraryPodcasts ? app.player.listenedEpisodes : nil
-    }
-
-    /// Library's Podcasts page leads with them
-    private var startedEpisodes: [String]? {
-        route == .libraryPodcasts ? app.startedEpisodes.map(\.id) : nil
+    /// Gated on `!offPage` so episode plays behind another tab or Now Playing don't rearrange off-screen pages
+    private var podcastMarks: PodcastMarks? {
+        guard !offPage, show != nil || route == .libraryPodcasts else { return nil }
+        let hides = show != nil && app.hidesListened
+        return PodcastMarks(
+            hidesListened: hides,
+            listened: hides || route == .libraryPodcasts ? app.player.listenedEpisodes : nil,
+            started: route == .libraryPodcasts ? app.startedEpisodes.map(\.id) : nil
+        )
     }
 
     /// Its last row deleted too, as nothing else on an uploads list says how it fills

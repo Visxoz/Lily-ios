@@ -3,25 +3,19 @@ import YTMCore
 
 /// Words tagged to fill as sung, built once not every tick
 struct SungText {
-    private struct Span {
-        let start: Double
-        let end: Double
-    }
-
     let text: Text
     let end: Double
-    private let spans: [Span]
+    private let words: [Lyrics.Word]
 
     init(_ plain: String, words: [Lyrics.Word]) {
+        self.words = words
         if words.isEmpty {
             text = Text(plain)
             end = 0
-            spans = []
         } else {
             let tagged = words.map { Text(verbatim: $0.text).customAttribute(SungWord(start: $0.start, end: $0.end)) }
             text = Text(joining: tagged).accessibilityLabel(plain)
             end = words.reduce(0.0) { max($0, $1.start, $1.end) }
-            spans = words.map { Span(start: $0.start, end: $0.end) }
         }
     }
 
@@ -35,11 +29,11 @@ struct SungText {
         let a = min(previous, end), b = min(current, end)
         guard a != b else { return false }
         let low = min(a, b), high = max(a, b)
-        return spans.contains { span in
-            if span.end > span.start {
-                high > span.start && low < span.end
+        return words.contains { word in
+            if word.end > word.start {
+                high > word.start && low < word.end
             } else {
-                low < span.start && high >= span.start
+                low < word.start && high >= word.start
             }
         }
     }

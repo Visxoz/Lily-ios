@@ -21,6 +21,16 @@ enum AppSheet: Identifiable, Hashable {
     case whatsNew(version: String, notes: String)
 
     var id: Self { self }
+
+    /// False for partial-detent sheets that leave the screen behind them visible on compact widths
+    var coversCompactScreen: Bool {
+        switch self {
+        case .nowPlaying, .settings, .signIn, .spotifySignIn, .fillFolder, .importPlaylist, .importHistory, .addFiles:
+            true
+        case .addToPlaylist, .credits, .versions, .sleepTimer, .moveToFolder, .importFromSpotify, .whatsNew:
+            false
+        }
+    }
 }
 
 enum AppTab: Hashable, CaseIterable {

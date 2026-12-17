@@ -47,7 +47,7 @@ struct ArtworkImage: View {
     var cachedOnly = false
 
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @Environment(\.offPage) private var offPage
     @Environment(\.theme) private var theme
     @State private var loaded: Loaded?
@@ -79,7 +79,7 @@ struct ArtworkImage: View {
         let key = url.map { Key(url: $0, pixels: pixels(width: width), width: width) }
         // Off-page and background views wait for visibility before fetching from disk or network
         let request = LoadKey(key: key, cachedOnly: cachedOnly)
-        let deferred = key != nil && !request.satisfied(by: loaded) && (scenePhase == .background || offPage)
+        let deferred = key != nil && !request.satisfied(by: loaded) && (isBackgrounded || offPage)
         ZStack {
             if let key, let image = image(for: key) {
                 Image(decorative: image, scale: displayScale)

@@ -33,7 +33,7 @@ struct LargeArtwork: View {
 
     /// Only ever likes, as a double-tap showing a thumbs-up mustn't take one back
     private func like() {
-        guard app.isSignedIn, app.settings.value.ratingButtons else { return }
+        guard app.isSignedIn, app.ratingButtons else { return }
         if app.rating(of: track) != .like { app.rate(track, .like) }
         likes += 1
     }

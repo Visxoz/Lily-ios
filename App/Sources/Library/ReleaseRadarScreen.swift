@@ -4,7 +4,7 @@ import YTMCore
 /// Shows the saved radar, reading due artists while open
 struct ReleaseRadarScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
 
     var body: some View {
         Group {
@@ -18,8 +18,8 @@ struct ReleaseRadarScreen: View {
         .toolbarTitleDisplayMode(.inline)
         .refreshable { await app.refreshReleaseRadar(manual: true) }
         // Again on each return, reading only artists still due
-        .task(id: [app.accountGeneration, scenePhase == .background ? 0 : 1]) {
-            guard scenePhase != .background else { return }
+        .task(id: isBackgrounded ? nil : app.accountGeneration) {
+            guard !isBackgrounded else { return }
             await app.refreshReleaseRadar()
         }
     }

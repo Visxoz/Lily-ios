@@ -164,7 +164,7 @@ private struct SpeedDialPlayingRing: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if app.player.current?.id == trackId {
+        if app.player.isCurrent(trackId) {
             RoundedRectangle(cornerRadius: SpeedDial.radius + 3)
                 .strokeBorder(theme.text, lineWidth: 2)
                 .padding(-3)

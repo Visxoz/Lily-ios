@@ -37,6 +37,8 @@ struct FastScroller: ViewModifier {
     @State private var state = ScrollerState()
 
     private nonisolated struct Reach: Equatable {
+        static let disabled = Reach(progress: 0, range: 0, top: 0)
+
         let progress: Double
         let range: CGFloat
         let top: CGFloat
@@ -46,10 +48,11 @@ struct FastScroller: ViewModifier {
         content
             .scrollIndicators(enabled ? .hidden : .automatic)
             .onScrollGeometryChange(for: Reach.self) { geometry in
+                // Held at a constant sentinel without a thumb, so scrolls and inset shifts write nothing
+                guard enabled else { return .disabled }
                 let insets = geometry.contentInsets
                 let range = geometry.contentSize.height + insets.top + insets.bottom - geometry.containerSize.height
-                // Held still without a thumb, so a scroll writes nothing
-                guard enabled, range > 0 else { return Reach(progress: 0, range: 0, top: insets.top) }
+                guard range > 0 else { return Reach(progress: 0, range: 0, top: insets.top) }
                 let progress = min(1, max(0, (geometry.contentOffset.y + insets.top) / range))
                 return Reach(progress: progress, range: range, top: insets.top)
             } action: { _, reach in
@@ -57,7 +60,13 @@ struct FastScroller: ViewModifier {
                 state.range = reach.range
                 state.top = reach.top
             }
-            .onScrollPhaseChange { _, phase in state.moving = phase.isScrolling }
+            .onScrollPhaseChange { _, phase in
+                if enabled {
+                    state.moving = phase.isScrolling
+                } else if state.moving {
+                    state.moving = false
+                }
+            }
             .overlay(alignment: .trailing) {
                 if enabled {
                     ScrollerThumb(state: state, letter: letter) { fraction in

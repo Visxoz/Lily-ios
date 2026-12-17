@@ -48,7 +48,7 @@ private struct UpNextLine: View {
 
     var body: some View {
         let queue = app.player.queue
-        let mode = app.settings.value.repeatMode
+        let mode = app.repeatMode
         // With repeat-one, or one song on repeat-all, the next song is this one again.
         let next = mode == .one || queue.count < 2 ? nil : queue.peekNext(repeat: mode)
         // Always laid out, so the artwork above keeps its size as the line comes and goes.
@@ -67,7 +67,7 @@ private struct RatingButtons: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if app.isSignedIn, app.settings.value.ratingButtons {
+        if app.isSignedIn, app.ratingButtons {
             let rating = app.player.rating
             button(rating == .dislike ? .thumbDownFilled : .thumbDown, on: rating == .dislike, label: "Dislike") {
                 app.rate(track, .dislike)

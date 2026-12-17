@@ -13,21 +13,30 @@ extension AppModel {
             // Presentations so a song shown again, as on repeat, starts its bar again
             return (
                 player.current, player.presentations, player.isPlaying, player.isBuffering, player.duration, player.lastSeek,
-                player.playbackSpeed
+                player.playbackSpeed, player.isPlayingStorySoundtrack
             )
         }
         var lastPlaying = player.isPlaying
+        var wasStory = player.isPlayingStorySoundtrack
         defer { widgetDebounce.take()?.cancel() }
         for await _ in changes {
+            let story = player.isPlayingStorySoundtrack
+            if story {
+                wasStory = true
+                widgetDebounce.take()?.cancel()
+                continue
+            }
             let playing = player.isPlaying
-            // Flush play/pause flips and empty queue immediately, coalesce skip and buffering bursts to protect WidgetKit budget
-            if playing != lastPlaying || player.current == nil {
+            // Flush play/pause flips, story exit and empty queue immediately, coalesce skip and buffering bursts to protect WidgetKit budget
+            if wasStory || playing != lastPlaying || player.current == nil {
+                wasStory = false
                 lastPlaying = playing
                 showInWidget()
             } else {
                 widgetDebounce?.cancel()
+                let delay: Duration = playing && player.isBuffering ? .milliseconds(800) : .milliseconds(200)
                 widgetDebounce = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(200))
+                    try? await Task.sleep(for: delay, tolerance: .milliseconds(50))
                     guard !Task.isCancelled else { return }
                     self?.showInWidget()
                 }
@@ -67,6 +76,7 @@ extension AppModel {
 
     /// Writes the player's state for the widget, returning the write unless nothing changed
     @discardableResult func showInWidget() -> Task<Void, Never>? {
+        guard !player.isPlayingStorySoundtrack else { return nil }
         widgetDebounce.take()?.cancel()
         let elapsed = currentPlaybackTime()
         let (playing, length) = (player.isPlaying, player.duration)
@@ -174,7 +184,7 @@ private actor WidgetFeed {
         }
         if !installed {
             writtenForWidgets = false
-            // Without a widget, only Control Center's PlayPause control reads this file and only for `isPlaying`
+            // Without a widget, only Control Centre's PlayPause control reads this file and only for `isPlaying`
             guard song.isPlaying != controlPlaying else { return }
             var bare = song
             bare.artwork = nil

@@ -51,6 +51,21 @@ struct RootView: View {
         .modifier(HingeCheck())
         .modifier(KeepScreenOn())
         .modifier(OpenLinks())
+        .modifier(BackgroundPhase())
+    }
+}
+
+extension EnvironmentValues {
+    /// True only while the scene is in `.background`, isolating descendants from `.active` / `.inactive` flips
+    @Entry var isBackgrounded = false
+}
+
+/// Observes `scenePhase` once at the root so Control Centre and Face ID never invalidate the view tree
+private struct BackgroundPhase: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content.environment(\.isBackgrounded, scenePhase == .background)
     }
 }
 
@@ -132,14 +147,13 @@ private struct FollowPlayer: ViewModifier {
     }
 
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isBackgrounded) private var isBackgrounded
 
     func body(content: Content) -> some View {
         let story = app.player.isPlayingStorySoundtrack
-        let background = scenePhase == .background
         let needsArtworkFetch = app.nowPlayingShown || app.usesArtworkAccent
-        let palette: Palette = background || story ? .hidden : .visible(app.player.current?.thumbnail, fetch: needsArtworkFetch)
-        let libraryKey: LibraryKey? = if !background, !story, app.isSignedIn,
+        let palette: Palette = isBackgrounded || story ? .hidden : .visible(app.player.current?.thumbnail, fetch: needsArtworkFetch)
+        let libraryKey: LibraryKey? = if !isBackgrounded, !story, app.isSignedIn,
             app.player.downloads.online != false, !app.player.downloads.constrained,
             let track = app.player.current, !track.isEpisode, !track.isUpload
         {

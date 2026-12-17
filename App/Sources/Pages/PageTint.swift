@@ -5,6 +5,7 @@ import YTMCore
 struct PageTint: View {
     /// Further than a pull can open.
     static let overscroll: CGFloat = 1000
+    private static let glassFade = fade(from: 0.3)
 
     let colour: RGB?
     /// The artwork blurred, as if behind frosted glass; without it the page is tinted evenly.
@@ -54,7 +55,7 @@ struct PageTint: View {
             }
             .frame(height: Metrics.tintHeight + top)
             .clipped()
-            .mask(Self.fade(from: 0.3))
+            .mask(Self.glassFade)
     }
 }
 

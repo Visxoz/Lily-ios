@@ -35,13 +35,19 @@ final class AppModel {
     var sheet: AppSheet? {
         // Else Now Playing would reopen with its picker or lyric card
         didSet {
-            guard sheet != .nowPlaying else { return }
+            let opening = sheet == .nowPlaying
+            if nowPlayingOpening != opening { nowPlayingOpening = opening }
+            guard !opening else { return }
             if nowPlayingSheet != nil { nowPlayingSheet = nil }
             if lyricShare != nil { lyricShare = nil }
         }
     }
+    /// Now Playing has been asked to open, kept apart from `sheet` so other sheets never redraw `PastEdges`
+    private(set) var nowPlayingOpening = false
     /// Now Playing is on screen or still zooming away, while pages fill past their edges (`PastEdges`).
     var nowPlayingShown = false
+    /// Replay Story is covering the tabs, so their clocks rest behind it
+    var storyShown = false
     /// iPhone Duo, which Settings offers fold to scrub on.
     var hasHinge = false
     /// A sheet opened from Now Playing, shown over it so its open panel stays
@@ -150,9 +156,16 @@ final class AppModel {
     private(set) var muted = Settings().muted
     private(set) var lyricsRomanisation = Settings().lyricsRomanisation
     private(set) var lyricsTranslation = Settings().lyricsTranslation
+    private(set) var youtubeHistory = Settings().youtubeHistory
+    private(set) var showsHomeChips = Settings().showsHomeChips
+    private(set) var shuffle = Settings().shuffle
+    private(set) var repeatMode = Settings().repeatMode
+    private(set) var ratingButtons = Settings().ratingButtons
+    private(set) var automix = Settings().automix
+    private(set) var foldToScrub = Settings().foldToScrub
+    private(set) var usesArtworkAccent = Settings().accent == .artwork
     /// Counts playlists put in Library's cached pages, so a Library page on screen, as under Now Playing, shows one.
     var playlistsAdded = 0
-    private(set) var usesArtworkAccent = Settings().accent == .artwork
     private(set) var artwork: ArtworkColours?
     @ObservationIgnored private var artworkURL: String?
     private(set) var toast: Toast?
@@ -341,6 +354,7 @@ final class AppModel {
             defer { lockedStoreReload = nil }
             async let settingsLoad: Void = loadSettingsIfNeeded()
             async let replayLoad: Void = player.replay.load()
+            async let historyLoad: Void = history.load()
             async let filesLoad: Void = player.files.load()
             async let downloadsLoad: Void = player.downloads.loadIndex()
             async let episodesLoad: Void = player.loadEpisodes()
@@ -348,8 +362,8 @@ final class AppModel {
             async let automixLoad: Void = player.loadAutomix()
             async let segmentsLoad: Void = player.loadSegments()
             async let versionsLoad: Void = player.loadVersionPicks()
-            _ = await (settingsLoad, replayLoad, filesLoad, downloadsLoad, episodesLoad, lyricsLoad, automixLoad, segmentsLoad, versionsLoad)
-            if UIApplication.shared.isProtectedDataAvailable, settings.isLoaded {
+            _ = await (settingsLoad, replayLoad, historyLoad, filesLoad, downloadsLoad, episodesLoad, lyricsLoad, automixLoad, segmentsLoad, versionsLoad)
+            if UIApplication.shared.isProtectedDataAvailable, settings.isLoaded, history.isLoaded {
                 needsLockedStoreRetry = false
             }
         }
@@ -391,7 +405,7 @@ final class AppModel {
                 // Across launches too, as RotateCookies answers 429 to renewals close together.
                 let due = await api.auth.renewalDue(every: Self.renewSignInEvery)
                 if due > .zero {
-                    try? await Task.sleep(for: due)
+                    try? await Task.sleep(for: due, tolerance: .seconds(120))
                 } else {
                     await api.renewSignIn()
                 }
@@ -463,6 +477,13 @@ final class AppModel {
                 muted: s.muted,
                 lyricsRomanisation: s.lyricsRomanisation,
                 lyricsTranslation: s.lyricsTranslation,
+                youtubeHistory: s.youtubeHistory,
+                showsHomeChips: s.showsHomeChips,
+                shuffle: s.shuffle,
+                repeatMode: s.repeatMode,
+                ratingButtons: s.ratingButtons,
+                automix: s.automix,
+                foldToScrub: s.foldToScrub,
                 usesArtworkAccent: s.accent == .artwork
             )
         }
@@ -532,6 +553,13 @@ final class AppModel {
             if next.muted != muted { muted = next.muted }
             if next.lyricsRomanisation != lyricsRomanisation { lyricsRomanisation = next.lyricsRomanisation }
             if next.lyricsTranslation != lyricsTranslation { lyricsTranslation = next.lyricsTranslation }
+            if next.youtubeHistory != youtubeHistory { youtubeHistory = next.youtubeHistory }
+            if next.showsHomeChips != showsHomeChips { showsHomeChips = next.showsHomeChips }
+            if next.shuffle != shuffle { shuffle = next.shuffle }
+            if next.repeatMode != repeatMode { repeatMode = next.repeatMode }
+            if next.ratingButtons != ratingButtons { ratingButtons = next.ratingButtons }
+            if next.automix != automix { automix = next.automix }
+            if next.foldToScrub != foldToScrub { foldToScrub = next.foldToScrub }
             if next.usesArtworkAccent != usesArtworkAccent { usesArtworkAccent = next.usesArtworkAccent }
         }
     }
@@ -659,8 +687,9 @@ final class AppModel {
             clearArtwork()
             return
         }
+        guard !Task.isCancelled else { return }
         guard let image else {
-            if !Task.isCancelled, player.current?.thumbnail == url { clearArtwork() }
+            if player.current?.thumbnail == url { clearArtwork() }
             return
         }
         let colours = await ArtworkColours.of(image)
@@ -1007,5 +1036,12 @@ private nonisolated struct MirroredSettings: Equatable, Sendable {
     let muted: Bool
     let lyricsRomanisation: Bool
     let lyricsTranslation: LyricsTranslation
+    let youtubeHistory: Bool
+    let showsHomeChips: Bool
+    let shuffle: ShuffleMode
+    let repeatMode: RepeatMode
+    let ratingButtons: Bool
+    let automix: Bool
+    let foldToScrub: Bool
     let usesArtworkAccent: Bool
 }

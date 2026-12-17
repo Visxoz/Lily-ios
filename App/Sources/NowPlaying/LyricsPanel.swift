@@ -330,7 +330,7 @@ private struct LyricsLines: View {
         }
         .background {
             if synced {
-                LyricClock(lyrics: lyrics, offset: offset, seekHold: seekHold) { line in
+                MarkerClock(rows: .lyrics(lyrics, offset: offset), seekHold: seekHold) { line in
                     // checked here since @State reads live, the clock's task only sees a stale copy
                     guard line != current else { return }
                     current = line
@@ -383,68 +383,6 @@ private struct LyricsLines: View {
     }
 }
 
-/// Sleeps to the next line's timestamp instead of polling SwiftUI at 20 Hz, resting while paused or unseen
-private struct LyricClock: View {
-    private nonisolated struct Key: Equatable {
-        let lyrics: Lyrics
-        let offset: Double
-        let playing: Bool
-        let speed: Double
-        let seek: Seek
-        let presentations: Int
-        let paused: Bool
-    }
-
-    let lyrics: Lyrics
-    let offset: Double
-    let seekHold: SeekHold
-    let changed: (Int?) -> Void
-
-    @Environment(AppModel.self) private var app
-    @Environment(\.offPage) private var offPage
-    @Environment(\.scenePhase) private var scenePhase
-
-    var body: some View {
-        let player = app.player
-        let key = Key(
-            lyrics: lyrics, offset: offset, playing: player.isPlaying, speed: player.playbackSpeed,
-            seek: player.lastSeek, presentations: player.presentations, paused: offPage || scenePhase == .background
-        )
-        Color.clear
-            .onChange(of: player.lastSeek) { _, seek in
-                seekHold.record(seek: seek, presentation: player.presentations)
-                changed(lyrics.lineIndex(at: seek.to, offset: offset))
-            }
-            .onChange(of: player.isPlaying) { _, playing in
-                if playing { seekHold.resumed() }
-            }
-            .onChange(of: player.presentations) { seekHold.reset(for: player) }
-            .task(id: key) {
-                if !key.playing || key.paused {
-                    changed(lyrics.lineIndex(at: seekHold.time(for: player), offset: offset))
-                    return
-                }
-                while !Task.isCancelled {
-                    let now = seekHold.time(for: player)
-                    let line = lyrics.lineIndex(at: now, offset: offset)
-                    changed(line)
-                    let next = (line ?? -1) + 1
-                    let wait: Double = if next < lyrics.starts.count {
-                        // Capped at 0.25 s so silence skips, stalls or Cast drift stay tight without polling views
-                        min(max((lyrics.starts[next] + offset - now) / max(key.speed, 0.25), 0.008), 0.25)
-                    } else {
-                        0.5
-                    }
-                    do {
-                        try await Task.sleep(for: .seconds(wait))
-                    } catch {
-                        return
-                    }
-                }
-            }
-    }
-}
-
 private struct LyricLine: View, Equatable {
     let text: String
     /// Filled in as sung on the line being sung word by word, empty on the others
@@ -481,7 +419,10 @@ private struct LyricLine: View, Equatable {
                     // Only the lit break fills, and without motion it simply lights
                     Group {
                         if lit, !reduceMotion {
-                            InterludeDotsView(interlude: interlude, offset: offset, seekHold: seekHold)
+                            let span = interlude.upperBound - interlude.lowerBound
+                            LyricFillClock(end: interlude.upperBound, offset: offset, seekHold: seekHold) { time in
+                                InterludeDots(filled: span > 0 ? (time - interlude.lowerBound) / span * 3 : 3)
+                            }
                         } else {
                             InterludeDots(filled: 3)
                         }
@@ -499,10 +440,7 @@ private struct LyricLine: View, Equatable {
                             .foregroundStyle(theme.textSecondary)
                     }
                 } else {
-                    SungLineView(
-                        text: text, words: words, background: background, backgroundWords: backgroundWords,
-                        alignment: edge.horizontal, offset: offset, seekHold: seekHold
-                    )
+                    sung(alignment: edge.horizontal)
                 }
             }
             // Swapped at once as a line starts or ends, so its two forms never stand together mid-fade.
@@ -519,89 +457,27 @@ private struct LyricLine: View, Equatable {
         .contentShape(Rectangle())
     }
 
-    private func extra(_ text: String) -> some View {
-        Text(verbatim: text)
-            .scaledFont(16, weight: .semibold)
-            .foregroundStyle(theme.textSecondary)
-    }
-}
-
-/// Drives word-by-word fill at 30 fps, smooth at half the redraws, and rests once the line's last word finishes
-private struct SungLineView: View {
-    private static let finishGrace = 0.25
-
-    let line: SungText
-    let behind: SungText
-    let hasBackground: Bool
-    let alignment: HorizontalAlignment
-    let offset: Double
-    let end: Double
-    let seekHold: SeekHold
-
-    @Environment(AppModel.self) private var app
-    @Environment(\.theme) private var theme
-    @State private var finished = false
-
-    init(
-        text: String, words: [Lyrics.Word], background: String, backgroundWords: [Lyrics.Word],
-        alignment: HorizontalAlignment, offset: Double, seekHold: SeekHold
-    ) {
+    private func sung(alignment: HorizontalAlignment) -> some View {
         let line = SungText(text, words: words)
         let behind = SungText(background, words: backgroundWords)
-        self.line = line
-        self.behind = behind
-        hasBackground = !background.isEmpty
-        self.alignment = alignment
-        self.offset = offset
-        end = max(line.end, behind.end)
-        self.seekHold = seekHold
-    }
-
-    var body: some View {
-        let cutoff = end + Self.finishGrace
-        Playhead(interval: 1.0 / 30, held: finished, seekHold: seekHold) { time in
-            let at = time - offset
+        return LyricFillClock(end: max(line.end, behind.end), offset: offset, seekHold: seekHold) { at in
             VStack(alignment: alignment, spacing: 4) {
                 line.at(at)
                     .scaledFont(22, weight: .bold)
                     .foregroundStyle(theme.text)
-                if hasBackground {
+                if !background.isEmpty {
                     behind.at(at)
                         .scaledFont(18, weight: .bold)
                         .foregroundStyle(theme.textSecondary)
                 }
             }
-            .onChange(of: at >= cutoff, initial: true) { _, done in finished = done }
         }
-        .onChange(of: app.player.lastSeek) { _, seek in finished = seek.to - offset >= cutoff }
-        .onChange(of: app.player.presentations) { finished = false }
-        .onChange(of: offset) { finished = seekHold.time(for: app.player) - offset >= cutoff }
-        .onChange(of: end) { finished = seekHold.time(for: app.player) - offset >= cutoff }
     }
-}
 
-private struct InterludeDotsView: View {
-    private static let finishGrace = 0.25
-
-    let interlude: Range<Double>
-    let offset: Double
-    let seekHold: SeekHold
-
-    @Environment(AppModel.self) private var app
-    @State private var finished = false
-
-    var body: some View {
-        let span = interlude.upperBound - interlude.lowerBound
-        let cutoff = interlude.upperBound + Self.finishGrace
-        Playhead(interval: 1.0 / 30, held: finished, seekHold: seekHold) { time in
-            let at = time - offset
-            InterludeDots(filled: span > 0 ? (at - interlude.lowerBound) / span * 3 : 3)
-                .onChange(of: at >= cutoff, initial: true) { _, done in finished = done }
-        }
-        .onChange(of: app.player.lastSeek) { _, seek in finished = seek.to - offset >= cutoff }
-        .onChange(of: app.player.presentations) { finished = false }
-        .onChange(of: offset) { finished = seekHold.time(for: app.player) - offset >= cutoff }
-        .onChange(of: interlude) { finished = seekHold.time(for: app.player) - offset >= cutoff }
+    private func extra(_ text: String) -> some View {
+        Text(verbatim: text)
+            .scaledFont(16, weight: .semibold)
+            .foregroundStyle(theme.textSecondary)
     }
 }
 

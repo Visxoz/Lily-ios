@@ -8,22 +8,10 @@ struct PastEdges: ViewModifier {
     @Environment(AppModel.self) private var app
 
     static func shown(in app: AppModel) -> Bool {
-        app.sheet == .nowPlaying || app.nowPlayingShown
+        app.nowPlayingOpening || app.nowPlayingShown
     }
 
     func body(content: Content) -> some View {
         content.padding(.horizontal, Self.shown(in: app) ? -Self.width : 0)
-    }
-}
-
-/// A view of its own so Now Playing opening or closing redraws only the clip.
-struct PastEdgesMask: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        Rectangle()
-            .padding(.vertical, PastEdges.shown(in: app) ? 0 : -PageTint.overscroll)
-            .modifier(PastEdges())
-            .ignoresSafeArea()
     }
 }

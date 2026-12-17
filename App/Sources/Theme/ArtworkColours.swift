@@ -36,7 +36,9 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
             .cropped(to: small.extent.integral)
         guard let output = context.createCGImage(frosted, from: frosted.extent) else { return nil }
         var mean = [UInt8](repeating: 0, count: 4)
-        let average = frosted.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: frosted.extent)])
+        // Average the rendered image rather than re-evaluating the Gaussian blur recipe
+        let rendered = CIImage(cgImage: output)
+        let average = rendered.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: rendered.extent)])
         context.render(
             average, toBitmap: &mean, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8,
             colorSpace: CGColorSpace(name: CGColorSpace.sRGB)

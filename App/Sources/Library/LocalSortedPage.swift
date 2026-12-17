@@ -10,6 +10,7 @@ struct LocalSortedPage: View {
     var sortable = true
 
     @Environment(AppModel.self) private var app
+    @Environment(\.offPage) private var offPage
     @State private var cache = SortCache()
     // Bumped when an off-main sort lands, as the cache itself isn't observed
     @State private var landed = 0
@@ -58,8 +59,8 @@ struct LocalSortedPage: View {
                     }
                 }
             }
-            .task(id: big ? sort.map { SortInput(page: page, sort: $0) } : nil) {
-                guard let sort, big, cache.hit(page, sort) == nil else { return }
+            .task(id: !offPage && big ? sort.map { SortInput(page: page, sort: $0) } : nil) {
+                guard !offPage, let sort, big, cache.hit(page, sort) == nil else { return }
                 let source = page
                 let sorted = await offMain { source.sorted(sort) }
                 guard !Task.isCancelled else { return }
