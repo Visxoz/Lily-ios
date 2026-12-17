@@ -86,7 +86,7 @@ import Testing
         await service.clearAndDisconnect()
     }
 
-    @Test(.timeLimit(.minutes(1))) func lookupWaitsForReadyAndNeverRunsOffline() async throws {
+    @Test(.timeLimit(.minutes(1))) func lookupRunsConcurrentlyWithGatewayHandshakeAndNeverRunsOffline() async throws {
         let factory = DiscordTestHarness.FakeSocketFactory()
         let asked = DiscordTestHarness.AsyncQueue<String>()
         let service = DiscordPresenceService(
@@ -103,17 +103,19 @@ import Testing
         let art = "https://i.ytimg.com/vi/ready/hqdefault.jpg"
         await service.update(track: DiscordTestHarness.sampleTrack(thumbnail: art), preferences: DiscordPreferences(enabled: true))
         let socket = try #require(await factory.nextSocket())
-        await service.applyLatestState()
-        #expect(await service.assetLookup?.url == nil, "no lookup before the gateway is ready")
+        // Wait until HELLO proves TCP/TLS reachability before asking for external assets
+        try? await Task.sleep(for: .milliseconds(25))
+        #expect(await service.assetLookup == nil)
 
         socket.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         _ = await socket.nextSent(op: 2)
-        socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"ready1"}}"#)
+        // Once HELLO arrives, lookup starts concurrently before READY lands
         #expect(try await asked.next() == art)
+        socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"ready1"}}"#)
         let withArt = try #require(await socket.nextSent(op: 3))
-        #expect(withArt["d", "activities"][0]["assets", "large_image"].string == "mp:external/ready", "READY's first frame waits for the artwork")
+        #expect(withArt["d", "activities"][0]["assets", "large_image"].string == "mp:external/ready")
 
-        // Once the gateway is down, a new track looks nothing up until READY comes again
+        // Once the gateway is down, a new track looks nothing up while disconnected
         await service.clearAndDisconnect()
         await service.update(
             track: DiscordTestHarness.sampleTrack(id: "bbbbbbbbbbb", thumbnail: "https://i.ytimg.com/vi/offline/hqdefault.jpg"),
@@ -123,6 +125,60 @@ import Testing
         #expect(await service.state != .connected)
         #expect(await service.assetLookup?.url == nil)
         await service.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func assetCachePersistsAcrossRelaunchAndClearsOnSignOut() async throws {
+        let cacheURL = URL.temporaryDirectory.appending(path: "discord-assets-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: cacheURL) }
+        let art = "https://i.ytimg.com/vi/persisted/hqdefault.jpg"
+
+        let factory1 = DiscordTestHarness.FakeSocketFactory()
+        let lookups1 = Mutex(0)
+        let service1 = DiscordPresenceService(
+            socketFactory: factory1,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            lookUpAsset: { _, _ in
+                lookups1.withLock { $0 += 1 }
+                return .resolved("mp:external/persisted")
+            },
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig(),
+            assetCacheURL: cacheURL
+        )
+        let s1 = try await connect(service1, factory1, track: DiscordTestHarness.sampleTrack(thumbnail: art))
+        let first = try #require(await s1.nextSent(op: 3))
+        #expect(first["d", "activities"][0]["assets", "large_image"].string == "mp:external/persisted")
+        let firstLookups = lookups1.withLock { $0 }
+        #expect(firstLookups == 1)
+        await service1.assetCacheSaveTask?.value
+        await service1.clearAndDisconnect()
+
+        // A relaunch with the same cache file and account reuses the key with zero external-assets requests
+        let factory2 = DiscordTestHarness.FakeSocketFactory()
+        let lookups2 = Mutex(0)
+        let service2 = DiscordPresenceService(
+            socketFactory: factory2,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            revokeOAuth: { _ in },
+            lookUpAsset: { _, _ in
+                lookups2.withLock { $0 += 1 }
+                return .resolved("mp:external/unexpected")
+            },
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig(),
+            assetCacheURL: cacheURL
+        )
+        let s2 = try await connect(service2, factory2, track: DiscordTestHarness.sampleTrack(thumbnail: art))
+        let second = try #require(await s2.nextSent(op: 3))
+        #expect(second["d", "activities"][0]["assets", "large_image"].string == "mp:external/persisted")
+        let secondLookups = lookups2.withLock { $0 }
+        #expect(secondLookups == 0)
+
+        await service2.signOut()
+        await service2.assetCacheSaveTask?.value
+        #expect(!FileManager.default.fileExists(atPath: cacheURL.path(percentEncoded: false)))
     }
 
     @Test(.timeLimit(.minutes(1))) func unusableArtIsRememberedPerURLWithoutBlockingOthers() async throws {
@@ -987,5 +1043,136 @@ import Testing
         #expect(user2.username == "second")
         #expect(saved.withLock { $0?.accessToken } == "acc.2")
         await service.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func readyOnFreshConnectionClearsTransientFailureCooldownButKeepsRateLimit() async throws {
+        // 1. Transient failure cooldown clears when READY lands on a fresh connection
+        let failFactory = DiscordTestHarness.FakeSocketFactory()
+        let failCalls = Mutex(0)
+        let failAsked = DiscordTestHarness.AsyncQueue<String>()
+        let failService = DiscordPresenceService(
+            socketFactory: failFactory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            lookUpAsset: { url, _ in
+                failAsked.push(url)
+                let call = failCalls.withLock { $0 += 1; return $0 }
+                return call == 1 ? .failed : .resolved("mp:external/recovered")
+            },
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig()
+        )
+        let art = "https://i.ytimg.com/vi/blip/hqdefault.jpg"
+        let s1 = try await connect(failService, failFactory, track: DiscordTestHarness.sampleTrack(thumbnail: art))
+        #expect(try await failAsked.next() == art)
+        #expect(await retryIsWaiting(failService))
+
+        // Close 1000 forces a fresh IDENTIFY to READY instead of RESUME
+        s1.failWithClose(1000)
+        let s2 = try #require(await failFactory.nextSocket())
+        s2.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        _ = await s2.nextSent(op: 2)
+        s2.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fresh1"}}"#)
+        #expect(try await failAsked.next() == art, "fresh READY must clear a transient failure cooldown")
+        let recovered = try #require(await s2.nextSent(op: 3))
+        #expect(recovered["d", "activities"][0]["assets", "large_image"].string == "mp:external/recovered")
+        await failService.clearAndDisconnect()
+
+        // 2. Rate-limit cooldown stays intact even after a fresh READY
+        let limitFactory = DiscordTestHarness.FakeSocketFactory()
+        let limitCalls = Mutex(0)
+        let limitAsked = DiscordTestHarness.AsyncQueue<String>()
+        let limitService = DiscordPresenceService(
+            socketFactory: limitFactory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            lookUpAsset: { url, _ in
+                limitAsked.push(url)
+                limitCalls.withLock { $0 += 1 }
+                return .rateLimited(.seconds(120))
+            },
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig()
+        )
+        let r1 = try await connect(limitService, limitFactory, track: DiscordTestHarness.sampleTrack(thumbnail: art))
+        #expect(try await limitAsked.next() == art)
+        #expect(await retryIsWaiting(limitService))
+
+        r1.failWithClose(1000)
+        let r2 = try #require(await limitFactory.nextSocket())
+        r2.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
+        _ = await r2.nextSent(op: 2)
+        r2.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fresh2"}}"#)
+        #expect(await DiscordTestHarness.waitForState(.connected, on: limitService))
+        #expect(await retryIsWaiting(limitService))
+        let totalLimitCalls = limitCalls.withLock { $0 }
+        #expect(totalLimitCalls == 1, "fresh READY must not bypass an active rate-limit cooldown")
+        await limitService.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func secondUnauthorisedAfterUsedRefreshStaysTransientInsteadOfRefusing() async throws {
+        let factory = DiscordTestHarness.FakeSocketFactory()
+        let asked = DiscordTestHarness.AsyncQueue<String>()
+        let refreshes = Mutex(0)
+        let firstArt = "https://i.ytimg.com/vi/first401/hqdefault.jpg"
+        let secondArt = "https://i.ytimg.com/vi/second401/hqdefault.jpg"
+        let service = DiscordPresenceService(
+            socketFactory: factory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            refreshOAuth: { _ in
+                refreshes.withLock { $0 += 1 }
+                return DiscordTokenResponse(accessToken: "new.tok", refreshToken: "ref.2", expiresIn: 604_800)
+            },
+            revokeOAuth: { _ in },
+            lookUpAsset: { url, token in
+                asked.push("\(token) \(url)")
+                if url == firstArt {
+                    return token == "new.tok" ? .resolved("mp:external/first") : .unauthorised
+                }
+                return .unauthorised
+            },
+            loadSession: { DiscordTestHarness.sampleSession(accessToken: "old.tok", refreshToken: "ref.1") },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig()
+        )
+        let socket = try await connect(service, factory, track: DiscordTestHarness.sampleTrack(thumbnail: firstArt))
+        #expect(try await asked.next() == "old.tok \(firstArt)")
+        #expect(try await asked.next() == "new.tok \(firstArt)")
+        let firstFrame = try #require(await socket.nextSent(op: 3))
+        #expect(firstFrame["d", "activities"][0]["assets", "large_image"].string == "mp:external/first")
+        #expect(await service.assetCache.usedRefresh)
+
+        // A later 401 after usedRefresh is spent must stay transient rather than disabling artwork permanently
+        await service.update(
+            track: DiscordTestHarness.sampleTrack(id: "bbbbbbbbbbb", title: "Later", thumbnail: secondArt),
+            preferences: DiscordPreferences(enabled: true)
+        )
+        #expect(try await asked.next() == "new.tok \(secondArt)")
+        #expect(await retryIsWaiting(service))
+        #expect(await service.assetCache.refused == false)
+        let refreshCount = refreshes.withLock { $0 }
+        #expect(refreshCount == 1)
+        await service.clearAndDisconnect()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func sceneDidChangeRespectsMaxPauseWaitCap() async throws {
+        let factory = DiscordTestHarness.FakeSocketFactory()
+        let service = DiscordPresenceService(
+            socketFactory: factory,
+            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
+            loadSession: { DiscordTestHarness.sampleSession() },
+            saveSession: { _ in },
+            config: DiscordTestHarness.fastConfig(pauseGraceForeground: .seconds(30), pauseGraceBackground: .seconds(15))
+        )
+        let prefs = DiscordPreferences(enabled: true, showWhenPaused: true)
+        let socket = try await connect(service, factory, track: DiscordTestHarness.sampleTrack(playing: true))
+        _ = await socket.nextSent(op: 3)
+        await service.update(track: DiscordTestHarness.sampleTrack(playing: false), preferences: prefs)
+
+        let started = ContinuousClock.now
+        await service.sceneDidChange(active: false, maxPauseWait: .milliseconds(30))
+        #expect(ContinuousClock.now - started < .milliseconds(500), "must flush before background assertion expires")
+        #expect(await service.state == .idle)
+        #expect(socket.closedCodes.contains(1000))
     }
 }

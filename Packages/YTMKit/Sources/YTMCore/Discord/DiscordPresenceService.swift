@@ -58,7 +58,7 @@ public actor DiscordPresenceService {
         let status: DiscordStatus
     }
 
-    public static let shared = DiscordPresenceService(writesSessionHint: true)
+    public static let shared = DiscordPresenceService(assetCacheURL: defaultAssetCacheURL, writesSessionHint: true)
     static let applicationID = "1580443928241504298"
     static let callbackScheme = "lily-auth"
     static let redirectURI = "lily-auth://discord/callback"
@@ -66,6 +66,9 @@ public actor DiscordPresenceService {
     static let log = Logger(subsystem: "Lily", category: "Discord")
     private static let keychainKey = "discord.session"
     private static let sessionHintKey = "lily.discord.hasSession"
+    private static let defaultAssetCacheURL = URL.cachesDirectory
+        .appending(path: "Lily", directoryHint: .isDirectory)
+        .appending(path: "discord-assets.json", directoryHint: .notDirectory)
 
     /// Cheap UserDefaults mirror of whether Keychain holds a session so cold launch skips Mach IPC when signed out
     public nonisolated static var hasStoredSessionHint: Bool {
@@ -92,6 +95,7 @@ public actor DiscordPresenceService {
 
     private let loadSessionState: @Sendable () -> SessionLoad
     private let saveSession: @Sendable (Session?) -> Void
+    let assetCacheURL: URL?
     private let writesSessionHint: Bool
     let now: @Sendable () -> Date
     let monotonicNow: @Sendable () -> ContinuousClock.Instant
@@ -118,6 +122,8 @@ public actor DiscordPresenceService {
     var pauseGraceExpired = false
 
     var assetCache = DiscordAssetCache()
+    var assetCacheLoaded = false
+    var assetCacheSaveTask: Task<Void, Never>?
     /// Cached validated artwork URL for the last thumbnail so pause, seek and settings changes skip URL parsing
     private var cachedArtworkSource: String?
     private var cachedArtworkURL: String?
@@ -195,6 +201,7 @@ public actor DiscordPresenceService {
         now: @escaping @Sendable () -> Date = { .now },
         monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         config: Config = .live,
+        assetCacheURL: URL? = nil,
         writesSessionHint: Bool = false
     ) {
         self.socketFactory = socketFactory
@@ -216,6 +223,7 @@ public actor DiscordPresenceService {
             }
         }
         self.saveSession = saveSession
+        self.assetCacheURL = assetCacheURL
         self.writesSessionHint = writesSessionHint
         self.now = now
         self.monotonicNow = monotonicNow
@@ -238,6 +246,7 @@ public actor DiscordPresenceService {
         backgroundWaitTask?.cancel()
         refreshTask?.cancel()
         assetLookup?.task.cancel()
+        assetCacheSaveTask?.cancel()
         activeSocket?.close(code: 1000)
         networkWatcher.stop()
         stateContinuation.finish()
@@ -304,7 +313,7 @@ public actor DiscordPresenceService {
         settingsTask = Task { [weak self] in await self?.applyLatestState() }
     }
 
-    public func sceneDidChange(active: Bool) async {
+    public func sceneDidChange(active: Bool, maxPauseWait: Duration? = nil) async {
         // Drop cancelled background handoffs so an older task can't flip isSceneActive after foregrounding
         guard active || !Task.isCancelled else { return }
         ensureLoaded()
@@ -332,7 +341,7 @@ public actor DiscordPresenceService {
         if !needsActiveConnection || gaveUp {
             stopNetworkWatcher()
         }
-        await waitForBackgroundPauseFlush()
+        await waitForBackgroundPauseFlush(maxWait: maxPauseWait)
     }
 
     public func retry() {
@@ -392,12 +401,49 @@ public actor DiscordPresenceService {
             loadedSession = true
             session = found
             updateSessionHint(found != nil)
-            if found != nil, connectionState == .signedOut {
-                setState(.idle)
+            if let found {
+                loadPersistedAssetsIfNeeded(for: found.user.id)
+                if connectionState == .signedOut {
+                    setState(.idle)
+                }
             }
         case .unavailable:
             // Leave loadedSession false and keep the hint intact so an unlocked retry finds the session
             break
+        }
+    }
+
+    func loadPersistedAssetsIfNeeded(for accountID: String) {
+        guard !assetCacheLoaded, let url = assetCacheURL else { return }
+        assetCacheLoaded = true
+        guard let data = try? Data(contentsOf: url),
+              let persisted = try? JSONDecoder().decode(DiscordAssetCache.Persisted.self, from: data)
+        else { return }
+        assetCache.load(persisted, for: accountID, now: now())
+    }
+
+    func persistAssetCache() {
+        guard let url = assetCacheURL, let accountID = session?.user.id else { return }
+        let snapshot = assetCache.persisted(for: accountID, now: now())
+        let previous = assetCacheSaveTask
+        previous?.cancel()
+        assetCacheSaveTask = Task.detached(priority: .utility) {
+            await previous?.value
+            guard !Task.isCancelled, let data = try? JSONEncoder().encode(snapshot) else { return }
+            url.save(data, log: DiscordPresenceService.log)
+        }
+    }
+
+    func removePersistedAssetCache() {
+        let previous = assetCacheSaveTask
+        previous?.cancel()
+        guard let url = assetCacheURL else {
+            assetCacheSaveTask = nil
+            return
+        }
+        assetCacheSaveTask = Task.detached(priority: .utility) {
+            await previous?.value
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

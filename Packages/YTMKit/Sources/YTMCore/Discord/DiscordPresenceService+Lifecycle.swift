@@ -64,11 +64,12 @@ extension DiscordPresenceService {
         await applyLatestState()
     }
 
-    func waitForBackgroundPauseFlush() async {
+    func waitForBackgroundPauseFlush(maxWait: Duration? = nil) async {
         updatePauseGraceTimer()
         let isActiveSession = hasActiveGateway || connectionState == .connected || connectionState == .connecting
         guard session != nil, isActiveSession, latestTrack?.isPlaying != true else { return }
-        let waitDuration = remainingPauseGrace()
+        let grace = remainingPauseGrace()
+        let waitDuration = maxWait.map { min(grace, max(.zero, $0)) } ?? grace
         let shouldFlushNow = !latestPreferences.enabled || !latestPreferences.showWhenPaused
             || pauseGraceExpired || !isEligiblePausedTrack || waitDuration <= .zero
         if shouldFlushNow {
@@ -199,6 +200,7 @@ extension DiscordPresenceService {
         lastSequence = nil
         lastSentActivity = nil
         lastSentStatus = nil
+        heartbeatInterval = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         backoffSleepTask?.cancel()
@@ -228,6 +230,8 @@ extension DiscordPresenceService {
         // Keys and a refusal belong to the account that asked, so a new sign-in starts afresh
         cancelArtworkLookup()
         assetCache = DiscordAssetCache()
+        assetCacheLoaded = false
+        removePersistedAssetCache()
     }
 
     func resetFailureState() {

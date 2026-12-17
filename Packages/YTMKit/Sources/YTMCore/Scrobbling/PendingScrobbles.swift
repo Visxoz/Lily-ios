@@ -10,16 +10,26 @@ extension ScrobbleService {
         /// The account the plays were heard under, so they never go to another that connects after its access was
         /// revoked.
         private(set) var account: String?
+        /// Only one batch goes out at a time, after a relaunch everything still on disk needs sending
+        private var inFlight = 0
+        private enum CodingKeys: String, CodingKey {
+            case plays, account
+        }
 
         var isEmpty: Bool { plays.isEmpty }
 
         mutating func push(_ play: Play) {
-            if plays.count >= Self.limit { plays.removeFirst(plays.count - Self.limit + 1) }
+            if plays.count >= Self.limit {
+                let dropped = plays.count - Self.limit + 1
+                plays.removeFirst(dropped)
+                inFlight = max(0, inFlight - dropped)
+            }
             plays.append(play)
         }
 
         mutating func clear() {
             plays.removeAll()
+            inFlight = 0
         }
 
         /// Drops any plays heard under another account.
@@ -29,13 +39,15 @@ extension ScrobbleService {
             self.account = account
         }
 
-        func batch(one: Bool) -> [Play] {
-            Array(plays.prefix(one ? 1 : Self.batchSize))
+        mutating func beginBatch(one: Bool) -> [Play] {
+            inFlight = min(plays.count, one ? 1 : Self.batchSize)
+            return Array(plays.prefix(inFlight))
         }
 
-        /// Drops `sent` from the front, less any the limit dropped while they were on their way.
-        mutating func remove(_ sent: [Play]) {
-            plays.removeFirst(plays.prefix(while: sent.contains).count)
+        /// Two plays can have identical details, only the ones we actually sent can go
+        mutating func finishBatch() {
+            plays.removeFirst(inFlight)
+            inFlight = 0
         }
     }
 }

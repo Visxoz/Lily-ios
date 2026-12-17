@@ -135,6 +135,8 @@ enum DiscordAPI {
 /// Resolved artwork keys and when to stop asking, isolated by the presence actor so applies never await it
 struct DiscordAssetCache {
     static let failureCooldown: Duration = .seconds(60)
+    static let entryTTL: TimeInterval = 7 * 24 * 60 * 60
+    static let limit = 256
 
     /// What a frame may carry for some art, its key, text alone when Discord won't proxy it, or nothing yet
     enum Artwork: Equatable {
@@ -143,17 +145,39 @@ struct DiscordAssetCache {
         case unknown
     }
 
-    /// A nil value marks art Discord definitely can't proxy, so it is never asked about again
-    private var keys = LRUCache<String, String?>(limit: 256)
+    struct Entry: Equatable, Sendable {
+        let key: String?
+        let storedAt: Date
+    }
+
+    struct PersistedEntry: Codable, Equatable, Sendable {
+        let url: String
+        let key: String?
+        let storedAt: Date
+    }
+
+    struct Persisted: Codable, Equatable, Sendable {
+        let accountID: String?
+        let entries: [PersistedEntry]
+    }
+
+    /// A nil key marks art Discord definitely can't proxy, so it is never asked about again until TTL
+    private var keys = LRUCache<String, Entry>(limit: limit)
     /// One refusal means Discord declines this client, so asking again per song only spends requests
     private(set) var refused = false
     /// Token rotations churn the Keychain and risk invalid_grant, so lookups get one successful one per session
     var usedRefresh = false
     private var coolingUntil: ContinuousClock.Instant?
+    private var cooldownIsRateLimit = false
+    private var cooldownSocketID: UInt64?
 
-    mutating func artwork(for url: String) -> Artwork {
+    mutating func artwork(for url: String, now: Date = .now) -> Artwork {
         guard let entry = keys.value(for: url) else { return refused ? .textOnly : .unknown }
-        return entry.map(Artwork.key) ?? .textOnly
+        guard Self.isFresh(entry.storedAt, now: now) else {
+            keys.remove(url)
+            return refused ? .textOnly : .unknown
+        }
+        return entry.key.map(Artwork.key) ?? .textOnly
     }
 
     /// When the next lookup may start, or nil if it may start now
@@ -161,21 +185,71 @@ struct DiscordAssetCache {
         coolingUntil.flatMap { $0 > now ? $0 : nil }
     }
 
-    mutating func record(_ result: DiscordAPI.AssetLookup, for url: String, at now: ContinuousClock.Instant) {
+    /// Drops a transient failure cooldown carried over from an earlier connection while keeping rate limits
+    mutating func clearFailureCooldown(forSocket socketID: UInt64) {
+        guard !cooldownIsRateLimit, cooldownSocketID != socketID else { return }
+        coolingUntil = nil
+        cooldownSocketID = nil
+    }
+
+    /// Returns true when the cached key map changed and should be persisted to disk
+    @discardableResult
+    mutating func record(
+        _ result: DiscordAPI.AssetLookup, for url: String, at now: ContinuousClock.Instant, wallNow: Date = .now,
+        socketID: UInt64? = nil
+    ) -> Bool {
         switch result {
         case .resolved(let key):
-            keys.set(key, for: url)
+            keys.set(Entry(key: key, storedAt: wallNow), for: url)
+            return true
         case .unusable:
-            keys.set(nil, for: url)
+            keys.set(Entry(key: nil, storedAt: wallNow), for: url)
+            return true
         case .unauthorised:
             refuse(status: 401)
+            return false
         case .refused:
             refuse(status: 403)
+            return false
         case .rateLimited(let wait):
             coolingUntil = now + wait
+            cooldownIsRateLimit = true
+            cooldownSocketID = socketID
+            return false
         case .failed:
             coolingUntil = now + Self.failureCooldown
+            cooldownIsRateLimit = false
+            cooldownSocketID = socketID
+            return false
         }
+    }
+
+    func persisted(for accountID: String?, now: Date = .now) -> Persisted {
+        var entries: [PersistedEntry] = []
+        entries.reserveCapacity(keys.count)
+        keys.forEach { url, entry in
+            guard Self.isFresh(entry.storedAt, now: now) else { return }
+            entries.append(PersistedEntry(url: url, key: entry.key, storedAt: entry.storedAt))
+        }
+        return Persisted(accountID: accountID, entries: entries)
+    }
+
+    mutating func load(_ persisted: Persisted, for accountID: String?, now: Date = .now) {
+        guard persisted.accountID == accountID else { return }
+        for item in persisted.entries.suffix(Self.limit) {
+            guard Self.isFresh(item.storedAt, now: now) else { continue }
+            if let key = item.key, !Self.isValidStoredKey(key) { continue }
+            keys.set(Entry(key: item.key, storedAt: item.storedAt), for: item.url)
+        }
+    }
+
+    private static func isFresh(_ storedAt: Date, now: Date) -> Bool {
+        (0..<entryTTL).contains(now.timeIntervalSince(storedAt))
+    }
+
+    private static func isValidStoredKey(_ key: String) -> Bool {
+        guard key.hasPrefix("mp:") else { return false }
+        return DiscordActivity.assetKey(String(key.dropFirst(3))) == key
     }
 
     private mutating func refuse(status: Int) {

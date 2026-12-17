@@ -1,4 +1,6 @@
 import Foundation
+import Network
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -134,5 +136,82 @@ import Testing
         #expect(try CastSession.adopts(status(5, "BUFFERING"), superseded: 4), "the new song")
         #expect(try CastSession.adopts(status(4, "PLAYING"), superseded: 4), "a receiver reusing the id")
         #expect(try CastSession.adopts(status(4, "IDLE"), superseded: nil))
+    }
+
+    @Test func teardownWaitReturnsPromptlyOnCompletionAndBoundsStalledConnections() async {
+        let completed = await CastSession.waitForTeardown(timeout: .seconds(1)) { done in
+            Task {
+                try? await Task.sleep(for: .milliseconds(10))
+                done()
+            }
+        }
+        #expect(completed)
+
+        let started = ContinuousClock.now
+        let timedOut = await CastSession.waitForTeardown(timeout: .milliseconds(50)) { _ in }
+        #expect(!timedOut)
+        #expect(ContinuousClock.now - started >= .milliseconds(40))
+    }
+
+    @Test func teardownFromCancelledTaskStillEnqueuesAndWaitsWhenStoppingApp() async {
+        // stoppingApp == true ignores caller cancellation so STOP and CLOSE still flush within the bound
+        let enqueuedStopping = Mutex(false)
+        let stoppingTask = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await CastSession.waitForTeardown(timeout: .milliseconds(200), ignoreCancellation: true) { done in
+                enqueuedStopping.withLock { $0 = true }
+                Task.detached {
+                    try? await Task.sleep(for: .milliseconds(25))
+                    done()
+                }
+            }
+        }
+        let flushed = await stoppingTask.value
+        let didEnqueueStopping = enqueuedStopping.withLock { $0 }
+        #expect(didEnqueueStopping)
+        #expect(flushed, "stoppingApp teardown must wait out the flush even from a cancelled task")
+
+        // stoppingApp == false still enqueues frames before exiting promptly on cancellation
+        let enqueuedPassive = Mutex(false)
+        let passiveTask = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await CastSession.waitForTeardown(timeout: .seconds(1), ignoreCancellation: false) { _ in
+                enqueuedPassive.withLock { $0 = true }
+            }
+        }
+        let passiveStarted = ContinuousClock.now
+        let passiveResult = await passiveTask.value
+        let didEnqueuePassive = enqueuedPassive.withLock { $0 }
+        #expect(didEnqueuePassive)
+        #expect(!passiveResult)
+        #expect(ContinuousClock.now - passiveStarted < .milliseconds(200))
+    }
+
+    @Test func closedSessionRefusesCommandsWithoutHangingInAsked() async {
+        let connection = NWConnection(host: .ipv4(.loopback), port: 8009, using: .tcp)
+        let session = CastSession(connection, rejoining: nil)
+        // Populate transport and mediaSession so commands would otherwise enqueue requests and wait in asked
+        let receiverStatus = CastMessage(
+            source: CastMessage.receiver, destination: CastMessage.sender,
+            namespace: CastMessage.Namespace.receiver,
+            payload: #"{"type":"RECEIVER_STATUS","status":{"applications":[{"appId":"CC1AD845","sessionId":"s-1","transportId":"web-1"}]}}"#
+        )
+        let mediaStatus = CastMessage(
+            source: "web-1", destination: CastMessage.sender,
+            namespace: CastMessage.Namespace.media,
+            payload: #"{"type":"MEDIA_STATUS","status":[{"mediaSessionId":4,"playerState":"PLAYING","currentTime":0}]}"#
+        )
+        await session.handle(receiverStatus)
+        await session.handle(mediaStatus)
+        await session.close(stoppingApp: false)
+
+        let started = ContinuousClock.now
+        let ids = await session.itemIDs()
+        #expect(ids == nil)
+        #expect(ContinuousClock.now - started < .milliseconds(500), "itemIDs on a closed session must not hang until replyWait")
+        #expect(await session.append([]) == false)
+        #expect(await session.remove([1]) == false)
+        #expect(await session.jump(to: 1, from: 0) == false)
+        await session.setVolume(CastVolume(level: 0.5, muted: false))
     }
 }

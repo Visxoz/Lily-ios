@@ -54,7 +54,7 @@ extension DiscordPresenceService {
     /// Carries the artwork once its key is cached, until a lookup answers for it the activity is marked as awaiting it
     private func buildDesiredActivity() -> (DiscordActivity?, Bool) {
         guard let track = presentableTrack else { return (nil, false) }
-        let artwork = resolvedArtworkURL(for: track.thumbnail).map { assetCache.artwork(for: $0) } ?? .textOnly
+        let artwork = resolvedArtworkURL(for: track.thumbnail).map { assetCache.artwork(for: $0, now: now()) } ?? .textOnly
         let largeImage: String? = if case .key(let key) = artwork { key } else { nil }
         let activity = DiscordActivity.build(
             for: track, preferences: latestPreferences, largeImage: largeImage,
@@ -82,20 +82,21 @@ extension DiscordPresenceService {
         return assetCache.cooldownEnd(at: monotonicNow()) == nil ? .withhold : .send(nil)
     }
 
-    /// Lookups need a live socket and a token the gateway hasn't just had rejected
+    /// Lookups run once HELLO proves the socket is reachable, racing READY instead of waiting on it
     private var canLookUpArtwork: Bool {
-        connectionState == .connected && activeSocket != nil && !gaveUp && rejectedGatewayToken == nil
+        activeSocket != nil && heartbeatInterval != nil && !gaveUp && rejectedGatewayToken == nil
     }
 
     /// Keeps one lookup, or one wait for its cooldown, for the current track's unknown art and cancels any other
     func lookUpMissingArtwork() {
         guard canLookUpArtwork, let url = resolvedArtworkURL(for: presentableTrack?.thumbnail),
-              assetCache.artwork(for: url) == .unknown
+              assetCache.artwork(for: url, now: now()) == .unknown
         else { return cancelArtworkLookup() }
         // A retry whose cooldown has ended starts at once rather than waiting on its sleep
         if let lookup = assetLookup, lookup.url == url, lookup.retryAt.map({ monotonicNow() < $0 }) ?? true { return }
         cancelArtworkLookup()
         let id = assetLookupID
+        let socketID = activeSocketID
         let lookUp = lookUpAsset
         let start = monotonicNow()
         let retryAt = assetCache.cooldownEnd(at: start)
@@ -107,7 +108,7 @@ extension DiscordPresenceService {
             let token: String
             switch await self.ensureFreshAccessToken() {
             case .ready(let current): token = current
-            case let outcome: return await self.finishArtworkLookup(Self.assetFailure(outcome), url: url, id: id)
+            case let outcome: return await self.finishArtworkLookup(Self.assetFailure(outcome), url: url, id: id, socketID: socketID)
             }
             var result = await lookUp(url, token)
             if result == .unauthorised, let outcome = await self.assetTokenReplacing(token, lookupID: id) {
@@ -117,7 +118,7 @@ extension DiscordPresenceService {
                     result = Self.assetFailure(outcome)
                 }
             }
-            await self.finishArtworkLookup(result, url: url, id: id)
+            await self.finishArtworkLookup(result, url: url, id: id, socketID: socketID)
         }
         assetLookup = (url, task, retryAt)
     }
@@ -133,7 +134,8 @@ extension DiscordPresenceService {
     private func assetTokenReplacing(_ rejected: String, lookupID id: UInt64) async -> RefreshOutcome? {
         guard id == assetLookupID, !Task.isCancelled, let current = session else { return nil }
         if current.accessToken != rejected { return .ready(current.accessToken) }
-        guard !assetCache.usedRefresh else { return nil }
+        // Refusing a second refresh is our own cap, so keep the failure transient instead of disabling images
+        guard !assetCache.usedRefresh else { return .transientFailure }
         let outcome = await tokenReplacing(rejected)
         // Only a refresh that produced a token spends the claim, so a failed attempt stays transient
         if case .ready = outcome, id == assetLookupID { assetCache.usedRefresh = true }
@@ -153,11 +155,23 @@ extension DiscordPresenceService {
     }
 
     /// A cancelled or superseded lookup records nothing, any other answer decides the current song's frame
-    private func finishArtworkLookup(_ result: DiscordAPI.AssetLookup, url: String, id: UInt64) async {
+    private func finishArtworkLookup(_ result: DiscordAPI.AssetLookup, url: String, id: UInt64, socketID: UInt64) async {
         guard id == assetLookupID, !Task.isCancelled else { return }
         assetLookup = nil
-        assetCache.record(result, for: url, at: monotonicNow())
+        if assetCache.record(result, for: url, at: monotonicNow(), wallNow: now(), socketID: socketID) {
+            persistAssetCache()
+        }
         await applyLatestState()
+    }
+
+    /// Drops a transient failure cooldown from an earlier socket on a fresh READY so brief reconnect blips don't stall presence
+    func clearAssetFailureCooldown(forSocket socketID: UInt64) {
+        let now = monotonicNow()
+        guard assetCache.cooldownEnd(at: now) != nil else { return }
+        assetCache.clearFailureCooldown(forSocket: socketID)
+        if assetCache.cooldownEnd(at: now) == nil, assetLookup?.retryAt != nil {
+            cancelArtworkLookup()
+        }
     }
 
     func schedulePresenceSend() {

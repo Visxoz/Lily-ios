@@ -138,6 +138,20 @@ import Testing
         #expect(DiscordActivity.artworkURL(from: "https://example.com/art.jpg") == nil)
         let tooLong = "https://i.ytimg.com/" + String(repeating: "a", count: 250)
         #expect(DiscordActivity.artworkURL(from: tooLong) == nil)
+        #expect(
+            DiscordActivity.artworkURL(
+                from: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=-oaymwEcCOADEI4CSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAbc"
+            ) == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        )
+        #expect(
+            DiscordActivity.artworkURL(from: "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg?sqp=abc")
+                == "https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg"
+        )
+        // Non-standard sizes and extra query parameters stay untouched so signed crops never 404
+        let hq720 = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=abc&rs=def"
+        #expect(DiscordActivity.artworkURL(from: hq720) == hq720)
+        let extraParam = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=abc&custom=1"
+        #expect(DiscordActivity.artworkURL(from: extraParam) == extraParam)
     }
 
     @Test func enforcesPrivacyRulesAndPausedState() {
@@ -438,6 +452,44 @@ private final class FakeDiscordURLProtocol: URLProtocol {
         var declined = DiscordAssetCache()
         declined.record(.unauthorised, for: "a", at: start)
         #expect(declined.refused, "a 401 that survives the refresh declines the client too")
+    }
+
+    @Test func assetCachePersistsRoundTripWithTTLExpiryAndAccountIsolation() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let mono = ContinuousClock.now
+        var cache = DiscordAssetCache()
+        let recordedResolved = cache.record(.resolved("mp:external/ok1"), for: "u1", at: mono, wallNow: base)
+        let recordedUnusable = cache.record(.unusable, for: "u2", at: mono, wallNow: base)
+        let recordedFailed = cache.record(.failed, for: "u3", at: mono, wallNow: base)
+        #expect(recordedResolved)
+        #expect(recordedUnusable)
+        #expect(!recordedFailed)
+
+        let saved = cache.persisted(for: "acct-1", now: base.addingTimeInterval(60))
+        let encoded = try JSONEncoder().encode(saved)
+        let decoded = try JSONDecoder().decode(DiscordAssetCache.Persisted.self, from: encoded)
+
+        var restored = DiscordAssetCache()
+        restored.load(decoded, for: "acct-1", now: base.addingTimeInterval(3600))
+        let restoredFirst = restored.artwork(for: "u1", now: base.addingTimeInterval(3600))
+        let restoredSecond = restored.artwork(for: "u2", now: base.addingTimeInterval(3600))
+        #expect(restoredFirst == .key("mp:external/ok1"))
+        #expect(restoredSecond == .textOnly)
+
+        // Different account ignores persisted entries
+        var otherAccount = DiscordAssetCache()
+        otherAccount.load(decoded, for: "acct-2", now: base.addingTimeInterval(60))
+        let otherFirst = otherAccount.artwork(for: "u1", now: base.addingTimeInterval(60))
+        #expect(otherFirst == .unknown)
+
+        // Entries past the 7-day TTL expire on lookup and load
+        let afterTTL = base.addingTimeInterval(DiscordAssetCache.entryTTL + 1)
+        let expiredLookup = restored.artwork(for: "u1", now: afterTTL)
+        #expect(expiredLookup == .unknown)
+        var expiredLoad = DiscordAssetCache()
+        expiredLoad.load(decoded, for: "acct-1", now: afterTTL)
+        let expiredLoaded = expiredLoad.artwork(for: "u1", now: afterTTL)
+        #expect(expiredLoaded == .unknown)
     }
 
     @Test func looksUpExternalAssetsWithHonestHeadersAndMapsStatuses() async throws {

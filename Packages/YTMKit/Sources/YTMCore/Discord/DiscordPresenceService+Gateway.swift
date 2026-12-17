@@ -211,6 +211,10 @@ extension DiscordPresenceService {
                     frame = DiscordGateway.identify(accessToken: accessToken, encoder: gatewayEncoder)
                 }
                 if await !sendFrame(frame, on: socket) { return .failed }
+                // HELLO proves the socket is reachable, so resolve unknown art alongside IDENTIFY
+                if assetCache.cooldownEnd(at: monotonicNow()) == nil {
+                    lookUpMissingArtwork()
+                }
             case .heartbeatRequest:
                 if await !sendFrame(DiscordGateway.heartbeat(seq: lastSequence), on: socket) { return .failed }
             case .heartbeatAck:
@@ -223,7 +227,9 @@ extension DiscordPresenceService {
                 resumeState = DiscordResumeState(sessionID: sessionID, resumeURL: resumeURL, sequence: lastSequence ?? 0)
                 lastSentActivity = nil
                 lastSentStatus = nil
+                clearAssetFailureCooldown(forSocket: socketID)
                 markConnected()
+                lookUpMissingArtwork()
                 if desiredActivity != nil {
                     pendingSend = true
                     await sendPresenceNow(force: true)
@@ -237,6 +243,7 @@ extension DiscordPresenceService {
                     resumeState?.sequence = seq
                 }
                 markConnected()
+                lookUpMissingArtwork()
                 pendingSend = true
                 await sendPresenceNow(force: true)
             case .dispatch(let seq):

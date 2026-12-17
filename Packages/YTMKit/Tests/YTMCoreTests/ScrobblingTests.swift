@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -104,15 +105,16 @@ import Testing
         var pending = ScrobbleService.Pending()
         for n in 0..<limit + 2 { pending.push(play(n)) }
         #expect(pending.plays.count == limit)
-        let batch = pending.batch(one: false)
+        let batch = pending.beginBatch(one: false)
         #expect(batch.count == batchSize)
         #expect(batch.first?.timestamp == 2, "the oldest were dropped")
-        #expect(pending.batch(one: true).count == 1)
 
         // A new play pushes out the oldest while the batch is on its way.
         pending.push(play(limit + 2))
-        pending.remove(batch)
-        #expect(pending.batch(one: true).first?.timestamp == Int64(2 + batchSize), "only the sent plays are gone")
+        pending.finishBatch()
+        let single = pending.beginBatch(one: true)
+        #expect(single.count == 1)
+        #expect(single.first?.timestamp == Int64(2 + batchSize), "only the sent plays are gone")
         // The pushed-out play was one of the batch, so one fewer goes.
         #expect(pending.plays.count == limit - batchSize + 1)
 
@@ -124,11 +126,27 @@ import Testing
         #expect(pending.isEmpty, "another account gets none of them")
     }
 
+    @Test func matchingEntriesPastTheBatchStayQueuedEvenWhenTheLimitDropsAnOlderOne() {
+        var pending = ScrobbleService.Pending()
+        let repeated = play(1)
+        let limit = ScrobbleService.Pending.limit
+        for _ in 0..<limit { pending.push(repeated) }
+        let sent = pending.beginBatch(one: false)
+        pending.push(repeated)
+        pending.finishBatch()
+        #expect(pending.plays.count == limit - sent.count + 1)
+        _ = pending.beginBatch(one: true)
+        pending.finishBatch()
+        #expect(pending.plays.count == limit - sent.count)
+    }
+
     @Test func survivesASaveAndLoad() throws {
         var pending = ScrobbleService.Pending()
         pending.push(play(1))
         pending.hold(for: "a")
-        let loaded = try JSONDecoder().decode(ScrobbleService.Pending.self, from: JSONEncoder().encode(pending))
+        _ = pending.beginBatch(one: false)
+        var loaded = try JSONDecoder().decode(ScrobbleService.Pending.self, from: JSONEncoder().encode(pending))
+        loaded.finishBatch()
         #expect(loaded.plays == pending.plays && loaded.account == "a")
     }
 
@@ -138,5 +156,124 @@ import Testing
         let nowPlaying = try ScrobbleService.prepared(URLRequest(url: url), allowsConstrained: false)
         #expect(scrobble.allowsConstrainedNetworkAccess)
         #expect(!nowPlaying.allowsConstrainedNetworkAccess)
+    }
+
+    @Test func parsesRetryAfterAndListenBrainzRateLimitHeaders() throws {
+        let url = try #require(URL(string: "https://api.listenbrainz.org/1/submit-listens"))
+        let retryAfter = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "12"]))
+        #expect(ScrobbleService.rateLimitDelay(in: retryAfter) == .seconds(12))
+
+        let resetIn = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["X-RateLimit-Reset-In": "7.5"]))
+        #expect(ScrobbleService.rateLimitDelay(in: resetIn) == .milliseconds(7_500))
+
+        let clampedLow = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["X-RateLimit-Reset-In": "0"]))
+        #expect(ScrobbleService.rateLimitDelay(in: clampedLow) == .seconds(1))
+
+        let clampedHigh = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "9999"]))
+        #expect(ScrobbleService.rateLimitDelay(in: clampedHigh) == .seconds(1800))
+
+        let none = try #require(HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: nil))
+        #expect(ScrobbleService.rateLimitDelay(in: none) == nil)
+    }
+
+    private static func recentTracksPage(_ page: Int, total: Int) throws -> JSON {
+        let ts = 1_700_000_000 - page * 100
+        let json = #"""
+        {"recenttracks":{"@attr":{"totalPages":"\#(total)"},"track":[
+          {"name":"Track \#(page)","artist":{"#text":"Artist \#(page)"},"album":{"#text":"Album"},"date":{"uts":"\#(ts)"}}
+        ]}}
+        """#
+        return try JSON(data: Data(json.utf8))
+    }
+
+    @Test func parallelLastFMHistoryPreservesOrderAndBoundsConcurrency() async throws {
+        let total = 7
+        let state = Mutex<(inFlight: Int, maxInFlight: Int, pages: [Int])>((0, 0, []))
+        let progressSeen = Mutex<[(Int, Int)]>([])
+        let history = try await LastFMAPI.scrobbles(
+            progress: { done, all in
+                progressSeen.withLock { $0.append((done, all)) }
+            },
+            pageInterval: .zero
+        ) { page in
+            state.withLock { s in
+                s.inFlight += 1
+                s.maxInFlight = max(s.maxInFlight, s.inFlight)
+                s.pages.append(page)
+            }
+            // Earlier pages sleep slightly longer so completions arrive out of order
+            try await Task.sleep(for: .milliseconds((total - page + 1) * 5))
+            state.withLock { $0.inFlight -= 1 }
+            return try Self.recentTracksPage(page, total: total)
+        }
+        let metrics = state.withLock { $0 }
+        #expect(metrics.maxInFlight <= LastFMAPI.maxPageConcurrency)
+        #expect(metrics.maxInFlight >= 2, "pages after page 1 should overlap")
+        #expect(Set(metrics.pages) == Set(1...total))
+        #expect(history.plays.map { history.songs[$0.song].title } == (1...total).map { "Track \($0)" })
+        let updates = progressSeen.withLock { $0 }
+        #expect(updates.first?.0 == 1 && updates.first?.1 == total)
+        #expect(updates.last?.0 == total && updates.last?.1 == total)
+    }
+
+    @Test func parallelLastFMHistoryBoundsLookaheadWhenEarlyPageStalls() async throws {
+        let total = 20
+        let (releasePage2, finishPage2) = AsyncStream<Void>.makeStream()
+        let (page2Entered, markPage2Entered) = AsyncStream<Void>.makeStream()
+        let launched = Mutex<[Int]>([])
+        let historyTask = Task {
+            try await LastFMAPI.scrobbles(progress: { _, _ in }, pageInterval: .zero) { page in
+                launched.withLock { $0.append(page) }
+                if page == 2 {
+                    markPage2Entered.yield(())
+                    for await _ in releasePage2 {}
+                }
+                return try Self.recentTracksPage(page, total: total)
+            }
+        }
+        var entered = page2Entered.makeAsyncIterator()
+        _ = await entered.next()
+        // Wait for fast pages ahead of stalled page 2 to finish and hit the lookahead cap
+        try await Task.sleep(for: .milliseconds(60))
+        let maxWhileStalled = launched.withLock { $0.max() ?? 0 }
+        #expect(maxWhileStalled - 2 < LastFMAPI.maxPendingLookahead, "stalled page 2 must cap lookahead in pending")
+
+        finishPage2.finish()
+        let history = try await historyTask.value
+        #expect(history.plays.map { history.songs[$0.song].title } == (1...total).map { "Track \($0)" })
+    }
+
+    @Test func parallelLastFMHistoryShares429BackoffAcrossWorkers() async throws {
+        let total = 6
+        let state = Mutex<(hit429At: ContinuousClock.Instant?, page2Hits: Int, after429: [(Int, ContinuousClock.Instant)])>(
+            (nil, 0, [])
+        )
+        let history = try await LastFMAPI.scrobbles(progress: { _, _ in }, pageInterval: .milliseconds(5)) { page in
+            let now = ContinuousClock.now
+            let shouldRateLimit = state.withLock { s -> Bool in
+                if s.hit429At != nil { s.after429.append((page, now)) }
+                if page == 2, s.page2Hits == 0 {
+                    s.page2Hits = 1
+                    s.hit429At = now
+                    return true
+                }
+                return false
+            }
+            if shouldRateLimit {
+                throw ScrobbleService.Failure.rateLimited(.milliseconds(120))
+            }
+            // Brief sleep so page 2's 429 lands before the remaining pages are launched
+            if page >= 3 && page <= 4 { try await Task.sleep(for: .milliseconds(25)) }
+            return try Self.recentTracksPage(page, total: total)
+        }
+        #expect(history.plays.map { history.songs[$0.song].title } == (1...total).map { "Track \($0)" })
+        let snapshot = state.withLock { $0 }
+        let hitAt = try #require(snapshot.hit429At)
+        // Both page 2's retry and newly launched pages 5 and 6 must honour the shared 429 pause
+        let gated = snapshot.after429.filter { $0.0 == 2 || $0.0 >= 5 }
+        #expect(gated.count >= 3)
+        for (page, startedAt) in gated {
+            #expect(startedAt - hitAt >= .milliseconds(90), "page \(page) must wait for shared 429 backoff")
+        }
     }
 }

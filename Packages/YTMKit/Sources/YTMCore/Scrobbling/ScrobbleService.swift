@@ -20,6 +20,10 @@ public actor ScrobbleService {
         case listenBrainz
     }
 
+    typealias Submit = @Sendable (Client, [Play], Session) async throws -> [String]
+    typealias SendNowPlaying = @Sendable (Client, Play, Session) async throws -> Void
+    typealias SendLove = @Sendable (Play, Bool, Session, LastFMAPI.Keys) async throws -> Void
+
     /// Last.fm's token lasts an hour, and signing up first can take a while.
     static let pollEvery = Duration.seconds(3)
     static let pollFor = Duration.seconds(20 * 60)
@@ -38,39 +42,67 @@ public actor ScrobbleService {
     private let file: StoreFile
     private let store: FileStore
     private let writesSessionHint: Bool
+    private let readSession: @Sendable (String) -> Keychain.ReadResult
+    private let submit: Submit
+    private let sendNowPlaying: SendNowPlaying
+    private let sendLove: SendLove
     private nonisolated let connected: Atomic<Bool>
     // Read on first use rather than at launch, so neither the Keychain nor the disk is touched on the main actor
     private var loadedSession = false
     private var storedSession: Session?
     private lazy var pending = loadPending()
     private var sending = false
+    /// Leave the old queue alone until Downloads reports a route or there's a fresh play
+    private var lastRoute: Bool?
+    private var online: Bool { lastRoute != false }
     /// After a refused batch, this many go one by one to find the bad play
     private var singles = 0
     /// Bumped on connect and disconnect, so late replies are ignored
     private var generation: UInt64 = 0
-    private var retry: Task<Void, Never>?
+    private var nowPlayingTask: Task<Void, Never>?
+    private(set) var retry: Task<Void, Never>?
+    private(set) var retryAt: ContinuousClock.Instant?
     private var retryWait = ScrobbleService.retryAfter
+    private(set) var rateLimitedUntil: ContinuousClock.Instant?
+    private let baseRateLimitBackoff: Duration
+    private var rateLimitBackoff: Duration
     private let revoked: AsyncStream<Void>.Continuation
 
     /// Yields when the service revokes access, the account is signed out with its plays kept for when it connects
     /// again, one consumer
     public nonisolated let accessRevoked: AsyncStream<Void>
 
-    /// Sends the plays left from an earlier run, skipping Keychain lookup on cold launch when signed out
-    init(name: String, client: Client?, item: String, file: StoreFile, store: FileStore, writesSessionHint: Bool = false) {
+    /// Check the session even offline so a new play can still go on disk
+    init(
+        name: String, client: Client?, item: String, file: StoreFile, store: FileStore, writesSessionHint: Bool = false,
+        baseRateLimitBackoff: Duration = .seconds(1),
+        readSession: @escaping @Sendable (String) -> Keychain.ReadResult = Keychain.read(for:),
+        submit: @escaping Submit = { try await $0.scrobble($1, session: $2) },
+        sendNowPlaying: @escaping SendNowPlaying = { try await $0.nowPlaying($1, session: $2) },
+        sendLove: @escaping SendLove = { try await LastFMAPI.love($0, $1, session: $2, keys: $3) }
+    ) {
         self.name = name
         self.client = client
         self.item = item
         self.file = file
         self.store = store
         self.writesSessionHint = writesSessionHint
+        self.baseRateLimitBackoff = baseRateLimitBackoff
+        rateLimitBackoff = baseRateLimitBackoff
+        self.readSession = readSession
+        self.submit = submit
+        self.sendNowPlaying = sendNowPlaying
+        self.sendLove = sendLove
         let shouldCheck = client != nil && (!writesSessionHint || Self.hasStoredSessionHint(for: item))
         let knownConnected = client != nil && (!writesSessionHint || Self.storedSessionHintIsTrue(for: item))
         connected = Atomic(knownConnected)
         (accessRevoked, revoked) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-        if shouldCheck {
-            Task { await self.send() }
-        }
+        if shouldCheck { Task { _ = await self.currentSession() } }
+    }
+
+    deinit {
+        retry?.cancel()
+        nowPlayingTask?.cancel()
     }
 
     public var username: String? { currentSession()?.name }
@@ -99,6 +131,10 @@ public actor ScrobbleService {
                 } catch let failure as Failure where ContinuousClock.now < deadline {
                     switch failure {
                     case .notYetAllowed, .failed: break
+                    case .rateLimited(let wait):
+                        try current(generation)
+                        try await Task.sleep(for: min(wait, .seconds(30)))
+                        continue
                     case .signedOut, .rejected, .invalidKeys: throw failure
                     }
                 }
@@ -139,21 +175,36 @@ public actor ScrobbleService {
     }
 
     public func nowPlaying(_ track: Track) async {
-        guard let session = currentSession(), let client, let play = Play(track, at: .now) else { return }
+        // Cancel any previous in-flight status ping so rapid skips leave only the latest track
+        nowPlayingTask?.cancel()
+        nowPlayingTask = nil
+        guard online, let session = currentSession(), let client, let play = Play(track, at: .now) else { return }
         let generation = generation
-        do {
-            try await client.nowPlaying(play, session: session)
-        } catch {
-            failed(error, generation: generation)
+        let sendNowPlaying = self.sendNowPlaying
+        let task = Task { [weak self] in
+            do {
+                try await sendNowPlaying(client, play, session)
+            } catch is CancellationError {
+                return
+            } catch {
+                await self?.failed(error, generation: generation)
+            }
         }
+        nowPlayingTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if nowPlayingTask == task { nowPlayingTask = nil }
     }
 
     /// Last.fm only, sent once and dropped on failure, as a missed love isn't worth a queue
     public func love(_ track: Track, _ loved: Bool) async {
-        guard case .lastFM(let keys) = client, let session = currentSession(), let play = Play(track, at: .now) else { return }
+        guard online, case .lastFM(let keys) = client, let session = currentSession(), let play = Play(track, at: .now) else { return }
         let generation = generation
         do {
-            try await LastFMAPI.love(play, loved, session: session, keys: keys)
+            try await sendLove(play, loved, session, keys)
         } catch {
             failed(error, generation: generation)
         }
@@ -169,7 +220,7 @@ public actor ScrobbleService {
             let error = switch failure {
             case .signedOut: signedOut
             case .invalidKeys: YTMError(.refused, String(localized: "\(name) didn't accept this build's API key."))
-            case .notYetAllowed, .rejected, .failed: YTMError(.network, String(localized: "Last.fm couldn't send your scrobbles. Try again later."))
+            case .notYetAllowed, .rejected, .failed, .rateLimited: YTMError(.network, String(localized: "Last.fm couldn't send your scrobbles. Try again later."))
             }
             throw error
         }
@@ -184,26 +235,53 @@ public actor ScrobbleService {
 
     // MARK: - Sending
 
+    /// Keep every play and any backoff, a request already on its way can still succeed
+    package func setOnline(_ online: Bool) {
+        guard lastRoute != online else { return }
+        lastRoute = online
+        if !online {
+            retry?.cancel()
+            retry = nil
+            nowPlayingTask?.cancel()
+            nowPlayingTask = nil
+        } else if let retryAt {
+            scheduleRetry(at: retryAt)
+        } else if client != nil {
+            send()
+        }
+    }
+
     private func send() {
-        guard !sending, currentSession() != nil, !pending.isEmpty else { return }
-        sending = true
+        guard online, !sending, currentSession() != nil, !pending.isEmpty else { return }
+        // Never bypass an active server rate-limit cooldown when a new scrobble arrives
+        if let rateLimitedUntil {
+            if ContinuousClock.now < rateLimitedUntil {
+                if retry == nil { scheduleRetry(at: rateLimitedUntil) }
+                return
+            }
+            self.rateLimitedUntil = nil
+        }
         retry?.cancel()
         retry = nil
+        nowPlayingTask?.cancel()
+        nowPlayingTask = nil
+        retryAt = nil
+        sending = true
         Task { await drain() }
     }
 
     /// Oldest first, until none are left or the service can't take them for now.
     private func drain() async {
         defer { sending = false }
-        while let session = currentSession(), let client, !pending.isEmpty {
+        while online, let session = currentSession(), let client, !pending.isEmpty {
             let generation = generation
-            let batch = pending.batch(one: singles > 0)
+            let batch = pending.beginBatch(one: singles > 0)
             var wait = false
             do {
-                for reason in try await client.scrobble(batch, session: session) {
+                for reason in try await submit(client, batch, session) {
                     Self.log.warning("\(self.name, privacy: .public) ignored a play, \(reason, privacy: .private)")
                 }
-                if generation == self.generation { sent(batch) }
+                if generation == self.generation { sent() }
             } catch Failure.rejected(let message) where generation == self.generation {
                 if batch.count > 1 {
                     // One play spoils a batch, so send one by one to find and drop it alone
@@ -211,9 +289,13 @@ public actor ScrobbleService {
                 } else {
                     // Waits before the next, so a refusal that isn't about the play costs a play a minute, not all
                     Self.log.warning("\(self.name, privacy: .public) refused a play, \(message, privacy: .private)")
-                    sent(batch)
+                    sent()
                     wait = true
                 }
+            } catch Failure.rateLimited(let wait) where generation == self.generation {
+                failed(Failure.rateLimited(wait), generation: generation)
+                retryLater(after: wait)
+                return
             } catch {
                 failed(error, generation: generation)
                 // An earlier account's reply goes straight on to the plays behind it, a revoked account waits for nothing
@@ -226,25 +308,54 @@ public actor ScrobbleService {
         }
     }
 
-    /// Drops `batch`, which the service has taken or refused. Saved only here, so a pass that changes nothing, as
-    /// offline, rewrites nothing.
-    private func sent(_ batch: [Play]) {
-        pending.remove(batch)
+    /// Only a batch the service has taken or refused changes the file
+    private func sent() {
+        pending.finishBatch()
         singles = max(singles - 1, 0)
         retryWait = Self.retryAfter
+        rateLimitedUntil = nil
+        rateLimitBackoff = baseRateLimitBackoff
         store.save(pending, to: file)
     }
 
-    /// Nothing else may send the plays until another play counts
-    private func retryLater() {
-        let wait = retryWait
-        retryWait = min(wait * 2, Self.retryAtMost)
-        let tolerance = min(wait * 0.1, .seconds(30))
-        retry = Task { [weak self] in
-            try? await Task.sleep(for: wait, tolerance: tolerance)
-            guard !Task.isCancelled else { return }
-            await self?.send()
+    /// Nothing else may send the plays until another play counts, except an active server rate limit
+    private func retryLater(after serverWait: Duration? = nil) {
+        guard !pending.isEmpty else { return }
+        let wait: Duration
+        if let serverWait {
+            wait = min(max(serverWait, rateLimitBackoff), Self.retryAtMost)
+            rateLimitBackoff = min(max(rateLimitBackoff, .milliseconds(1)) * 2, Self.retryAtMost)
+        } else {
+            wait = retryWait
+            retryWait = min(wait * 2, Self.retryAtMost)
         }
+        let deadline = ContinuousClock.now + wait
+        if serverWait != nil { rateLimitedUntil = deadline }
+        retryAt = deadline
+        if online { scheduleRetry(at: deadline) }
+    }
+
+    private func scheduleRetry(at deadline: ContinuousClock.Instant) {
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        guard remaining > .zero else {
+            send()
+            return
+        }
+        retry?.cancel()
+        let tolerance = min(remaining * 0.1, .seconds(30))
+        retry = Task { [weak self] in
+            try? await Task.sleep(until: deadline, tolerance: tolerance)
+            await self?.retryIfDue(at: deadline)
+        }
+    }
+
+    private func retryIfDue(at deadline: ContinuousClock.Instant) {
+        guard !Task.isCancelled, online, retryAt == deadline else { return }
+        retry = nil
+        if let rateLimitedUntil, deadline >= rateLimitedUntil {
+            self.rateLimitedUntil = nil
+        }
+        send()
     }
 
     // MARK: - Account
@@ -281,7 +392,12 @@ public actor ScrobbleService {
         singles = 0
         retry?.cancel()
         retry = nil
+        nowPlayingTask?.cancel()
+        nowPlayingTask = nil
+        retryAt = nil
         retryWait = Self.retryAfter
+        rateLimitedUntil = nil
+        rateLimitBackoff = baseRateLimitBackoff
         Self.write(Session?.none, to: item)
         updateSessionHint(false)
     }
@@ -295,7 +411,7 @@ public actor ScrobbleService {
             revoked.yield()
         case .rejected:
             break
-        case .notYetAllowed, .invalidKeys, .failed:
+        case .notYetAllowed, .invalidKeys, .failed, .rateLimited:
             Self.log.warning("\(self.name, privacy: .public), \(String(describing: failure), privacy: .private)")
         }
     }
@@ -333,7 +449,7 @@ public actor ScrobbleService {
             connected.store(false, ordering: .relaxed)
             return nil
         }
-        switch Keychain.read(for: item) {
+        switch readSession(item) {
         case .data(let data):
             let found = try? JSONDecoder().decode(Session.self, from: data)
             storedSession = found
@@ -367,11 +483,34 @@ public actor ScrobbleService {
         let request = try prepared(request, allowsConstrained: allowsConstrained)
         do {
             let (data, response) = try await HTTP.unredirected(request)
+            if response.statusCode == 429 || response.statusCode == 503,
+               let wait = rateLimitDelay(in: response)
+            {
+                throw Failure.rateLimited(wait)
+            }
             return (data, response.statusCode)
         } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
             throw Failure.failed(YTMError(error).message)
         }
+    }
+
+    /// Reads standard `Retry-After` and ListenBrainz's `X-RateLimit-Reset-In` headers, bounded for safe backoff
+    static func rateLimitDelay(in response: HTTPURLResponse, now: Date = .now) -> Duration? {
+        let rawSeconds: Double?
+        if let retryAfter = HTTP.retryAfterSeconds(in: response, now: now) {
+            rawSeconds = retryAfter
+        } else if let resetIn = response.value(forHTTPHeaderField: "X-RateLimit-Reset-In"),
+                  let parsed = Double(resetIn.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  parsed.isFinite
+        {
+            rawSeconds = parsed
+        } else {
+            rawSeconds = nil
+        }
+        guard let rawSeconds else { return nil }
+        let clamped = min(max(rawSeconds, 1.0), 1800.0)
+        return .milliseconds(Int((clamped * 1000).rounded()))
     }
 
     static func prepared(_ request: URLRequest, allowsConstrained: Bool = true) throws -> URLRequest {
@@ -411,6 +550,8 @@ extension ScrobbleService {
         case rejected(String)
         /// Last.fm's built-in keys are unknown, suspended or mismatched, plays wait while connecting stops
         case invalidKeys
+        /// The service asked us to pause for this long via Retry-After or X-RateLimit-Reset-In
+        case rateLimited(Duration)
         /// The service could not be reached or could not answer, try again later
         case failed(String)
     }

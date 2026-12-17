@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 /// Cast V2 to one device's Default Media Receiver over TLS. `updates` ends when the session does, whoever ends it.
 public actor CastSession {
@@ -43,19 +44,23 @@ public actor CastSession {
     private static let missedBeats = 3
     private static let launchWait = Duration.seconds(20)
     private static let replyWait = Duration.seconds(3)
+    private static let closeFlushWait = Duration.milliseconds(200)
     private static let refusals: Set<String> = ["LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST", "INVALID_PLAYER_STATE"]
     private static let emptyObjectData = Data("{}".utf8)
+    private static let closePayload = Data(#"{"type":"CLOSE"}"#.utf8)
     private static let unreachable = YTMError(.network, String(localized: "Couldn't reach the Cast device."))
     private static let notLaunched = YTMError(.network, String(localized: "The Cast device didn't open its player."))
 
-    private init(_ connection: NWConnection, rejoining: String?) {
+    init(_ connection: NWConnection, rejoining: String?) {
         self.connection = connection
         self.rejoining = rejoining
         (updates, sink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8))
     }
 
-    /// Only reached unclosed should its owner drop it, so the reading loop never outlives it
-    deinit {
+    /// Only reached unclosed should its owner drop it, so the reading and heartbeat loops never outlive it
+    isolated deinit {
+        reading?.cancel()
+        beating?.cancel()
         connection.cancel()
         sink.finish()
     }
@@ -157,7 +162,7 @@ public actor CastSession {
 
     /// Replaces the receiver's queue with `items`, the first starting at `position`, sounding only if `playing`
     public func load(_ items: [CastItem], from position: Double, playing: Bool) {
-        guard let transport else { return }
+        guard !closed, let transport else { return }
         // Two loads before word of either keep the session both replaced
         superseded = mediaSession ?? superseded
         mediaSession = nil
@@ -192,7 +197,7 @@ public actor CastSession {
 
     /// The receiver's item ids in its queue's order, nil should it not say
     public func itemIDs() async -> [Int]? {
-        guard !Task.isCancelled, let request = media(["type": "QUEUE_GET_ITEM_IDS"]) else { return nil }
+        guard !closed, !Task.isCancelled, let request = media(["type": "QUEUE_GET_ITEM_IDS"]) else { return nil }
         let timeout = Task { [weak self] in
             try await Task.sleep(for: Self.replyWait)
             await self?.answer(request, nil)
@@ -207,7 +212,7 @@ public actor CastSession {
 
     private func waitForItemIDs(_ request: Int) async -> [Int]? {
         await withCheckedContinuation { (continuation: CheckedContinuation<[Int]?, Never>) in
-            if Task.isCancelled {
+            if closed || Task.isCancelled {
                 continuation.resume(returning: nil)
             } else {
                 asked[request] = continuation
@@ -224,19 +229,14 @@ public actor CastSession {
     }
 
     public func setVolume(_ volume: CastVolume) {
+        guard !closed else { return }
         request(CastMessage.Namespace.receiver, ["type": "SET_VOLUME", "volume": ["level": volume.level, "muted": volume.muted]], to: CastMessage.receiver)
     }
 
     /// `stoppingApp` closes the player on the TV too, as when the user stops casting
-    public func close(stoppingApp: Bool) {
+    public func close(stoppingApp: Bool) async {
         guard !closed else { return }
         closed = true
-        if stoppingApp, let appSession {
-            request(CastMessage.Namespace.receiver, ["type": "STOP", "sessionId": appSession], to: CastMessage.receiver)
-        }
-        if let transport { send(CastMessage.Namespace.connection, ["type": "CLOSE"], to: transport) }
-        // Graceful, so what was just sent still goes
-        connection.cancel()
         reading?.cancel()
         beating?.cancel()
         launched?.resume(throwing: Self.unreachable)
@@ -244,6 +244,103 @@ public actor CastSession {
         for done in asked.values { done.resume(returning: nil) }
         asked = [:]
         sink.finish()
+        var frames: [Data] = []
+        if stoppingApp, let appSession {
+            requests += 1
+            frames.append(Self.encodeFrame(
+                CastMessage.Namespace.receiver,
+                ["type": "STOP", "sessionId": appSession, "requestId": requests],
+                to: CastMessage.receiver
+            ))
+        }
+        if let transport {
+            frames.append(CastMessage.frame(
+                destination: transport,
+                namespace: CastMessage.Namespace.connection,
+                payloadBytes: Self.closePayload
+            ))
+        }
+        // Wait briefly for STOP and CLOSE to reach the wire before tearing down TLS
+        if !frames.isEmpty {
+            await Self.flushTeardown(frames, on: connection, timeout: Self.closeFlushWait, ignoreCancellation: stoppingApp)
+        }
+        connection.cancel()
+    }
+
+    /// Runs `send` and waits for its completion callback, bounding the wait so a dead link never hangs teardown
+    static func waitForTeardown(
+        timeout: Duration = closeFlushWait,
+        ignoreCancellation: Bool = false,
+        _ send: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
+    ) async -> Bool {
+        final class Gate: Sendable {
+            private struct State: Sendable {
+                var result: Bool?
+                var continuation: CheckedContinuation<Bool, Never>?
+            }
+
+            private let state = Mutex(State())
+
+            var currentResult: Bool? { state.withLock(\.result) }
+
+            func finish(completed: Bool) {
+                let continuation = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+                    guard state.result == nil else { return nil }
+                    state.result = completed
+                    let cont = state.continuation
+                    state.continuation = nil
+                    return cont
+                }
+                continuation?.resume(returning: completed)
+            }
+
+            func wait() async -> Bool {
+                await withCheckedContinuation { continuation in
+                    let immediate = state.withLock { state -> Bool? in
+                        if let result = state.result { return result }
+                        state.continuation = continuation
+                        return nil
+                    }
+                    if let immediate {
+                        continuation.resume(returning: immediate)
+                    }
+                }
+            }
+        }
+        let gate = Gate()
+        // Always enqueue teardown frames before checking cancellation so STOP and CLOSE still leave the queue
+        send { gate.finish(completed: true) }
+        if !ignoreCancellation, Task.isCancelled {
+            gate.finish(completed: false)
+        }
+        if let immediate = gate.currentResult { return immediate }
+        let timer = Task.detached {
+            try? await Task.sleep(for: timeout)
+            gate.finish(completed: false)
+        }
+        defer { timer.cancel() }
+        if ignoreCancellation {
+            return await gate.wait()
+        }
+        return await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: {
+            gate.finish(completed: false)
+        }
+    }
+
+    private static func flushTeardown(_ frames: [Data], on connection: NWConnection, timeout: Duration, ignoreCancellation: Bool) async {
+        _ = await waitForTeardown(timeout: timeout, ignoreCancellation: ignoreCancellation) { done in
+            connection.batch {
+                for (index, frame) in frames.enumerated() {
+                    let isLast = index == frames.count - 1
+                    connection.send(
+                        content: frame,
+                        completion: isLast ? .contentProcessed { _ in done() } : .idempotent
+                    )
+                }
+            }
+        }
     }
 
     // MARK: Wire
@@ -251,7 +348,7 @@ public actor CastSession {
     /// The request's id, nil before the receiver has named its media session
     @discardableResult
     private func media(_ object: [String: Any]) -> Int? {
-        guard let transport, let mediaSession else { return nil }
+        guard !closed, let transport, let mediaSession else { return nil }
         var object = object
         object["mediaSessionId"] = mediaSession
         return request(CastMessage.Namespace.media, object, to: transport)
@@ -287,16 +384,20 @@ public actor CastSession {
         status.session != superseded || status.state != .idle
     }
 
-    private func send(_ namespace: String, _ object: [String: Any], to destination: String) {
+    private static func encodeFrame(_ namespace: String, _ object: [String: Any], to destination: String) -> Data {
         let payload = (try? JSONSerialization.data(withJSONObject: object)) ?? Self.emptyObjectData
-        let frame = CastMessage.frame(destination: destination, namespace: namespace, payloadBytes: payload)
-        connection.send(content: frame, completion: .idempotent)
+        return CastMessage.frame(destination: destination, namespace: namespace, payloadBytes: payload)
+    }
+
+    private func send(_ namespace: String, _ object: [String: Any], to destination: String) {
+        guard !closed else { return }
+        connection.send(content: Self.encodeFrame(namespace, object, to: destination), completion: .idempotent)
     }
 
     /// False once the receiver has left a few pings unanswered, as a dropped Wi-Fi never says so
-    private func beat() -> Bool {
+    private func beat() async -> Bool {
         guard !closed, unanswered < Self.missedBeats else {
-            close(stoppingApp: false)
+            await close(stoppingApp: false)
             return false
         }
         connection.send(content: CastMessage.pingFrame, completion: .idempotent)
@@ -304,7 +405,8 @@ public actor CastSession {
         return true
     }
 
-    private func handle(_ message: CastMessage) {
+    func handle(_ message: CastMessage) async {
+        guard !closed else { return }
         unanswered = 0
         // Fast-path heartbeat frames so the 5 s PONG skips JSONSerialization altogether
         if message.namespace == CastMessage.Namespace.heartbeat {
@@ -321,7 +423,7 @@ public actor CastSession {
         guard let object = message.object, let type = object["type"] as? String else { return }
         switch (message.namespace, type) {
         case (CastMessage.Namespace.receiver, "RECEIVER_STATUS"):
-            if let status = CastReceiverStatus(object) { receiverChanged(status) }
+            if let status = CastReceiverStatus(object) { await receiverChanged(status) }
         case (CastMessage.Namespace.receiver, "LAUNCH_ERROR"):
             failLaunch()
         case (CastMessage.Namespace.media, "MEDIA_STATUS"):
@@ -343,17 +445,17 @@ public actor CastSession {
                 sink.yield(.failed(jump: jump))
             }
         case (CastMessage.Namespace.connection, "CLOSE") where message.source == transport:
-            close(stoppingApp: false)
+            await close(stoppingApp: false)
         default:
             break
         }
     }
 
-    private func receiverChanged(_ status: CastReceiverStatus) {
+    private func receiverChanged(_ status: CastReceiverStatus) async {
         if let volume = status.volume { sink.yield(.volume(volume)) }
         if let appSession {
             // Another sender took the device over, or someone closed the player on it
-            if !status.apps.contains(where: { $0.session == appSession }) { close(stoppingApp: false) }
+            if !status.apps.contains(where: { $0.session == appSession }) { await close(stoppingApp: false) }
         } else if let app = status.apps.first(where: { app in rejoining.map { app.session == $0 } ?? (app.id == Self.defaultMediaReceiver) }) {
             appSession = app.session
             transport = app.transport

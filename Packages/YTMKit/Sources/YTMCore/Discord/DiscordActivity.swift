@@ -6,6 +6,9 @@ public struct DiscordActivity: Equatable, Sendable {
     static let buttonTitle = "Listen on YouTube Music"
 
     private static let artworkDomains = ["ytimg.com", "googleusercontent.com", "ggpht.com"]
+    private static let safeYTVideoThumbnails: Set<String> = [
+        "default.jpg", "mqdefault.jpg", "hqdefault.jpg", "sddefault.jpg", "maxresdefault.jpg",
+    ]
     private static let maxFieldUnits = 128
     /// Keeps the external-assets request small and its proxied key inside maxAssetKeyLength
     private static let maxArtworkURLLength = 256
@@ -99,20 +102,35 @@ public struct DiscordActivity: Equatable, Sendable {
         return key.utf16.count <= maxAssetKeyLength ? key : nil
     }
 
-    /// Validates and resizes artwork URLs to 512 px for Discord's external-assets lookup
+    /// Validates, resizes and normalises artwork URLs for Discord's external-assets lookup
     static func artworkURL(from raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let resized = Thumbnail.resized(trimmed, edge: 512)
-        guard resized.utf16.count <= maxArtworkURLLength,
-              let url = URL(string: resized),
+        guard let url = URL(string: resized),
               url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(),
               !host.isEmpty,
               artworkDomains.contains(where: { HostAllowlist.isHost(host, within: $0) })
         else { return nil }
-        return resized
+        let normalised = normaliseYTVideoThumbnail(url, host: host) ?? resized
+        guard normalised.utf16.count <= maxArtworkURLLength else { return nil }
+        return normalised
+    }
+
+    /// Strips signed crop/cache-buster queries on standard YouTube video thumbnails so cache keys stay stable
+    private static func normaliseYTVideoThumbnail(_ url: URL, host: String) -> String? {
+        guard HostAllowlist.isHost(host, within: "ytimg.com"), url.query != nil else { return nil }
+        let parts = url.pathComponents
+        guard parts.count == 4, parts[0] == "/", parts[1] == "vi",
+              parts[2].isYouTubeIDText, safeYTVideoThumbnails.contains(parts[3]),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = components.queryItems, !items.isEmpty,
+              items.allSatisfy({ $0.name == "sqp" || $0.name == "rs" })
+        else { return nil }
+        components.queryItems = nil
+        return components.string
     }
 
     static func isEligible(track: DiscordTrack, preferences: DiscordPreferences) -> Bool {
