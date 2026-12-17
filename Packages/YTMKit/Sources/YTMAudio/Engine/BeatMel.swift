@@ -1,7 +1,6 @@
 import Accelerate
 
-/// The beat model's input as torchaudio makes it, built as frames are decoded, mono at 22,050 Hz, a periodic Hann window
-/// of 1,024 every 441 frames centred on its frame, magnitudes over √1,024, 128 unnormalised Slaney mel bands from 30 Hz to 11 kHz, then log of 1 + 1,000x
+/// Beat This! uses centred, reflected windows and unnormalised Slaney mel bands.
 final class BeatMel {
     /// The model's window
     static let seconds = 30.0
@@ -83,7 +82,7 @@ final class BeatMel {
 
     /// Takes the mono `Track.Meters` already downmixed
     func add(mono: UnsafePointer<Float>, count: Int) {
-        guard count > 0 else { return }
+        guard count > 0, !finished else { return }
         if let resampler { resampler.add(mono, count: count, take) } else { take(mono, count) }
     }
 
@@ -98,6 +97,7 @@ final class BeatMel {
                 next += 1
             }
         }
+        samples = []
         // Batch the log scaling across every frame in one vector pass rather than 128 floats at a time
         guard !mel.isEmpty else { return }
         var scale: Float = 1_000
@@ -109,9 +109,47 @@ final class BeatMel {
         }
     }
 
+    /// Takes the window and clears the buffer, reusing `mel`'s storage in place whenever `first >= 0`.
+    func takeWindow(from first: Int) -> [Float] {
+        finish()
+        let bands = Self.bands
+        let total = Self.windowFrames * bands
+        let maxKeptCapacity = total + total / 4
+        if first == 0, mel.capacity <= maxKeptCapacity, mel.capacity >= total {
+            var out = mel
+            mel = []
+            if out.count > total {
+                out.removeLast(out.count - total)
+            } else if out.count < total {
+                out.append(contentsOf: repeatElement(0, count: total - out.count))
+            }
+            return out
+        }
+        if first > 0, mel.count >= total, mel.capacity <= maxKeptCapacity {
+            let to = min(first + Self.windowFrames, frames)
+            var out = mel
+            mel = []
+            out.withUnsafeMutableBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                if first < to {
+                    let copyCount = (to - first) * bands
+                    base.update(from: base + first * bands, count: copyCount)
+                    if copyCount < total { vDSP_vclr(base + copyCount, 1, vDSP_Length(total - copyCount)) }
+                } else {
+                    vDSP_vclr(base, 1, vDSP_Length(total))
+                }
+            }
+            if out.count > total { out.removeLast(out.count - total) }
+            return out
+        }
+        let out = window(from: first)
+        mel = []
+        return out
+    }
+
     /// The model's 1,500 frames from frame `first`, silent where there are none, finishing first if not yet scaled
     func window(from first: Int) -> [Float] {
-        if !finished { finish() }
+        finish()
         let bands = Self.bands
         let total = Self.windowFrames * bands
         if first == 0, mel.count == total { return mel }

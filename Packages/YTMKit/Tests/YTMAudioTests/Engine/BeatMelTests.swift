@@ -99,4 +99,29 @@ struct BeatMelTests {
         let peak = (at - 20...at + 20).max { abs(output[$0]) < abs(output[$1]) } ?? 0
         #expect(abs(peak - at) <= 2, "click peaked at \(peak), not \(at)")
     }
+
+    @Test func takeWindowMatchesWindowAcrossFullShortAndShiftedInputs() throws {
+        // Tile one short sine cycle into a 1 s buffer so we don't compute 700,000 sines in the test.
+        let cycle = (0..<100).map { Float(sin(2 * Double.pi * Double($0) / 100)) }
+        let oneSecond = (0..<22_050).map { cycle[$0 % 100] }
+
+        // A clip over 30 s trims or shifts frames in place for `first >= 0` and clears `mel`.
+        for first in [0, 3] {
+            let longMel = try #require(BeatMel(rate: 22_050, seconds: 31))
+            for _ in 0..<30 { Fixtures.feed(oneSecond) { longMel.add(mono: $0, count: $1) } }
+            Fixtures.feed(Array(oneSecond.prefix(2_205))) { longMel.add(mono: $0, count: $1) }
+            let want = longMel.window(from: first)
+            #expect(longMel.frames > BeatMel.windowFrames)
+            #expect(longMel.takeWindow(from: first) == want && longMel.mel.isEmpty)
+        }
+
+        // A clip under 30 s pads the tail with silence and clears `mel`, and negative `first` matches `window(from:)`.
+        let refShort = try mel(oneSecond, rate: 22_050)
+        for first in [0, -3] {
+            let want = refShort.window(from: first)
+            let consumed = try #require(BeatMel(rate: 22_050, seconds: 30))
+            Fixtures.feed(oneSecond) { consumed.add(mono: $0, count: $1) }
+            #expect(consumed.takeWindow(from: first) == want && consumed.mel.isEmpty)
+        }
+    }
 }

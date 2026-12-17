@@ -1,7 +1,6 @@
 /// Automix's analyses of one file, kept between plays so a replayed song isn't decoded again for them
 public struct AutomixAnalyses: Codable, Sendable, Equatable {
-    /// Bump as the analysis changes, so ones kept by an older build are made afresh
-    static let current = 5
+    static let current = 9
 
     enum Window: String, Codable, Sendable {
         case intro, tail
@@ -17,7 +16,7 @@ public struct AutomixAnalyses: Codable, Sendable, Equatable {
             self.analysis = analysis
         }
 
-        /// Rejects negative or overflow-prone persisted frame positions before planning reads them
+        /// Drops bad or huge saved frame positions before planning can read them
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             let end = try values.decode(Int64.self, forKey: .end)
@@ -33,40 +32,112 @@ public struct AutomixAnalyses: Codable, Sendable, Equatable {
     private(set) var version = AutomixAnalyses.current
     var intro: Automix.Analysis?
     var tail: Tail?
-    /// Those the beat model answered for, so ones made without it are made afresh once it is installed, optional so
-    /// older files still read
+    /// A successful prediction can still find no steady beat.
     private var modelled: Set<Window>?
 
+    subscript(window: Window) -> Automix.Analysis? {
+        window == .intro ? intro : tail?.analysis
+    }
+
+    func predicted(_ window: Window) -> Bool {
+        modelled?.contains(window) == true
+    }
+
     mutating func mark(_ window: Window, modelled: Bool) {
-        var windows = self.modelled ?? []
-        if modelled { windows.insert(window) } else { windows.remove(window) }
-        self.modelled = windows
-    }
-
-    /// Nil for ones an older build made, and while `modelling` without those the beat model did not answer for
-    func fresh(modelling: Bool) -> AutomixAnalyses? {
-        guard version == Self.current else { return nil }
-        var fresh = self
-        if modelling, modelled?.contains(.intro) != true { fresh.intro = nil }
-        if modelling, modelled?.contains(.tail) != true { fresh.tail = nil }
-        return fresh
-    }
-
-    /// Fills missing or unmodelled windows from `older`, so a beat-modelled window is never downgraded
-    package func merged(with older: AutomixAnalyses) -> AutomixAnalyses {
-        guard version == Self.current else { return older.version == Self.current ? older : self }
-        guard older.version == Self.current else { return self }
-        var combined = self
-        let olderModelled = { (window: Window) in older.modelled?.contains(window) == true }
-        let keepOlder = { (window: Window) in olderModelled(window) && combined.modelled?.contains(window) != true }
-        if let intro = older.intro, combined.intro == nil || keepOlder(.intro) {
-            combined.intro = intro
-            combined.mark(.intro, modelled: olderModelled(.intro))
+        if modelled {
+            var windows = self.modelled ?? []
+            windows.insert(window)
+            self.modelled = windows
+        } else {
+            self.modelled?.remove(window)
+            if self.modelled?.isEmpty == true { self.modelled = nil }
         }
-        if let tail = older.tail, combined.tail == nil || keepOlder(.tail) {
-            combined.tail = tail
-            combined.mark(.tail, modelled: olderModelled(.tail))
+    }
+
+    mutating func discard(_ window: Window) {
+        switch window {
+        case .intro: intro = nil
+        case .tail: tail = nil
+        }
+        mark(window, modelled: false)
+    }
+
+    var compatible: AutomixAnalyses? {
+        guard (6...Self.current).contains(version) else { return nil }
+        var result = self
+        if result.modelled?.isEmpty == true { result.modelled = nil }
+        if let tail, tail.end <= 0 || tail.end < Int64(tail.analysis.frames) {
+            result.discard(.tail)
+        }
+        if version == Self.current { return result }
+        func migrate(_ analysis: Automix.Analysis) -> Automix.Analysis {
+            var result = analysis
+            if version == 8 {
+                // Queued scans could save phrases without asking for rhythm. Retry ambiguous grids once.
+                if analysis.cues?.detail == .phrases, analysis.beats?.source != .music, Automix.needsRhythm(analysis.beats) {
+                    result.cues?.detail = .instruments
+                }
+                return result
+            }
+            // Earlier CPU scans didn't record whether uncertain vocals were checked.
+            if let cues = analysis.cues, cues.detail > .singing { return analysis }
+            if version == 7 {
+                if case .sung = result.voice { result.cues?.detail = .provisional }
+            } else {
+                result.cues = nil
+                result.voice = nil
+            }
+            return result
+        }
+        result.version = Self.current
+        result.intro = intro.map(migrate)
+        result.tail = result.tail.map { Tail(end: $0.end, analysis: migrate($0.analysis)) }
+        return result
+    }
+
+    /// A richer music scan and a better beat grid can arrive on separate plays.
+    package func merged(with older: AutomixAnalyses) -> AutomixAnalyses {
+        guard let newer = compatible else { return older.compatible ?? self }
+        guard let older = older.compatible else { return newer }
+        if newer == older { return newer }
+        var combined = newer
+        func merge(_ window: Window, _ new: Automix.Analysis?, _ old: Automix.Analysis) -> Automix.Analysis {
+            let hadBeat = older.predicted(window)
+            guard let new else {
+                combined.mark(window, modelled: hadBeat)
+                return old
+            }
+            guard new.frames == old.frames else { return new }
+            if hadBeat { combined.mark(window, modelled: true) }
+            if new == old { return new }
+            var best = old
+            if !best.hasEnergy || (best.loudDB == nil && new.loudDB != nil) {
+                (best.energy, best.loudDB) = (new.energy, new.loudDB)
+            }
+            if best.tone == nil, let tone = new.tone { best.tone = tone }
+            best.update(beats: new.beats, voice: new.voice, cues: new.cues)
+            return best
+        }
+        if let intro = older.intro {
+            combined.intro = merge(.intro, newer.intro, intro)
+        }
+        // A different measured end throws out the old grid, even if Beat This! made it
+        if let tail = older.tail, newer.tail == nil || newer.tail?.end == tail.end {
+            combined.tail = Tail(end: tail.end, analysis: merge(.tail, newer.tail?.analysis, tail.analysis))
         }
         return combined
+    }
+}
+
+extension Automix.Analysis {
+    /// Keep the best beat and vocal evidence independently, even while one model is still running.
+    mutating func update(beats: Automix.Beats?, voice: Automix.Voice?, cues: MusicCues?) {
+        if let cues, cues.detail >= (self.cues?.detail ?? .provisional) {
+            self.cues = cues
+            self.voice = voice
+        } else if self.cues == nil, let voice {
+            self.voice = voice
+        }
+        if let beats { self.beats = beats.combining(self.beats, frames: frames) }
     }
 }

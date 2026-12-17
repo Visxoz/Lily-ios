@@ -32,9 +32,16 @@ public enum FadeCurve: Equatable, Sendable {
 public struct Sung: Equatable, Sendable {
     public let current: [Range<Double>]?
     public let next: [Range<Double>]?
+    public let currentExactEnds: [Bool]?
 
-    public init(current: [Range<Double>]? = nil, next: [Range<Double>]? = nil) {
+    public init(current: [Range<Double>]? = nil, next: [Range<Double>]? = nil, currentExactEnds: [Bool]? = nil) {
         self.current = current
         self.next = next
+        self.currentExactEnds = current.flatMap { Self.normalisedExactEnds(currentExactEnds, count: $0.count) }
+    }
+
+    public static func normalisedExactEnds(_ flags: [Bool]?, count: Int) -> [Bool]? {
+        guard let flags, flags.count == count, flags.contains(true) else { return nil }
+        return flags
     }
 }
