@@ -65,6 +65,22 @@ import Testing
         #expect(types == [21, 57])
     }
 
+    @Test func acceptsNetworkSlicesAndKeepsEarlierPayloadsIntact() throws {
+        // Reading most of the first slice makes the next append compact it while its payload is still held
+        let sizes = [3_300, 9_000, 100, 120_000]
+        let bodies = sizes.map { [UInt8](repeating: UInt8(truncatingIfNeeded: $0), count: $0) }
+        let framed = bodies.flatMap { W.part(SABRPart.media, $0) }
+        let data = Data([UInt8](repeating: 0, count: 43) + framed)
+        var reader = UMPReader()
+        var payloads: [Data] = []
+        for position in stride(from: 43, to: data.endIndex, by: 4096) {
+            reader.append(data[position..<min(position + 4096, data.endIndex)])
+            while let next = try reader.next() { payloads.append(next.payload) }
+        }
+        #expect(reader.isAtPartBoundary)
+        #expect(payloads == bodies.map { Data($0) })
+    }
+
     @Test func refusesAPartPastTheLimit() throws {
         var waiting = UMPReader()
         waiting.append(Data(W.varint(21) + W.varint(UMPReader.maxPart)))

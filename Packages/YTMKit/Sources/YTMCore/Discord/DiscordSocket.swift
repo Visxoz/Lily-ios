@@ -84,11 +84,33 @@ struct LiveDiscordSocketFactory: DiscordSocketFactory {
     }
 }
 
-/// Watches network recovery only while the gateway is active, firing only on offline to online transitions
+/// Watches network recovery only while the gateway is active, firing on offline to online transitions and interface switches
 final class LiveDiscordNetworkWatcher: DiscordNetworkWatching {
+    /// Active bearer bitmask plus primary interface name so VPN `.other` (`utun`) toggles over Wi-Fi are detected
+    private struct InterfaceSignature: Equatable, Sendable {
+        static let wifi: UInt8 = 1 << 0
+        static let wiredEthernet: UInt8 = 1 << 1
+        static let cellular: UInt8 = 1 << 2
+        static let other: UInt8 = 1 << 3
+
+        let mask: UInt8
+        let primary: String?
+
+        static func from(_ path: NWPath) -> InterfaceSignature? {
+            guard path.status == .satisfied else { return nil }
+            var mask: UInt8 = 0
+            if path.usesInterfaceType(.wifi) { mask |= wifi }
+            if path.usesInterfaceType(.wiredEthernet) { mask |= wiredEthernet }
+            if path.usesInterfaceType(.cellular) { mask |= cellular }
+            if path.usesInterfaceType(.other) { mask |= other }
+            return InterfaceSignature(mask: mask, primary: path.availableInterfaces.first?.name)
+        }
+    }
+
     private struct State: Sendable {
         var monitor: NWPathMonitor?
         var wasSatisfied: Bool?
+        var lastSignature: InterfaceSignature?
     }
 
     private let queue = DispatchQueue(label: "lily.discord.network", qos: .utility)
@@ -104,17 +126,23 @@ final class LiveDiscordNetworkWatcher: DiscordNetworkWatching {
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self, weak monitor] path in
                 guard let self, let monitor else { return }
-                let recovered = self.state.withLock { state -> Bool in
+                let satisfied = path.status == .satisfied
+                let signature = InterfaceSignature.from(path)
+                let notify = self.state.withLock { state -> Bool in
                     guard state.monitor === monitor else { return false }
-                    let satisfied = path.status == .satisfied
-                    let changed = state.wasSatisfied == false && satisfied
+                    // Ignore path churn (such as DNS or IPv6 refreshes) on the same active interface signature
+                    if state.wasSatisfied == satisfied, state.lastSignature == signature { return false }
+                    let recovered = state.wasSatisfied == false && satisfied
+                    let interfaceChanged = satisfied && state.lastSignature != nil && state.lastSignature != signature
                     state.wasSatisfied = satisfied
-                    return changed
+                    state.lastSignature = signature
+                    return recovered || interfaceChanged
                 }
-                if recovered { onAvailable() }
+                if notify { onAvailable() }
             }
             state.monitor = monitor
             state.wasSatisfied = nil
+            state.lastSignature = nil
             return monitor
         }
         created?.start(queue: queue)
@@ -125,6 +153,7 @@ final class LiveDiscordNetworkWatcher: DiscordNetworkWatching {
             let current = state.monitor
             state.monitor = nil
             state.wasSatisfied = nil
+            state.lastSignature = nil
             return current
         }
         monitor?.cancel()

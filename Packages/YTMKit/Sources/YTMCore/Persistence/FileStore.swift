@@ -4,6 +4,9 @@ import Synchronization
 
 public enum StoreFile: String, Sendable {
     case settings, session, history, searches, home, visitor
+    /// Per-track position and stream delta paired with `session.json` by batch UUID
+    case sessionState = "session-state"
+    case recentHistory = "history-recent"
     /// Plays Last.fm and ListenBrainz have yet to take.
     case scrobbles, listens
     /// The Premium path's trimmed player script.
@@ -53,6 +56,17 @@ public final class FileStore: Sendable {
     private let queue = DispatchQueue(label: "Lily.FileStore", qos: .utility)
     /// The newest save ticket per file, so older ones queued behind it are skipped.
     private let latest = Mutex<[StoreFile: UInt64]>([:])
+    private struct SessionState: Sendable {
+        /// Only a successful full `session.json` save lets track advances write tiny `session-state.json`.
+        var batch: UUID?
+        /// Queue-serialised generation bumped on every `.session` write or removal so stale restores never adopt a batch
+        var generation: UInt64 = 0
+        var fullFailed = false
+    }
+
+    /// Only a successful full save lets later plays write the shorter list.
+    private let historyBatch = Mutex<UUID?>(nil)
+    private let session = Mutex(SessionState())
     /// Unreadable player versions cached per store, populated and mutated under `queue`
     private let unreadablePlayers = Mutex<[String]?>(nil)
     /// The app version stamped on the unreadable player list, as a later one's trimmer may read those players
@@ -95,9 +109,46 @@ public final class FileStore: Sendable {
 
     /// Waits for saves already queued, so it reads the latest; call it off the main actor.
     public func load<T: Decodable>(_ type: T.Type, from file: StoreFile) -> T? {
+        if file == .history, type == PlayHistory.self { return try? loadHistory() as? T }
         let url = url(file)
         guard let data = queue.sync(execute: { try? Data(contentsOf: url) }) else { return nil }
         return decode(type, from: data, file: file)
+    }
+
+    /// A locked file needs another try after unlock. Only a missing file means there's nothing to merge.
+    package func loadHistory() throws -> PlayHistory? {
+        func read(_ file: StoreFile) throws -> Data? {
+            do { return try Data(contentsOf: url(file)) }
+            catch CocoaError.fileReadNoSuchFile { return nil }
+        }
+        let (whole, recent) = try queue.sync { () -> (Data?, Result<Data?, any Error>) in
+            guard let whole = try read(.history) else { return (nil, .success(nil)) }
+            return (whole, Result { try read(.recentHistory) })
+        }
+        guard let whole, let saved = decode(PlayHistory.Saved.self, from: whole, file: .history) else { return nil }
+        if let stamp = saved.batch, let data = try recent.get(),
+           let head = decode(PlayHistory.Saved.self, from: data, file: .recentHistory), head.batch == stamp,
+           let skipped = head.skipped {
+            return PlayHistory(tracks: head.tracks + saved.tracks, skipped: skipped)
+        }
+        return PlayHistory(tracks: saved.tracks, skipped: saved.skipped ?? [])
+    }
+
+    /// Both files share a save ticket. A full write takes effect atomically, even if the app quits
+    /// before the old front of the list is removed.
+    package func saveHistory(_ history: PlayHistory) {
+        let ticket = nextTicket(for: .history)
+        queue.async {
+            guard self.isLatest(ticket, for: .history) else { return }
+            let whole = self.historyBatch.withLock { $0 != history.batch }
+            let part = PlayHistory.Saved(history, whole: whole)
+            if whole {
+                if self.write(part, to: .history) != nil { self.replaceHistoryBatch(with: history.batch) }
+            } else if self.write(part, to: .recentHistory) == nil, self.write(history, to: .history) != nil {
+                // The plain file has no stamp, so a stale list can't hide this save.
+                self.replaceHistoryBatch(with: nil)
+            }
+        }
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data, file: StoreFile) -> T? {
@@ -109,22 +160,92 @@ public final class FileStore: Sendable {
         }
     }
 
+    /// True when the last `saveSessionFull` failed on disk, so the next save writes a full snapshot again
+    package var didSessionFullFail: Bool { session.withLock(\.fullFailed) }
+
+    /// Reads `session.json` and `session-state.json` together after queued writes, with the session generation at read time
+    package func loadSessionData() -> (full: Data?, state: Data?, ticket: UInt64) {
+        queue.sync {
+            let ticket = session.withLock(\.generation)
+            return (try? Data(contentsOf: url(.session)), try? Data(contentsOf: url(.sessionState)), ticket)
+        }
+    }
+
+    /// Records a restored `session.json` batch without touching disk, unless a newer session write or removal landed
+    package func adoptSessionBatch(_ batch: UUID, ticket: UInt64) {
+        queue.async {
+            self.session.withLock { state in
+                guard state.generation == ticket, state.batch == nil else { return }
+                state.batch = batch
+            }
+        }
+    }
+
+    /// Writes the full queue snapshot to `session.json` and clears any older `session-state.json`
+    package func saveSessionFull<T: Encodable & Sendable>(_ value: T, batch: UUID) {
+        let ticket = nextTicket(for: .session)
+        session.withLock { $0.fullFailed = false }
+        queue.async {
+            guard self.isLatest(ticket, for: .session) else { return }
+            if self.write(value, to: .session) != nil {
+                self.replaceSessionBatch(with: batch)
+            } else {
+                let stillLatest = self.isLatest(ticket, for: .session)
+                self.session.withLock { state in
+                    state.generation &+= 1
+                    if stillLatest { state.fullFailed = true }
+                }
+            }
+        }
+    }
+
+    /// Writes the small per-track delta to `session-state.json` when `batch` matches the `session.json` on disk
+    package func saveSessionState<T: Encodable & Sendable>(_ value: T, batch: UUID) {
+        let ticket = nextTicket(for: .sessionState)
+        queue.async {
+            guard self.isLatest(ticket, for: .sessionState) else { return }
+            guard self.session.withLock({ $0.batch == batch }) else { return }
+            _ = self.write(value, to: .sessionState)
+        }
+    }
+
     /// Off the caller's thread, the last asked for winning, `droppingSetAside` dropping a copy set aside, `modifiedAt` dating it
     public func save<T: Encodable & Sendable>(_ value: T, to file: StoreFile, droppingSetAside: Bool = false, modifiedAt: Date? = nil) {
         let ticket = nextTicket(for: file)
-        let url = url(file)
         queue.async {
-            guard self.isLatest(ticket, for: file) else { return }
-            do {
-                guard try url.save(self.encoder.encode(value), log: Self.log) else { return }
-                // An atomic write is a new file without the flag
-                if file.leftOutOfBackups { url.excludeFromBackups() }
-                if let modifiedAt { url.touch(at: modifiedAt) }
-                if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
-            } catch {
-                Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .private)")
-            }
+            guard self.isLatest(ticket, for: file), let url = self.write(value, to: file) else { return }
+            if file == .history { self.replaceHistoryBatch(with: nil) }
+            if file == .session { self.replaceSessionBatch(with: nil) }
+            if let modifiedAt { url.touch(at: modifiedAt) }
+            if droppingSetAside { try? FileManager.default.removeItem(at: Self.aside(url)) }
         }
+    }
+
+    private func write(_ value: some Encodable, to file: StoreFile) -> URL? {
+        let url = url(file)
+        do {
+            guard try url.save(encoder.encode(value), log: Self.log) else { return nil }
+            // An atomic write is a new file without the flag
+            if file.leftOutOfBackups { url.excludeFromBackups() }
+            return url
+        } catch {
+            Self.log.error("\(file.rawValue, privacy: .public).json could not be saved: \(error.localizedDescription, privacy: .private)")
+            return nil
+        }
+    }
+
+    private func replaceHistoryBatch(with batch: UUID?) {
+        historyBatch.withLock { $0 = batch }
+        unlink(url(.recentHistory).path(percentEncoded: false))
+    }
+
+    private func replaceSessionBatch(with batch: UUID?) {
+        session.withLock { state in
+            state.generation &+= 1
+            state.batch = batch
+            state.fullFailed = false
+        }
+        unlink(url(.sessionState).path(percentEncoded: false))
     }
 
     /// Leaves `group` once every save queued so far is written
@@ -138,6 +259,8 @@ public final class FileStore: Sendable {
         _ = nextTicket(for: file)
         let url = url(file)
         queue.async {
+            if file == .history { self.replaceHistoryBatch(with: nil) }
+            if file == .session { self.replaceSessionBatch(with: nil) }
             if file == .playerUnreadable { self.unreadablePlayers.withLock { $0 = nil } }
             for url in [url, Self.aside(url)] { try? FileManager.default.removeItem(at: url) }
         }
@@ -184,24 +307,47 @@ public final class FileStore: Sendable {
         case locked
     }
 
-    /// Reads once on `queue`, checking existence only on failure to tell a locked file from a missing one
-    private func read(_ file: StoreFile) -> ReadResult {
-        let url = url(file)
-        return queue.sync {
-            do {
-                return .data(try Data(contentsOf: url))
-            } catch {
-                return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? .locked : .missing
-            }
+    private static func readRaw(at url: URL) -> ReadResult {
+        do {
+            return .data(try Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? .locked : .missing
         }
     }
 
-    /// There but unreadable as before first unlock, waits for queued saves so call it off the main actor
-    package func isUnreadable(_ file: StoreFile) -> Bool {
+    /// Reads once on `queue`, checking existence only on failure to tell a locked file from a missing one
+    private func read(_ file: StoreFile) -> ReadResult {
         let url = url(file)
-        return queue.sync {
-            FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
-                && (try? Data(contentsOf: url, options: .mappedIfSafe)) == nil
+        return queue.sync { Self.readRaw(at: url) }
+    }
+
+    /// Reads and decodes `file` alongside its set-aside status in one `queue.sync` pass, off the main actor.
+    /// Returns nil while locked; when `settingAside` is true, an undecodable file is moved aside first.
+    package func readStatus<T: Decodable>(
+        _ type: T.Type, from file: StoreFile, settingAside: Bool = false
+    ) -> (value: T?, exists: Bool, setAside: Bool)? {
+        let fileURL = url(file)
+        let asideURL = Self.aside(fileURL)
+        let (raw, aside): (ReadResult, Bool) = queue.sync {
+            let aside = FileManager.default.fileExists(atPath: asideURL.path(percentEncoded: false))
+            return (Self.readRaw(at: fileURL), aside)
+        }
+        switch raw {
+        case .locked:
+            return nil
+        case .missing:
+            return (nil, false, aside)
+        case .data(let data):
+            if let value = decode(type, from: data, file: file) {
+                return (value, true, aside)
+            }
+            if settingAside {
+                setAside(file, ifMatches: data)
+                return (nil, true, true)
+            }
+            return (nil, true, aside)
         }
     }
 
@@ -219,7 +365,7 @@ public final class FileStore: Sendable {
         switch read(file) {
         case .data(let data):
             if let value = decode(type, from: data, file: file) { return value }
-            setAside(file)
+            setAside(file, ifMatches: data)
             return empty()
         case .missing:
             return empty()
@@ -298,6 +444,15 @@ public final class FileStore: Sendable {
         }
     }
 
+    /// Moves an undecodable file aside only if the bytes on disk still match `data`, so a concurrent save stays
+    func setAside(_ file: StoreFile, ifMatches data: Data) {
+        let url = url(file)
+        queue.async {
+            guard (try? Data(contentsOf: url)) == data else { return }
+            try? FileManager.default.moveItem(at: url, to: Self.aside(url))
+        }
+    }
+
     /// Waits for queued saves so call it off the main actor
     package func isSetAside(_ file: StoreFile) -> Bool {
         isThere(Self.aside(url(file)))
@@ -316,6 +471,7 @@ public final class FileStore: Sendable {
         latest.withLock { tickets in
             let ticket = tickets[file, default: 0] + 1
             tickets[file] = ticket
+            if file == .session { tickets[.sessionState, default: 0] += 1 }
             return ticket
         }
     }
@@ -343,6 +499,8 @@ extension URL {
 
     package func excludeFromBackups() {
         var url = self
+        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+        if (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true { return }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)

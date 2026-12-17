@@ -88,9 +88,20 @@ public struct WatchTime: Sendable {
     /// Tells apart the account that reported the play, without keeping its cookie.
     let login: Int?
 
+    /// Wider cadence when saving battery, in Low Data Mode, off screen, or playing a local download, so pings
+    /// don't pin the cellular radio in high-power tail state.
+    public static let coalescedInterval = 120
+
     /// When ping `n` is due, since the play started, with ping `n - 1` sent at `sent`.
-    public func due(_ n: Int, sent: Duration) -> Duration {
-        scheduled.indices.contains(n) ? .seconds(scheduled[n]) : sent + .seconds(max(every, 1))
+    public func due(_ n: Int, sent: Duration, coalesced: Bool = false) -> Duration {
+        if coalesced {
+            return sent + .seconds(max(every, Self.coalescedInterval))
+        }
+        if n >= 0, n < scheduled.count,
+           let next = scheduled[n...].first(where: { (n == 0 && $0 == 0 && sent == .zero) || .seconds($0) > sent }) {
+            return .seconds(next)
+        }
+        return sent + .seconds(max(every, 1))
     }
 
     /// The ping reporting `watched`. Its numbers need no escaping.

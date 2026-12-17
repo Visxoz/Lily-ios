@@ -464,7 +464,7 @@ public struct YTMError: Error, Hashable, Sendable, CustomStringConvertible {
     public var status: Int?
     /// A network policy stopped the request, so playback can try again without the warm-up's restrictions
     package var constrained = false
-    /// Definitely offline, so retrying is pointless
+    /// Definitely offline (no route, data disallowed, or roaming off), so retrying is pointless
     package var definiteOffline = false
 
     public init(_ kind: Kind, _ message: String, status: Int? = nil) {

@@ -578,4 +578,72 @@ import Testing
             #expect(excluded("files.json") == true && excluded("searches.json") == false)
         }
     }
+
+    @Test func readStatusCombinesReadExistenceAndSetAsideInOnePass() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-status-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory)
+
+        // Missing file without a set-aside copy
+        let missing = try #require(store.readStatus([String].self, from: .files))
+        #expect(missing.value == nil && !missing.exists && !missing.setAside)
+
+        // Valid file decodes cleanly
+        store.save(["a"], to: .files)
+        let valid = try #require(store.readStatus([String].self, from: .files))
+        #expect(valid.value == ["a"] && valid.exists && !valid.setAside)
+
+        // Corrupt file with settingAside moves it aside and reports setAside = true
+        try Data("{".utf8).write(to: directory.appending(path: "downloads.json"))
+        let corrupt = try #require(store.readStatus([String].self, from: .downloads, settingAside: true))
+        #expect(corrupt.value == nil && corrupt.exists && corrupt.setAside)
+        #expect(store.isSetAside(.downloads))
+
+        // Locked file returns nil so callers never overwrite it
+        let path = directory.appending(path: "files.json").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+        #expect(store.readStatus([String].self, from: .files) == nil)
+    }
+
+    @Test func sessionBatchAdoptionAndConditionalSetAsideGuardAgainstConcurrentWrites() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ytm-races-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileStore(directory: directory)
+
+        // Removing `.session` between `loadSessionData` and `adoptSessionBatch` prevents adopting a stale batch
+        let batch = UUID()
+        store.saveSessionFull(["old"], batch: batch)
+        let loaded = store.loadSessionData()
+        #expect(loaded.full != nil)
+        store.remove(.session)
+        store.adoptSessionBatch(batch, ticket: loaded.ticket)
+        store.saveSessionState(["delta"], batch: batch)
+        #expect(!store.exists(.sessionState), "stale batch must not be adopted after remove(.session)")
+
+        // Conditional setAside leaves a newly saved valid file intact when bytes no longer match the corrupt read
+        let corrupt = Data("{".utf8)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try corrupt.write(to: directory.appending(path: "files.json"))
+        store.save(["valid"], to: .files)
+        store.setAside(.files, ifMatches: corrupt)
+        #expect(!store.isSetAside(.files))
+        #expect(store.load([String].self, from: .files) == ["valid"])
+
+        // When bytes still match the corrupt read, conditional setAside moves it aside cleanly
+        try corrupt.write(to: directory.appending(path: "downloads.json"))
+        store.setAside(.downloads, ifMatches: corrupt)
+        #expect(store.isSetAside(.downloads))
+        #expect(!store.exists(.downloads))
+
+        // `excludeFromBackups()` clears cached resource values so an atomically replaced file is still marked excluded
+        var target = directory.appending(path: "replaced.json")
+        try Data("first".utf8).write(to: target)
+        target.excludeFromBackups()
+        _ = try? target.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        try Data("second".utf8).write(to: target, options: .atomic)
+        target.excludeFromBackups()
+        target.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+        #expect((try? target.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true)
+    }
 }

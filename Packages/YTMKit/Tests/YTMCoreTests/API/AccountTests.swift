@@ -81,6 +81,32 @@ import Testing
         #expect(watch.due(3, sent: .seconds(31)) == .seconds(71), "then 40 s after the last")
     }
 
+    @Test func watchTimeDueSkipsPassedMilestonesWhenLeavingCoalescedCadence() throws {
+        let url = try #require(URL(string: "https://s.youtube.com/api/stats/watchtime"))
+
+        // Standard [10, 20, 30] schedule: coalesced -> uncoalesced skips stale milestones with no burst
+        let standard = WatchTime(url: url, scheduled: [10, 20, 30], every: 40, login: nil)
+        #expect(standard.due(0, sent: .zero, coalesced: true) == .seconds(WatchTime.coalescedInterval))
+        #expect(standard.due(1, sent: .seconds(120), coalesced: false) == .seconds(160), "skips 20 s and 30 s once sent is 120 s")
+        #expect(standard.due(2, sent: .seconds(120), coalesced: false) == .seconds(160))
+        #expect(standard.due(1, sent: .seconds(25), coalesced: false) == .seconds(30), "keeps future scheduled milestones")
+        #expect(standard.due(0, sent: .zero, coalesced: false) == .seconds(10))
+        #expect(standard.due(1, sent: .seconds(10), coalesced: false) == .seconds(20))
+        #expect(standard.due(2, sent: .seconds(20), coalesced: false) == .seconds(30))
+        #expect(standard.due(3, sent: .seconds(30), coalesced: false) == .seconds(70))
+
+        // Immediate [0, 30] schedule preserves n == 0 at zero elapsed while still avoiding bursts after coalescing
+        let immediate = WatchTime(url: url, scheduled: [0, 30], every: 40, login: nil)
+        #expect(immediate.due(0, sent: .zero, coalesced: false) == .zero)
+        #expect(immediate.due(1, sent: .zero, coalesced: false) == .seconds(30))
+        #expect(immediate.due(1, sent: .seconds(120), coalesced: false) == .seconds(160))
+        #expect(immediate.due(0, sent: .seconds(120), coalesced: false) == .seconds(160))
+
+        // Coalesced mode honours an interval wider than coalescedInterval
+        let slow = WatchTime(url: url, scheduled: [10, 20, 30], every: 180, login: nil)
+        #expect(slow.due(0, sent: .seconds(10), coalesced: true) == .seconds(190))
+    }
+
     @Test func reportsEachStretchHeard() throws {
         let url = try #require(PlayReport.statsURL("https://s.youtube.com/api/stats/watchtime?ns=yt", client: "WEB_REMIX", cpn: "nonce"))
         let watch = WatchTime(url: url, scheduled: [], every: 40, login: nil)
