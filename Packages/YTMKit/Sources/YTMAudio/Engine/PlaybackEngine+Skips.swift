@@ -17,6 +17,7 @@ extension PlaybackEngine {
         if within { plan = nil } else { dropNext(keeping: item) }
         guard let track = open(item, at: seconds, announcingStart: !within) else {
             clear()
+            failOpen()
             return true
         }
         // Stop downloading and scanning the outgoing track first so partial model results carry over on seeks.
@@ -26,13 +27,15 @@ extension PlaybackEngine {
         // The same file, so what this play found of it carries over rather than being analysed again and read differently
         if within { (track.analyses, track.foundEnd) = (from.analyses, from.foundEnd) }
         skippedFrom = from
+        skipToken &+= 1
+        let token = skipToken
         hear(track, from: seconds)
         // Offline has no clock, so the caller cuts the wait
         guard !graph.engine.isInManualRenderingMode else { return true }
         let session = session
         queue.asyncAfter(deadline: .now() + Self.skipWait) { [weak self] in
             self?.assumeIsolated { engine in
-                if engine.session == session { engine.cutSkip() }
+                if engine.session == session, engine.skipToken == token { engine.cutSkip() }
             }
         }
         return true
@@ -41,13 +44,18 @@ extension PlaybackEngine {
     /// Blends to the new place as a skip does when the whole file is on the phone, so nothing downloads twice
     func seek(to seconds: Double, blending: Bool, session: UInt64) {
         guard session == self.session, let item = heard?.item else { return }
-        if blending, item.url.isFileURL || cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil,
+        if blending, item.url.isFileURL || cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength),
            blend(into: item, from: max(seconds, 0), within: true) { return }
         seek(to: seconds, session: session)
     }
 
     func cutSkip() {
-        if skippedFrom != nil { restartPlayer(dropping: true) }
+        guard skippedFrom != nil else { return }
+        if paused {
+            resetPlayer(dropping: true)
+        } else {
+            restartPlayer(dropping: true)
+        }
     }
 
     /// False while the item skipped to opens, then blends or cuts

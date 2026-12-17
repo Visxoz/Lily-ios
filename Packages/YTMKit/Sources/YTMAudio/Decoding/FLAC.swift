@@ -130,17 +130,26 @@ enum FLAC {
 
     /// A frame header at the front of `bytes` whose CRC checks, or a tag
     static func candidate(_ bytes: UnsafeRawBufferPointer, in stream: StreamInfo) -> Candidate {
-        let tag = switch bytes.first ?? 0 {
-        case UInt8(ascii: "T"): "TAG"
-        case UInt8(ascii: "I"): "ID3"
-        case UInt8(ascii: "A"): "APETAGEX"
-        case UInt8(ascii: "f"): "fLaC"
-        default: ""
-        }
-        if !tag.isEmpty {
-            guard bytes.count >= tag.utf8.count else { return .incomplete }
-            guard bytes.prefix(tag.utf8.count).elementsEqual(tag.utf8) else { return .invalid }
-            return tag == "fLaC" ? .joined : .trailer
+        guard let first = bytes.first else { return .incomplete }
+        switch first {
+        case UInt8(ascii: "T"):
+            guard bytes.count >= 3 else { return .incomplete }
+            return bytes[1] == UInt8(ascii: "A") && bytes[2] == UInt8(ascii: "G") ? .trailer : .invalid
+        case UInt8(ascii: "I"):
+            guard bytes.count >= 3 else { return .incomplete }
+            return bytes[1] == UInt8(ascii: "D") && bytes[2] == UInt8(ascii: "3") ? .trailer : .invalid
+        case UInt8(ascii: "A"):
+            guard bytes.count >= 8 else { return .incomplete }
+            return bytes[1] == UInt8(ascii: "P") && bytes[2] == UInt8(ascii: "E")
+                && bytes[3] == UInt8(ascii: "T") && bytes[4] == UInt8(ascii: "A")
+                && bytes[5] == UInt8(ascii: "G") && bytes[6] == UInt8(ascii: "E")
+                && bytes[7] == UInt8(ascii: "X") ? .trailer : .invalid
+        case UInt8(ascii: "f"):
+            guard bytes.count >= 4 else { return .incomplete }
+            return bytes[1] == UInt8(ascii: "L") && bytes[2] == UInt8(ascii: "a") && bytes[3] == UInt8(ascii: "C")
+                ? .joined : .invalid
+        default:
+            break
         }
         var reader = ByteReader(bytes)
         do {
@@ -219,6 +228,11 @@ enum FLAC {
     }
 
     /// A byte's step of the frame's CRC, `table` being `crc16Table`, read unchecked as it runs on every byte
+    @inline(__always)
+    static func crc16(_ crc: UInt16, _ byte: UInt8, _ table: UnsafePointer<UInt16>) -> UInt16 {
+        crc << 8 ^ table[Int(UInt8(truncatingIfNeeded: crc >> 8) ^ byte)]
+    }
+
     static func crc16(_ crc: UInt16, _ byte: UInt8, _ table: UnsafeBufferPointer<UInt16>) -> UInt16 {
         crc << 8 ^ table[Int(UInt8(truncatingIfNeeded: crc >> 8) ^ byte)]
     }

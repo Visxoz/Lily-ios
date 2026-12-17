@@ -150,34 +150,39 @@ final class WebMDemuxer: PacketSource {
         guard let trackNumber, try EBML.vint(&reader) == trackNumber else { return }
         try reader.skip(2)
         let lacing = (try reader.uint(1) >> 1) & 3
+        if lacing == 0 {
+            let start = reader.offset
+            let size = reader.remaining
+            let packet = try reader.take(size)
+            try packets.append(offset: offset + Int64(start), size: size, frames: Self.frames(ofOpusPacket: packet))
+            return
+        }
         laceSizes.removeAll(keepingCapacity: true)
-        if lacing != 0 {
-            let count = Int(try reader.uint(1)) + 1
-            switch lacing {
-            case 1:
-                for _ in 1..<count {
-                    var size = 0
-                    var byte: UInt64
-                    repeat {
-                        byte = try reader.uint(1)
-                        size += Int(byte)
-                    } while byte == 255
-                    laceSizes.append(size)
-                }
-            case 3 where count > 1:
-                var size = Int(try EBML.vint(&reader))
+        let count = Int(try reader.uint(1)) + 1
+        switch lacing {
+        case 1:
+            for _ in 1..<count {
+                var size = 0
+                var byte: UInt64
+                repeat {
+                    byte = try reader.uint(1)
+                    size += Int(byte)
+                } while byte == 255
                 laceSizes.append(size)
-                while laceSizes.count < count - 1 {
-                    size += try EBML.signedVint(&reader)
-                    laceSizes.append(size)
-                }
-                // Each size must fit the block, so their sum below cannot overflow.
-                guard laceSizes.allSatisfy({ (0...reader.remaining).contains($0) }) else { throw AudioFailure.damaged }
-            case 3:
-                break
-            default:
-                laceSizes.append(contentsOf: repeatElement(reader.remaining / count, count: count - 1))
             }
+        case 3 where count > 1:
+            var size = Int(try EBML.vint(&reader))
+            laceSizes.append(size)
+            while laceSizes.count < count - 1 {
+                size += try EBML.signedVint(&reader)
+                laceSizes.append(size)
+            }
+            // Each size must fit the block, so their sum below cannot overflow.
+            guard laceSizes.allSatisfy({ (0...reader.remaining).contains($0) }) else { throw AudioFailure.damaged }
+        case 3:
+            break
+        default:
+            laceSizes.append(contentsOf: repeatElement(reader.remaining / count, count: count - 1))
         }
         laceSizes.append(reader.remaining - laceSizes.reduce(0, +))
         for size in laceSizes {
@@ -209,9 +214,9 @@ final class WebMDemuxer: PacketSource {
         guard let toc = packet.first else { throw AudioFailure.damaged }
         let config = Int(toc >> 3)
         let frameLength = switch config {
-        case ..<12: [480, 960, 1_920, 2_880][config & 3]
-        case ..<16: [480, 960][config & 1]
-        default: [120, 240, 480, 960][config & 3]
+        case ..<12: config & 3 == 3 ? 2_880 : 480 << (config & 3)
+        case ..<16: 480 << (config & 1)
+        default: 120 << (config & 3)
         }
         let count: Int
         switch toc & 3 {

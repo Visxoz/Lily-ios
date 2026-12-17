@@ -153,53 +153,87 @@ final class FLACDemuxer: PacketSource {
     /// stopped short of a header's bytes, else `limit`
     private func scan(_ bytes: UnsafeRawBufferPointer, from start: Int64, upTo limit: Int, _ stream: FLAC.StreamInfo) throws -> Int {
         guard !trailed else { return limit }
-        return try FLAC.crc16Table.withUnsafeBufferPointer { table throws -> Int in
+        guard limit > 0, let rawBase = bytes.baseAddress else {
+            if crc == 0 {
+                try close(at: start + Int64(limit), sure: false, stream)
+            }
+            return limit
+        }
+        let ptr = rawBase.assumingMemoryBound(to: UInt8.self)
+        let total = bytes.count
+        return try FLAC.crc16Table.withUnsafeBufferPointer { tableBuffer throws -> Int in
+            guard let table = tableBuffer.baseAddress else { return limit }
             var crc = self.crc
             defer { self.crc = crc }
-            var rivalled = rival != nil
-            for index in 0..<limit {
-                let offset = start + Int64(index)
-                // A zero may end the frame, by chance once in 64 KB, and a sync code may start a rival
-                if crc == 0 || bytes[index] == 0xFF && (index + 1 == bytes.count || bytes[index + 1] & 0xFE == 0xF8) {
-                    let rest = UnsafeRawBufferPointer(rebasing: bytes[index...])
-                    switch FLAC.candidate(rest, in: stream) {
-                    case .incomplete:
-                        if crc == 0 {
-                            try close(at: offset, sure: false, stream)
+            var index = 0
+            while index < limit {
+                // Tight raw-pointer loop when no rival header is active (almost the whole file)
+                if rival == nil {
+                    while index < limit {
+                        let byte = ptr[index]
+                        if crc == 0 || (byte == 0xFF && (index + 1 == total || ptr[index + 1] & 0xFE == 0xF8)) {
+                            break
                         }
-                        // Should the file end within the bytes held back, the last frame ends with it
-                        if rest.reduce(crc, { FLAC.crc16($0, $1, table) }) == 0 {
-                            try close(at: start + Int64(bytes.count), sure: false, stream)
-                        }
-                        return index
-                    case .frame(let header):
-                        if try boundary(header, at: offset, zero: crc == 0, stream) {
-                            crc = 0
-                        }
-                    // Its frames would restart the numbering
-                    case .joined:
-                        throw AudioFailure.unsupported
-                    // Only past the samples STREAMINFO counts, when it counts them
-                    case .trailer where reading != nil && expected - base >= stream.totalSamples:
-                        try close(at: offset, sure: false, stream)
-                        trailed = true
-                        return limit
-                    // A damaged header, or a tag short of the count as after a file cut from a longer one, ends the frame
-                    // unless a header follows
-                    case .damaged where crc == 0, .trailer:
-                        try hold(nil, at: offset, stream)
-                    default:
-                        if crc == 0 {
-                            try close(at: offset, sure: false, stream)
-                        }
+                        crc = FLAC.crc16(crc, byte, table)
+                        index += 1
                     }
-                    guard reading != nil else { throw AudioFailure.damaged }
-                    rivalled = rival != nil
+                } else if var rivalCRC = rival?.crc {
+                    while index < limit {
+                        let byte = ptr[index]
+                        if crc == 0 || (byte == 0xFF && (index + 1 == total || ptr[index + 1] & 0xFE == 0xF8)) {
+                            break
+                        }
+                        crc = FLAC.crc16(crc, byte, table)
+                        rivalCRC = FLAC.crc16(rivalCRC, byte, table)
+                        index += 1
+                    }
+                    rival?.crc = rivalCRC
                 }
-                crc = FLAC.crc16(crc, bytes[index], table)
-                if rivalled, let value = rival?.crc {
-                    rival?.crc = FLAC.crc16(value, bytes[index], table)
+                guard index < limit else { break }
+                let offset = start + Int64(index)
+                let rest = UnsafeRawBufferPointer(rebasing: bytes[index...])
+                switch FLAC.candidate(rest, in: stream) {
+                case .incomplete:
+                    if crc == 0 {
+                        try close(at: offset, sure: false, stream)
+                    }
+                    // Should the file end within the bytes held back, the last frame ends with it
+                    var tailCRC = crc
+                    for i in index..<total {
+                        tailCRC = FLAC.crc16(tailCRC, ptr[i], table)
+                    }
+                    if tailCRC == 0 {
+                        try close(at: start + Int64(total), sure: false, stream)
+                    }
+                    return index
+                case .frame(let header):
+                    if try boundary(header, at: offset, zero: crc == 0, stream) {
+                        crc = 0
+                    }
+                // Its frames would restart the numbering
+                case .joined:
+                    throw AudioFailure.unsupported
+                // Only past the samples STREAMINFO counts, when it counts them
+                case .trailer where reading != nil && expected - base >= stream.totalSamples:
+                    try close(at: offset, sure: false, stream)
+                    trailed = true
+                    return limit
+                // A damaged header, or a tag short of the count as after a file cut from a longer one, ends the frame
+                // unless a header follows
+                case .damaged where crc == 0, .trailer:
+                    try hold(nil, at: offset, stream)
+                default:
+                    if crc == 0 {
+                        try close(at: offset, sure: false, stream)
+                    }
                 }
+                guard reading != nil else { throw AudioFailure.damaged }
+                let byte = ptr[index]
+                crc = FLAC.crc16(crc, byte, table)
+                if let value = rival?.crc {
+                    rival?.crc = FLAC.crc16(value, byte, table)
+                }
+                index += 1
             }
             // The last frame ends at the file's end, where no header follows
             if crc == 0 {

@@ -43,9 +43,33 @@ final class Track {
     /// The file's first bytes, until there are enough to tell its container
     private var head = Data()
     private var parsed: Int64 = 0
-    /// Lists packets from a seek point past those listed from the file's start, so a seek ahead plays once its own
-    /// bytes arrive rather than every byte before them
-    private var seekRun: (source: any PacketSource, start: Int64, parsed: Int64)?
+    /// Lists packets from a seek point past those listed from the file's start, reusing its scratch buffer across pulls
+    private final class SeekRun {
+        let source: any PacketSource
+        let start: Int64
+        var parsed: Int64
+        private var scratch = UnsafeMutableRawBufferPointer(start: nil, count: 0)
+
+        init(source: any PacketSource, start: Int64) {
+            self.source = source
+            self.start = start
+            parsed = start
+        }
+
+        deinit {
+            scratch.deallocate()
+        }
+
+        func buffer(capacity: Int) -> UnsafeMutableRawBufferPointer {
+            if scratch.count < capacity {
+                scratch.deallocate()
+                scratch = .allocate(byteCount: capacity, alignment: 16)
+            }
+            return scratch
+        }
+    }
+
+    private var seekRun: SeekRun?
     /// A seek run failed to parse, so later seeks wait for the bytes from the start
     private var runsFail = false
     /// Cached packet cursor so playback byte lookups stay O(1) while playing forward
@@ -176,11 +200,13 @@ final class Track {
         do {
             var bytes = data
             if source == nil {
-                head.append(data)
-                guard head.count >= PacketSources.sniffLength else { return }
-                source = try head.withUnsafeBytes(PacketSources.make)
-                bytes = head
-                head = Data()
+                if !head.isEmpty || data.count < PacketSources.sniffLength {
+                    head.append(data)
+                    guard head.count >= PacketSources.sniffLength else { return }
+                    bytes = head
+                    head = Data()
+                }
+                source = try bytes.withUnsafeBytes(PacketSources.make)
             }
             try bytes.withUnsafeBytes { try source?.parse($0) }
             parsed += Int64(bytes.count)
@@ -195,12 +221,20 @@ final class Track {
                 self.decoder = decoder
             }
             // Containers with moov at the end or large tags need bytes past the default cushion before decoding starts
-            if decoder == nil {
+            if decoder == nil, !loader.isComplete {
                 loader.demand(upTo: parsed + 1)
             }
         } catch {
             fail(error as? AudioFailure ?? .damaged)
         }
+    }
+
+    /// Only the loader of a complete local file can pass over bytes
+    func skipPayload(upTo limit: Int64) -> Int64 {
+        guard loader.isComplete, failure == nil, let source else { return 0 }
+        let skipped = source.skipPayload(upTo: limit)
+        parsed += skipped
+        return skipped
     }
 
     /// Starts again at `seconds`, or there once the decoder opens
@@ -215,7 +249,13 @@ final class Track {
         let target = Int64((seconds * decoder.sampleRate).rounded())
         decoder.seek(to: target)
         resampler?.reset(origin: outputFrames(target))
+        guard !loader.isComplete else { return }
         let codecFrame = target + (source?.format?.leadingFrames ?? 0)
+        // Bytes can arrive between renders. Index just enough of the run to pace this seek straight away.
+        if let run = seekRun, codecFrame >= run.source.packets.firstFrame + run.source.packets.frames,
+           loader.runEnd(from: run.parsed) > run.parsed {
+            aim(through: codecFrame)
+        }
         let offset = seekRun.flatMap { byteOffset(for: codecFrame, in: $0.source.packets) }
             ?? source.flatMap { byteOffset(for: codecFrame, in: $0.packets) }
             ?? 0
@@ -301,7 +341,7 @@ final class Track {
                 finished = true
                 return .ended
             }
-            if supply == .waiting {
+            if supply == .waiting, !loader.isComplete {
                 let held = seekRun.map { loader.runEnd(from: $0.start) } ?? max(parsed, loader.available)
                 loader.demand(upTo: held + 1)
             } else if case .frames = supply {
@@ -366,7 +406,7 @@ final class Track {
 
     /// Starts a seek run when the decoder seeks past the packets listed from the start and the file's index has a point before it
     /// and reads what has arrived of the run, `receive` ends it once the bytes from the start catch up, so length, padding and sound end still wait for every byte
-    private func aim() {
+    private func aim(through target: Int64? = nil) {
         guard let source, let decoder else { return }
         if let from = decoder.seekingFrom {
             // The first point is the first packet's, which the bytes from the start reach first anyway
@@ -374,7 +414,7 @@ final class Track {
                let point = Self.seekPoint(atOrBefore: from, in: source.seekPoints), point.offset > parsed,
                point.offset < loader.total {
                 if seekRun?.start != point.offset {
-                    seekRun = (source.resumed(at: point), point.offset, point.offset)
+                    seekRun = SeekRun(source: source.resumed(at: point), start: point.offset)
                     loader.readPosition = point.offset
                     lastPlaybackByte = point.offset
                     loader.setPlaybackByte(point.offset)
@@ -387,8 +427,7 @@ final class Track {
         let end = loader.runEnd(from: run.parsed)
         guard end > run.parsed else { return }
         let chunk = Int(min(end - run.parsed, Int64(Self.pullLength)))
-        let scratch = UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16)
-        defer { scratch.deallocate() }
+        let scratch = run.buffer(capacity: chunk)
         var at = run.parsed
         do {
             while at < end {
@@ -398,8 +437,9 @@ final class Track {
                 }
                 try run.source.parse(UnsafeRawBufferPointer(rebasing: scratch[..<count]))
                 at += Int64(count)
+                if let target, run.source.packets.firstFrame + run.source.packets.frames > target { break }
             }
-            seekRun?.parsed = at
+            run.parsed = at
         } catch {
             runsFail = true
             leaveRun()
@@ -443,7 +483,8 @@ final class Track {
     }
 
     private func updatePlaybackByte() {
-        guard let source, let format = source.format else { return }
+        // Local files and finished downloads have no network reader left to pace
+        guard !loader.isComplete, let source, let format = source.format else { return }
         let packets = seekRun?.source.packets ?? source.packets
         let codecFrame = nativeFrames(position) + format.leadingFrames
         if let offset = byteOffset(for: codecFrame, in: packets), offset != lastPlaybackByte {

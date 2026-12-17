@@ -35,7 +35,15 @@ final class MP4Demuxer: PacketSource {
     }
 
     private static func action(_ header: ElementWalker.Header, _: Int64) -> ElementWalker.Action {
-        [MP4.moov, MP4.sidx, MP4.moof].contains(header.id) ? .read : .skip
+        switch header.id {
+        case MP4.moov, MP4.sidx, MP4.moof: .read
+        default: .skip
+        }
+    }
+
+    /// The sample tables point into mdat, the decoder reads the sound from there itself
+    func skipPayload(upTo limit: Int64) -> Int64 {
+        walker.skip(upTo: limit)
     }
 
     func resumed(at point: SeekPoint) -> any PacketSource {
@@ -281,6 +289,11 @@ final class MP4Demuxer: PacketSource {
             offset = moved
         }
         try reader.skip(flags & 0x4 != 0 ? 4 : 0)
+        // Cap reservation by remaining bytes so a corrupt fragment can't blow up memory
+        let bytesPerSample = (flags & 0xF00).nonzeroBitCount * 4
+        let bounded = bytesPerSample > 0 ? min(count, UInt64(reader.remaining / bytesPerSample)) : count
+        let room = max(PacketIndex.capacity - packets.count, 0)
+        packets.reserveCapacity(packets.count + Int(min(bounded, UInt64(room))))
         for _ in 0..<count {
             try reader.skip(flags & 0x100 != 0 ? 4 : 0)
             let size = flags & 0x200 != 0 ? try reader.uint(4) : defaultSize

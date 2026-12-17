@@ -50,6 +50,67 @@ struct ALACTests {
         }
     }
 
+    private func checkStereo(_ decoder: PacketDecoder, _ state: PacketDecoder.SourceState, left: [Float]) throws {
+        var offset = 0
+        while case .frames(let count) = try decoder.supply(state) {
+            try #require(offset + count <= left.count)
+            let expected = left[offset..<offset + count]
+            let right = expected.lazy.map { -$0 }
+            let first = UnsafeBufferPointer(start: decoder.samples(0), count: count)
+            let second = UnsafeBufferPointer(start: decoder.samples(1), count: count)
+            #expect(first.elementsEqual(expected))
+            #expect(second.elementsEqual(right))
+            decoder.consume(count)
+            offset += count
+        }
+        #expect(offset == left.count)
+        #expect(try decoder.supply(state) == .ended)
+    }
+
+    @Test func keepsWholePacketsBeforeAShortRead() throws {
+        let (file, left) = try alac(bits: 16, rate: 44_100)
+        let song = try DecodableFile(file)
+        let packets = song.state.packets
+        try #require(packets.count >= 2)
+        try #require(packets[0].offset + UInt32(packets[0].size) == packets[1].offset)
+        // The index promises the whole file but only one byte of the second packet made it to disc
+        let short = file.prefix(Int(packets[1].offset) + 1)
+        try Fixtures.onDisk(short, named: "Short.m4a") { url in
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let decoder = try PacketDecoder(source: try #require(song.source.format), file: handle)
+            try checkStereo(decoder, song.state, left: Array(left.prefix(Int(packets[0].frames))))
+        }
+    }
+
+    @Test func followsALACPacketOrderAcrossGapsAndSeeks() throws {
+        let (file, left) = try alac(bits: 24, rate: 96_000)
+        let song = try DecodableFile(file)
+        let packets = song.state.packets
+        try #require(packets.count >= 7)
+        var state = song.state
+        state.packets = PacketIndex()
+        var expected: [Float] = []
+        for index in [2, 3, 0, 1, 5, 6] {
+            let packet = packets[index]
+            try state.packets.append(offset: Int64(packet.offset), size: Int(packet.size), frames: Int(packet.frames))
+            let start = Int(packets.start(of: index))
+            expected += left[start..<start + Int(packet.frames)]
+        }
+        let decoder = try PacketDecoder(source: try #require(song.source.format), file: song.file)
+        try checkStereo(decoder, state, left: expected)
+        for target in [12_345, 1] {
+            decoder.seek(to: 0)
+            guard case .frames(let count) = try decoder.supply(state), count > 1 else {
+                Issue.record("no audio before the seek")
+                return
+            }
+            decoder.consume(1)
+            decoder.seek(to: Int64(target))
+            try checkStereo(decoder, state, left: Array(expected[target...]))
+        }
+    }
+
     /// The decoder gives no error for a damaged packet, only no frames, so that packet alone is lost and the rest
     /// keeps its time, while four in a row mean the file is broken
     @Test func losesOnlyADamagedPacket() throws {

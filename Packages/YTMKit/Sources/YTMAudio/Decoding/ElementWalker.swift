@@ -39,6 +39,14 @@ struct ElementWalker {
         readHeader = header
     }
 
+    /// On disk we can jump over the rest of an ignored body without reading it
+    mutating func skip(upTo limit: Int64) -> Int64 {
+        let count = min(skipping, max(limit, 0))
+        skipping -= count
+        position += count
+        return count
+    }
+
     /// `action` gets each element's header and its body's offset in the file; `element` gets each element
     /// read whole, with its body and the body's offset.
     mutating func walk(

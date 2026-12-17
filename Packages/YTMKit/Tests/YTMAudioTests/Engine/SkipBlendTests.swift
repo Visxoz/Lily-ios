@@ -184,4 +184,18 @@ struct SkipBlendTests {
         let (hasSkipped, downloadCleared) = await playback.state { ($0.skippedFrom != nil, $0.skippedFrom?.download == nil) }
         #expect(hasSkipped && downloadCleared, "outgoing download stopped straight away while waiting for incoming")
     }
+
+    @Test func cutSkipWhilePausedClearsOutgoingBuffersWithoutCrossingBackOnResume() async throws {
+        let files = try self.files()
+        let source = StallingByteSource(files: files, stalling: "two", after: 1)
+        let (playback, _) = try await skipping(to: "two", files, source: source)
+        await playback.state { engine in
+            engine.pause()
+            engine.cutSkip()
+        }
+        #expect(!(await outgoingLeft(playback)), "paused cutSkip drops outgoing buffers before resume")
+        await playback.state { $0.resume() }
+        #expect(await playback.state { $0.heard?.item.id == "two" })
+        #expect(!playback.events.contains(.advanced(id: "one")), "never crosses backwards into outgoing track")
+    }
 }

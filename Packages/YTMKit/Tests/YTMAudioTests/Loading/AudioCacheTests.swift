@@ -175,4 +175,101 @@ struct AudioCacheTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: playCache.path(percentEncoded: false)).isEmpty)
         #expect(await downloader.adoptPlayCache(cacheKey: "vid-251", contentLength: 64), "already downloaded stays adopted")
     }
+
+    @Test func hasCompleteLeavesMtimeUntouchedAndCompleteFileThrottlesTouches() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AudioCache(.init(directory: directory, limit: 1 << 20))
+        try store("song", bytes: 32, age: 120, in: cache)
+        let path = directory.appending(path: "song").path(percentEncoded: false)
+        func mtime() throws -> timespec {
+            var info = stat()
+            try #require(lstat(path, &info) == 0)
+            return info.st_mtimespec
+        }
+
+        let aged = try mtime()
+        #expect(cache.hasComplete(cacheKey: "song", contentLength: 32))
+        let afterHasComplete = try mtime()
+        #expect(afterHasComplete.tv_sec == aged.tv_sec && afterHasComplete.tv_nsec == aged.tv_nsec, "read-only check never touches mtime")
+
+        // Past the 60 s window, completeFile updates mtime via utimensat
+        #expect(cache.completeFile(for: "song", length: 32) != nil)
+        let refreshed = try mtime()
+        #expect(refreshed.tv_sec > aged.tv_sec + 60, "stale mtime refreshed on play")
+
+        // Backdate by 10 s (still inside the 60 s throttle window) and verify completeFile skips touching disk
+        let recent = Date.now.addingTimeInterval(-10)
+        try FileManager.default.setAttributes([.modificationDate: recent], ofItemAtPath: path)
+        let beforeRecentCheck = try mtime()
+        #expect(cache.completeFile(for: "song", length: 32) != nil)
+        let afterRecentCheck = try mtime()
+        #expect(
+            afterRecentCheck.tv_sec == beforeRecentCheck.tv_sec && afterRecentCheck.tv_nsec == beforeRecentCheck.tv_nsec,
+            "recently touched mtime skipped inside 60 s window"
+        )
+    }
+
+    @Test func tracksSizeAcrossOverwritesRemovalsAndLRUEviction() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AudioCache(.init(directory: directory, limit: 50))
+        try store("a", bytes: 20, age: 600, in: cache)
+        try store("b", bytes: 15, age: 300, in: cache)
+        #expect(cache.size() == 35)
+
+        // Overwriting an existing key adjusts tracked bytes by the delta
+        try store("b", bytes: 25, age: 300, in: cache)
+        #expect(cache.size() == 45)
+
+        // Touching "a" makes it fresher than "b", so the next commit evicts "b"
+        #expect(cache.completeFile(for: "a", length: 20) != nil)
+        try store("c", bytes: 20, age: 0, in: cache)
+        #expect(!cache.hasComplete(cacheKey: "b"))
+        #expect(cache.hasComplete(cacheKey: "a") && cache.hasComplete(cacheKey: "c"))
+        #expect(cache.size() == 40)
+
+        cache.remove("a")
+        #expect(cache.size() == 20)
+        cache.clear()
+        #expect(cache.size() == 0)
+    }
+
+    @Test func rescansBeforeSkippingEvictionAndKeepsInMemoryLRUInsideThrottleWindow() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // External write pushes disk usage past the cap while in-memory totalBytes stays under it
+        let cache = AudioCache(.init(directory: directory, limit: 25))
+        try store("first", bytes: 10, age: 300, in: cache)
+        let external = directory.appending(path: "external")
+        try Data(count: 20).write(to: external)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-600)], ofItemAtPath: external.path)
+        // Shift folder mtime so makePart reliably spots the external change before recording its own mtime
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-10)], ofItemAtPath: directory.path)
+        let part = try cache.makePart(for: "second")
+        try Data(count: 10).write(to: part)
+        cache.commit(part, as: "second")
+        #expect(!cache.hasComplete(cacheKey: "external"), "needsRescan triggers eviction even when tracked bytes were under cap")
+        #expect(cache.hasComplete(cacheKey: "first") && cache.hasComplete(cacheKey: "second"))
+        #expect(cache.size() == 20)
+
+        // Both files sit inside the 60 s throttle window; replaying the older one refreshes in-memory LRU without touching disk
+        let firstPath = directory.appending(path: "first").path(percentEncoded: false)
+        let secondPath = directory.appending(path: "second").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-20)], ofItemAtPath: firstPath)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-10)], ofItemAtPath: secondPath)
+        let seeded = AudioCache(.init(directory: directory, limit: 25))
+        var before = stat()
+        try #require(lstat(firstPath, &before) == 0)
+        #expect(seeded.completeFile(for: "first", length: 10) != nil)
+        var after = stat()
+        try #require(lstat(firstPath, &after) == 0)
+        #expect(
+            after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec && after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
+            "disk mtime stays untouched inside the 60 s window"
+        )
+        let third = try seeded.makePart(for: "third")
+        try Data(count: 10).write(to: third)
+        seeded.commit(third, as: "third")
+        #expect(!seeded.hasComplete(cacheKey: "second"), "in-memory LRU keeps the just-played file and evicts the older one")
+        #expect(seeded.hasComplete(cacheKey: "first") && seeded.hasComplete(cacheKey: "third"))
+        #expect(seeded.size() == 20)
+    }
 }

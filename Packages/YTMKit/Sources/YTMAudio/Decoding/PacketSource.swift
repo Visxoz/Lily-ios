@@ -11,11 +11,17 @@ protocol PacketSource: AnyObject {
     /// Where a seek can start listing packets without the bytes before, from the index before the first packet,
     /// WebM's Cues, MP4's sidx or FLAC's SEEKTABLE
     var seekPoints: [SeekPoint] { get }
-    /// Reads the next bytes of the file; every byte comes once, in order.
+    /// Reads the next bytes of the file in order
     func parse(_ bytes: UnsafeRawBufferPointer) throws
+    /// How many bytes the parser can pass over in a finished file
+    func skipPayload(upTo limit: Int64) -> Int64
     /// A source that lists packets from `point` on, given the bytes from its offset. Its padding is never known,
     /// so only this one, fed from the file's start, ever gives the length.
     func resumed(at point: SeekPoint) -> any PacketSource
+}
+
+extension PacketSource {
+    func skipPayload(upTo limit: Int64) -> Int64 { 0 }
 }
 
 /// A Cluster, fragment or FLAC frame's start, and the codec frame of its first packet
@@ -109,6 +115,12 @@ struct PacketIndex {
 
     var count: Int { entries.count }
     subscript(index: Int) -> Entry { entries[index] }
+
+    mutating func reserveCapacity(_ minimumCapacity: Int) {
+        let clamped = min(max(minimumCapacity, 0), Self.capacity)
+        entries.reserveCapacity(clamped)
+        checkpoints.reserveCapacity((clamped + Self.checkpointMask) >> Self.checkpointShift)
+    }
 
     mutating func append(offset: Int64, size: Int, frames: Int) throws {
         let index = entries.count

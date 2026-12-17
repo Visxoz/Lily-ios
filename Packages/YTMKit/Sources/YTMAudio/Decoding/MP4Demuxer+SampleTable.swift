@@ -34,6 +34,8 @@ extension MP4Demuxer {
         }
 
         var packets = PacketIndex()
+        let planned = uniform > 0 ? count : min(count, UInt64(size.remaining / 4))
+        packets.reserveCapacity(Int(planned))
         var next = try nextRun()
         guard next?.first == 1 else { throw AudioFailure.damaged }
         var perChunk: UInt64 = 0

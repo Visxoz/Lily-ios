@@ -105,18 +105,25 @@ struct SeekAheadTests {
         #expect(output.count >= expectedFrames - 4_096 && peak(output.prefix(expectedFrames - 4_096).suffix(4_800)) > 0.05)
     }
 
-    /// Seeking inside an active seek run keeps `playbackByte` aligned to the run's packets rather than resetting to 0
-    @Test func seekWithinActiveSeekRunPreservesPlaybackByte() async throws {
+    private func seekRun() throws -> (Data, SeekPoint, SeekPoint, Int64) {
         let file = try Fixtures.opusWebM(Fixtures.signal(frames: 960_000), cues: true, filler: 150_000)
         let points = try DecodableFile(file).source.seekPoints
         let point = try #require(points.first { $0.offset >= 2 * megabyte })
         let later = try #require(points.first { $0.offset > point.offset + 256_000 })
+        // The first 150 KB of each cluster is padding. Wait for the whole target cluster.
+        let next = try #require(points.first { $0.offset > later.offset })
+        return (file, point, later, next.offset)
+    }
+
+    /// Seeking inside an active seek run keeps `playbackByte` aligned to the run's packets rather than resetting to 0
+    @Test func seekWithinActiveSeekRunPreservesPlaybackByte() async throws {
+        let (file, point, later, end) = try seekRun()
         let playback = OfflinePlayback(source: GatedByteSource(file: file, gated: megabyte))
         let item = try AudioItem.fixture("one", length: file.count)
         playback.engine.send { $0.play(item, from: Double(point.frame + 24_000) / Fixtures.rate, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.5)
         for _ in 0..<1_000 {
-            guard await playback.state({ $0.heard?.loader.runEnd(from: point.offset) ?? 0 }) <= later.offset + 50_000 else { break }
+            guard await playback.state({ $0.heard?.loader.runEnd(from: point.offset) ?? 0 }) < end else { break }
             try await Task.sleep(for: .milliseconds(1))
         }
         _ = await playback.render(seconds: 0.1)
@@ -127,6 +134,29 @@ struct SeekAheadTests {
             return engine.heard?.loader.pace.allowedEnd() ?? 0
         }
         #expect(allowedAfterSeek > later.offset + StreamLoader.pauseCushion, "seek inside active run updates playbackByte from run packets")
+    }
+
+    @Test func aPausedSeekUsesBytesReceivedSinceTheLastRender() async throws {
+        let (file, first, later, end) = try seekRun()
+        let folder = TempDirectory()
+        let item = try AudioItem.fixture("one", length: file.count)
+        let loader = try StreamLoader(item: item, cache: AudioCache(.init(directory: folder.url, limit: 0)), paced: true)
+        let track = Track(item: item, loader: loader, startAt: Double(first.frame + 24_000) / Fixtures.rate, announcesStart: false)
+        var allowed: Int64?
+        let result = await loader.run(source: MemoryByteSource(files: ["one": file]), onBytes: { bytes in
+            track.receive(bytes)
+            if loader.readPosition == 0, allowed == nil { _ = track.supply() }
+        }, onElsewhere: {
+            // Keep the renderer still as the rest of the run arrives.
+            guard allowed == nil, loader.runEnd(from: first.offset) >= end else { return }
+            loader.setPaused(true)
+            track.seek(to: Double(later.frame + 12_000) / Fixtures.rate)
+            allowed = loader.pace.allowedEnd()
+            loader.setPaced(false)
+        })
+        #expect(result == nil)
+        let afterSeek = try #require(allowed)
+        #expect(afterSeek > later.offset + StreamLoader.pauseCushion)
     }
 
     @Test func packetIndexCheckpointsRemoveLastAndOffsetSearch() throws {

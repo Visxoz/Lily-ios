@@ -15,13 +15,13 @@ extension PlaybackEngine {
                 // The file's start is on its way, and the rest follows it.
                 await withTaskCancellationHandler { await warming.value } onCancel: { warming.cancel() }
             }
-            let failure = await track.loader.run(source: source) { data in
+            let failure = await track.loader.run(source: source, onBytes: { data in
                 guard !track.isCancelled else { return }
                 track.receive(data)
                 progressed(track)
-            } onElsewhere: {
+            }, onElsewhere: {
                 if !track.isCancelled { progressed(track) }
-            }
+            }, skipPayload: track.skipPayload)
             guard !track.isCancelled else { return }
             if let failure {
                 track.fail(failure)
@@ -37,7 +37,7 @@ extension PlaybackEngine {
             return try StreamLoader(item: item, cache: cache, paced: true)
         } catch {
             // A copy that won't open is refused and streamed as one that won't play
-            let fromCopy = !item.url.isFileURL && cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil
+            let fromCopy = !item.url.isFileURL && cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength)
             emit(.failed(id: item.id, message: error.message, fromCopy: fromCopy))
             return nil
         }
@@ -114,7 +114,10 @@ extension PlaybackEngine {
             keepWarm(switched, keeping: incoming)
             producing = heard
             fade = nil
-            heard.seek(to: clock.position())
+            heard.resetRate()
+            let position = clock.position()
+            heard.seek(to: position)
+            clock.pin(position, since: nil)
             restartPlayer(dropping: true)
         }
         if let next { keepWarm(next, keeping: incoming) }

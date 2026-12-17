@@ -25,7 +25,7 @@ extension PlaybackEngine {
         }
         guard item.contentLength > 0, !item.url.isFileURL, warmed?.serves(item) != true, guessed?.serves(item) != true,
               ![heard, producing, next].contains(where: { $0?.item.cacheKey == item.cacheKey }),
-              cache.completeFile(for: item.cacheKey, length: item.contentLength) == nil,
+              !cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength),
               let loader = try? StreamLoader(item: item, cache: cache) else { return }
         let warming = Warmed(item: item, loader: loader, task: Task { [self] in await loader.warm(source: source) })
         if guess { Self.replace(&guessed, with: warming) } else { Self.replace(&warmed, with: warming) }

@@ -76,6 +76,27 @@ func bestLag(_ signal: ArraySlice<Float>, in reference: [Float], at start: Int, 
 }
 
 struct PacketDecoderTests {
+    @Test func partlyUsedAudioNeedsNoNewPacketIndex() throws {
+        let song = try DecodableFile(Fixtures.opusWebM(Fixtures.signal(frames: 48_000)))
+        let decoder = try PacketDecoder(source: try #require(song.source.format), file: song.file)
+        var reads = 0
+        func read() -> PacketDecoder.SourceState {
+            reads += 1
+            return song.state
+        }
+        guard case .frames(let count) = try decoder.supply(read()), count > 1 else {
+            Issue.record("no audio to split")
+            return
+        }
+        decoder.consume(1)
+        let rest = try decoder.supply(read())
+        #expect(rest == .frames(count - 1))
+        #expect(reads == 1)
+        decoder.consume(count - 1)
+        _ = try decoder.supply(read())
+        #expect(reads == 2)
+    }
+
     /// AudioToolbox's Opus decoder runs `opusDecoderDelay` ahead of libopus:
     /// decoding its own encoder's Opus, the sound must start where it did.
     @Test func cutsOpusToTheExactLengthAndPlace() throws {
@@ -110,6 +131,33 @@ struct PacketDecoderTests {
                 #expect(bestLag(part[..<1_000], in: whole, at: target) == 0, "seek to \(target)")
                 // AAC is exact after its pre-roll; Opus settles within its 80 ms.
                 #expect(largestError(part, whole[target...]) < (file.source.format?.isOpus == true ? 0.05 : 1e-5))
+            }
+        }
+    }
+
+    @Test func reusesOneDecoderAcrossRepeatedSeeksForEveryCodec() throws {
+        let samples = Fixtures.signal(frames: 96_000)
+        let files: [(name: String, data: Data, tolerance: Float)] = [
+            ("opus", try Fixtures.opusWebM(samples), 0.05),
+            ("aac", try Fixtures.aacMP4(samples), 1e-5),
+            ("flac", try Fixtures.lossless(frames: 96_000, bits: 16, rate: 44_100, format: kAudioFormatFLAC).file, 1e-6),
+            ("alac", try Fixtures.lossless(frames: 96_000, bits: 16, rate: 44_100, format: kAudioFormatAppleLossless).file, 1e-6),
+        ]
+        for (name, data, tolerance) in files {
+            let file = try DecodableFile(data)
+            let whole = try file.decode()
+            let decoder = try PacketDecoder(source: try #require(file.source.format), file: file.file)
+            for target in [48_000, 12_345, 0, 60_000] {
+                decoder.seek(to: Int64(target))
+                var out: [Float] = []
+                while out.count < 3_000, case .frames(let count) = try decoder.supply(file.state) {
+                    let taken = min(count, 3_000 - out.count)
+                    out += UnsafeBufferPointer(start: decoder.samples(0), count: taken)
+                    decoder.consume(taken)
+                }
+                #expect(out.count == 3_000, "\(name) at \(target)")
+                #expect(bestLag(out[..<1_000], in: whole, at: target) == 0, "\(name) lag at \(target)")
+                #expect(largestError(out, whole[target...]) < tolerance, "\(name) error at \(target)")
             }
         }
     }

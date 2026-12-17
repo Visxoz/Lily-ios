@@ -12,12 +12,12 @@ final class AudioCache {
     /// Complete file names held in memory so cache misses need no directory scan or engine queue hop
     final class Index: Sendable {
         private enum Names {
-            case uninitialized(removed: Set<String>)
+            case uninitialised(removed: Set<String>)
             case ready([String])
         }
 
         let directory: URL
-        private let names = Mutex<Names>(.uninitialized(removed: []))
+        private let names = Mutex<Names>(.uninitialised(removed: []))
 
         init(directory: URL) {
             self.directory = directory
@@ -32,7 +32,7 @@ final class AudioCache {
                 sorted.sort(by: Self.precedes)
             }
             names.withLock { names in
-                if case .uninitialized(let removed) = names, !removed.isEmpty {
+                if case .uninitialised(let removed) = names, !removed.isEmpty {
                     names = .ready(sorted.filter { !removed.contains($0) })
                 } else {
                     names = .ready(sorted)
@@ -59,10 +59,10 @@ final class AudioCache {
             name.makeContiguousUTF8()
             names.withLock { names in
                 switch names {
-                case .uninitialized(var removed):
-                    names = .uninitialized(removed: [])
+                case .uninitialised(var removed):
+                    names = .uninitialised(removed: [])
                     removed.remove(name)
-                    names = .uninitialized(removed: removed)
+                    names = .uninitialised(removed: removed)
                 case .ready(var entries):
                     let at = Self.lowerBound(name, in: entries)
                     guard at == entries.count || entries[at] != name else { return }
@@ -76,10 +76,10 @@ final class AudioCache {
         func remove(_ name: String) {
             names.withLock { names in
                 switch names {
-                case .uninitialized(var removed):
-                    names = .uninitialized(removed: [])
+                case .uninitialised(var removed):
+                    names = .uninitialised(removed: [])
                     removed.insert(name)
-                    names = .uninitialized(removed: removed)
+                    names = .uninitialised(removed: removed)
                 case .ready(var entries):
                     let at = Self.lowerBound(name, in: entries)
                     guard at < entries.count, entries[at] == name else { return }
@@ -94,10 +94,10 @@ final class AudioCache {
             guard !dropped.isEmpty else { return }
             names.withLock { names in
                 switch names {
-                case .uninitialized(var removed):
-                    names = .uninitialized(removed: [])
+                case .uninitialised(var removed):
+                    names = .uninitialised(removed: [])
                     removed.formUnion(dropped)
-                    names = .uninitialized(removed: removed)
+                    names = .uninitialised(removed: removed)
                 case .ready(var entries):
                     names = .ready([])
                     entries.removeAll(where: dropped.contains)
@@ -109,7 +109,7 @@ final class AudioCache {
         func retain(_ kept: Set<String>) {
             names.withLock { names in
                 switch names {
-                case .uninitialized:
+                case .uninitialised:
                     break
                 case .ready(var entries):
                     names = .ready([])
@@ -144,46 +144,66 @@ final class AudioCache {
         }
     }
 
+    private struct Entry {
+        var size: Int64
+        var mtime: timespec
+    }
+
     let directory: URL
+    private let directoryPath: String
     let index: Index
     private var limit: Int64
     private let files = FileManager.default
     /// Loaders on each file name, as the same song can play twice at once.
     private var reading: [String: Int] = [:]
+    /// In-memory LRU index seeded at launch so commits skip full directory scans until over cap
+    private var entries: [String: Entry] = [:]
+    private var totalBytes: Int64 = 0
+    private var dirMtime = timespec()
+    private var needsRescan = false
     private static let partSuffix = ".part"
+    private static let mtimeTouchInterval = 60
 
     /// Works on the disk, so it is made on the engine's queue. Trims to the cap, if it has one.
     init(_ location: Location, index: Index? = nil) {
         directory = location.directory
+        directoryPath = location.directory.path(percentEncoded: false)
         limit = location.limit
         self.index = index ?? Index(directory: location.directory)
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
-        var names: Set<String> = []
         var stale: [String] = []
-        Self.visitFiles(in: directory) { name, _ in
+        Self.visitFiles(in: directory) { name, fd in
             if name.hasSuffix(Self.partSuffix) {
                 stale.append(name)
             } else {
-                names.insert(name)
+                var info = stat()
+                guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
+                entries[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
+                totalBytes += info.st_size
             }
         }
-        for name in stale { discard(directory.appending(path: name)) }
+        for name in stale { _ = removeFile(at: directory.appending(path: name)) }
+        recordDirectoryAfterMutation()
         if limit < .max {
-            names.subtract(evict())
+            evict()
         }
-        self.index.populate(names)
+        self.index.populate(Set(entries.keys))
     }
 
     static var defaultDirectory: URL {
         URL.cachesDirectory.appending(path: "audio", directoryHint: .isDirectory)
     }
 
+    private static func wholeInfo(path: String, length: Int64) -> stat? {
+        var info = stat()
+        guard path.withCString({ lstat($0, &info) == 0 }), info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return info.st_size > 0 && (length <= 0 || info.st_size == length) ? info : nil
+    }
+
     /// Whether `url` holds a whole copy: there, and of the expected length, as a file of another length is another
     /// encode.
     static func isWhole(_ url: URL, length: Int64) -> Bool {
-        var info = stat()
-        guard url.isFileURL, lstat(url.path(percentEncoded: false), &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
-        return info.st_size > 0 && (length <= 0 || info.st_size == length)
+        url.isFileURL && wholeInfo(path: url.path(percentEncoded: false), length: length) != nil
     }
 
     /// Whether a complete copy is on disk without updating its modification time
@@ -193,43 +213,71 @@ final class AudioCache {
 
     /// The complete file for `key`, marked as just played.
     func completeFile(for key: String, length: Int64) -> URL? {
-        let url = file(for: key)
-        guard Self.isWhole(url, length: length) else { return nil }
-        try? files.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
+        let name = Self.safeName(key)
+        let url = directory.appending(path: name)
+        let path = url.path(percentEncoded: false)
+        guard let info = Self.wholeInfo(path: path, length: length) else { return nil }
+        var now = timespec()
+        clock_gettime(CLOCK_REALTIME, &now)
+        let age = now.tv_sec - info.st_mtimespec.tv_sec
+        if age >= Self.mtimeTouchInterval || age < 0 {
+            if path.withCString({ utimensat(AT_FDCWD, $0, nil, AT_SYMLINK_NOFOLLOW) == 0 }) {
+                entries[name]?.mtime = now
+            }
+        } else {
+            // Skip disk touch inside the throttle window while keeping in-memory LRU order exact
+            entries[name]?.mtime = now
+        }
         return url
     }
 
     /// Each download has its own part, so the same song playing twice at once never shares one.
     func makePart(for key: String) throws -> URL {
+        noteDirectoryBeforeMutation()
         let url = partURL(for: key)
         guard files.createFile(atPath: url.path(percentEncoded: false), contents: nil) else {
             throw AudioFailure.storage
         }
+        recordDirectoryAfterMutation()
         return url
     }
 
     @discardableResult
     func commit(_ part: URL, as key: String, record: Data? = nil) -> Bool {
-        let url = file(for: key)
+        noteDirectoryBeforeMutation()
+        let name = Self.safeName(key)
+        let urlPath = directory.appending(path: name).path(percentEncoded: false)
         if let record { Self.keep(record, on: part) }
         // rename(2) replaces any older file atomically, and readers of the part keep reading, as their descriptors
         // follow the file.
-        guard rename(part.path(percentEncoded: false), url.path(percentEncoded: false)) == 0 else {
+        guard rename(part.path(percentEncoded: false), urlPath) == 0 else {
             discard(part)
             return false
         }
-        let name = url.lastPathComponent
+        recordDirectoryAfterMutation()
+        var info = stat()
+        if urlPath.withCString({ lstat($0, &info) == 0 }) {
+            if let previous = entries.updateValue(Entry(size: info.st_size, mtime: info.st_mtimespec), forKey: name) {
+                totalBytes -= previous.size
+            }
+            totalBytes += info.st_size
+        } else {
+            needsRescan = true
+        }
         index.insert(name)
         evict(sparing: name)
         return true
     }
 
     func discard(_ part: URL) {
+        noteDirectoryBeforeMutation()
         _ = removeFile(at: part)
+        recordDirectoryAfterMutation()
     }
 
     /// APFS clones the copy, so it takes no time.
     func adopt(_ file: URL, as key: String) -> Bool {
+        noteDirectoryBeforeMutation()
         let part = partURL(for: key)
         do {
             try files.copyItem(at: file, to: part)
@@ -238,14 +286,14 @@ final class AudioCache {
             discard(part)
             return false
         }
+        recordDirectoryAfterMutation()
         return commit(part, as: key)
     }
 
     /// The bytes of complete files.
     func size() -> Int64 {
-        var total: Int64 = 0
-        visitCompleteFiles { _, info in total += info.st_size }
-        return total
+        if needsRescan || directoryChanged() { rescan() }
+        return totalBytes
     }
 
     /// Downloads under way carry on, and files still being read stay readable until closed.
@@ -254,14 +302,18 @@ final class AudioCache {
     }
 
     func remove(_ key: String) {
+        noteDirectoryBeforeMutation()
         let name = Self.safeName(key)
         if removeFile(at: directory.appending(path: name)) {
+            dropEntry(name)
+            recordDirectoryAfterMutation()
             index.remove(name)
         }
     }
 
     /// Parts under way are left to finish.
     func removeAll(except keys: Set<String>) {
+        noteDirectoryBeforeMutation()
         let kept = Set(keys.map(Self.safeName))
         var failed: Set<String> = []
         var dropped: [String] = []
@@ -269,7 +321,21 @@ final class AudioCache {
             if !name.hasSuffix(Self.partSuffix), !kept.contains(name) { dropped.append(name) }
         }
         for name in dropped {
-            if !removeFile(at: directory.appending(path: name)) { failed.insert(name) }
+            if removeFile(at: directory.appending(path: name)) {
+                dropEntry(name)
+            } else {
+                failed.insert(name)
+            }
+        }
+        if kept.isEmpty && failed.isEmpty {
+            entries.removeAll()
+            totalBytes = 0
+            needsRescan = false
+            recordDirectoryAfterMutation()
+        } else if needsRescan {
+            rescan()
+        } else {
+            recordDirectoryAfterMutation()
         }
         index.retain(failed.isEmpty ? kept : kept.union(failed))
     }
@@ -290,30 +356,92 @@ final class AudioCache {
         if let count = reading[name] { reading[name] = count > 1 ? count - 1 : nil }
     }
 
-    /// Use the current directory contents as offline downloads can remove cached copies
+    /// Evicts least-recently-used entries from memory, rescanning disk only if external changes drifted the index
     @discardableResult
     private func evict(sparing kept: String? = nil) -> Set<String> {
         guard limit < .max else { return [] }
-        var entries: [(name: String, size: Int64, used: timespec)] = []
-        var total: Int64 = 0
-        visitCompleteFiles { name, info in
-            total += info.st_size
-            if name != kept, reading[name] == nil {
-                entries.append((name, info.st_size, info.st_mtimespec))
+        if needsRescan {
+            rescan()
+        }
+        guard totalBytes > limit else { return [] }
+        if directoryChanged() {
+            rescan()
+            guard totalBytes > limit else { return [] }
+        }
+        var candidates: [(name: String, used: timespec)] = []
+        candidates.reserveCapacity(entries.count)
+        for (name, entry) in entries where name != kept && reading[name] == nil {
+            candidates.append((name, entry.mtime))
+        }
+        candidates.sort { ($0.used.tv_sec, $0.used.tv_nsec) < ($1.used.tv_sec, $1.used.tv_nsec) }
+        var removed: Set<String> = []
+        var hitMissing = false
+        for candidate in candidates {
+            guard totalBytes > limit else { break }
+            let name = candidate.name
+            let path = directory.appending(path: name).path(percentEncoded: false)
+            let status = path.withCString { unlink($0) == 0 ? 0 : errno }
+            if status == 0 || status == ENOENT {
+                removed.insert(name)
+                dropEntry(name)
+                if status == ENOENT {
+                    hitMissing = true
+                    break
+                }
             }
         }
-        guard total > limit else { return [] }
-        entries.sort { ($0.used.tv_sec, $0.used.tv_nsec) < ($1.used.tv_sec, $1.used.tv_nsec) }
-        var removed: Set<String> = []
-        for entry in entries {
-            guard total > limit else { break }
-            let name = entry.name
-            guard removeFile(at: directory.appending(path: name)) else { continue }
-            removed.insert(name)
-            total -= entry.size
+        if !removed.isEmpty {
+            index.remove(removed)
+            recordDirectoryAfterMutation()
         }
-        if !removed.isEmpty { index.remove(removed) }
+        if hitMissing {
+            rescan()
+            if totalBytes > limit {
+                removed.formUnion(evict(sparing: kept))
+            }
+        }
         return removed
+    }
+
+    private func rescan() {
+        var scanned: [String: Entry] = [:]
+        var total: Int64 = 0
+        visitCompleteFiles { name, info in
+            scanned[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
+            total += info.st_size
+        }
+        entries = scanned
+        totalBytes = total
+        needsRescan = false
+        recordDirectoryAfterMutation()
+        index.populate(Set(scanned.keys))
+    }
+
+    private func dropEntry(_ name: String) {
+        if let previous = entries.removeValue(forKey: name) {
+            totalBytes -= previous.size
+        }
+    }
+
+    private func currentDirMtime() -> timespec {
+        var info = stat()
+        guard directoryPath.withCString({ stat($0, &info) == 0 }) else { return timespec() }
+        return info.st_mtimespec
+    }
+
+    private func directoryChanged() -> Bool {
+        let current = currentDirMtime()
+        return current.tv_sec != dirMtime.tv_sec || current.tv_nsec != dirMtime.tv_nsec
+    }
+
+    private func noteDirectoryBeforeMutation() {
+        if !needsRescan, directoryChanged() {
+            needsRescan = true
+        }
+    }
+
+    private func recordDirectoryAfterMutation() {
+        dirMtime = currentDirMtime()
     }
 
     /// True if the file was deleted or already missing so the index stays honest
