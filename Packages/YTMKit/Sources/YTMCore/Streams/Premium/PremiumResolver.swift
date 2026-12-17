@@ -19,7 +19,9 @@ struct PremiumResolver: Sendable {
     }
 
     /// With `anyFormat`, a known Premium account or last resort takes the web client's best within `maxKbps`
-    func resolve(videoId: String, signedIn: Bool, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
+    func resolve(
+        videoId: String, signedIn: Bool, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool = true
+    ) async throws -> PremiumOutcome {
         let clock = ContinuousClock()
         let started = clock.now
         var errors: [any Error] = []
@@ -28,14 +30,18 @@ struct PremiumResolver: Sendable {
             let response: PlayerResponse
             do {
                 // Read either side of the request, so an account switched meanwhile keeps nothing
-                let login = if client == .webRemix { await PlayReport.login(innerTube.auth) } else { Int?.none }
-                let json = try await request(videoId: videoId, as: client)
+                let login = if wantTracking && client == .webRemix { await PlayReport.login(innerTube.auth) } else { Int?.none }
+                let json = try await request(videoId: videoId, as: client, wantTracking: wantTracking)
                 response = try PlayerResponse(json: json)
                 if let login, await PlayReport.login(innerTube.auth) == login {
                     PlayTrackings.shared.withLock { $0.keep(json, videoId: videoId, login: login, at: .now) }
                 }
             } catch is CancellationError {
                 throw CancellationError()
+            } catch let error as YTMError where error.kind == .network {
+                // A dead network won't answer the second client either, fail fast instead of waiting twice
+                errors.append(error)
+                break
             } catch {
                 Logger.premium.info("\(videoId, privacy: .private), \(client.name, privacy: .public) failed, \(String(describing: error), privacy: .private)")
                 errors.append(error)
@@ -69,11 +75,14 @@ struct PremiumResolver: Sendable {
     }
 
     /// Quotes the player's signature timestamp so the URLs match its scrambling, the token path asks signed out
-    func request(videoId: String, as client: ClientProfile, authenticated: Bool = true, visitorData: String? = nil) async throws -> JSON {
+    func request(
+        videoId: String, as client: ClientProfile, authenticated: Bool = true, visitorData: String? = nil,
+        wantTracking: Bool = true
+    ) async throws -> JSON {
         // Not retried because the next client is the retry, and never paused or watched so a song never waits 40 s
         let mask = if !authenticated {
             PlayerResponse.sabrFieldMask
-        } else if client == .webRemix {
+        } else if client == .webRemix && wantTracking {
             PlayerResponse.premiumFieldMask
         } else {
             PlayerResponse.premiumFormatMask

@@ -42,7 +42,8 @@ final class SABRStream: Sendable {
             guard at >= start, at < self.end, at < end else { return nil }
             let offset = cursor + Int(at - start)
             let count = Int(min(end, self.end) - at)
-            let slice = data.subdata(in: offset..<(offset + count))
+            let first = data.startIndex + offset
+            let slice = count == data.count ? data : data[first..<(first + count)]
             cursor = offset + count
             start = at + Int64(count)
             return slice
@@ -116,6 +117,7 @@ final class SABRStream: Sendable {
         var at = range.lowerBound
         let end = min(range.upperBound, length)
         guard at < end else { return }
+        try Task.checkCancellation()
         // Serve any already-downloaded remainder from the previous range call first
         let (myID, carried): (UInt64, Data?) = state.withLock { state in
             state.deliveryID &+= 1
@@ -133,7 +135,16 @@ final class SABRStream: Sendable {
         if at >= end { return }
         var (run, runByteEnd): (SABRRequest.Run?, Int64?) = state.withLock { state in
             guard state.deliveryID == myID else { return (nil, nil) }
-            guard let continuation = state.continuation, continuation.byteEnd == at else {
+            guard let continuation = state.continuation else {
+                state.leftover = nil
+                return (nil, nil)
+            }
+            // Resume after completed segments even if a drop landed partway into the next segment
+            let continues = continuation.byteEnd == at
+                || state.segments[continuation.run.last + 1].map {
+                    $0.start == continuation.byteEnd && at > continuation.byteEnd && at < $0.start + $0.length
+                } == true
+            guard continues else {
                 state.continuation = nil
                 state.leftover = nil
                 return (nil, nil)
@@ -158,7 +169,7 @@ final class SABRStream: Sendable {
                 try await read(
                     request, deliveryID: myID, from: &at, to: end, run: &run, runByteEnd: &runByteEnd, answer: &answer, output: output
                 )
-            } catch SABRFailure.status(403) where reloads == 0 {
+            } catch SABRFailure.status(403) where reloads < 2 {
                 // A lapsed address, which a fresh player answer replaces
                 answer.reload = true
             } catch SABRFailure.status(let status) where HTTP.isTransient(status: status) {
@@ -166,6 +177,8 @@ final class SABRStream: Sendable {
                 answer.backoffMs = 1000 << stalls
             }
             if at >= end { return }
+            try Task.checkCancellation()
+            if answer.progressed { reloads = 0 }
             if answer.reload {
                 reloads += 1
                 guard reloads <= 2 else { throw SABRFailure.refused }
@@ -234,127 +247,147 @@ final class SABRStream: Sendable {
         var segments: [Int: (header: MediaHeader, received: Int64)] = [:]
         var leftover: Leftover?
         var finishingId: Int?
-        for try await chunk in transport(request) {
-            reader.append(chunk)
-            while let part = try reader.next() {
-                switch part.type {
-                case SABRPart.mediaHeader:
-                    guard let header = MediaHeader(part.payload), header.itag == itag else { continue }
-                    if at >= end {
-                        saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
-                        return
-                    }
-                    state.withLock { state in
-                        if header.isInitialisation {
-                            state.initLength = header.length
-                        } else if let sequence = header.sequence {
-                            state.segments[sequence] = Segment(start: header.start, length: header.length, startMs: header.startMs)
-                        }
-                    }
-                    // Started past the byte wanted: asked again from earlier, guessed back from this segment, the rest unread
-                    if !header.isInitialisation, header.start > at {
-                        answer.restart = startMs(for: at)
-                        return
-                    }
-                    segments[header.id] = (header, 0)
-                case SABRPart.media:
-                    var index = part.payload.startIndex
-                    guard let id = UMPReader.varint(part.payload, &index), var segment = segments[id] else { continue }
-                    let media = part.payload[index...]
-                    let position = segment.header.start + segment.received
-                    segment.received += Int64(media.count)
-                    segments[id] = segment
-                    if at < end {
-                        guard position <= at else { throw SABRFailure.malformed }
-                        let skip = at - position
-                        if skip < Int64(media.count) {
-                            let take = min(Int64(media.count), end - position)
-                            output.yield(Data(media.dropFirst(Int(skip)).prefix(Int(take - skip))))
-                            at = position + take
-                            answer.progressed = true
-                            if at >= end {
-                                finishingId = id
-                                if take < Int64(media.count) {
-                                    let extra = media.dropFirst(Int(take))
-                                    let keep = Int(min(Int64(extra.count), Self.maxBuffered))
-                                    if keep > 0 { leftover = Leftover(start: end, data: Data(extra.prefix(keep))) }
-                                }
-                                if Int64(leftover?.available ?? 0) >= Self.maxBuffered {
-                                    saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
-                                    return
-                                }
-                            }
-                        }
-                    } else if id == finishingId {
-                        let expected = leftover?.end ?? end
-                        guard position == expected, Int64(leftover?.available ?? 0) + Int64(media.count) <= Self.maxBuffered else {
+        do {
+            for try await chunk in transport(request) {
+                try Task.checkCancellation()
+                reader.append(chunk)
+                while let part = try reader.next() {
+                    switch part.type {
+                    case SABRPart.mediaHeader:
+                        guard let header = MediaHeader(part.payload), header.itag == itag else { continue }
+                        if at >= end {
                             saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
                             return
                         }
-                        if leftover == nil {
-                            leftover = Leftover(start: end, data: Data(media))
-                        } else {
-                            leftover?.data.append(contentsOf: media)
+                        state.withLock { state in
+                            if header.isInitialisation {
+                                state.initLength = header.length
+                            } else if let sequence = header.sequence {
+                                state.segments[sequence] = Segment(start: header.start, length: header.length, startMs: header.startMs)
+                            }
                         }
-                    }
-                case SABRPart.mediaEnd:
-                    var index = part.payload.startIndex
-                    guard let id = UMPReader.varint(part.payload, &index), let segment = segments.removeValue(forKey: id) else { continue }
-                    guard segment.received == segment.header.length else { throw SABRFailure.malformed }
-                    if let sequence = segment.header.sequence {
-                        let finish = segment.header.startMs + segment.header.durationMs
-                        let segmentEnd = segment.header.start + segment.header.length
-                        // Only a segment past the run counts, so one sent again can't hold off a stall
-                        if var held = run, sequence == held.last + 1 {
-                            held.last = sequence
-                            held.endMs = finish
-                            run = held
-                            runByteEnd = segmentEnd
-                            answer.progressed = true
-                        } else if run.map({ sequence > $0.last }) ?? true {
-                            run = SABRRequest.Run(first: sequence, last: sequence, startMs: segment.header.startMs, endMs: finish)
-                            runByteEnd = segmentEnd
-                            answer.progressed = true
+                        // Started past the byte wanted: asked again from earlier, guessed back from this segment, the rest unread
+                        if !header.isInitialisation, header.start > at {
+                            answer.restart = startMs(for: at)
+                            return
                         }
+                        segments[header.id] = (header, 0)
+                    case SABRPart.media:
+                        var index = part.payload.startIndex
+                        guard let id = UMPReader.varint(part.payload, &index), var segment = segments[id] else { continue }
+                        let media = part.payload[index...]
+                        let position = segment.header.start + segment.received
+                        let (nextReceived, overflow) = segment.received.addingReportingOverflow(Int64(media.count))
+                        guard !overflow, nextReceived <= segment.header.length else { throw SABRFailure.malformed }
+                        segment.received = nextReceived
+                        segments[id] = segment
+                        if at < end {
+                            guard position <= at else { throw SABRFailure.malformed }
+                            let skip = at - position
+                            if skip < Int64(media.count) {
+                                let take = min(Int64(media.count), end - position)
+                                output.yield(media.dropFirst(Int(skip)).prefix(Int(take - skip)))
+                                at = position + take
+                                answer.progressed = true
+                                if at >= end {
+                                    finishingId = id
+                                    if take < Int64(media.count) {
+                                        let extra = media.dropFirst(Int(take))
+                                        let keep = Int(min(Int64(extra.count), Self.maxBuffered))
+                                        if keep > 0 { leftover = Leftover(start: end, data: Data(extra.prefix(keep))) }
+                                    }
+                                    if Int64(leftover?.available ?? 0) >= Self.maxBuffered {
+                                        saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                                        return
+                                    }
+                                }
+                            }
+                        } else if id == finishingId {
+                            let expected = leftover?.end ?? end
+                            guard position == expected, Int64(leftover?.available ?? 0) + Int64(media.count) <= Self.maxBuffered else {
+                                saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                                return
+                            }
+                            if leftover == nil {
+                                leftover = Leftover(start: end, data: Data(media))
+                            } else {
+                                leftover?.data.append(contentsOf: media)
+                            }
+                        }
+                    case SABRPart.mediaEnd:
+                        var index = part.payload.startIndex
+                        guard let id = UMPReader.varint(part.payload, &index), let segment = segments.removeValue(forKey: id) else { continue }
+                        guard segment.received == segment.header.length else { throw SABRFailure.malformed }
+                        if let sequence = segment.header.sequence {
+                            let finish = segment.header.startMs + segment.header.durationMs
+                            let segmentEnd = segment.header.start + segment.header.length
+                            // Only a segment past the run counts, so one sent again can't hold off a stall
+                            if var held = run, sequence == held.last + 1 {
+                                held.last = sequence
+                                held.endMs = finish
+                                run = held
+                                runByteEnd = segmentEnd
+                                answer.progressed = true
+                            } else if run.map({ sequence > $0.last }) ?? true {
+                                run = SABRRequest.Run(first: sequence, last: sequence, startMs: segment.header.startMs, endMs: finish)
+                                runByteEnd = segmentEnd
+                                answer.progressed = true
+                            }
+                        }
+                        if at >= end, finishingId == nil || id == finishingId {
+                            saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+                            return
+                        }
+                    case SABRPart.nextRequestPolicy:
+                        let fields = Protobuf.fields(of: ArraySlice(part.payload)) ?? []
+                        answer.backoffMs = Int64(clamping: Protobuf.varint(4, in: fields) ?? 0)
+                        if let cookie = Protobuf.bytes(7, in: fields) { state.withLock { $0.cookie = Data(cookie) } }
+                    case SABRPart.protectionStatus:
+                        let status = Protobuf.fields(of: ArraySlice(part.payload)).flatMap { Protobuf.varint(1, in: $0) }
+                        answer.pending = status == 2
+                        answer.rejected = status == 3
+                    case SABRPart.redirect:
+                        let fields = Protobuf.fields(of: ArraySlice(part.payload)) ?? []
+                        guard let address = Protobuf.bytes(1, in: fields).map({ String(decoding: $0, as: UTF8.self) }),
+                              let url = URL(string: address), HTTP.isAllowed(url),
+                              url.host().map({ HostAllowlist.isHost($0, within: "googlevideo.com") }) == true
+                        else { throw SABRFailure.malformed }
+                        state.withLock { $0.url = url }
+                    case SABRPart.contextUpdate:
+                        state.withLock { $0.contexts.update(part.payload) }
+                    case SABRPart.contextPolicy:
+                        state.withLock { $0.contexts.apply(policy: part.payload) }
+                    case SABRPart.reloadPlayer:
+                        answer.reload = true
+                    case SABRPart.error:
+                        throw SABRFailure.server
+                    default:
+                        continue
                     }
-                    if at >= end, finishingId == nil || id == finishingId {
-                        saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
-                        return
-                    }
-                case SABRPart.nextRequestPolicy:
-                    let fields = Protobuf.fields(of: ArraySlice(part.payload)) ?? []
-                    answer.backoffMs = Int64(clamping: Protobuf.varint(4, in: fields) ?? 0)
-                    if let cookie = Protobuf.bytes(7, in: fields) { state.withLock { $0.cookie = Data(cookie) } }
-                case SABRPart.protectionStatus:
-                    let status = Protobuf.fields(of: ArraySlice(part.payload)).flatMap { Protobuf.varint(1, in: $0) }
-                    answer.pending = status == 2
-                    answer.rejected = status == 3
-                case SABRPart.redirect:
-                    let fields = Protobuf.fields(of: ArraySlice(part.payload)) ?? []
-                    guard let address = Protobuf.bytes(1, in: fields).map({ String(decoding: $0, as: UTF8.self) }),
-                          let url = URL(string: address), HTTP.isAllowed(url),
-                          url.host().map({ HostAllowlist.isHost($0, within: "googlevideo.com") }) == true
-                    else { throw SABRFailure.malformed }
-                    state.withLock { $0.url = url }
-                case SABRPart.contextUpdate:
-                    state.withLock { $0.contexts.update(part.payload) }
-                case SABRPart.contextPolicy:
-                    state.withLock { $0.contexts.apply(policy: part.payload) }
-                case SABRPart.reloadPlayer:
-                    answer.reload = true
-                case SABRPart.error:
-                    throw SABRFailure.server
-                default:
-                    continue
                 }
             }
+        } catch {
+            // Keep any completed segments or valid leftover so retries resume cleanly
+            let canSave = !(error is SABRFailure)
+            if canSave, (run != nil && runByteEnd != nil) || (at >= end && leftover != nil) {
+                saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+            }
+            if at >= end, !(error is CancellationError) {
+                return
+            }
+            throw error
         }
         if at >= end {
             saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
             return
         }
         // An answer ending part way through a part was cut off, which the loader rides out as a lost connection
-        guard reader.isAtPartBoundary else { throw URLError(.networkConnectionLost) }
+        guard reader.isAtPartBoundary else {
+            if run != nil, runByteEnd != nil {
+                saveContinuation(run: run, byteEnd: runByteEnd, leftover: leftover, deliveryID: deliveryID)
+            }
+            throw URLError(.networkConnectionLost)
+        }
     }
 
     private func saveContinuation(run: SABRRequest.Run?, byteEnd: Int64?, leftover: Leftover?, deliveryID: UInt64) {
@@ -372,15 +405,26 @@ final class SABRStream: Sendable {
     /// average rate from the nearest segment after it
     private func startMs(for offset: Int64) -> Int64 {
         guard offset > 0 else { return 0 }
-        let (known, durationMs) = state.withLock { state in
-            (state.segments.values.sorted { $0.start < $1.start }, state.details.durationMs)
+        // Only the neighbours matter, sorting a long episode here holds up every seek
+        let (before, after, durationMs) = state.withLock { state in
+            var before: Segment?, after: Segment?
+            for segment in state.segments.values {
+                if segment.start <= offset {
+                    if let before, before.start > segment.start { continue }
+                    before = segment
+                } else {
+                    if let after, after.start <= segment.start { continue }
+                    after = segment
+                }
+            }
+            return (before, after, state.details.durationMs)
         }
-        if let holding = known.last(where: { $0.start <= offset }), offset < holding.start + holding.length {
-            return holding.startMs
+        if let before, offset < before.start + before.length { return before.startMs }
+        func milliseconds(_ bytes: Int64) -> Int64 {
+            Int64(clamping: Int128(bytes) * Int128(max(0, durationMs)) / Int128(max(1, length)))
         }
-        let milliseconds = { (bytes: Int64) in bytes * durationMs / max(1, self.length) }
-        let guess = known.first { $0.start > offset }.map { $0.startMs - milliseconds($0.start - offset) } ?? milliseconds(offset)
-        return max(0, guess - Self.lead)
+        let guess = after.map { $0.startMs - milliseconds($0.start - offset) } ?? milliseconds(offset)
+        return guess > Self.lead ? guess - Self.lead : 0
     }
 
     /// Whether a token was had
@@ -402,6 +446,7 @@ final class SABRStream: Sendable {
         let kept = parts?.percentEncodedQueryItems?.filter { $0.name != "rn" } ?? []
         parts?.percentEncodedQueryItems = kept + [URLQueryItem(name: "rn", value: String(number))]
         var request = URLRequest(url: parts?.url ?? url)
+        request.assumesHTTP3Capable = true
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")

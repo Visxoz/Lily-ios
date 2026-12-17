@@ -122,6 +122,7 @@ struct StreamResolver: Sendable {
         token: () async throws -> ResolvedStream
     ) async throws -> ResolvedStream {
         var errors: [any Error] = []
+        var tokenInternalFailure = false
         func askOpen() async throws -> ResolvedStream? {
             guard !open.isEmpty else { return nil }
             do {
@@ -143,8 +144,12 @@ struct StreamResolver: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            // Its own failures say nothing the user can act on
-            errors.append(error as? YTMError ?? noAudio)
+            // Internal token or player-script failures never asked YouTube, so they don't overrule unanimous refusals
+            if let ytm = error as? YTMError, ytm != .playerUnprepared {
+                errors.append(ytm)
+            } else {
+                tokenInternalFailure = true
+            }
             log.info("Token path failed, \(reason(error), privacy: .public)")
         }
         if tokenFirst, let stream = try await askOpen() {
@@ -159,6 +164,9 @@ struct StreamResolver: Sendable {
             } catch {
                 errors.append(error)
             }
+        }
+        if tokenInternalFailure, errors.isEmpty || errors.allSatisfy({ ($0 as? YTMError)?.kind == .network }) {
+            errors.append(noAudio)
         }
         throw failure(errors)
     }
@@ -294,7 +302,7 @@ struct StreamResolver: Sendable {
         let chosen = if let itag {
             sameFormat(response.formats, itag: itag) { $0.url != nil }
         } else {
-            bestAudio(response.formats, maxKbps: maxKbps)
+            bestAudio(response.formats, maxKbps: maxKbps, keep: { $0.url != nil })
         }
         guard let format = chosen,
               let url = format.url.flatMap(URL.init(string:)), HTTP.isAllowed(url)

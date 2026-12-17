@@ -232,11 +232,12 @@ private func trimmed(_ player: String) throws -> String {
         #expect(!PlayerScript.isUnreadable("0000abcd", in: FileStore(directory: directory, build: "1.0")), "an unstamped older list is dropped")
     }
 
-    @Test func aWarmUpRefusedOnLowDataModeNeitherBacksOffNorFailsPlayback() async throws {
+    @Test(arguments: [URLError.NetworkUnavailableReason.constrained, .expensive])
+    func aRestrictedWarmUpNeitherBacksOffNorFailsPlayback(_ reason: URLError.NetworkUnavailableReason) async throws {
         let store = FileStore(directory: .temporaryDirectory.appending(path: "ytm-ldm-\(UUID().uuidString)"))
         let script = PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "")
         let refused = HTTP.surfaced(URLError(.notConnectedToInternet, userInfo: [
-            NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.constrained.rawValue,
+            NSURLErrorNetworkUnavailableReasonKey: reason.rawValue,
         ]))
         let scripts = PlayerScripts { _, _, speculative in
             if speculative { throw refused }
@@ -282,6 +283,7 @@ private func trimmed(_ player: String) throws -> String {
         let speculative = try PlayerScript.makeRequest("https://www.youtube.com/iframe_api", speculative: true)
         #expect(onDemand.assumesHTTP3Capable && onDemand.allowsConstrainedNetworkAccess)
         #expect(speculative.assumesHTTP3Capable && !speculative.allowsConstrainedNetworkAccess)
+        #expect(onDemand.allowsExpensiveNetworkAccess && !speculative.allowsExpensiveNetworkAccess)
 
         // Suspect-triggered refresh during playback never marks the refresh speculative
         let dir = URL.temporaryDirectory.appending(path: "ytm-ldm-\(UUID().uuidString)")
@@ -324,6 +326,101 @@ private func trimmed(_ player: String) throws -> String {
         _ = try await playScripts.player(store: staleStore)
         var playIter = playFlags.makeAsyncIterator()
         #expect(await playIter.next() == false, "on-demand playback refresh stays allowed on constrained networks")
+    }
+
+    @Test func awaitFreshWaitsForSuspectRefreshAndFallsBackOnError() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-fresh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        store.save(
+            PlayerScript(id: "0000abcd", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-60)),
+            to: .player
+        )
+        let scripts = PlayerScripts { _, _, _ in
+            try await Task.sleep(for: .milliseconds(15))
+            return PlayerScript(id: "1111beef", signatureTimestamp: 20_001, code: "", checkedAt: .now)
+        }
+        // Loaded from disk, no check yet
+        #expect(try await scripts.player(store: store).id == "0000abcd")
+        // 403 marks suspect and awaits the refreshed script on attempt 1
+        await scripts.suspect()
+        let refreshed = try await scripts.player(store: store, awaitFresh: true)
+        #expect(refreshed.id == "1111beef", "403 recovery gets the refreshed script immediately")
+
+        // If the refresh itself fails, awaitFresh falls back to the held script
+        let failingDir = URL.temporaryDirectory.appending(path: "ytm-fresh-fail-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: failingDir) }
+        let failingStore = FileStore(directory: failingDir)
+        failingStore.save(
+            PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-60)),
+            to: .player
+        )
+        let failingScripts = PlayerScripts { _, _, _ in throw YTMError(.network, "offline") }
+        #expect(try await failingScripts.player(store: failingStore).id == "0000old1")
+        await failingScripts.suspect()
+        let fallback = try await failingScripts.player(store: failingStore, awaitFresh: true)
+        #expect(fallback.id == "0000old1", "keeps the held script when refresh fails")
+    }
+
+    @Test func speculativeConstrainedFailurePreservesOverdueRecheckForPlayback() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-recheck-ldm-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        store.save(
+            PlayerScript(id: "0000old1", signatureTimestamp: 20_000, code: "", checkedAt: .now.addingTimeInterval(-25 * 3600)),
+            to: .player
+        )
+        let constrained = HTTP.surfaced(URLError(.notConnectedToInternet, userInfo: [
+            NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.constrained.rawValue,
+        ]))
+        let (specFailed, markSpecFailed) = AsyncStream.makeStream(of: Void.self)
+        let (playRefreshed, markPlayRefreshed) = AsyncStream.makeStream(of: Void.self)
+        let scripts = PlayerScripts { _, _, speculative in
+            if speculative {
+                markSpecFailed.yield()
+                throw constrained
+            }
+            markPlayRefreshed.yield()
+            return PlayerScript(id: "1111new2", signatureTimestamp: 20_001, code: "", checkedAt: .now)
+        }
+        await scripts.prepare(store: store)
+        var specIter = specFailed.makeAsyncIterator()
+        _ = await specIter.next()
+        // Wait for the speculative task's catch and defer to finish on the actor
+        try await Task.sleep(for: .milliseconds(50))
+
+        // Playback immediately refreshes the overdue script rather than waiting out the backoff
+        _ = try await scripts.player(store: store, speculative: false)
+        var playIter = playRefreshed.makeAsyncIterator()
+        _ = await playIter.next()
+        #expect(try await scripts.player(store: store, speculative: false, awaitFresh: true).id == "1111new2")
+    }
+
+    @Test func cancelledCallerUnwindsImmediatelyWhileSharedFetchFinishes() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-cancel-wait-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileStore(directory: dir)
+        let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+        let (gate, release) = AsyncStream.makeStream(of: Void.self)
+        let scripts = PlayerScripts { _, _, _ in
+            markEntered.yield()
+            for await _ in gate { break }
+            return PlayerScript(id: "1111new2", signatureTimestamp: 20_001, code: "", checkedAt: .now)
+        }
+
+        let first = Task { try await scripts.player(store: store) }
+        var entries = entered.makeAsyncIterator()
+        _ = await entries.next()
+        let second = Task { try await scripts.player(store: store) }
+        try await Task.sleep(for: .milliseconds(15))
+
+        let started = ContinuousClock.now
+        first.cancel()
+        await #expect(throws: CancellationError.self) { try await first.value }
+        #expect(ContinuousClock.now - started < .seconds(2), "cancelled caller unwinds without waiting on the shared fetch")
+
+        release.yield()
+        #expect(try await second.value.id == "1111new2", "shared fetch still delivers to remaining callers")
     }
 }
 
@@ -556,5 +653,94 @@ private func trimmed(_ player: String) throws -> String {
 
     @Test func decodesFormFields() {
         #expect(PremiumResolver.formFields("s=a%3Db+c&sp=sig&flag") == ["s": "a=b c", "sp": "sig", "flag": ""])
+    }
+}
+
+private final class OfflinePremiumProtocol: URLProtocol {
+    static let attempts = Mutex(0)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        Self.attempts.withLock { $0 += 1 }
+        client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+    }
+}
+
+@Suite(.serialized) struct PremiumResolverNetworkTests: StubbedSuite {
+    static let stub = StubLog()
+    private let session = StubServer<PremiumResolverNetworkTests>.session
+
+    private func signedInAuth() async throws -> GoogleAuth {
+        let auth = GoogleAuth(persists: false)
+        let cookie = try #require(HTTPCookie(properties: [
+            .name: "SAPISID", .value: "premiumtest", .domain: ".youtube.com", .path: "/",
+        ]))
+        try await auth.signIn(cookies: [cookie])
+        return auth
+    }
+
+    private func premiumPayload() -> Data {
+        Data(#"""
+            {"playabilityStatus":{"status":"OK"},
+             "streamingData":{"adaptiveFormats":[
+               {"itag":774,"url":"https://r1.googlevideo.com/videoplayback?itag=774","mimeType":"audio/webm; codecs=\"opus\"","bitrate":260000}
+             ]},
+             "playbackTracking":{"videostatsPlaybackUrl":{"baseUrl":"https://s.youtube.com/api/stats/playback?ns=yt"}}}
+            """#.utf8)
+    }
+
+    @Test func wantTrackingFalseOmitsTrackingMaskAndSkipsPlayTrackings() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-prem-track-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let auth = try await signedInAuth()
+        let login = await PlayReport.login(auth)
+        let tube = InnerTube(auth: auth, store: FileStore(directory: dir), session: session)
+        let player = try PlayerScript(id: "test", signatureTimestamp: 1, code: trimmed(testPlayer))
+        let resolver = PremiumResolver(innerTube: tube, player: player)
+
+        Self.stub.reset([
+            .init(status: 200, headers: [:], body: premiumPayload()),
+            .init(status: 200, headers: [:], body: premiumPayload()),
+        ])
+        let noTrackID = "notrack-\(UUID().uuidString)"
+        let trackID = "tracked-\(UUID().uuidString)"
+        _ = try await resolver.resolve(videoId: noTrackID, signedIn: true, anyFormat: false, maxKbps: nil, wantTracking: false)
+        _ = try await resolver.resolve(videoId: trackID, signedIn: true, anyFormat: false, maxKbps: nil, wantTracking: true)
+
+        let masks = Self.stub.seenRequests.withLock { $0.map { $0.value(forHTTPHeaderField: "X-Goog-FieldMask") } }
+        #expect(masks == [
+            InnerTube.addingVisitorData(to: PlayerResponse.premiumFormatMask),
+            InnerTube.addingVisitorData(to: PlayerResponse.premiumFieldMask),
+        ])
+        let untracked = PlayTrackings.shared.withLock { $0.take(videoId: noTrackID, login: login, at: .now) }
+        let tracked = PlayTrackings.shared.withLock { $0.take(videoId: trackID, login: login, at: .now) }
+        #expect(untracked == nil)
+        #expect(tracked != nil)
+        await auth.signOut()
+    }
+
+    @Test func networkErrorOnFirstWebClientSkipsWebCreator() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "ytm-prem-offline-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let auth = try await signedInAuth()
+        OfflinePremiumProtocol.attempts.withLock { $0 = 0 }
+        let offlineSession = ephemeralStubSession(for: OfflinePremiumProtocol.self)
+        defer { offlineSession.invalidateAndCancel() }
+        let tube = InnerTube(auth: auth, store: FileStore(directory: dir), session: offlineSession)
+        let player = try PlayerScript(id: "test", signatureTimestamp: 1, code: trimmed(testPlayer))
+        let resolver = PremiumResolver(innerTube: tube, player: player)
+
+        do {
+            _ = try await resolver.resolve(videoId: "vid1", signedIn: true, anyFormat: false, maxKbps: nil)
+            Issue.record("expected network error")
+        } catch let error as YTMError {
+            #expect(error.kind == .network)
+        }
+        let attemptCount = OfflinePremiumProtocol.attempts.withLock(\.self)
+        #expect(attemptCount == 1, "does not retry webCreator on dead network")
+        await auth.signOut()
     }
 }

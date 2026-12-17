@@ -21,6 +21,7 @@ private final class FakeGooglevideo: Sendable {
     /// What one request asked for, read back from its body
     struct Asked {
         let host: String?
+        let assumesHTTP3Capable: Bool
         let playerMs: Int64
         let initialised: Bool
         let run: [UInt64]
@@ -85,7 +86,7 @@ private final class FakeGooglevideo: Sendable {
     }
 
     /// A segment's header, its bytes in two media parts and its end
-    private static func segment(sequence: Int?) -> [UInt8] {
+    static func segment(sequence: Int?) -> [UInt8] {
         let start = sequence.map { initLength + $0 * segmentLength } ?? 0
         let bytes = [UInt8](file[start..<start + (sequence == nil ? initLength : segmentLength)])
         let half = bytes.count / 2
@@ -93,6 +94,8 @@ private final class FakeGooglevideo: Sendable {
         return header(sequence: sequence) + W.part(SABRPart.media, tag + bytes[..<half]) + W.part(SABRPart.media, tag + bytes[half...])
             + W.part(SABRPart.mediaEnd, tag)
     }
+
+    static func tag(sequence: Int?) -> [UInt8] { W.varint(id(sequence)) }
 
     func stream() throws -> SABRStream {
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251"))
@@ -159,7 +162,7 @@ private final class FakeGooglevideo: Sendable {
         }
     }
 
-    private static func read(_ request: URLRequest) -> Asked {
+    static func read(_ request: URLRequest) -> Asked {
         let body = P.fields(of: ArraySlice(request.httpBody ?? Data())) ?? []
         let run = P.message(3, in: body)
         let context = P.message(19, in: body)
@@ -168,7 +171,8 @@ private final class FakeGooglevideo: Sendable {
             return P.fields(of: bytes).flatMap { P.varint(1, in: $0) }
         }
         return Asked(
-            host: request.url?.host(), playerMs: P.varint(28, in: P.message(1, in: body)).map { Int64(bitPattern: $0) } ?? -1,
+            host: request.url?.host(), assumesHTTP3Capable: request.assumesHTTP3Capable,
+            playerMs: P.varint(28, in: P.message(1, in: body)).map { Int64(bitPattern: $0) } ?? -1,
             initialised: P.bytes(2, in: body) != nil, run: P.varints(4, in: run) + P.varints(5, in: run),
             token: P.bytes(2, in: context).map(Array.init), sent: sent, unsent: P.varints(6, in: context)
         )
@@ -201,6 +205,8 @@ private final class FakeGooglevideo: Sendable {
         #expect(error == nil && data == file)
         let asked = fake.asked
         #expect(asked.count == 4)
+        let allHTTP3 = asked.allSatisfy(\.assumesHTTP3Capable)
+        #expect(allHTTP3, "every SABR POST hints HTTP/3")
         #expect(!asked[0].initialised && asked.dropFirst().allSatisfy(\.initialised), "the start held once its segment came")
         #expect(asked.map(\.run) == [[], [0, 2], [0, 5], [0, 8]], "one run growing")
         #expect(asked.allSatisfy { $0.token == [1] } && fake.minted == 1)
@@ -268,15 +274,24 @@ private final class FakeGooglevideo: Sendable {
         #expect(fake.asked.count == 2 && fake.discards == 1, "no request without a token")
     }
 
-    @Test func reloadsOnceForALapsedAddress() async throws {
+    @Test func reloadsUpToTwiceForALapsedAddressAndResetsAfterProgress() async throws {
         let fake = FakeGooglevideo { number, _ in number == 0 ? .failure(.status(403)) : nil }
         let (data, error) = try await read(fake, 0..<total)
         #expect(error == nil && data == file)
         #expect(fake.reloads == 1)
         #expect(fake.asked.map(\.host).prefix(2) == ["rr1.googlevideo.com", "rr9.googlevideo.com"], "the fresh address asked")
-        let twice = FakeGooglevideo { number, _ in number < 2 ? .failure(.status(403)) : nil }
-        let (_, again) = try await read(twice, 0..<total)
-        #expect(again as? SABRFailure == .status(403) && twice.reloads == 1, "a fresh address refused too fails")
+
+        let thrice = FakeGooglevideo { number, _ in number < 3 ? .failure(.status(403)) : nil }
+        let (_, again) = try await read(thrice, 0..<total)
+        #expect(again as? SABRFailure == .status(403) && thrice.reloads == 2, "gives up after two consecutive reloads")
+
+        // After two reloads and progress, a later 403 resets its budget and reloads cleanly
+        let afterProgress = FakeGooglevideo { number, _ in
+            if number == 0 || number == 1 || number == 3 { return .failure(.status(403)) }
+            return nil
+        }
+        let (progressed, progressedError) = try await read(afterProgress, 0..<total)
+        #expect(progressedError == nil && progressed == file && afterProgress.reloads == 3)
     }
 
     @Test func ridesOutABusyServer() async throws {
@@ -489,5 +504,105 @@ private final class FakeGooglevideo: Sendable {
         #expect(e2 == nil && first + rest == file)
         #expect(fake.asked.count == 4)
         #expect(fake.asked[1].run == [0, 0] && fake.asked[1].playerMs == 1_000)
+    }
+
+    private func customStream(transport: @escaping SABRStream.Transport) throws -> SABRStream {
+        let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251"))
+        let details = SABRDetails(
+            videoId: "vid", lastModified: 1, xtags: nil, config: Data([1]), durationMs: Int64(FakeGooglevideo.segments * 1000)
+        )
+        let resolved = ResolvedStream(
+            url: url, headers: [:], itag: FakeGooglevideo.itag, codec: .opus, contentLength: Int64(file.count), bitrate: 1,
+            duration: nil, loudnessDb: nil
+        )
+        let tokens = SABRStream.Tokens(token: { _ in Data([1]).base64EncodedString() }, discard: {})
+        return SABRStream(stream: resolved, details: details, transport: transport, tokens: tokens) { (url, details) }
+    }
+
+    @Test func savesContinuationOnMidRequestDropSoRetryResumesAfterCompletedSegments() async throws {
+        // Init + seg 0 + seg 1 complete, then seg 2 delivers half its bytes before the connection drops
+        let seg2Start = FakeGooglevideo.initLength + 2 * FakeGooglevideo.segmentLength
+        let seg2Half = [UInt8](file[seg2Start..<(seg2Start + FakeGooglevideo.segmentLength / 2)])
+        let partialFirst: [UInt8] =
+            FakeGooglevideo.segment(sequence: nil)
+            + FakeGooglevideo.segment(sequence: 0)
+            + FakeGooglevideo.segment(sequence: 1)
+            + FakeGooglevideo.header(sequence: 2)
+            + W.part(SABRPart.media, FakeGooglevideo.tag(sequence: 2) + seg2Half)
+
+        let askedRuns = Mutex<[FakeGooglevideo.Asked]>([])
+        let stream = try customStream { request in
+            let asked = FakeGooglevideo.read(request)
+            let call = askedRuns.withLock { state -> Int in
+                state.append(asked)
+                return state.count - 1
+            }
+            return AsyncThrowingStream { continuation in
+                if call == 0 {
+                    continuation.yield(Data(partialFirst))
+                    continuation.finish(throwing: URLError(.networkConnectionLost))
+                } else {
+                    let first = asked.run.last.map { Int($0) + 1 } ?? Int(asked.playerMs) / 1000
+                    continuation.yield(Data(FakeGooglevideo.segments(from: first, withInit: false)))
+                    continuation.finish()
+                }
+            }
+        }
+
+        let (beforeDrop, dropError) = await read(stream, 0..<total)
+        let droppedAt = Int64(seg2Start + FakeGooglevideo.segmentLength / 2)
+        #expect(beforeDrop == file.prefix(Int(droppedAt)))
+        #expect((dropError as? URLError)?.code == .networkConnectionLost)
+
+        let (afterDrop, retryError) = await read(stream, droppedAt..<total)
+        #expect(retryError == nil && beforeDrop + afterDrop == file)
+        let second = try #require(askedRuns.withLock(\.self).dropFirst().first)
+        #expect(second.run == [0, 1] && second.playerMs == 2_000, "resumes straight at segment 2 instead of guessing 2 s early")
+    }
+
+    @Test func errorAfterRangeDeliveredSucceedsAndKeepsValidLeftoverOnly() async throws {
+        // Init (100 B) + first 2_400 B of seg 0 delivers 0..<2_000 plus 500 B leftover, then drops before mediaEnd
+        let seg0Prefix = [UInt8](file[FakeGooglevideo.initLength..<(FakeGooglevideo.initLength + 2_400)])
+        let partial: [UInt8] =
+            FakeGooglevideo.segment(sequence: nil)
+            + FakeGooglevideo.header(sequence: 0)
+            + W.part(SABRPart.media, FakeGooglevideo.tag(sequence: 0) + seg0Prefix)
+
+        let calls = Mutex(0)
+        let droppedStream = try customStream { _ in
+            calls.withLock { $0 += 1 }
+            return AsyncThrowingStream { continuation in
+                continuation.yield(Data(partial))
+                continuation.finish(throwing: URLError(.networkConnectionLost))
+            }
+        }
+
+        let (first, firstError) = await read(droppedStream, 0..<2_000)
+        #expect(firstError == nil && first == file[0..<2_000], "tail drop after at >= end never fails the range")
+        let (fromLeftover, leftoverError) = await read(droppedStream, 2_000..<2_500)
+        #expect(leftoverError == nil && fromLeftover == file[2_000..<2_500])
+        let callCount = calls.withLock(\.self)
+        #expect(callCount == 1, "valid leftover survived the tail network drop")
+
+        // A SABR server error after at >= end still succeeds for the delivered range without saving leftover
+        let serverErrorStream = try customStream { _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield(Data(partial + W.part(SABRPart.error, [])))
+                continuation.finish()
+            }
+        }
+        let (delivered, sabrError) = await read(serverErrorStream, 0..<2_000)
+        #expect(sabrError == nil && delivered == file[0..<2_000])
+    }
+
+    @Test func oversizedMediaPartFailsMalformedBeforeYielding() async throws {
+        let oversized = [UInt8](repeating: 0xAA, count: FakeGooglevideo.initLength + 20)
+        let badAnswer: [UInt8] =
+            FakeGooglevideo.header(sequence: nil)
+            + W.part(SABRPart.media, FakeGooglevideo.tag(sequence: nil) + oversized)
+        let fake = FakeGooglevideo { number, _ in number == 0 ? .success(badAnswer) : nil }
+        let (data, error) = try await read(fake, 0..<total)
+        #expect(error as? SABRFailure == .malformed)
+        #expect(data.isEmpty, "rejects oversized media part before yielding any bytes")
     }
 }

@@ -10,11 +10,13 @@ struct TokenStreams: Sendable {
     static let client = ClientProfile.webRemix.name
 
     /// `sabrOnly` takes SABR even where a URL is offered, as a SABR stream's fresh address must be
-    func resolve(videoId: String, maxKbps: Int?, itag: Int?, visitorData: String, sabrOnly: Bool = false) async throws -> ResolvedStream {
+    func resolve(
+        videoId: String, maxKbps: Int?, itag: Int?, visitorData: String, sabrOnly: Bool = false, awaitFresh: Bool = false
+    ) async throws -> ResolvedStream {
         try await POTokens.shared.available(for: videoId)
         // Minted while the player answers
         async let token = POTokens.shared.token(for: videoId)
-        let player = try await PlayerScripts.shared.player(store: store)
+        let player = try await PlayerScripts.shared.player(store: store, awaitFresh: awaitFresh)
         let response = try PlayerResponse(json: await PremiumResolver(innerTube: innerTube, player: player).request(
             videoId: videoId, as: .webRemix, authenticated: false, visitorData: visitorData
         ))

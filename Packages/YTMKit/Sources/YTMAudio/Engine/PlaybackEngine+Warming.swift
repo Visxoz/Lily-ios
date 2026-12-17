@@ -7,7 +7,10 @@ extension PlaybackEngine {
         let task: Task<Void, Never>
 
         func serves(_ other: AudioItem) -> Bool {
-            !other.url.isFileURL && item.cacheKey == other.cacheKey && item.contentLength == other.contentLength
+            // The next play may share this prefix with a download, keep it in the same account and quality
+            !other.url.isFileURL && item.cacheKey == other.cacheKey && item.transfers === other.transfers
+                && (item.transfers == nil || item.headers == other.headers)
+                && other.matchesFile(at: item.url, length: item.contentLength)
         }
     }
 

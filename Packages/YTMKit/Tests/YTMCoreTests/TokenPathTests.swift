@@ -98,6 +98,18 @@ import Testing
         #expect(throws: StreamResolver.noAudio, "an answer beats a failed connection") { try result.get() }
     }
 
+    @Test func internalTokenFailureDoesNotDowngradeUnanimousUnavailable() async throws {
+        let (askedBotGuard, botGuard) = try await stages(open: .failure(gone), token: .failure(BotGuardFailure.vm), later: .failure(gone))
+        #expect(askedBotGuard == ["open", "token", "later"])
+        #expect(throws: gone, "local BotGuard failure keeps unanimous unavailable so visitor ID is not refetched") { try botGuard.get() }
+
+        let (_, unprepared) = try await stages(open: .failure(gone), token: .failure(YTMError.playerUnprepared), later: .failure(gone))
+        #expect(throws: gone) { try unprepared.get() }
+
+        let (_, transient) = try await stages(open: .failure(gone), token: .failure(refused), later: .failure(gone))
+        #expect(throws: YTMError(.unplayable, "gone"), "a transient answer from YouTube still retries with a fresh visitor") { try transient.get() }
+    }
+
     @Test func passesOnCancellation() async throws {
         let (fromOpen, opened) = try await stages(open: .failure(CancellationError()))
         #expect(fromOpen == ["open"])
@@ -119,5 +131,29 @@ import Testing
         #expect(throws: StreamResolver.noAudio, "off the allowlist") {
             try TokenStreams.adding("t", to: try #require(URL(string: "https://evil.example/videoplayback")))
         }
+    }
+
+    @Test func plainStreamSkipsCipheredHigherBitrateFormatForPlainURL() throws {
+        let json = JSON([
+            "playabilityStatus": ["status": "OK"],
+            "streamingData": [
+                "adaptiveFormats": [
+                    [
+                        "itag": 774,
+                        "signatureCipher": "s=abc&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D774",
+                        "mimeType": #"audio/webm; codecs="opus""#,
+                        "bitrate": 260_000,
+                    ],
+                    [
+                        "itag": 251,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=251",
+                        "mimeType": #"audio/webm; codecs="opus""#,
+                        "bitrate": 140_000,
+                    ],
+                ],
+            ],
+        ] as [String: Any])
+        let resolved = try StreamResolver.stream(in: json, userAgent: "test", maxKbps: nil)
+        #expect(resolved.itag == 251)
     }
 }

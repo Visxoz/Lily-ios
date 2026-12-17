@@ -146,12 +146,15 @@ struct PlayerScript: Codable, Sendable {
         request.assumesHTTP3Capable = true
         if speculative {
             request.allowsConstrainedNetworkAccess = false
+            request.allowsExpensiveNetworkAccess = false
         }
         return request
     }
 
     private static func fetch(_ address: String, speculative: Bool, session: URLSession) async throws -> Data {
-        try await HTTP.data(for: try makeRequest(address, speculative: speculative), session: session).0
+        let request = try makeRequest(address, speculative: speculative)
+        guard let source = try await HTTP.body(of: request, session: session, limit: 16 << 20) else { throw YTMError(status: 413) }
+        return source
     }
 }
 
@@ -164,9 +167,17 @@ actor PlayerScripts {
     static let backoff: Duration = .seconds(10 * 60)
     static let recheck: Duration = .seconds(24 * 60 * 60)
 
+    private struct Loading {
+        let id: UInt64
+        let speculative: Bool
+    }
+
     private var current: (script: PlayerScript, check: Check)?
     /// Callers await it only while no player is known.
-    private var loading: (task: Task<PlayerScript, any Error>, speculative: Bool)?
+    private var loading: Loading?
+    private var loads: [UInt64: [UInt64: CheckedContinuation<PlayerScript, any Error>]] = [:]
+    private var nextLoadID: UInt64 = 0
+    private var nextWaiterID: UInt64 = 0
     private var failed: ContinuousClock.Instant?
     /// A stand-in for `PlayerScript.load` in tests.
     private let fetch: @Sendable (FileStore, PlayerScript?, Bool) async throws -> PlayerScript
@@ -184,14 +195,18 @@ actor PlayerScripts {
         _ = try? await player(store: store, speculative: true)
     }
 
-    func player(store: FileStore, speculative: Bool = false) async throws -> PlayerScript {
+    func player(store: FileStore, speculative: Bool = false, awaitFresh: Bool = false) async throws -> PlayerScript {
         let now = ContinuousClock.now
         let backingOff = failed.map { now - $0 < Self.backoff } ?? false
         if let script = current?.script {
             let wasSuspect = current?.check.suspect == true
             // A known script keeps solving while a newer one is fetched, so no song waits for the recheck
-            if loading == nil, !backingOff, current?.check.take(at: now) == true {
-                refresh(store: store, speculative: speculative && !wasSuspect)
+            if loading == nil, !backingOff, let previousCheck = current?.check, current?.check.take(at: now) == true {
+                let isSpeculative = speculative && !wasSuspect
+                refresh(store: store, speculative: isSpeculative, previousCheck: isSpeculative ? previousCheck : nil)
+            }
+            if awaitFresh, let active = loading {
+                return try await awaitRefresh(active, store: store, speculative: speculative, fallback: script)
             }
             return script
         }
@@ -201,20 +216,55 @@ actor PlayerScripts {
             if remaining > .zero {
                 current = (saved, Check(checked: now - (Self.recheck - remaining), fromDisk: true))
             } else {
+                let overdueCheck = Check(checked: now - Self.recheck, fromDisk: true)
                 current = (saved, Check(checked: now - Self.recheck + Self.backoff, fromDisk: true))
-                if !backingOff { refresh(store: store, speculative: speculative) }
+                if !backingOff {
+                    refresh(store: store, speculative: speculative, previousCheck: speculative ? overdueCheck : nil)
+                }
+            }
+            if awaitFresh, !backingOff {
+                let active = loading ?? refresh(store: store, speculative: speculative)
+                return try await awaitRefresh(active, store: store, speculative: speculative, fallback: saved)
             }
             return saved
         }
         if backingOff {
             throw YTMError.playerUnprepared
         }
-        guard let loading else { return try await refresh(store: store, speculative: speculative).value }
+        guard let active = loading else {
+            return try await wait(for: refresh(store: store, speculative: speculative).id)
+        }
         do {
-            return try await loading.task.value
-        } catch where loading.speculative && !speculative && Self.isConstrained(error) {
-            // Low Data Mode refused the warm-up, which a request made for playback is allowed
+            return try await wait(for: active.id)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch where active.speculative && !speculative && Self.isConstrained(error) {
+            // Playback can use a link the warm-up had to skip
             return try await player(store: store)
+        }
+    }
+
+    /// Waits for an in-flight player refresh during 403 recovery, falling back to the held script if the check fails
+    private func awaitRefresh(
+        _ active: Loading,
+        store: FileStore, speculative: Bool, fallback: PlayerScript
+    ) async throws -> PlayerScript {
+        do {
+            let fresh = try await wait(for: active.id)
+            try Task.checkCancellation()
+            return fresh
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch where active.speculative && !speculative && Self.isConstrained(error) {
+            let retry = if let existing = loading, !existing.speculative {
+                existing
+            } else {
+                refresh(store: store, speculative: false)
+            }
+            return try await awaitRefresh(retry, store: store, speculative: false, fallback: fallback)
+        } catch {
+            try Task.checkCancellation()
+            return current?.script ?? fallback
         }
     }
 
@@ -222,12 +272,39 @@ actor PlayerScripts {
         (error as? YTMError)?.constrained == true
     }
 
+    /// Lets one caller cancel its wait without aborting the shared fetch for others
+    private func wait(for loadID: UInt64) async throws -> PlayerScript {
+        try Task.checkCancellation()
+        nextWaiterID &+= 1
+        let waiterID = nextWaiterID
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                // Still on the actor, so neither finish nor cancelWaiter can run before registration
+                guard loads[loadID] != nil else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                loads[loadID]?[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(loadID: loadID, waiterID: waiterID) }
+        }
+    }
+
+    private func cancelWaiter(loadID: UInt64, waiterID: UInt64) {
+        guard let waiter = loads[loadID]?.removeValue(forKey: waiterID) else { return }
+        waiter.resume(throwing: CancellationError())
+    }
+
     /// The task can't run before `loading` is set, as the actor is busy until this returns.
     @discardableResult
-    private func refresh(store: FileStore, speculative: Bool) -> Task<PlayerScript, any Error> {
+    private func refresh(store: FileStore, speculative: Bool, previousCheck: Check? = nil) -> Loading {
         let known = current?.script
-        let task = Task {
-            defer { loading = nil }
+        nextLoadID &+= 1
+        let id = nextLoadID
+        loads[id] = [:]
+        Task {
+            let result: Result<PlayerScript, any Error>
             do {
                 // Passing `known` spares decoding it from disk
                 let script = try await fetch(store, known, speculative)
@@ -240,16 +317,29 @@ actor PlayerScripts {
                 // The saved script's check starts the 24 h clock afresh once YouTube's version is confirmed.
                 current = (script, current.flatMap { $0.check.fromDisk ? nil : $0.check } ?? Check(checked: .now))
                 failed = nil
-                return script
+                result = .success(script)
             } catch {
-                // A warm-up kept off Low Data Mode fails there, which says nothing of the player
-                if !(speculative && Self.isConstrained(error)) { failed = .now }
+                // A network restriction tells us nothing about the player, restore the overdue check for playback
+                if speculative && Self.isConstrained(error) {
+                    if loading?.id == id, let previousCheck, current?.script.id == known?.id {
+                        var restored = previousCheck
+                        if current?.check.suspect == true { restored.suspect = true }
+                        current?.check = restored
+                    }
+                } else {
+                    failed = .now
+                }
                 Logger.premium.error("could not prepare the player, \(error.localizedDescription, privacy: .private)")
-                throw error
+                result = .failure(error)
+            }
+            if loading?.id == id { loading = nil }
+            if let waiters = loads.removeValue(forKey: id) {
+                for waiter in waiters.values { waiter.resume(with: result) }
             }
         }
-        loading = (task, speculative)
-        return task
+        let started = Loading(id: id, speculative: speculative)
+        loading = started
+        return started
     }
 
     /// A Premium stream failed, which an outdated player can cause, so it is checked sooner.

@@ -20,10 +20,11 @@ actor LoaderDriver {
 
     func start(
         source: any ByteSource,
+        saving: Bool = false,
         onBytes: @escaping @Sendable (Data) -> Void = { _ in }
     ) {
         task = Task {
-            await loader.run(source: source, onBytes: onBytes)
+            await loader.run(source: source, saving: saving, onBytes: onBytes)
         }
     }
 

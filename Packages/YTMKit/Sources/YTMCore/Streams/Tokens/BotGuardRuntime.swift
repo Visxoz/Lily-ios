@@ -7,6 +7,7 @@ import WebKit
 @MainActor
 final class BotGuardRuntime: NSObject, WKNavigationDelegate {
     private static let origin = URL(string: "https://www.youtube.com/")
+    private static let ruleListIdentifier = "LilyBotGuard-v1"
     private static let blockAll = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
     /// Every step in the page has a time limit, as a VM that never answers would hold songs
     private static let prelude = """
@@ -39,15 +40,38 @@ final class BotGuardRuntime: NSObject, WKNavigationDelegate {
     }
 
     func load() async throws {
-        if Self.blocker == nil {
-            Self.blocker = try await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "LilyBotGuard", encodedContentRuleList: Self.blockAll)
+        try Task.checkCancellation()
+        if Self.blocker == nil, let store = WKContentRuleListStore.default() {
+            // Reuse the compiled list already on disk so launches don't recompile and rewrite it
+            let cached: WKContentRuleList? = await withCheckedContinuation { continuation in
+                store.lookUpContentRuleList(forIdentifier: Self.ruleListIdentifier) { list, _ in
+                    continuation.resume(returning: list)
+                }
+            }
+            if let cached {
+                Self.blocker = cached
+            } else if Self.blocker == nil {
+                Self.blocker = try await store.compileContentRuleList(
+                    forIdentifier: Self.ruleListIdentifier, encodedContentRuleList: Self.blockAll)
+            }
         }
+        try Task.checkCancellation()
         guard let origin = Self.origin, let blocker = Self.blocker else { throw BotGuardFailure.page }
         view.configuration.userContentController.add(blocker)
-        try await withCheckedThrowingContinuation { continuation in
-            loading = continuation
-            view.loadHTMLString("<!DOCTYPE html><html><head></head><body></body></html>", baseURL: origin)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                // Still on MainActor, so onCancel's Task cannot run before loading is set
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                loading = continuation
+                view.loadHTMLString("<!DOCTYPE html><html><head></head><body></body></html>", baseURL: origin)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelLoad()
+            }
         }
     }
 
@@ -125,6 +149,12 @@ final class BotGuardRuntime: NSObject, WKNavigationDelegate {
 
     private func failLoad() {
         loading?.resume(throwing: BotGuardFailure.page)
+        loading = nil
+    }
+
+    private func cancelLoad() {
+        view.stopLoading()
+        loading?.resume(throwing: CancellationError())
         loading = nil
     }
 }

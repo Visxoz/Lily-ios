@@ -26,33 +26,36 @@ extension StreamLoader {
                     return paused ? min(StreamLoader.pauseCushion, cap) : max(cap, neededByte)
                 }
                 let base = max(playbackByte, readPosition)
+                // Leave room to round up a refill even if a file claims an impossible seek position
+                guard base <= .max - StreamLoader.playCushion - 2 * StreamLoader.refillLength else { return .max }
                 // Cold-start and paused starts stay capped until playback clears the initial range
                 let allowed: Int64 = if paused {
                     base < StreamLoader.initialRangeLength ? StreamLoader.pauseCushion : base + StreamLoader.pauseCushion
                 } else if base < StreamLoader.startThreshold {
                     StreamLoader.secondRangeLength
-                } else if base < StreamLoader.burstAfter {
-                    base + StreamLoader.playCushion
                 } else {
                     refillEnd(ahead: base + StreamLoader.playCushion)
                 }
                 return max(allowed, neededByte)
             }
 
-            /// The next `refillLength` multiple past the low-water mark, a seek past `burstAfter` refills straight to it
+            /// The next `refillLength` multiple past the low-water mark
             private func refillEnd(ahead: Int64) -> Int64 {
                 let end = (ahead / StreamLoader.refillLength + 1) * StreamLoader.refillLength
                 // A refill that would leave less than another takes the end too, so the length is known a refill early
                 return total > 0 && end + StreamLoader.refillLength > total ? total : end
             }
 
-            func shouldWait(for start: Int64) -> Bool {
-                guard paced else { return false }
+            func decision(for start: Int64) -> (allowed: Int64, wait: Bool) {
+                guard paced else { return (.max, false) }
+                let limit = allowedEnd()
                 // A paused seek near the end skips backfilling the prefix until playback resumes
-                if paused, start < (readPosition / HeldBlocks.length) * HeldBlocks.length {
-                    return true
-                }
-                return start >= allowedEnd()
+                let beforeSeek = paused && start < (readPosition / HeldBlocks.length) * HeldBlocks.length
+                return (limit, beforeSeek || start >= limit)
+            }
+
+            func shouldWait(for start: Int64) -> Bool {
+                decision(for: start).wait
             }
         }
 
@@ -61,8 +64,6 @@ extension StreamLoader {
         init(paced: Bool, total: Int64 = 0) {
             state = Mutex(State(paced: paced, total: total))
         }
-
-        var isPaced: Bool { state.withLock(\.paced) }
 
         func allowedEnd() -> Int64 {
             state.withLock { $0.allowedEnd() }
@@ -73,7 +74,7 @@ extension StreamLoader {
         }
 
         func decision(for start: Int64) -> (allowed: Int64, wait: Bool) {
-            state.withLock { ($0.allowedEnd(), $0.shouldWait(for: start)) }
+            state.withLock { $0.decision(for: start) }
         }
 
         func setPaced(_ paced: Bool) {

@@ -6,19 +6,26 @@ struct UMPReader {
     /// No part of a song comes near this, so a larger one means a broken answer rather than one to buffer
     static let maxPart = 2 << 20
 
-    private var buffer: [UInt8] = []
+    private var buffer = Data()
     private var start = 0
 
     /// Whether every byte so far belongs to a whole part
-    var isAtPartBoundary: Bool { start == buffer.count }
+    var isAtPartBoundary: Bool { start == buffer.endIndex }
 
     mutating func append(_ data: Data) {
-        // Read parts are dropped once they are most of the buffer, so it never holds more than about a part
-        if start > 0, start >= buffer.count / 2 {
-            buffer.removeSubrange(..<start)
-            start = 0
+        // Whole parts can use the network chunk directly, only split ones need joining
+        if isAtPartBoundary {
+            buffer = data
+            start = data.startIndex
+            return
         }
-        buffer.append(contentsOf: data)
+        var used = start - buffer.startIndex
+        if used > 0, used >= buffer.count / 2 {
+            buffer.removeSubrange(..<start)
+            used = 0
+        }
+        buffer.append(data)
+        start = buffer.startIndex + used
     }
 
     /// The next whole part, or nil until more arrives
@@ -26,9 +33,9 @@ struct UMPReader {
         var index = start
         guard let type = Self.varint(buffer, &index), let size = Self.varint(buffer, &index) else { return nil }
         guard size <= Self.maxPart else { throw .malformed }
-        guard buffer.count - index >= size else { return nil }
+        guard buffer.endIndex - index >= size else { return nil }
         start = index + size
-        return (type, Data(buffer[index..<start]))
+        return (type, buffer[index..<start])
     }
 
     /// Its length is told by the first byte's leading ones, the value little-endian: not protobuf's varint

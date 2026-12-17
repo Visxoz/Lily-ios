@@ -12,6 +12,7 @@ public struct AudioItem: Sendable {
     public let contentLength: Int64
     /// Names the file in the disk cache, so the same encode plays from there next time.
     public let cacheKey: String
+    package var transfers: AudioTransfers?
     /// The correction to the reference loudness, turning down or up, applied only while the player normalises.
     public let loudnessDB: Float
     /// A fresh URL and headers for the same file, asked for when the old URL is refused part way through. Told
@@ -57,6 +58,14 @@ public struct AudioItem: Sendable {
     }
 
     var loudnessGain: Float { pow(10, loudnessDB / 20) }
+
+    /// A fresh signature can point at the same bytes, even on another server
+    func matchesFile(at address: URL, length: Int64) -> Bool {
+        guard length == contentLength else { return false }
+        if address == url { return true }
+        return HTTPByteSource.isGooglevideoHTTPS(address) && HTTPByteSource.isGooglevideoHTTPS(url)
+            && StreamLoader.sameFile(address, url, length: length)
+    }
 }
 
 public enum AudioEvent: Sendable, Equatable {

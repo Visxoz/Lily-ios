@@ -333,22 +333,28 @@ struct StreamLoaderTests {
         #expect(failure == nil && received == file)
     }
 
-    @Test func warmsOnlyTheStartOfAWholeFileAnswer() async throws {
+    @Test(arguments: [10_000, 200_000]) func warmsOnlyTheStartOfAWholeFileAnswer(length: Int) async throws {
         let whole = Data(count: 200_000)
-        let item = try AudioItem.fixture("song", length: whole.count)
+        let item = try AudioItem.fixture("song", length: length)
         let loader = try StreamLoader(item: item, cache: cache)
         await loader.warm(source: IgnoringRanges(file: whole))
-        #expect(loader.available == StreamLoader.warmLength)
+        #expect(loader.available == min(Int64(length), StreamLoader.warmLength))
     }
 
-    @Test func pacedRangesStepUpToTheFirstMegabyte() {
+    @Test func pacedRangesTakeTheStartCushionWithoutCrossingTheFirstMegabyte() {
         let total: Int64 = 4_171_552
-        #expect(StreamLoader.rangeEnd(from: 0, total: total, paced: true) == StreamLoader.initialRangeLength)
-        #expect(StreamLoader.rangeEnd(from: StreamLoader.warmLength, total: total, paced: true) == StreamLoader.initialRangeLength)
-        #expect(StreamLoader.rangeEnd(from: StreamLoader.initialRangeLength, total: total, paced: true) == StreamLoader.secondRangeLength)
-        #expect(StreamLoader.rangeEnd(from: StreamLoader.secondRangeLength, total: total, paced: true) == StreamLoader.rangeLength)
-        #expect(StreamLoader.rangeEnd(from: StreamLoader.rangeLength, total: total, paced: true) == 2 * StreamLoader.rangeLength)
-        #expect(StreamLoader.rangeEnd(from: 0, total: 100_000, paced: true) == 100_000)
+        let paused = StreamLoader.initialRangeLength
+        let playing = StreamLoader.secondRangeLength
+        let upcoming = StreamLoader.upcomingLimit
+        for start in [0, StreamLoader.warmLength] {
+            #expect(StreamLoader.rangeEnd(from: start, total: total, allowed: paused) == paused)
+            #expect(StreamLoader.rangeEnd(from: start, total: total, allowed: playing) == playing)
+            #expect(StreamLoader.rangeEnd(from: start, total: total, allowed: upcoming) == playing)
+        }
+        #expect(StreamLoader.rangeEnd(from: paused, total: total, allowed: playing) == playing)
+        #expect(StreamLoader.rangeEnd(from: playing, total: total, allowed: upcoming) == StreamLoader.rangeLength)
+        #expect(StreamLoader.rangeEnd(from: StreamLoader.rangeLength, total: total, allowed: total) == 2 * StreamLoader.rangeLength)
+        #expect(StreamLoader.rangeEnd(from: 0, total: 100_000, allowed: playing) == 100_000)
     }
 
     @Test func pacedLoaderStopsWhilePausedAndResumesWhenUnpaused() async throws {
@@ -378,19 +384,19 @@ struct StreamLoaderTests {
             "unpausing at t=0 stops at the 512 KiB start cushion so early skips waste little"
         )
         await driver.setPlaybackByte(StreamLoader.startThreshold)
-        try await waitSettled(settle: .milliseconds(30)) { arrived.withLock { $0 } >= 2 * megabyte }
+        let failure = await driver.finish()
+        let complete = await driver.isComplete()
         #expect(
             source.noted == [
                 0..<StreamLoader.initialRangeLength,
                 StreamLoader.initialRangeLength..<StreamLoader.secondRangeLength,
                 StreamLoader.secondRangeLength..<megabyte,
                 megabyte..<2 * megabyte,
+                2 * megabyte..<3 * megabyte,
+                3 * megabyte..<4 * megabyte,
             ],
-            "past the start threshold, widens to the 1.5 MiB cushion and pauses before 2 MiB"
+            "past the start threshold, burst pacing takes the rest of a 4 MiB song in one burst"
         )
-        await driver.setPlaybackByte(2 * megabyte + StreamLoader.initialRangeLength)
-        let failure = await driver.finish()
-        let complete = await driver.isComplete()
         #expect(failure == nil && complete && arrived.withLock { $0 } == Int64(large.count))
     }
 
@@ -409,19 +415,18 @@ struct StreamLoaderTests {
         try await waitSettled(settle: .milliseconds(30)) { arrived.withLock { $0 } >= megabyte }
         #expect(
             source.noted == [
-                0..<StreamLoader.initialRangeLength,
-                StreamLoader.initialRangeLength..<StreamLoader.secondRangeLength,
+                0..<StreamLoader.secondRangeLength,
                 StreamLoader.secondRangeLength..<megabyte,
             ],
             "upcoming cap stops cleanly at 1 MiB without speculative range past it"
         )
-        // Promote from upcoming and cross startThreshold so the full 1.5 MiB cushion opens
+        // Demand wakes the loader past the upcoming cap immediately
+        await driver.demand(upTo: megabyte + 1)
+        try await waitSettled(settle: .milliseconds(30)) { arrived.withLock { $0 } >= 2 * megabyte }
+        #expect(source.noted.count == 3 && source.noted.last == megabyte..<2 * megabyte)
+        // Promote from upcoming and cross startThreshold so burst pacing finishes the rest
         await driver.setUpcomingCap(nil)
         await driver.setPlaybackByte(StreamLoader.startThreshold)
-        try await waitSettled(settle: .milliseconds(30)) { arrived.withLock { $0 } >= 2 * megabyte }
-        #expect(source.noted.count == 4 && source.noted.last == megabyte..<2 * megabyte)
-        // Demand wakes the loader past the cushion immediately
-        await driver.demand(upTo: 2 * megabyte + 1)
         let failure = await driver.finish()
         let complete = await driver.isComplete()
         #expect(failure == nil && complete && source.noted.last == 2 * megabyte..<3 * megabyte)
@@ -450,31 +455,27 @@ struct StreamLoaderTests {
         // The refill reaching the end takes the prefix after it, so the file completes and is cached
         await driver.setPlaybackByte(9 * megabyte)
         let failure = await driver.finish()
-        let initial = StreamLoader.initialRangeLength
         let second = StreamLoader.secondRangeLength
-        let prefix = [0..<initial, initial..<second, second..<megabyte] + blocks(1..<3)
+        let prefix = [0..<second, second..<megabyte] + blocks(1..<3)
         #expect(source.noted == blocks(3..<14) + prefix)
         let complete = await driver.isComplete()
         #expect(failure == nil && complete)
         #expect(await driver.completeFile(for: item.cacheKey, length: total) != nil, "committed to the cache")
     }
 
-    @Test func playbackRefillsInBurstsOnlyOnceSettledIntoTheSong() {
+    @Test func playbackRefillsInBurstsOncePastStartThreshold() {
         let megabyte = StreamLoader.rangeLength
         let pace = StreamLoader.Pace(paced: true, total: 40 * megabyte)
-        // An early skip costs what it did before bursts, 512 KiB, then 1.5 MiB ahead
-        let early: [(byte: Int64, allowed: Int64)] = [
-            (0, 512 << 10), (128 << 10, 512 << 10), (256 << 10, 1_792 << 10), (512 << 10, 2 * megabyte),
-            (megabyte, 2_560 << 10), (1_536 << 10, 3 * megabyte), (2 * megabyte - 1, 3_584 << 10 - 1),
-        ]
-        for (byte, allowed) in early {
+        // Early-skip protection holds at 512 KiB below startThreshold
+        for byte: Int64 in [0, 128 << 10, StreamLoader.startThreshold - 1] {
             pace.setPlaybackByte(byte)
-            #expect(pace.allowedEnd() == allowed, "at \(byte)")
+            #expect(pace.allowedEnd() == 512 << 10, "at \(byte)")
         }
-        pace.setPlaybackByte(2 * megabyte)
-        #expect(pace.allowedEnd() == 4 * megabyte, "no burst on reaching `burstAfter`, which the old rule had fetched to")
-        pace.setPlaybackByte(2_560 << 10 - 1)
-        #expect(pace.allowedEnd() == 4 * megabyte, "quiet until read-ahead runs down to 1.5 MiB")
+        // Past startThreshold, burst pacing kicks in straight away without a linear cliff
+        for byte: Int64 in [StreamLoader.startThreshold, 512 << 10, megabyte, 2 * megabyte, 2_560 << 10 - 1] {
+            pace.setPlaybackByte(byte)
+            #expect(pace.allowedEnd() == 4 * megabyte, "quiet until read-ahead runs down to 1.5 MiB at \(byte)")
+        }
         pace.setPlaybackByte(2_560 << 10)
         #expect(pace.allowedEnd() == 8 * megabyte, "then one burst to the next 4 MiB mark")
 
@@ -484,7 +485,7 @@ struct StreamLoaderTests {
         #expect(pace.allowedEnd() == 40 * megabyte, "a refill that would leave less than another takes the end")
         pace.setReadPosition(0)
         pace.setPlaybackByte(megabyte)
-        #expect(pace.allowedEnd() == 2_560 << 10, "a seek back keeps no far mark")
+        #expect(pace.allowedEnd() == 4 * megabyte, "a seek back keeps no far mark")
 
         pace.setPaused(true)
         #expect(pace.allowedEnd() == megabyte + StreamLoader.pauseCushion, "paused as before")
@@ -494,16 +495,16 @@ struct StreamLoaderTests {
     }
 
     @Test func aSettledSongWakesTheRadioOnceOrTwice() {
-        // Four minutes at 128 and 256 kbps, and ten at 256
+        // Four minutes at 128 and 256 kbps finish in two wakes, ten minutes at 256 takes five
         let low = wakes(total: 3_840_000)
-        #expect(low.all == 4 && low.bursts == 0, "all held before bursts begin")
+        #expect(low.all == 2 && low.bursts == 1, "start cushion plus one burst takes the whole song")
         let high = wakes(total: 7_680_000)
-        #expect(high.all == 5 && high.bursts == 1, "one burst takes the rest, where 1 MiB steps took four")
+        #expect(high.all == 2 && high.bursts == 1, "songs up to 8 MiB finish in two bursts instead of four or five")
         let long = wakes(total: 19_200_000)
-        #expect(long.all == 7 && long.bursts == 3)
+        #expect(long.all == 5 && long.bursts == 4)
     }
 
-    /// Requests a paced loader starts playing a file through, and how many of them come past `burstAfter`
+    /// Requests a paced loader starts playing a file through, and how many of them come past `startThreshold`
     private func wakes(total: Int64) -> (all: Int, bursts: Int) {
         let pace = StreamLoader.Pace(paced: true, total: total)
         var held: Int64 = 0
@@ -513,9 +514,9 @@ struct StreamLoaderTests {
             let allowed = pace.allowedEnd()
             guard held < total, held < allowed else { continue }
             counts.all += 1
-            if byte >= StreamLoader.burstAfter { counts.bursts += 1 }
+            if byte >= StreamLoader.startThreshold { counts.bursts += 1 }
             while held < total, held < allowed {
-                held = StreamLoader.rangeEnd(from: held, total: total, paced: true)
+                held = StreamLoader.rangeEnd(from: held, total: total, allowed: allowed)
             }
         }
         return counts
@@ -557,10 +558,7 @@ struct StreamLoaderTests {
         await driver.start(source: source)
         try await waitSettled { await driver.available() >= StreamLoader.secondRangeLength }
         #expect(
-            source.noted == [
-                0..<StreamLoader.initialRangeLength,
-                StreamLoader.initialRangeLength..<StreamLoader.secondRangeLength,
-            ],
+            source.noted == [0..<StreamLoader.secondRangeLength],
             "cold-start playback below startThreshold caps at 512 KiB instead of overshooting to 1 MiB"
         )
         #expect(await driver.available() == StreamLoader.secondRangeLength)
@@ -640,6 +638,117 @@ struct StreamLoaderTests {
         }
         parked.cancel()
         await parked.value
+    }
+
+    private func runRedirectFallback(
+        edgeError: any Error & Sendable
+    ) async throws -> (hosts: [String], refreshes: Int) {
+        let megabyte = StreamLoader.rangeLength
+        let large = Self.patternData(count: Int(3 * megabyte))
+        let query = "itag=251&clen=\(large.count)&lmt=1&mn=sn-aa1%2Csn-bb2&fvip=4"
+        let origin = try #require(URL(string: "https://rr1---sn-aa1.googlevideo.com/videoplayback?\(query)"))
+        let edge = try #require(URL(string: "https://rr3---sn-cc3.googlevideo.com/videoplayback?\(query)&cms_redirect=yes"))
+        let refreshes = Mutex(0)
+        let item = AudioItem(
+            id: "x", url: origin, headers: [:], contentLength: Int64(large.count), cacheKey: "x-\(UUID())", loudnessDB: 0
+        ) { _ in
+            refreshes.withLock { $0 += 1 }
+            return (url: origin, headers: [:], fetch: nil)
+        }
+        let source = RedirectingByteSource(
+            file: large, origin: origin, edge: edge,
+            failEdgeAt: 2 * megabyte, error: edgeError
+        )
+        let (loader, received, failure) = try await load(item, from: source, baseRetryDelay: .zero)
+        #expect(failure == nil && received == large && loader.isComplete)
+        return (source.hosts, refreshes.withLock(\.self))
+    }
+
+    @Test func cachesRedirectTargetForLaterRangesAndFallsBackToOriginOnce() async throws {
+        // First range follows the redirect to edge, range 2 goes straight there, range 3 drops back to origin
+        let refused = try await runRedirectFallback(edgeError: ByteSourceError.refused)
+        #expect(refused.refreshes == 0, "falling back to origin avoided a URL refresh")
+        #expect(
+            refused.hosts == [
+                "rr1---sn-aa1.googlevideo.com",
+                "rr3---sn-cc3.googlevideo.com",
+                "rr3---sn-cc3.googlevideo.com",
+                "rr1---sn-aa1.googlevideo.com",
+            ],
+            "range 2 skips the 302, range 3 falls back to origin once"
+        )
+
+        // Same fallback applies on a connection drop before trying secondHost
+        let dropped = try await runRedirectFallback(edgeError: URLError(.cannotConnectToHost))
+        #expect(dropped.hosts.last == "rr1---sn-aa1.googlevideo.com", "falls back to origin before secondHost")
+    }
+
+    @Test(arguments: [ByteSourceError.status(404), .status(410), .status(503), .empty])
+    func cachedRedirectFallsBackToOriginOnAnyEdgeError(_ edgeError: ByteSourceError) async throws {
+        let result = try await runRedirectFallback(edgeError: edgeError)
+        #expect(result.refreshes == 0)
+        #expect(
+            result.hosts == [
+                "rr1---sn-aa1.googlevideo.com",
+                "rr3---sn-cc3.googlevideo.com",
+                "rr3---sn-cc3.googlevideo.com",
+                "rr1---sn-aa1.googlevideo.com",
+            ]
+        )
+    }
+
+    @Test func failedWarmRedirectDoesNotPoisonRun() async throws {
+        let query = "itag=251&clen=\(file.count)&lmt=1"
+        let origin = try #require(URL(string: "https://rr1---sn-aa1.googlevideo.com/videoplayback?\(query)"))
+        let badEdge = try #require(URL(string: "https://rr9---sn-bad.googlevideo.com/videoplayback?\(query)&cms_redirect=yes"))
+        let item = AudioItem(
+            id: "x", url: origin, headers: [:], contentLength: Int64(file.count), cacheKey: "x-\(UUID())", loudnessDB: 0
+        ) { _ in (url: origin, headers: [:], fetch: nil) }
+        let source = FailingWarmRedirectByteSource(file: file, badEdge: badEdge)
+        let loader = try StreamLoader(item: item, cache: cache, baseRetryDelay: .zero)
+        await loader.warm(source: source)
+        #expect(loader.available == 0)
+
+        var received = Data()
+        let failure = await loader.run(source: source) { received.append($0) }
+        #expect(failure == nil && received == file && loader.isComplete)
+        #expect(source.hosts == ["rr1---sn-aa1.googlevideo.com", "rr1---sn-aa1.googlevideo.com"])
+    }
+}
+
+/// Reports a redirect then fails on the first call, serving the file on later calls to verify `warm` doesn't poison `url`
+private final class FailingWarmRedirectByteSource: ByteSource {
+    private let file: Data
+    private let badEdge: URL
+    private let state = Mutex<(hosts: [String], failedOnce: Bool)>(([], false))
+
+    init(file: Data, badEdge: URL) {
+        self.file = file
+        self.badEdge = badEdge
+    }
+
+    var hosts: [String] { state.withLock(\.hosts) }
+
+    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
+        bytes(of: url, headers: headers, range: range, onRedirect: nil)
+    }
+
+    func bytes(
+        of url: URL, headers: [String: String], range: Range<Int64>, onRedirect: (@Sendable (URL) -> Void)?
+    ) -> AsyncThrowingStream<Data, any Error> {
+        let shouldFail = state.withLock { state -> Bool in
+            state.hosts.append(url.host() ?? "")
+            if !state.failedOnce {
+                state.failedOnce = true
+                return true
+            }
+            return false
+        }
+        if shouldFail {
+            onRedirect?(badEdge)
+            return AsyncThrowingStream { $0.finish(throwing: ByteSourceError.status(503)) }
+        }
+        return MemoryByteSource(files: ["videoplayback": file], piece: 65_536).bytes(of: url, headers: headers, range: range)
     }
 }
 
@@ -730,5 +839,53 @@ private struct CutOffPartWay: ByteSource {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+}
+
+/// Reports a redirect on the first origin request and fails the redirected edge once at `failEdgeAt`
+private final class RedirectingByteSource: ByteSource {
+    private let file: Data
+    private let origin: URL
+    private let edge: URL
+    private let failEdgeAt: Int64
+    private let error: any Error & Sendable
+    private let state = Mutex<(hosts: [String], redirectedOnce: Bool, failedOnce: Bool)>(([], false, false))
+
+    init(file: Data, origin: URL, edge: URL, failEdgeAt: Int64, error: any Error & Sendable) {
+        self.file = file
+        self.origin = origin
+        self.edge = edge
+        self.failEdgeAt = failEdgeAt
+        self.error = error
+    }
+
+    var hosts: [String] { state.withLock(\.hosts) }
+
+    func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
+        bytes(of: url, headers: headers, range: range, onRedirect: nil)
+    }
+
+    func bytes(
+        of url: URL, headers: [String: String], range: Range<Int64>, onRedirect: (@Sendable (URL) -> Void)?
+    ) -> AsyncThrowingStream<Data, any Error> {
+        let action: (notifyRedirect: Bool, fail: Bool) = state.withLock { state in
+            state.hosts.append(url.host() ?? "")
+            if url == origin, !state.redirectedOnce {
+                state.redirectedOnce = true
+                return (true, false)
+            }
+            if url == edge, range.lowerBound == failEdgeAt, !state.failedOnce {
+                state.failedOnce = true
+                return (false, true)
+            }
+            return (false, false)
+        }
+        if action.fail {
+            return AsyncThrowingStream { $0.finish(throwing: error) }
+        }
+        if action.notifyRedirect {
+            onRedirect?(edge)
+        }
+        return MemoryByteSource(files: ["videoplayback": file], piece: 65_536).bytes(of: url, headers: headers, range: range)
     }
 }

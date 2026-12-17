@@ -23,7 +23,7 @@ struct PlayerResponse: Sendable {
             let lasting = Self.lasting(status, [reason, detail].compactMap { $0 }.joined(separator: " "))
             throw YTMError(lasting ? .unavailable : .unplayable, reason ?? String(localized: "YouTube won't play this (\(status))."))
         }
-        formats = json["streamingData", "adaptiveFormats"].array.compactMap(Format.init(json:))
+        formats = json["streamingData", "adaptiveFormats"].elements.compactMap(Format.init(json:))
         let audio = json["playerConfig", "audioConfig"]
         loudnessDb = audio["loudnessDb"].double
         loudnessShift = audio["loudnessTargetLkfs"].double.map { $0 + 14 } ?? 0

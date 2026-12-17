@@ -153,6 +153,8 @@ import AVFoundation
 
     private let continuation: AsyncStream<AudioEvent>.Continuation
     private nonisolated let engine: PlaybackEngine
+    /// Shared with `AudioDownloader` so playback and downloads pool googlevideo connections
+    nonisolated let source: any ByteSource
     private var relay: Task<Void, Never>?
     /// Counts `play` and `stop` calls, so events of what they replaced are dropped.
     private var session: UInt64 = 0
@@ -166,6 +168,7 @@ import AVFoundation
     }
 
     init(output: PlaybackEngine.Output, source: any ByteSource, cache: AudioCache.Location) {
+        self.source = source
         cacheLimitBytes = cache.limit
         (events, continuation) = AsyncStream.makeStream(of: AudioEvent.self)
         let (stamped, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)

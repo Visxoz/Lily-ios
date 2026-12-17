@@ -10,17 +10,26 @@ public actor AudioDownloader {
     private let playCache: URL
     /// Made on first use, as it clears unfinished parts from the disk.
     private lazy var cache = AudioCache(.init(directory: directory, limit: .max))
-    private let source: any ByteSource
+    let source: any ByteSource
 
     /// `proxy` sets up the session at the first download, off the main actor.
     public init(directory: URL, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
-        self.init(directory: directory, playCache: AudioCache.defaultDirectory, proxy: proxy)
+        self.init(directory: directory, playCache: AudioCache.defaultDirectory, source: HTTPByteSource(proxy: proxy))
+    }
+
+    /// Shares the player's session so playback and downloads reuse googlevideo connections
+    package init(directory: URL, playCache: URL = AudioCache.defaultDirectory, sharing player: AudioPlayer) {
+        self.init(directory: directory, playCache: playCache, source: player.source)
     }
 
     init(directory: URL, playCache: URL, proxy: @escaping @Sendable (URLSessionConfiguration) -> Void) {
+        self.init(directory: directory, playCache: playCache, source: HTTPByteSource(proxy: proxy))
+    }
+
+    init(directory: URL, playCache: URL = AudioCache.defaultDirectory, source: any ByteSource) {
         self.directory = directory
         self.playCache = playCache
-        source = HTTPByteSource(proxy: proxy)
+        self.source = source
     }
 
     public nonisolated func file(for key: String) -> URL {
@@ -53,7 +62,7 @@ public actor AudioDownloader {
 
     /// Throws `CancellationError` when cancelled and `AudioFailure` otherwise.
     public func download(_ item: AudioItem, progress: @Sendable (Double) -> Void) async throws {
-        if cache.completeFile(for: item.cacheKey, length: item.contentLength) != nil { return }
+        if cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength) { return }
         // A song played lately may already be whole in the play cache
         if !adoptPlayCache(cacheKey: item.cacheKey, contentLength: item.contentLength) {
             try await fetch(item, progress: progress)
@@ -73,7 +82,7 @@ public actor AudioDownloader {
         try checkRoom(for: item.contentLength)
         let loader = try StreamLoader(item: item, cache: cache)
         var reported = 0.0
-        let failure = await loader.run(source: source) { _ in
+        let failure = await loader.run(source: source, saving: true) { _ in
             guard loader.total > 0 else { return }
             let fraction = Double(loader.available) / Double(loader.total)
             if fraction - reported >= Self.progressStep {
@@ -104,6 +113,7 @@ public actor AudioDownloader {
     }
 
     private func checkRoom(for length: Int64) throws(AudioFailure) {
+        guard length <= .max - Self.reserveBytes else { throw .storage }
         let free = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
         if let free, free < max(length, 0) + Self.reserveBytes { throw .storage }

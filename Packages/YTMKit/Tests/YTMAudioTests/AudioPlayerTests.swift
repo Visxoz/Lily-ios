@@ -91,4 +91,13 @@ struct AudioPlayerTests {
         }
         #expect(seen == [.buffering(true), .started(id: "a"), .buffering(false)])
     }
+
+    @Test func downloaderSharesPlayersHTTPByteSource() async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let player = AudioPlayer(proxy: { _ in })
+        let downloader = AudioDownloader(directory: directory, sharing: player)
+        let shared = await downloader.source
+        #expect(shared as AnyObject === player.source as AnyObject)
+    }
 }
