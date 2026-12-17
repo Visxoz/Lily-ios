@@ -51,6 +51,7 @@ struct LyricsPickTests {
         #expect(asked(rig) == ["sources a kugou"])
         rig.player.pickLyrics(nil, found: nil, for: "a")
         await rig.player.lyricsLoad?.value
+        rig.player.persistSession()
         #expect(rig.player.lyrics == .loaded(own))
         #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == LyricsPick(), "the timing starts again with the source")
     }
@@ -91,6 +92,9 @@ struct LyricsPickTests {
         rig.player.setLyricsTiming(tenths: -80, for: "a")
         rig.player.setLyricsTiming(tenths: 3, for: "b")
         #expect(rig.player.lyricsPick == LyricsPick(source: .kugou, tenths: -LyricsPick.maxTenths), "a song not playing is left")
+        #expect(rig.player.lyricsPicksSaving.isPending, "rapid timing taps debounce instead of writing every tap")
+        rig.player.persistSession()
+        #expect(!rig.player.lyricsPicksSaving.isPending)
         #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == rig.player.lyricsPick)
     }
 
@@ -109,6 +113,7 @@ struct LyricsPickTests {
         rig.music.set { [kugou] in $0.lyrics["a"] = kugou }
         rig.player.reportWrongLyrics()
         await rig.player.lyricsLoad?.value
+        rig.player.persistSession()
         #expect(asked(rig) == ["lyrics a", "lyrics a without youtube"])
         #expect(rig.player.lyrics == .loaded(kugou))
         #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == LyricsPick(wrong: [.youtube]), "kept on the phone")
@@ -145,6 +150,7 @@ struct LyricsPickTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         rig.player.pickLyrics(.kugou, found: kugou, for: "a")
+        rig.player.persistSession()
         for _ in 0..<200 {
             if await rig.player.lyricsDiskCache.read("a", picked: LyricsPick(source: .kugou)) == .some(kugou) { break }
             try? await Task.sleep(for: .milliseconds(5))
@@ -167,6 +173,7 @@ struct LyricsPickTests {
         let searched = Lyrics(lines: ["found"], starts: [2], source: "Source: LRCLIB")
         let rig = await showing()
         rig.player.pickLyrics(LyricsSearch.Result(source: .lrclib, record: "42", title: "A", artist: "B", duration: 200, lyrics: searched), for: "a")
+        rig.player.persistSession()
         #expect(rig.player.lyrics == .loaded(searched), "from the result in hand")
         #expect(rig.store.load(LyricsPicks.self, from: .lyrics)?["a"] == LyricsPick(source: .lrclib, record: "42"))
 
@@ -212,6 +219,7 @@ struct LyricsPickTests {
         try unlock()
         #expect(store.load(LyricsPicks.self, from: .lyrics) == picks, "nothing saved over it while locked")
         await rig.player.loadLyricsPicks()
+        rig.player.persistSession()
         let saved = try #require(store.load(LyricsPicks.self, from: .lyrics))
         #expect(saved["a"] == LyricsPick(tenths: 3) && saved["b"] == LyricsPick(source: .lrclib))
         #expect(rig.player.lyricsPicks == saved)

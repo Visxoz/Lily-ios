@@ -239,4 +239,20 @@ struct StreamRecoveryTests {
         let url = try #require(URL(string: "https://rr1---sn-aa1.googlevideo.com/videoplayback?itag=251&mn=sn-aa1%2Csn-bb2&fvip=4"))
         #expect(HostAllowlist.allows(try #require(StreamLoader.secondHost(url))))
     }
+
+    @Test func failingLocalFileKeepsOtherPrefetchedStreams() async throws {
+        let rig = await started()
+        rig.player.downloads.index.songs["a"] = DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)
+        await rig.play(songs("a", "b"))
+        #expect(rig.player.stream?.url.isFileURL == true)
+        // Seed a cached prefetched stream for track b
+        let epoch = rig.player.prefetcher.epoch
+        let stored = rig.player.prefetcher.store("b", .init(stream: FakeMusic.stream("b"), resolvedAt: .now, epoch: epoch))
+        #expect(stored)
+        #expect(rig.player.prefetcher.has("b"))
+
+        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        await rig.settle()
+        #expect(rig.player.prefetcher.has("b"), "a single broken local file must not wipe unrelated prefetched streams")
+    }
 }

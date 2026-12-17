@@ -45,7 +45,7 @@ public struct BackupData: Codable, Sendable {
         if let lyrics {
             player.lyricsPicks = lyrics
             player.lyricsPicksLoaded = true
-            player.store.save(lyrics, to: .lyrics)
+            player.saveLyricsPicks()
         }
         if let versions {
             player.versionPicks = versions

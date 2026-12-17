@@ -4,6 +4,72 @@ import Testing
 @testable import YTMPlayback
 
 extension PlayerControllerTests {
+    @Test(arguments: [false, true])
+    func backgroundingAnUntouchedRestoreLeavesTheSessionAlone(withStream: Bool) async throws {
+        let rig = Rig()
+        var queue = Queue<Track>(seed: 1)
+        queue.set(items: (0..<SessionSnapshot.limit).map { song(String($0)) }, start: 12, shuffle: false)
+        queue.mark(recommended: [15], queued: [13])
+        var session = try #require(SessionSnapshot(queue, position: 42, duration: 200))
+        if withStream {
+            session.stream = .init(stream: FakeMusic.stream("12"), resolved: .now.addingTimeInterval(-60), quality: .high)
+        }
+        let savedAt = Date(timeIntervalSince1970: 1_600_000_000)
+        rig.store.save(session, to: .session, modifiedAt: savedAt)
+        await rig.player.start()
+        #expect(rig.player.current?.id == "12" && !rig.player.isPlaying)
+        rig.player.persistSession()
+        rig.player.persistSession()
+        #expect(rig.store.modifiedAt(.session) == savedAt)
+
+        rig.player.seek(to: 75)
+        rig.player.persistSession()
+        let moved = try #require(await SessionSnapshot.load(from: rig.store))
+        #expect(moved.position == 75)
+        #expect((moved.stream != nil) == withStream)
+        rig.player.playNext(songs("next"))
+        rig.player.persistSession()
+        let edited = try #require(await SessionSnapshot.load(from: rig.store))
+        #expect(edited.queue[13].id == "next")
+
+        if withStream {
+            rig.settings.value.quality = .low
+            rig.player.apply(rig.settings.value)
+            rig.player.persistSession()
+            let changed = try #require(await SessionSnapshot.load(from: rig.store))
+            #expect(changed.stream == nil && changed.position == 75)
+        }
+    }
+
+    @Test func aRestoredSessionStillSavesCorrectionsToThePlaceAndLength() async throws {
+        for seconds in [200, 3600] {
+            let rig = Rig()
+            var queue = Queue<Track>(seed: 1)
+            queue.set(items: [song("a", seconds: seconds)], start: 0, shuffle: false)
+            // The short song's length has changed. The long one has no saved episode place.
+            let session = try #require(SessionSnapshot(queue, position: 42, duration: seconds == 200 ? 180 : 3600))
+            rig.store.save(session, to: .session)
+            await rig.player.start()
+            rig.player.persistSession()
+            let written = try #require(await SessionSnapshot.load(from: rig.store))
+            #expect(written.duration == Double(seconds))
+            #expect(written.position == (seconds == 200 ? 42 : 0))
+        }
+    }
+
+    @Test func restoringStillTidiesOldQueueMarks() async throws {
+        let rig = Rig()
+        var queue = Queue<Track>(seed: 1)
+        queue.set(items: songs("a", "b"), start: 0, shuffle: false)
+        var session = try #require(SessionSnapshot(queue, position: 42, duration: 200))
+        session.recommended = [1, 1, 2]
+        rig.store.save(session, to: .session)
+        await rig.player.start()
+        rig.player.persistSession()
+        let written = try #require(await SessionSnapshot.load(from: rig.store))
+        #expect(written.recommended == [1])
+    }
+
     @Test func savesAndRestoresTheSessionPaused() async throws {
         let first = await started().play(songs("a", "b", "c"), startAt: 1)
         first.audio.currentTime = 42
@@ -51,6 +117,9 @@ extension PlayerControllerTests {
             await rig.settle()
             #expect(!rig.music.calls.contains("stream a"), "paused launch does not resolve stale stream")
             #expect(rig.audio.warmed.isEmpty)
+            rig.player.persistSession()
+            let cleaned = try #require(await SessionSnapshot.load(from: rig.store))
+            #expect(cleaned.stream == nil)
             rig.player.togglePlayPause()
             await rig.settle()
             #expect(rig.music.calls.contains("stream a"), "resolved once the user presses Play")
@@ -128,5 +197,103 @@ extension PlayerControllerTests {
         let second = await started(Rig(store: first.store))
         #expect(second.player.currentTime == seconds)
         return second
+    }
+
+    @Test func twentyFourTrackAdvancesNeverRewriteFullSessionJSONAndRestoreExactly() async throws {
+        let rig = await started()
+        let tracks = (0..<SessionSnapshot.limit).map { song("t\($0)", seconds: 200) }
+        await rig.play(tracks, startAt: 0)
+        rig.player.persistSession()
+        let fullAt = try #require(rig.store.modifiedAt(.session))
+        #expect(!rig.store.exists(.sessionState), "fresh full write leaves no delta file behind")
+
+        // Backdate session.json so any accidental rewrite changes its mtime noticeably
+        let baseline = fullAt.addingTimeInterval(-120)
+        let snapshot = try #require(rig.store.load(SessionSnapshot.self, from: .session))
+        let batch = try #require(snapshot.batch)
+        let sessionURL = rig.store.downloads.deletingLastPathComponent().appending(path: "session.json")
+        #expect(sessionURL.touch(at: baseline))
+        let backdated = try #require(rig.store.modifiedAt(.session))
+        #expect(backdated < fullAt)
+
+        for step in 1...24 {
+            rig.player.next()
+            await rig.settle()
+            await rig.soundStarts()
+            rig.audio.currentTime = Double(step * 3)
+            rig.player.persistSession()
+        }
+
+        #expect(rig.store.modifiedAt(.session) == backdated, "24 track advances over a 500-track queue must not rewrite session.json")
+        #expect(rig.store.exists(.sessionState))
+        let state = try #require(rig.store.load(SessionSnapshot.State.self, from: .sessionState))
+        #expect(state.batch == batch && state.index == 24 && state.position == 72 && state.duration == 200)
+        #expect(state.stream?.stream.url == FakeMusic.stream("t24").url)
+
+        // Relaunch restores the exact queue, index, position, duration, and stream
+        let relaunched = await started(Rig(store: rig.store))
+        #expect(relaunched.player.queue.count == SessionSnapshot.limit)
+        #expect(relaunched.player.current?.id == "t24")
+        #expect(relaunched.player.currentTime == 72)
+        #expect(relaunched.player.duration == 200)
+        relaunched.player.togglePlayPause()
+        await relaunched.settle()
+        #expect(!relaunched.music.calls.contains("stream t24"), "restored delta stream plays without asking again")
+
+        // A stale delta with a mismatched batch is ignored cleanly
+        let stale = SessionSnapshot.State(batch: UUID(), index: 0, position: 1, duration: 99, stream: nil)
+        rig.store.save(stale, to: .sessionState)
+        let loaded = try #require(await SessionSnapshot.load(from: rig.store))
+        #expect(loaded.index == 0 && loaded.position == 0, "falls back to session.json when delta batch mismatches")
+    }
+
+    @Test func legacySessionWithoutBatchOrDeltaLoadsCleanly() async throws {
+        let rig = Rig()
+        var queue = Queue<Track>(seed: 1)
+        queue.set(items: songs("a", "b"), start: 1, shuffle: false)
+        let legacy = try #require(SessionSnapshot(queue, position: 33, duration: 200))
+        #expect(legacy.batch == nil)
+        rig.store.save(legacy, to: .session)
+        // Stray delta file cannot corrupt a legacy unstamped session.json
+        rig.store.save(SessionSnapshot.State(batch: UUID(), index: 0, position: 99, duration: 10, stream: nil), to: .sessionState)
+
+        let loaded = try #require(await SessionSnapshot.load(from: rig.store))
+        #expect(loaded.index == 1 && loaded.position == 33 && loaded.batch == nil)
+    }
+
+    @Test func presentSkipsPersistSoonWhileResolving() async {
+        let rig = await started()
+        rig.music.set { $0.held = ["a"] }
+        defer { rig.music.release("a") }
+        rig.player.play(songs("a"))
+        await rig.yieldToTasks()
+        #expect(!rig.player.sessionSaving.isPending, "skip scheduling a write while stream is still resolving")
+        rig.music.release("a")
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(rig.player.sessionSaving.isPending, "scheduled once stream loads and sound starts")
+    }
+
+    @Test func interruptingStorySoundtrackWithSameCountAndRevisionRewritesSessionJSON() async throws {
+        let rig = await started()
+        // Play twice so the user's queue is at revision 2 with 3 tracks
+        await rig.play(songs("0"))
+        await rig.play(songs("a", "b", "c"), startAt: 0)
+        #expect(rig.player.queue.revision == 2 && rig.player.queue.count == 3)
+        rig.player.persistSession()
+
+        // Replay Story creates a fresh queue and sets candidates (revision 1)
+        #expect(rig.player.beginStorySoundtrack(songs("s1", "s2")))
+        await rig.settle()
+        #expect(rig.player.isPlayingStorySoundtrack)
+
+        // Interrupting Replay Story with a new 3-track queue lands on revision 2 again, matching count & revision
+        await rig.play(songs("x", "y", "z"), startAt: 0)
+        #expect(!rig.player.isPlayingStorySoundtrack)
+        #expect(rig.player.queue.revision == 2 && rig.player.queue.count == 3)
+        rig.player.persistSession()
+
+        let reloaded = try #require(await SessionSnapshot.load(from: rig.store))
+        #expect(reloaded.queue.map(\.id) == ["x", "y", "z"], "new queue must rewrite session.json instead of colliding with pre-story queue")
     }
 }

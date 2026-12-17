@@ -32,18 +32,39 @@ public struct MotionClip: Sendable {
 /// never observed: read `currentTime` from a `TimelineView`. Everything else that changes is observable.
 @MainActor @Observable public final class PlayerController {
     /// Plenty for gapless, scrobbling and Now Playing, and light for hours with the screen off
-    nonisolated static let tick = Duration.seconds(1)
+    nonisolated static let tick = AudioPlayer.progressInterval
     static let maxConsecutiveFailures = 3
 
     /// Change it through the player's methods.
     public internal(set) var queue = Queue<Track>()
     /// The song shown, also while it loads, once stopped and when restored.
-    public internal(set) var current: Track?
+    public internal(set) var current: Track? {
+        didSet {
+            let next = current?.id
+            guard currentID != next else { return }
+            let previous = currentID
+            currentID = next
+            currentSlots.notify(previous, next)
+        }
+    }
+    @ObservationIgnored private var currentID: String?
+    @ObservationIgnored private let currentSlots = StripedObservation()
+
+    /// A row needs its own playing mark, not every change to the song on screen.
+    public func isCurrent(_ id: String) -> Bool {
+        currentSlots.observe(id)
+        return currentID == id
+    }
+
     /// The song's 3:4 moving art once its first frame is had, so Now Playing opens laid out for it.
     public internal(set) var motionClip: MotionClip?
     /// Whether the player means to play, through loading and stalls: the play button.
     public internal(set) var isPlaying = false {
-        didSet { if isPlaying != oldValue { updateTicking() } }
+        didSet {
+            guard isPlaying != oldValue else { return }
+            updateTicking()
+            scheduleSleep()
+        }
     }
     /// Loading the song, or stalled waiting on the network while playing.
     public internal(set) var isBuffering = false
@@ -52,7 +73,13 @@ public struct MotionClip: Sendable {
     /// The playing episode's show's own speed, nil while it follows Settings
     public internal(set) var showSpeed: Double?
     /// The speed in force
-    public internal(set) var playbackSpeed = 1.0
+    public internal(set) var playbackSpeed = 1.0 {
+        didSet {
+            guard oldValue != playbackSpeed else { return }
+            updateTicking()
+            if !segments.isEmpty { armSegmentSkip(at: currentTime) }
+        }
+    }
     /// Bumped each time a song is shown, retries too, so the same one again, as on repeat, is seen
     public internal(set) var presentations = 0
     /// Bumped each time a play is recorded, including Previous restarts, so History never serves a stale copy
@@ -70,6 +97,8 @@ public struct MotionClip: Sendable {
     var lyricsPicks = LyricsPicks()
     /// Unset while their file was locked at launch, so a backup leaves them out
     @ObservationIgnored var lyricsPicksLoaded = false
+    /// Coalesces rapid timing step taps into one `lyrics.json` write
+    @ObservationIgnored let lyricsPicksSaving = Debounce()
     /// Nil until `start` reads them, and while their file is locked
     @ObservationIgnored var automix: AutomixMemory?
     /// So launch and a return to the app never decode it twice
@@ -196,6 +225,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var qualityInForce = AudioQuality.high
     @ObservationIgnored let sessionSaving = Debounce()
     @ObservationIgnored var lastWrittenSession: SessionSignature?
+    /// Queue window already written to `session.json`, so track advances only update tiny `session-state.json`
+    @ObservationIgnored var lastWrittenSessionQueue: (batch: UUID, signature: SessionQueueSignature)?
     /// The song whose lyrics are shown or loading.
     @ObservationIgnored var lyricsFor: String?
     /// Monotonic generation passed into `LyricsCache` writes and removals so out-of-order tasks never clobber newer ones
@@ -213,6 +244,8 @@ public struct MotionClip: Sendable {
     static let markersCacheLimit = 64
     /// Track waiting for first sound before its markers load
     @ObservationIgnored var deferredMarkers: String?
+    /// Track whose rating lookup waited on a connection
+    @ObservationIgnored var deferredRating: String?
     /// Whether Now Playing is currently visible on screen
     @ObservationIgnored var nowPlayingVisible = false
     /// Generation that already fired its deferred autoplay radio, so `onTick` asks at most once per play
@@ -220,7 +253,9 @@ public struct MotionClip: Sendable {
     /// Seed whose autoplay radio returned zero new tracks, so Next tap doesn't ask again
     @ObservationIgnored var exhaustedAutoplaySeed: String?
     /// A queue removal's Undo, which autoplay and Smart Shuffle wait out rather than refuse it
-    @ObservationIgnored var undoHold: (revision: Int, until: ContinuousClock.Instant)?
+    @ObservationIgnored var undoHold: (revision: Int, until: ContinuousClock.Instant)? {
+        didSet { if undoHold != nil, playback.stalled { updateTicking() } }
+    }
     @ObservationIgnored var skipping = SegmentSkipping()
     @ObservationIgnored let segmentSaving = Debounce()
     /// Bumped as the song changes or is rated, so a stale rating isn't shown.
@@ -292,7 +327,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var guessDelay = Duration.milliseconds(2500)
     @ObservationIgnored var markersDelay = Duration.milliseconds(1500)
     /// Pending next-track prefetch waiting out `prefetchDelay`
-    @ObservationIgnored var prefetchPending: Task<Void, Never>?
+    @ObservationIgnored var prefetchPending: (id: String, task: Task<Void, Never>)?
     /// True when a pending prefetch was cancelled by a pause so resuming can arm it again
     @ObservationIgnored var prefetchDeferredOnPause = false
     /// Saved queue and position while Replay's top-song soundtrack is playing
@@ -302,9 +337,11 @@ public struct MotionClip: Sendable {
     /// Temporary mute state while Replay is open, nil follows Settings
     var storySoundtrackMuteOverride: Bool?
     /// Next-track artwork prefetch, cancelled on skip
-    @ObservationIgnored var artworkPrefetch: Task<Void, Never>?
+    @ObservationIgnored var artworkPrefetch: (url: String, task: Task<Void, Never>)?
     /// Dwell timer before resolving a page's likely tap
     @ObservationIgnored var guessing: Task<Void, Never>?
+    /// The player script can wait for Wi-Fi unless playback needs it first
+    @ObservationIgnored var deferredPremium = false
     /// Pending video-to-song version lookup
     @ObservationIgnored var versionLookup: Task<Void, Never>?
     @ObservationIgnored var versionLookupID: String?
@@ -373,12 +410,13 @@ public struct MotionClip: Sendable {
     }
 
     isolated deinit {
-        for timer in [automixSaving, episodeSaving, songVersionsSaving, sessionSaving, segmentSaving] {
+        audio.onProgress = nil
+        for timer in [automixSaving, episodeSaving, lyricsPicksSaving, songVersionsSaving, sessionSaving, segmentSaving] {
             timer.cancel()
         }
         gapless.sung.keep([])
         prefetcher.clear()
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, modelWork, afterStart, sessionResume, skipping.timer, prefetchPending, artworkPrefetch, guessing, versionLookup, castOpening, castLink?.listening, castLink?.loading, castLink?.syncing] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, modelWork, afterStart, sessionResume, skipping.timer, prefetchPending?.task, artworkPrefetch?.task, guessing, versionLookup, castOpening, castLink?.listening, castLink?.loading, castLink?.syncing] {
             task?.cancel()
         }
         for ahead in lyricsAhead.values { ahead.task.cancel() }
@@ -443,10 +481,23 @@ public struct MotionClip: Sendable {
     // MARK: The tick
 
     private func updateTicking() {
-        ticking?.cancel()
-        ticking = nil
-        // The receiver keeps its own time while casting
-        guard isPlaying, castLink == nil else { return }
+        let active = isPlaying && playback.started && castLink == nil
+        // Even at the slowest speed in Settings a buffer lasts just 625 ms
+        let followsSound = active && !playback.stalled && playbackSpeed >= 0.8
+        if followsSound, audio.onProgress == nil {
+            audio.onProgress = { [weak self] id in
+                guard let self, isAdvancing, id == playback.itemID else { return }
+                onTick()
+            }
+        } else if !followsSound, audio.onProgress != nil {
+            audio.onProgress = nil
+        }
+        guard active, !followsSound else {
+            ticking?.cancel()
+            ticking = nil
+            return
+        }
+        guard ticking == nil else { return }
         ticking = Task { [weak self] in
             while true {
                 do {
@@ -454,7 +505,13 @@ public struct MotionClip: Sendable {
                 } catch {
                     return
                 }
-                self?.onTick()
+                guard let self else { return }
+                onTick()
+                // Account for the last buffer, then only wall-clock work needs a tick
+                if !Task.isCancelled, playback.stalled, undoHold == nil, !recorder.hasWatchTime {
+                    ticking = nil
+                    return
+                }
             }
         }
     }
@@ -471,12 +528,20 @@ public struct MotionClip: Sendable {
         armSegmentSkip(at: position)
     }
 
+    /// Widens intermediate watch-time pings when saving battery, in Low Data Mode, off screen, or playing locally
+    var coalescesWatchTime: Bool {
+        savingPower || downloads.constrained || !downloads.lyrics.onScreen || stream?.url.isFileURL == true
+    }
+
     /// The position heard to, nil before the song sounds
     @discardableResult
     func countHeard() -> Double? {
         guard playback.started else { return nil }
         let position = audio.currentTime
-        recorder.heard(position: position, length: playback.duration, speed: audio.speed, reporting: reportsToYouTube)
+        recorder.heard(
+            position: position, length: playback.duration, speed: audio.speed,
+            reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen, coalesceWatch: coalescesWatchTime
+        )
         return position
     }
 
@@ -493,6 +558,7 @@ public struct MotionClip: Sendable {
     var isAdvancing: Bool { isPlaying && playback.started && !playback.stalled }
 
     func updateBuffering() {
+        updateTicking()
         let buffering = playback.loading || (playback.stalled && isPlaying)
         if isBuffering != buffering { isBuffering = buffering }
     }
@@ -515,6 +581,11 @@ public struct MotionClip: Sendable {
     @discardableResult
     func activateAudioSession() -> Task<Bool, Never>? {
         audioSession?.activate(player: self)
+    }
+
+    /// Marks the cached output route stale on pause or stop so background resumes re-check the active device
+    func markAudioRouteStale() {
+        audioSession?.markRouteStale()
     }
 
     /// A call's end then leaves playback paused.

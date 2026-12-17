@@ -78,8 +78,44 @@ struct CarryOnTests {
         #expect(rig.player.reopenWait == nil)
     }
 
+    @Test func networkChangesCarryOnWithoutWaitingForAPoll() async throws {
+        let rig = await started()
+        try await dropForGood(rig)
+        let downloads = rig.player.downloads
+        downloads.follow(online: true, metered: false, constrained: true)
+        await rig.settle()
+        #expect(!rig.player.isPlaying)
+        downloads.follow(online: false, metered: false)
+        await rig.settle()
+        #expect(!rig.player.isPlaying)
+        downloads.follow(online: true, metered: false)
+        await rig.settle()
+        #expect(rig.player.isPlaying && rig.audio.played.last?.from == 42)
+    }
+
+    @Test func catchesAMoveToMobileDataBeforeTheWaiterStarts() async throws {
+        let rig = await started()
+        try await dropForGood(rig)
+        rig.player.downloads.follow(online: true, metered: true)
+        await rig.settle()
+        #expect(rig.player.isPlaying && rig.audio.played.last?.from == 42)
+    }
+
+    @Test func backgroundingRetiresTheWaitEvenIfTheNetworkReturnsLater() async throws {
+        let rig = await started()
+        try await dropForGood(rig)
+        let downloads = rig.player.downloads
+        downloads.setOnScreen(false)
+        downloads.setOnScreen(true)
+        downloads.follow(online: true, metered: true)
+        await rig.settle()
+        #expect(!rig.player.isPlaying)
+        #expect(rig.player.reopenWait?.isCancelled == true)
+    }
+
     /// Plays a, then drops its connection one time too many, 42 s in
     private func dropForGood(_ rig: Rig) async throws {
+        rig.player.downloads.setOnScreen(true)
         await rig.play(songs("a", "b"))
         rig.audio.currentTime = 42
         try dropAgain(rig)

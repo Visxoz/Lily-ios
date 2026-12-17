@@ -203,6 +203,7 @@ extension PlayerController {
         dropQueuedNext()
         forgetSegments()
         deferredMarkers = nil
+        deferredRating = nil
     }
 
     private func resetStoryTrackState() {

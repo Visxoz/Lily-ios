@@ -45,6 +45,7 @@ extension YTMusic: MusicService {
 
 @MainActor protocol AudioOutput: AnyObject, Sendable {
     var events: AsyncStream<AudioEvent> { get }
+    var onProgress: (@MainActor @Sendable (String) -> Void)? { get set }
     var currentTime: Double { get }
     var bufferedFraction: Double { get }
     var equaliser: (enabled: Bool, gains: [Float]) { get set }
@@ -68,7 +69,7 @@ extension YTMusic: MusicService {
     func warm(_ item: AudioItem, guess: Bool)
     func pause()
     func resume()
-    func stop(keepingOutput: Bool)
+    func stop(output: AudioPlayer.OutputHold)
     func seek(to seconds: Double, blending: Bool)
     func setLoop(_ span: ClosedRange<Double>?)
     func prepare()
@@ -86,12 +87,14 @@ protocol Scrobbling: Sendable {
     var isConnected: Bool { get }
     /// Yields when the account stops allowing access.
     var accessRevoked: AsyncStream<Void> { get }
+    func setOnline(_ online: Bool) async
     func nowPlaying(_ track: Track) async
     func scrobble(_ track: Track, startedAt: Date) async
 }
 
 extension Scrobbling {
     var isConnected: Bool { true }
+    func setOnline(_: Bool) async {}
 }
 
 /// Last.fm, the only service with loves

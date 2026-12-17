@@ -50,6 +50,15 @@ struct SungSpans {
         if known.count >= Self.limit { known = known.filter { wanted.contains($0.key) } }
     }
 
+    mutating func cancelNetwork() {
+        guard !fetching.isEmpty, !localChecked.isEmpty else { return }
+        let dropped = fetching.keys.filter { localChecked.contains($0) }
+        for id in dropped {
+            fetching.removeValue(forKey: id)?.task.cancel()
+            known[id] = nil
+        }
+    }
+
     mutating func nextSerial() -> UInt64 {
         serial += 1
         return serial
@@ -185,7 +194,7 @@ extension PlayerController {
 
     /// Playing and online unconstrained, the next song only once its stream and version are settled
     private func mayAskYouTube(_ track: Track, nextOnly: Bool) -> Bool {
-        isPlaying && !downloads.constrained && !savingPower && downloads.online != false
+        isPlaying && mayPrefetchNext
             && (!nextOnly || (prefetchPending == nil && !awaitsSongVersion(track)))
     }
 

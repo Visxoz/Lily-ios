@@ -6,6 +6,8 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     /// Longest queue kept between launches.
     static let limit = 500
 
+    /// Ties a tiny `session-state.json` delta to this `session.json` queue window, nil on legacy files
+    var batch: UUID? = nil
     var queue: [Track]
     var index: Int
     var position: Double
@@ -17,6 +19,15 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     var queued: [Int]? = nil
     /// The current song's stream, so a play soon after launch needn't ask YouTube again.
     var stream: KeptStream? = nil
+
+    /// Small per-track scalar state written to `session-state.json` while the queue window stays unchanged
+    struct State: Codable, Equatable, Sendable {
+        var batch: UUID
+        var index: Int
+        var position: Double
+        var duration: Double
+        var stream: KeptStream? = nil
+    }
 
     struct KeptStream: Codable, Equatable, Sendable {
         var stream: ResolvedStream
@@ -56,14 +67,45 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     }
 
     /// Nil when session.json is missing, can't be read or names no entry.
+    /// Merges `session-state.json` when its batch matches, keeping legacy files without a batch working as before.
     @concurrent
     static func load(from store: FileStore) async -> SessionSnapshot? {
-        store.load(SessionSnapshot.self, from: .session).flatMap { $0.queue.indices.contains($0.index) ? $0 : nil }
+        let (fullData, stateData, ticket) = store.loadSessionData()
+        let decoder = JSONDecoder()
+        guard let fullData, var snapshot = try? decoder.decode(SessionSnapshot.self, from: fullData) else { return nil }
+        if let batch = snapshot.batch {
+            store.adoptSessionBatch(batch, ticket: ticket)
+            if let stateData,
+               let state = try? decoder.decode(State.self, from: stateData),
+               state.batch == batch,
+               snapshot.queue.indices.contains(state.index) {
+                snapshot.index = state.index
+                snapshot.position = state.position
+                snapshot.duration = state.duration
+                snapshot.stream = state.stream
+            }
+        }
+        return snapshot.queue.indices.contains(snapshot.index) ? snapshot : nil
+    }
+
+    /// Older or untidy saves still get tidied up on the next write.
+    fileprivate var hasCanonicalQueue: Bool {
+        guard queue.count <= Self.limit, let queued else { return false }
+        func valid(_ indices: [Int]) -> Bool {
+            var previous = -1
+            for index in indices {
+                guard index > previous, index < queue.count else { return false }
+                previous = index
+            }
+            return true
+        }
+        return valid(recommended) && valid(queued)
     }
 }
 
 /// Identifies the last written session so back-to-back saves with no change skip re-encoding
 struct SessionSignature: Equatable {
+    let queueID: UUID
     let revision: Int
     let contentRevision: Int
     let index: Int
@@ -72,6 +114,38 @@ struct SessionSignature: Equatable {
     let duration: Double
     let streamItag: Int?
     let streamResolvedAt: ContinuousClock.Instant?
+    let streamQuality: AudioQuality?
+}
+
+/// Identifies the queue window already saved in `session.json` so advances within it only write `session-state.json`
+struct SessionQueueSignature: Equatable {
+    let queueID: UUID
+    let revision: Int
+    let contentRevision: Int
+    let count: Int
+    let window: Range<Int>
+
+    init(queue: Queue<Track>, window: Range<Int>) {
+        queueID = queue.id
+        revision = queue.revision
+        contentRevision = queue.contentRevision
+        count = queue.count
+        self.window = window
+    }
+
+    func matches(_ queue: Queue<Track>, index: Int) -> Bool {
+        queueID == queue.id && revision == queue.revision && contentRevision == queue.contentRevision && covers(index, count: queue.count)
+    }
+
+    /// True while `index` stays comfortably inside the already-written queue window
+    func covers(_ index: Int, count: Int) -> Bool {
+        guard self.count == count, window.contains(index) else { return false }
+        if count <= SessionSnapshot.limit { return window == 0..<count }
+        let margin = SessionSnapshot.limit / 4
+        let leftOK = window.lowerBound == 0 || index - window.lowerBound >= margin
+        let rightOK = window.upperBound == count || window.upperBound - 1 - index >= margin
+        return leftOK && rightOK
+    }
 }
 
 extension PlayerController {
@@ -82,9 +156,13 @@ extension PlayerController {
 
     /// Writes the session, history and settings now, as when the app leaves the foreground.
     public func persistSession() {
+        if playback.started, isPlaying {
+            recorder.flushWatch(.now, paused: false, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
+        }
         sessionSaving.cancel()
         writeSession()
         episodeSaving.flush { saveEpisodes() }
+        lyricsPicksSaving.flush { saveLyricsPicks() }
         segmentSaving.flush { saveSegments() }
         songVersionsSaving.flush { saveSongVersions() }
         history.saveNow()
@@ -103,6 +181,16 @@ extension PlayerController {
         else if playback.started { audio.currentTime } else { 0.0 }
     }
 
+    private func sessionSignature(
+        index: Int, position: Double, duration: Double, stream: StreamPrefetcher.Prefetched?
+    ) -> SessionSignature {
+        SessionSignature(
+            queueID: queue.id, revision: queue.revision, contentRevision: queue.contentRevision, index: index, currentID: current?.id,
+            position: position, duration: duration, streamItag: stream?.stream.itag, streamResolvedAt: stream?.resolvedAt,
+            streamQuality: stream == nil ? nil : qualityInForce
+        )
+    }
+
     func writeSession() {
         guard !isPlayingStorySoundtrack else { return }
         keepEpisodePosition()
@@ -110,20 +198,31 @@ extension PlayerController {
         let position = sessionPosition
         // Never the user's file, itag 0, which its list gives again and whose codec an older version may not know
         let kept = current.flatMap { prefetcher.kept($0.id) }.flatMap { $0.stream.itag != 0 ? $0 : nil }
-        let signature = SessionSignature(
-            revision: queue.revision, contentRevision: queue.contentRevision, index: currentIndex, currentID: current?.id,
-            position: position, duration: playback.duration,
-            streamItag: kept?.stream.itag, streamResolvedAt: kept?.resolvedAt
-        )
-        guard signature != lastWrittenSession else { return }
-        guard var snapshot = SessionSnapshot(queue, position: position, duration: playback.duration) else { return }
-        if let kept {
-            snapshot.stream = .init(
-                stream: kept.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - kept.resolvedAt).seconds), quality: qualityInForce
+        let signature = sessionSignature(index: currentIndex, position: position, duration: playback.duration, stream: kept)
+        let fullFailed = store.didSessionFullFail
+        guard signature != lastWrittenSession || fullFailed else { return }
+        let keptStream = kept.map {
+            SessionSnapshot.KeptStream(
+                stream: $0.stream, resolved: .now.addingTimeInterval(-(ContinuousClock.now - $0.resolvedAt).seconds), quality: qualityInForce
             )
         }
+        if let held = lastWrittenSessionQueue, !fullFailed, held.signature.matches(queue, index: currentIndex) {
+            let state = SessionSnapshot.State(
+                batch: held.batch, index: currentIndex - held.signature.window.lowerBound,
+                position: position, duration: playback.duration, stream: keptStream
+            )
+            lastWrittenSession = signature
+            store.saveSessionState(state, batch: held.batch)
+            return
+        }
+        guard var snapshot = SessionSnapshot(queue, position: position, duration: playback.duration) else { return }
+        let batch = UUID()
+        snapshot.batch = batch
+        snapshot.stream = keptStream
+        let window = SessionSnapshot.window(count: queue.count, index: currentIndex)
         lastWrittenSession = signature
-        store.save(snapshot, to: .session)
+        lastWrittenSessionQueue = (batch, SessionQueueSignature(queue: queue, window: window))
+        store.saveSessionFull(snapshot, batch: batch)
     }
 
     /// Shows the last launch's song, paused, and returns it.
@@ -135,7 +234,6 @@ extension PlayerController {
         if !session.recommended.isEmpty || !queued.isEmpty {
             queue.mark(recommended: session.recommended, queued: queued)
         }
-        lastWrittenSession = nil
         // A pause keeps an episode's or long track's place without writing the session
         let position = EpisodeMemory.keeps(track, length: session.duration) ? episodes.position(of: track) ?? 0 : session.position
         playback.resume = (track.id, position)
@@ -143,14 +241,29 @@ extension PlayerController {
         playback.heldPosition = position
         // Wi-Fi until the network reports, then mobile data at another quality drops it
         followQuality()
+        var restoredStream: StreamPrefetcher.Prefetched?
         if let saved = session.stream, saved.quality == qualityInForce {
             let age = Duration.seconds(Date.now.timeIntervalSince(saved.resolved))
             // Reuse saved streams for up to 3 hours, skipping future-dated timestamps from a wound-back clock
             if age >= .zero, age < StreamPrefetcher.freshFor {
-                prefetcher.store(track.id, .init(stream: saved.stream, resolvedAt: .now - age, epoch: prefetcher.epoch))
+                let kept = StreamPrefetcher.Prefetched(stream: saved.stream, resolvedAt: .now - age, epoch: prefetcher.epoch)
+                if prefetcher.store(track.id, kept) { restoredStream = kept }
             }
         }
         current = track
+        // Use the values on disk. An episode's newer place or a corrected length still needs saving.
+        lastWrittenSession = nil
+        lastWrittenSessionQueue = nil
+        if queue.count == session.queue.count, session.hasCanonicalQueue {
+            if let batch = session.batch {
+                lastWrittenSessionQueue = (batch, SessionQueueSignature(queue: queue, window: 0..<queue.count))
+            }
+            if session.stream == nil || restoredStream != nil {
+                lastWrittenSession = sessionSignature(
+                    index: session.index, position: session.position, duration: session.duration, stream: restoredStream
+                )
+            }
+        }
         applySpeed()
         duration = playback.duration
         // Only a moving cover already on the phone, rather than fetch one for a song that may never play.

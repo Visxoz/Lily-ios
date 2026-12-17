@@ -19,6 +19,7 @@ struct SleepTimerTests {
         await rig.settle()
         #expect(rig.player.current?.id == "a")
         #expect(!rig.player.isPlaying)
+        #expect(rig.audio.outputHold == .drain)
         #expect(rig.player.sleepTimer == nil)
     }
 
@@ -174,5 +175,36 @@ struct SleepTimerTests {
         #expect(rig.audio.fade < 1)
         #expect(rig.player.sleepTimer != nil)
         rig.player.setSleepTimer(nil)
+    }
+
+    @Test func resumingFromAQuietWaitStartsTheFadeAtTheRightLevel() async {
+        let rig = await started().play(songs("a"))
+        let player = rig.player
+        player.setPaused(true)
+        let deadline = Date.now.addingTimeInterval(15)
+        player.setSleepTimer(.at(deadline))
+        let pausedWait = player.sleepWait
+        await rig.yieldToTasks()
+        #expect(rig.audio.fade == 1)
+
+        player.setPaused(false, user: false)
+        await rig.yieldToTasks()
+        #expect(pausedWait?.isCancelled == true)
+        #expect(player.sleepTimer == .at(deadline))
+        #expect(abs(rig.audio.fade - PlayerController.sleepFade(left: deadline.timeIntervalSinceNow)) < 0.02)
+        let fading = player.sleepWait
+        player.setPaused(true)
+        #expect(fading?.isCancelled == true)
+        player.setSleepTimer(nil)
+        #expect(rig.audio.fade == 1)
+    }
+
+    @Test func aPausedTimerStillExpires() async {
+        let rig = await started().play(songs("a"))
+        rig.player.setPaused(true)
+        rig.player.setSleepTimer(.at(.now.addingTimeInterval(0.1)))
+        await rig.player.sleepWait?.value
+        #expect(rig.player.sleepTimer == nil && rig.player.sleepWait == nil)
+        #expect(!rig.player.isPlaying && rig.audio.fade == 1)
     }
 }

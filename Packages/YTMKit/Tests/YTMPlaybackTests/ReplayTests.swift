@@ -135,7 +135,7 @@ struct ReplayTests {
         replay.saveNow()
         await replay.load()
         // Waits for queued saves
-        #expect(store.isUnreadable(.replay))
+        #expect(store.readStatus(ReplayStats.self, from: .replay) == nil)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         #expect(try Data(contentsOf: file) == bytes)
         await replay.load()

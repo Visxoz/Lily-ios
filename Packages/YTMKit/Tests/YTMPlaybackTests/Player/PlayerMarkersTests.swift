@@ -182,4 +182,34 @@ struct PlayerMarkersTests {
         #expect(rig.player.markers?.replays?.peak == 40)
         #expect(rig.player.markersError == nil)
     }
+
+    @Test func offlineGatesRatingsAndDefersMarkersUntilBackOnline() async {
+        let rig = await started()
+        let curve = Markers(replays: ReplayCurve(intensities: [0.3, 1], peak: 25), chapters: [])
+        rig.music.set {
+            $0.signedIn = true
+            $0.markers["a"] = curve
+            $0.ratings["a"] = .like
+        }
+        await rig.player.accountDidChange()
+        rig.player.downloads.index.songs["a"] = DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)
+        rig.player.downloads.follow(online: false, metered: false)
+        await rig.yieldToTasks()
+
+        // Playing a downloaded song offline fires neither rating nor markers requests
+        await rig.play(songs("a"))
+        #expect(rig.player.playback.started)
+        rig.player.loadMarkers()
+        await rig.yieldToTasks()
+        #expect(!rig.music.calls.contains("rating a"), "rating fetch gated while offline")
+        #expect(!rig.music.calls.contains("markers a"), "markers fetch gated while offline")
+        #expect(rig.player.markers == .empty && rig.player.deferredMarkers == "a")
+
+        // Returning online automatically loads the deferred markers
+        rig.player.downloads.follow(online: true, metered: false)
+        await rig.settle()
+        await rig.player.markersLoad?.value
+        #expect(rig.player.markers == curve && rig.player.deferredMarkers == nil)
+        #expect(rig.music.calls.contains("markers a"))
+    }
 }

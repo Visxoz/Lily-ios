@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 extension PlayerController {
     /// How long a dropped song waits for the network before it's left to Play
@@ -6,28 +7,22 @@ extension PlayerController {
 
     /// Once per song and only on screen, as a suspended app mustn't play by itself
     func carryOnWhenOnline() {
-        guard let id = queue.current?.id else { return }
+        guard downloads.lyrics.onScreen, let id = queue.current?.id else { return }
         let generation = playback.generation
-        let before = network
+        let downloads = downloads
+        let before = downloads.playbackNetwork
         let end = ContinuousClock.now + Self.carryOnWithin
-        // In the reopen's place, so Play, a pick or a stop ends it
+        // Downloads already hears when the route changes, no need to wake every five seconds
         reopenWait = Task { [weak self] in
             var last = before
-            while ContinuousClock.now < end {
-                let due = ContinuousClock.now + Self.reopenAfter
-                // Well within what `overslept` allows
-                try? await Task.sleep(until: due, tolerance: .milliseconds(500))
-                guard !Task.isCancelled, !due.overslept, let self, downloads.lyrics.onScreen,
+            for await now in Observations({ downloads.playbackNetwork }) {
+                guard !Task.isCancelled, ContinuousClock.now < end, let self, downloads.lyrics.onScreen,
                       stoppedOnDrop(of: id, generation: generation) else { return }
-                let now = network
                 if Self.isBack(now, after: last) { return carryOn() }
                 last = now
             }
         }
     }
-
-    /// Nil offline, else whether metered, so dead Wi-Fi to mobile data shows as a change
-    private var network: Bool? { downloads.online == true ? downloads.metered : nil }
 
     /// Staying on the network the song stopped on says nothing
     static func isBack(_ network: Bool?, after last: Bool?) -> Bool {
@@ -53,4 +48,9 @@ extension PlayerController {
         setPaused(false, user: false)
         if playback.reopening(id) { playback.carriedOn = id }
     }
+}
+
+private extension Downloads {
+    /// Nil offline, else whether metered, so dead Wi-Fi to mobile data shows as a change
+    var playbackNetwork: Bool? { online == true ? metered : nil }
 }

@@ -506,4 +506,13 @@ struct YourFilesTests {
         rig.player.files.remove("a")
         #expect(!rig.player.files.embeddedChecked.contains("a") && !rig.player.files.artworkDue.contains("a"))
     }
+
+    @Test func coldLaunchSkipsCreatingFilesFolderUntilTheUserAddsOne() async throws {
+        let rig = await started()
+        #expect(!rig.store.files.exists, "no Files folder created when files.json does not exist")
+        try await add("a", to: rig)
+        #expect(rig.store.files.exists)
+        let excluded = try? rig.store.files.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        #expect(excluded == true)
+    }
 }

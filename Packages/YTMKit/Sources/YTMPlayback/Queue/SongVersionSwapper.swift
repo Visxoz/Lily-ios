@@ -186,7 +186,7 @@ extension PlayerController {
                         prefetcher.remove(song.id)
                     }
                 case .failure(is CancellationError):
-                    if queue.peekNext(repeat: repeatMode)?.id == video.id, !downloads.constrained, !savingPower {
+                    if queue.peekNext(repeat: repeatMode)?.id == video.id, mayPrefetchNext {
                         prefetchSongVersion(of: video, song)
                     }
                 case .failure:
@@ -230,7 +230,7 @@ extension PlayerController {
         if prefetcher.guess != videoId { prefetcher.takePending(videoId)?.cancel() }
         Logger.playback.info("\(videoId, privacy: .private): playing its song version, \(song.id, privacy: .private)")
         // The song's lyrics go first, so `prefetchSung` waits for them.
-        if let next = queue.peekNext(repeat: repeatMode) {
+        if mayPrefetchNext, let next = queue.peekNext(repeat: repeatMode) {
             prefetchLyrics(of: next)
             prefetchArtwork(of: next)
         }

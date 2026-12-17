@@ -24,7 +24,7 @@ extension PlayerController {
             markers = cached
             return
         }
-        guard !downloads.constrained else {
+        guard mayLoadMarkers else {
             deferredMarkers = id
             if markers == nil { markers = .empty }
             return
@@ -38,10 +38,12 @@ extension PlayerController {
         startMarkersLoad(for: track, delay: delay)
     }
 
-    /// Runs a markers request deferred before first sound or during Low Data Mode once conditions clear
+    var mayLoadMarkers: Bool { !downloads.constrained && downloads.online != false }
+
+    /// Runs a markers request deferred before first sound, while offline, or during Low Data Mode once conditions clear
     func runDeferredMarkers() {
         guard let id = deferredMarkers, let track = current, track.id == id else { return }
-        guard markersFor != id, !downloads.constrained else { return }
+        guard markersFor != id, mayLoadMarkers else { return }
         if !track.isEpisode, markersDelay > .zero, !playback.started { return }
         deferredMarkers = nil
         let delay: Duration = track.isEpisode && (isStopped || !isPlaying) ? .zero : markersDelay
@@ -57,7 +59,7 @@ extension PlayerController {
         markersLoad = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard let self, !Task.isCancelled, markersFor == id else { return }
-            guard !downloads.constrained else {
+            guard mayLoadMarkers else {
                 markersFor = nil
                 markersLoad = nil
                 deferredMarkers = id

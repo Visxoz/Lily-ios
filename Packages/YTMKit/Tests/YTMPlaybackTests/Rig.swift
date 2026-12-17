@@ -73,7 +73,7 @@ private final class TempFolder: Sendable {
         [
             player.resolving,
             player.afterStart,
-            player.prefetchPending,
+            player.prefetchPending?.task,
             player.guessing,
             player.versionLookup,
             player.queueing,

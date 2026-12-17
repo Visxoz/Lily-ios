@@ -158,6 +158,69 @@ struct ScrobblerTests {
     }
 
     @MainActor
+    @Test func reconnectSendsOnlyTheSongStillPlayingToBothServices() async throws {
+        let rig = await started()
+        let recorder = rig.player.recorder
+        rig.player.downloads.follow(online: false, metered: false)
+        await rig.settle()
+        for service in rig.scrobblers { #expect(await !service.online) }
+        recorder.nowPlayingDelay = .milliseconds(10)
+        for track in songs("a", "b", "c") {
+            recorder.record(track, reportToYouTube: false, paused: false, onScreen: false)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        for service in rig.scrobblers { #expect(await service.nowPlaying.isEmpty) }
+
+        // The song already waited out its delay while offline
+        recorder.nowPlayingDelay = .seconds(30)
+        rig.player.downloads.follow(online: true, metered: false)
+        for service in rig.scrobblers {
+            try await waitForNowPlaying(service, expected: ["c"])
+            #expect(await service.online)
+            #expect(await service.nowPlaying == ["c"])
+        }
+    }
+
+    @MainActor
+    @Test func lowDataModeStillAllowsPlaysButWaitsToAnnounceTheCurrentSong() async throws {
+        let rig = await started()
+        await rig.settle()
+        let recorder = rig.player.recorder
+        await recorder.followNetwork(online: false, constrained: false)
+        await recorder.followNetwork(online: true, constrained: true)
+        recorder.record(song("a"), reportToYouTube: false, paused: false, onScreen: false)
+        await rig.settle()
+        for service in rig.scrobblers {
+            #expect(await service.online)
+            #expect(await service.nowPlaying.isEmpty)
+        }
+        await recorder.followNetwork(online: true, constrained: false)
+        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"])
+    }
+
+    @MainActor
+    @Test func reconnectDuringAPauseWaitsForResumeAndNeverAnnouncesAStoppedSong() async throws {
+        let rig = await started()
+        await rig.settle()
+        let recorder = rig.player.recorder
+        await recorder.followNetwork(online: false, constrained: false)
+        recorder.record(song("a"), reportToYouTube: false, paused: false, onScreen: false)
+        recorder.pauseNowPlaying()
+        await recorder.followNetwork(online: true, constrained: false)
+        await rig.settle()
+        #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
+        recorder.resumeNowPlaying()
+        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
+        await recorder.followNetwork(online: false, constrained: false)
+        recorder.record(song("b"), reportToYouTube: false, paused: false, onScreen: false)
+        recorder.cancelNowPlaying()
+        await recorder.followNetwork(online: true, constrained: false)
+        await rig.settle()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"])
+    }
+
+    @MainActor
     @Test func nowPlayingScrobbleUpdatesDebounceAndCancelOnSkip() async throws {
         let rig = await started()
         rig.player.recorder.nowPlayingDelay = .seconds(30)

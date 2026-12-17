@@ -252,13 +252,15 @@ extension PlayerController {
 
     /// Queues a radio once the last song has played past halfway or nears its end, so early skips cost nothing
     func extendWithRadioIfEnding(at position: Double? = nil) {
-        guard !isPlayingStorySoundtrack, settings.value.autoplay, repeatMode == .off, queue.peekNext(repeat: repeatMode) == nil,
+        guard !isPlayingStorySoundtrack, sleepTimer != .endOfSong, settings.value.autoplay, repeatMode == .off,
+              queue.peekNext(repeat: repeatMode) == nil,
               !playback.extending, autoplayTriedGeneration != playback.generation,
               let seed = queue.current, seed.seedsRadio, exhaustedAutoplaySeed != seed.id,
               readyForAutoplayRadio(at: position ?? currentTime) else { return }
         // Waits out a removal's Undo, unless the song's nearly done so the radio lands in time
         if holdsUndo, playback.duration - (position ?? currentTime) > 15 { return }
         autoplayTriedGeneration = playback.generation
+        if downloads.online == false { return queueDownloadsOffline() }
         queueRadio(of: seed.id, forAutoplay: true)
     }
 

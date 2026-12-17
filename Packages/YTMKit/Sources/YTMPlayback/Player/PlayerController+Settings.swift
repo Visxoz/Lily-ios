@@ -59,8 +59,7 @@ extension PlayerController {
         signedIn = await music.isSignedIn
         // Once the account is known, so an earlier resolve's refusal isn't kept
         chooser.reset()
-        // Streams kept are the old account's, Premium ones too.
-        prefetcher.clear()
+        discardStreams()
         autoplayTriedGeneration = nil
         exhaustedAutoplaySeed = nil
         preparePremium()
@@ -78,18 +77,19 @@ extension PlayerController {
             }
         })
         listening.append(Task { [weak self] in
-            var constrained = false
+            var barred = false
             for await _ in Observations({ (downloads.metered, downloads.online, downloads.constrained) }) {
                 guard let self else { return }
                 followQuality()
-                stopFetchingAheadIfBarred()
+                followPrefetchPolicy()
                 // A load that failed offline is asked again, leaving deferred starts to first sound
                 if showsLyrics, deferredStart?.wantsLyrics != true { loadLyrics() }
-                if !downloads.constrained { runDeferredMarkers() }
-                // Low Data Mode ending arms the next-track prefetch it cancelled
-                let lifted = constrained && !downloads.constrained && !savingPower
-                constrained = downloads.constrained
+                runDeferredMarkers()
+                runDeferredRating()
+                let lifted = barred && mayPrefetchNext && playback.started
+                barred = !mayFetchAhead
                 if lifted { prefetchNext() } else { prefetchSung() }
+                await recorder.followNetwork(online: downloads.online, constrained: downloads.constrained)
             }
         })
     }
@@ -99,12 +99,18 @@ extension PlayerController {
         let quality = streamQuality
         guard quality != qualityInForce else { return false }
         qualityInForce = quality
+        discardStreams()
+        preparePremium()
+        return true
+    }
+
+    /// The engine may already have a stream from the old account or quality
+    private func discardStreams() {
         queueing?.cancel()
         prefetcher.clear()
         gapless.forget()
         audio.setNext(nil, .gapless, sung: Sung())
-        preparePremium()
-        return true
+        queueWhileStalled()
     }
 
     /// Does only what changed since the settings last applied.
@@ -181,6 +187,7 @@ extension PlayerController {
         if !followQuality(), old.transition != new.transition {
             // A song queued, or being queued, with the old setting is queued again.
             dropQueuedNext()
+            queueWhileStalled()
         }
         if old.transition != new.transition { prefetchSung() }
         if old.skipSegments != new.skipSegments {
@@ -230,7 +237,12 @@ extension PlayerController {
 
     /// Prepares the Premium player script ahead, skipped for accounts known to lack Premium
     func preparePremium() {
+        deferredPremium = false
         guard signedIn, streamQuality == .high, !settings.value.noPremium, chooser.status != .notPremium else { return }
+        guard mayFetchAhead else {
+            deferredPremium = true
+            return
+        }
         let music = music
         Task { await music.preparePremium() }
     }

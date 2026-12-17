@@ -23,6 +23,8 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         fileprivate var rank: Int?
     }
 
+    /// Identifies this queue instance so replacing it with a fresh queue never collides on revision
+    let id = UUID()
     public private(set) var entries: [Entry] = []
     /// How many entries had a place before shuffling; nil when not shuffled.
     private var unshuffledCount: Int?
@@ -217,7 +219,10 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     private mutating func play(at index: Int) -> Element {
         currentIndex = index
         // Up Next holds the array, so even writing false over false would copy the whole queue
-        if entries[index].isQueued { entries[index].isQueued = false }
+        if entries[index].isQueued {
+            entries[index].isQueued = false
+            contentRevision &+= 1
+        }
         return entries[index].item
     }
 

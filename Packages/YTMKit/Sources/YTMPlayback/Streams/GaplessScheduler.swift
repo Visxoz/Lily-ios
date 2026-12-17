@@ -22,6 +22,8 @@ struct GaplessScheduler {
     var queuedFailed = false
     /// The song last tried for queueing, so a failure is not retried every tick.
     private(set) var tried: String?
+    /// On mobile data a video gets one chance to find its song version just before the engine needs it
+    var versionTried: String?
     /// Where the current and next songs are sung, for Automix.
     var sung = SungSpans()
 
@@ -69,6 +71,7 @@ struct GaplessScheduler {
         queued = nil
         queuedFailed = false
         tried = nil
+        versionTried = nil
     }
 
     /// As `forget`, but hands the stream back to `prefetcher`. Not for a quality change or a Premium retry, which
@@ -82,39 +85,66 @@ struct GaplessScheduler {
 }
 
 extension PlayerController {
+    /// The audio clock can stay still until the last fraction of a song.
+    func queueWhileStalled() {
+        guard playback.stalled, playback.started, isPlaying, castLink == nil else { return }
+        updateGapless(at: currentTime)
+    }
+
     /// Run every tick while playing; copies nothing until a song is due.
     func updateGapless(at position: Double) {
         guard sleepTimer != .endOfSong else { return }
         let next = queue.peekNext(repeat: repeatMode)
+        let setting = settings.value.transition
+        if let next, next.isVideo, downloads.metered, gapless.versionTried != next.id, gapless.tried != next.id,
+           playback.started, playback.duration > 0, downloads.online == true, !downloads.constrained, !savingPower {
+            // Allow up to three seconds to choose the song without delaying the normal gapless start
+            let transition = GaplessScheduler.transition(setting, from: queue.current, to: next)
+            let untilDue = playback.duration - position - GaplessScheduler.lead(transition, speed: audio.speed)
+            if untilDue > 0, untilDue <= 3 * audio.speed {
+                gapless.versionTried = next.id
+                if maySwap(next) { swapInSongVersion(next) }
+            }
+        }
         let plan = gapless.plan(
             position: position, duration: playback.duration, started: playback.started,
-            current: queue.current, next: next, transition: settings.value.transition, speed: audio.speed
+            current: queue.current, next: next, transition: setting, speed: audio.speed
         )
         if plan.stale { dropQueuedNext() }
         guard let (nextID, transition) = plan.due, let next else { return }
         gapless.markTried(nextID)
         // Only resolved ahead, as `startCurrent` gives an episode or long track its place and a show its speed
         if next.isEpisode || episodes.position(of: next) != nil || queue.current?.isEpisode == true { return resolveAhead(next) }
-        // A resolve ahead is only waited on, so a skip that cancels this still starts the song from it; one handed
-        // back keeps its resolve time.
-        let source = streamSource(for: next, owning: false)
-        let generation = playback.generation
+        // Hand a ready stream straight to the engine, a skip on this turn can take it back
+        if let ready = localStream(nextID) ?? heldStream(nextID) ?? prefetcher.kept(nextID) {
+            queueNext(next, transition, .success(ready))
+            return
+        }
+        // A seek can beat the prefetch timer, let Next take over that late request too
+        let existing = prefetcher.pendingTask(nextID)
+        let task = existing ?? prefetcher.begin(nextID, resolver(for: next))
+        let (generation, epoch) = (playback.generation, prefetcher.epoch)
         queueing = Task { [weak self] in
-            let result = await Result(source)
-            guard let self, playback.generation == generation else { return }
+            let result = await task.result.map { StreamPrefetcher.Prefetched(stream: $0, resolvedAt: .now, epoch: epoch) }
+            guard let self else { return }
+            if existing == nil, !prefetcher.finish(nextID, task) { return }
+            guard playback.generation == generation, prefetcher.epoch == epoch else { return }
             guard !Task.isCancelled, queue.peekNext(repeat: repeatMode)?.id == nextID else {
-                // A stream that landed anyway is kept for when the song is next again.
                 if case .success(let prefetched) = result { prefetcher.store(nextID, prefetched) }
                 return
             }
-            do {
-                let prefetched = try result.get()
-                let item = try audioItem(for: next, stream: prefetched.stream)
-                audio.setNext(item, transition, sung: sung(for: transition, next: nextID))
-                gapless.setQueued(.init(trackID: nextID, itemID: item.id, prefetched: prefetched))
-            } catch {
-                Logger.playback.debug("could not queue the next track: \(sentence(for: error), privacy: .public)")
-            }
+            queueNext(next, transition, result)
+        }
+    }
+
+    private func queueNext(_ next: Track, _ transition: Transition, _ result: Result<StreamPrefetcher.Prefetched, any Error>) {
+        do {
+            let prefetched = try result.get()
+            let item = try audioItem(for: next, stream: prefetched.stream)
+            audio.setNext(item, transition, sung: sung(for: transition, next: next.id))
+            gapless.setQueued(.init(trackID: next.id, itemID: item.id, prefetched: prefetched))
+        } catch {
+            Logger.playback.debug("could not queue the next track: \(sentence(for: error), privacy: .public)")
         }
     }
 

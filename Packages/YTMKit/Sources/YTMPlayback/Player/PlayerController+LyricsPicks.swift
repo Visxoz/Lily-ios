@@ -62,7 +62,7 @@ extension PlayerController {
     /// Shows `found` from the pick's source, else fetches afresh
     private func repick(_ pick: LyricsPick, showing found: Lyrics?, for id: String) {
         lyricsPicks[id] = pick
-        saveLyricsPicks()
+        saveLyricsPicksSoon()
         // A downloaded song's old copy goes, `remember` overwrites the disk cache when `found` is in hand
         downloads.lyrics.remove([id])
         lyricsLoad?.cancel()
@@ -90,11 +90,16 @@ extension PlayerController {
         let clamped = min(max(tenths, -LyricsPick.maxTenths), LyricsPick.maxTenths)
         guard lyricsPicks[id].tenths != clamped else { return }
         lyricsPicks[id].tenths = clamped
-        saveLyricsPicks()
+        saveLyricsPicksSoon()
     }
 
-    private func saveLyricsPicks() {
+    func saveLyricsPicksSoon() {
+        lyricsPicksSaving.schedule { [weak self] in self?.saveLyricsPicks() }
+    }
+
+    func saveLyricsPicks() {
         guard lyricsPicksLoaded else { return }
+        lyricsPicksSaving.cancel()
         store.save(lyricsPicks, to: .lyrics)
     }
 
@@ -106,7 +111,7 @@ extension PlayerController {
         merged.merge(lyricsPicks)
         lyricsPicks = merged
         lyricsPicksLoaded = true
-        if merged != read { saveLyricsPicks() }
+        if merged != read { saveLyricsPicksSoon() }
     }
 
     /// Fills in a known stream or file duration when the track itself lacked one, saving a `/next` length lookup

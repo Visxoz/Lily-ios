@@ -180,6 +180,7 @@ extension PlayerController {
             // What was heard since the last tick, up to a second
             if isPlaying { countHeard() }
             audio.pause()
+            markAudioRouteStale()
         } else {
             sessionResume?.cancel()
             sessionResume = nil
@@ -201,7 +202,7 @@ extension PlayerController {
         if paused {
             recorder.pauseNowPlaying()
             if prefetchPending != nil {
-                prefetchPending?.cancel()
+                prefetchPending?.task.cancel()
                 prefetchPending = nil
                 prefetchDeferredOnPause = true
             }
@@ -225,6 +226,7 @@ extension PlayerController {
             }
         }
         updateBuffering()
+        if !segments.isEmpty { armSegmentSkip(at: currentTime) }
         publishPlayback()
     }
 
@@ -257,12 +259,11 @@ extension PlayerController {
                     return
                 }
             }
-            // Avoid a duplicate radio fetch when autoplay just returned zero new tracks for this seed
-            if let self, exhaustedAutoplaySeed == seed {
-                if !Task.isCancelled, playback.generation == generation { stopAtQueueEnd() }
-                return
-            }
-            let result = await Result { try await music.radio(videoId: seed) }
+            guard !Task.isCancelled, self?.playback.generation == generation else { return }
+            let offline = self?.downloads.online == false
+            // An exhausted radio may still have downloads to play offline
+            if !offline, let self, exhaustedAutoplaySeed == seed { return stopAtQueueEnd() }
+            let result = offline ? nil : await Result { try await music.radio(videoId: seed) }
             // The playback generation, not the queue's revision: the radio queued as the last song started may have
             // just extended it.
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
@@ -274,6 +275,8 @@ extension PlayerController {
             // Failed, it may still move on to what that radio added, or offline to the downloads.
             case .failure(let error):
                 autoplayRadioFailed(error)
+            case nil:
+                queueDownloadsOffline()
             }
             if queue.advance(user: true, repeat: repeatMode) != nil {
                 startCurrent(blending: blending)
@@ -332,7 +335,7 @@ extension PlayerController {
         if playback.duration <= 0, let length = prefetched?.stream.duration { playback.duration = length }
         // The output runs on while the stream resolves, so iOS keeps the app running, and the system's Now Playing,
         // through a slow fetch.
-        if !blends || prefetched == nil { audio.stop(keepingOutput: true) }
+        if !blends || prefetched == nil { audio.stop(output: .changingSong) }
         playback.itemID = nil
         resumeEpisode(track)
         present(track, at: resumePosition(), resolving: prefetched == nil, cancelPrefetch: false)
@@ -363,6 +366,7 @@ extension PlayerController {
             }
             let result = await resolved
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
+            syncPremiumStatus()
             switch result {
             case .success(let prefetched): load(track, prefetched, tightenFallback: true)
             // Still offline.
@@ -390,6 +394,7 @@ extension PlayerController {
             applySpeed()
             // Kept with when it was resolved, so previous, a jump back or repeat one plays it again without asking.
             prefetcher.storePlaying(track.id, prefetched)
+            persistSoon()
             if tightenFallback, isPlaying, playback.reopen == nil { armAfterStart() }
             if isPlaying, let activating = activateAudioSession() {
                 let generation = playback.generation
@@ -403,7 +408,7 @@ extension PlayerController {
             }
         } catch {
             // The old song was left sounding for the blend
-            if blending { audio.stop(keepingOutput: true) }
+            if blending { audio.stop(output: .changingSong) }
             playbackFailed(track.title, error.message)
         }
     }
@@ -517,10 +522,13 @@ extension PlayerController {
             }
         }
         if let id = queue.current?.id, playback.currentPremium || stream?.url.isFileURL == true, playback.forceFree != id {
-            if playback.currentPremium { Task { [music] in await music.suspectPremiumPlayer() } }
+            if playback.currentPremium {
+                // Only a failed Premium stream implies other cached Premium URLs may be broken, not a damaged local file
+                Task { [music] in await music.suspectPremiumPlayer() }
+                prefetcher.clear()
+            }
             playback.currentPremium = false
             playback.forceFree = id
-            prefetcher.clear()
             Logger.premium.info("\(id, privacy: .private): stream failed to play (\(message, privacy: .public)), retrying the free stream")
             restartCurrent()
             return
@@ -650,6 +658,8 @@ extension PlayerController {
         cancelPrefetchNext()
         cancelPrefetchLyrics()
         cancelStaleSegmentFetches(keepPlayback: false)
+        prefetcher.cancelPending(except: prefetcher.guess)
+        gapless.sung.keep([])
         markersLoad?.cancel()
         markersLoad = nil
         if markers == nil { markersFor = nil }
@@ -658,11 +668,15 @@ extension PlayerController {
         // A dropped or refused song carries on as the same play
         let reopening = queue.current.map { playback.reopening($0.id) } ?? false
         if reopening { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
+        queueing?.cancel()
         gapless.unqueue(into: &prefetcher)
-        audio.stop(keepingOutput: false)
+        // A radio may still have the next song on its way
+        audio.stop(output: playback.skipWaits != nil ? .waitingForMusic : .drain)
+        markAudioRouteStale()
         if isPlaying { isPlaying = false }
         recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
         updateBuffering()
         publishPlayback()
+        persistSoon()
     }
 }

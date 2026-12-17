@@ -46,6 +46,7 @@ extension PlayerController {
         settings.setRating(rating, for: id)
         guard id == current?.id else { return }
         ratingGeneration += 1
+        deferredRating = nil
         if self.rating != rating { self.rating = rating }
         if rating == .dislike { skip(past: id) }
     }
@@ -60,6 +61,7 @@ extension PlayerController {
     /// Shows what this session or the song's list knows while its own lookup waits, the old account's never
     func resetRating(to track: Track?) {
         ratingGeneration += 1
+        deferredRating = nil
         let known: Rating = signedIn ? track.map { settings.rating(of: $0) } ?? Rating.none : Rating.none
         if rating != known { rating = known }
         ratingLoad?.cancel()
@@ -128,7 +130,8 @@ extension PlayerController {
             track, duration: duration, animatedArt: story ? .off : animatedArt, fetching: immediate, deferring: !immediate,
             maxArtworkEdge: story ? ImagePipeline.cardEdge : ImagePipeline.playerEdge
         )
-        persistSoon()
+        // Skip scheduling a session write while resolving so slow mobile data doesn't double-write
+        if !resolving { persistSoon() }
         if newSong {
             exhaustedAutoplaySeed = nil
             // The engine drops it as the song loads
@@ -405,6 +408,10 @@ extension PlayerController {
         let track = current?.id == id ? current : nil
         resetRating(to: track)
         guard signedIn else { return }
+        guard downloads.online != false else {
+            deferredRating = id
+            return
+        }
         let listed = track?.rating ?? Rating.none
         let generation = ratingGeneration
         let music = music
@@ -425,6 +432,13 @@ extension PlayerController {
             case .failure(let error): Logger.playback.debug("could not load the song's rating: \(sentence(for: error), privacy: .public)")
             }
         }
+    }
+
+    /// Runs a rating lookup skipped while offline once the connection returns and the track is still current
+    func runDeferredRating() {
+        guard let id = deferredRating, current?.id == id, signedIn, downloads.online != false else { return }
+        deferredRating = nil
+        loadRating(of: id)
     }
 
     /// Remembers a firm Premium answer across launches, so it isn't asked for again on the first songs.

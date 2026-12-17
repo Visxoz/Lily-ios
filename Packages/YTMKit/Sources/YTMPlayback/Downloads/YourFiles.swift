@@ -132,6 +132,7 @@ struct YourFile: Codable, Sendable {
             toasts.yield(String(localized: "Couldn't add files. Try again."))
             return
         }
+        if !picked.isEmpty { store.files.keepOutOfBackups() }
         var added: [String] = []
         var unknown: [String] = []
         var full = false
@@ -350,15 +351,17 @@ struct YourFile: Codable, Sendable {
     /// Nil while locked, a list that won't read whole left as it is, as a newer version may have written it
     @concurrent
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (files: [String: YourFile], whole: Bool)? {
-        store.files.keepOutOfBackups()
-        store.excludeFromBackups(.files)
-        guard !store.isUnreadable(.files) else { return nil }
-        guard let saved = store.load([String: Readable<YourFile>].self, from: .files) else {
+        guard let status = store.readStatus([String: Readable<YourFile>].self, from: .files) else { return nil }
+        if status.exists {
+            store.files.keepOutOfBackups()
+            store.excludeFromBackups(.files)
+        }
+        guard let saved = status.value else {
             // None yet is whole, unless an older build set one aside
-            return ([:], !store.exists(.files) && !store.isSetAside(.files))
+            return ([:], !status.exists && !status.setAside)
         }
         let files = saved.compactMapValues(\.value)
-        let whole = files.count == saved.count && !store.isSetAside(.files)
+        let whole = files.count == saved.count && !status.setAside
         if whole { await audio.removeAll(except: Set(files.keys)) }
         return (files.filter { audio.file(for: $0.key).exists }, whole)
     }

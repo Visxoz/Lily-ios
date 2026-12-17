@@ -12,6 +12,8 @@ import UIKit
     /// Serialises session calls off the main actor so mediaserverd IPC never stalls a tap
     private nonisolated static let queue = DispatchQueue(label: "Lily.audioSession", qos: .userInitiated)
     private var isActive = false
+    /// Set on init, services reset, deactivation, pause and stop so active track starts skip redundant route IPC
+    private var needsRouteRefresh = true
     /// In-flight activation, so back-to-back calls join it rather than racing
     private var activating: Task<Bool, Never>?
     /// Route generation of an in-flight reread, so rapid skips coalesce into one IPC call
@@ -38,6 +40,8 @@ import UIKit
     /// The media services reset and route changes have no typed messages, so they are observed by name.
     private var resetObserver: (any NSObjectProtocol)?
     private var routeObserver: (any NSObjectProtocol)?
+    /// A route change while suspended may go unreported, so returning to the foreground asks for a fresh read
+    private var foregroundObserver: (any NSObjectProtocol)?
     /// iOS 26 has no typed session messages either, so interruptions come by name there.
     private var interruptionObserver: (any NSObjectProtocol)?
     /// Only while Pause at zero volume is on
@@ -98,6 +102,7 @@ import UIKit
             MainActor.assumeIsolated {
                 self.routeGeneration += 1
                 self.volumeGeneration &+= 1
+                self.needsRouteRefresh = false
                 let session = AVAudioSession.sharedInstance()
                 let outputs = session.currentRoute.outputs
                 if self.volumeObservation != nil {
@@ -118,6 +123,12 @@ import UIKit
                 player.outputUnplugged()
             }
         }
+        foregroundObserver = center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self, weak player] _ in
+            guard let self, let player else { return }
+            MainActor.assumeIsolated { self.rereadOutput(player) }
+        }
         rereadOutput(player)
     }
 
@@ -126,19 +137,25 @@ import UIKit
         activating?.cancel()
         endBackgroundTime()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        for observer in [resetObserver, routeObserver, interruptionObserver].compactMap(\.self) {
+        for observer in [resetObserver, routeObserver, foregroundObserver, interruptionObserver].compactMap(\.self) {
             NotificationCenter.default.removeObserver(observer)
         }
+    }
+
+    /// Forces the next activation to re-read the output route so background resumes after suspension refresh EQ
+    func markRouteStale() {
+        needsRouteRefresh = true
     }
 
     /// Wakes the session in the background, returning nil when it's already active
     @discardableResult
     func activate(player: PlayerController) -> Task<Bool, Never>? {
         if isActive {
-            rereadOutput(player)
+            if needsRouteRefresh { rereadOutput(player) }
             return nil
         }
         if let activating { return activating }
+        needsRouteRefresh = false
         let generation = bumpGeneration()
         let route = routeGeneration
         let volGen = volumeGeneration
@@ -177,6 +194,7 @@ import UIKit
     /// A route change while suspended may go unreported, so the output is read again, off the main actor
     private func rereadOutput(_ player: PlayerController) {
         let route = routeGeneration
+        needsRouteRefresh = false
         guard rereadingRoute != route else { return }
         rereadingRoute = route
         Task { [weak self, weak player] in
@@ -202,6 +220,7 @@ import UIKit
         _ = bumpGeneration()
         activating = nil
         isActive = false
+        needsRouteRefresh = true
     }
 
     private nonisolated static func activateSession() -> Bool {
@@ -358,6 +377,8 @@ import UIKit
     }
     #else
     init(player _: PlayerController) {}
+
+    func markRouteStale() {}
 
     @discardableResult
     func activate(player _: PlayerController) -> Task<Bool, Never>? { nil }

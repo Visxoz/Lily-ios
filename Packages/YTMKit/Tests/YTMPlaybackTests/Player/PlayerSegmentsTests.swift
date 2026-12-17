@@ -5,6 +5,27 @@ import Testing
 
 @MainActor
 struct PlayerSegmentsTests {
+    @Test func aShiftedBufferOrAStallCantDelayTheNextSkip() async throws {
+        let rig = await started()
+        rig.music.set { $0.segments["v"] = [SkipSegment(category: .musicOfftopic, start: 100, end: 110, length: nil)] }
+        await rig.play([song("v", video: true)])
+        await rig.tick(at: 95)
+        #expect(rig.player.skipping.timer == nil)
+        await rig.tick(at: 98.6)
+        let first = try #require(rig.player.skipping.timer)
+        rig.player.handle(.buffering(true))
+        #expect(first.isCancelled && rig.player.skipping.timer == nil)
+        rig.player.handle(.buffering(false))
+        let resumed = try #require(rig.player.skipping.timer)
+        rig.player.setPaused(true)
+        #expect(resumed.isCancelled && rig.player.skipping.timer == nil)
+        rig.player.setPaused(false)
+        #expect(rig.player.skipping.timer != nil)
+        await rig.tick(at: 100)
+        #expect(rig.audio.seeks == [110])
+        #expect(rig.player.skipping.timer == nil)
+    }
+
     @Test func skipsEachPartAsItBeginsAndUndoPlaysIt() async throws {
         let rig = await started()
         rig.music.set {
@@ -184,5 +205,30 @@ struct PlayerSegmentsTests {
         rig.player.next()
         await rig.settle()
         #expect(rig.player.loop == nil && rig.player.loopStart == nil)
+    }
+
+    @Test func rapidSkippingCancelsStaleSegmentFetchesWhileKeepingDownloads() async throws {
+        let rig = await started()
+        let v1 = song("v1", video: true)
+        let v2 = song("v2", video: true)
+        let v3 = song("v3", video: true)
+        await rig.play([v1, v2, v3])
+        // Simulate an in-flight SponsorBlock fetch for v1 and for a downloaded video
+        let staleFetch = Task { _ = try? await Task.sleep(for: .seconds(30)) }
+        let downloadFetch = Task { _ = try? await Task.sleep(for: .seconds(30)) }
+        rig.player.downloads.index.songs["dl"] = DownloadedSong(
+            track: song("dl", video: true), stream: FakeMusic.stream("dl"), added: .now
+        )
+        rig.player.skipping.asking["v1"] = staleFetch
+        rig.player.skipping.asking["dl"] = downloadFetch
+
+        rig.player.next()
+        #expect(staleFetch.isCancelled)
+        #expect(rig.player.skipping.asking["v1"] == nil)
+        #expect(!downloadFetch.isCancelled)
+        #expect(rig.player.skipping.asking["dl"] != nil)
+
+        downloadFetch.cancel()
+        rig.player.skipping.asking.removeValue(forKey: "dl")
     }
 }

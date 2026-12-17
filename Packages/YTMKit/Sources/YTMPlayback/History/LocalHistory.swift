@@ -15,30 +15,39 @@ import YTMCore
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let saving = Debounce()
     @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored public private(set) var isLoaded = false
+    @ObservationIgnored private var waitingToSave = false
 
     init(store: FileStore) {
         self.store = store
     }
 
-    /// Reads both files off the main actor, once; later calls wait for the first.
+    /// Reads both files off the main actor, trying again if the phone was locked.
     public func load() async {
-        if loading == nil {
-            let store = store
-            loading = Task { [weak self] in
-                let (history, searches) = await Self.read(store)
-                guard let self else { return }
-                // Plays recorded before the file was read come first, and their heard state wins over the file's.
-                if let history {
-                    let recorded = Set(self.history.tracks.map(\.id))
-                    self.history = PlayHistory(
-                        tracks: self.history.tracks + history.tracks,
-                        skipped: self.history.skipped.union(history.skipped.subtracting(recorded))
-                    )
-                }
-                if let searches { self.searches = searches }
-            }
-        }
+        startLoading()
         await loading?.value
+    }
+
+    private func startLoading() {
+        guard !isLoaded, loading == nil else { return }
+        let store = store
+        loading = Task { [weak self] in
+            let (saved, searches) = await Self.read(store)
+            guard let self else { return }
+            loading = nil
+            if let searches, self.searches.queries.isEmpty { self.searches = searches }
+            guard let saved else { return }
+            isLoaded = true
+            // Plays made while the file was locked come first, including their heard state.
+            if !saved.tracks.isEmpty {
+                let recorded = Set(history.tracks.map(\.id))
+                history = PlayHistory(
+                    tracks: history.tracks + saved.tracks,
+                    skipped: history.skipped.union(saved.skipped.subtracting(recorded))
+                )
+            }
+            if waitingToSave { save() }
+        }
     }
 
     /// For when signed out or with the YouTube history off; nil when nothing has played.
@@ -65,7 +74,8 @@ import YTMCore
 
     /// Writes plays still waiting, as when the app leaves the foreground.
     func saveNow() {
-        saving.flush { store.save(history, to: .history) }
+        saving.flush { save() }
+        if waitingToSave { startLoading() }
     }
 
     /// Only the player records plays, as each song's sound starts.
@@ -76,6 +86,7 @@ import YTMCore
 
     /// Lets the play into Home's Speed dial, once it has been heard long enough to count.
     func markHeard(_ id: String) {
+        guard history.skipped.contains(id) else { return }
         history.markHeard(id)
         saveSoon()
     }
@@ -93,14 +104,21 @@ import YTMCore
     }
 
     private func saveSoon() {
-        saving.schedule { [weak self] in
-            guard let self else { return }
-            store.save(history, to: .history)
+        saving.schedule { [weak self] in self?.save() }
+    }
+
+    private func save() {
+        waitingToSave = !isLoaded
+        if isLoaded {
+            store.saveHistory(history)
+        } else {
+            startLoading()
         }
     }
 
     @concurrent
     private static func read(_ store: FileStore) async -> (PlayHistory?, RecentSearches?) {
-        (store.load(PlayHistory.self, from: .history), store.load(RecentSearches.self, from: .searches))
+        let history = try? (store.loadHistory() ?? PlayHistory())
+        return (history, store.load(RecentSearches.self, from: .searches))
     }
 }

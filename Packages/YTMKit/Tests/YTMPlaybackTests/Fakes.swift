@@ -324,6 +324,7 @@ final class FakeMusic: MusicService {
 
 @MainActor final class FakeAudio: AudioOutput {
     let events: AsyncStream<AudioEvent>
+    var onProgress: (@MainActor @Sendable (String) -> Void)?
     var currentTime = 0.0
     var bufferedFraction = 0.0
     var equaliser: (enabled: Bool, gains: [Float]) = (false, [])
@@ -402,7 +403,10 @@ final class FakeMusic: MusicService {
     func pause() { log.append("pause") }
     func resume() { log.append("resume") }
 
-    func stop(keepingOutput: Bool) {
+    private(set) var outputHold: AudioPlayer.OutputHold?
+
+    func stop(output: AudioPlayer.OutputHold) {
+        outputHold = output
         next = nil
         bufferedFraction = 0
         log.append("stop")
@@ -430,12 +434,17 @@ final class FakeMusic: MusicService {
 actor FakeScrobbler: Scrobbling, Loving {
     nonisolated let name = "Fake"
     nonisolated let accessRevoked = AsyncStream<Void> { _ in }
+    private(set) var online = true
     private(set) var nowPlaying: [String] = []
     private(set) var scrobbled: [String] = []
     private(set) var loved: [String] = []
     /// Set if a love started before the last one ended
     private(set) var overlapped = false
     private var loving = false
+
+    func setOnline(_ online: Bool) {
+        self.online = online
+    }
 
     func nowPlaying(_ track: Track) async {
         nowPlaying.append(track.id)

@@ -22,8 +22,8 @@ struct WatchReport {
     var hasSent: Bool { sent > 0 }
     /// Heard seconds waiting in `stretches` for the next ping
     var watchedSeconds: Double { stretches.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) } }
-    /// Since `started`.
-    private var nextAt = Duration.zero
+    /// Since `started`, when the previous ping went out.
+    private var lastSent = Duration.zero
     /// Heard since the last ping, in song seconds.
     private(set) var stretches: [ClosedRange<Double>] = []
     /// The end of the last stretch heard.
@@ -36,7 +36,6 @@ struct WatchReport {
 
     mutating func answered(_ ping: WatchTime) {
         self.ping = ping
-        nextAt = ping.due(0, sent: .zero)
     }
 
     /// Ticks stop while paused, where a seek could pass for time played through.
@@ -59,19 +58,15 @@ struct WatchReport {
     }
 
     /// The ping to send now, if one is due and the play's report has said where.
-    mutating func flush(_ flush: Flush, paused: Bool, at now: ContinuousClock.Instant) -> (ping: WatchTime, watched: Watched)? {
+    mutating func flush(_ flush: Flush, paused: Bool, coalesced: Bool = false, at now: ContinuousClock.Instant) -> (ping: WatchTime, watched: Watched)? {
+        // Skip empty flushes when pause or a scheduled ping already sent every stretch
+        guard let ping, !stretches.isEmpty else { return nil }
         let elapsed = now - started
-        let heard = !stretches.isEmpty
-        let due = switch flush {
-        case .due: heard && elapsed >= nextAt
-        // Skip an empty final ping when pause or a scheduled ping already flushed every stretch
-        case .now, .last: heard
-        }
-        guard due, let ping else { return nil }
+        if flush == .due, elapsed < ping.due(sent, sent: lastSent, coalesced: coalesced) { return nil }
         let watched = Watched(stretches: stretches, position: position, elapsed: elapsed, paused: paused, last: flush == .last)
         stretches = []
         sent += 1
-        nextAt = ping.due(sent, sent: elapsed)
+        lastSent = elapsed
         // What it reports, without the ping's URL and its tokens. A mutating func's log can't read `self`, and the
         // spans are written out only with debug logging on.
         let count = sent

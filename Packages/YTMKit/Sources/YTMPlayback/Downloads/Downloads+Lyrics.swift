@@ -138,7 +138,11 @@ import YTMCore
 extension Downloads {
     public func setOnScreen(_ onScreen: Bool) {
         lyrics.onScreen = onScreen
-        if !onScreen { lyrics.loading?.cancel() }
+        if !onScreen {
+            lyrics.loading?.cancel()
+            // Coming back after a suspension mustn't press Play for us
+            if let player = lyrics.player, player.isStopped { player.forgetCarryOn() }
+        }
     }
 
     /// One song then the next, never while audio downloads or in Low Data Mode, `reconcile` checks the network

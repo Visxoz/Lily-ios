@@ -38,11 +38,16 @@ extension PlayerController {
         case .outputFailed(let id):
             if id == playback.itemID { outputFailed() }
         case .buffering(let stalled):
+            guard playback.stalled != stalled else { return }
+            // Catch changes made while paused before the last buffer starts moving again.
+            if !stalled { queueWhileStalled() }
             playback.stalled = stalled
             updateBuffering()
+            if !segments.isEmpty { armSegmentSkip(at: currentTime) }
             publishPlayback()
         case .nextDropped:
             gapless.unqueue(into: &prefetcher)
+            queueWhileStalled()
         case .loopDropped(let span):
             // Not one set since it went
             guard span == loop else { return }

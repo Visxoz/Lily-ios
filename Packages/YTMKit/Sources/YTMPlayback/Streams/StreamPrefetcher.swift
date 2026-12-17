@@ -100,41 +100,56 @@ struct StreamPrefetcher {
         return true
     }
 
+    mutating func cancelPending(except keepID: String? = nil) {
+        for (id, task) in pending where id != keepID {
+            pending[id] = nil
+            task.cancel()
+        }
+    }
+
     mutating func clear() {
         epoch += 1
         streams.removeAll()
         playing = nil
-        for task in pending.values { task.cancel() }
-        pending.removeAll()
+        cancelPending()
     }
 }
 
 extension PlayerController {
     /// Cancels any delayed next-track prefetch, in-flight artwork prefetch and song-version lookup
-    func cancelPrefetchNext(keepingVersionFor keepID: String? = nil) {
-        prefetchPending?.cancel()
+    func cancelPrefetchNext(keepingVersionFor keepID: String? = nil, keepingArtwork art: String? = nil) {
+        prefetchPending?.task.cancel()
         prefetchPending = nil
-        artworkPrefetch?.cancel()
-        artworkPrefetch = nil
+        if artworkPrefetch?.url != art {
+            artworkPrefetch?.task.cancel()
+            artworkPrefetch = nil
+        }
         if keepID == nil || versionLookupID != keepID { cancelVersionLookup() }
+        if gapless.versionTried != keepID { gapless.versionTried = nil }
         prefetchDeferredOnPause = false
     }
 
     /// Smart Shuffle first as it may pick the next, the rest waits for first sound and `prefetchDelay`
     func prefetchNext() {
-        topUpSmartShuffle()
+        defer { queueWhileStalled() }
+        if sleepTimer != .endOfSong { topUpSmartShuffle() }
+        // A saved pick doesn't need the network, so it still applies when prefetch is off
+        var upcoming = queue.peekNext(repeat: repeatMode)
+        if playback.started, sleepTimer != .endOfSong, let peeked = upcoming, peeked.id != current?.id {
+            upcoming = withPickedVersion(peeked)
+        }
         // Every change to what's next comes through here, which the Cast receiver's queue follows
         if castLink != nil { castSync() }
-        let upcoming = queue.peekNext(repeat: repeatMode)?.id
-        let keepVersion = playback.started && !downloads.constrained && !savingPower && (isPlaying || prefetchDelay <= .zero) ? upcoming : nil
-        cancelPrefetchNext(keepingVersionFor: keepVersion)
-        if queue.peekNext(repeat: repeatMode) != nil { exhaustedAutoplaySeed = nil }
-        guard playback.started else {
-            prefetchSung()
-            return
+        let preparing = playback.started && mayPrefetchNext && (isPlaying || prefetchDelay <= .zero)
+        if upcoming != nil { exhaustedAutoplaySeed = nil }
+        // Loading more of the same playlist shouldn't keep putting the next song off
+        if preparing, let upcoming, prefetchDelay > .zero, prefetchPending?.id == upcoming.id {
+            return prefetchSung()
         }
-        guard !downloads.constrained, !savingPower, queue.peekNext(repeat: repeatMode) != nil else {
-            cancelPrefetchLyrics()
+        let keepVersion = preparing || (isPlaying && gapless.versionTried == upcoming?.id)
+        cancelPrefetchNext(keepingVersionFor: keepVersion ? upcoming?.id : nil, keepingArtwork: preparing ? upcoming?.thumbnail : nil)
+        guard playback.started, mayPrefetchNext, let upcoming else {
+            cancelPrefetchLyrics(except: current?.id)
             prefetchSung()
             return
         }
@@ -149,22 +164,20 @@ extension PlayerController {
         }
         let generation = playback.generation
         let delay = prefetchDelay
-        prefetchPending = Task { [weak self] in
+        let pending = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard let self, !Task.isCancelled, playback.generation == generation,
-                  playback.started, isPlaying, !downloads.constrained, !savingPower else { return }
+            guard let self, !Task.isCancelled else { return }
             prefetchPending = nil
+            guard playback.generation == generation, isPlaying else { return }
             runPrefetchNext()
         }
+        prefetchPending = (upcoming.id, pending)
         prefetchSung()
     }
 
     private func runPrefetchNext() {
         defer { prefetchSung() }
-        guard playback.started, !downloads.constrained, !savingPower,
-              let peeked = queue.peekNext(repeat: repeatMode) else { return }
-        // Never swaps the song playing, as on repeat
-        let next = peeked.id == current?.id ? peeked : withPickedVersion(peeked)
+        guard playback.started, mayPrefetchNext, let next = queue.peekNext(repeat: repeatMode) else { return }
         if maySwap(next) {
             if let song = songVersion(for: next.id) {
                 cancelPrefetchLyrics(except: song.id)
@@ -183,7 +196,7 @@ extension PlayerController {
 
     /// Fetches lyrics, single-tier player artwork and stream for the confirmed next track
     func prefetchResolvedNext(_ track: Track) {
-        guard playback.started, !downloads.constrained, !savingPower else { return }
+        guard playback.started, mayPrefetchNext else { return }
         cancelPrefetchLyrics(except: track.id)
         prefetchLyrics(of: track)
         prefetchArtwork(of: track)
@@ -192,14 +205,16 @@ extension PlayerController {
 
     /// Fetches only the player tier, as ImagePipeline derives smaller sizes locally at zero wire cost
     func prefetchArtwork(of track: Track) {
-        artworkPrefetch?.cancel()
-        guard !isPlayingStorySoundtrack, !downloads.constrained, !savingPower, let art = track.thumbnail else {
-            artworkPrefetch = nil
-            return
-        }
-        artworkPrefetch = Task {
+        let wanted = !isPlayingStorySoundtrack && mayPrefetchNext ? track.thumbnail : nil
+        guard artworkPrefetch?.url != wanted else { return }
+        artworkPrefetch?.task.cancel()
+        artworkPrefetch = nil
+        guard let art = wanted else { return }
+        let task = Task { [weak self] in
             _ = await ImagePipeline.shared.image(for: art, pixelEdge: ImagePipeline.playerEdge)
+            if !Task.isCancelled { self?.artworkPrefetch = nil }
         }
+        artworkPrefetch = (art, task)
     }
 
     /// `keep` decides once it lands, a `guess` never counts for Premium
@@ -245,15 +260,10 @@ extension PlayerController {
         }
     }
 
-    /// Unless `owning`, a pending resolve is waited on but left in place, so cancelling the wait, as a skip does to
-    /// gapless queueing, leaves it running.
-    func streamSource(for track: Track, owning: Bool = true) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
+    /// Playback takes over a pending request, including one started at the gapless deadline
+    func streamSource(for track: Track) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
         let id = track.id
-        if let prefetched = localStream(id) ?? heldStream(id) ?? prefetcher.take(id) { return { prefetched } }
         let epoch = prefetcher.epoch
-        if !owning, let pending = prefetcher.pendingTask(id) {
-            return { .init(stream: try await pending.value, resolvedAt: .now, epoch: epoch) }
-        }
         if let pending = prefetcher.takePending(id) {
             return {
                 let stream = try await withTaskCancellationHandler { try await pending.value } onCancel: { pending.cancel() }
@@ -275,7 +285,7 @@ extension PlayerController {
         let wanted = guess
             ? prefetcher.guess == track.id && mayGuess
             : queue.peekNext(repeat: repeatMode)?.id == track.id || (isStopped && current?.id == track.id)
-        guard wanted, !savingPower, !downloads.constrained, let item = try? audioItem(for: track, stream: stream) else { return }
+        guard wanted, guess || mayPrefetchNext, let item = try? audioItem(for: track, stream: stream) else { return }
         audio.warm(item, guess: guess)
     }
 }

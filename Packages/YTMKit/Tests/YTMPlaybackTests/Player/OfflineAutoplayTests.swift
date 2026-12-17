@@ -16,7 +16,6 @@ struct OfflineAutoplayTests {
         download("a", "b", "c", "z", in: rig)
         rig.settings.value.blockedSongs = [Card(kind: .song, id: "z", title: "", subtitle: "")]
         rig.player.downloads.follow(online: false, metered: false)
-        rig.music.set { $0.failing = ["radio a", "radio b", "radio c"] }
         await rig.play(songs("a"))
         rig.player.handle(.finished)
         await rig.settle()
@@ -30,16 +29,16 @@ struct OfflineAutoplayTests {
         }
         #expect(rig.player.queue.count == 3, "a second queue end adds none again")
         #expect(!rig.player.isPlaying)
+        #expect(!rig.music.calls.contains { $0.hasPrefix("radio ") })
     }
 
     @Test func offlineTheDownloadsJoinAsTheLastSongNearsItsEnd() async {
         let rig = await started()
         download("a", "b", in: rig)
         rig.player.downloads.follow(online: false, metered: false)
-        rig.music.set { $0.failing = ["radio a"] }
         await rig.play(songs("a"))
         await rig.tick(at: 100)
-        #expect(rig.music.calls.contains("radio a"))
+        #expect(!rig.music.calls.contains("radio a"))
         #expect(rig.player.queue.items.map(\.id) == ["a", "b"])
     }
 

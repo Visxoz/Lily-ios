@@ -13,6 +13,7 @@ extension Logger {
 extension URL {
     /// Made, and left out of backups as the songs can be had again
     func keepOutOfBackups() {
+        if (try? resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true { return }
         try? FileManager.default.createDirectory(at: self, withIntermediateDirectories: true)
         excludeFromBackups()
     }
@@ -97,6 +98,13 @@ final class JSONFileQueue: Sendable {
 
     func notify(_ id: String) {
         slots[index(for: id)].revision &+= 1
+    }
+
+    func notify(_ first: String?, _ second: String?) {
+        let a = first.map(index(for:))
+        let b = second.map(index(for:))
+        if let a { slots[a].revision &+= 1 }
+        if let b, b != a { slots[b].revision &+= 1 }
     }
 
     func notify(_ ids: some Sequence<String>) {

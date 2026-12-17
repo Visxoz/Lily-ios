@@ -1,5 +1,6 @@
 import Foundation
 import os
+import YTMAudio
 import YTMCore
 
 /// SponsorBlock's answers by video, kept a week, a download's for as long as it stays
@@ -184,11 +185,12 @@ extension PlayerController {
         // A loop over a part would only jump out of it
         guard isAdvancing, loop == nil, let segment = segments.first(where: { position < min($0.start + Self.segmentReach, $0.end) && !skipping.passed.contains($0.start) })
         else { return }
-        let wait = (segment.start - position) / max(audio.speed, 0.1)
+        let speed = max(audio.speed, 0.1)
+        let wait = (segment.start - position) / speed
         guard wait > 0.02 else { return skipSegment(segment) }
-        guard wait <= Self.tick.seconds + 0.25 else { return }
+        guard wait <= AudioPlayer.progressWindow(at: speed).seconds + 0.25 else { return }
         skipping.timer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
+            try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(5))
             guard !Task.isCancelled, let self else { return }
             armSegmentSkip(at: currentTime)
         }

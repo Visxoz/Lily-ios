@@ -323,7 +323,7 @@ import YTMCore
         return wanted.isEmpty && indexStorage.songs.isEmpty && !(indexRead && !indexWhole)
     }
 
-    /// Songs on the phone in unspecified order, nil until the index is read. The page orders them newest first.
+    /// Songs on the phone, nil until the index is read so an unread one never reads as none
     public var downloadedTracks: [Track]? {
         _ = revision
         guard indexRead else { return nil }
@@ -872,8 +872,9 @@ import YTMCore
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (index: DownloadIndex, whole: Bool)? {
         store.downloads.keepOutOfBackups()
         // None yet is a good read, as a phone with the user's files alone has none
-        guard var index = store.loadSettingAside(DownloadIndex.self, from: .downloads, or: DownloadIndex()) else { return nil }
+        guard let status = store.readStatus(DownloadIndex.self, from: .downloads, settingAside: true) else { return nil }
+        var index = status.value ?? DownloadIndex()
         index.songs = index.songs.filter { audio.file(for: $0.value.key).exists }
-        return (index, !store.isSetAside(.downloads))
+        return (index, !status.setAside)
     }
 }

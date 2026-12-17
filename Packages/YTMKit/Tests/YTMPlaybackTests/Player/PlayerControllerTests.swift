@@ -7,6 +7,96 @@ import YTMAudio
 
 @MainActor
 struct PlayerControllerTests {
+    @Test func changingSongsOnlyWakesRowsFollowingTheOldOrNewSlots() {
+        let player = Rig().player
+        player.current = song("0")
+        let rows = (0..<500).map { number in
+            let change = ObservedChange()
+            withObservationTracking { _ = player.isCurrent(String(number)) } onChange: { change.mark() }
+            return change
+        }
+        player.current = song("0", album: "new")
+        let metadataChanges = rows.count(where: \.happened)
+        #expect(metadataChanges == 0)
+        player.current = song("327")
+        #expect(!player.isCurrent("0") && player.isCurrent("327"))
+        #expect(rows[0].happened && rows[327].happened)
+        let songChanges = rows.count(where: \.happened)
+        #expect(songChanges < rows.count / 4)
+
+        let cleared = ObservedChange()
+        withObservationTracking { _ = player.isCurrent("327") } onChange: { cleared.mark() }
+        player.current = nil
+        #expect(cleared.happened && !player.isCurrent("327"))
+    }
+
+    @Test func followsTheSoundOnlyWhileTheCurrentSongAdvances() async throws {
+        let rig = await started()
+        let player = rig.player
+        player.play(songs("a", "b"))
+        await rig.settle()
+        #expect(rig.audio.onProgress == nil)
+        await rig.soundStarts()
+        let tick = try #require(rig.audio.onProgress)
+        let id = try #require(rig.playing?.id)
+        rig.audio.currentTime = 1
+        tick(id)
+        rig.audio.currentTime = 1.5
+        tick("replaced")
+        #expect(player.recorder.heardSeconds == 0)
+        tick(id)
+        #expect(player.recorder.heardSeconds == 0.5)
+        player.handle(.buffering(true))
+        #expect(rig.audio.onProgress == nil)
+        player.handle(.buffering(false))
+        #expect(rig.audio.onProgress != nil)
+        for speed in Settings.speeds {
+            rig.settings.value.speed = speed
+            player.applySpeed()
+            #expect(rig.audio.onProgress != nil)
+        }
+        rig.settings.value.speed = 0.5
+        player.applySpeed()
+        #expect(rig.audio.onProgress == nil)
+        rig.settings.value.speed = 1
+        player.applySpeed()
+        #expect(rig.audio.onProgress != nil)
+        player.setPaused(true)
+        #expect(rig.audio.onProgress == nil)
+        rig.audio.currentTime = 2
+        tick(id)
+        #expect(player.recorder.heardSeconds == 0.5)
+        player.setPaused(false)
+        #expect(rig.audio.onProgress != nil)
+        player.stop()
+        #expect(rig.audio.onProgress == nil)
+    }
+
+    @Test func aStalledLastBufferQueuesEditsWithoutWaitingForAnotherTick() async throws {
+        let rig = await started().play(songs("a", "b"))
+        let player = rig.player
+        await rig.tick(at: 199.75)
+        #expect(rig.audio.next?.id.hasPrefix("b#") == true)
+        player.handle(.buffering(true))
+        player.playNext(songs("c"))
+        await rig.settle()
+        let edited = try #require(rig.audio.next)
+        #expect(edited.id.hasPrefix("c#"))
+        let previous = rig.audio.log.count
+        player.handle(.nextDropped)
+        await rig.settle()
+        #expect(rig.audio.log.dropFirst(previous).contains { $0.hasPrefix("next c#") })
+        #expect(rig.audio.next?.id.hasPrefix("c#") == true)
+        #expect(player.isBuffering && rig.audio.onProgress == nil)
+        player.setSleepTimer(.endOfSong)
+        #expect(rig.audio.next == nil)
+        player.setSleepTimer(nil)
+        await rig.settle()
+        #expect(rig.audio.next?.id.hasPrefix("c#") == true)
+        player.handle(.buffering(false))
+        #expect(rig.audio.onProgress != nil)
+    }
+
     @Test func playsAnAlbumGaplesslyRecordingEachPlayOnce() async throws {
         let rig = await started()
         let album = [song("a", album: "x", number: 1), song("b", album: "x", number: 2), song("c", album: "x", number: 3)]
@@ -489,6 +579,7 @@ struct PlayerControllerTests {
         rig.player.rate(.dislike)
         await rig.yieldToTasks()
         #expect(!rig.player.isPlaying && rig.player.current?.id == "a", "stopped while the radio loads")
+        #expect(rig.audio.outputHold == .waitingForMusic)
         return rig
     }
 

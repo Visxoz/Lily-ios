@@ -112,4 +112,24 @@ struct PlayRecorderSkipTests {
         try await waitFor { center.publishCount > before }
         #expect(center.publishCount == before + 1)
     }
+
+    @Test func deferredRatingRunsWhenConnectionReturns() async throws {
+        let rig = Rig()
+        rig.music.set {
+            $0.signedIn = true
+            $0.ratings["a"] = .like
+        }
+        _ = await started(rig)
+        rig.player.downloads.index.songs["a"] = DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)
+        rig.player.downloads.follow(online: false, metered: false)
+        await rig.yieldToTasks()
+
+        await rig.play(songs("a"))
+        #expect(rig.player.rating == .none)
+        #expect(!rig.music.calls.contains("rating a"), "skipped while offline")
+
+        rig.player.downloads.follow(online: true, metered: false)
+        try await waitFor { rig.player.rating == .like }
+        #expect(rig.music.calls.contains("rating a"))
+    }
 }

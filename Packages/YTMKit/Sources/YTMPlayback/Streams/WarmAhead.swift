@@ -2,19 +2,30 @@ import YTMCore
 
 /// Likely-tap warming on pages and search, dropped as soon as the user leaves or data saving starts
 extension PlayerController {
-    var mayFetchAhead: Bool {
+    public var mayFetchAhead: Bool {
         downloads.online == true && !downloads.metered && !downloads.constrained && !savingPower
+    }
+
+    var mayPrefetchNext: Bool {
+        mayFetchAhead && sleepTimer != .endOfSong
     }
 
     var mayGuess: Bool {
         mayFetchAhead && downloads.lyrics.onScreen
     }
 
-    /// Stops speculative work once Low Data Mode, Low Power Mode or a metered network bars it
-    func stopFetchingAheadIfBarred() {
-        if downloads.constrained || savingPower { cancelPrefetchNext() }
-        if !showsLyrics || savingPower { cancelPrefetchLyrics() }
-        if downloads.constrained, markersLoad != nil {
+    /// Revisit optional requests whenever the network or power mode changes
+    func followPrefetchPolicy() {
+        if mayFetchAhead {
+            if deferredPremium { preparePremium() }
+            return
+        }
+        cancelPrefetchNext()
+        cancelPrefetchLyrics(except: showsLyrics ? current?.id : nil)
+        gapless.sung.cancelNetwork()
+        // The gapless request may now be the only way to play on in time
+        prefetcher.cancelPending(except: gapless.tried)
+        if !mayLoadMarkers, markersLoad != nil {
             markersLoad?.cancel()
             markersLoad = nil
             if markers == nil {
@@ -23,7 +34,6 @@ extension PlayerController {
                 markers = .empty
             }
         }
-        guard !mayFetchAhead else { return }
         if let guess = prefetcher.guess { dropGuess(guess) }
     }
 

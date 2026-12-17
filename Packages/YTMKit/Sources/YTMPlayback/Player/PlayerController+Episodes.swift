@@ -239,7 +239,7 @@ extension PlayerController {
         audio.speed = wanted
         playbackSpeed = wanted
         nowPlaying?.speed = wanted
-        publishPlayback()
+        if playback.started { publishPlayback() }
     }
 
     /// On a skip, pause, stop or session save, and each minute playing
