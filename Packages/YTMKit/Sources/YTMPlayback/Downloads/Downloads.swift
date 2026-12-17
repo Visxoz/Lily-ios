@@ -134,10 +134,16 @@ import YTMCore
     /// A pause after a network failure the system didn't report as offline.
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored var refreshing: Task<Void, Never>?
-    /// Collection covers still to save offline, avoiding re-statting every cover on foreground returns
+    /// Collection and adopted-song covers still to save offline, avoiding re-statting every cover on foreground returns
     @ObservationIgnored var collectionArtworkDue: Set<String> = []
+    @ObservationIgnored var collectionArtworkActive: Set<String> = []
     @ObservationIgnored var collectionArtworkTask: Task<Void, Never>?
     @ObservationIgnored var collectionArtworkGeneration: UInt64 = 0
+    /// Serialises offline artwork sweeps so an earlier `keepOnly` can never delete newly saved covers
+    @ObservationIgnored private var artworkSweepTask: Task<Void, Never>?
+    @ObservationIgnored private var artworkSweepPending = false
+    /// Optional test seam overriding `Self.keepCovers` so unit tests stay isolated from network artwork fetches
+    @ObservationIgnored var keepCoversHook: (@Sendable ([String], URL) async -> [String])?
     @ObservationIgnored private(set) var watching: Task<Void, Never>?
     /// Until the launch's own requests settle, so downloads don't slow Home or the first song.
     @ObservationIgnored private(set) var held = true
@@ -183,13 +189,19 @@ import YTMCore
         self.toasts = toasts
         self.playAudio = playAudio
         lyrics = DownloadedLyrics(in: store.downloads)
-        audio = AudioDownloader(directory: store.downloads.appending(path: "Audio", directoryHint: .isDirectory), proxy: Proxy.apply(to:))
+        let audioDirectory = store.downloads.appending(path: "Audio", directoryHint: .isDirectory)
+        // Reuse the player's URLSession so playback and downloads share googlevideo connections
+        if let player = playAudio as? AudioPlayer {
+            audio = AudioDownloader(directory: audioDirectory, sharing: player)
+        } else {
+            audio = AudioDownloader(directory: audioDirectory, proxy: Proxy.apply(to:))
+        }
     }
 
     isolated deinit {
         indexSaving.cancel()
         monitor?.cancel()
-        for task in [watching, refreshing, resting, collectionArtworkTask] { task?.cancel() }
+        for task in [watching, refreshing, resting, collectionArtworkTask, artworkSweepTask] { task?.cancel() }
         for download in active.values { download.task.cancel() }
     }
 
@@ -272,16 +284,20 @@ import YTMCore
         next.smart.removeAll { ids.contains($0.id) }
         index = next
         changed()
+        pruneDueArtwork()
     }
 
     /// Smart picks come back at the next daily refresh.
     public func removeAll() {
+        refreshing?.cancel()
+        refreshing = nil
         var next = indexStorage
         next.singles = []
         next.collections = []
         next.smart = []
         index = next
         collectionArtworkDue.removeAll()
+        collectionArtworkActive.removeAll()
         collectionArtworkGeneration += 1
         collectionArtworkTask?.cancel()
         collectionArtworkTask = nil
@@ -513,6 +529,7 @@ import YTMCore
             let (audio, keys) = (audio, unwanted.map(\.key))
             Task { await audio.remove(keys) }
             letGo(Array(gone))
+            pruneDueArtwork()
         }
         if saving || !unwanted.isEmpty { saveNow(droppingSetAside: droppingSetAside) }
         guard canDownload, !held, !indexHeld, !outOfRoom, resting == nil else { return }
@@ -521,6 +538,7 @@ import YTMCore
             nextWantedIndex += 1
             if indexStorage.songs[track.id] == nil, active[track.id] == nil, failedStorage[track.id] == nil, !files.holds(track.id) { start(track) }
         }
+        if !collectionArtworkDue.isEmpty { keepCollectionArtwork() }
         fetchLyrics()
     }
 
@@ -542,8 +560,22 @@ import YTMCore
             lyrics.remove(ids.filter { indexStorage.songs[$0] == nil && !files.has($0) })
         }
         guard sweeps else { return }
-        let (artwork, folder) = (keptArtwork, store.downloads)
-        Task { await ImagePipeline.shared.keepOnly(artwork, in: folder) }
+        scheduleArtworkSweep()
+    }
+
+    /// Runs one sweep at a time, re-reading `keptArtwork` if more removals landed meanwhile
+    private func scheduleArtworkSweep() {
+        artworkSweepPending = true
+        guard artworkSweepTask == nil else { return }
+        let folder = store.downloads
+        artworkSweepTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.artworkSweepPending {
+                self.artworkSweepPending = false
+                let artwork = self.keptArtwork
+                await ImagePipeline.shared.keepOnly(artwork, in: folder)
+            }
+            self?.artworkSweepTask = nil
+        }
     }
 
     private func start(_ track: Track) {
@@ -557,10 +589,7 @@ import YTMCore
             Task { @MainActor in self?.progressed(track.id, serial, fraction) }
         }
         let task = Task { [weak self] in
-            let result = await Result { () async throws -> ResolvedStream in
-                // Alongside the song rather than after it, so the slot frees sooner.
-                let artwork = Task { if let art = track.thumbnail { await ImagePipeline.shared.keep(art, in: folder) } }
-                defer { artwork.cancel() }
+            let result = await Result { () async throws -> (stream: ResolvedStream, adopted: Bool) in
                 let signedIn = await music.isSignedIn
                 let wantPremium = signedIn && quality == .high && !track.isVideo
                 let premiumCopy = wantPremium && (track.isUpload || chooser.status != .notPremium)
@@ -575,30 +604,32 @@ import YTMCore
                         await audio.adoptPlayCache(cacheKey: key, contentLength: kept.contentLength)
                     }
                     if adopted {
-                        await artwork.value
                         try Task.checkCancellation()
                         kept.url = audio.file(for: key)
                         kept.headers = [:]
                         kept.sabr = nil
-                        return kept
+                        return (kept, true)
                     }
                 }
                 var stream = try await chooser.resolve(
                     videoId: track.id, wantPremium: wantPremium, signedIn: signedIn, quality: quality,
-                    upload: track.isUpload, counting: false, video: track.isVideo, softSkip: true
+                    upload: track.isUpload, counting: false, video: track.isVideo, softSkip: true, wantTracking: false
                 )
                 let item = try PlayerController.audioItem(
                     id: track.id, videoId: track.id, upload: track.isUpload, stream: stream, chooser: chooser, quality: quality, signedIn: signedIn,
                     local: false
                 )
+                // Started after resolve succeeds so failed resolves don't fetch covers, alongside audio so the slot frees sooner
+                let artwork = track.thumbnail.map { art in Task { await ImagePipeline.shared.keep(art, in: folder) } }
+                defer { artwork?.cancel() }
                 try await audio.download(item, progress: report)
-                await artwork.value
+                await artwork?.value
                 try Task.checkCancellation()
                 // Saved without the signed URL, the client's headers or SABR's, which the file never needs.
                 stream.url = audio.file(for: item.cacheKey)
                 stream.headers = [:]
                 stream.sabr = nil
-                return stream
+                return (stream, false)
             }
             self?.finished(track, serial, result)
         }
@@ -611,13 +642,17 @@ import YTMCore
         box.fraction = fraction
     }
 
-    private func finished(_ track: Track, _ serial: Int, _ result: Result<ResolvedStream, any Error>) {
+    private func finished(_ track: Track, _ serial: Int, _ result: Result<(stream: ResolvedStream, adopted: Bool), any Error>) {
         guard active[track.id]?.serial == serial else { return }
         active[track.id] = nil
         setProgress(nil, for: track.id)
         switch result {
-        case .success(let stream):
-            recordDownloadedSong(DownloadedSong(track: track, stream: stream, added: .now), for: track.id)
+        case .success(let outcome):
+            recordDownloadedSong(DownloadedSong(track: track, stream: outcome.stream, added: .now), for: track.id)
+            // Adopted copies free their download slot right away, queueing their cover through the tracked artwork path
+            if outcome.adopted, wantedIDs.contains(track.id), let art = track.thumbnail {
+                collectionArtworkDue.insert(art)
+            }
             if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveNow() } }
             // Kept with the download, so it skips offline too
             lyrics.player?.fetchSegments(for: track)
@@ -730,15 +765,26 @@ import YTMCore
         }
     }
 
+    private struct NetworkPath: Equatable, Sendable {
+        let online: Bool
+        let metered: Bool
+        let constrained: Bool
+    }
+
     private func watchNetwork() {
         guard watchesNetwork, monitor == nil else { return }
         let monitor = NWPathMonitor()
         self.monitor = monitor
-        let (paths, sink) = AsyncStream.makeStream(
-            of: (online: Bool, metered: Bool, constrained: Bool).self, bufferingPolicy: .bufferingNewest(1)
-        )
-        monitor.pathUpdateHandler = {
-            sink.yield((online: $0.status == .satisfied, metered: $0.isExpensive, constrained: $0.isConstrained))
+        let (paths, sink) = AsyncStream.makeStream(of: NetworkPath.self, bufferingPolicy: .bufferingNewest(1))
+        let last = Mutex<NetworkPath?>(nil)
+        monitor.pathUpdateHandler = { path in
+            let next = NetworkPath(online: path.status == .satisfied, metered: path.isExpensive, constrained: path.isConstrained)
+            let changed = last.withLock { previous in
+                if previous == next { return false }
+                previous = next
+                return true
+            }
+            if changed { sink.yield(next) }
         }
         monitor.start(queue: DispatchQueue(label: "Lily.Downloads.network", qos: .utility))
         watching = Task { [weak self] in
@@ -787,6 +833,7 @@ import YTMCore
             collectionArtworkGeneration += 1
             collectionArtworkTask?.cancel()
             collectionArtworkTask = nil
+            collectionArtworkActive.removeAll()
             refreshing?.cancel()
             refreshing = nil
             return

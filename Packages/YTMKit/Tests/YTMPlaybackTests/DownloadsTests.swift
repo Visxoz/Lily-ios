@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Observation
 import Testing
 import YTMAudio
@@ -556,5 +557,90 @@ struct DownloadsTests {
         #expect(rig.player.downloads.collectionSynced[.album("MPRE1")] == nil, "immutable albums skip collectionSynced")
         rig.player.downloads.remove(.album("MPRE1"))
         #expect(rig.player.downloads.collectionSynced.isEmpty)
+    }
+
+    @Test func dailyRefreshSyncsPlaylistsAndSkipsUnchangedAlbumArtwork() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let albumArt = "https://lh3.googleusercontent.com/album-art=w544-h544"
+        downloads.index.collections = [
+            DownloadedCollection(route: .album("ALB1"), title: "Album", subtitle: "", thumbnail: albumArt, tracks: songs("a")),
+            DownloadedCollection(route: .playlist("PL1"), title: "List 1", subtitle: "", thumbnail: nil, tracks: songs("b")),
+            DownloadedCollection(route: .playlist("PL2"), title: "List 2", subtitle: "", thumbnail: nil, tracks: songs("c")),
+        ]
+        downloads.collectionArtworkDue.removeAll()
+        rig.music.set {
+            $0.radios["PL1"] = songs("b", "b2")
+            $0.radios["PL2"] = songs("c", "c2")
+        }
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+
+        #expect(downloads.index.collections.first { $0.route == .playlist("PL1") }?.tracks.map(\.id) == ["b", "b2"])
+        #expect(downloads.index.collections.first { $0.route == .playlist("PL2") }?.tracks.map(\.id) == ["c", "c2"])
+        #expect(!downloads.collectionArtworkDue.contains(albumArt), "unchanged album thumbnail is not re-queued on playlist sync")
+    }
+
+    @Test func removeAllCancelsInFlightRefresh() async throws {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        rig.settings.value.smartDownloads = true
+        rig.history.record(song("a"))
+        rig.music.set {
+            $0.radios["a"] = songs("b", "c")
+            $0.held = ["radio a"]
+        }
+        defer { rig.music.release("radio a") }
+        downloads.refreshIfDue()
+        let refreshTask = try #require(downloads.refreshing)
+        for _ in 0..<1000 {
+            guard !rig.music.calls.contains("radio a") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(rig.music.calls.contains("radio a"))
+        downloads.removeAll()
+        #expect(downloads.refreshing == nil)
+        #expect(refreshTask.isCancelled)
+        rig.music.release("radio a")
+        await refreshTask.value
+        #expect(downloads.index.smart.isEmpty)
+        #expect(downloads.index.smartRefreshed == nil)
+    }
+
+    @Test func playCacheAdoptionQueuesTrackedArtworkAndCancelsOnRemove() async throws {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let art = "https://lh3.googleusercontent.com/adopted-art=w544-h544"
+        var track = song("a")
+        track.thumbnail = art
+        var stream = FakeMusic.stream("a")
+        stream.asked = StreamAsk(quality: .normal, premiumPath: false)
+        rig.audio.cached["a-251"] = try JSONEncoder().encode(stream)
+        downloads.adoptCached = { key, length in key == "a-251" && length == 1000 }
+
+        let (startedArt, markStartedArt) = AsyncStream.makeStream(of: [String].self)
+        let (cancelledArt, markCancelledArt) = AsyncStream.makeStream(of: Void.self)
+        let seenCovers = Mutex<[String]>([])
+        downloads.keepCoversHook = { covers, _ in
+            seenCovers.withLock { $0.append(contentsOf: covers) }
+            markStartedArt.yield(covers)
+            try? await Task.sleep(for: .seconds(60))
+            if Task.isCancelled { markCancelledArt.yield() }
+            return []
+        }
+
+        downloads.download(track)
+        var startIter = startedArt.makeAsyncIterator()
+        let asked = await startIter.next()
+        #expect(asked == [art], "play-cache adoption routes artwork through the tracked artwork task")
+        #expect(downloads.collectionArtworkTask != nil)
+
+        downloads.remove(track)
+        var cancelIter = cancelledArt.makeAsyncIterator()
+        _ = await cancelIter.next()
+        #expect(downloads.collectionArtworkTask == nil)
+        #expect(downloads.collectionArtworkDue.isEmpty)
+        let covers = seenCovers.withLock(\.self)
+        #expect(covers == [art])
     }
 }

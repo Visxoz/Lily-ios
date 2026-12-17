@@ -55,6 +55,8 @@ public struct MotionClip: Sendable {
     public internal(set) var playbackSpeed = 1.0
     /// Bumped each time a song is shown, retries too, so the same one again, as on repeat, is seen
     public internal(set) var presentations = 0
+    /// Bumped each time a play is recorded, including Previous restarts, so History never serves a stale copy
+    public internal(set) var historyPlays: UInt64 = 0
     /// The playing song's lyrics. They load while `showsLyrics` is set.
     public internal(set) var lyrics = LyricsState.idle
     /// Set while lyrics are on screen, so they load for each song.
@@ -349,6 +351,7 @@ public struct MotionClip: Sendable {
             music: music, chooser: chooser, settings: settings, history: history, store: store, toasts: toastSink, playAudio: audio
         )
         downloads.lyrics.player = self
+        recorder.onRecord = { [weak self] in self?.historyPlays &+= 1 }
         if system {
             nowPlaying = NowPlayingCenter(player: self)
             audioSession = AudioSessionController(player: self)
@@ -380,6 +383,7 @@ public struct MotionClip: Sendable {
         }
         for ahead in lyricsAhead.values { ahead.task.cancel() }
         for lookup in aiTagLookups.values { lookup.task.cancel() }
+        for task in skipping.asking.values { task.cancel() }
         toastSink.finish()
         segmentSkipSink.finish()
     }
@@ -589,7 +593,7 @@ public struct MotionClip: Sendable {
         let loudness = -Float(stream.levelledLoudnessDb ?? 0)
         // The client of the URL last given, cut off should its fresh one be refused too.
         let client = OSAllocatedUnfairLock(initialState: stream.client)
-        return AudioItem(
+        var item = AudioItem(
             id: id, url: stream.url, headers: stream.headers, contentLength: stream.contentLength,
             cacheKey: DownloadedSong.key(videoId: videoId, itag: stream.itag), loudnessDB: loudness,
             refresh: { again in
@@ -613,6 +617,10 @@ public struct MotionClip: Sendable {
             analyses: analyses,
             analysed: analysed
         )
+        if !local, !upload, stream.sabr == nil {
+            item.transfers = chooser.transfers(signedIn: signedIn, quality: quality)
+        }
+        return item
     }
 
     private nonisolated static let otherFile = YTMError(.unplayable, String(localized: "YouTube offered a different file partway through the song."))

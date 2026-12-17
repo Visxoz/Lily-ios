@@ -212,4 +212,33 @@ struct StreamChooserTests {
         rig.player.apply(rig.settings.value)
         #expect(await StreamChooser.readRecheck(from: file) == nil, "upgrade to High clears persisted recheck")
     }
+
+    @Test func freeDoesNotAskWebClientsTwiceWhenPremiumAlreadyFailed() async {
+        let music = FakeMusic()
+        music.set {
+            $0.premiumFails = true
+            $0.refused = ["x"]
+        }
+        let chooser = StreamChooser(music: music)
+        for _ in 0..<2 {
+            await #expect(throws: YTMError(.unavailable, "Video unavailable")) {
+                try await chooser.resolve(videoId: "x", wantPremium: true, signedIn: true, quality: .high)
+            }
+        }
+        #expect(
+            music.calls == ["premium x", "suspect", "stream x", "premium x", "suspect", "stream x"],
+            "skips duplicate web fallback after premium failed, and does not cache a permanent refusal"
+        )
+
+        music.set {
+            $0.calls = []
+            $0.premiumFails = false
+            $0.playerUnprepared = true
+            $0.refused = ["y"]
+        }
+        await #expect(throws: YTMError(.unavailable, "Video unavailable")) {
+            try await chooser.resolve(videoId: "y", wantPremium: true, signedIn: true, quality: .high)
+        }
+        #expect(music.calls == ["premium y", "stream y"], "skips duplicate web fallback when player was unprepared")
+    }
 }

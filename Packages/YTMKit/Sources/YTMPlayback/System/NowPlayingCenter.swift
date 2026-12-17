@@ -46,12 +46,18 @@ import AppKit
     var nowPlayingVisible = false
     /// Settle delay before starting eager motion downloads, so rapid skipping downloads nothing
     var motionSettleDelay = Duration.milliseconds(1500)
-    /// Counts runs of `showMotion`, so a lapse left from an earlier one does nothing
+    /// A song or sign-in change retires lazy requests, opening Now Playing keeps them
     var motionRun: UInt64 = 0
     /// Each lock-screen shape's clip by name, published with its handlers and wanted for the song, so a clip both share plays on
     var motionHandlers: [MotionShape: (id: String, handlers: MotionHandlers)] = [:]
     var motionWanted: [MotionShape: String] = [:]
     var published: (elapsed: Double, rate: Double, at: ContinuousClock.Instant)?
+    /// True once `metadata` has changed since the last XPC publish, so `setPlayback` writes it out
+    var metadataDirty = false
+    /// Counts `nowPlayingInfo` publishes so tests can verify XPC deduplication without talking to MediaPlayer
+    var publishCount = 0
+    /// Coalesces artwork and motion metadata updates landing in the same run-loop turn
+    private var republishTask: Task<Void, Never>?
     /// The system runs the position on at this rate, times stay in the song's own
     var speed = 1.0
 
@@ -107,6 +113,12 @@ import AppKit
         artwork?.cancel()
         motion?.cancel()
         motionLapse?.cancel()
+        republishTask?.cancel()
+    }
+
+    /// Caps lock-screen artwork to card size in Low Data Mode while reusing any full-size copy already in memory
+    func preferredArtworkEdge(requested: Int = ImagePipeline.playerEdge) -> Int {
+        player?.downloads.constrained == true ? min(requested, ImagePipeline.cardEdge) : requested
     }
 
     func show(
@@ -115,9 +127,12 @@ import AppKit
     ) {
         artwork?.cancel()
         artwork = nil
+        republishTask?.cancel()
+        republishTask = nil
         artworkLoaded = false
         trackID = track.id
         published = nil
+        metadataDirty = true
         var next: [String: Any] = [:]
         next.reserveCapacity(10)
         for (_, key) in Self.motionKeys {
@@ -132,15 +147,13 @@ import AppKit
         setDuration(duration)
         showMotion(of: track, animatedArt, fetching: fetching, deferring: deferring)
         guard let url = track.thumbnail else { return }
-        if let cached = cachedArtwork, cached.url == url, cached.loaded, cached.edge >= maxArtworkEdge {
+        let targetEdge = preferredArtworkEdge(requested: maxArtworkEdge)
+        if let cached = cachedArtwork, cached.url == url, cached.loaded, cached.edge >= targetEdge {
             metadata[MPMediaItemPropertyArtwork] = cached.item
             artworkLoaded = true
             return
-        } else if let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: maxArtworkEdge) {
-            let item = Self.artwork(image)
-            metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, maxArtworkEdge, true, item)
-            artworkLoaded = true
+        } else if let image = ImagePipeline.shared.cachedImage(for: url, atLeast: targetEdge, orSmaller: false) {
+            applyArtwork(image, url: url, edge: targetEdge, publish: false)
             return
         } else if let cached = cachedArtwork, cached.url == url {
             metadata[MPMediaItemPropertyArtwork] = cached.item
@@ -150,13 +163,15 @@ import AppKit
             metadata[MPMediaItemPropertyArtwork] = item
             cachedArtwork = (url, ImagePipeline.smallEdge, false, item)
         }
-        if fetching { fetchArtwork(for: track, checkCache: false, maxEdge: maxArtworkEdge) }
+        if fetching { fetchArtwork(for: track, checkCache: false, maxEdge: targetEdge) }
     }
 
     /// Drops lock screen metadata, artwork and motion tasks when returning to an empty queue
     func clear() {
         artwork?.cancel()
         artwork = nil
+        republishTask?.cancel()
+        republishTask = nil
         artworkLoaded = false
         motion?.cancel()
         motion = nil
@@ -173,6 +188,7 @@ import AppKit
         trackID = nil
         metadata = [:]
         published = nil
+        metadataDirty = false
         player?.motionClip = nil
         setRating(.none, enabled: false)
         guard publishToSystem else { return }
@@ -189,52 +205,86 @@ import AppKit
 
     func fetchArtwork(for track: Track, checkCache: Bool = true, maxEdge: Int = ImagePipeline.playerEdge) {
         guard !artworkLoaded, let url = track.thumbnail else { return }
-        if checkCache, let image = ImagePipeline.shared.cachedImage(for: url, pixelEdge: maxEdge) {
-            let item = Self.artwork(image)
-            metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, maxEdge, true, item)
-            artworkLoaded = true
-            republish()
+        let targetEdge = preferredArtworkEdge(requested: maxEdge)
+        if checkCache, let image = ImagePipeline.shared.cachedImage(for: url, atLeast: targetEdge, orSmaller: false) {
+            applyArtwork(image, url: url, edge: targetEdge, publish: true)
             return
         }
         let id = track.id
         artwork?.cancel()
         artwork = Task { [weak self] in
-            guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: maxEdge),
+            guard let image = await ImagePipeline.shared.image(for: url, pixelEdge: targetEdge),
                   let self, !Task.isCancelled, trackID == id else { return }
-            let item = Self.artwork(image)
-            metadata[MPMediaItemPropertyArtwork] = item
-            cachedArtwork = (url, maxEdge, true, item)
-            artworkLoaded = true
+            applyArtwork(image, url: url, edge: targetEdge, publish: true)
+        }
+    }
+
+    private func applyArtwork(_ image: CGImage, url: String, edge: Int, publish: Bool) {
+        let item = Self.artwork(image)
+        metadata[MPMediaItemPropertyArtwork] = item
+        cachedArtwork = (url, max(edge, max(image.width, image.height)), true, item)
+        artworkLoaded = true
+        if publish { markMetadataDirty() }
+    }
+
+    func markMetadataDirty(publish: Bool = true) {
+        metadataDirty = true
+        if publish { scheduleRepublish() }
+    }
+
+    /// Coalesces artwork and motion metadata updates landing on the same run-loop turn into one XPC publish
+    func scheduleRepublish() {
+        guard published != nil, republishTask == nil else { return }
+        republishTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            republishTask = nil
+            guard metadataDirty, published != nil else { return }
             republish()
         }
     }
 
     /// A new dictionary restarts the system's reckoning from its elapsed time, which must be brought up to now
     func republish() {
-        guard publishToSystem else { return }
+        republishTask?.cancel()
+        republishTask = nil
+        guard trackID != nil else { return }
         if let published {
-            let elapsed = reckoned(published)
-            metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(elapsed, 0)
+            let elapsed = max(reckoned(published), 0)
+            metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
             self.published = (elapsed, published.rate, .now)
         }
+        metadataDirty = false
+        publishCount += 1
+        guard publishToSystem else { return }
         info.nowPlayingInfo = metadata
     }
 
     func setDuration(_ duration: Double) {
-        metadata[MPMediaItemPropertyPlaybackDuration] = duration > 0 ? duration : nil
+        let value: Double? = duration > 0 ? duration : nil
+        guard (metadata[MPMediaItemPropertyPlaybackDuration] as? Double) != value else { return }
+        metadata[MPMediaItemPropertyPlaybackDuration] = value
+        markMetadataDirty()
     }
 
     /// `playing` sets the play button, `advancing` (not loading or stalled) lets the system run the position on
     func setPlayback(playing: Bool, advancing: Bool, elapsed: Double) {
         guard trackID != nil else { return }
         let rate = advancing ? speed : 0
-        metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(elapsed, 0)
+        let clamped = max(elapsed, 0)
+        let state: MPNowPlayingPlaybackState = playing ? .playing : .paused
+        if !metadataDirty, let published, published.rate == rate, abs(reckoned(published) - clamped) < 0.1 {
+            if publishToSystem, info.playbackState != state { info.playbackState = state }
+            return
+        }
+        republishTask?.cancel()
+        republishTask = nil
+        metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clamped
         metadata[MPNowPlayingInfoPropertyPlaybackRate] = rate
-        published = (elapsed, rate, .now)
+        published = (clamped, rate, .now)
+        metadataDirty = false
+        publishCount += 1
         guard publishToSystem else { return }
         info.nowPlayingInfo = metadata
-        let state: MPNowPlayingPlaybackState = playing ? .playing : .paused
         if info.playbackState != state { info.playbackState = state }
     }
 

@@ -27,6 +27,8 @@ import YTMCore
     var heardSeconds: Double { scrobbler.heardSeconds }
     /// Set while Replay's soundtrack plays, so none of it reaches history, Replay, YouTube or scrobblers
     var suspended = false
+    /// Fires whenever a play is recorded so History invalidates its short-lived cache
+    var onRecord: (() -> Void)?
 
     init(history: LocalHistory, replay: ReplayStore, settings: SettingsStore, music: any MusicService, scrobbling: [any Scrobbling], lastFM: any Loving) {
         self.history = history
@@ -64,9 +66,14 @@ import YTMCore
 
     /// `reportToYouTube` adds the song to the account's history so recommendations and Listen again follow, false while history is paused, so only scrobbling hears of it
     /// The last play's time goes first, as gapless, repeat and restart never stop
+    /// Sub-second watch-time pings are dropped when moving on to another track, avoiding request storms on skips
+    private static let minimumSkipWatchSeconds = 1.0
+
     func record(_ track: Track, reportToYouTube: Bool, paused: Bool, onScreen: Bool) {
         guard !suspended else { return }
-        flushWatch(.last, paused: paused, reporting: reportToYouTube, onScreen: onScreen)
+        onRecord?()
+        let sendFinal = reportToYouTube && (watch?.hasSent == true || (watch?.watchedSeconds ?? 0) >= Self.minimumSkipWatchSeconds)
+        flushWatch(.last, paused: paused, reporting: sendFinal, onScreen: onScreen)
         kept = !settings.value.historyPaused
         if kept { history.record(track) }
         scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter), scrobblePercent: settings.value.scrobblePercent)

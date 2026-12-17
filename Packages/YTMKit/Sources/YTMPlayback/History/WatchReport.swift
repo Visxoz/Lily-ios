@@ -18,6 +18,10 @@ struct WatchReport {
     /// Where they go, once the play's report is answered.
     private var ping: WatchTime?
     private var sent = 0
+    /// True once at least one watch-time ping has gone out for this play
+    var hasSent: Bool { sent > 0 }
+    /// Heard seconds waiting in `stretches` for the next ping
+    var watchedSeconds: Double { stretches.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) } }
     /// Since `started`.
     private var nextAt = Duration.zero
     /// Heard since the last ping, in song seconds.

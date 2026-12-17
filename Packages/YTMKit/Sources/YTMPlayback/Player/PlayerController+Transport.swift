@@ -649,6 +649,7 @@ extension PlayerController {
         cancelAfterStart()
         cancelPrefetchNext()
         cancelPrefetchLyrics()
+        cancelStaleSegmentFetches(keepPlayback: false)
         markersLoad?.cancel()
         markersLoad = nil
         if markers == nil { markersFor = nil }

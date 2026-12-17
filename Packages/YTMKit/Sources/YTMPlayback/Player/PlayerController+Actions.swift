@@ -4,6 +4,11 @@ import YTMCore
 
 /// Starting playback from pages, cards and menus, and the radios that carry a queue on.
 extension PlayerController {
+    /// The page and queue can share batches even when one gets well ahead of the other
+    public typealias PlaylistStep = @Sendable (Page) async throws -> (page: Page, whole: Bool)
+    /// A miss leaves the artist's lighter song lookup to the player
+    public typealias CardPage = @MainActor @Sendable () async throws -> Page?
+
     /// Plays from `index`, or with nil from a random track when shuffling and the first when not. `shuffle`, as a
     /// Shuffle button, turns shuffle on first. Answers whether anything played.
     @discardableResult
@@ -34,7 +39,9 @@ extension PlayerController {
 
     /// Plays the section from `index` (or a radio for `.radio`), appending later batches from `rest` without listened
     /// episodes when `hidingListened`
-    public func play(_ section: TrackSection, at index: Int, rest: Page? = nil, hidingListened: Bool = false) {
+    public func play(
+        _ section: TrackSection, at index: Int, rest: Page? = nil, hidingListened: Bool = false, read: PlaylistStep? = nil
+    ) {
         guard section.tracks.indices.contains(index) else { return }
         // Tapping a song keeps the queue, it goes in after the one playing and plays now
         if settings.value.tapKeepsQueue, let current = queue.currentIndex {
@@ -43,18 +50,19 @@ extension PlayerController {
         }
         switch section.mode {
         case .section:
-            if play(section.tracks, startAt: index), let rest { continuePlaylist(rest, hidingListened: hidingListened) }
+            if play(section.tracks, startAt: index), let rest {
+                continuePlaylist(rest, hidingListened: hidingListened, read: read ?? music.loadStep)
+            }
         case .radio: startRadio(from: section.tracks[index])
         }
     }
 
-    /// Album, playlist or uploaded artist from its first page, the rest joining as it arrives, `whole` given it once
-    /// every batch has, a download when YouTube can't load it
+    /// A card's first page starts playing as soon as it arrives. Its reader can share each later batch
+    /// with the screen, and `whole` only sees the finished playlist.
     public func play(
-        _ card: Card, page: (@MainActor @Sendable () async throws -> Page)? = nil,
+        _ card: Card, page: CardPage? = nil, read: PlaylistStep? = nil,
         whole: (@MainActor @Sendable (Page) -> Void)? = nil
     ) async {
-        let local = card.route.flatMap(downloads.page(for:))
         switch card.kind {
         case .song:
             if let track = card.track { startRadio(from: track) }
@@ -62,36 +70,35 @@ extension PlayerController {
         case .album, .playlist, .podcast,
              .artist where card.route?.isUpload == true:
             guard let route = card.route else { return }
+            let local = downloads.page(for: route)
             let music = music
             await playPlaylist({
                 do {
-                    if let page { return try await page() }
+                    if let found = try await page?() { return found }
+                    try Task.checkCancellation()
                     return try await music.page(route, sorts: [:])
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
                     if let local { return local } else { throw error }
                 }
-            }, whole: whole)
+            }, read: read, whole: whole)
         case .artist:
-            let music = music
-            await load({ try await music.tracks(of: card) }) { $0.play($1) }
+            await loadTracks(of: card, page: page) { $0.play($1) }
         case .genre:
             break
         }
     }
 
-    /// An album's radio starts from the first song of `page` when given, as `play(_:page:whole:)`.
-    public func startRadio(from card: Card, page: (@MainActor @Sendable () async throws -> Page)? = nil) async {
+    /// An album or artist's radio starts from the first song on its page
+    public func startRadio(from card: Card, page: CardPage? = nil) async {
         switch card.kind {
         case .playlist:
             if card.seedsRadio { await startRadio(playlistId: YTMusic.radioId(forPlaylist: card.id)) }
         case .song:
             if let track = card.track { startRadio(from: track) }
         case .album, .artist:
-            let music = music
-            await load({
-                if card.kind == .album, let page { return try await page().headerTracks }
-                return try await music.tracks(of: card)
-            }) { player, tracks in
+            await loadTracks(of: card, page: page) { player, tracks in
                 if let first = tracks.first {
                     player.startRadio(from: first)
                 } else {
@@ -103,12 +110,25 @@ extension PlayerController {
         }
     }
 
+    /// A fresh page already has the songs, so there's no need to ask YouTube again
+    private func loadTracks(
+        of card: Card, page: CardPage?,
+        then play: @escaping @MainActor (PlayerController, [Track]) -> Void
+    ) async {
+        let music = music
+        await load({
+            if let found = try await page?() { return found.headerTracks }
+            try Task.checkCancellation()
+            return try await music.tracks(of: card)
+        }, then: play)
+    }
+
     /// A partly loaded track page plays from the page, shuffled with Shuffle, and adds the rest as it arrives, a
     /// whole page's Shuffle plays its shuffle playlist when it has one
-    public func play(_ page: Page, shuffle: Bool = false) async {
+    public func play(_ page: Page, shuffle: Bool = false, read: PlaylistStep? = nil) async {
         let tracks = page.headerTracks
         if case .tracks? = page.more {
-            await playPlaylist({ page }, shuffle: shuffle)
+            await playPlaylist({ page }, shuffle: shuffle, read: read)
             return
         }
         guard shuffle, let playlist = page.header?.shufflePlaylistId else {
@@ -318,10 +338,11 @@ extension PlayerController {
     /// Plays the first page of a playlist and adds the rest as it arrives, a first page by blocked artists alone waiting for
     /// a batch that plays
     private func playPlaylist(
-        _ first: @escaping @Sendable () async throws -> Page, shuffle: Bool = false,
+        _ first: @escaping @Sendable () async throws -> Page, shuffle: Bool = false, read: PlaylistStep? = nil,
         whole: (@MainActor @Sendable (Page) -> Void)? = nil
     ) async {
-        let (music, blocked) = (music, settings.blocked)
+        let read = read ?? music.loadStep
+        let blocked = settings.blocked
         await load({
             var page = try await first()
             // Nil until a batch is waited for
@@ -330,7 +351,7 @@ extension PlayerController {
             var checked = 0
             while case .tracks? = page.more, !page.headerTracks.isEmpty, page.headerTracks.dropFirst(checked).allSatisfy(blocked.has) {
                 checked = page.headerTracks.count
-                let step = try await music.loadStep(page)
+                let step = try await read(page)
                 page = step.page
                 complete = step.whole
             }
@@ -342,16 +363,17 @@ extension PlayerController {
                 player.say(String(localized: "Couldn't load the rest of this playlist"))
             } else if player.play(page.headerTracks, shuffle: shuffle) {
                 // Every batch came in while waiting
-                if complete == true, page.more == nil { whole?(page) } else { player.continuePlaylist(page, whole: whole) }
+                if complete == true, page.more == nil { whole?(page) } else { player.continuePlaylist(page, read: read, whole: whole) }
             }
         }
     }
 
     /// Adds the rest of a long playlist as each batch arrives, then gives `whole` the playlist unless a batch
     /// failed. Every track but blocked artists' is kept, as a playlist may hold a song twice.
-    func continuePlaylist(_ page: Page, hidingListened: Bool = false, whole: (@MainActor @Sendable (Page) -> Void)? = nil) {
+    private func continuePlaylist(
+        _ page: Page, hidingListened: Bool = false, read: @escaping PlaylistStep, whole: (@MainActor @Sendable (Page) -> Void)? = nil
+    ) {
         guard case .tracks? = page.more, !page.headerTracks.isEmpty else { return }
-        let music = music
         // Its own task, so another queue, or clearing what is up next, drops the batches still to come, and nothing
         // else.
         continuing?.cancel()
@@ -360,7 +382,7 @@ extension PlayerController {
             var shown = page.headerTracks.count
             var complete = true
             while case .tracks? = page.more {
-                guard let step = try? await music.loadStep(page), !Task.isCancelled, let self else { return }
+                guard let step = try? await read(page), !Task.isCancelled, let self else { return }
                 page = step.page
                 complete = complete && step.whole
                 let all = page.headerTracks
@@ -387,6 +409,8 @@ extension PlayerController {
             switch result {
             case .success(let value):
                 play(self, value)
+            case .failure(is CancellationError):
+                break
             case .failure(let error):
                 let reason = sentence(for: error)
                 say(radio ? String(localized: "Couldn't start the radio: \(reason)") : String(localized: "Couldn't load: \(reason)"))

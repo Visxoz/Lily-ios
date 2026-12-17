@@ -11,8 +11,11 @@ private final class FakeMotionLoader: MotionLoader {
         var kept: [String: URL] = [:]
         var downloadable: [String: URL] = [:]
         var held: Set<String> = []
-        var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+        var waiting: [String: [UInt64: CheckedContinuation<Void, Never>]] = [:]
+        var nextWaitID: UInt64 = 0
+        var cancelled: Set<String> = []
         var calls: [String] = []
+        var localStillCalls: [String] = []
     }
 
     let state = Mutex(State())
@@ -36,20 +39,36 @@ private final class FakeMotionLoader: MotionLoader {
     func release(_ key: String) {
         let waiting = state.withLock { state in
             state.held.remove(key)
-            return state.waiting.removeValue(forKey: key) ?? []
+            return state.waiting.removeValue(forKey: key).map { Array($0.values) } ?? []
         }
         for continuation in waiting { continuation.resume() }
     }
 
     private func waitWhileHeld(_ key: String) async {
         guard state.withLock({ $0.held.contains(key) }) else { return }
-        await withCheckedContinuation { continuation in
-            let wait = state.withLock { state in
-                guard state.held.contains(key) else { return false }
-                state.waiting[key, default: []].append(continuation)
-                return true
+        let id = state.withLock { state -> UInt64 in
+            let id = state.nextWaitID
+            state.nextWaitID &+= 1
+            return id
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let wait = state.withLock { state -> Bool in
+                    guard !Task.isCancelled, state.held.contains(key) else {
+                        if Task.isCancelled { state.cancelled.insert(key) }
+                        return false
+                    }
+                    state.waiting[key, default: [:]][id] = continuation
+                    return true
+                }
+                if !wait { continuation.resume() }
             }
-            if !wait { continuation.resume() }
+        } onCancel: {
+            let waiting = state.withLock { state -> CheckedContinuation<Void, Never>? in
+                state.cancelled.insert(key)
+                return state.waiting[key]?.removeValue(forKey: id)
+            }
+            waiting?.resume()
         }
     }
 
@@ -86,8 +105,16 @@ private final class FakeMotionLoader: MotionLoader {
 
     func still(_ source: MotionSource, fetching: Bool, cellular: Bool) async -> CGImage? {
         let kept = state.withLock { state -> Bool in
-            if fetching { state.calls.append("still-net \(source.name)") }
+            if fetching {
+                state.calls.append("still-net \(source.name)")
+            } else {
+                state.localStillCalls.append(source.name)
+            }
             return state.kept[source.name] != nil
+        }
+        if fetching {
+            await waitWhileHeld("still \(source.name)")
+            guard !Task.isCancelled else { return nil }
         }
         return kept || fetching ? sampleFrame : nil
     }
@@ -103,6 +130,14 @@ struct NowPlayingMotionTests {
         rig.player.nowPlaying = center
         if visible { rig.player.setNowPlayingVisible(true) }
         return (rig, center, loader)
+    }
+
+    /// The fake loader only reports progress through its state, so poll it briefly instead of guessing a delay
+    private func waitUntil(_ ready: () -> Bool) async {
+        for _ in 0..<1000 {
+            if ready() { return }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
     }
 
     @Test func backgroundPlaybackNeverEagerlyDownloadsSquareOrTallClipsOrStills() async throws {
@@ -130,6 +165,66 @@ struct NowPlayingMotionTests {
         let cached = await center.motionHandlers[.square]?.handlers.video()
         #expect(cached == squareURL)
         #expect(loader.calls == ["video ALB-square"])
+    }
+
+    @Test func motionExpiryOnlyRunsWhileAnOldCoverNeedsChecking() async throws {
+        let (_, center, loader) = try await makeCenter()
+        center.showMotion(of: song("a", album: "A"), .on)
+        #expect(center.motionLapse == nil)
+        await center.motion?.value
+
+        center.motionSettleDelay = .seconds(30)
+        center.showMotion(of: song("b", album: "B"), .on)
+        let expiry = try #require(center.motionLapse)
+        await waitUntil { center.motionLocalDone }
+        #expect(center.motionLocalDone && center.motion != nil)
+        #expect(expiry.isCancelled && center.motionLapse == nil)
+        #expect(center.motionHandlers.isEmpty && loader.calls.isEmpty)
+        center.clear()
+    }
+
+    @Test(arguments: MotionShape.allCases)
+    func sameAlbumSkipRefreshesLazyRequestsWithoutDownloading(_ shape: MotionShape) async throws {
+        let (_, center, loader) = try await makeCenter()
+        let name = "ALB-\(shape.rawValue)"
+        let file = URL(filePath: "/tmp/\(name).mp4")
+        loader.set { $0.downloadable[name] = file }
+        center.show(song("a", album: "ALB"), duration: 200, animatedArt: .on)
+        await center.motion?.value
+        let old = try #require(center.motionHandlers[shape]?.handlers)
+
+        let next = song("b", album: "ALB")
+        center.show(next, duration: 200, animatedArt: .on, fetching: false, deferring: true)
+        await center.motion?.value
+        #expect(await old.video() == nil)
+        center.fetchArtworkAndMotion(for: next, animatedArt: .on)
+        await center.motion?.value
+        let current = try #require(center.motionHandlers[shape]?.handlers)
+        #expect(await old.preview() == nil)
+        #expect(loader.calls.isEmpty)
+        #expect(await current.preview() != nil)
+        #expect(await current.video() == file)
+        #expect(loader.calls == ["video \(name)"])
+    }
+
+    @Test func signingOutAndClearingRetireLazyRequestsEvenWhenTheSongReturns() async throws {
+        let (_, center, loader) = try await makeCenter()
+        let track = song("a", album: "ALB")
+        loader.set { $0.spotify = true }
+        center.show(track, duration: 200, animatedArt: .on)
+        await center.motion?.value
+        let canvas = try #require(center.motionHandlers[.tall]?.handlers)
+        loader.set { $0.spotify = false }
+        center.showMotion(of: track, .on, again: true)
+        await center.motion?.value
+        #expect(await canvas.video() == nil)
+        #expect(center.motionHandlers[.tall]?.id == "ALB-tall")
+        let square = try #require(center.motionHandlers[.square]?.handlers)
+        center.clear()
+        center.show(track, duration: 200, animatedArt: .on)
+        await center.motion?.value
+        #expect(await square.preview() == nil)
+        #expect(loader.calls.isEmpty)
     }
 
     @Test func visibleNowPlayingEagerlyFetchesTallOnlyAndKeepsSquareLazy() async throws {
@@ -192,10 +287,7 @@ struct NowPlayingMotionTests {
         }
         let track = song("a", album: "ALB")
         await rig.play([track])
-        for _ in 0..<1000 {
-            guard !loader.calls.contains("video ALB-tall") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        await waitUntil { loader.calls.contains("video ALB-tall") }
         #expect(loader.calls.contains("video ALB-tall"))
         #expect(rig.player.motionClip?.file == nil, "eager tall download still in flight")
         #expect(center.motionHandlers[.square] == nil, "square not yet published while tall was downloading")
@@ -265,11 +357,9 @@ struct NowPlayingMotionTests {
         await center.motion?.value
         let midFlightC = try #require(center.motionHandlers[.tall]?.handlers)
         let request = Task { await midFlightC.video() }
-        for _ in 0..<1000 {
-            guard !loader.calls.contains("source-net tall c") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        await waitUntil { loader.calls.contains("source-net tall c") }
         center.show(trackB, duration: 200, animatedArt: .on, fetching: true)
+        loader.set { $0.kept["C-tall"] = tallC }
         loader.release("source tall c")
         #expect(await request.value == nil)
         #expect(!loader.calls.contains("video C-tall"), "aborted before video download after track changed mid-resolve")
@@ -306,14 +396,121 @@ struct NowPlayingMotionTests {
             $0.held = ["video B-tall"]
         }
         await rig.play([song("b", album: "B")])
-        for _ in 0..<1000 {
-            guard !loader.calls.contains("video B-tall") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        await waitUntil { loader.calls.contains("video B-tall") }
         let inFlight = try #require(center.motion)
         rig.player.stop()
         #expect(inFlight.isCancelled, "stop cancels in-flight motion task")
         #expect(center.motion == nil && rig.player.motionClip == nil)
         loader.release("video B-tall")
+    }
+
+    @Test func eagerTallLaunchesVideoConcurrentlyWithPreviewStill() async throws {
+        let (rig, center, loader) = try await makeCenter(visible: true)
+        let tallURL = URL(filePath: "/tmp/PAR-tall.mp4")
+        loader.set {
+            $0.downloadable["PAR-tall"] = tallURL
+            $0.held = ["still PAR-tall", "video PAR-tall"]
+        }
+        center.showMotion(of: song("p", album: "PAR"), .on, fetching: true)
+        await waitUntil { loader.calls.contains("video PAR-tall") && loader.calls.contains("still-net PAR-tall") }
+        #expect(loader.calls.contains("video PAR-tall"), "video starts concurrently without waiting for the still")
+        #expect(loader.calls.contains("still-net PAR-tall"))
+
+        // Publishing the still settles Now Playing immediately while video keeps downloading
+        loader.release("still PAR-tall")
+        await waitUntil { rig.player.motionClip != nil }
+        #expect(rig.player.motionClip?.id == "PAR-tall" && rig.player.motionClip?.file == nil)
+
+        loader.release("video PAR-tall")
+        await center.motion?.value
+        #expect(rig.player.motionClip?.file == tallURL)
+    }
+
+    @Test func fastVideoCancelsSlowNetworkStillAndExtractsFrameLocally() async throws {
+        let (rig, center, loader) = try await makeCenter(visible: true)
+        let tallURL = URL(filePath: "/tmp/FAST-tall.mp4")
+        loader.set {
+            $0.downloadable["FAST-tall"] = tallURL
+            $0.held = ["still FAST-tall"]
+        }
+        center.showMotion(of: song("f", album: "FAST"), .on, fetching: true)
+        await center.motion?.value
+
+        let cancelledKeys = loader.state.withLock(\.cancelled)
+        let localStills = loader.state.withLock(\.localStillCalls)
+        #expect(rig.player.motionClip?.file == tallURL)
+        #expect(cancelledKeys.contains("still FAST-tall"), "fast clip cancels slow preview still")
+        #expect(localStills.contains("FAST-tall"), "extracts frame 0 locally from clip")
+    }
+
+    @Test func deduplicatesRedundantPlaybackAndCoalescesMetadataUpdates() async throws {
+        let (rig, center, loader) = try await makeCenter(visible: false)
+        let track = song("a", album: "ALB")
+        center.show(track, duration: 200, animatedArt: .off, fetching: false)
+        #expect(center.publishCount == 0 && center.metadataDirty)
+
+        // First setPlayback writes metadata, and identical calls within 0.1 s are skipped
+        center.setPlayback(playing: true, advancing: true, elapsed: 10)
+        #expect(center.publishCount == 1 && !center.metadataDirty)
+        center.setPlayback(playing: true, advancing: true, elapsed: 10.05)
+        #expect(center.publishCount == 1, "same rate and elapsed within 0.1 s skips XPC publish")
+
+        // Same duration keeps metadata clean, while a new duration marks it dirty and publishes once
+        center.setDuration(200)
+        #expect(!center.metadataDirty)
+        center.setPlayback(playing: true, advancing: true, elapsed: 10.06)
+        #expect(center.publishCount == 1)
+
+        center.setDuration(210)
+        #expect(center.metadataDirty)
+        center.setPlayback(playing: true, advancing: true, elapsed: 10.07)
+        #expect(center.publishCount == 2 && !center.metadataDirty)
+
+        // Rate change or seek > 0.1 s publishes
+        center.setPlayback(playing: false, advancing: false, elapsed: 10.07)
+        #expect(center.publishCount == 3)
+        center.setPlayback(playing: false, advancing: false, elapsed: 10.07)
+        #expect(center.publishCount == 3, "duplicate paused publish skipped")
+        center.setPlayback(playing: false, advancing: false, elapsed: 25)
+        #expect(center.publishCount == 4, "seek past 0.1 s publishes")
+
+        // Duplicate buffering events on PlayerController do not publish redundantly
+        await rig.play([track])
+        let countAfterPlay = center.publishCount
+        rig.player.handle(.buffering(false))
+        #expect(center.publishCount == countAfterPlay, "duplicate buffering(false) guarded")
+        rig.player.handle(.buffering(true))
+        #expect(center.publishCount == countAfterPlay + 1)
+        rig.player.handle(.buffering(true))
+        #expect(center.publishCount == countAfterPlay + 1, "duplicate buffering(true) guarded")
+
+        // applySpeed before sound starts does not publish
+        rig.player.stop()
+        let countAfterStop = center.publishCount
+        rig.settings.value.speed = 1.25
+        rig.player.apply(rig.settings.value)
+        #expect(center.publishCount == countAfterStop, "speed change while stopped skips publish")
+
+        // Motion and artwork updates landing in the same turn coalesce into one republish
+        let artURL = "https://lh3.googleusercontent.com/coalesce=w544-h544"
+        let cover = Track(id: "c", title: "C", album: AlbumRef(id: "CALB", name: "C"), thumbnail: artURL)
+        loader.set { $0.kept["CALB-tall"] = URL(filePath: "/tmp/CALB-tall.mp4") }
+        center.show(cover, duration: 180, animatedArt: .on, fetching: false)
+        await center.motion?.value
+        center.setPlayback(playing: true, advancing: true, elapsed: 0)
+        let beforeCoalesce = center.publishCount
+
+        // Dropping motion and inserting cached artwork in the same turn produces a single republish
+        ImagePipeline.shared.memory.insert(loader.sampleFrame, for: ImagePipeline.key(artURL, ImagePipeline.playerEdge))
+        center.showMotion(of: cover, .off, fetching: false)
+        center.fetchArtwork(for: cover)
+        await rig.yieldToTasks()
+        #expect(center.publishCount == beforeCoalesce + 1, "motion and artwork updates coalesce into one publish")
+
+        // Calling showMotion again with no actual change produces zero publishes
+        let afterCoalesce = center.publishCount
+        center.showMotion(of: cover, .off, fetching: false)
+        await rig.yieldToTasks()
+        #expect(center.publishCount == afterCoalesce, "unchanged motion skips republish")
     }
 }

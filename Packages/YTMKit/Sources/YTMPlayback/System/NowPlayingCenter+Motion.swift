@@ -19,8 +19,14 @@ extension MotionArtwork: MotionLoader {}
 
 /// Nonisolated preview and video callbacks shared by iOS Lock Screen artwork and macOS unit tests
 struct MotionHandlers: Sendable {
+    let lazyRun: UInt64?
     let preview: @Sendable () async -> CGImage?
     let video: @Sendable () async -> URL?
+}
+
+private enum TallFetchOutcome: Sendable {
+    case still(CGImage?)
+    case video(URL?)
 }
 
 extension NowPlayingCenter {
@@ -60,17 +66,18 @@ extension NowPlayingCenter {
         // Opening Now Playing on an already-settled song fetches immediately, skips still wait `motionSettleDelay`
         let delay = upgrading && motionFetched ? .zero : motionSettleDelay
         motion?.cancel()
+        motion = nil
         motionLapse?.cancel()
         motionLapse = nil
         motionFor = wanted
         motionFetched = fetching
         if !upgrading {
+            motionRun += 1
             motionLocalDone = false
             motionTallFetched = false
             motionWanted = [:]
             localSources = [:]
         }
-        motionRun += 1
         guard wanted != nil else {
             keepMotion()
             return
@@ -88,7 +95,7 @@ extension NowPlayingCenter {
         let willFetch = fetching || deferring
         let shapes: [MotionShape] = [.tall, .square].filter { $0 == .tall || supported.contains($0) }
         // Old clips stay a second at most while this song's are found, so none lingers under the wrong song
-        if !upgrading {
+        if !upgrading, !motionHandlers.isEmpty || player?.motionClip != nil {
             motionLapse = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, motionRun == run else { return }
@@ -108,15 +115,14 @@ extension NowPlayingCenter {
                     guard let self, !Task.isCancelled else { return }
                     shown = await runLocalMotion(for: track, shapes: shapes, supported: supported, willFetch: willFetch, cellular: cellular)
                     guard !Task.isCancelled else { return }
-                    if motionRun == run { motionLocalDone = true }
+                    // The local pass has now kept or cleared every old clip
+                    motionLocalDone = true
+                    motionLapse?.cancel()
+                    motionLapse = nil
                 }
             }
             guard let self, !Task.isCancelled else { return }
-            if motionRun == run {
-                motion = nil
-                motionLapse?.cancel()
-                motionLapse = nil
-            }
+            motion = nil
             // None to be had now, as off Wi-Fi, so asking again runs, misses are remembered for the launch
             guard fetching, !shown, motionFor == wanted else { return }
             motionFor = nil
@@ -134,29 +140,30 @@ extension NowPlayingCenter {
         for shape in shapes {
             sources[shape] = await motionLoader.source(shape, for: track, fetching: false, cellular: cellular)
         }
-        let rawSources = sources
         var unsure = false
         if willFetch, nowPlayingVisible, sources[.tall]?.canvas == false {
             unsure = await motionLoader.isSignedInToSpotify
         }
         guard !Task.isCancelled else { return false }
-        localSources = rawSources
+        localSources = sources
         // A Canvas may yet be found, so an Apple cover isn't put up only to be swapped, one already up plays on
         if unsure, player?.motionClip?.id != sources[.tall]?.name { sources[.tall] = nil }
         for (shape, source) in sources { motionWanted[shape] = source.name }
         var dirty = keepMotion(clip: sources[.tall] == nil, publish: false)
-        defer { if !Task.isCancelled, dirty, published != nil { republish() } }
+        defer { if !Task.isCancelled, dirty { scheduleRepublish() } }
 
         var shown = false
         for shape in shapes {
             guard let source = sources[shape] else { continue }
-            let onLockScreen = !supported.contains(shape) || motionHandlers[shape]?.id == source.name
+            let onLockScreen = !supported.contains(shape) || hasMotion(shape, id: source.name)
             let inNowPlaying = shape != .tall || player?.motionClip.map { $0.id == source.name && $0.file != nil } == true
             if onLockScreen, inNowPlaying {
                 shown = true
                 continue
             }
-            guard let kept = await motionLoader.kept(source) else {
+            let kept = await motionLoader.kept(source)
+            guard !Task.isCancelled else { return shown }
+            guard let kept else {
                 if shape == .tall, !willFetch || player?.motionClip?.id != source.name { player?.motionClip = nil }
                 continue
             }
@@ -166,7 +173,7 @@ extension NowPlayingCenter {
             guard let frame else { continue }
             shown = true
             guard !onLockScreen else { continue }
-            if publishMotion(shape: shape, id: source.name, handlers: Self.keptHandlers(file: kept, frame: frame), publish: false) {
+            if publishMotion(shape: shape, id: source.name, handlers: Self.keptHandlers(file: kept, frame: frame)) {
                 dirty = true
             }
         }
@@ -179,7 +186,7 @@ extension NowPlayingCenter {
     ) async -> Bool {
         var shown = false
         var dirty = false
-        defer { if !Task.isCancelled, dirty, published != nil { republish() } }
+        defer { if !Task.isCancelled, dirty { scheduleRepublish() } }
         if shapes.contains(.tall) {
             if nowPlayingVisible {
                 motionTallFetched = true
@@ -202,6 +209,7 @@ extension NowPlayingCenter {
         if shapes.contains(.square), supported.contains(.square) {
             // Square clips never show in-app, so Lock Screen downloads them on demand only
             let lazy = await publishLazyMotion(shape: .square, for: track, cellular: cellular)
+            guard !Task.isCancelled else { return shown }
             if lazy.published { dirty = true }
             if lazy.shown { shown = true }
         }
@@ -214,29 +222,55 @@ extension NowPlayingCenter {
         let source = await motionLoader.source(.tall, for: track, fetching: true, cellular: cellular)
         guard !Task.isCancelled else { return (false, false) }
         guard let source else {
+            motionWanted[.tall] = nil
             return (false, keepMotion(clip: true, publish: false))
         }
         motionWanted[.tall] = source.name
         var dirty = keepMotion(clip: false, publish: false)
-        let onLockScreen = !supported.contains(.tall) || motionHandlers[.tall]?.id == source.name
+        let onLockScreen = !supported.contains(.tall) || hasMotion(.tall, id: source.name)
         let inNowPlaying = player?.motionClip.map { $0.id == source.name && $0.file != nil } == true
         if onLockScreen, inNowPlaying { return (true, dirty) }
         let kept = await motionLoader.kept(source)
         guard !Task.isCancelled else { return (false, dirty) }
-        let first = await motionLoader.still(source, fetching: kept == nil, cellular: cellular)
-        guard !Task.isCancelled else { return (false, dirty) }
-        player?.motionClip = first.map { MotionClip(id: source.name, file: kept, frame: $0) }
-        let file = if let kept { kept } else { await motionLoader.video(source, cellular: cellular) }
+        let loader = motionLoader
+        let first: CGImage?
+        let file: URL?
+        if let kept {
+            first = await loader.still(source, fetching: false, cellular: false)
+            guard !Task.isCancelled else { return (false, dirty) }
+            player?.motionClip = first.map { MotionClip(id: source.name, file: kept, frame: $0) }
+            file = kept
+        } else {
+            // Race preview still and clip so a fast clip cancels a slow still and extracts frame 0 locally
+            var fetchedStill: CGImage?
+            var fetchedFile: URL?
+            await withTaskGroup(of: TallFetchOutcome.self) { group in
+                group.addTask { .still(await loader.still(source, fetching: true, cellular: cellular)) }
+                group.addTask { .video(await loader.video(source, cellular: cellular)) }
+                for await outcome in group {
+                    switch outcome {
+                    case .still(let image):
+                        fetchedStill = image
+                        if fetchedFile == nil, !Task.isCancelled, let image {
+                            player?.motionClip = MotionClip(id: source.name, file: nil, frame: image)
+                        }
+                    case .video(let url):
+                        fetchedFile = url
+                        group.cancelAll()
+                    }
+                }
+            }
+            first = fetchedStill
+            file = fetchedFile
+        }
         let frame = if let first { first } else if file != nil {
-            await motionLoader.still(source, fetching: false, cellular: false)
+            await loader.still(source, fetching: false, cellular: false)
         } else { nil as CGImage? }
         guard !Task.isCancelled else { return (false, dirty) }
         player?.motionClip = file.flatMap { file in frame.map { MotionClip(id: source.name, file: file, frame: $0) } }
         guard let file, let frame else { return (false, dirty) }
-        if supported.contains(.tall), motionHandlers[.tall]?.id != source.name {
-            if publishMotion(shape: .tall, id: source.name, handlers: Self.keptHandlers(file: file, frame: frame), publish: false) {
-                dirty = true
-            }
+        if !onLockScreen, publishMotion(shape: .tall, id: source.name, handlers: Self.keptHandlers(file: file, frame: frame)) {
+            dirty = true
         }
         return (true, dirty)
     }
@@ -269,33 +303,43 @@ extension NowPlayingCenter {
             return (false, false)
         }
         motionWanted[shape] = artworkID
-        if motionHandlers[shape]?.id == artworkID { return (true, false) }
-        guard let expected = motionFor else { return (false, false) }
+        if hasMotion(shape, id: artworkID) { return (true, false) }
+        let run = motionRun
         let id = track.id
         let handlers = Self.lazyHandlers(
-            for: track, shape: shape, knownSource: knownSource, cellular: cellular, loader: motionLoader
+            for: track, shape: shape, knownSource: knownSource, cellular: cellular, loader: motionLoader, run: run
         ) { [weak self] in
-            await self?.isMotionValid(for: id, expected: expected) ?? false
+            await self?.isMotionValid(for: id, run: run) ?? false
         }
-        let changed = publishMotion(shape: shape, id: artworkID, handlers: handlers, publish: false)
+        let changed = publishMotion(shape: shape, id: artworkID, handlers: handlers)
         return (true, changed)
     }
 
-    private func isMotionValid(for trackID: String, expected: String) -> Bool {
-        (self.trackID == nil || self.trackID == trackID) && motionFor == expected
+    // Songs can share an album clip, but lazy requests belong to the song and sign-in that made them
+    private func hasMotion(_ shape: MotionShape, id: String) -> Bool {
+        guard let entry = motionHandlers[shape], entry.id == id else { return false }
+        return entry.handlers.lazyRun == nil || entry.handlers.lazyRun == motionRun
     }
 
-    @discardableResult
-    private func publishMotion(shape: MotionShape, id: String, handlers: MotionHandlers, publish: Bool = true) -> Bool {
+    private func isMotionValid(for trackID: String, run: UInt64) -> Bool {
+        motionRun == run && motionFor != nil && (self.trackID == nil || self.trackID == trackID)
+    }
+
+    /// Callers batch the republish themselves, so this only marks the metadata dirty
+    private func publishMotion(shape: MotionShape, id: String, handlers: MotionHandlers) -> Bool {
+        // Swapping handlers under the same ID would leave the Lock Screen holding the old ones
+        guard !hasMotion(shape, id: id) else { return false }
         motionHandlers[shape] = (id, handlers)
-        #if canImport(UIKit)
-        if publishToSystem, let key = Self.key(for: shape) {
+        if publishToSystem {
+            #if canImport(UIKit)
+            guard let key = Self.key(for: shape) else { return false }
             metadata[key] = Self.animatedArtwork(id, handlers: handlers)
-            if publish, published != nil { republish() }
-            return true
+            #else
+            return false
+            #endif
         }
-        #endif
-        return false
+        markMetadataDirty(publish: false)
+        return true
     }
 
     #if canImport(UIKit)
@@ -322,36 +366,43 @@ extension NowPlayingCenter {
             motionHandlers[shape] = nil
             if let key = Self.key(for: shape) { metadata[key] = nil }
         }
-        if publish, !dropped.isEmpty, published != nil { republish() }
+        if !dropped.isEmpty { markMetadataDirty(publish: publish) }
         if clip, let shown = player?.motionClip, shown.id != motionWanted[.tall] { player?.motionClip = nil }
         return !dropped.isEmpty
     }
 
     nonisolated static func keptHandlers(file: URL, frame: CGImage) -> MotionHandlers {
-        MotionHandlers(preview: { frame }, video: { file })
+        MotionHandlers(lazyRun: nil, preview: { frame }, video: { file })
     }
 
     nonisolated static func lazyHandlers(
         for track: Track, shape: MotionShape, knownSource: MotionSource?, cellular: Bool, loader: any MotionLoader,
-        isValid: @escaping @Sendable () async -> Bool = { true }
+        run: UInt64, isValid: @escaping @Sendable () async -> Bool
     ) -> MotionHandlers {
         let resolveSource: @Sendable () async -> MotionSource? = {
             if let knownSource { return knownSource }
             return await loader.source(shape, for: track, fetching: true, cellular: cellular)
         }
         return MotionHandlers(
+            lazyRun: run,
             preview: {
                 guard await isValid(), let source = await resolveSource() else { return nil }
                 // Local still or extracted from kept clip first, else join the clip download and extract frame 0
-                if let local = await loader.still(source, fetching: false, cellular: false) { return local }
-                guard await isValid(), await loader.video(source, cellular: cellular) != nil else { return nil }
-                return await loader.still(source, fetching: false, cellular: false)
+                var frame = await loader.still(source, fetching: false, cellular: false)
+                if frame == nil {
+                    guard await isValid(), await loader.video(source, cellular: cellular) != nil else { return nil }
+                    frame = await loader.still(source, fetching: false, cellular: false)
+                }
+                return await isValid() ? frame : nil
             },
             video: {
                 guard await isValid(), let source = await resolveSource() else { return nil }
-                if let kept = await loader.kept(source) { return kept }
-                guard await isValid() else { return nil }
-                return await loader.video(source, cellular: cellular)
+                var file = await loader.kept(source)
+                if file == nil {
+                    guard await isValid() else { return nil }
+                    file = await loader.video(source, cellular: cellular)
+                }
+                return await isValid() ? file : nil
             }
         )
     }

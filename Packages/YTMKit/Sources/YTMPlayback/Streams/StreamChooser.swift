@@ -90,16 +90,46 @@ struct PremiumCounters {
 final class StreamChooser: Sendable {
     private static let recheckQueue = DispatchQueue(label: "Lily.StreamChooser.recheck", qos: .utility)
 
+    private struct TransferScope: Hashable {
+        let signedIn: Bool
+        let quality: AudioQuality
+    }
+
     private struct CounterState: Sendable {
         var counters: PremiumCounters
         var epoch: UInt64 = 0
+        var transfers: [TransferScope: AudioTransfers] = [:]
+        /// Download batches can stop trying both paths without moving the account's status
+        var softMisses = 0
     }
 
+    struct PlainRequest: Hashable, Sendable {
+        let account: Int
+        let videoId: String
+        let quality: AudioQuality
+        let signedIn: Bool
+    }
+
+    struct PremiumRequest: Hashable, Sendable {
+        let account: UInt64
+        let videoId: String
+        let anyFormat: Bool
+        var maxKbps: Int? = nil
+        var wantTracking: Bool = true
+    }
+
+    private enum WebAttempt {
+        case notTried
+        case refused
+        case failed
+    }
+
+    // Playback, Cast and Downloads can want the same answer, each still makes its own fallback and counting decisions
+    let plainRequests = Joined<PlainRequest, ResolvedStream>()
+    let premiumRequests = Joined<PremiumRequest, PremiumOutcome>()
     private let music: any MusicService
     let recheckFile: URL?
     private let counterState = Mutex(CounterState(counters: PremiumCounters(known: false, none: false)))
-    /// Session-only miss count for download batches so an unknown account stops double-resolving without moving `status`
-    private let softMisses = Mutex(0)
     private let refused = Mutex(RefusedSongs())
 
     init(music: any MusicService, recheckFile: URL? = nil) {
@@ -109,6 +139,16 @@ final class StreamChooser: Sendable {
 
     var status: PremiumStatus { counterState.withLock(\.counters.status) }
 
+    func transfers(signedIn: Bool, quality: AudioQuality) -> AudioTransfers {
+        let scope = TransferScope(signedIn: signedIn, quality: quality)
+        return counterState.withLock { state in
+            if let active = state.transfers[scope] { return active }
+            let active = AudioTransfers()
+            state.transfers[scope] = active
+            return active
+        }
+    }
+
     func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch? {
         music.sabrFetch(for: stream)
     }
@@ -116,15 +156,18 @@ final class StreamChooser: Sendable {
     func seed(known: Bool, none: Bool, recheckAt: Date? = nil) {
         counterState.withLock {
             $0.epoch += 1
+            $0.transfers.removeAll()
             $0.counters = PremiumCounters(known: known, none: none, recheckAt: recheckAt)
+            $0.softMisses = 0
         }
-        softMisses.withLock { $0 = 0 }
     }
 
     /// Lets a quality change re-probe Premium sooner
     func resetRecheck() {
-        counterState.withLock { $0.counters.resetRecheck() }
-        softMisses.withLock { $0 = 0 }
+        counterState.withLock {
+            $0.counters.resetRecheck()
+            $0.softMisses = 0
+        }
         persistRecheck(nil)
     }
 
@@ -166,20 +209,27 @@ final class StreamChooser: Sendable {
     @concurrent
     func resolve(
         videoId: String, wantPremium: Bool, signedIn: Bool, quality: AudioQuality, upload: Bool = false, counting: Bool = true,
-        reopening: Bool = false, video: Bool = false, softSkip: Bool = false
+        reopening: Bool = false, video: Bool = false, softSkip: Bool = false, wantTracking: Bool = true
     ) async throws -> ResolvedStream {
-        if upload { return try await uploaded(videoId, signedIn: signedIn, quality: quality) }
+        if upload {
+            return try await uploaded(
+                videoId, signedIn: signedIn, quality: quality, wantTracking: wantTracking, reopening: reopening
+            )
+        }
         let (refusal, epoch) = refused.withLock { ($0.refusal(of: videoId), $0.epoch) }
         if let refusal { throw refusal }
-        var webRefused = false
+        var webAttempt = WebAttempt.notTried
         // Whether the Premium path answered, so a copy kept of this has nothing better to wait for
         var premiumPath = false
         if wantPremium {
-            let skipped = counterState.withLock { $0.counters.skipped(at: .now) }
-            let batchSkipped = !counting && softSkip && status == .unknown && softMisses.withLock { $0 >= PremiumCounters.notPremiumAfter }
-            if !skipped, !batchSkipped {
+            let skipped = counterState.withLock {
+                $0.counters.skipped(at: .now)
+                    || (!counting && softSkip && $0.counters.status == .unknown && $0.softMisses >= PremiumCounters.notPremiumAfter)
+            }
+            if !skipped {
                 switch try await premium(
-                    videoId, counting: counting, reopening: reopening, video: video, softSkip: softSkip, webRefused: &webRefused
+                    videoId, counting: counting, reopening: reopening, video: video, softSkip: softSkip,
+                    wantTracking: wantTracking, webAttempt: &webAttempt
                 ) {
                 case .stream(var stream):
                     stream.asked = StreamAsk(quality: quality, premiumPath: true)
@@ -197,7 +247,10 @@ final class StreamChooser: Sendable {
                 Task { [self] in await recheck(videoId, epoch: taken.epoch) }
             }
         }
-        var stream = try await free(videoId, signedIn: signedIn, quality: quality, keepingRefusalFrom: epoch, webRefused: webRefused)
+        var stream = try await free(
+            videoId, signedIn: signedIn, quality: quality, keepingRefusalFrom: epoch, webAttempt: webAttempt,
+            reopening: reopening, wantTracking: wantTracking
+        )
         // A lesser client's copy plays only offline, so the better stream is asked for again
         stream.asked = stream.isLesser ? nil : StreamAsk(quality: quality, premiumPath: premiumPath)
         return stream
@@ -215,12 +268,18 @@ final class StreamChooser: Sendable {
         if upload {
             // Same player script as Premium URLs
             await music.suspectPremiumPlayer()
-            return try await uploaded(videoId, signedIn: signedIn, quality: quality)
+            return try await uploaded(
+                videoId, signedIn: signedIn, quality: quality, wantTracking: false, awaitFresh: true, reopening: true
+            )
         }
         if let cutOff { await music.cutOffStreams(of: cutOff) }
-        guard wasPremium else { return try await free(videoId, signedIn: signedIn, quality: quality, itag: itag) }
+        guard wasPremium else {
+            return try await free(videoId, signedIn: signedIn, quality: quality, itag: itag, wantTracking: false)
+        }
         await music.suspectPremiumPlayer()
-        guard signedIn, case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: false, maxKbps: nil) else {
+        guard signedIn, case .stream(let stream) = try await music.premiumStream(
+            videoId: videoId, anyFormat: false, maxKbps: nil, wantTracking: false, awaitFresh: true
+        ) else {
             throw YTMError(.unplayable, String(localized: "The Premium stream couldn't be had again."))
         }
         return stream
@@ -229,54 +288,46 @@ final class StreamChooser: Sendable {
     /// Nil when the path failed. A known Premium account takes any format from the same answer, which saves asking
     /// the free clients.
     private func premium(
-        _ videoId: String, counting: Bool, reopening: Bool, video: Bool, softSkip: Bool, webRefused: inout Bool
+        _ videoId: String, counting: Bool, reopening: Bool, video: Bool, softSkip: Bool, wantTracking: Bool,
+        webAttempt: inout WebAttempt
     ) async throws -> PremiumOutcome? {
         let (known, epoch) = counterState.withLock { ($0.counters.status == .premium, $0.epoch) }
         do {
-            let outcome = try await music.premiumStream(videoId: videoId, anyFormat: known, maxKbps: nil)
-            switch outcome {
-            case .stream(let stream):
-                if stream.isPremium { softMisses.withLock { $0 = 0 } }
-                if counting {
-                    let changed = counterState.withLock { state -> (Bool, Date?) in
-                        guard state.epoch == epoch else { return (false, nil) }
-                        let before = state.counters.recheckAt
-                        if stream.isPremium { state.counters.recordPremium() } else if !video { state.counters.recordMiss(at: .now) }
-                        return (state.counters.recheckAt != before, state.counters.recheckAt)
-                    }
-                    if changed.0 { persistRecheck(changed.1) }
-                } else if softSkip, !video, !stream.isPremium {
-                    softMisses.withLock { $0 += 1 }
+            let outcome = try await fetchPremium(
+                videoId, epoch: epoch, anyFormat: known, wantTracking: wantTracking, reopening: reopening
+            )
+            let offered = if case .stream(let stream) = outcome { stream.isPremium } else { false }
+            let changed = counterState.withLock { state -> (Bool, Date?) in
+                guard state.epoch == epoch else { return (false, nil) }
+                if offered {
+                    state.softMisses = 0
+                } else if !counting, softSkip, !video {
+                    state.softMisses += 1
                 }
-            case .noPremiumFormats:
-                if counting {
-                    let changed = counterState.withLock { state -> (Bool, Date?) in
-                        guard state.epoch == epoch else { return (false, nil) }
-                        let before = state.counters.recheckAt
-                        if !video { state.counters.recordMiss(at: .now) }
-                        return (state.counters.recheckAt != before, state.counters.recheckAt)
-                    }
-                    if changed.0 { persistRecheck(changed.1) }
-                } else if softSkip, !video {
-                    softMisses.withLock { $0 += 1 }
-                }
+                guard counting else { return (false, nil) }
+                let before = state.counters.recheckAt
+                if offered { state.counters.recordPremium() } else if !video { state.counters.recordMiss() }
+                return (state.counters.recheckAt != before, state.counters.recheckAt)
             }
+            if changed.0 { persistRecheck(changed.1) }
             return outcome
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as YTMError where error == .playerUnprepared {
             // Not the account's fault, so not counted.
             Logger.playback.info("\(videoId, privacy: .private): could not prepare the player; using the free stream")
+            webAttempt = .failed
         } catch let error as YTMError where error.kind == .unavailable {
             // The song's fault, not the account's or the player script's
             Logger.playback.info("\(videoId, privacy: .private): Premium path refused it: \(error.message, privacy: .public)")
-            webRefused = true
+            webAttempt = .refused
         } catch let error as YTMError where counting && error.kind == .network {
             // No answer says nothing of Premium and the free clients would get none either, so a cached copy plays,
             // a download still asks them as the web client alone may be slow
             throw error
         } catch {
             Logger.playback.info("\(videoId, privacy: .private): Premium path failed, using the free stream: \(sentence(for: error), privacy: .public)")
+            webAttempt = .failed
             if counting, !reopening {
                 await music.suspectPremiumPlayer()
                 if counterState.withLock({ $0.epoch == epoch && $0.counters.recordError(at: .now) }) {
@@ -288,9 +339,16 @@ final class StreamChooser: Sendable {
     }
 
     /// Private, so signed-in client only, and never Premium so none retries free
-    private func uploaded(_ videoId: String, signedIn: Bool, quality: AudioQuality) async throws -> ResolvedStream {
+    private func uploaded(
+        _ videoId: String, signedIn: Bool, quality: AudioQuality, wantTracking: Bool = true,
+        awaitFresh: Bool = false, reopening: Bool = false
+    ) async throws -> ResolvedStream {
         guard signedIn else { throw YTMError(.notSignedIn, String(localized: "Sign in to play your uploads.")) }
-        guard case .stream(var stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) else {
+        let epoch = counterState.withLock(\.epoch)
+        guard case .stream(var stream) = try await fetchPremium(
+            videoId, epoch: epoch, anyFormat: true, maxKbps: quality.maxKbps,
+            wantTracking: wantTracking, awaitFresh: awaitFresh, reopening: reopening
+        ) else {
             throw YTMError(.unplayable, String(localized: "YouTube offered no audio the app can play."))
         }
         stream.isPremium = false
@@ -298,18 +356,35 @@ final class StreamChooser: Sendable {
         return stream
     }
 
+    private func fetchPremium(
+        _ videoId: String, epoch: UInt64, anyFormat: Bool, maxKbps: Int? = nil,
+        wantTracking: Bool, awaitFresh: Bool = false, reopening: Bool = false
+    ) async throws -> PremiumOutcome {
+        let ask = { @Sendable [music] in
+            try await music.premiumStream(
+                videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps, wantTracking: wantTracking, awaitFresh: awaitFresh
+            )
+        }
+        guard !reopening else { return try await ask() }
+        let key = PremiumRequest(account: epoch, videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps, wantTracking: wantTracking)
+        // Untracked downloads can share a tracked resolve, never the reverse
+        var tracked = key
+        tracked.wantTracking = true
+        return try await premiumRequests.value(for: key, joining: wantTracking ? nil : tracked, ask)
+    }
+
     private func recheck(_ videoId: String, epoch: UInt64) async {
         do {
-            switch try await music.premiumStream(videoId: videoId, anyFormat: false, maxKbps: nil) {
+            switch try await music.premiumStream(videoId: videoId, anyFormat: false, maxKbps: nil, wantTracking: false) {
             case .stream:
                 let update = counterState.withLock { state -> (accepted: Bool, changed: Bool) in
                     guard state.epoch == epoch else { return (false, false) }
                     let before = state.counters.recheckAt
                     state.counters.recordPremium()
+                    state.softMisses = 0
                     return (true, state.counters.recheckAt != before)
                 }
                 guard update.accepted else { return }
-                softMisses.withLock { $0 = 0 }
                 if update.changed { persistRecheck(nil) }
             case .noPremiumFormats:
                 let update = counterState.withLock { state -> (changed: Bool, next: Date?) in
@@ -329,10 +404,14 @@ final class StreamChooser: Sendable {
     /// `itag` binds the plain-URL clients only, not the web client
     private func free(
         _ videoId: String, signedIn: Bool, quality: AudioQuality, itag: Int? = nil, keepingRefusalFrom epoch: Int? = nil,
-        webRefused: Bool = false
+        webAttempt: WebAttempt = .notTried, reopening: Bool = false, wantTracking: Bool = true
     ) async throws -> ResolvedStream {
         do {
-            return try await music.stream(videoId: videoId, quality: quality, itag: itag)
+            let ask = { @Sendable [music] in try await music.stream(videoId: videoId, quality: quality, itag: itag) }
+            // A refresh needs another address even if the first request is still running
+            guard let epoch, !reopening, itag == nil else { return try await ask() }
+            let key = PlainRequest(account: epoch, videoId: videoId, quality: quality, signedIn: signedIn)
+            return try await plainRequests.value(for: key, ask)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as YTMError where error.kind == .network {
@@ -340,9 +419,13 @@ final class StreamChooser: Sendable {
             throw error
         } catch {
             var refusal = (error as? YTMError).flatMap { $0.kind == .unavailable ? $0 : nil }
-            if signedIn, !webRefused {
+            switch webAttempt {
+            case .notTried where signedIn:
                 do {
-                    if case .stream(let stream) = try await music.premiumStream(videoId: videoId, anyFormat: true, maxKbps: quality.maxKbps) {
+                    if case .stream(let stream) = try await fetchPremium(
+                        videoId, epoch: counterState.withLock(\.epoch), anyFormat: true, maxKbps: quality.maxKbps,
+                        wantTracking: wantTracking, reopening: reopening
+                    ) {
                         Logger.playback.info("\(videoId, privacy: .private): no client gave a plain URL; playing through the web client")
                         return stream
                     }
@@ -353,9 +436,37 @@ final class StreamChooser: Sendable {
                     if (fallback as? YTMError)?.kind != .unavailable { refusal = nil }
                     Logger.playback.debug("\(videoId, privacy: .private): web client fallback failed: \(sentence(for: fallback), privacy: .public)")
                 }
+            case .failed:
+                // Web clients already failed for another reason, so don't cache a permanent refusal or ask twice
+                refusal = nil
+            case .notTried, .refused:
+                break
             }
             if let refusal { refused.withLock { if $0.epoch == epoch { $0.insert(videoId, refusal) } } }
             throw error
         }
+    }
+}
+
+/// Optional forwarding seam so `YTMusic` and tests receive tracking and fresh-script flags without changing `MusicService`
+protocol PremiumStreamOptions: MusicService {
+    func premiumStream(
+        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool
+    ) async throws -> PremiumOutcome
+}
+
+extension YTMusic: PremiumStreamOptions {}
+
+private extension MusicService {
+    func premiumStream(
+        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool = false
+    ) async throws -> PremiumOutcome {
+        if let service = self as? any PremiumStreamOptions {
+            return try await service.premiumStream(
+                videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps,
+                wantTracking: wantTracking, awaitFresh: awaitFresh
+            )
+        }
+        return try await premiumStream(videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps)
     }
 }

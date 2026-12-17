@@ -80,6 +80,25 @@ extension PlayerController {
         return false
     }
 
+    /// Cancels in-flight AI tag lookups that are neither the current track nor the next one up
+    func cancelStaleAITagLookups() {
+        guard !aiTagLookups.isEmpty else { return }
+        var keep = Set<String>()
+        func add(_ track: Track?) {
+            guard let track else { return }
+            keep.insert(track.id)
+            if track.isVideo, let song = songVersions.knownSong(for: track.id) {
+                keep.insert(song.id)
+            }
+        }
+        add(current)
+        add(queue.peekNext(repeat: repeatMode).map(withPickedVersion))
+        for (id, lookup) in aiTagLookups where !keep.contains(id) {
+            lookup.task.cancel()
+            aiTagLookups.removeValue(forKey: id)
+        }
+    }
+
     /// Tags first, so what refills the queue leaves them out too
     private func tagAI(_ ids: Set<String>) {
         settings.tagged.formUnion(ids)

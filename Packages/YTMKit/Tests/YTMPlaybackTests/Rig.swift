@@ -16,6 +16,15 @@ final class ObservedChange: Sendable {
     }
 }
 
+/// Some lookups run past settle(), especially when they're waiting on disk.
+nonisolated(nonsending) func waitFor(_ ready: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !(await ready()) {
+        try #require(ContinuousClock.now < deadline, "Timed out waiting for the player", sourceLocation: sourceLocation)
+        try await Task.sleep(for: .milliseconds(1))
+    }
+}
+
 /// Removes a temporary test folder once the owning `Rig` goes away
 private final class TempFolder: Sendable {
     let url: URL

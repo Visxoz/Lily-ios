@@ -174,4 +174,51 @@ struct DownloadedLyricsTests {
         let automatic = await downloads.lyrics.read("a")
         #expect(automatic == .some(own))
     }
+
+    @Test func skipsPauseSleepWhenLyricsRequireNoNetwork() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let episode = Track(id: "ep", title: "Episode", episode: "Today")
+        let cached = song("cached")
+        await rig.player.lyricsDiskCache.save(own, for: "cached", picked: LyricsPick())
+        downloads.index.singles = [episode, cached]
+        downloads.index.songs = [
+            "ep": DownloadedSong(track: episode, stream: FakeMusic.stream("ep"), added: .now),
+            "cached": DownloadedSong(track: cached, stream: FakeMusic.stream("cached"), added: .now),
+        ]
+        downloads.setOnScreen(true)
+        downloads.lyrics.pause = .seconds(30)
+
+        let startedAt = ContinuousClock.now
+        downloads.fetchLyrics()
+        await fetched(downloads)
+        #expect(ContinuousClock.now - startedAt < .seconds(5), "0-network episode and disk-cache hits skip the 30 s sleep")
+        #expect(asked(rig).isEmpty)
+        #expect(await downloads.lyrics.read("ep") == .some(nil))
+        #expect(await downloads.lyrics.read("cached") == .some(own))
+    }
+
+    @Test func loadPreservesConcurrentSavesAndRemovals() async {
+        let rig = await started()
+        let lyrics = rig.player.downloads.lyrics
+        lyrics.save(own, for: "old1")
+        lyrics.save(own, for: "old2")
+        // Flush initial writes to disk via a first load
+        await lyrics.load(keeping: nil)
+        #expect(lyrics.saved == ["old1", "old2"])
+
+        // Start a second load, then save a new song and remove an existing one while it runs on its queue
+        let reload = Task { await lyrics.load(keeping: nil) }
+        await Task.yield()
+        lyrics.save(own, for: "added")
+        lyrics.remove(["old2"])
+        await reload.value
+
+        #expect(lyrics.saved == ["old1", "added"], "concurrent save and remove survive load(keeping:)")
+        #expect(await lyrics.read("added") == .some(own))
+        #expect(await lyrics.read("old2") == nil)
+        // Confirm old2's file was removed from disk as well
+        await lyrics.load(keeping: nil)
+        #expect(lyrics.saved == ["old1", "added"])
+    }
 }

@@ -43,7 +43,8 @@ struct SegmentSkipping {
     var memory = SegmentMemory()
     /// Unset until start reads it, so nothing saves over the file before
     var loaded = false
-    var asking: Set<String> = []
+    /// In-flight SponsorBlock fetches by video ID so rapid skips cancel stale lookups
+    var asking: [String: Task<Void, Never>] = [:]
     /// Starts of parts skipped or undone this showing, so a clock still behind a skip or an Undo never skips again
     var passed: Set<Double> = []
     /// Wakes as the next part starts
@@ -77,13 +78,13 @@ extension PlayerController {
         let wanted = segmentCategories(for: track)
         let downloaded = downloads.index.songs[id] != nil
         let toAsk = skipping.memory.missing(for: id, wanted: wanted, downloaded: downloaded)
-        guard !toAsk.isEmpty, downloads.online != false, !downloads.constrained, !files.holds(id), !skipping.asking.contains(id) else { return }
-        skipping.asking.insert(id)
+        guard !toAsk.isEmpty, downloads.online != false, !downloads.constrained, !files.holds(id), skipping.asking[id] == nil else { return }
         let music = music
-        Task { [weak self] in
+        let task = Task { [weak self] in
             let result = await Result { try await music.skipSegments(videoId: id, categories: toAsk) }
-            guard let self else { return }
-            skipping.asking.remove(id)
+            // A cancelled lookup leaves the map alone, as one started since may be in it
+            guard let self, !Task.isCancelled else { return }
+            skipping.asking.removeValue(forKey: id)
             switch result {
             case .success(let found):
                 let downloads = downloads
@@ -108,6 +109,7 @@ extension PlayerController {
                 Logger.playback.debug("\(id, privacy: .private): could not ask SponsorBlock: \(sentence(for: error), privacy: .public)")
             }
         }
+        skipping.asking[id] = task
     }
 
     func saveSegmentsSoon() {
@@ -152,12 +154,27 @@ extension PlayerController {
         armSegmentSkip(at: currentTime)
     }
 
-    /// A new showing plays every part again
+    /// A new showing plays every part again and drops stale in-flight SponsorBlock fetches
     func forgetSegments() {
         skipping.timer?.cancel()
         skipping.timer = nil
         skipping.passed = []
+        cancelStaleSegmentFetches()
         if !segments.isEmpty { segments = [] }
+    }
+
+    /// Cancels in-flight SponsorBlock lookups that aren't for the current, next or downloaded tracks
+    func cancelStaleSegmentFetches(keepPlayback: Bool = true) {
+        guard !skipping.asking.isEmpty else { return }
+        var keep = Set<String>()
+        if keepPlayback {
+            if let currentID = current?.id { keep.insert(currentID) }
+            if let nextID = queue.peekNext(repeat: repeatMode).map(withPickedVersion)?.id { keep.insert(nextID) }
+        }
+        for (id, task) in skipping.asking where !keep.contains(id) && downloads.index.songs[id] == nil {
+            task.cancel()
+            skipping.asking.removeValue(forKey: id)
+        }
     }
 
     /// Skips a part just begun, else wakes as the next one starts within a tick

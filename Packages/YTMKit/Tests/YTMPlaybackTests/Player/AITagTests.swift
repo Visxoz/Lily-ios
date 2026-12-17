@@ -284,4 +284,24 @@ struct AITagTests {
         #expect(rig.player.queue.items.map(\.id) == ["a", "c"])
         #expect(asked(rig).filter { $0 == "aiTag b" }.count == 1)
     }
+
+    @Test func rapidSkippingCancelsStaleAITagLookups() async throws {
+        let rig = await started()
+        blockAI(in: rig)
+        rig.player.downloads.follow(online: true, metered: false, constrained: true)
+        rig.music.set { $0.held = ["aiTag b", "aiTag c"] }
+        await rig.play(songs("a", "b", "c", "d"), startAt: 0)
+        rig.player.next()
+        let bLookup = try #require(rig.player.aiTagLookups["b"]?.task)
+        rig.player.next()
+        #expect(bLookup.isCancelled)
+        #expect(rig.player.aiTagLookups["b"] == nil)
+        let cLookup = try #require(rig.player.aiTagLookups["c"]?.task)
+        rig.player.next()
+        #expect(cLookup.isCancelled)
+        #expect(rig.player.aiTagLookups["c"] == nil)
+        rig.music.release("aiTag b")
+        rig.music.release("aiTag c")
+        await land(rig)
+    }
 }

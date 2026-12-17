@@ -134,6 +134,7 @@ extension PlayerController {
             // The engine drops it as the song loads
             clearLoopState()
             cancelPrefetchLyrics(except: track.id)
+            cancelStaleAITagLookups()
             // Even in Low Data Mode, as the user asked for the block. Not a video, whose known AI song would skip it mid-start
             if !track.isVideo { checkAITag(of: track) }
             if immediate {

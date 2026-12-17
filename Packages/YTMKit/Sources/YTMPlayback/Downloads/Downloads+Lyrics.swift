@@ -23,8 +23,15 @@ import YTMCore
     var loadingGeneration: UInt64 = 0
     /// Its fetch honours a source picked by hand
     weak var player: PlayerController?
+    private struct LoadChanges {
+        var added: Set<String> = []
+        var removed: Set<String> = []
+    }
+
     private let directory: URL
     private let queue = DispatchQueue(label: "Lily.Downloads.lyrics", qos: .utility)
+    private var activeLoads: [UInt64: LoadChanges] = [:]
+    private var nextLoadID: UInt64 = 0
 
     init(in downloads: URL) {
         directory = downloads.appending(path: "Lyrics", directoryHint: .isDirectory)
@@ -46,6 +53,7 @@ import YTMCore
         if found == nil {
             saved.remove(id)
             asked.remove(id)
+            noteRemoved([id])
         }
         return found
     }
@@ -53,6 +61,7 @@ import YTMCore
     /// Never over a copy already saved, which a changed pick removes first
     func save(_ lyrics: Lyrics?, for id: String) {
         guard let url = file(id), saved.insert(id).inserted else { return }
+        noteAdded(id)
         queue.async {
             let data: Data? = if let lyrics { try? JSONEncoder().encode(lyrics) } else { Data() }
             if let data { url.save(data, log: .playback) }
@@ -63,6 +72,7 @@ import YTMCore
     func remove(_ ids: [String]) {
         asked.subtract(ids)
         failed.subtract(ids)
+        noteRemoved(ids)
         let urls = ids.filter { saved.remove($0) != nil }.compactMap { file($0) }
         guard !urls.isEmpty else { return }
         queue.async {
@@ -72,14 +82,42 @@ import YTMCore
 
     /// Deletes files of songs neither downloaded nor held as the user's files, nil ids keeping every one
     func load(keeping ids: Set<String>?) async {
+        nextLoadID &+= 1
+        let loadID = nextLoadID
+        activeLoads[loadID] = LoadChanges()
         let directory = directory
-        saved = await onQueue { () -> Set<String> in
+        var kept = await onQueue { () -> Set<String> in
             let files = FileManager.default
             var kept = Set<String>()
             for url in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
                 if ids?.contains(url.lastPathComponent) != false { kept.insert(url.lastPathComponent) } else { try? files.removeItem(at: url) }
             }
             return kept
+        }
+        let changes = activeLoads.removeValue(forKey: loadID) ?? LoadChanges()
+        // Delete any file that existed on disk if `remove` ran before `saved` knew about it
+        let toDelete = kept.intersection(changes.removed).compactMap { file($0) }
+        kept.subtract(changes.removed)
+        kept.formUnion(changes.added)
+        saved = kept
+        if !toDelete.isEmpty {
+            queue.async {
+                for url in toDelete { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+    }
+
+    private func noteAdded(_ id: String) {
+        for key in activeLoads.keys {
+            activeLoads[key]?.removed.remove(id)
+            activeLoads[key]?.added.insert(id)
+        }
+    }
+
+    private func noteRemoved(_ ids: [String]) {
+        for key in activeLoads.keys {
+            activeLoads[key]?.added.subtract(ids)
+            activeLoads[key]?.removed.formUnion(ids)
         }
     }
 
@@ -137,12 +175,14 @@ extension Downloads {
                 lyrics.loading = nil
                 return
             }
+            var touchedNetwork = true
             switch result {
             case .success(let found) where found.provisional:
                 // Held sites weren't asked, so it's asked again once downloads resume
                 lyrics.failed.insert(id)
                 lyrics.halted = true
             case .success(let found):
+                touchedNetwork = found.cacheToDisk
                 // A pick changed meanwhile is asked again
                 guard lyrics.player?.lyricsPicks[id].untimed == picked else { break }
                 lyrics.asked.insert(id)
@@ -151,7 +191,8 @@ extension Downloads {
                 lyrics.failed.insert(id)
                 lyrics.halted = true
             }
-            try? await Task.sleep(for: lyrics.pause)
+            // Skip the politeness sleep when the song hit local files or disk cache without touching the network
+            if touchedNetwork { try? await Task.sleep(for: lyrics.pause) }
             guard lyrics.loadingGeneration == generation else { return }
             lyrics.loading = nil
             if !Task.isCancelled { reconcile() }
