@@ -56,6 +56,26 @@ import Testing
             words: [words([(1, 1.5), (1.9, 2.4), (3.1, 3.5)]), words([(6, 7), (5, 6.5), (9, 8)]), []]
         )
         #expect(lyrics.sung == [1..<2.4, 3.1..<3.5, 5..<7, 20..<25])
+        #expect(lyrics.sungDetail?.exactEnds == [true, true, true, false])
+    }
+
+    @Test func sungDetailMarksSyntheticOpenWordEndAsApproximate() {
+        // Enhanced LRC leaves `ends` empty, so a last word over 1.5 s gets capped at `lineEnd(i)` and isn't exact
+        let openLong = timedLines(["One"], [10], words: [words([(10, 10.5), (10.5, 15)])])
+        #expect(openLong.sungDetail?.exactEnds == [false])
+        // A short final word, 1.5 s or less, stays exact even when it lands on `lineEnd(i)` with empty `ends`
+        let openShort = timedLines(["One", "♪"], [10, 11.5], words: [words([(10, 10.5), (10.5, 11.5)]), []])
+        #expect(openShort.sungDetail?.exactEnds == [true])
+        // Explicit line `ends` vouch for the timing, so even a long final word stays exact
+        let closedLong = timedLines(["One"], [10], ends: [15], words: [words([(10, 10.5), (10.5, 15)])])
+        #expect(closedLong.sungDetail?.exactEnds == [true])
+        // Merging across `sungGap` takes exactness from whichever span ends last, and a tie counts as exact
+        var tieUpgrade = timedLines(["One"], [10], ends: [15])
+        tieUpgrade.backgroundWords = [words([(12, 15)])]
+        #expect(tieUpgrade.sungDetail?.spans == [10..<15] && tieUpgrade.sungDetail?.exactEnds == [true])
+        var earlierExact = timedLines(["One"], [10], ends: [15])
+        earlierExact.backgroundWords = [words([(10.2, 13)])]
+        #expect(earlierExact.sungDetail?.spans == [10..<15] && earlierExact.sungDetail?.exactEnds == [false])
     }
 
     @Test func sungByLinesRunsToTheNextAtMostAWhile() {

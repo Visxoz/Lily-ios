@@ -363,31 +363,61 @@ public struct Lyrics: Codable, Hashable, Sendable {
 
     /// Where they are sung, sorted and merged: word timing where present, else each line to its end, at most
     /// `lineSeconds` and never past the next line. Nil if untimed.
-    public var sung: [Range<Double>]? {
+    public var sung: [Range<Double>]? { sungDetail?.spans }
+
+    /// Sung spans, paired with whether each one ends on a real word timestamp.
+    public var sungDetail: (spans: [Range<Double>], exactEnds: [Bool])? {
         guard isSynced else { return nil }
-        var spans: [(start: Double, end: Double)] = []
+        var spans: [(start: Double, end: Double, exact: Bool)] = []
+        spans.reserveCapacity(lines.count)
+        var sorted = true
+        var previousStart = -Double.infinity
+        // Checked before they become ranges, which trap on an end before the start.
+        func add(_ start: Double, _ end: Double, exact: Bool) {
+            guard start.isFinite, end.isFinite, start < end else { return }
+            if start < previousStart { sorted = false }
+            previousStart = start
+            spans.append((start, end, exact))
+        }
         for (i, line) in lines.enumerated() {
             // Background vocals are sung too, so no fade cuts them
-            if backgroundWords.indices.contains(i) { spans += backgroundWords[i].map { (start: $0.start, end: $0.end) } }
+            if backgroundWords.indices.contains(i) {
+                for word in backgroundWords[i] { add(word.start, word.end, exact: true) }
+            }
             if words.indices.contains(i), !words[i].isEmpty {
-                spans += words[i].map { (start: $0.start, end: $0.end) }
+                let lineWords = words[i]
+                for word in lineWords.dropLast() { add(word.start, word.end, exact: true) }
+                let last = lineWords[lineWords.count - 1]
+                // Only an open Enhanced LRC final word falls back to `lineEnd(i)` past a normal syllable.
+                let openHeld = ends.isEmpty && last.end - last.start > 1.5 && last.end == lineEnd(i)
+                add(last.start, last.end, exact: !openHeld)
                 continue
             }
             // A break still ends the line before
             guard !Self.isBreak(line) else { continue }
-            spans.append((starts[i], lineEnd(i)))
+            add(starts[i], lineEnd(i), exact: false)
         }
-        // Checked before they become ranges, which trap on an end before the start.
-        let valid = spans.filter { $0.start.isFinite && $0.end.isFinite && $0.start < $0.end }.sorted { $0.start < $1.start }
+        guard !spans.isEmpty else { return nil }
+        if !sorted { spans.sort { $0.start < $1.start } }
+        let capacity = min(spans.count, lines.count)
         var merged: [Range<Double>] = []
-        for (start, end) in valid {
+        var exactEnds: [Bool] = []
+        merged.reserveCapacity(capacity)
+        exactEnds.reserveCapacity(capacity)
+        for (start, end, exact) in spans {
             if let last = merged.last, start - last.upperBound < Self.sungGap {
-                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, end)
+                if end > last.upperBound {
+                    merged[merged.count - 1] = last.lowerBound..<end
+                    exactEnds[exactEnds.count - 1] = exact
+                } else if end == last.upperBound, exact {
+                    exactEnds[exactEnds.count - 1] = true
+                }
             } else {
                 merged.append(start..<end)
+                exactEnds.append(exact)
             }
         }
-        return merged.isEmpty ? nil : merged
+        return (merged, exactEnds)
     }
 
     /// Where synced line `i` stops: its end, at most `lineSeconds` and never past the next line
