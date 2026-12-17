@@ -9,7 +9,7 @@ extension PlaybackEngine {
         loader.setPaused(paused)
         loader.setUpcomingCap(upcoming ? StreamLoader.upcomingLimit : nil)
         loader.setPlaybackByte(0)
-        let track = Track(item: item, loader: loader, startAt: seconds, announcesStart: announcingStart, modelling: beatTracker != nil)
+        let track = Track(item: item, loader: loader, startAt: seconds, announcesStart: announcingStart)
         track.download = Task { [self] in
             if let warming = warmUp?.task {
                 // The file's start is on its way, and the rest follows it.

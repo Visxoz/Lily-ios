@@ -13,7 +13,8 @@ extension Automix {
             guard frames > 0 else { return nil }
             let span = 0..<Double(frames)
             guard let grid = Automix.grid(times.filter { span.contains(start + $0 * rate) }, downbeats, gap: gap),
-                  grid.offset <= Automix.maxOffset, let first = grid.times.first, let last = grid.times.last,
+                  grid.drift <= Automix.maxStray, grid.offset <= Automix.maxOffset,
+                  let first = grid.times.first, let last = grid.times.last,
                   (last - first + grid.period) * rate >= Automix.minCover * Double(frames) else { return nil }
             return Beats(period: grid.period * rate, beat: start + grid.beat * rate, downbeat: grid.downbeat.map { start + $0 * rate })
         }
@@ -42,8 +43,11 @@ extension Automix {
 
     /// The model's beats and downbeats from its logits, nil should they be too few or drift from the window's grid
     static func seed(beats: [Float], downbeats: [Float]) -> Seed? {
-        let found = peaks(beats).map { $0 / BeatMel.framesPerSecond }
-        let downs = peaks(downbeats).map { $0 / BeatMel.framesPerSecond }
+        seed(times: peaks(beats).map { $0 / BeatMel.framesPerSecond }, downbeats: peaks(downbeats).map { $0 / BeatMel.framesPerSecond })
+    }
+
+    /// Both trackers have to earn a steady grid before the decks can stretch to it.
+    static func seed(times found: [Double], downbeats downs: [Double]) -> Seed? {
         // Over the whole window, as a span's few beats hide a drift
         let whole = grid(found, downs)
         guard found.count >= minBeats, (whole?.drift ?? 0) <= maxStray else { return nil }
@@ -54,50 +58,80 @@ extension Automix {
     /// their `gap`, their stray in beats on average and furthest in seconds, nil unless enough keep a steady gap
     static func grid(_ found: [Double], _ downbeats: [Double], gap: Double? = nil, halvedFromFast: Bool = false)
         -> (period: Double, beat: Double, downbeat: Double?, times: [Double], gap: Double, drift: Double, offset: Double)? {
-        guard found.count >= minBeats else { return nil }
+        guard found.count >= minBeats, let first = found.first, let last = found.last,
+              first >= 0, last <= MusicCues.maxSeconds, first < last else { return nil }
         let gaps = zip(found.dropFirst(), found).map { $0 - $1 }
-        var median = gap ?? gaps.sorted()[gaps.count / 2]
-        // The beats a gap spans, nil unless near a whole number of them
-        func span(_ gap: Double) -> Double? {
-            let step = (gap / median).rounded()
-            return step > 0 && abs(gap - step * median) <= gapSpread * median ? step : nil
+        var median: Double
+        if let gap {
+            median = gap
+        } else {
+            let sorted = gaps.sorted()
+            // Average the two middle gaps so subtle swing centres between the long and short beats.
+            median = (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
         }
-        // Two beat gaps pull the median long, so it is taken again over one beat gaps
+        // Native timestamps can sit right on top of each other, so cap beat numbers before indexing.
+        guard median >= 0.001, median.isFinite else { return nil }
+        // Re-centre on single-beat gaps so subtle swing still passes on odd or missed-beat runs.
         if gap == nil {
-            let single = gaps.filter { span($0) == 1 }.sorted()
-            guard !single.isEmpty else { return nil }
-            median = single[single.count / 2]
+            let band = 0.25 * median
+            var (sum, count) = (0.0, 0)
+            for g in gaps where abs(g - median) <= band {
+                sum += g
+                count += 1
+            }
+            guard count > 0 else { return nil }
+            median = sum / Double(count)
         }
-        let spans = gaps.map(span)
-        let steady = spans.count { $0 != nil }
+        var spanned = [Bool](repeating: false, count: gaps.count)
+        var (steady, singles) = (0, 0)
+        let tolerance = gapSpread * median
+        for i in gaps.indices {
+            let g = gaps[i]
+            let step = (g / median).rounded()
+            if step > 0, abs(g - step * median) <= tolerance {
+                spanned[i] = true
+                steady += 1
+                if step == 1 { singles += 1 }
+            }
+        }
         guard Double(steady) >= steadyGaps * Double(gaps.count) else { return nil }
         // Each beat's number, a missed beat counted, a peak dropped unless in a run of two spanning gaps
-        func spanned(_ i: Int) -> Bool { spans.indices.contains(i) && spans[i] != nil }
+        func isSpanned(_ i: Int) -> Bool { i >= 0 && i < spanned.count && spanned[i] }
         var (times, numbers) = ([Double](), [Double]())
-        for (i, time) in found.enumerated() where spanned(i - 1) && (spanned(i - 2) || spanned(i)) || spanned(i) && spanned(i + 1) {
+        times.reserveCapacity(found.count)
+        numbers.reserveCapacity(found.count)
+        for (i, time) in found.enumerated() where isSpanned(i - 1) && (isSpanned(i - 2) || isSpanned(i)) || isSpanned(i) && isSpanned(i + 1) {
             let step = times.last.map { ((time - $0) / median).rounded() } ?? 0
             guard times.isEmpty || step > 0 else { continue }
             times.append(time)
             numbers.append((numbers.last ?? 0) + step)
         }
         guard times.count >= minBeats, let fitted = fit(times.count, { (numbers[$0], times[$0], 1) }) else { return nil }
+        guard fitted.period >= 0.001, fitted.period.isFinite, fitted.anchor.isFinite else { return nil }
         var period = fitted.period
         let beat = fitted.anchor
         // Off beats heard about as often as not, or a tempo past the onsets' fastest, keep every other beat, those the
         // downbeats fall on else those heard most
         let fast = period < 60 / maxBPM
-        if Double(spans.count { $0 == 1 }) < singleGaps * Double(steady) || fast {
-            var parity = [0, 0]
+        if Double(singles) < singleGaps * Double(steady) || fast {
+            var (even, odd) = (0, 0)
             // Only its own, as a bar of another length elsewhere in the window moves the parity
             let near = (times[0] - period / 2)...(times[times.count - 1] + period / 2)
             for downbeat in downbeats where near.contains(downbeat) {
-                parity[Int(((downbeat - beat) / period).rounded()) & 1] += 1
+                if Int(((downbeat - beat) / period).rounded()) & 1 == 0 { even += 1 } else { odd += 1 }
             }
-            if parity[0] == parity[1] {
-                for number in numbers { parity[Int(number) & 1] += 1 }
+            if even == odd {
+                for number in numbers {
+                    if Int(number) & 1 == 0 { even += 1 } else { odd += 1 }
+                }
             }
-            let kept = parity[1] > parity[0] ? 1 : 0
-            var halved = grid(zip(times, numbers).filter { Int($0.1) & 1 == kept }.map(\.0), downbeats, halvedFromFast: fast)
+            let kept = odd > even ? 1 : 0
+            var keptTimes: [Double] = []
+            keptTimes.reserveCapacity(times.count / 2 + 1)
+            for i in times.indices where Int(numbers[i]) & 1 == kept {
+                keptTimes.append(times[i])
+            }
+            var halved = grid(keptTimes, downbeats, halvedFromFast: fast)
             // Every beat heard, so a span can vote for itself
             halved?.times = times
             halved?.gap = median
@@ -115,24 +149,33 @@ extension Automix {
         // Each downbeat in this span on its nearest beat of the grid, once, so outside metre changes never sway it
         let near = (times[0] - period / 2)...(times[times.count - 1] + period / 2)
         let bars = Set(downbeats.lazy.filter { near.contains($0) }.map { Int((($0 - beat) / period).rounded()) })
-        var onBeat = [0, 0, 0, 0]
+        var (c0, c1, c2, c3) = (0, 0, 0, 0)
         for bar in bars {
-            onBeat[(bar % 4 + 4) % 4] += 1
+            switch bar & 3 {
+            case 0: c0 += 1
+            case 1: c1 += 1
+            case 2: c2 += 1
+            default: c3 += 1
+            }
         }
         func enough(_ count: Int, against next: Int) -> Bool {
             let unanimous = count == minDownbeats - 1 && count == bars.count
             return (count >= minDownbeats || unanimous) && Double(count) >= barShare * Double(bars.count) && count >= barLead * next
         }
-        let phase = onBeat.indices.max { onBeat[$0] < onBeat[$1] } ?? 0
+        var (phase, top, runnerUp) = (0, c0, 0)
+        func rank(_ i: Int, _ c: Int) {
+            if c > top { (runnerUp, top, phase) = (top, c, i) } else if c > runnerUp { runnerUp = c }
+        }
+        rank(1, c1); rank(2, c2); rank(3, c3)
         var downbeat: Double?
-        if enough(onBeat[phase], against: onBeat.sorted()[2]) {
+        if enough(top, against: runnerUp) {
             downbeat = beat + Double(phase) * period
         } else if halvedFromFast {
             // Fast 4/4 tracks halved into half time put downbeats every two beats, splitting across a parity pair
-            let (even, odd) = (onBeat[0] + onBeat[2], onBeat[1] + onBeat[3])
+            let (even, odd) = (c0 + c2, c1 + c3)
             let (strong, weak) = even >= odd ? (even, odd) : (odd, even)
             if enough(strong, against: weak) {
-                let picked = even >= odd ? (onBeat[0] >= onBeat[2] ? 0 : 2) : (onBeat[1] >= onBeat[3] ? 1 : 3)
+                let picked = even >= odd ? (c0 >= c2 ? 0 : 2) : (c1 >= c3 ? 1 : 3)
                 downbeat = beat + Double(picked) * period
             }
         }

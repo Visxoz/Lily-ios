@@ -1,57 +1,117 @@
 /// Where an item's sound ends, and Automix's analyses of its end and start, with the beat model's windows of them
 extension Track {
-    /// A window the beat model looks at, its meter, frames, voice and tone kept for the answer, where its window starts in
-    /// them, the model's input until handed on, and its analysis from the onsets alone once a blend waits no longer
+    /// Both models can answer for the same scan. Keep what arrives before the blend has to start.
     struct BeatAsk {
-        let meter: Automix.Meter
+        var meter: Automix.Meter?
         let frames: Int
-        let voice: Automix.Voice?
+        var voice: Automix.Voice?
         let tone: Automix.Tone?
-        /// No classifier failed, so the analysis may be saved
-        let heard: Bool
         let start: Double
         var mel: [Float]?
-        var unseeded: Automix.Analysis?
+        var samples: VocalAudio?
+        var cues: MusicCues?
+        var grid: Automix.Beats?
+        var waitingForMusic = false
+        var waitingForBeat = false
+        var modelled = false
+        var cached: Automix.Analysis?
+        var provisional: Automix.Analysis?
 
-        func analysis(seed: Automix.Beats? = nil) -> Automix.Analysis {
-            meter.analysis(frames: frames, seed: seed, voice: voice, tone: tone)
+        func analysis() -> Automix.Analysis {
+            if var result = cached {
+                result.update(beats: grid, voice: voice, cues: cues)
+                return result
+            }
+            guard let meter else { return .empty }
+            var result = meter.analysis(frames: frames, seed: grid, voice: voice, tone: tone, phased: true)
+            result.cues = cues
+            return result
         }
     }
 
     /// The meters a window is fed to, sharing one mono downmix buffer across meter, voice, tone and the beat model
     private struct Meters {
-        var meter: Automix.Meter
-        let sung: SungMeter?
+        private var meter: Automix.Meter?
+        private(set) var frames = 0
         let tone: ToneMeter?
+        private let samples: MusicSamples?
+        private let needsAudible: Bool
         private var mono: [Float] = []
 
-        init(rate: Double, frames: Int) {
-            meter = Automix.Meter(rate: rate, frames: frames)
-            (sung, tone) = (SungMeter(rate: rate), ToneMeter(rate: rate))
+        init(rate: Double, frames: Int, modelling: Bool, music: MusicCues.Detail?, stereo: Bool, cached: Automix.Analysis?) {
+            // Backfill old envelopes only when an upgrade already needs the audio.
+            if cached?.hasEnergy != true || cached?.loudDB == nil || modelling || (music == .phrases && Automix.needsRhythm(cached?.beats)) {
+                meter = Automix.Meter(rate: rate, frames: frames)
+            }
+            tone = cached == nil ? ToneMeter(rate: rate) : nil
+            let stereoSamples = stereo && music == .singing
+            samples = music == nil ? nil : MusicSamples(rate: rate, frames: frames, stereo: stereoSamples)
+            needsAudible = meter != nil || tone != nil || (samples != nil && !stereoSamples)
         }
 
         /// Downmixes `count` frames once for the beat model's `mel`, the meters taking the `metered` of them
         mutating func add(_ channels: Crossfade.Channels, count: Int, metered: Range<Int>, mel: BeatMel?) {
-            guard count > 0 else { return }
-            if mono.count < count { mono = [Float](repeating: 0, count: count) }
+            guard count > 0, mel != nil || !metered.isEmpty else { return }
+            let offset = mel == nil ? metered.lowerBound : 0
+            let mixCount = mel == nil ? metered.count : count
+            if mono.count < mixCount { mono = [Float](repeating: 0, count: mixCount) }
             mono.withUnsafeMutableBufferPointer { buffer in
                 guard let base = buffer.baseAddress else { return }
-                Crossfade.mono(channels, count: count, into: base)
-                mel?.add(mono: base, count: count)
+                Crossfade.mono((channels.left + offset, channels.right + offset), count: mixCount, into: base)
+                var audible: UnsafePointer<Float>?
+                if let mel {
+                    let mix = VocalAudio.audibleMix(base, left: channels.left, count: count)
+                    mel.add(mono: mix, count: count)
+                    audible = mix
+                }
                 guard !metered.isEmpty else { return }
-                let (read, taken) = (UnsafePointer(base + metered.lowerBound), metered.count)
-                meter.add(mono: read, count: taken)
-                sung?.add(mono: read, count: taken)
-                tone?.add(mono: read, count: taken)
+                let (mix, taken) = (base + (metered.lowerBound - offset), metered.count)
+                frames += taken
+                let left = channels.left + metered.lowerBound
+                let heard: UnsafePointer<Float> = needsAudible
+                    ? ((taken == count ? audible : nil) ?? VocalAudio.audibleMix(mix, left: left, count: taken))
+                    : UnsafePointer(mix)
+                meter?.add(mono: heard, count: taken)
+                tone?.add(mono: heard, count: taken)
+                samples?.add(mix, count: taken, audible: heard)
+                samples?.addSide(left: left, replacingMono: mix, count: taken)
             }
         }
 
-        /// Read over `frames`, the classifier finished before its failure is looked at
-        func ask(frames: Int, start: Double = 0, mel: [Float]? = nil) -> BeatAsk {
-            let (voice, tonal) = (sung?.voice(within: frames), tone?.tone())
-            // Only keep the analysis when the voice classifier ran without failing
-            return BeatAsk(meter: meter, frames: frames, voice: voice, tone: tonal, heard: sung?.failed == false, start: start, mel: mel)
+        func ask(frames: Int, start: Double, mel: [Float]?) -> BeatAsk {
+            let samples = samples?.finish(frames: frames)
+            return BeatAsk(
+                meter: meter, frames: frames, tone: tone?.tone(), start: start, mel: mel,
+                samples: samples, waitingForMusic: samples != nil, waitingForBeat: mel != nil
+            )
         }
+    }
+
+    /// Ask once per window and only for the parts missing from the cache.
+    func models(for window: AutomixAnalyses.Window, tracker: Bool, reader: MusicCues.Detail?) -> (beats: Bool, music: Bool) {
+        if let ask = beatAsks[window] { return (ask.waitingForBeat, ask.waitingForMusic) }
+        guard !scanned.contains(window) else { return (false, false) }
+        if window == .tail, analyses.tail != nil, let rate = nativeRate, let length = nativeLength {
+            discardStaleTail(length: length, limit: PlaybackEngine.trimFrames(rate))
+        }
+        let beats = tracker && !analyses.predicted(window)
+        guard let reader, nativeRate != nil else { return (beats, false) }
+        guard let detail = analyses[window]?.cues?.detail else { return (beats, true) }
+        return (beats, detail < reader)
+    }
+
+    /// A reduced scan may be enough while locked. Keep it until we can improve it.
+    func offerMusicUpgrade(_ window: AutomixAnalyses.Window, detail: MusicCues.Detail) -> Bool {
+        if beatAsks[window] != nil {
+            deferredMusic = window
+            return false
+        }
+        deferredMusic = nil
+        guard !isCancelled, let analysis = analyses[window] else { return false }
+        if let kept = analysis.cues?.detail, kept >= detail { return false }
+        if let tried = attemptedMusic[window], tried >= detail { return false }
+        scanned.remove(window)
+        return true
     }
 
     /// Cuts at most `limit` output frames so a long quiet passage or hidden track is not mistaken for the end, nil
@@ -60,12 +120,21 @@ extension Track {
         nativeSoundEnd(limit: nativeFrames(limit)).map(outputFrames)
     }
 
+    // A replacement encode can have the same byte count but a different duration.
+    private func discardStaleTail(length: Int64, limit: Int64) {
+        guard foundEnd == nil, let tail = analyses.tail, tail.end < length - limit || tail.end > length else { return }
+        analyses.discard(.tail)
+    }
+
     /// As `soundEnd` in native frames, handing `measure` the `measured` frames before them too with each run's first
     /// frame, nil until the file is complete
     private func nativeSoundEnd(limit: Int64, measuring measured: Int64 = 0, _ measure: (Crossfade.Channels, Int, Int64) -> Void = { _, _, _ in }) -> Int64? {
         guard let length = nativeLength else { return nil }
         // Each seek or resume plans the fade again, and a complete file's end never moves
-        if measured == 0, let end = foundEnd ?? analyses.tail?.end { return end }
+        if measured == 0 {
+            discardStaleTail(length: length, limit: limit)
+            if let end = foundEnd ?? analyses.tail?.end { return end }
+        }
         let cut = max(length - limit, 0)
         var end = cut
         let scanned = scan(from: max(cut - measured, 0)) { channels, count, start in
@@ -79,39 +148,55 @@ extension Track {
             }
             return true
         }
-        guard scanned else { return length }
+        guard scanned == .complete else { return measured == 0 ? length : nil }
         if measured == 0 { foundEnd = end }
         return end
     }
 
     /// As `soundEnd`, with Automix's analysis of `frames` before the cut in native frames, empty for an unreadable end
     /// so it switches without a blend, `modelling` also waits for the beat model's answer on the 30 s before the end
-    func tail(limit: Int64, frames: Int64, modelling: Bool) -> (end: Int64, analysis: Automix.Analysis)? {
-        if let tail = analyses.tail { return (tail.end, tail.analysis) }
-        if let ask = beatAsks[.tail] { return modelling ? nil : foundEnd.map { (end: $0, analysis: unseeded(.tail, ask)) } }
+    func tail(
+        limit: Int64, frames: Int64, modelling: Bool, music: MusicCues.Detail?
+    ) -> (end: Int64, analysis: Automix.Analysis)? {
+        if let ask = beatAsks[.tail] { return modelling || music != nil ? nil : foundEnd.map { (end: $0, analysis: provisional(.tail, ask)) } }
         guard let length = nativeLength, let rate = nativeRate else { return nil }
+        discardStaleTail(length: length, limit: limit)
+        if let tail = analyses.tail, !modelling && music == nil { return (tail.end, tail.analysis) }
         let cut = max(length - limit, 0)
         let measured = Self.decoding(frames, rate: rate, modelling: modelling)
         let (from, meterFrom) = (max(cut - measured, 0), max(cut - frames, 0))
-        var meters = Meters(rate: rate, frames: Int(limit + frames))
+        var meters = Meters(
+            rate: rate, frames: Int(limit + frames), modelling: modelling, music: music, stereo: decoder?.channelCount == 2,
+            cached: analyses.tail?.analysis
+        )
         let mel = modelling ? BeatMel(rate: rate, seconds: Double(length - from) / rate) : nil
         guard let end = nativeSoundEnd(limit: limit, measuring: measured, { channels, count, start in
             // The meters take their own window alone, so the planner's is as it is without the model
             let skip = Int(min(max(meterFrom - start, 0), Int64(count)))
             meters.add(channels, count: count, metered: skip..<count, mel: mel)
-        }) else { return nil }
+        }), end - meterFrom <= Int64(meters.frames) else {
+            let fallback = analyses.tail?.end ?? length
+            foundEnd = fallback
+            return (fallback, failedScan(.tail))
+        }
         foundEnd = end
+        if end > meterFrom, let cached = analyses.tail, cached.end != end || cached.analysis.frames != Int(end - meterFrom) {
+            // An upgrade skipped meters on the strength of a cache hit, so rebuild once for the actual window.
+            analyses.discard(.tail)
+            return tail(limit: limit, frames: frames, modelling: modelling, music: music)
+        }
         // The 30 s whose last frame is centred at or before the sound end
         let first = Int(Double(end - from) / rate * BeatMel.framesPerSecond) + 1 - BeatMel.windowFrames
         let start = Double(from - meterFrom) + Double(first) * rate / BeatMel.framesPerSecond
+        if modelling || music != nil { scanned.insert(.tail) }
         return analyse(.tail, meters, frames: Int(end - meterFrom), mel: mel, from: first, start: start).map { (end: end, analysis: $0) }
     }
 
     /// Automix's analysis of its next `frames` in native frames from the lead trimmed, nil until their bytes have
     /// arrived, `modelling` waits for 30 s of them and the beat model's answer as `tail` does
-    func intro(frames: Int64, modelling: Bool) -> Automix.Analysis? {
-        if let intro = analyses.intro { return intro }
-        if let ask = beatAsks[.intro] { return modelling ? nil : unseeded(.intro, ask) }
+    func intro(frames: Int64, modelling: Bool, music: MusicCues.Detail?) -> Automix.Analysis? {
+        if let ask = beatAsks[.intro] { return modelling || music != nil ? nil : provisional(.intro, ask) }
+        if let intro = analyses.intro, !modelling && music == nil { return intro }
         guard leadTrimmed, let rate = nativeRate, let decoder, let source, let format = source.format else { return nil }
         let startFrame = decoder.position
         let scanned = Self.decoding(frames, rate: rate, modelling: modelling)
@@ -131,19 +216,37 @@ extension Track {
             }
         }
         let (wanted, total) = (Int(frames), Int(scanned))
-        var meters = Meters(rate: rate, frames: wanted)
+        var meters = Meters(
+            rate: rate, frames: wanted, modelling: modelling, music: music, stereo: decoder.channelCount == 2,
+            cached: analyses.intro
+        )
         let mel = modelling ? BeatMel(rate: rate, seconds: BeatMel.seconds) : nil
         var fed = 0
-        guard scan(from: startFrame, { channels, count, _ in
+        let result = scan(from: startFrame) { channels, count, _ in
             let taken = min(count, total - fed)
-            meters.add(channels, count: taken, metered: 0..<max(min(taken, wanted - meters.meter.frames), 0), mel: mel)
+            meters.add(channels, count: taken, metered: 0..<max(min(taken, wanted - meters.frames), 0), mel: mel)
             fed += taken
             return fed < total
-        }) else {
-            if !state.complete { demandNextRange() }
+        }
+        if result == .waiting && !state.complete {
+            demandNextRange()
             return nil
         }
-        return analyse(.intro, meters, frames: meters.meter.frames, mel: mel)
+        guard result == .complete else { return failedScan(.intro) }
+        if meters.frames > 0, let cached = analyses.intro, cached.frames != meters.frames {
+            // Rebuild once when a cached intro's frame count no longer matches what we just scanned.
+            analyses.discard(.intro)
+            return intro(frames: frames, modelling: modelling, music: music)
+        }
+        if modelling || music != nil { self.scanned.insert(.intro) }
+        return analyse(.intro, meters, frames: meters.frames, mel: mel)
+    }
+
+    private func failedScan(_ window: AutomixAnalyses.Window) -> Automix.Analysis {
+        scanned.insert(window)
+        if let cached = analyses[window] { return cached }
+        keep(window, .empty, modelled: false)
+        return .empty
     }
 
     /// Wakes an upcoming-capped or paced loader to fetch another range for analysis
@@ -162,16 +265,26 @@ extension Track {
     private func analyse(
         _ window: AutomixAnalyses.Window, _ meters: Meters, frames: Int, mel: BeatMel?, from first: Int = 0, start: Double = 0
     ) -> Automix.Analysis? {
-        let metered = meters.meter.frames > 0
-        if let mel, metered {
-            mel.finish()
-            beatAsks[window] = meters.ask(frames: frames, start: start, mel: mel.window(from: first))
+        guard frames > 0 else { return failedScan(window) }
+        var ask = meters.ask(frames: frames, start: start, mel: mel?.takeWindow(from: first))
+        if var cached = analyses[window], cached.frames == frames {
+            if !cached.hasEnergy || cached.loudDB == nil, let envelope = ask.meter?.energy(frames: frames) {
+                (cached.energy, cached.loudDB) = (envelope.cells, envelope.loudDB)
+            }
+            if !ask.waitingForBeat && !Automix.needsRhythm(cached.beats) {
+                ask.meter = nil
+            }
+            ask.cached = cached
+            ask.modelled = analyses.predicted(window)
+        } else if ask.meter == nil {
+            return failedScan(window)
+        }
+        if ask.waitingForBeat || ask.waitingForMusic {
+            beatAsks[window] = ask
             return nil
         }
-        let ask = meters.ask(frames: frames)
         let analysis = ask.analysis()
-        // One that would not decode or classify is not saved, so the next play tries again
-        keep(window, analysis, modelled: false, saving: ask.heard && metered)
+        keep(window, analysis, modelled: ask.modelled)
         return analysis
     }
 
@@ -186,40 +299,90 @@ extension Track {
         return mels
     }
 
-    /// A window's analysis from the beat model's answer, from the onsets alone should it give no grid in the window,
-    /// `modelled` false for a failure so the model is asked again next play, true when its grid was kept
+    /// A failed prediction is worth retrying next play. A good one can still find no steady beat.
     @discardableResult
     func answered(_ window: AutomixAnalyses.Window, seed: Automix.Seed?, modelled: Bool) -> Bool {
-        guard let ask = beatAsks.removeValue(forKey: window), let rate = nativeRate else { return false }
-        let seeded = seed?.beats(rate: rate, from: ask.start, within: ask.frames).map { ask.analysis(seed: $0) }
-        keep(window, seeded ?? ask.unseeded ?? ask.analysis(), modelled: modelled, saving: ask.heard)
-        return seeded != nil
+        guard var ask = beatAsks[window], let rate = nativeRate else { return false }
+        let grid = seed?.beats(rate: rate, from: ask.start, within: ask.frames)
+        if var found = grid {
+            found.source = .beatThis
+            // Phase onto onsets before comparing with Apple Rhythm so Beat This!'s ~25 ms lag doesn't drop bars.
+            if let meter = ask.meter { found = meter.beats(frames: ask.frames, seed: found) ?? found }
+            ask.grid = found.combining(ask.grid, frames: ask.frames)
+        }
+        ask.waitingForBeat = false
+        ask.modelled = modelled
+        finish(window, ask)
+        return grid != nil
     }
 
-    /// The window's analysis from its onsets alone, made once for a blend that waits for the model no longer
-    private func unseeded(_ window: AutomixAnalyses.Window, _ ask: BeatAsk) -> Automix.Analysis {
-        if let analysis = ask.unseeded { return analysis }
-        let analysis = ask.analysis()
-        beatAsks[window]?.unseeded = analysis
-        return analysis
+    func heardMusic(_ window: AutomixAnalyses.Window, reading: MusicReading?, lateMeter: Automix.Meter? = nil) {
+        guard var ask = beatAsks[window], let rate = nativeRate else { return }
+        if let reading {
+            let beatThis = ask.grid ?? (ask.cached?.beats?.source == .beatThis ? ask.cached?.beats : nil)
+            if beatThis?.downbeat == nil, var grid = reading.seed?.beats(rate: rate, from: 0, within: ask.frames),
+               beatThis == nil || grid.downbeat != nil {
+                if let lateMeter {
+                    grid = lateMeter.beats(frames: lateMeter.frames, seed: grid, seedRate: rate) ?? grid
+                } else if let meter = ask.meter {
+                    grid = meter.beats(frames: ask.frames, seed: grid) ?? grid
+                }
+                grid.source = .music
+                ask.grid = grid.combining(ask.grid, frames: ask.frames)
+            }
+            ask.cues = reading.cues
+            ask.voice = reading.cues.voice(rate: rate, frames: ask.frames)
+        }
+        ask.waitingForMusic = false
+        finish(window, ask)
     }
 
-    /// Drops pending beat requests and any unmodelled cached windows when the beat model changes
-    func resetBeats(modelling: Bool) {
-        for task in beatTasks { task.cancel() }
-        beatTasks.removeAll()
-        beatAsks.removeAll()
-        if modelling {
-            let hadIntro = analyses.intro != nil
-            let hadTail = analyses.tail != nil
-            analyses = analyses.fresh(modelling: true) ?? AutomixAnalyses()
-            if hadIntro && analyses.intro == nil { unsaved.remove(.intro) }
-            if hadTail && analyses.tail == nil { unsaved.remove(.tail) }
+    private func finish(_ window: AutomixAnalyses.Window, _ answer: BeatAsk) {
+        var answer = answer
+        // Late answers only refine beats, voice and cues; loudness, fade and tone never change.
+        answer.provisional?.update(beats: answer.grid, voice: answer.voice, cues: answer.cues)
+        if answer.waitingForBeat || answer.waitingForMusic {
+            beatAsks[window] = answer
+        } else {
+            beatAsks[window] = nil
+            keep(window, answer.provisional ?? answer.analysis(), modelled: answer.modelled)
         }
     }
 
-    /// Kept for the item's later plays, handed on to be saved should `saving`
-    private func keep(_ window: AutomixAnalyses.Window, _ analysis: Automix.Analysis, modelled: Bool, saving: Bool) {
+    /// Reuse the best answer so far when playback can't wait any longer.
+    private func provisional(_ window: AutomixAnalyses.Window, _ ask: BeatAsk) -> Automix.Analysis {
+        if let analysis = ask.provisional { return analysis }
+        let analysis = ask.analysis()
+        beatAsks[window]?.provisional = analysis
+        return analysis
+    }
+
+    /// Removing Beat This! leaves any independent music scan running.
+    func resetBeats(removing: Bool = false) {
+        for task in beatTasks { task.cancel() }
+        beatTasks.removeAll()
+        if removing {
+            for (window, ask) in beatAsks where ask.waitingForBeat {
+                beatAsks[window]?.mel = nil
+                answered(window, seed: nil, modelled: false)
+            }
+            return
+        }
+        musicTask?.cancel()
+        musicTask = nil
+        // A skip can arrive between the two replies. Save whichever model finished.
+        for (window, ask) in beatAsks where ask.cues != nil || (ask.modelled && !analyses.predicted(window)) {
+            keep(window, ask.provisional ?? ask.analysis(), modelled: ask.modelled)
+        }
+        beatAsks.removeAll()
+        scanned.removeAll()
+        deferredMusic = nil
+    }
+
+    /// Missing model evidence can be upgraded later without repeating the base analysis.
+    private func keep(_ window: AutomixAnalyses.Window, _ analysis: Automix.Analysis, modelled: Bool) {
+        guard analyses[window] != analysis || analyses.predicted(window) != modelled
+            || (window == .tail && analyses.tail?.end != foundEnd) else { return }
         switch window {
         case .intro:
             analyses.intro = analysis
@@ -227,21 +390,11 @@ extension Track {
             analyses.tail = foundEnd.map { AutomixAnalyses.Tail(end: $0, analysis: analysis) }
         }
         analyses.mark(window, modelled: modelled)
-        guard saving else {
-            unsaved.insert(window)
-            return
-        }
-        unsaved.remove(window)
-        // A window kept unsaved stays out of this save too, else the next play would load it and never try again
+        guard analysis.frames > 0, let save = item.analysed else { return }
+        // Empty windows stop retries for this play only.
         var saved = analyses
-        if unsaved.contains(.intro) {
-            saved.intro = nil
-            saved.mark(.intro, modelled: false)
-        }
-        if unsaved.contains(.tail) {
-            saved.tail = nil
-            saved.mark(.tail, modelled: false)
-        }
-        item.analysed?(saved)
+        if saved.intro?.frames == 0 { saved.intro = nil }
+        if saved.tail?.analysis.frames == 0 { saved.tail = nil }
+        save(saved)
     }
 }

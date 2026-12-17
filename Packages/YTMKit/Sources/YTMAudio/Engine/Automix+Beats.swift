@@ -73,7 +73,7 @@ extension Automix {
     private static let minRiseRatio = pow(10.0, Double(minRise))
     private static let maxRiseRatio = pow(10.0, Double(maxRise))
 
-    /// Batch onset and bass-hit extraction over `hops`, vectorising sliding windows via vDSP
+    /// Pulls onsets and bass hits out of `hops` in batches, using vDSP for the sliding windows
     static func onsetsAndHits(
         all: [Double], low: [Double], high: [Double], hops: Int, collectHits: Bool
     ) -> (onsets: [Float], hits: [Float]) {
@@ -84,41 +84,47 @@ extension Automix {
         let count = hops - firstValid
         let windowLen = beforeHops - recentHops + 1
         let energyCount = hops - recentHops + 1
-        var bandEnergy = [Double](repeating: 0, count: energyCount)
-        var bandLoudest = [Double](repeating: 0, count: count)
-        var riseTotal = [Float](repeating: 0, count: count)
         let width = Double(recentHops)
         let floor = Double(silentEnergy) * width
         let cap = maxRise - minRise
-        func accumulate(_ sums: [Double], storeHits: Bool) {
-            sums.withUnsafeBufferPointer { ptr in
-                guard let base = ptr.baseAddress else { return }
-                vDSP_vsubD(base, 1, base + recentHops, 1, &bandEnergy, 1, vDSP_Length(energyCount))
-            }
-            vDSP_vswmaxD(bandEnergy, 1, &bandLoudest, 1, vDSP_Length(count), vDSP_Length(windowLen))
-            for k in 0..<count {
-                let now = bandEnergy[k + beforeHops]
-                let loudest = max(bandLoudest[k], 0)
-                if storeHits { hits[firstValid + k] = Float(max(now - loudest, 0)) }
-                let a = max(now, floor)
-                let b = max(loudest, floor)
-                if a <= b * minRiseRatio { continue }
-                if a >= b * maxRiseRatio {
-                    riseTotal[k] += cap
-                } else {
-                    let delta = bels(now / width) - bels(loudest / width)
-                    riseTotal[k] += max(min(delta, maxRise) - minRise, 0)
+        withUnsafeTemporaryAllocation(of: Double.self, capacity: energyCount + count) { tmp in
+            guard let tmpBase = tmp.baseAddress else { return }
+            let bandEnergy = tmpBase
+            let bandLoudest = tmpBase + energyCount
+            onsets.withUnsafeMutableBufferPointer { onsetsBuf in
+                guard let onsetsBase = onsetsBuf.baseAddress else { return }
+                let riseDst = onsetsBase + firstValid
+                hits.withUnsafeMutableBufferPointer { hitsBuf in
+                    let hitsDst = collectHits ? hitsBuf.baseAddress.map { $0 + firstValid } : nil
+                    func accumulate(_ sums: [Double], storeHits: Bool) {
+                        sums.withUnsafeBufferPointer { ptr in
+                            guard let base = ptr.baseAddress else { return }
+                            vDSP_vsubD(base, 1, base + recentHops, 1, bandEnergy, 1, vDSP_Length(energyCount))
+                        }
+                        vDSP_vswmaxD(bandEnergy, 1, bandLoudest, 1, vDSP_Length(count), vDSP_Length(windowLen))
+                        for k in 0..<count {
+                            let now = bandEnergy[k + beforeHops]
+                            let loudest = max(bandLoudest[k], 0)
+                            if storeHits, let hitsDst { hitsDst[k] = Float(max(now - loudest, 0)) }
+                            let a = max(now, floor)
+                            let b = max(loudest, floor)
+                            if a <= b * minRiseRatio || !a.isFinite || !b.isFinite { continue }
+                            if a >= b * maxRiseRatio {
+                                riseDst[k] += cap
+                            } else {
+                                let delta = log10(Float(a / b))
+                                if delta > minRise { riseDst[k] += delta - minRise }
+                            }
+                        }
+                    }
+                    accumulate(all, storeHits: false)
+                    accumulate(low, storeHits: collectHits)
+                    accumulate(high, storeHits: false)
+                }
+                for i in stride(from: hops - 1, through: firstValid, by: -1) {
+                    onsetsBase[i] = max(onsetsBase[i] - onsetsBase[i - 1], 0)
                 }
             }
-        }
-        accumulate(all, storeHits: false)
-        accumulate(low, storeHits: collectHits)
-        accumulate(high, storeHits: false)
-        var last: Float = 0
-        for k in 0..<count {
-            let current = riseTotal[k]
-            onsets[firstValid + k] = max(current - last, 0)
-            last = current
         }
         return (onsets, hits)
     }
@@ -193,16 +199,26 @@ extension Automix {
         }
         guard let (lag, pulse, _) = found, pulse >= minPulse, var beat = grid(onsets, blurred, Double(lag)) else { return nil }
         var on = near(onsets, beat, 0)
-        // Onset a third and two thirds between beats makes a beat and a half, 3-3-2, or a beat under triplets, only
-        // the former finds more bass a beat within
+        // Onset a third and two thirds between beats makes a beat and a half, 3-3-2, or a beat under triplets;
+        // switch to the finer grid if it carries more bass, else keep the beat when bass anchors it off the thirds.
+        var bassOn: Double?
         if min(near(onsets, beat, 1.0 / 3), near(onsets, beat, 2.0 / 3)) >= thirds * on {
-            let perBeat = { (grid: Grid) in near(hits, grid, 0) * grid.period }
-            guard let fine = finer(onsets, blurred, beat.period * 2 / 3, minLag), perBeat(fine) > perBeat(beat) else { return nil }
-            beat = fine
-            on = near(onsets, beat, 0)
+            let currentBass = near(hits, beat, 0)
+            if let fine = finer(onsets, blurred, beat.period * 2 / 3, minLag) {
+                let fineBass = near(hits, fine, 0)
+                if fineBass * fine.period > currentBass * beat.period {
+                    beat = fine
+                    on = near(onsets, beat, 0)
+                    bassOn = fineBass
+                }
+            }
+            if bassOn == nil {
+                guard currentBass > 0, min(near(hits, beat, 1.0 / 3), near(hits, beat, 2.0 / 3)) < thirds * currentBass else { return nil }
+                bassOn = currentBass
+            }
         }
         // Off-beats nearly as strong, the bass's too, make it two beats, its phase a toss-up
-        if near(onsets, beat, 0.5) >= offBeatShare * on, near(hits, beat, 0.5) >= offBeatShare * near(hits, beat, 0) {
+        if near(onsets, beat, 0.5) >= offBeatShare * on, near(hits, beat, 0.5) >= offBeatShare * (bassOn ?? near(hits, beat, 0)) {
             guard let fine = finer(onsets, blurred, beat.period / 2, minLag) else { return nil }
             beat = fine
         }
@@ -216,7 +232,22 @@ extension Automix {
 
     /// The onset of `of` near the beats of `grid`, moved on by `shift` beats
     private static func near(_ of: [Float], _ grid: Grid, _ shift: Double) -> Double {
-        centres(of, (grid.period, grid.anchor + shift * grid.period)).reduce(0) { $0 + $1.mass }
+        guard !of.isEmpty else { return 0 }
+        let last = Double(of.count - 1)
+        let anchor = grid.anchor + shift * grid.period
+        let (from, to) = ((-anchor / grid.period).rounded(.up), ((last - anchor) / grid.period).rounded(.down))
+        guard from <= to, to - from <= last else { return 0 }
+        var sum = 0.0
+        for k in Int(from)...Int(to) {
+            let beat = anchor + Double(k) * grid.period
+            let first = max(Int((beat - centreHops).rounded(.up)), 0)
+            let final = min(Int((beat + centreHops).rounded(.down)), of.count - 1)
+            guard first <= final else { continue }
+            var mass = 0.0
+            for hop in first...final { mass += Double(of[hop]) }
+            if mass > 0 { sum += mass }
+        }
+        return sum
     }
 
     /// The grid near `lag` gathering the most of `blurred`, fitted through `onsets`
@@ -325,23 +356,35 @@ extension Automix {
         return (found.period, found.anchor)
     }
 
-    /// Gathers comb sums for every contiguous anchor in `anchors` at once via vDSP, exact with integer shift
+    /// Gathers comb sums for every contiguous anchor in `anchors` at once, inline for narrow spans and via vDSP for wide ones
     private static func combRange(_ onsets: [Float], _ period: Double, anchors: ClosedRange<Int>, into scores: inout [Float]) {
         let (base, width, n) = (anchors.lowerBound, anchors.count, onsets.count)
-        vDSP_vclr(&scores, 1, vDSP_Length(width))
-        guard n > 0, period > 0 else { return }
-        onsets.withUnsafeBufferPointer { src in
-            scores.withUnsafeMutableBufferPointer { dst in
-                guard let onsetsPtr = src.baseAddress, let scoresPtr = dst.baseAddress else { return }
-                var k = (-Double(anchors.upperBound) / period).rounded(.up)
+        scores.withUnsafeMutableBufferPointer { dst in
+            guard let scoresPtr = dst.baseAddress else { return }
+            if width <= 32 {
+                for d in 0..<width { scoresPtr[d] = 0 }
+            } else {
+                vDSP_vclr(scoresPtr, 1, vDSP_Length(width))
+            }
+            guard n > 0, period > 0, period.isFinite else { return }
+            onsets.withUnsafeBufferPointer { src in
+                guard let onsetsPtr = src.baseAddress else { return }
+                var k = ((-Double(anchors.upperBound) - 0.5) / period).rounded(.up)
                 while true {
-                    let raw = Double(base) + k * period
-                    let at0 = Int(raw.rounded())
-                    guard at0 < n else { return }
-                    let dMin = raw < 0 ? Int((-raw).rounded(.up)) : 0
+                    let shifted = Double(base) + k * period + 0.5
+                    guard shifted < Double(n) else { return }
+                    let at0 = Int(shifted.rounded(.down))
+                    let dMin = max(0, (shifted == Double(at0) ? 1 : 0) - at0)
                     let dMax = min(width - 1, n - 1 - at0)
                     if dMin <= dMax {
-                        vDSP_vadd(scoresPtr + dMin, 1, onsetsPtr + at0 + dMin, 1, scoresPtr + dMin, 1, vDSP_Length(dMax - dMin + 1))
+                        let count = dMax - dMin + 1
+                        let dst = scoresPtr + dMin
+                        let src = onsetsPtr + (at0 + dMin)
+                        if count <= 32 {
+                            for d in 0..<count { dst[d] += src[d] }
+                        } else {
+                            vDSP_vadd(dst, 1, src, 1, dst, 1, vDSP_Length(count))
+                        }
                     }
                     k += 1
                 }

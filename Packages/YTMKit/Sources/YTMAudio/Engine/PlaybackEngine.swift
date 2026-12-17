@@ -1,4 +1,5 @@
 import AVFoundation
+import Synchronization
 
 /// Runs on its own serial queue, never the main actor, and keeps only a few seconds of sound in memory.
 actor PlaybackEngine {
@@ -57,7 +58,11 @@ actor PlaybackEngine {
     var warmed: Warmed?
     var guessed: Warmed?
     /// The level items are normalised to, a gain on YouTube's reference loudness (0.5 is 6 dB under); nil for none.
-    var normalise: Float? = 1
+    var normalise: Float? = 1 {
+        didSet {
+            if normalise != oldValue { refreshAutomix() }
+        }
+    }
     var pauseOnUnplug = true
     /// Cuts silence before each item's first sound and after its last, never inside it
     var skipSilence = false
@@ -65,10 +70,18 @@ actor PlaybackEngine {
     var nextTransition = Transition.gapless
     /// Where the item heard and `next` are sung, for Automix.
     var nextSung = Sung()
-    /// Seeds Automix's beat grids, nil for the onsets alone
+    /// The optional Beat This! download takes first pick of the beat grid.
     var beatTracker: (any BeatTracking)?
+    var modelWorkAllowed: @Sendable () -> Bool = { MusicReading.allowsPrediction }
+    var musicReader: (any MusicReadingSource)?
+    var singingReader: (any VocalReadingSource)?
+    var foregroundScan: AsyncStream<MusicReading>.Continuation?
+    nonisolated let backgroundFlag = Atomic(false)
+    nonisolated var automixInBackground: Bool { backgroundFlag.load(ordering: .relaxed) }
+    var readingMusic = false
     /// Background Core ML warm-up task, cancelled on model change or shutdown
     var beatPrepareTask: Task<Void, Never>?
+    var beatPreparationPending = false
     var plan: FadePlan?
     var fade: Fade? {
         didSet { retire(oldValue?.from) }
@@ -136,6 +149,11 @@ actor PlaybackEngine {
         cacheLocation = cache
         cacheIndex = AudioCache.Index(directory: cache.directory)
         self.events = events
+        #if canImport(MusicUnderstanding)
+        if case .device = output, #available(iOS 27, macOS 27, *) {
+            musicReader = MusicReader()
+        }
+        #endif
     }
 
     private func makeGraph() -> AudioGraph {
@@ -213,6 +231,7 @@ actor PlaybackEngine {
         guard session == self.session, heard != nil else { return }
         dropNext(keeping: item)
         next = item.flatMap { open($0, at: 0, announcingStart: false, upcoming: true) }
+        if nextTransition == .automix, transition != .automix || next == nil { producing?.resetBeats() }
         nextTransition = transition
         nextSung = sung
         // The item heard ended waiting for the next, which is gone.
@@ -418,6 +437,7 @@ actor PlaybackEngine {
     func shutDown() {
         beatPrepareTask?.cancel()
         beatPrepareTask = nil
+        beatPreparationPending = false
         clear()
         for warm in [warmed, guessed] { warm?.task.cancel() }
         warmed = nil
@@ -475,11 +495,18 @@ actor PlaybackEngine {
                       engine.heard == nil || (engine.paused && engine.pauseToken == pauseToken)
                 else { return }
                 engine.stopOutput()
-                if engine.heard == nil, let tracker = engine.beatTracker {
-                    let stoppedAt = ContinuousClock.now
-                    Task { await tracker.evict(ifIdleSince: stoppedAt) }
-                }
+                if engine.heard == nil { engine.releaseIdleModels() }
             }
+        }
+    }
+
+    private func releaseIdleModels() {
+        guard beatTracker != nil || singingReader != nil else { return }
+        let stoppedAt = ContinuousClock.now
+        let (tracker, reader) = (beatTracker, singingReader)
+        Task.detached(priority: .utility) {
+            if let tracker { await tracker.evict(ifIdleSince: stoppedAt) }
+            if let reader { await reader.evict(ifIdleSince: stoppedAt) }
         }
     }
 

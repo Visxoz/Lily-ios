@@ -375,6 +375,17 @@ struct AutomixTests {
         return out
     }
 
+    @Test(arguments: [44_100.0, 48_000.0, 44_137.0])
+    func copiedMetersKeepIndependentBands(rate: Double) {
+        let frames = Int(rate)
+        var first = Automix.Meter(rate: rate, frames: frames)
+        var second = first
+        Fixtures.feed(tone(55, frames: frames, rate: rate), piece: 997) { first.add(mono: $0, count: $1) }
+        Fixtures.feed(tone(4_000, frames: frames, rate: rate), piece: 997) { second.add(mono: $0, count: $1) }
+        #expect(Metered(meter: first).analysis().bass)
+        #expect(!Metered(meter: second).analysis().bass)
+    }
+
     /// RMS amplitude scaled to sine peak over one cycle centred on `centre`, divided by the fade curve
     private func envelope(_ samples: [Float], hz: Float, at centre: Int, gain: (Int) -> Float) -> Float {
         let width = max(Int(Fixtures.rate / Double(hz)), 48)

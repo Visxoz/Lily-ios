@@ -19,11 +19,12 @@ extension PlaybackEngine {
             clear()
             return true
         }
-        // The same file, so what this play found of it carries over rather than being analysed again and read differently
-        if within { (track.analyses, track.unsaved, track.foundEnd) = (from.analyses, from.unsaved, from.foundEnd) }
-        // Stop downloading the outgoing track straight away so it never competes over the wire, its fade renders from disk
+        // Stop downloading and scanning the outgoing track first so partial model results carry over on seeks.
         from.download?.cancel()
         from.download = nil
+        from.resetBeats()
+        // The same file, so what this play found of it carries over rather than being analysed again and read differently
+        if within { (track.analyses, track.foundEnd) = (from.analyses, from.foundEnd) }
         skippedFrom = from
         hear(track, from: seconds)
         // Offline has no clock, so the caller cuts the wait

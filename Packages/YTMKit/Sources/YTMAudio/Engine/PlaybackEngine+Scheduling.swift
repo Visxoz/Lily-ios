@@ -49,10 +49,11 @@ extension PlaybackEngine {
                 }
                 limit = min(limit, Int(left))
             } else {
-                // Automix analyses for long enough to hold up a first sound, so ones not yet kept wait for a cushion unless the track is nearly over
-                let analysed = track.analyses.tail != nil && next?.analyses.intro != nil
-                let nearEnd = track.length.map { $0 - track.position <= Int64(frames(Self.aheadSeconds)) } == true
-                if nextTransition != .automix || analysed || nearEnd || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds) {
+                // Buffer some sound before scanning or upgrading a window.
+                if plan == nil, next != nil, nextTransition != .gapless,
+                   nextTransition != .automix || aheadFrames >= frames(Self.aheadSeconds - Self.bufferSeconds)
+                    || track.length.map({ $0 - track.position <= Int64(frames(Self.aheadSeconds)) }) == true
+                    || readyForAutomix(track) {
                     planFade()
                 }
                 if let plan, plan.from === track {
@@ -71,6 +72,14 @@ extension PlaybackEngine {
             guard track.finished, loop != nil || followOn() else { return nil }
         }
         return nil
+    }
+
+    private func readyForAutomix(_ track: Track) -> Bool {
+        guard let next, track.analyses.tail != nil, next.analyses.intro != nil else { return false }
+        if modelBudget(track) == .none { return true }
+        let detail = musicDetail
+        return track.models(for: .tail, tracker: beatTracker != nil, reader: detail) == (false, false)
+            && next.models(for: .intro, tracker: beatTracker != nil, reader: detail) == (false, false)
     }
 
     private func decodedBuffer(_ track: Track, frames limit: Int) -> (AVAudioPCMBuffer, Scheduled)? {
@@ -237,9 +246,10 @@ extension PlaybackEngine {
                 plan.from.startDeck(outgoing)
                 incoming.startDeck(into)
             } else {
-                let short = min(length, Int64(0.5 * rate))
+                let remaining = Int64(decks.outgoing.songFrames(Double(length)).rounded())
+                let short = min(remaining, Int64(0.5 * rate))
                 let fallback = Automix.Mixer(frames: Int(short), style: .crossfade, rate: rate)
-                let deferred = plan.start + length - short
+                let deferred = plan.start + remaining - short
                 if plan.from.position < deferred {
                     // Drop the pre-matched resampler so a seek or startAfresh before `deferred` keeps native rate
                     incoming.resetRate()

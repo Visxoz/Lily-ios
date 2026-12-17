@@ -21,31 +21,50 @@ extension Automix {
         private static let flatness: Float = 0.22
 
         typealias Key = (tonic: Int, minor: Bool, confident: Bool, cents: Float)
-        private static let names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 
         /// The best of the 24 keys by correlation with the profiles, with the tuning, nil for a malformed chroma
         var key: Key? {
             guard chroma.count == 12 else { return nil }
             // Correlation ignores how flat the chroma is, so noise would still find a key
-            let mean = chroma.reduce(0, +) / 12
-            let spread = (chroma.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / 12).squareRoot()
-            let x = Self.unit(chroma)
-            let r = (0..<24).map { index in
-                let (shape, tonic) = (Self.shapes[index / 12], index % 12)
-                return (0..<12).reduce(Float(0)) { $0 + x[$1] * shape[($1 - tonic + 12) % 12] }
+            var sum: Float = 0
+            for c in chroma { sum += c }
+            let mean = sum / 12
+            return withUnsafeTemporaryAllocation(of: Float.self, capacity: 36) { buf in
+                guard let x = buf.baseAddress else { return nil }
+                let r = x + 12
+                var sumSq: Float = 0
+                for i in 0..<12 {
+                    let d = chroma[i] - mean
+                    x[i] = d
+                    sumSq += d * d
+                }
+                let spread = (sumSq / 12).squareRoot()
+                let length = sumSq.squareRoot()
+                if length > 0 {
+                    let inv = 1 / length
+                    for i in 0..<12 { x[i] *= inv }
+                }
+                var found = 0
+                var bestScore: Float = -.infinity
+                for index in 0..<24 {
+                    let (shape, tonic) = (Self.shapes[index / 12], index % 12)
+                    var dot: Float = 0
+                    for i in 0..<12 {
+                        let k = i >= tonic ? i - tonic : i - tonic + 12
+                        dot += x[i] * shape[k]
+                    }
+                    r[index] = dot
+                    if dot > bestScore { (found, bestScore) = (index, dot) }
+                }
+                let wheel = Self.camelot(found % 12, minor: found >= 12)
+                // A relative major or minor shares the notes, so it says nothing against the key
+                var second: Float = -.infinity
+                for index in 0..<24 where Self.camelot(index % 12, minor: index >= 12) != wheel {
+                    if r[index] > second { second = r[index] }
+                }
+                let confident = bestScore >= Self.minCorrelation && bestScore - second >= Self.margin && spread > Self.flatness * mean
+                return (found % 12, found >= 12, confident, cents)
             }
-            let found = r.indices.max { r[$0] < r[$1] } ?? 0
-            let wheel = Self.camelot(found % 12, minor: found >= 12)
-            // A relative major or minor shares the notes, so it says nothing against the key
-            let second = r.indices.lazy.filter { Self.camelot($0 % 12, minor: $0 >= 12) != wheel }.map { r[$0] }.max() ?? -.infinity
-            let confident = r[found] >= Self.minCorrelation && r[found] - second >= Self.margin && spread > Self.flatness * mean
-            return (found % 12, found >= 12, confident, cents)
-        }
-
-        /// The key as the log names it, an unsure one marked
-        static func name(_ key: Key?) -> String {
-            guard let key else { return "no key" }
-            return names[key.tonic] + (key.minor ? "m" : "") + (key.confident ? "" : "?")
         }
 
         /// Its number on the Camelot wheel, each fifth one step round, a minor key numbered as its relative major
@@ -255,5 +274,18 @@ final class ToneMeter {
         guard sum > 0, sum.isFinite else { return }
         var scale = top / sum
         vDSP_vsma(frameBins, 1, &scale, total, 1, total, 1, vDSP_Length(Self.bins))
+    }
+}
+
+extension Automix.Tone {
+    /// Drops broken or non-finite saved tone data before key matching reads it.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let chroma = try values.decode([Float].self, forKey: .chroma)
+        let cents = try values.decode(Float.self, forKey: .cents)
+        guard chroma.count == 12, chroma.allSatisfy({ $0.isFinite && $0 >= 0 }), cents.isFinite, abs(cents) <= 100 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Tone"))
+        }
+        self.init(chroma: chroma, cents: cents)
     }
 }

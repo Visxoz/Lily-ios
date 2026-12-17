@@ -187,4 +187,30 @@ extension AutomixTests {
             #expect(beats.downbeat == nil, "\(beats)")
         }
     }
+
+    @Test func meterBatchingMatchesIrregularChunking() {
+        let rate = Fixtures.rate
+        let signal = Fixtures.signal(frames: 48_000)
+        var whole = Automix.Meter(rate: rate, frames: signal.count)
+        signal.withUnsafeBufferPointer { buffer in
+            if let base = buffer.baseAddress { whole.add(mono: base, count: buffer.count) }
+        }
+        var chunked = Automix.Meter(rate: rate, frames: signal.count)
+        let sizes = [17, 53, 120, 257, 1_024, 5_000, 31, 4_096, 89]
+        var cursor = 0
+        var step = 0
+        signal.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            while cursor < buffer.count {
+                let count = min(sizes[step % sizes.count], buffer.count - cursor)
+                chunked.add(mono: base + cursor, count: count)
+                cursor += count
+                step += 1
+            }
+        }
+        let a = whole.analysis(frames: signal.count, seed: nil, voice: nil, tone: nil)
+        let b = chunked.analysis(frames: signal.count, seed: nil, voice: nil, tone: nil)
+        #expect(a == b, "chunked and single-shot metering must match identically")
+        #expect(whole.energy(frames: signal.count)?.cells == chunked.energy(frames: signal.count)?.cells)
+    }
 }

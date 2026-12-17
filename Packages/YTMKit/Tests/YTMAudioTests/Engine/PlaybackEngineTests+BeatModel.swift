@@ -10,7 +10,7 @@ private final class Saves: Sendable {
 
 /// A beat model that never answers, as one still loading
 private final class Silent: BeatTracking {
-    func seed(_ mel: [Float]) async throws -> Automix.Seed? {
+    func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) async throws -> Automix.Seed? {
         try await Task.sleep(for: .seconds(3_600))
         return nil
     }
@@ -18,7 +18,7 @@ private final class Silent: BeatTracking {
 
 /// A beat model that answers at once and hears no steady beat
 private final class Beatless: BeatTracking {
-    func seed(_ mel: [Float]) async throws -> Automix.Seed? { nil }
+    func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) async throws -> Automix.Seed? { nil }
 }
 
 /// A beat model held until let go, then hearing the clicks in the mel `shift` seconds late, so its grid is told from
@@ -75,7 +75,7 @@ private final class Late: BeatTracking {
         }
     }
 
-    func seed(_ mel: [Float]) async throws -> Automix.Seed? {
+    func seed(_ mel: [Float], cpuOnly: @Sendable () -> Bool) async throws -> Automix.Seed? {
         try await waitForRelease()
         guard hears else { return nil }
         // Each frame's loudness over the window's mean, so the clicks peak
@@ -100,7 +100,7 @@ extension PlaybackEngineTests {
             "the same blend from the onsets alone"
         )
         let kept = await waited.playback.state {
-            $0.producing?.beatAsks[.tail]?.unseeded != nil && $0.next?.beatAsks[.intro]?.unseeded != nil
+            $0.producing?.beatAsks[.tail]?.provisional != nil && $0.next?.beatAsks[.intro]?.provisional != nil
         }
         #expect(kept, "each window's onsets analysed once while the model is still asked")
     }
@@ -108,7 +108,7 @@ extension PlaybackEngineTests {
     @Test func keepsTheModelsAnswerInTime() async throws {
         let answered = try await plannedBlend(try stretched(), tracker: Beatless())
         let modelled = await answered.playback.state {
-            $0.producing?.analyses.fresh(modelling: true)?.tail != nil && $0.next?.analyses.fresh(modelling: true)?.intro != nil
+            $0.producing?.analyses.predicted(.tail) == true && $0.next?.analyses.predicted(.intro) == true
         }
         #expect(modelled, "both windows kept as the model's")
         await expectHeard(answered.playback)
@@ -118,13 +118,13 @@ extension PlaybackEngineTests {
         let late = Late()
         defer { late.release() }
         let playback = try await plannedBlend(try stretched(), tracker: late).playback
-        let (onsets, kept) = await playback.state { engine in (engine.producing?.beatAsks[.tail]?.unseeded?.beats, Kept(engine.plan?.mixer)) }
+        let (onsets, kept) = await playback.state { engine in (engine.producing?.beatAsks[.tail]?.provisional?.beats, Kept(engine.plan?.mixer)) }
         late.release()
         await answers(playback)
         let (remade, modelled, tail) = await playback.state { engine in
             (
                 engine.plan.map { $0.mixer !== kept.value } == true,
-                engine.producing?.analyses.fresh(modelling: true)?.tail != nil && engine.next?.analyses.fresh(modelling: true)?.intro != nil,
+                engine.producing?.analyses.predicted(.tail) == true && engine.next?.analyses.predicted(.intro) == true,
                 engine.producing?.analyses.tail?.analysis.beats
             )
         }
@@ -158,7 +158,7 @@ extension PlaybackEngineTests {
         try #require(await blend.playback.state { $0.fade != nil && $0.producing?.deck != nil }, "mid blend")
         late.release()
         await answers(blend.playback)
-        let modelled = await blend.playback.state { $0.fade?.from.analyses.fresh(modelling: true)?.tail != nil }
+        let modelled = await blend.playback.state { $0.fade?.from.analyses.predicted(.tail) == true }
         #expect(modelled, "the answer still kept")
         // The model's beats come too late to move it, so it hands back where the onsets planned
         expectHandedBack(await playedOut(blend), try await decodedStretchedTwo(), blend)
@@ -170,13 +170,13 @@ extension PlaybackEngineTests {
         for ask in asks { await ask.value }
     }
 
-    /// Both windows kept with a tone and no voice heard in clicks
+    /// Without a vocal reader, neither window can claim the track is instrumental.
     private func expectHeard(_ playback: OfflinePlayback) async {
         let heard = await playback.state { [$0.producing?.analyses.tail?.analysis, $0.next?.analyses.intro] }
-        #expect(heard.allSatisfy { $0?.tone != nil && $0?.voice == .unsung }, "\(heard)")
+        #expect(heard.allSatisfy { $0?.tone != nil && $0?.voice == nil }, "\(heard)")
     }
 
-    @Test func keepsAWindowNotHeardOutOfEverySave() async throws {
+    @Test func keepsAnEmptyWindowOutOfEverySave() async throws {
         let files = ["one": try Fixtures.opusWebM(clicks(120, seconds: 2))]
         let (plain, saves) = (try AudioItem.fixture("one", in: files), Saves())
         let item = AudioItem(
@@ -186,18 +186,18 @@ extension PlaybackEngineTests {
         let playback = OfflinePlayback(files: files)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)
-        // The classifier cannot be made to fail, so the tail's ask says it did
-        let (unsaved, kept) = await playback.state { engine -> (Set<AutomixAnalyses.Window>, Bool) in
-            guard let track = engine.producing, let rate = track.sampleRate else { return ([], false) }
+        let intro = metered(clicks(120, from: 0, for: 1))
+        let kept = await playback.state { engine -> Bool in
+            guard let track = engine.producing, let rate = track.sampleRate else { return false }
             track.foundEnd = 48_000
-            for (window, heard) in [(AutomixAnalyses.Window.tail, false), (.intro, true)] {
-                track.beatAsks[window] = Track.BeatAsk(meter: Automix.Meter(rate: rate, frames: 0), frames: 0, voice: nil, tone: nil, heard: heard, start: 0)
-                track.answered(window, seed: nil, modelled: false)
-            }
-            return (track.unsaved, track.analyses.tail != nil)
+            track.beatAsks[.tail] = Track.BeatAsk(meter: Automix.Meter(rate: rate, frames: 0), frames: 0, tone: nil, start: 0)
+            track.answered(.tail, seed: nil, modelled: false)
+            track.beatAsks[.intro] = Track.BeatAsk(meter: intro.meter, frames: intro.meter.frames, tone: nil, start: 0)
+            track.answered(.intro, seed: nil, modelled: false)
+            return track.analyses.tail != nil
         }
         let saved = saves.kept.withLock { $0 }
-        #expect(unsaved == [.tail] && kept, "kept for this play alone")
+        #expect(kept, "kept for this play alone")
         #expect(saved.count == 1 && saved.first?.intro != nil && saved.first?.tail == nil, "left out of the intro's save, \(saved)")
     }
 
@@ -220,8 +220,8 @@ extension PlaybackEngineTests {
         }
         try #require(!asks.isEmpty, "the tail asked")
         for ask in asks { await ask.value }
-        let untouched = await playback.state { $0.producing?.analyses.tail == nil && $0.producing?.beatAsks[.tail] != nil }
-        #expect(untouched, "nothing analysed or kept for a track gone")
+        let cleared = await playback.state { $0.producing?.analyses.predicted(.tail) == false && $0.producing?.beatAsks.isEmpty == true }
+        #expect(cleared, "the cancelled prediction released its inputs without recording a result")
     }
 
     @Test func dropsAnAnswerFromBeforeTheBeatsWereReset() async throws {
@@ -239,14 +239,14 @@ extension PlaybackEngineTests {
         let asks = await playback.state { engine -> [Task<Void, Never>] in
             guard let track = engine.producing, let rate = track.sampleRate else { return [] }
             let tasks = track.beatTasks
-            track.resetBeats(modelling: true)
+            track.resetBeats()
             // As the new model's replan would ask
-            track.beatAsks[.tail] = Track.BeatAsk(meter: Automix.Meter(rate: rate, frames: 0), frames: 0, voice: nil, tone: nil, heard: true, start: 0)
+            track.beatAsks[.tail] = Track.BeatAsk(meter: Automix.Meter(rate: rate, frames: 0), frames: 0, voice: nil, tone: nil, start: 0)
             return tasks
         }
         try #require(!asks.isEmpty, "the tail asked")
         for ask in asks { await ask.value }
-        let kept = await playback.state { $0.producing?.beatAsks[.tail] != nil && $0.producing?.analyses.tail == nil }
+        let kept = await playback.state { $0.producing?.beatAsks[.tail] != nil && $0.producing?.analyses.predicted(.tail) == false }
         #expect(kept, "the new ask stands and the old model's answer is not kept")
     }
 
@@ -262,11 +262,12 @@ extension PlaybackEngineTests {
         let playback = OfflinePlayback(files: files)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)
-        let (before, cleared) = await playback.state { engine in
+        let (before, availableForUpgrade) = await playback.state { engine in
             let hadTail = engine.producing?.analyses.tail != nil
-            engine.useBeatModel(URL(filePath: "/nonexistent-beat-model"))
-            return (hadTail, engine.producing?.analyses.tail == nil)
+            engine.setBeatTracker(BeatTracker(url: URL(filePath: "/nonexistent-beat-model")))
+            let canUpgrade = engine.producing?.models(for: .tail, tracker: engine.beatTracker != nil, reader: nil).beats == true
+            return (hadTail, canUpgrade && engine.producing?.analyses.tail != nil)
         }
-        #expect(before && cleared, "unmodelled cached tail cleared when the beat model arrives before planning")
+        #expect(before && availableForUpgrade, "keep the tail while the new tracker improves it")
     }
 }

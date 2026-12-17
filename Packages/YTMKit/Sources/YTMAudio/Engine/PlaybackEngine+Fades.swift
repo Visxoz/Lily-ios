@@ -7,22 +7,50 @@ extension PlaybackEngine {
     /// Song seconds Automix's reach adds so the next item is asked of the beat model early enough to answer in time
     static let beatModelSeconds = 10.0
 
-    /// Nil goes back to the onsets alone and frees the model
-    func useBeatModel(_ url: URL?) {
-        beatPrepareTask?.cancel()
-        beatPrepareTask = nil
-        let tracker = url.map(BeatTracker.init)
-        beatTracker = tracker
-        let canRefresh = plan.map { $0.from.position < $0.start } ?? true
-        if canRefresh {
-            for track in [producing, next].compactMap(\.self) {
-                track.resetBeats(modelling: tracker != nil)
-            }
+    func useAutomixModels(_ files: AudioPlayer.ModelFiles, replacing old: AudioPlayer.ModelFiles) {
+        let vocalsChanged = files.events != old.events || files.vocals != old.vocals
+        if vocalsChanged {
+            singingReader = files.events.map { SingingReader(eventsURL: $0, vocalsURL: files.vocals) }
         }
-        guard let tracker else { return }
-        // Detached so warm-up never retains the engine actor; keep tracker so transient load failures can retry
-        beatPrepareTask = Task.detached(priority: .utility) { await tracker.prepare() }
-        if canRefresh, plan != nil, nextTransition == .automix, replan() {
+        // Adding the vocal models leaves a warm beat tracker in place.
+        let tracker = files.beats == old.beats ? beatTracker : files.beats.map(BeatTracker.init)
+        setBeatTracker(tracker, vocalsChanged: vocalsChanged)
+    }
+
+    private func prepareBeatModelIfNeeded() {
+        guard beatPreparationPending, !automixInBackground, beatPrepareTask == nil, let tracker = beatTracker, modelWorkAllowed() else { return }
+        beatPrepareTask = Task(priority: .utility) { [weak self] in
+            guard !Task.isCancelled else { return }
+            await tracker.prepare()
+            guard !Task.isCancelled else { return }
+            let ready = await tracker.isPrepared
+            await self?.beatModelPrepared(ready)
+        }
+    }
+
+    private func beatModelPrepared(_ ready: Bool) {
+        guard !Task.isCancelled else { return }
+        if ready { beatPreparationPending = false }
+        beatPrepareTask = nil
+    }
+
+    func setBeatTracker(_ tracker: (any BeatTracking)?, vocalsChanged: Bool = false) {
+        if beatTracker !== tracker {
+            beatPrepareTask?.cancel()
+            beatPrepareTask = nil
+            beatTracker = tracker
+            beatPreparationPending = tracker != nil
+            prepareBeatModelIfNeeded()
+        }
+        if let plan, plan.from.position >= plan.start { return }
+        let waitForModels = tracker != nil || musicDetail != nil
+        for (track, window) in [(producing, AutomixAnalyses.Window.tail), (next, .intro)] {
+            guard let track else { continue }
+            track.resetBeats(removing: tracker == nil && !vocalsChanged)
+            _ = resumeMusicUpgrade(track, window)
+        }
+        if next != nil, nextTransition == .automix {
+            _ = replan(waitForModels: waitForModels)
             fill()
         }
     }
@@ -31,6 +59,10 @@ extension PlaybackEngine {
     func updateNextSung(_ sung: Sung, session: UInt64) {
         guard session == self.session, sung != nextSung else { return }
         nextSung = sung
+        refreshAutomix()
+    }
+
+    func refreshAutomix() {
         if nextTransition == .automix, replan() {
             fill()
         }
@@ -38,10 +70,10 @@ extension PlaybackEngine {
 
     /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does, waiting for a
     /// last blend's deck to drain as its decoder is ahead
-    func planFade() {
-        guard plan == nil, let next, next.leadTrimmed, let track = producing, track.deck == nil,
+    func planFade(waitForModels: Bool = true) {
+        guard plan == nil, loop == nil, let next, next.leadTrimmed, let track = producing, track.deck == nil,
               let rate = track.sampleRate, let nextRate = next.nativeRate, next.canMatchRate(rate),
-              let songLength = track.length else { return }
+              track.length != nil else { return }
         let limit = Self.trimFrames(rate)
         let (start, length, style, decks): (Int64, Int64, Automix.Style, Automix.Decks?)
         switch nextTransition {
@@ -53,18 +85,34 @@ extension PlaybackEngine {
             let from = max(found - Int64(seconds * rate), track.position)
             (start, length, style, decks) = (from, max(found - from, 0), .fade(curve), nil)
         case .automix:
-            // The model is waited for only while a blend could still start well after its answer
-            let spare = Double(songLength - limit - track.position) / rate
-            let tracker = spare > Automix.tailSeconds + Self.beatWaitSeconds ? beatTracker : nil
+            let budget = waitForModels ? modelBudget(track) : .none
+            let tracker = budget == .none ? nil : beatTracker
             let outRate = track.nativeRate ?? rate
-            // Both asked before either is waited for, each at its own native rate so cached analyses stay native
-            let ending = track.tail(limit: Self.trimFrames(outRate), frames: Int64(Automix.tailSeconds * outRate), modelling: tracker != nil)
-            let opening = next.intro(frames: Int64(Automix.introSeconds * nextRate), modelling: tracker != nil)
+            let detail = budget == .none ? nil : musicDetail
+            let tailModels = budget == .none ? (beats: false, music: false)
+                : track.models(for: .tail, tracker: tracker != nil, reader: detail)
+            let introModels = budget == .none ? (beats: false, music: false)
+                : next.models(for: .intro, tracker: tracker != nil, reader: detail)
+            let ending = track.tail(
+                limit: Self.trimFrames(outRate), frames: Int64(Automix.tailSeconds * outRate),
+                modelling: tracker != nil && tailModels.beats, music: tailModels.music ? detail : nil
+            )
+            let opening = next.intro(
+                frames: Int64(Automix.introSeconds * nextRate), modelling: tracker != nil && introModels.beats,
+                music: introModels.music ? detail : nil
+            )
+            if tailModels.music || introModels.music { readMusic() }
             if let tracker {
                 askBeats(track, tracker)
                 askBeats(next, tracker)
             }
-            guard let opening, let (nativeEnd, nativeTail) = ending else { return }
+            guard let opening, let (nativeEnd, nativeTail) = ending else {
+                // Reuse the pending meters immediately. Don't retry an intro still waiting on bytes.
+                if budget == .opportunistic, opening != nil || next.beatAsks[.intro] != nil {
+                    planFade(waitForModels: false)
+                }
+                return
+            }
             let found = track.outputFrames(nativeEnd)
             let tail = outRate == rate ? nativeTail : nativeTail.scaled(by: rate / outRate)
             let intro = nextRate == rate ? opening : opening.scaled(by: rate / nextRate)
@@ -73,8 +121,13 @@ extension PlaybackEngine {
                 nextSung, tail: tail, intro: intro, tailEnd: Double(found) / rate, introStart: Double(next.position) / introRate, rate: rate
             )
             // Within what is yet to be scheduled, so the beats still land together
-            let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices)
-            // The tail's frames counted from the item's
+            let outgoing = Self.normalised(track.loudnessGain, by: normalise)
+            let incoming = Self.normalised(next.loudnessGain, by: normalise)
+            let mix = Automix.plan(
+                tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)), voices: voices,
+                gainRatio: outgoing > 0 ? incoming / outgoing : 0
+            )
+            // The planner counts from the start of the tail.
             (start, length, style, decks) = (found - Int64(tail.frames) + Int64(mix.start), Int64(mix.frames), mix.style, mix.decks)
         }
         plan = FadePlan(
@@ -83,37 +136,154 @@ extension PlaybackEngine {
         )
     }
 
-    /// Replans while what is scheduled still stops short of the blend's start, keeping the old plan if none is made
-    private func replan() -> Bool {
-        guard let old = plan, old.from.position < old.start else { return false }
+    enum ModelBudget { case none, opportunistic, wait }
+
+    func modelBudget(_ track: Track) -> ModelBudget {
+        guard let length = track.length, let rate = track.sampleRate else { return .none }
+        let speed = Double(max(graph.speed, 1))
+        let spare = Double(length - Self.trimFrames(rate) - track.position) / (rate * speed)
+        guard spare > Automix.maxSeconds / speed + Self.beatWaitSeconds, modelWorkAllowed() else { return .none }
+        if spare > Automix.tailSeconds / speed + Self.beatWaitSeconds { return .wait }
+        // A late stream can still improve a short blend without holding up the onset plan.
+        return MusicReading.allowsRefinement ? .opportunistic : .none
+    }
+
+    /// A late answer can improve the current plan even if the other model hasn't finished.
+    private func replan(waitForModels: Bool = false) -> Bool {
+        guard let old = plan else {
+            guard waitForModels else { return false }
+            planFade(waitForModels: true)
+            return plan != nil
+        }
+        guard old.from.position < old.start else { return false }
         plan = nil
-        planFade()
-        if plan == nil { plan = old }
+        planFade(waitForModels: waitForModels)
+        guard plan != nil else {
+            plan = old
+            return false
+        }
         return true
     }
 
-    /// Each window's answer, even a failure, makes its analysis unless the track is gone, and the blend is planned
-    /// with it
+    var musicDetail: MusicCues.Detail? {
+        if !automixInBackground, let musicReader { return musicReader.detail }
+        return singingReader?.detail
+    }
+
+    func setAutomixInBackground(_ background: Bool) {
+        guard automixInBackground != background else { return }
+        backgroundFlag.store(background, ordering: .relaxed)
+        if background {
+            foregroundScan?.finish()
+            foregroundScan = nil
+            beatPrepareTask?.cancel()
+            beatPrepareTask = nil
+            return
+        }
+        prepareBeatModelIfNeeded()
+        guard nextTransition == .automix, let track = producing, let next, track.deck == nil,
+              modelBudget(track) != .none, let detail = musicDetail else { return }
+        let tail = track.offerMusicUpgrade(.tail, detail: detail)
+        let intro = next.offerMusicUpgrade(.intro, detail: detail)
+        guard tail || intro else { return }
+        _ = replan(waitForModels: true)
+        fill()
+    }
+
+    /// Close the stream on lock so the CPU needn't wait for Apple's session to wind down.
+    private func readWindow(
+        _ audio: VocalAudio, for track: Track, window: AutomixAnalyses.Window, rhythm: Bool, cached: MusicCues.Detail?
+    ) async -> (reading: MusicReading, lateMeter: Automix.Meter?)? {
+        guard !Task.isCancelled, modelWorkAllowed() else { return nil }
+        func recordAttempt(_ detail: MusicCues.Detail) {
+            guard !Task.isCancelled else { return }
+            track.attemptedMusic[window] = max(track.attemptedMusic[window] ?? .provisional, detail)
+        }
+        if !automixInBackground, let musicReader {
+            let detail = musicReader.detail
+            // Power limits can drop a queued phrase scan back to the instrument data we already have.
+            if let cached, cached >= detail { return nil }
+            let (stream, reply) = AsyncStream<MusicReading>.makeStream()
+            foregroundScan = reply
+            defer {
+                // An interrupted session may retry on unlock. A completed attempt waits for richer detail.
+                if foregroundScan != nil { recordAttempt(detail) }
+                foregroundScan = nil
+            }
+            let scan = Task.detached(priority: .utility) { [audio] in
+                defer { reply.finish() }
+                guard !Task.isCancelled,
+                      let reading = try? await musicReader.read(audio.detectionMix, rate: audio.rate, rhythm: rhythm) else { return }
+                reply.yield(reading)
+            }
+            reply.onTermination = { _ in scan.cancel() }
+            for await reading in stream {
+                // Unlock or power recovery can add rhythm to a queued vocal-only scan.
+                guard reading.seed != nil, track.beatAsks[window]?.meter == nil, !Task.isCancelled else { return (reading, nil) }
+                return (reading, await audio.meter())
+            }
+        }
+        guard !Task.isCancelled, modelWorkAllowed(), let singingReader else { return nil }
+        let detail = singingReader.detail
+        if let cached, cached >= detail { return nil }
+        defer { recordAttempt(detail) }
+        guard let reading = try? await singingReader.read(audio) else { return nil }
+        return (reading, nil)
+    }
+
+    /// One session at a time. A skip can drop the waiting window without ever starting its model.
+    private func readMusic() {
+        guard !readingMusic, nextTransition == .automix else { return }
+        for (track, window) in [(producing, AutomixAnalyses.Window.tail), (next, .intro)] {
+            guard let track, !track.isCancelled, let ask = track.beatAsks[window], let samples = ask.samples else { continue }
+            let grid = ask.grid ?? ask.cached?.beats
+            let rhythm = Automix.needsRhythm(grid)
+            let cached = ask.cached?.cues?.detail
+            track.beatAsks[window]?.samples = nil
+            readingMusic = true
+            track.musicTask = Task(priority: .utility) { [self] in
+                let result = await readWindow(samples, for: track, window: window, rhythm: rhythm, cached: cached)
+                readingMusic = false
+                if !Task.isCancelled {
+                    track.heardMusic(window, reading: result?.reading, lateMeter: result?.lateMeter)
+                    refresh(track, window, changed: result != nil)
+                }
+                readMusic()
+            }
+            return
+        }
+    }
+
     private func askBeats(_ track: Track, _ tracker: any BeatTracking) {
         for (window, mel) in track.takeMels() {
-            track.beatTasks.append(Task { [self] in
+            track.beatTasks.append(Task(priority: .utility) { [self] in
                 let answer: (seed: Automix.Seed?, modelled: Bool)
                 do {
-                    answer = (try await tracker.seed(mel), true)
+                    guard modelWorkAllowed() else { throw CancellationError() }
+                    answer = (try await tracker.seed(mel, cpuOnly: { self.automixInBackground }), true)
                 } catch {
                     answer = (nil, false)
                 }
                 // A prediction under way still answers after its track is gone or `resetBeats` asked afresh
                 guard !Task.isCancelled else { return }
                 let seeded = track.answered(window, seed: answer.seed, modelled: answer.modelled)
-                guard track === producing || track === next else { return }
-                // A plan made on the onsets is made again with the beats while what is scheduled stops short of its
-                // start, the old one kept should none be made
-                if seeded, window == (track === producing ? .tail : .intro) {
-                    _ = replan()
-                }
-                fill()
+                refresh(track, window, changed: seeded)
             })
         }
+    }
+
+    private func resumeMusicUpgrade(_ track: Track, _ window: AutomixAnalyses.Window) -> Bool {
+        guard track.deferredMusic == window, !automixInBackground, let detail = musicDetail else { return false }
+        return track.offerMusicUpgrade(window, detail: detail)
+    }
+
+    /// Late answers still count for the next play. Leave a blend that's already started alone.
+    private func refresh(_ track: Track, _ window: AutomixAnalyses.Window, changed: Bool) {
+        guard track === producing || track === next else { return }
+        let retry = resumeMusicUpgrade(track, window)
+        if changed || retry, nextTransition == .automix, window == (track === producing ? .tail : .intro) {
+            _ = replan(waitForModels: retry)
+        }
+        fill()
     }
 }

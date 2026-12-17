@@ -21,11 +21,11 @@ private func clickOnsets(in samples: [Float]) -> [Int] {
 }
 
 /// Caches encoded files, decoded PCM and real Automix analyses for the shared stretched click pair so parallel
-/// blend tests do not repeat Opus encoding, full-track decoding or CoreML voice classification.
+/// blend tests do not repeat Opus encoding, full-track decoding or metering.
 private final class StretchedCache: Sendable {
     static let shared = StretchedCache()
 
-    /// Two click tracks 5% apart, which Automix meets on one clock, their voice read as unsung so no cap applies
+    /// Two click tracks 5% apart, which Automix meets on one clock
     let oneClicks: [Float]
     let twoClicks: [Float]
     let oneClickOnsets: [Int]
@@ -118,12 +118,14 @@ extension PlaybackEngineTests {
         try await StretchedCache.shared.decodedTwo()
     }
 
-    private static func fixture(_ name: String, in files: [String: Data], analyses: AutomixAnalyses?) throws -> AudioItem {
+    static func fixture(
+        _ name: String, in files: [String: Data], analyses: AutomixAnalyses?, analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil
+    ) throws -> AudioItem {
         let plain = try AudioItem.fixture(name, in: files)
-        guard let analyses else { return plain }
+        guard analyses != nil || analysed != nil else { return plain }
         return AudioItem(
             id: plain.id, url: plain.url, headers: plain.headers, contentLength: plain.contentLength,
-            cacheKey: plain.cacheKey, loudnessDB: plain.loudnessDB, refresh: plain.refresh, analyses: analyses
+            cacheKey: plain.cacheKey, loudnessDB: plain.loudnessDB, refresh: plain.refresh, analyses: analyses, analysed: analysed
         )
     }
 
@@ -480,6 +482,38 @@ extension PlaybackEngineTests {
         let after = try #require(upgraded, "replanned blend once timed lyrics arrive")
         // 4 bars at 123 BPM is around 7.8 s, upgraded to 8 bars around 15.6 s once both songs' singing is known
         #expect(before < Int64(10 * Fixtures.rate) && after > Int64(14 * Fixtures.rate), "\(before) -> \(after)")
+    }
+
+    @Test func normalisationMovesAVocalPickupOnlyBeforeItStarts() async throws {
+        // A 32 dB decay over the final four seconds, with the incoming vocal attenuated by normalisation.
+        let fading = Fixtures.noise(frames: 480_000, seed: 1).enumerated().map { frame, sample in
+            sample * pow(10, -Float(max(frame - 288_000, 0)) / 120_000)
+        }
+        let (playback, _, one, two) = try OfflinePlayback.pair(fading, Fixtures.noise(frames: 336_000, seed: 2), loudnessDB: (0, -18))
+        playback.engine.send { engine in
+            engine.play(one, from: 0, paused: false, session: 1)
+            engine.setNext(two, .automix, sung: Sung(current: [0..<4], next: [0..<2]), session: 1)
+        }
+        var played = 0
+        for _ in 0..<40 {
+            guard await playback.state({ $0.plan == nil }) else { break }
+            played += await playback.render(seconds: 0.1).count
+        }
+        let normalised = try #require(await playback.state { $0.plan?.start })
+        let start = try #require(await playback.state { engine in
+            engine.normalise = nil
+            return engine.plan?.start
+        })
+        #expect(start < normalised, "the louder entrance meets the decay earlier")
+
+        _ = await playback.render(seconds: Double(start - Int64(played)) / Fixtures.rate + 0.1)
+        let kept = await playback.state { engine in
+            guard let pickup = engine.scheduled.first, pickup.start == start, pickup.frames == 14_400,
+                  pickup.track === engine.heard, pickup.track.item.id == two.id else { return false }
+            engine.normalise = 1
+            return engine.plan == nil && engine.scheduled.first?.buffer === pickup.buffer
+        }
+        #expect(kept, "the 300 ms pickup already playing stays scheduled")
     }
 
     @Test func pinsClockToIncomingStartWhenCrossing() async throws {

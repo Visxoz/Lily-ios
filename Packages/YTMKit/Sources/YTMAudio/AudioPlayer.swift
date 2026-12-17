@@ -127,14 +127,19 @@ import AVFoundation
         }
     }
 
-    /// The compiled beat model seeding Automix's beat grids, loaded off the main actor, nil frees it so Automix finds
-    /// beats from the onsets alone
-    public var beatModel: URL? {
+    public typealias ModelFiles = (beats: URL?, events: URL?, vocals: URL?)
+
+    public var automixModels: ModelFiles = (nil, nil, nil) {
         didSet {
-            guard beatModel != oldValue else { return }
-            let url = beatModel
-            engine.send { $0.useBeatModel(url) }
+            let files = automixModels
+            guard files != oldValue else { return }
+            engine.send { $0.useAutomixModels(files, replacing: oldValue) }
         }
+    }
+
+    /// iOS 27 can restrict the Neural Engine while the screen is locked.
+    public func setAutomixInBackground(_ background: Bool) {
+        engine.send { $0.setAutomixInBackground(background) }
     }
 
     /// The cache's cap, a lower one trims at once, sparing files being read

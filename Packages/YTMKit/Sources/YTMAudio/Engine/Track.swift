@@ -30,11 +30,13 @@ final class Track {
     private var failedRate: Double?
     /// Automix's analyses, kept as each decodes seconds of the file
     var analyses: AutomixAnalyses
-    /// Those kept for this play alone, so the next tries again
-    var unsaved: Set<AutomixAnalyses.Window> = []
     /// The windows the beat model is looking at, and its asks, stopped with the track
     var beatAsks: [AutomixAnalyses.Window: BeatAsk] = [:]
     var beatTasks: [Task<Void, Never>] = []
+    var musicTask: Task<Void, Never>?
+    var scanned: Set<AutomixAnalyses.Window> = []
+    var attemptedMusic: [AutomixAnalyses.Window: MusicCues.Detail] = [:]
+    var deferredMusic: AutomixAnalyses.Window?
     /// Crossfade's sound end, found once
     var foundEnd: Int64?
     private var startAt: Double
@@ -52,14 +54,13 @@ final class Track {
     private var lastPlaybackByte: Int64?
     private static let pullLength = 256 << 10
 
-    /// `modelling` with a beat model, so analyses kept from before it are made afresh
-    init(item: AudioItem, loader: StreamLoader, startAt: Double, announcesStart: Bool, modelling: Bool) {
+    init(item: AudioItem, loader: StreamLoader, startAt: Double, announcesStart: Bool) {
         self.item = item
         loudnessGain = item.loudnessGain
         self.loader = loader
         self.startAt = startAt
         self.announcesStart = announcesStart
-        analyses = item.analyses?.fresh(modelling: modelling) ?? AutomixAnalyses()
+        analyses = item.analyses?.compatible ?? AutomixAnalyses()
         // Opened past its start, so it has no lead to trim
         leadTrimmed = startAt != 0
         // A warmed or kept loader may have followed another track's seek
@@ -146,11 +147,16 @@ final class Track {
         isCancelled = true
         download?.cancel()
         download = nil
-        for task in beatTasks { task.cancel() }
+        resetBeats()
     }
 
     /// Lifts the upcoming download cap once the track takes the floor so playback never stalls on it
     func promoteFromUpcoming(paused: Bool) {
+        // The intro may still be waiting its turn behind a slow tail scan. Let go of that audio now.
+        if beatAsks[.intro]?.samples != nil {
+            beatAsks[.intro]?.samples = nil
+            heardMusic(.intro, reading: nil)
+        }
         loader.setUpcomingCap(nil)
         loader.setPaused(paused)
     }
@@ -338,20 +344,22 @@ final class Track {
         return true
     }
 
-    /// Decodes from `frame` on a decoder of its own, so playback's stays put, handing `body` each run of frames and
-    /// the frame it starts on until it returns false, false if that decoder can't open or waits on bytes
-    func scan(from frame: Int64, _ body: (Crossfade.Channels, Int, Int64) -> Bool) -> Bool {
-        guard let format = source?.format, let scanner = try? PacketDecoder(source: format, file: loader.reader) else { return false }
+    enum ScanResult { case complete, waiting, failed }
+
+    /// A separate decoder keeps playback in place. A failed read mustn't look like the end of the song.
+    func scan(from frame: Int64, _ body: (Crossfade.Channels, Int, Int64) -> Bool) -> ScanResult {
+        guard let format = source?.format, let scanner = try? PacketDecoder(source: format, file: loader.reader) else { return .failed }
         scanner.seek(to: frame)
         while true {
-            switch (try? scanner.supply(state)) ?? .ended {
+            guard let block = try? scanner.supply(state) else { return .failed }
+            switch block {
             case .frames(let count):
-                guard body(scanner.stereo, count, scanner.position) else { return true }
+                guard body(scanner.stereo, count, scanner.position) else { return .complete }
                 scanner.consume(count)
             case .waiting:
-                return false
+                return .waiting
             case .ended:
-                return true
+                return .complete
             }
         }
     }

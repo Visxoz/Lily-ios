@@ -69,6 +69,63 @@ private func barsRun(_ found: Automix.Synced) -> Int {
 }
 
 extension AutomixTests {
+    @Test func favoursRealPhraseEdgesAndKeepsTheOldOrderOnATie() throws {
+        var (tail, intro) = seeded(120, 120)
+        let clear = voices(34, 30)
+        let original = try #require(synced(tail, intro, voices: clear))
+        #expect(barsRun(original) == 8)
+        let flat = try #require(MusicCues(seconds: 30, vocals: [], bass: [], drums: [], phrases: []))
+        intro.cues = flat
+        #expect(synced(tail, intro, voices: clear)?.start == original.start)
+
+        // The last eight seconds finish a phrase on both songs.
+        let entry = seconds(Double(original.start)) + 8.13
+        tail.cues = MusicCues(seconds: 34, vocals: [], bass: [], drums: [], phrases: [entry])
+        intro.cues = MusicCues(seconds: 30, vocals: [], bass: [], drums: [], phrases: [8.13])
+        let shorter = try #require(synced(tail, intro, voices: clear))
+        #expect(barsRun(shorter) == 4)
+        #expect(shorter.start >= original.start)
+        #expect(shorter.start + shorter.frames <= tail.frames)
+    }
+
+    @Test func keepsAnAnswerInAGapButRefusesVoicesOnTopOfEachOther() throws {
+        let rate = Fixtures.rate
+        let beat = steadyBeats(120, bars: true)
+        func window(_ spans: [Range<Double>]) throws -> Automix.Analysis {
+            let cues = try #require(MusicCues(seconds: 30, vocals: spans, bass: [], drums: [], phrases: []))
+            var window = loudNoise(30, seed: beat, voice: cues.voice(rate: rate, frames: Int(30 * rate)))
+            window.cues = cues
+            return window
+        }
+        let intro = try window([4..<5, 9..<11])
+        let answer = try window([16..<17, 19..<20])
+        let together = try window([16..<20])
+        func cost(_ tail: Automix.Analysis, _ sung: Sung = Sung()) -> Double? {
+            let voice = Automix.Voices(sung, tail: tail, intro: intro, tailEnd: 100, introStart: 0, rate: rate)
+            return voice.cost(tail: 30 * rate, start: 14 * rate, frames: 16 * rate, decks: nil, rate: rate)
+        }
+        #expect(answer.voice == together.voice)
+        #expect(cost(answer) != nil)
+        #expect(cost(answer, Sung(current: [86..<87, 89..<90], next: [4..<5, 9..<11])) != nil)
+        #expect(cost(together) == nil)
+        #expect(cost(answer, Sung(current: [84..<92], next: [4..<5])) == nil)
+        #expect(cost(together, Sung(current: [81..<82], next: [9..<10])) == nil)
+        let late = try window([29..<30])
+        let instrumental = try window([])
+        let end = Automix.Voices(Sung(), tail: late, intro: instrumental, tailEnd: 100, introStart: 0, rate: rate)
+        #expect(end.cost(tail: 30 * rate, start: 14 * rate, frames: 15 * rate, decks: nil, rate: rate) == nil)
+        #expect(end.cost(tail: 30 * rate, start: 14 * rate, frames: 16 * rate, decks: nil, rate: rate) != nil)
+    }
+
+    @Test func hearsTheClashOnlyAfterStretching() throws {
+        let out = try #require(Stretch([(0, 1), (10, 1.2)]))
+        let into = try #require(Stretch([(0, 0.8), (10, 1)]))
+        let singing = Automix.Singing(out: [24.9..<25.1], into: [4.1..<4.4], intro: 30)
+        #expect(!singing.clash(start: 20, frames: 10, decks: nil))
+        #expect(singing.clash(start: 20, frames: 10, decks: Automix.Decks(outgoing: out, incoming: into)))
+        #expect(!singing.clash(start: 20, frames: 3, decks: Automix.Decks(outgoing: out, incoming: into)))
+    }
+
     @Test func blendsOverAFadeOut() {
         // Found to the second
         let length = seconds(Double(plan(fadedNoiseMeter.analysis(), loudNoise(12)).frames))
@@ -456,7 +513,7 @@ extension AutomixTests {
         // Too close to part, so swept with the overlap kept short
         let close = plan(tail, intro, voices: voices(0, 0.5))
         #expect(isSwept(close, skew: true), "\(close)")
-        #expect(seconds(Double(close.frames)) == Automix.minSeconds)
+        #expect(seconds(Double(close.frames)) == 0.5 + Automix.sungSlackSeconds)
     }
 
     @Test func blendsDetunedKeysBrieflyOnTheBar() {
@@ -760,6 +817,112 @@ extension AutomixTests {
             return
         }
         #expect(mix.frames >= 2 * beat && Double(mix.frames) <= 2.5 * Fixtures.rate + 1, "\(mix)")
+    }
+
+    @Test func skipsAnEchoThatWouldCutOffTheLastWordEvenWhileTheIntroIsUnknown() throws {
+        var tail = loudNoise(34, seed: steadyBeats(120), voice: .sung(first: 32.5 * Fixtures.rate, last: 34 * Fixtures.rate))
+        let intro = loudNoise(30, seed: steadyBeats(155))
+        tail.cues = MusicCues(seconds: 34, vocals: [32.5..<34], bass: [], drums: [], phrases: [])
+        let voice = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 120, introStart: 0, rate: Fixtures.rate)
+        #expect(voice.quietTail == 0 && !voice.known)
+        let mix = plan(tail, intro, voices: voice)
+        #expect(isSwept(mix, skew: false))
+        #expect(voice.cost(tail: 34 * Fixtures.rate, start: 30 * Fixtures.rate, frames: 3 * Fixtures.rate, decks: nil, rate: Fixtures.rate) == nil)
+    }
+
+    @Test func protectsLyricsBeforeEitherScanReturns() {
+        let (tail, intro) = seeded(120, 155)
+        let voice = Automix.Voices(Sung(current: [118..<120]), tail: tail, intro: intro, tailEnd: 120, introStart: 0, rate: Fixtures.rate)
+        #expect(voice.quietTail == 0 && !voice.known)
+        #expect(isSwept(plan(tail, intro, voices: voice), skew: false))
+        #expect(voice.cost(tail: 34 * Fixtures.rate, start: 30 * Fixtures.rate, frames: 3 * Fixtures.rate, decks: nil, rate: Fixtures.rate) == nil)
+    }
+
+    @Test func keepsMeasuredVocalsWhileWaitingForTheIntro() {
+        let rate = Fixtures.rate
+        var tail = loudNoise(30, voice: .sung(first: 28 * rate, last: 29.5 * rate))
+        tail.cues = MusicCues(seconds: 30, vocals: [28..<29.5], bass: [], drums: [], phrases: [])
+        let words = Sung(current: [8..<12], next: [0..<10])
+        let voice = Automix.Voices(words, tail: tail, intro: loudNoise(30), tailEnd: 30, introStart: 0, rate: rate)
+        #expect(voice.longest(rate: rate) == rate / 2)
+        #expect(voice.cost(tail: 30 * rate, start: 22 * rate, frames: 8 * rate, decks: nil, rate: rate) == nil)
+        let intro = loudNoise(30)
+        #expect(plan(tail, intro, voices: voice).frames == Int(3 * rate / MusicCues.ticks))
+    }
+
+    @Test func relaxesOnlyTheHeldPartOfAnAudibleLine() {
+        let rate = Fixtures.rate
+        var tail = loudNoise(30, voice: .sung(first: 24 * rate, last: 27.5 * rate))
+        tail.cues = MusicCues(seconds: 30, vocals: [24..<27.5], bass: [], drums: [], phrases: [])
+        var intro = loudNoise(30, voice: .sung(first: 6 * rate, last: 9 * rate))
+        intro.cues = MusicCues(seconds: 30, vocals: [6..<9], bass: [], drums: [], phrases: [])
+        func heard(_ line: Range<Double>) -> Automix.Voices {
+            Automix.Voices(Sung(current: [line]), tail: tail, intro: intro, tailEnd: 100, introStart: 0, rate: rate)
+        }
+        #expect(heard(94..<99).longest(rate: rate) == 8.5 * rate)
+        #expect(heard(97.5..<100).quietTail == 0, "the next line starts just as the detected singing stops")
+    }
+
+    @Test func ranksBeatOnlyBlendsByWhereTheFirstWordLands() throws {
+        let rate = Fixtures.rate
+        let beat = steadyBeats(120)
+        var tail = loudNoise(34, seed: beat, voice: .unsung)
+        var intro = loudNoise(30, seed: beat, voice: .sung(first: 4 * rate, last: 8 * rate))
+        tail.cues = MusicCues(seconds: 34, vocals: [], bass: [], drums: [], phrases: [])
+        intro.cues = MusicCues(seconds: 30, vocals: [4..<8], bass: [], drums: [], phrases: [])
+        let voice = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 34, introStart: 0, rate: rate)
+        let chosen = try #require(synced(tail, intro, voices: voice))
+        #expect(chosen.landing == .beat && barsRun(chosen) == 4)
+    }
+
+    @Test func leavesTheBassAloneIfTheNextBassArrivesTooLate() {
+        for beat in [steadyBeats(120, bars: true), nil] {
+            var tail = bassNoiseMeter.analysis(seed: beat)
+            var intro = bassNoiseMeter.analysis(frames: Int(30 * Fixtures.rate), seed: beat)
+            if beat == nil {
+                tail.beats = nil
+                intro.beats = nil
+            }
+            tail.cues = MusicCues(seconds: 34, vocals: [], bass: [0..<34], drums: [], phrases: [])
+            intro.cues = MusicCues(seconds: 30, vocals: [], bass: [14..<30], drums: [], phrases: [])
+            let mix = plan(tail, intro, voices: voices(34, 30))
+            guard case .blend(let swap) = mix.style else {
+                Issue.record("expected a plain blend")
+                continue
+            }
+            #expect(tail.bass && intro.bass && swap == nil)
+        }
+    }
+
+    @Test(arguments: [1.2, 1.3, 1.4])
+    func keepsBothSingersApartInAShortSweep(clearance: Double) throws {
+        let rate = Fixtures.rate
+        var tail = loudNoise(30), intro = loudNoise(30)
+        tail.beats = nil
+        intro.beats = nil
+        tail.cues = MusicCues(seconds: 30, vocals: [25..<(30 - clearance)], bass: [], drums: [], phrases: [])
+        intro.cues = MusicCues(seconds: 30, vocals: [clearance..<4], bass: [], drums: [], phrases: [])
+        tail.voice = tail.cues?.voice(rate: rate, frames: tail.frames)
+        intro.voice = intro.cues?.voice(rate: rate, frames: intro.frames)
+        let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        let mix = plan(tail, intro, voices: voices)
+        let singing = try #require(voices.singing)
+        #expect(mix.frames > 0 && mix.start + mix.frames == tail.frames)
+        #expect(!singing.clash(start: Double(mix.start), frames: Double(mix.frames), decks: mix.decks))
+    }
+
+    @Test func shortensTheOverlapWhenBothSongsAreSungToTheEdge() {
+        let rate = Fixtures.rate
+        var (tail, intro) = seeded(120, 155)
+        tail.cues = MusicCues(seconds: 34, vocals: [30..<34], bass: [], drums: [], phrases: [])
+        intro.cues = MusicCues(seconds: 30, vocals: [0..<3], bass: [], drums: [], phrases: [])
+        tail.voice = tail.cues?.voice(rate: rate, frames: tail.frames)
+        intro.voice = intro.cues?.voice(rate: rate, frames: intro.frames)
+        let voice = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 34, introStart: 0, rate: rate)
+        let mix = plan(tail, intro, voices: voice)
+        #expect(mix.start + mix.frames == tail.frames)
+        #expect(mix.frames == Int(PlaybackEngine.fadeInSeconds * rate))
+        if case .fade(.equalPower) = mix.style {} else { Issue.record("expected a short crossfade") }
     }
 
     @Test func syncsDetunedHalfTimePairsOnWholeIncomingBars() throws {
