@@ -122,7 +122,7 @@ struct PageContent: View {
             if let header = page.header {
                 ToolbarItem(placement: .principal) {
                     StickyTitle(title: header.title, canPlay: canPlay, isSplit: splitHeader != nil, state: sticky) {
-                        app.perform(.play, on: page)
+                        app.perform(.play, on: page, from: model)
                     }
                 }
             }
@@ -150,10 +150,10 @@ struct PageContent: View {
                 backdrop = cached
                 return
             }
-            if let found = await ArtworkColours.backdrop(url: source.url, pixelEdge: source.pixels, maxWidth: source.width) {
-                backdrop = found
-                Self.cacheBackdrop(found, for: source.key)
-            }
+            let found = await ArtworkColours.backdrop(url: source.url, pixelEdge: source.pixels, maxWidth: source.width)
+            guard !Task.isCancelled else { return }
+            backdrop = found
+            if let found { Self.cacheBackdrop(found, for: source.key) }
         }
         // First-viewport cards prefetch off-main, cancelled when the view disappears or its route changes
         .task(id: PrefetchKey(route: route, cards: cardCount, replacements: model?.replacements ?? 0)) { await prefetchArt() }
@@ -240,7 +240,7 @@ struct PageContent: View {
                 dialog = which
             }
         ) { action in
-            guard let artist else { return app.perform(action, on: page) }
+            guard let artist else { return app.perform(action, on: page, from: model) }
             if action == .radio { app.startRadio(from: artist) } else { app.play(artist) }
         }
     }
@@ -327,12 +327,12 @@ struct PageContent: View {
                         }
                     }
                     .skeleton()
-                    .task(id: model?.step) {
-                        guard route.pagesOnScroll, model?.loadsWhole(in: app) != true else { return }
+                    .task(id: model?.visibleStep(in: app)) {
+                        guard route.pagesOnScroll, let model, !model.loadsWhole(in: app) else { return }
                         // A step that pushes these off screen cancels this before it asks for the next.
                         await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        await model?.loadMore(in: app)
+                        guard !Task.isCancelled, model.visibleStep(in: app) != nil else { return }
+                        await model.loadMore(in: app)
                     }
                     // Gone before the shelves fading in over them show; songs pop in, so theirs go at once.
                     .transition(more.isShelves ? .opacity.animation(.linear(duration: 0.18)) : .identity)
@@ -376,7 +376,16 @@ struct PageContent: View {
         } action: { _, shown in
             sticky.shown = shown
         }
-        .tracksScroll()
+        .tracksScroll {
+            // Give the other shelves the time it takes to scroll through Songs.
+            guard case .searchShelves? = page.more, let model,
+                  !app.skipsPrefetch, model.visibleStep(in: app) != nil
+            else { return }
+            Task {
+                guard !app.skipsPrefetch, model.visibleStep(in: app) != nil, case .searchShelves? = model.page?.more else { return }
+                await model.loadMore(in: app, ahead: true)
+            }
+        }
     }
 
     /// Emptied by Your artists once what fills it is read, card lists waiting on Release Radar too
@@ -507,8 +516,7 @@ struct PageContent: View {
         if header.banner {
             // Wait for the measured width so ImagePipeline asks Google FIFE for a server-side smart crop
             guard let bannerWidth else { return nil }
-            let rawHeight = max(Int((PageHeaderView.artEdge(header, topInset: frame.top, wide: isWide) * displayScale).rounded(.up)), ImagePipeline.smallEdge)
-            let heightPixels = ImagePipeline.quantised(rawHeight)
+            let heightPixels = PageHeaderView.bannerPixelHeight(displayScale: displayScale)
             return TintSource(url: url, pixels: heightPixels, width: bannerWidth)
         }
         return TintSource(url: url, pixels: ImagePipeline.playerEdge, width: nil)
@@ -604,7 +612,7 @@ private nonisolated struct PastEdgesRect: Shape {
 private extension Continuation {
     var isShelves: Bool {
         switch self {
-        case .shelves, .moodShelves: true
+        case .shelves, .moodShelves, .searchShelves: true
         default: false
         }
     }

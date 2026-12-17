@@ -22,7 +22,8 @@ struct RelatedPanel: View, Equatable {
         // Only songs YouTube makes a radio from have a Related tab
         let id = app.player.current.flatMap { $0.seedsRadio ? $0.id : nil }
         let failed = id != nil && failedId == id
-        let ask = isShown && !failed ? id : nil
+        // The panel can stay open through a whole queue while the phone's locked
+        let ask = isShown && !offPage && !failed ? id : nil
         Group {
             if let id, let loaded, loaded.id == id, !loaded.sections.isEmpty {
                 list(loaded.sections, id: id)
@@ -70,6 +71,9 @@ struct RelatedPanel: View, Equatable {
 
     private func load(_ id: String?) async {
         guard let id, loaded?.id != id else { return }
+        // Let rapid skips settle before asking YouTube for related shelves
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled else { return }
         do {
             let sections = try await app.api.related(videoId: id)
             // A late answer for a song since skipped is dropped

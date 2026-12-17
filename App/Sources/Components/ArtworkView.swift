@@ -47,6 +47,8 @@ struct ArtworkImage: View {
     var cachedOnly = false
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.offPage) private var offPage
     @Environment(\.theme) private var theme
     @State private var loaded: Loaded?
 
@@ -59,6 +61,11 @@ struct ArtworkImage: View {
     private struct LoadKey: Hashable {
         let key: Key?
         let cachedOnly: Bool
+
+        func satisfied(by loaded: Loaded?) -> Bool {
+            guard let loaded else { return key == nil }
+            return loaded.key == key && (loaded.exact || cachedOnly)
+        }
     }
 
     private struct Loaded {
@@ -70,6 +77,9 @@ struct ArtworkImage: View {
     var body: some View {
         let width = resolvedWidth
         let key = url.map { Key(url: $0, pixels: pixels(width: width), width: width) }
+        // Off-page and background views wait for visibility before fetching from disk or network
+        let request = LoadKey(key: key, cachedOnly: cachedOnly)
+        let deferred = key != nil && !request.satisfied(by: loaded) && (scenePhase == .background || offPage)
         ZStack {
             if let key, let image = image(for: key) {
                 Image(decorative: image, scale: displayScale)
@@ -81,7 +91,9 @@ struct ArtworkImage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: LoadKey(key: key, cachedOnly: cachedOnly)) { await load(key, cachedOnly: cachedOnly) }
+        .task(id: deferred ? nil : request) {
+            if !deferred { await load(request) }
+        }
         // A lazy list can keep its rows' state once scrolled past, so a long one would hold every row's art beyond
         // the memory cache's budget; shown again, the cache's copy draws on the first frame.
         .onDisappear { loaded = nil }
@@ -110,17 +122,17 @@ struct ArtworkImage: View {
         return ImagePipeline.shared.cachedImage(for: key.url, atLeast: key.pixels, orSmaller: true)
     }
 
-    private func load(_ key: Key?, cachedOnly: Bool) async {
-        guard let key else {
+    private func load(_ request: LoadKey) async {
+        guard !request.satisfied(by: loaded) else { return }
+        guard let key = request.key else {
             loaded = nil
             return
         }
-        if let loaded, loaded.key == key, loaded.exact || cachedOnly { return }
         if let image = ImagePipeline.shared.cachedImage(for: key.url, pixelEdge: key.pixels, maxWidth: key.width) {
             loaded = Loaded(key: key, image: image, exact: true)
             return
         }
-        if cachedOnly {
+        if request.cachedOnly {
             // Any size in memory, so opening a card's page or playing it never waits on a download
             if let image = ImagePipeline.shared.cachedImage(for: key.url, atLeast: key.pixels, orSmaller: true) {
                 loaded = Loaded(key: key, image: image, exact: false)

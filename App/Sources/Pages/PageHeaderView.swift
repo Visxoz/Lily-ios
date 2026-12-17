@@ -47,6 +47,12 @@ struct PageHeaderView: View {
         header.banner ? Metrics.bannerHeight + topInset : Metrics.headerArt(wide: wide)
     }
 
+    /// Canonical banner decode height independent of top safe-area variations, so Search and Artist share one cached cover
+    static func bannerPixelHeight(displayScale: CGFloat) -> Int {
+        let raw = max(Int(((Metrics.bannerHeight + 120) * displayScale).rounded(.up)), ImagePipeline.smallEdge)
+        return ImagePipeline.quantised(raw)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if header.banner {

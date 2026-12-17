@@ -54,20 +54,37 @@ extension AppModel {
 
     /// `track`'s library state, known only for the playing song
     func songLibrary(of track: Track) -> SongLibrary? {
-        guard let known = songLibrary, known.id == track.id, known.generation == accountGeneration else { return nil }
+        guard songLibraryAt != nil, let known = songLibrary, known.id == track.id, known.generation == accountGeneration else { return nil }
         return known.library
     }
 
-    /// Asked as the song changes, so its menus can offer to save or remove it, trusted for a minute
+    private static let songLibraryTTL: Duration = .seconds(600)
+    private static let songLibrarySettle: Duration = .milliseconds(1_500)
+
+    private func canFetchSongLibrary(for track: Track) -> Bool {
+        isSignedIn && !track.isEpisode && !track.isUpload && !libraryEdits.contains(track.id)
+            && player.downloads.online != false && !player.downloads.constrained && !player.isPlayingStorySoundtrack
+    }
+
+    /// Asked in the foreground, settled past skips and skipped in Low Data Mode, trusted for ten minutes
     func followSongLibrary(of track: Track?) async {
-        guard let track, isSignedIn, !track.isEpisode, !track.isUpload, !libraryEdits.contains(track.id) else { return }
+        guard let track, canFetchSongLibrary(for: track) else { return }
         let generation = accountGeneration
         if let known = songLibrary, let at = songLibraryAt, known.id == track.id, known.generation == generation,
-           at.duration(to: .now) < .seconds(60) {
+           at.duration(to: .now) < Self.songLibraryTTL {
             return
         }
+        // Let rapid skips settle before asking YouTube for the track's library state
+        do {
+            try await Task.sleep(for: Self.songLibrarySettle, tolerance: .milliseconds(250))
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, generation == accountGeneration,
+              player.current?.id == track.id, canFetchSongLibrary(for: track)
+        else { return }
         guard let library = try? await api.songLibrary(videoId: track.id), !Task.isCancelled, generation == accountGeneration,
-              !libraryEdits.contains(track.id)
+              player.current?.id == track.id, !libraryEdits.contains(track.id)
         else { return }
         songLibraryAt = .now
         if songLibrary?.id != track.id || songLibrary?.generation != generation || songLibrary?.library != library {
@@ -97,13 +114,15 @@ extension AppModel {
                 let next = failure == nil ? !wasSaved : wasSaved
                 if songLibrary?.library.saved != next { songLibrary?.library.saved = next }
                 songLibraryAt = .now
+            } else if songLibrary == nil, player.current?.id == track.id {
+                Task { await followSongLibrary(of: track) }
             }
             if let failure {
                 let reason = sentence(for: failure)
                 showToast(wasSaved ? "Couldn't remove it from your library: \(reason)" : "Couldn't save it to your library: \(reason)")
                 return
             }
-            librarySongsChanged()
+            librarySongsChanged(track: track, added: !wasSaved)
             showToast(wasSaved ? "Removed from your library" : "Saved to your library")
         }
     }

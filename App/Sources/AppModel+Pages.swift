@@ -1,5 +1,6 @@
 import Foundation
 import os
+import UIKit
 import YTMCore
 
 struct CachedPage {
@@ -8,6 +9,8 @@ struct CachedPage {
     var fetchedAt: Date
     /// Monotonic stamp bumped on every cache insert or edit, so screens detect newer copies
     var version: UInt64
+    /// Stays the same as batches arrive, changes on a fresh load or edit
+    var firstVersion: UInt64
     /// Monotonic access stamp for true LRU eviction without resetting `fetchedAt`
     var accessedAt: ContinuousClock.Instant
 
@@ -17,13 +20,6 @@ struct CachedPage {
         let age = now.timeIntervalSince(fetchedAt)
         return age >= 0 && age < ttl
     }
-}
-
-/// Launch Home result, distinguishing a fresh disk hit from a live network fetch
-nonisolated struct HomeAhead: Sendable {
-    let page: Page
-    let fetchedAt: Date
-    let fromDisk: Bool
 }
 
 private nonisolated struct SavedHomeLocale: Decodable, Sendable {
@@ -38,7 +34,7 @@ extension AppModel {
     private nonisolated static let savedPagesPrefsSetKey = "Lily.homeCachePrefsSet"
     private nonisolated static let savedPagesLangKey = "Lily.homeCacheLang"
     private nonisolated static let savedPagesRegionKey = "Lily.homeCacheRegion"
-    private static let log = Logger(subsystem: "Lily", category: "pages")
+    static let pageLog = Logger(subsystem: "Lily", category: "pages")
 
     /// Per-route cache lifetimes in seconds, pulled from disk without hitting the wire while fresh
     nonisolated static func freshFor(_ route: Route) -> TimeInterval {
@@ -69,32 +65,53 @@ extension AppModel {
         return kept
     }
 
-    /// History isn't cached, so a song just played shows next time. Leaving the screen doesn't cancel the request: the
-    /// page still lands in the cache. If YouTube fails, a downloaded album or playlist falls back to the phone's songs.
-    func fetchPage(_ route: Route) async throws -> Page {
+    /// Short-lived History copy, valid while no new play or history edit happened within 60 s
+    static let historyCacheTTL: Duration = .seconds(60)
+    private static let librarySongsPreviewLimit = 10
+
+    private func hasPendingEdits(touching route: Route) -> Bool {
+        heldEdits.values.contains(where: { $0.routes.contains(route) })
+            || editSends.values.contains(where: { $0.routes.contains(route) })
+    }
+
+    func cachedHistory() -> Page? {
+        guard let cached = historyCache,
+              cached.presentations == player.presentations,
+              cached.plays == player.historyPlays,
+              cached.edits == (pageEdits[.history] ?? 0),
+              cached.fetchedAt.duration(to: .now) < Self.historyCacheTTL,
+              !hasPendingEdits(touching: .history)
+        else { return nil }
+        return cached.page
+    }
+
+    /// History keeps a short in-memory copy across rapid tab switches, other pages cache by route TTL.
+    /// Leaving the screen doesn't cancel the request, so the page still lands in the cache.
+    func fetchPage(_ route: Route, reload: Bool = false) async throws -> Page {
+        if route == .history, !reload, let cached = cachedHistory() { return cached }
         // A load under way may predate what a held or sending edit took off it
-        if let load = pageLoads[route], !heldEdits.values.contains(where: { $0.routes.contains(route) }),
-           !editSends.values.contains(where: { $0.routes.contains(route) }) {
+        if let load = pageLoads[route], !hasPendingEdits(touching: route) {
             return try await load.value
         }
         let generation = pageGeneration
-        let ahead = route == .home ? homeAhead.take() : nil
         let load = Task<Page, any Error> { [api] in
             defer { if generation == self.pageGeneration { self.pageLoads[route] = nil } }
             await self.sendHeldEdits(touching: route)
             // Counted after the sends, as an edit they settled is already in the cache and comes before this fetch
             let edits = self.pageEdits[route]
+            let presentations = self.player.presentations
+            let plays = self.player.historyPlays
             let page: Page
-            let fetchedAt: Date
-            let fromDisk: Bool
+            let savedAt: Date?
             do {
-                if let ahead {
-                    let result = try await withTaskCancellationHandler { try await ahead.value } onCancel: { ahead.cancel() }
-                    (page, fetchedAt, fromDisk) = (result.page, result.fetchedAt, result.fromDisk)
+                if route == .home, !reload {
+                    (page, savedAt) = try await self.loadHome()
                 } else {
                     let options = await self.libraryFetchOptions()
-                    page = try await api.page(route, sorts: options.sorts, includePodcasts: options.includePodcasts)
-                    (fetchedAt, fromDisk) = (.now, false)
+                    page = try await api.page(
+                        route, sorts: options.sorts, includePodcasts: options.includePodcasts, reload: reload, deferSearchShelves: true
+                    )
+                    savedAt = nil
                 }
             } catch {
                 if !Task.isCancelled, let local = self.player.downloads.page(for: route) { return local }
@@ -103,13 +120,17 @@ extension AppModel {
             // Edited meanwhile, as Library is by a rename, the copy fetched is older than the edit: the cached one,
             // edited alike, stands instead, and with none it is left uncached.
             if edits != self.pageEdits[route] { return self.pageCache[route]?.page ?? page }
-            if generation == self.pageGeneration, route != .history {
-                if fromDisk {
-                    self.admit(page, for: route, fetchedAt: fetchedAt)
+            if generation == self.pageGeneration {
+                if route == .history {
+                    self.historyCache = (page, presentations, plays, edits ?? 0, .now)
                 } else {
-                    self.cache(page, for: route)
+                    if let savedAt {
+                        self.admit(page, for: route, fetchedAt: savedAt)
+                    } else {
+                        self.cache(page, for: route)
+                    }
+                    if route == .home { self.prefetchHomeArt(page) }
                 }
-                if route == .home { self.prefetchHomeArt(page) }
             }
             return page
         }
@@ -158,20 +179,28 @@ extension AppModel {
             await self.sendHeldEdits(touching: route)
             // Counted after the sends, as an edit they settled is already in the cache and comes before this fetch
             let (edits, revision) = (self.pageEdits[route], self.libraryRevisions[route])
+            let wasWhole = self.pageCache[route]?.page.more == nil
             var fresh: Page
             do {
                 let options = await self.libraryFetchOptions()
-                var page = try await api.page(route, sorts: options.sorts, includePodcasts: options.includePodcasts)
-                while page.more != nil {
-                    let step = try await api.loadStep(page)
-                    guard step.whole else { throw YTMError(.network, "Part of the page couldn't be loaded.") }
-                    page = step.page
+                var page = try await api.page(
+                    route, sorts: options.sorts, includePodcasts: options.includePodcasts, reload: true, deferSearchShelves: true
+                )
+                // Keep already-whole expired pages whole so a long list never shrinks under the reader
+                let deferredSearch = if case .searchShelves? = page.more { true } else { false }
+                let keepWhole = wasWhole && !deferredSearch
+                if keepWhole || !route.pagesOnScroll || self.needsFullPage(for: route, page: page) {
+                    while page.more != nil {
+                        let step = try await api.loadStep(page)
+                        guard step.whole else { throw YTMError(.network, "Part of the page couldn't be loaded.") }
+                        page = step.page
+                    }
                 }
                 fresh = page
             } catch {
                 // Cancelled, the account changed, which is no failure.
                 guard !Task.isCancelled else { return nil }
-                Self.log.warning("could not refresh the page: \(sentence(for: error), privacy: .public)")
+                Self.pageLog.warning("could not refresh the page: \(sentence(for: error), privacy: .public)")
                 return self.player.downloads.online == false ? self.player.downloads.page(for: route) : nil
             }
             guard generation == self.pageGeneration, let entry = self.pageCache[route], edits == self.pageEdits[route]
@@ -182,30 +211,6 @@ extension AppModel {
         }
         pageRefreshes[route] = refresh
         return await refresh.value
-    }
-
-    /// A page cut short by a failed step is dropped from the cache, so the next visit asks again
-    /// Leaving the screen doesn't cancel it, a step of a page refreshed meanwhile never lands
-    func fetchMore(of page: Page, for route: Route) async throws -> (page: Page, whole: Bool)? {
-        let generation = pageGeneration
-        let since = pageCache[route]?.version
-        let step = try await Task { [api] in try await api.loadStep(page) }.value
-        if !step.whole {
-            Self.log.warning("could not load more of the page")
-            // Failed with more to ask, nothing changed, so the page waits for the next ask
-            if step.page.more != nil { return nil }
-        }
-        if generation == pageGeneration, let kept = pageCache[route], kept.version == since {
-            if step.whole {
-                let whole = step.page.keepingLibraryState(of: kept.page)
-                pageCache[route]?.page = whole
-                pageCache[route]?.version = nextPageVersion()
-                saveIfWhole(whole, for: route)
-            } else {
-                pageCache[route] = nil
-            }
-        }
-        return step
     }
 
     /// Read once the settings are, so Library never loads in the default order or fetches hidden podcasts
@@ -265,20 +270,68 @@ extension AppModel {
         for route in pageCache.keys where route.isLibrarySearch { pageCache[route] = nil }
     }
 
-    /// After the player changed the account's library by rating a song, Library too as its Songs and Liked music count show it
+    /// After the player changed the account's library by rating a song, forgets the affected lists including Library
     func libraryChanged() {
-        for route in [Route.likedSongs, .libraryPlaylists] { forget(route) }
-        // A like saves the song, so expire the playing one's state, asked again while its menu item stays meanwhile
-        songLibraryAt = .now - .seconds(60)
+        for route in [Route.library, .likedSongs, .libraryPlaylists] { forget(route) }
+        // A like changes the song's library state, so drop stale tokens until the next lookup answers
+        songLibraryAt = nil
+        if songLibrary != nil { songLibrary = nil }
         librarySongsChanged()
     }
 
-    /// After a song joined or left the library, Library too as its Songs shelf shows it
-    func librarySongsChanged() {
-        for route in [Route.librarySongs, .library] { forget(route) }
+    /// After a song joined or left the library, forgets Library Songs and patches Library's Songs preview when possible
+    func librarySongsChanged(track: Track? = nil, added: Bool = false) {
+        forget(.librarySongs)
         // Marked only, the next read after a follow or saved album takes the songs again
         songsAsked += 1
         FileStore.shared.remove(.libraryArtists)
+        guard let track, pageCache[.library] != nil else { return }
+        guard librarySorts[.songs, default: .added] == .added else {
+            forget(.library)
+            return
+        }
+        var needsForget = false
+        let updated: Void? = editPage(.library, shown: nil, renewing: false) { page -> Void? in
+            for index in page.sections.indices {
+                guard case .tracks(var section) = page.sections[index],
+                      LibraryList(page.sections[index], on: .library) == .songs
+                else { continue }
+                if added {
+                    section.tracks.removeAll { $0.id == track.id }
+                    section.tracks.insert(track, at: 0)
+                    if section.tracks.count > Self.librarySongsPreviewLimit {
+                        section.tracks.removeLast(section.tracks.count - Self.librarySongsPreviewLimit)
+                        section.more = .librarySongs
+                    }
+                    page.sections[index] = .tracks(section)
+                    return ()
+                }
+                let before = section.tracks.count
+                section.tracks.removeAll { $0.id == track.id }
+                guard section.tracks.count != before else { return nil }
+                if section.tracks.isEmpty {
+                    if section.more == nil {
+                        page.sections.remove(at: index)
+                        return ()
+                    }
+                    needsForget = true
+                    return nil
+                }
+                page.sections[index] = .tracks(section)
+                return ()
+            }
+            if added, let section = Section.tracks(String(localized: "Songs"), [track], mode: .section) {
+                page.sections.append(section)
+                return ()
+            }
+            return nil
+        }
+        if updated != nil {
+            // Wake a mounted Library screen so it adopts the patched Songs preview
+            playlistsAdded += 1
+        } else if needsForget {
+            forget(.library)
+        }
     }
 
     /// Stands in while YouTube keeps refusing the feed, read off the main actor, nil signed out
@@ -292,8 +345,9 @@ extension AppModel {
         let generation = pageGeneration
         async let savedPage = api.savedLibrary()
         async let modified = offMain { FileStore.shared.modifiedAt(.library) ?? .distantPast }
-        guard let saved = await savedPage, generation == pageGeneration, pageCache[.library] == nil else { return }
-        admit(saved, for: .library, fetchedAt: await modified)
+        let (page, fetchedAt) = await (savedPage, modified)
+        guard let page, generation == pageGeneration, pageCache[.library] == nil else { return }
+        admit(page, for: .library, fetchedAt: fetchedAt)
     }
 
     /// The saved page with its real save time, served without hitting the wire while fresh
@@ -313,9 +367,27 @@ extension AppModel {
         admit(saved.page, for: route, fetchedAt: stripped ? .distantPast : saved.fetchedAt)
     }
 
+    /// Launch and the first visit share the same load, even if another tab opened first.
+    private func loadHome() async throws -> (page: Page, savedAt: Date?) {
+        try await GoogleAuth.waitForUnlock()
+        let signedIn = await api.auth.isSignedIn
+        let cached = if signedIn {
+            await Self.freshSavedHome()
+        } else {
+            await api.savedPublicHome(maxAge: Self.freshFor(.home))
+        }
+        try Task.checkCancellation()
+        if let cached { return (cached.page, cached.fetchedAt) }
+        let warming = !player.savingPower && UIApplication.shared.applicationState != .background
+            ? Task { await YTMusic.preconnect(signedIn: signedIn) }
+            : nil
+        defer { warming?.cancel() }
+        return (try await api.page(.home), nil)
+    }
+
     /// Returns disk-cached Home when within its TTL and matching the current locale, avoiding a launch network request
     @concurrent
-    nonisolated static func freshSavedHome() async -> (page: Page, fetchedAt: Date)? {
+    private nonisolated static func freshSavedHome() async -> (page: Page, fetchedAt: Date)? {
         guard let modified = FileStore.shared.modifiedAt(.home) else { return nil }
         let age = Date.now.timeIntervalSince(modified)
         guard age >= 0, age < freshFor(.home) else { return nil }
@@ -359,7 +431,7 @@ extension AppModel {
     }
 
     /// Whole only, a first batch would later stand in as a shorter page
-    private func saveIfWhole(_ page: Page, for route: Route) {
+    func saveIfWhole(_ page: Page, for route: Route) {
         guard page.more == nil else { return }
         indexPlaylists(page, for: route)
         if route != .home {
@@ -404,7 +476,8 @@ extension AppModel {
             guard let oldestKey else { break }
             pageCache[oldestKey] = nil
         }
-        pageCache[route] = CachedPage(page: page, fetchedAt: fetchedAt, version: nextPageVersion(), accessedAt: .now)
+        let version = nextPageVersion()
+        pageCache[route] = CachedPage(page: page, fetchedAt: fetchedAt, version: version, firstVersion: version, accessedAt: .now)
     }
 
     /// Prefetches the first screen's art off the main actor, cards then tracks, gated by network and power state

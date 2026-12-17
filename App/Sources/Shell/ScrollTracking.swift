@@ -23,12 +23,16 @@ extension TabNavigation {
 
 extension View {
     /// Compacts the tab's bar and mini player while this page scrolls either way, and restores them once it stops
-    func tracksScroll() -> some View { modifier(ScrollTracking()) }
+    func tracksScroll(onForward: (() -> Void)? = nil) -> some View {
+        modifier(ScrollTracking(onForward: onForward))
+    }
 }
 
 private struct ScrollTracking: ViewModifier {
     /// Past a tap's wobble, a tiny scroll and a lazy page settling its rows' heights
     private static let travel: CGFloat = 80
+    private enum Direction { case still, forward, back }
+    let onForward: (() -> Void)?
 
     @Environment(\.tabNavigation) private var tab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,12 +49,17 @@ private struct ScrollTracking: ViewModifier {
                     start = context.geometry.contentOffset.y
                 }
             }
-            // A Bool, so the action runs once on passing the travel rather than every frame
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                start.map { abs(geometry.contentOffset.y - $0) > Self.travel } ?? false
-            } action: { _, past in
+            // Only crossing the threshold matters. Pulling to refresh never asks for the next page.
+            .onScrollGeometryChange(for: Direction.self) { geometry in
+                guard let start else { return .still }
+                let y = geometry.contentOffset.y
+                guard abs(y - start) > Self.travel else { return .still }
+                return y > start && y + geometry.contentInsets.top > 0 ? .forward : .back
+            } action: { _, direction in
                 // A late action after settling must not compact a still page
-                if past, start != nil { tab?.setCompact(true, reduceMotion: reduceMotion) }
+                guard direction != .still, start != nil else { return }
+                tab?.setCompact(true, reduceMotion: reduceMotion)
+                if direction == .forward { onForward?() }
             }
             .onDisappear(perform: settle)
     }

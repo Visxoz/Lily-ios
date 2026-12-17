@@ -6,6 +6,7 @@ struct QueueRow: View {
     let track: Track
     let current: Bool
     let recommended: Bool
+    var cachedOnly = false
 
     @Environment(\.theme) private var theme
 
@@ -13,7 +14,7 @@ struct QueueRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkView(url: track.thumbnail, size: Self.art)
+            ArtworkView(url: track.thumbnail, size: Self.art, cachedOnly: cachedOnly)
                 .overlay {
                     if current {
                         RoundedRectangle(cornerRadius: 4)

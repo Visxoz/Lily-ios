@@ -120,18 +120,41 @@ private struct OpenLinks: ViewModifier {
 
 /// Apart from RootView, so a song change re-runs this rather than the whole tab tree.
 private struct FollowPlayer: ViewModifier {
+    private nonisolated enum Palette: Equatable {
+        case hidden
+        case visible(String?, fetch: Bool)
+    }
+
+    private nonisolated struct LibraryKey: Equatable {
+        let generation: Int
+        let revision: Int
+        let trackID: String
+    }
+
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
+        let story = app.player.isPlayingStorySoundtrack
+        let background = scenePhase == .background
+        let needsArtworkFetch = app.nowPlayingShown || app.usesArtworkAccent
+        let palette: Palette = background || story ? .hidden : .visible(app.player.current?.thumbnail, fetch: needsArtworkFetch)
+        let libraryKey: LibraryKey? = if !background, !story, app.isSignedIn,
+            app.player.downloads.online != false, !app.player.downloads.constrained,
+            let track = app.player.current, !track.isEpisode, !track.isUpload
+        {
+            LibraryKey(generation: app.accountGeneration, revision: app.player.libraryRevision, trackID: track.id)
+        } else {
+            nil
+        }
         content
-            .onChange(of: app.player.current != nil, initial: true) { _, has in app.setHasCurrent(has) }
-            .task(id: app.player.current?.thumbnail) { await app.followArtwork(of: app.player.current?.thumbnail) }
-            // Asked again on an account swap or a rating too, as both can change it, held while backgrounded as no menu can open
-            .task(id: scenePhase == .background ? nil : app.player.current.map {
-                "\(app.accountGeneration) \(app.player.libraryRevision) \($0.id)"
-            }) {
-                guard scenePhase != .background else { return }
+            .onChange(of: story ? app.hasCurrent : app.player.current != nil, initial: true) { _, has in app.setHasCurrent(has) }
+            .task(id: palette) {
+                if case .visible(let url, let fetch) = palette { await app.followArtwork(of: url, fetch: fetch) }
+            }
+            // Runs in the foreground past skips so MiniPlayer and list menus keep Save to library
+            .task(id: libraryKey) {
+                guard libraryKey != nil else { return }
                 await app.followSongLibrary(of: app.player.current)
             }
             .onChange(of: app.player.libraryRevision) { app.libraryChanged() }

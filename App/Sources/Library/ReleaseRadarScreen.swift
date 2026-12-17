@@ -16,7 +16,7 @@ struct ReleaseRadarScreen: View {
         }
         .navigationTitle("Release Radar")
         .toolbarTitleDisplayMode(.inline)
-        .refreshable { await app.refreshReleaseRadar() }
+        .refreshable { await app.refreshReleaseRadar(manual: true) }
         // Again on each return, reading only artists still due
         .task(id: [app.accountGeneration, scenePhase == .background ? 0 : 1]) {
             guard scenePhase != .background else { return }
@@ -26,7 +26,7 @@ struct ReleaseRadarScreen: View {
 
     private var status: PageStatus.Phase {
         if app.radarOffline {
-            .failed(message: String(localized: "Release Radar couldn't reach YouTube.")) { Task { await app.refreshReleaseRadar() } }
+            .failed(message: String(localized: "Release Radar couldn't reach YouTube.")) { Task { await app.refreshReleaseRadar(manual: true) } }
         } else if app.radarRead {
             .empty("No new releases from the artists you follow yet.")
         } else {

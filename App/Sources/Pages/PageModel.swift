@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import os
 import YTMCore
+import YTMPlayback
 
 /// Each load is numbered, so a late result of one the screen has moved past never shows.
 @Observable
@@ -43,6 +44,7 @@ final class PageModel {
     @ObservationIgnored private var showsSaved = false
     /// Cache version of the page shown, so a newer copy cached or edited since shows on the next visit
     @ObservationIgnored private var shownVersion: UInt64?
+    @ObservationIgnored private var firstVersion: UInt64?
     /// Wall-clock time when the shown page was fetched, so Home ages out after its TTL
     @ObservationIgnored private var shownAt: Date?
     @ObservationIgnored private var loadingMore = false
@@ -109,7 +111,13 @@ final class PageModel {
     /// Shows a page the cache still holds at once, so a page returned to has no skeleton or fade.
     init(route: Route, app: AppModel) {
         self.route = route
-        if app.pageGeneration > 0, let kept = app.keptPage(route) { show(kept.page, for: app) }
+        if app.pageGeneration > 0 {
+            if let kept = app.keptPage(route) {
+                show(kept.page, for: app)
+            } else if route == .history, let cached = app.cachedHistory() {
+                show(cached, for: app)
+            }
+        }
     }
 
     var page: Page? {
@@ -128,7 +136,7 @@ final class PageModel {
 
     /// The layouts of Home's shelves yet to come: neither sent (YouTube's may be dropped) nor shown.
     var shelvesToCome: [CardLayout?] {
-        // A mood's shelves are its own, mostly carousels
+        // Moods and search results usually carry on with carousels
         guard route == .home else { return [.carousel] }
         var arrived = Set<String>()
         if let sections = source?.sections {
@@ -147,7 +155,8 @@ final class PageModel {
         if shownFor == app.pageGeneration {
             rearrange(in: app)
             let newer = app.keptPage(route).map { $0.version != shownVersion } ?? false
-            if route != .history, !showsSaved, !newer, !isStale(in: app, returning: returning) {
+            let historyFresh = route == .history && app.cachedHistory() != nil
+            if route != .history || historyFresh, !showsSaved, !newer, !isStale(in: app, returning: returning) {
                 drainIfNeeded(in: app)
                 return
             }
@@ -163,12 +172,23 @@ final class PageModel {
         return !route.pagesOnScroll || searching || app.needsFullPage(for: route, page: source)
     }
 
-    /// The page shown while its later batches are still to come in the order it shows, for a row tap to queue them too,
-    /// and whether it hides listened episodes as `onScreen` does
-    func rest(in app: AppModel) -> (page: Page, hidesListened: Bool)? {
-        guard let source, let page, case .tracks? = page.more, !app.sortsLocally(route, page: source) else { return nil }
-        if case .podcast = route { return (page, app.hidesListened) }
-        return (page, false)
+    /// Search keeps its place under the suggestions. Wait until it's visible to fetch more or warm a song.
+    func visibleStep(in app: AppModel) -> Int? {
+        route.isSearch && app.isSearching ? nil : step
+    }
+
+    struct Remainder {
+        let page: Page
+        let hidesListened: Bool
+        let read: PlayerController.PlaylistStep
+    }
+
+    /// The tap plays the visible rows, the next batch always starts from YouTube's unfiltered copy
+    func rest(in app: AppModel) -> Remainder? {
+        guard shownFor == app.pageGeneration, let source, case .tracks? = source.more,
+              !app.sortsLocally(route, page: source) else { return nil }
+        let hidden = if case .podcast = route { app.hidesListened } else { false }
+        return Remainder(page: source, hidesListened: hidden, read: app.playlistStep(for: route, firstVersion: firstVersion))
     }
 
     /// Kicks the page's step task when a sort change asks for batches not yet loaded
@@ -189,7 +209,19 @@ final class PageModel {
 
     /// The old page stays while loading, its saved copy if that fails
     func refresh(in app: AppModel) async {
+        // Pulling while an expired Home is updating can use the same reply.
+        if route == .home, let refresh = app.pageRefreshes[route] {
+            let generation = generation
+            let pageGeneration = app.pageGeneration
+            let updated = await refresh.value
+            guard isCurrent(generation, pageGeneration, in: app), !Task.isCancelled else { return }
+            if updated != nil, app.pageCache[route]?.isFresh(for: route) == true {
+                adoptCached(in: app)
+                return
+            }
+        }
         app.pageCache[route] = nil
+        if route == .history { app.historyCache = nil }
         await load(in: app, cached: false)
     }
 
@@ -198,16 +230,16 @@ final class PageModel {
         await load(in: app, cached: false)
     }
 
-    func loadMore(in app: AppModel) async {
-        guard let source, source.more != nil, !loadingMore else { return }
+    func loadMore(in app: AppModel, ahead: Bool = false) async {
+        guard shownFor == app.pageGeneration, let source, source.more != nil, !loadingMore else { return }
         let generation = generation
         let pageGeneration = app.pageGeneration
         loadingMore = true
         defer { if generation == self.generation { loadingMore = false } }
-        // Nil after a failed search step, so step stays and the bones ask again only once scrolled back to
-        guard let step = try? await app.fetchMore(of: source, for: route) else {
-            // Scrolled off meanwhile, an ask the bones made on their return was turned away, so they ask again
-            if Task.isCancelled, isCurrent(generation, pageGeneration, in: app) { self.step += 1 }
+        guard let step = try? await app.fetchMore(of: source, for: route, firstVersion: firstVersion) else {
+            // The placeholder may have come into view while the earlier request was busy.
+            // Give it one go of its own, then wait until it comes back on screen.
+            if ahead || Task.isCancelled, isCurrent(generation, pageGeneration, in: app) { self.step += 1 }
             return
         }
         guard isCurrent(generation, pageGeneration, in: app) else { return }
@@ -228,7 +260,10 @@ final class PageModel {
         source = page
         sourceVersion &+= 1
         phase = .loaded(onScreen(page, in: app))
-        if let cachedVersion { shownVersion = cachedVersion }
+        if let cachedVersion {
+            shownVersion = cachedVersion
+            firstVersion = app.pageCache[route]?.firstVersion
+        }
         if let cachedAt { shownAt = cachedAt }
         return result
     }
@@ -277,12 +312,13 @@ final class PageModel {
                 await showAsync(fresh, for: app, generation: generation, pageGeneration: pageGeneration)
             } else if let entry = app.pageCache[route] {
                 shownVersion = entry.version
+                firstVersion = entry.firstVersion
                 shownAt = entry.fetchedAt
             }
             return
         }
         do {
-            var page = try await app.fetchPage(route)
+            var page = try await app.fetchPage(route, reload: !cached)
             guard isCurrent(generation, pageGeneration, in: app) else { return }
             // Edited meanwhile, the page shown is newer and resumes the step this load dropped
             guard edits == app.pageEdits[route] || self.page == nil else {
@@ -334,6 +370,7 @@ final class PageModel {
     /// Home ages out after its TTL, other pages once the cache's copy isn't fresh unless `returning`.
     /// A search kind keeps the reader's place, bar a single-batch library search whose cached copy a library edit forgot.
     private func isStale(in app: AppModel, returning: Bool) -> Bool {
+        if route == .history { return app.cachedHistory() == nil }
         if route.isSearchKind { return route.isLibrarySearch && app.keptPage(route) == nil }
         guard route.isHome else { return !returning && app.keptPage(route)?.isFresh(for: route) != true }
         guard let shownAt else { return false }
@@ -351,6 +388,7 @@ final class PageModel {
         lastScreenKey = nil
         pinned = nil
         shownVersion = nil
+        firstVersion = nil
         shownAt = nil
         showsSaved = false
     }
@@ -534,7 +572,7 @@ final class PageModel {
         source = page
         sourceVersion &+= 1
         phase = .loaded(onScreen(page, in: app))
-        finishShow(for: app, saved: saved)
+        finishShow(for: app, entry: app.pageCache[route], saved: saved)
     }
 
     /// Offloads large local sorts off the main actor while keeping small pages synchronous
@@ -544,6 +582,8 @@ final class PageModel {
         rearrangeTask?.cancel()
         rearrangeTask = nil
         let startingVersion = sourceVersion
+        // A newer batch may arrive while a long list sorts
+        let entry = app.pageCache[route]
         let nextVersion = startingVersion &+ 1
         let key = screenKey(for: nextVersion, in: app)
         let result: Transformed
@@ -563,18 +603,20 @@ final class PageModel {
         sourceVersion = nextVersion
         applyMetadata(result, key: key)
         phase = .loaded(result.page)
-        finishShow(for: app, saved: saved)
+        finishShow(for: app, entry: entry, saved: saved)
         // Re-apply if a sort or filter changed while sorting off the main actor
         if screenKey(for: sourceVersion, in: app) != key { rearrange(in: app) }
     }
 
-    private func finishShow(for app: AppModel, saved: Bool) {
+    private func finishShow(for app: AppModel, entry: CachedPage?, saved: Bool) {
         shownFor = app.pageGeneration
-        if let entry = app.pageCache[route] {
+        if let entry {
             shownVersion = entry.version
+            firstVersion = entry.firstVersion
             shownAt = entry.fetchedAt
         } else {
             shownVersion = nil
+            firstVersion = nil
             shownAt = .now
         }
         showsSaved = saved
@@ -618,10 +660,10 @@ extension Route {
         default: false
         }
     }
-    /// Long track lists and one kind's search results load further batches only as the reader nears the end
+    /// Long track lists and search results load more as the reader nears the end
     var pagesOnScroll: Bool {
         switch self {
-        case .search(_, _?), .playlist, .librarySongs, .podcast: true
+        case .search, .playlist, .librarySongs, .podcast: true
         default: false
         }
     }

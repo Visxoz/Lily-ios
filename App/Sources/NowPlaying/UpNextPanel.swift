@@ -86,7 +86,7 @@ struct UpNextPanel: View, Equatable {
     private func row(_ entry: Queue<Track>.Entry, current: Bool, next: Bool) -> some View {
         UpNextRowContent(
             track: entry.item, current: current, recommended: entry.isRecommended,
-            showsHeading: next && entry.isQueued, editing: editing
+            showsHeading: next && entry.isQueued, editing: editing, cachedOnly: !isShown
         ) {
             if let index = app.player.queue.entries.firstIndex(where: { $0.id == entry.id }) {
                 app.player.jump(to: index)
@@ -214,13 +214,14 @@ private struct UpNextRowContent: View, Equatable {
     let recommended: Bool
     let showsHeading: Bool
     let editing: Bool
+    let cachedOnly: Bool
     let jump: () -> Void
 
     @Environment(\.theme) private var theme
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.track == rhs.track && lhs.current == rhs.current && lhs.recommended == rhs.recommended
-            && lhs.showsHeading == rhs.showsHeading && lhs.editing == rhs.editing
+            && lhs.showsHeading == rhs.showsHeading && lhs.editing == rhs.editing && lhs.cachedOnly == rhs.cachedOnly
     }
 
     var body: some View {
@@ -235,7 +236,7 @@ private struct UpNextRowContent: View, Equatable {
                     .accessibilityAddTraits(.isHeader)
             }
             Button(action: jump) {
-                QueueRow(track: track, current: current, recommended: recommended)
+                QueueRow(track: track, current: current, recommended: recommended, cachedOnly: cachedOnly)
             }
             .buttonStyle(RowPress())
             // While selecting, a tap picks the row, which the list does

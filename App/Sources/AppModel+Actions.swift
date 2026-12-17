@@ -3,6 +3,7 @@ import LinkPresentation
 import SwiftUI
 import UIKit
 import YTMCore
+import YTMPlayback
 
 enum HeaderAction {
     case play, shuffle, radio
@@ -25,20 +26,27 @@ extension AppModel {
         open(route)
     }
 
-    /// From the page cached, its whole copy kept once queued so it opens whole
+    /// A playlist opened while it's still joining the queue can start where the queue got to
     func play(_ card: Card) {
         let generation = pageGeneration
-        let edits = card.route.flatMap { pageEdits[$0] }
-        Task {
-            await player.play(card, page: cardPage(card), whole: { [self] whole in
-                // Only over a copy still half-loaded, as one completed meanwhile may be newer, and for this account.
-                // Unedited meanwhile too, as an uploaded artist's songs can be deleted while the rest loads
-                guard generation == pageGeneration, let route = card.route, let kept = pageCache[route], kept.page.more != nil,
-                      edits == pageEdits[route]
-                else { return }
-                pageCache[route]?.page = whole.keepingLibraryState(of: kept.page)
-                pageCache[route]?.version = nextPageVersion()
-                resave(route)
+        Task { [weak self] in
+            guard let self, generation == pageGeneration else { return }
+            guard let route = card.route, let load = cardPage(card) else { return await player.play(card) }
+            let edits = pageEdits[route]
+            var read: PlayerController.PlaylistStep?
+            await player.play(card, page: { [weak self] in
+                let page = try await load()
+                guard let self, generation == pageGeneration else { throw CancellationError() }
+                if let page, case .tracks? = page.more {
+                    // A refresh or edit may have replaced the page while we waited
+                    let kept = pageCache[route]
+                    let matches = edits == pageEdits[route] && kept?.page == page
+                    read = playlistStep(for: route, firstVersion: matches ? kept?.firstVersion : nil)
+                }
+                return page
+            }, read: { @MainActor page in
+                guard let read else { throw CancellationError() }
+                return try await read(page)
             })
         }
     }
@@ -48,21 +56,36 @@ extension AppModel {
         Task { await player.startRadio(from: card, page: cardPage(card)) }
     }
 
-    /// An album's, playlist's or uploaded artist's page fresh in the cache, else fetched into it
-    private func cardPage(_ card: Card) -> (@MainActor @Sendable () async throws -> Page)? {
-        guard let route = card.route, [.album, .playlist, .podcast].contains(card.kind) || route.isUpload else { return nil }
-        return { [self] in
-            // An expired copy may be missing songs added since.
-            if let kept = pageCache[route], kept.isFresh(for: route) { return kept.page }
+    /// Play and Start radio can use the same fresh albums and artists a screen would open
+    private func cardPage(_ card: Card) -> PlayerController.CardPage? {
+        guard let route = card.route, [.album, .playlist, .podcast, .artist].contains(card.kind) else { return nil }
+        let generation = pageGeneration
+        let publicArtist = card.kind == .artist && !route.isUpload
+        let readsDisk = publicArtist || (card.kind == .album && !route.isUpload)
+        return { [weak self] in
+            guard let self, generation == pageGeneration else { throw CancellationError() }
+            if readsDisk, pageCache[route] == nil, pageLoads[route] == nil {
+                await seedSaved(route)
+            }
+            try Task.checkCancellation()
+            guard generation == pageGeneration else { throw CancellationError() }
+            if let kept = keptPage(route), kept.isFresh(for: route), !publicArtist || !kept.page.headerTracks.isEmpty {
+                return kept.page
+            }
+            // Only the songs are needed on a miss, leave the discography alone
+            if publicArtist { return nil }
             return try await fetchPage(route)
         }
     }
 
-    func perform(_ action: HeaderAction, on page: Page) {
+    func perform(_ action: HeaderAction, on page: Page, from model: PageModel?) {
+        let rest = model?.rest(in: self)
+        // A filtered header queues only what the reader can see, never save that as the full list
+        let read = rest?.page.headerTracks.count == page.headerTracks.count ? rest?.read : nil
         Task {
             switch action {
-            case .play: await player.play(page)
-            case .shuffle: await player.play(page, shuffle: true)
+            case .play: await player.play(page, read: read)
+            case .shuffle: await player.play(page, shuffle: true, read: read)
             case .radio:
                 if let radio = page.header?.radioId { await player.startRadio(playlistId: radio) }
             }

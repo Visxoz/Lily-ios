@@ -152,11 +152,14 @@ struct PlaylistPickerSheet: View {
     /// A new playlist goes last, in the same toast
     private func saveToPicked(named new: String? = nil) {
         let (app, ids, tracks) = (app, ids, tracks)
+        let generation = app.accountGeneration
         var steps: [(title: String, run: () async throws -> Void)] = (playlists ?? []).filter { picked.contains($0.id) }.map { playlist in
             (title: playlist.title, run: {
                 // YouTube's IDs are never UUIDs
                 if let local = UUID(uuidString: playlist.id) { return try app.addLocally(tracks, to: local) }
+                guard generation == app.accountGeneration else { return }
                 let added = try await app.api.addMissing(to: playlist.id, videoIds: ids)
+                guard generation == app.accountGeneration else { return }
                 // Shown afresh, with the song, when next opened
                 app.forget(.playlist(playlist.id))
                 app.recount(playlist.id, by: added, art: tracks.first { !$0.isUpload }?.thumbnail)
@@ -166,9 +169,20 @@ struct PlaylistPickerSheet: View {
             let local = !app.isSignedIn
             steps.append((title: new, run: {
                 guard !local else { return try app.createLocally(new, with: tracks) }
-                _ = try await app.api.createPlaylist(title: new, videoIds: ids)
-                app.forget(.library)
-                app.forget(.libraryPlaylists)
+                guard generation == app.accountGeneration else { return }
+                let art = tracks.first { !$0.isUpload }?.thumbnail
+                let recordCreated: (String, Int) -> Void = { id, count in
+                    let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(count))"
+                    app.insertCreatedPlaylist(Card(kind: .playlist, id: id, title: new, subtitle: subtitle, thumbnail: art))
+                }
+                do {
+                    let id = try await app.api.createPlaylist(title: new, videoIds: ids)
+                    guard generation == app.accountGeneration else { return }
+                    recordCreated(id, ids.count)
+                } catch let partial as PartlySaved {
+                    if generation == app.accountGeneration { recordCreated(partial.playlistId, partial.saved) }
+                    throw partial.reason
+                }
             }))
         }
         guard !steps.isEmpty else { return }
@@ -195,7 +209,7 @@ struct PlaylistPickerSheet: View {
 
     private func create() {
         // The ones ticked too, so making one never drops them
-        saveToPicked(named: title.trimmingCharacters(in: .whitespaces))
+        saveToPicked(named: title.trimmingCharacters(in: .whitespacesAndNewlines))
         dismiss()
     }
 }

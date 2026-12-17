@@ -152,7 +152,9 @@ final class AppModel {
     private(set) var lyricsTranslation = Settings().lyricsTranslation
     /// Counts playlists put in Library's cached pages, so a Library page on screen, as under Now Playing, shows one.
     var playlistsAdded = 0
+    private(set) var usesArtworkAccent = Settings().accent == .artwork
     private(set) var artwork: ArtworkColours?
+    @ObservationIgnored private var artworkURL: String?
     private(set) var toast: Toast?
     /// GitHub has a newer release, looked for once a launch.
     private(set) var hasUpdate = false
@@ -170,6 +172,8 @@ final class AppModel {
     @ObservationIgnored private let played = TabNavigation()
     @ObservationIgnored private let search = TabNavigation()
     @ObservationIgnored var pageCache: [Route: CachedPage] = [:]
+    /// Short-lived History copy keyed by play and edit counts so rapid tab switches skip refetching
+    @ObservationIgnored var historyCache: (page: Page, presentations: Int, plays: UInt64, edits: Int, fetchedAt: ContinuousClock.Instant)?
     /// Monotonic counter stamped on every cache insert or edit
     @ObservationIgnored var pageVersion: UInt64 = 0
     /// Shared by every screen asking for the same route.
@@ -189,8 +193,7 @@ final class AppModel {
     @ObservationIgnored var songLibraryAt: ContinuousClock.Instant?
     /// Set while a playlist export fetches and writes, so a second tap is ignored
     var exportingPlaylist = false
-    /// The launch's Home load (from fresh disk cache or network), which the first load of Home takes over.
-    @ObservationIgnored var homeAhead: Task<HomeAhead, any Error>?
+    @ObservationIgnored private var homeDeferred = false
     /// First-screen Home artwork prefetch, cancelled on background or page drop
     @ObservationIgnored var homeArtPrefetch: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -204,6 +207,7 @@ final class AppModel {
     var scrobbleWaits: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var transferTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored var heldTime = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored private var authFlushTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var artworkTrim: Task<Void, Never>?
     @ObservationIgnored private var renewal: Task<Void, Never>?
     @ObservationIgnored private var needsLockedStoreRetry = true
@@ -215,6 +219,7 @@ final class AppModel {
     @ObservationIgnored private var songsReadFor = -1
     @ObservationIgnored private var radarRefresh: Task<Void, Never>?
     @ObservationIgnored private var radarFor = -1
+    @ObservationIgnored private var radarRefreshedAt: (at: ContinuousClock.Instant, artistsAsked: Int)?
     /// The widget's last song, its writes so far, and the seeks and song showings it has taken in
     @ObservationIgnored var widgetShown: NowPlayingSnapshot?
     @ObservationIgnored var widgetWrites = 0
@@ -237,15 +242,8 @@ final class AppModel {
 
     init() {
         let api = YTMusic.shared
-        // Detached, as the main actor builds the first frame before any task of its own runs, serving fresh disk Home
-        // with zero wire bytes when valid, else starting the network request immediately.
-        homeAhead = Task.detached(priority: .userInitiated) { [api] in
-            try await GoogleAuth.waitForUnlock()
-            if await api.auth.isSignedIn, let cached = await Self.freshSavedHome() {
-                return HomeAhead(page: cached.page, fetchedAt: cached.fetchedAt, fromDisk: true)
-            }
-            return HomeAhead(page: try await api.page(.home), fetchedAt: .now, fromDisk: false)
-        }
+        // A request from Siri or a widget can play a whole queue without ever showing Home
+        homeDeferred = UIApplication.shared.applicationState == .background
         self.api = api
         settings = .shared
         history = .shared
@@ -265,9 +263,24 @@ final class AppModel {
         }
     }
 
-    /// True when speculative artwork prefetching should stand down to save data or battery
+    func showDeferredHome() {
+        guard homeDeferred else { return }
+        homeDeferred = false
+        // If the account is still opening, start() will pick this up
+        if accountGeneration > 0 { _ = warmHome() }
+    }
+
+    private func warmHome() -> Task<Page, any Error>? {
+        guard tab == .home, pageCache[.home] == nil, UIApplication.shared.applicationState != .background else { return nil }
+        let load = Task { try await fetchPage(.home) }
+        // The public charts can load alongside the player
+        return isSignedIn ? load : nil
+    }
+
+    /// A page can finish loading after we've left the app
     var skipsPrefetch: Bool {
-        player.downloads.online != true || player.downloads.metered || player.downloads.constrained || player.savingPower
+        player.downloads.online != true || player.downloads.metered || player.downloads.constrained
+            || player.savingPower || UIApplication.shared.applicationState == .background
     }
 
     /// Signed in, Home's feed is asked for at once and the launch's other requests wait for it (two seconds at most).
@@ -287,25 +300,14 @@ final class AppModel {
             for await _ in lost { await self?.checkSignIn() }
         }
         renewSignInWhenDue(after: Self.renewSignInAfter)
-        let home = isSignedIn ? Task { try await fetchPage(.home) } : nil
-        if let home {
-            // Wait for Home to succeed and check quality, so offline launches and non-Premium accounts skip player prep
-            Task { [weak self, api, generation = accountGeneration] in
-                guard (try? await home.value) != nil, let self else { return }
-                await settings.load()
-                guard generation == accountGeneration, isSignedIn, player.wantsHighQuality,
-                      !settings.value.noPremium, player.downloads.online == true
-                else { return }
-                await api.preparePremium()
-            }
-        }
+        let home = homeDeferred ? nil : warmHome()
         if isSignedIn { Task { await showLastRun() } }
-        Task { await YTMusic.preconnect() }
         let homeSettled = Task { await Self.settled(home, within: .seconds(2)) }
+        // The player's warm-up handles Premium once Home has had a head start
         await player.start(
             after: { await homeSettled.value },
             // Signed out, Home is the charts, with no more pages behind them.
-            downloadsAfter: { [wait = isSignedIn ? Self.downloadsAfterHome : .zero] in try? await Task.sleep(for: wait) }
+            downloadsAfter: { if home != nil { try? await Task.sleep(for: Self.downloadsAfterHome) } }
         )
         setHasCurrent(player.current != nil)
         isRestored = true
@@ -460,7 +462,8 @@ final class AppModel {
                 showsTimeRemaining: s.showsTimeRemaining,
                 muted: s.muted,
                 lyricsRomanisation: s.lyricsRomanisation,
-                lyricsTranslation: s.lyricsTranslation
+                lyricsTranslation: s.lyricsTranslation,
+                usesArtworkAccent: s.accent == .artwork
             )
         }
         // The saved sorts arriving at launch change no order
@@ -529,6 +532,7 @@ final class AppModel {
             if next.muted != muted { muted = next.muted }
             if next.lyricsRomanisation != lyricsRomanisation { lyricsRomanisation = next.lyricsRomanisation }
             if next.lyricsTranslation != lyricsTranslation { lyricsTranslation = next.lyricsTranslation }
+            if next.usesArtworkAccent != usesArtworkAccent { usesArtworkAccent = next.usesArtworkAccent }
         }
     }
 
@@ -539,7 +543,7 @@ final class AppModel {
 
     /// One refresh shared by Release Radar and Explore, so the day's reads are spent once, the saved radar read
     /// first for each account, left to finish as the day's reads are few
-    func refreshReleaseRadar() async {
+    func refreshReleaseRadar(manual: Bool = false) async {
         guard accountGeneration > 0 else { return }
         let refresh = radarRefresh ?? Task { [generation = accountGeneration] in
             defer { if generation == accountGeneration { radarRefresh = nil } }
@@ -549,6 +553,16 @@ final class AppModel {
                 (releaseRadar, radarFor) = (saved, generation)
             }
             guard let radar = releaseRadar else { return }
+            // Skip automatic Replay decode and artist reads when constrained, saving power or refreshed recently
+            let recentlyRefreshed = radarRefreshedAt.map {
+                $0.artistsAsked == artistsAsked && $0.at.duration(to: .now) < Self.radarCooldown
+            } ?? false
+            guard radar.readsLeft(at: .now) > 0,
+                  manual || (!recentlyRefreshed && !player.downloads.constrained && !player.savingPower)
+            else {
+                if !radarRead { radarRead = true }
+                return
+            }
             let library = isSignedIn ? keptPage(.library)?.page : nil
             // Replay's most played after, so listening imported from elsewhere counts too
             let recent = history.history.heard
@@ -566,6 +580,7 @@ final class AppModel {
             if fresh.radar != radar { api.saveReleaseRadar(fresh.radar) }
             if releaseRadar != fresh.radar { releaseRadar = fresh.radar }
             if radarOffline != fresh.offline { radarOffline = fresh.offline }
+            if !fresh.offline { radarRefreshedAt = (.now, artistsAsked) }
             if !radarRead { radarRead = true }
         }
         radarRefresh = refresh
@@ -573,6 +588,7 @@ final class AppModel {
     }
 
     private static let radarReplaySongs = 300
+    private static let radarCooldown: Duration = .seconds(3_600)
 
     /// One read shared by the pages asking, serving a fresh disk copy before hitting the network
     func readLibraryArtists() async {
@@ -626,17 +642,36 @@ final class AppModel {
         }
     }
 
-    /// Sampled from the small copy, else any other in memory, as the palette reads only 16 pixels square.
-    func followArtwork(of url: String?) async {
+    /// Sampled from memory first, fetching over the wire only when Now Playing or the artwork accent needs it
+    func followArtwork(of url: String?, fetch: Bool = true) async {
+        guard url != artworkURL, !Task.isCancelled else { return }
         // Without artwork, the last song's colour would linger.
         guard let url else {
-            if artwork != nil { artwork = nil }
+            clearArtwork()
             return
         }
-        guard let image = await LyricCard.artwork(url), !Task.isCancelled else { return }
+        let image: CGImage?
+        if let cached = ImagePipeline.shared.cachedImage(for: url, atLeast: ImagePipeline.smallEdge, orSmaller: true) {
+            image = cached
+        } else if fetch {
+            image = await LyricCard.artwork(url)
+        } else {
+            clearArtwork()
+            return
+        }
+        guard let image else {
+            if !Task.isCancelled, player.current?.thumbnail == url { clearArtwork() }
+            return
+        }
         let colours = await ArtworkColours.of(image)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, player.current?.thumbnail == url else { return }
+        artworkURL = url
         if artwork != colours { artwork = colours }
+    }
+
+    private func clearArtwork() {
+        artworkURL = nil
+        if artwork != nil { artwork = nil }
     }
 
     private static let accountCheckedAtKey = "Lily.accountCheckedAt"
@@ -709,11 +744,11 @@ final class AppModel {
 
     private func dropPages() {
         pageCache.removeAll()
+        historyCache = nil
         pageLoads.values.forEach { $0.cancel() }
         pageLoads.removeAll()
         pageRefreshes.values.forEach { $0.cancel() }
         pageRefreshes.removeAll()
-        homeAhead.take()?.cancel()
         homeArtPrefetch.take()?.cancel()
         // Another account's or language's
         if !homeChips.isEmpty { homeChips = [] }
@@ -747,6 +782,7 @@ final class AppModel {
         libraryArtistsChanged(songs: true)
         if libraryArtists != nil { libraryArtists = nil }
         radarRefresh.take()?.cancel()
+        radarRefreshedAt = nil
         if releaseRadar != nil { releaseRadar = nil }
         if radarRead { radarRead = false }
         if radarOffline { radarOffline = false }
@@ -824,6 +860,26 @@ final class AppModel {
             UIApplication.shared.endBackgroundTask(transferTime)
             transferTime = .invalid
         }
+    }
+
+    /// Flushes any debounced Keychain cookie rotations under a short background assertion so iOS doesn't suspend mid-write
+    func flushAuthInBackground() {
+        endAuthFlushTime()
+        authFlushTime = UIApplication.shared.beginBackgroundTask(withName: "AuthFlush") { [weak self] in
+            self?.endAuthFlushTime()
+        }
+        let started = authFlushTime
+        Task { [weak self, api] in
+            await api.auth.flush()
+            self?.endAuthFlushTime(matching: started)
+        }
+    }
+
+    private func endAuthFlushTime(matching expected: UIBackgroundTaskIdentifier? = nil) {
+        let current = authFlushTime
+        guard current != .invalid, expected == nil || current == expected else { return }
+        UIApplication.shared.endBackgroundTask(current)
+        authFlushTime = .invalid
     }
 
     /// Shrinks the artwork cache in the background, keeping the playing song's: after `trimArtworkAfter` while music
@@ -951,4 +1007,5 @@ private nonisolated struct MirroredSettings: Equatable, Sendable {
     let muted: Bool
     let lyricsRomanisation: Bool
     let lyricsTranslation: LyricsTranslation
+    let usesArtworkAccent: Bool
 }

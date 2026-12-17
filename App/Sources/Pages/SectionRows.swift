@@ -109,16 +109,16 @@ extension LibraryLayout {
 /// Non-observed holder updated in place by `SectionRows`, keeping `SectionTrack` light and equatable
 private final class SectionPlayBox {
     var section: TrackSection?
-    var rest: (page: Page, hidesListened: Bool)?
+    var rest: PageModel.Remainder?
 
-    func update(section: TrackSection, rest: (page: Page, hidesListened: Bool)?) {
+    func update(section: TrackSection, rest: PageModel.Remainder?) {
         self.section = section
         self.rest = rest
     }
 
     func play(at index: Int, in app: AppModel) {
         guard let section else { return }
-        app.player.play(section, at: index, rest: rest?.page, hidingListened: rest?.hidesListened == true)
+        app.player.play(section, at: index, rest: rest?.page, hidingListened: rest?.hidesListened == true, read: rest?.read)
     }
 }
 
@@ -150,5 +150,5 @@ private struct SectionTrack: View, Equatable {
 
 extension EnvironmentValues {
     /// The partly loaded page a list's first section leads, so a row tap queues the batches still to come
-    @Entry var restOfList: (page: Page, hidesListened: Bool)?
+    @Entry var restOfList: PageModel.Remainder?
 }

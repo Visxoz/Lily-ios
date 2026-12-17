@@ -22,6 +22,7 @@ extension AppModel {
             cached = result
             // Always bump version so a screen showing the old copy adopts this one, keeping original age unless renewing
             kept.version = nextPageVersion()
+            kept.firstVersion = kept.version
             if renewing { kept.fetchedAt = .now }
             pageCache[route] = kept
             if route == .library { api.saveLibrary(kept.page, fetchedAt: kept.fetchedAt) }
@@ -241,18 +242,22 @@ extension AppModel {
         savePlaylist { [player] in await player.saveQueueAsPlaylist() }
     }
 
+    func insertCreatedPlaylist(_ card: Card) {
+        editLibraryCards(.playlist, on: Self.playlistPages, seeds: true) { cards in
+            guard !cards.contains(where: { $0.id == card.id }) else { return false }
+            // First among the account's own, after any Liked music
+            cards.insert(card, at: cards.firstIndex { $0.id.hasPrefix("PL") } ?? cards.endIndex)
+            return true
+        }
+        forgetLibrarySearches()
+        playlistsAdded += 1
+    }
+
     func savePlaylist(_ save: @escaping () async -> Card?) {
         let generation = accountGeneration
         Task {
             guard let card = await save(), generation == accountGeneration else { return }
-            editLibraryCards(.playlist, on: Self.playlistPages, seeds: true) { cards in
-                guard !cards.contains(where: { $0.id == card.id }) else { return false }
-                // First among the account's own, after any Liked music
-                cards.insert(card, at: cards.firstIndex { $0.id.hasPrefix("PL") } ?? cards.endIndex)
-                return true
-            }
-            forgetLibrarySearches()
-            playlistsAdded += 1
+            insertCreatedPlaylist(card)
         }
     }
 

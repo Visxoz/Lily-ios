@@ -341,7 +341,13 @@ extension AppModel {
             }
             defer { if assertion != .invalid { self.endDiscordBackgroundTask(matching: assertion) } }
             guard !Task.isCancelled, self.discordInBackground else { return }
-            await DiscordPresenceService.shared.sceneDidChange(active: false)
+            let remaining = UIApplication.shared.backgroundTimeRemaining
+            let maxWait: Duration? = if remaining.isFinite, remaining < 3_600 {
+                .seconds(max(0, remaining - 3.0))
+            } else {
+                nil
+            }
+            await DiscordPresenceService.shared.sceneDidChange(active: false, maxPauseWait: maxWait)
         }
     }
 
@@ -374,7 +380,14 @@ extension AppModel {
         guard id != .invalid, discordBackgroundTask == id else { return }
         discordSceneTask?.cancel()
         discordSceneTask = nil
-        if !player.isPlaying, hasActiveDiscordConnection { Self.clearDiscordNow(timeout: 0.5) }
+        // End the assertion without blocking the main actor and kick off a best-effort async clear if still paused
+        if discordInBackground, !player.isPlaying, hasActiveDiscordConnection {
+            enqueueDiscord { [weak self] in
+                let shouldClear = await MainActor.run { self.map { $0.discordInBackground && !$0.player.isPlaying } ?? false }
+                guard shouldClear else { return }
+                await DiscordPresenceService.shared.clearAndDisconnect()
+            }
+        }
         endDiscordBackgroundTask(matching: id)
     }
 
@@ -383,14 +396,5 @@ extension AppModel {
         guard current != .invalid, expected == nil || current == expected else { return }
         UIApplication.shared.endBackgroundTask(current)
         discordBackgroundTask = .invalid
-    }
-
-    private static func clearDiscordNow(timeout: TimeInterval) {
-        let done = DispatchSemaphore(value: 0)
-        Task.detached(priority: .high) {
-            await DiscordPresenceService.shared.clearAndDisconnect()
-            done.signal()
-        }
-        _ = done.wait(timeout: .now() + timeout)
     }
 }
