@@ -53,7 +53,7 @@ Tap the lyrics button in Now Playing for lyrics that light up word by word as th
 <td width="33%" valign="top">
 
 ### Automix
-Blends each song into the next like a DJ, over a fade-out or a quiet intro, on the bar or the beat, nudging the tempo to meet when it's close. It trades the bass, sweeps or echoes out, and uses the timed lyrics to keep two singers from overlapping. Turn it on in **Settings ▸ Playback**; otherwise songs follow on gaplessly.
+Blends each song into the next like a DJ, over a fade-out or a quiet intro, on the bar or the beat, nudging the tempo to meet when it's close. It trades the bass, sweeps or echoes out, and uses singing detection and timed lyrics to keep two singers from overlapping. Turn it on in **Settings ▸ Playback**. The optional **Automix models** download adds beat and vocal detection on the CPU while the screen is locked. If you have beat detection already, tap **Update** to add the vocal models. With Automix off, songs follow on gaplessly.
 
 </td>
 </tr>
@@ -159,7 +159,7 @@ Most YouTube clients get stream URLs that YouTube's player JavaScript has to uns
 
 Apple's AudioToolbox decodes Opus, but can't read the WebM files YouTube keeps it in, so the app reads them itself and hands AudioToolbox the packets as they download.
 
-The app talks only to YouTube's hosts, plus GitHub for updates, AutoEq's corrections and the beat detection model when you download it (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB, KuGou (Tencent Music, in China) and NetEase Cloud Music (in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing, NetEase only when they have no timed lines), SponsorBlock for parts of music videos and episodes to skip (sent only the start of a hash of the video's ID), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
+The app talks only to YouTube's hosts, plus GitHub for updates, AutoEq's corrections and the Automix models when you download them (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB, KuGou (Tencent Music, in China) and NetEase Cloud Music (in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing, NetEase only when they have no timed lines), SponsorBlock for parts of music videos and episodes to skip (sent only the start of a hash of the video's ID), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
 
 The hub wants a pass from Cloudflare's check, which the app runs about once a day in a hidden web view. It follows the proxy set in iOS, or an HTTP or SOCKS5 proxy of your own entered in **Settings ▸ Account ▸ Proxy**, used from Lily's next start.
 
@@ -196,7 +196,9 @@ The parts of music videos and episodes Lily skips come from [SponsorBlock](https
 
 **Block AI music** in **Settings ▸ Playback** uses the list of AI artists from [spotify-ai-blocker](https://github.com/CennoxX/spotify-ai-blocker), which includes [loved.music](https://loved.music)'s AI Artists list under CC BY 4.0. Thanks to both.
 
-Automix's beat detection, a download in **Settings ▸ Playback**, runs [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer (CPJKU), whose model is shared under the MIT licence, converted for Core ML. Thanks to its authors.
+The optional [Automix models](https://github.com/Visxoz/Lily-ios/releases/tag/models-v1) include [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer (CPJKU), whose model is shared under the MIT licence, converted for Core ML. Thanks to its authors.
+
+Automix checks for vocals on the CPU with [EfficientSED FMN10](https://github.com/theMoro/EfficientSED/releases/tag/v0.0.1) and uses [Open-Unmix HQ](https://zenodo.org/records/3370489) for uncertain passages. Lily downloads and compiles the Core ML models on your device when you request them. See the [model notes](docs/automix/README.md) and the [EfficientSED](docs/automix/LilyEvents-LICENSE.txt) and [Open-Unmix](docs/automix/LilyVocals-LICENSE.txt) licences.
 
 <br>
 
