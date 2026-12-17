@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Synchronization
 import Testing
@@ -13,6 +14,22 @@ private final class CancelFlag: Sendable {
     func mark() {
         state.withLock { $0 = true }
     }
+}
+
+/// A tiny opaque frame, enough to stand in for a downloaded still
+private func sampleStill() throws -> CGImage {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(
+        data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ))
+    return try #require(context.makeImage())
+}
+
+/// Still fetches join by URL, so wait for every caller before letting the first one finish
+private func waitForStillWaiters(_ count: Int, in motion: MotionArtwork) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while await motion.stillDownloads.waiterCount < count, ContinuousClock.now < deadline { await Task.yield() }
 }
 
 private final class CountingChunkStream: AsyncSequence, Sendable {
@@ -286,6 +303,25 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
             """
         let headerOnly = try #require(try media(mapOnly))
         #expect(headerOnly.url.absoluteString == clip && headerOnly.byteEnd == nil)
+
+        // Oversized byteEnd is capped in the Range header, and oversized or empty downloaded clips are rejected
+        let huge = HLSPlaylist.MediaFile(url: try #require(URL(string: clip)), byteEnd: MotionArtwork.maxClipBytes + 10_000)
+        #expect(
+            MotionArtwork.mediaRequest(for: huge, cellular: false).value(forHTTPHeaderField: "Range")
+                == "bytes=0-\(MotionArtwork.maxClipBytes - 1)"
+        )
+        let tempDir = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let okFile = tempDir.appending(path: "ok.mp4")
+        let tooBigFile = tempDir.appending(path: "big.mp4")
+        let emptyFile = tempDir.appending(path: "empty.mp4")
+        try Data(count: 100).write(to: okFile)
+        try Data(count: 101).write(to: tooBigFile)
+        try Data().write(to: emptyFile)
+        try MotionArtwork.validateDownloadedClip(okFile, expectedMaxBytes: 100)
+        #expect(throws: YTMError(status: 413)) { try MotionArtwork.validateDownloadedClip(tooBigFile, expectedMaxBytes: 100) }
+        #expect(throws: YTMError.unreadable) { try MotionArtwork.validateDownloadedClip(emptyFile, expectedMaxBytes: 100) }
     }
 }
 
@@ -321,7 +357,8 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         let covers = try AppleMusicCatalogue.covers(in: albums(album("SOS", by: "SZA", video: "sos")), album: "SOS", artist: "SZA")
         #expect(covers[.tall]?.still?.absoluteString == "https://is1-ssl.mzstatic.com/image/thumb/sos/Preview.png/480x640bb.jpg")
         #expect(covers[.square]?.still == nil)
-        #expect(MotionShape.square.still("https://is2-ssl.mzstatic.com/a.png/{w}x{h}{c}.{f}")?.absoluteString == "https://is2-ssl.mzstatic.com/a.png/480x480bb.jpg")
+        #expect(MotionShape.square.still("https://is2-ssl.mzstatic.com/a.png/{w}x{h}{c}.{f}")?.absoluteString == "https://is2-ssl.mzstatic.com/a.png/480x480bb.webp")
+        #expect(MotionShape.tall.still("https://is2-ssl.mzstatic.com/a.png/{w}x{h}{c}.{f}")?.absoluteString == "https://is2-ssl.mzstatic.com/a.png/480x640bb.webp")
         #expect(MotionShape.tall.still("https://example.com/a.png/{w}x{h}bb.jpg") == nil)
     }
 
@@ -523,6 +560,63 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         }
         #expect(SpotifyCanvas.scriptURL(inPage: expected)?.absoluteString == expected)
     }
+
+    @Test(.timeLimit(.minutes(1))) func bearerJoinsWiFiRetriesOnCellularAndCancelsWithLastWaiter() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let catalogue = AppleMusicCatalogue(storefront: "us", tokenFile: root.appending(path: "token"))
+        let fresh = AppleMusicCatalogue.Token(jwt: "valid.jwt.sig", expires: .now.addingTimeInterval(3600), fetched: .now)
+
+        // Cellular joins an in-flight Wi-Fi fetch and falls back to cellular when Wi-Fi fails offline
+        let (wifiStarted, markWifiStarted) = AsyncStream<Void>.makeStream()
+        let (releaseWifi, openWifi) = AsyncStream<Void>.makeStream()
+        let calls = Mutex<[Bool]>([])
+        let wifi = Task {
+            await catalogue.bearer(cellular: false) { allowCellular in
+                calls.withLock { $0.append(allowCellular) }
+                markWifiStarted.yield()
+                for await _ in releaseWifi { break }
+                throw YTMError.offline
+            }
+        }
+        for await _ in wifiStarted { break }
+        let cellular = Task {
+            await catalogue.bearer(cellular: true) { allowCellular in
+                calls.withLock { $0.append(allowCellular) }
+                return fresh
+            }
+        }
+        // The shared token fetch is private, so give the cellular caller a moment to join it
+        try await Task.sleep(for: .milliseconds(20))
+        openWifi.finish()
+        #expect(await wifi.value == nil)
+        #expect(await cellular.value?.jwt == fresh.jwt)
+        let modes = calls.withLock(\.self)
+        #expect(modes == [false, true])
+
+        // Cancelling the last waiter cancels the in-flight script download without triggering backoff
+        let cancellable = AppleMusicCatalogue(storefront: "us", tokenFile: root.appending(path: "token2"))
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (cancelled, markCancelled) = AsyncStream<Void>.makeStream()
+        let doomed = Task {
+            await cancellable.bearer(cellular: false) { _ in
+                try await withTaskCancellationHandler {
+                    markStarted.yield()
+                    try await Task.sleep(for: .seconds(60))
+                    return fresh
+                } onCancel: {
+                    markCancelled.finish()
+                }
+            }
+        }
+        for await _ in started { break }
+        doomed.cancel()
+        #expect(await doomed.value == nil)
+        // Only ends once the last waiter's cancellation reaches the script fetch, the time limit catches a leak
+        for await _ in cancelled {}
+        let retried = await cancellable.bearer(cellular: false) { _ in fresh }
+        #expect(retried?.jwt == fresh.jwt, "cancellation never sets backoff")
+    }
 }
 
 @Suite struct MotionArtworkTests {
@@ -597,6 +691,50 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
         await motion.clearClips()
         #expect(await motion.clipBytes() == 0)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == kept.sorted())
+    }
+
+    @Test func clearsClipsLeavesMissesAndCoalescesConcurrentStillDownloads() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let motion = MotionArtwork(directory: folder, storefront: "us")
+        let stillURL = try #require(URL(string: "https://is1-ssl.mzstatic.com/image/thumb/a/480x640bb.webp"))
+        let outFile = folder.appending(path: "a-tall.jpg")
+        let sample = try sampleStill()
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (release, openRelease) = AsyncStream<Void>.makeStream()
+        let runs = Mutex(0)
+
+        let first = Task {
+            await motion.fetchStill(stillURL, to: outFile, cellular: false) { _, _, _, _ in
+                runs.withLock { $0 += 1 }
+                markStarted.yield()
+                for await _ in release { break }
+                return sample
+            }
+        }
+        for await _ in started { break }
+        let second = Task {
+            await motion.fetchStill(stillURL, to: outFile, cellular: true) { _, _, _, _ in
+                runs.withLock { $0 += 1 }
+                return sample
+            }
+        }
+        await waitForStillWaiters(2, in: motion)
+        openRelease.finish()
+        let images = await [first.value, second.value]
+        let runCount = runs.withLock(\.self)
+        #expect(images[0]?.width == 4 && images[1]?.width == 4)
+        #expect(runCount == 1, "simultaneous still fetches share one download")
+
+        // Stills only trim periodically rather than enumerating the folder on every tiny write
+        await motion.resetStillTrimCount()
+        for _ in 1..<MotionArtwork.stillTrimInterval {
+            let trims = await motion.shouldTrimAfterStill()
+            #expect(!trims)
+        }
+        let trimsOnInterval = await motion.shouldTrimAfterStill()
+        #expect(trimsOnInterval)
     }
 
     @Test func anUploadHasNone() async {
@@ -758,5 +896,65 @@ private final class CountingChunkStream: AsyncSequence, Sendable {
 
         let saved = try #require(await savedMisses(in: folder) { _ in true })
         #expect(Set(saved.keys) == ["m1", "m2", "m3"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cellularStillRetriesAfterWiFiNilAndDistinctFilesStaySeparate() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let motion = MotionArtwork(directory: folder, storefront: "us")
+        let stillURL = try #require(URL(string: "https://is1-ssl.mzstatic.com/image/thumb/retry/480x640bb.webp"))
+        let fileA = folder.appending(path: "a-tall.jpg")
+        let fileB = folder.appending(path: "b-tall.jpg")
+        let sample = try sampleStill()
+
+        // Cellular caller joins Wi-Fi fetch and retries on cellular when Wi-Fi returns nil
+        let (wifiStarted, markWifiStarted) = AsyncStream<Void>.makeStream()
+        let (releaseWifi, openWifi) = AsyncStream<Void>.makeStream()
+        let modes = Mutex<[Bool]>([])
+        let wifi = Task {
+            await motion.fetchStill(stillURL, to: fileA, cellular: false) { _, _, _, allowCellular in
+                modes.withLock { $0.append(allowCellular) }
+                markWifiStarted.yield()
+                for await _ in releaseWifi { break }
+                return nil
+            }
+        }
+        for await _ in wifiStarted { break }
+        let cellular = Task {
+            await motion.fetchStill(stillURL, to: fileA, cellular: true) { _, _, _, allowCellular in
+                modes.withLock { $0.append(allowCellular) }
+                return sample
+            }
+        }
+        await waitForStillWaiters(2, in: motion)
+        openWifi.finish()
+        #expect(await wifi.value == nil)
+        #expect(await cellular.value?.width == 4, "cellular retries after joined Wi-Fi fetch returns nil")
+        let attempts = modes.withLock(\.self)
+        #expect(attempts == [false, true])
+
+        // Two albums sharing a preview URL still write both destination files
+        let writtenFiles = Mutex<[URL]>([])
+        let (firstStarted, markFirstStarted) = AsyncStream<Void>.makeStream()
+        let (releaseFirst, openFirst) = AsyncStream<Void>.makeStream()
+        let firstAlbum = Task {
+            await motion.fetchStill(stillURL, to: fileA, cellular: false) { _, file, _, _ in
+                writtenFiles.withLock { $0.append(file) }
+                markFirstStarted.yield()
+                for await _ in releaseFirst { break }
+                return sample
+            }
+        }
+        for await _ in firstStarted { break }
+        let secondAlbum = await motion.fetchStill(stillURL, to: fileB, cellular: false) { _, file, _, _ in
+            writtenFiles.withLock { $0.append(file) }
+            return sample
+        }
+        openFirst.finish()
+        let firstImage = await firstAlbum.value
+        let written = writtenFiles.withLock(\.self)
+        #expect(firstImage?.width == 4 && secondAlbum?.width == 4)
+        #expect(Set(written) == [fileA, fileB])
     }
 }

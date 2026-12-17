@@ -34,13 +34,13 @@ enum LrcRed {
               // No album: lrc.red takes it as a filter, and YouTube's often names another edition.
               let results = try await LyricsSite.get(host, "/api/v1", ["track": title, "artist": artist, "duration": String(duration)])
         else { return nil }
-        return isrc(in: results, for: track)
+        return try isrc(in: results, for: track)
     }
 
     /// The first timed result that is the track's own recording, as the search returns the nearest of any version
     /// The path is built from a checked ISRC, never the answer, so nothing else can enter it
-    static func isrc(in results: Data, for track: Track) -> String? {
-        guard let json = try? JSON(data: results) else { return nil }
+    static func isrc(in results: Data, for track: Track) throws -> String? {
+        let json = try LyricsSite.json(results)
         for result in json["results"].array {
             guard result["timing_type"].string != "none", let title = result["track_name"].string, let artist = result["artist_name"].string,
                   LyricsMatch.sameSong(track, title: title, artist: artist, duration: result["duration"].double),

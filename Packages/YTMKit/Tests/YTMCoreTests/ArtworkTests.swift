@@ -24,11 +24,49 @@ private func image(_ width: Int = 8, _ height: Int = 8, _ colour: (Int, Int) -> 
     ))
 }
 
-private actor DownloadLog {
-    private(set) var events: [String] = []
+private actor ArtworkGate {
+    private let firstError: (any Error)?
+    private let release = AsyncStream<Void>.makeStream()
+    private(set) var requests: [URLRequest] = []
+    private var priority: ArtworkPriority?
+    var firstPriority: Float? { priority?.priority }
+    private(set) var cancelled = false
 
-    func add(_ event: String) {
-        events.append(event)
+    init(firstError: (any Error)? = nil) {
+        self.firstError = firstError
+    }
+
+    nonisolated func pipeline() throws -> ImagePipeline {
+        let cache = URLCache(memoryCapacity: 0, diskCapacity: 0, directory: nil)
+        let jpeg = try #require(ImagePipeline.jpeg(image(192, 192) { _, _ in (20, 80, 140) }))
+        return ImagePipeline(cache: cache, keptFolder: URL.temporaryDirectory.appending(path: UUID().uuidString)) {
+            request, _, priority, _ in
+            try await self.load(request, priority: priority)
+            return jpeg
+        }
+    }
+
+    nonisolated func open() {
+        release.continuation.finish()
+    }
+
+    // Hold only the first transfer so a stray second one shows up in the count
+    private func load(_ request: URLRequest, priority: ArtworkPriority) async throws {
+        requests.append(request)
+        guard requests.count == 1 else { return }
+        self.priority = priority
+        for await _ in release.stream { break }
+        cancelled = Task.isCancelled
+        try Task.checkCancellation()
+        if let firstError { throw firstError }
+    }
+}
+
+private func waitForArtwork(_ ready: () async -> Bool) async throws {
+    let end = ContinuousClock.now + .seconds(5)
+    while !(await ready()) {
+        guard ContinuousClock.now < end else { throw URLError(.timedOut) }
+        try await Task.sleep(for: .milliseconds(1))
     }
 }
 
@@ -113,13 +151,17 @@ private actor RequestRecorder {
 
     @Test func asksForTheSizeDrawnAndCropsBannersServerSide() {
         let square = "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"
-        #expect(ImagePipeline.requestURL(square, edge: 240)?.absoluteString == "https://lh3.googleusercontent.com/abc=w240-h240-l80-rj")
+        #expect(ImagePipeline.requestURL(square, edge: 240)?.absoluteString == "https://lh3.googleusercontent.com/abc=w240-h240-l80-rw")
+        #expect(ImagePipeline.requestURL(square, edge: ImagePipeline.cardEdge)?.absoluteString
+            == "https://lh3.googleusercontent.com/abc=w384-h384-l80-rw")
         #expect(ImagePipeline.requestURL(square, edge: 544)?.absoluteString == "https://lh3.googleusercontent.com/abc=w544-h544-l80-rj")
         #expect(ImagePipeline.requestURL(square, edge: 800)?.absoluteString == "https://lh3.googleusercontent.com/abc=w800-h800-l80-rj")
+        #expect(ImagePipeline.requestURL(square, edge: ImagePipeline.playerEdge)?.absoluteString
+            == "https://lh3.googleusercontent.com/abc=w1080-h1080-l80-rj")
         #expect(ImagePipeline.requestURL("//lh3.googleusercontent.com/abc=w60-h60", edge: 90)?.absoluteString
-            == "https://lh3.googleusercontent.com/abc=w90-h90-l80-rj")
+            == "https://lh3.googleusercontent.com/abc=w90-h90-l80-rw")
         #expect(ImagePipeline.requestURL("https://yt3.ggpht.com/avatar=s800-c-k-no-rj", edge: 128)?.absoluteString
-            == "https://yt3.ggpht.com/avatar=w128-h128-c-l80-rj")
+            == "https://yt3.ggpht.com/avatar=w128-h128-c-l80-rw")
 
         let banner = "https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj"
         #expect(isWide(banner))
@@ -193,6 +235,29 @@ private actor RequestRecorder {
         #expect(ImagePipeline.key(banner, 360) == ImagePipeline.key("https://lh3.googleusercontent.com/abc=w540-h225-p-l90-rj", 360))
     }
 
+    @Test func decodedCoversStayInsideTheirBudgetAndEvictTheLeastRecentlyUsedFirst() throws {
+        let small = try image(16, 16) { _, _ in (0, 30, 80) }
+        let large = try image(128, 128) { _, _ in (40, 20, 50) }
+        let cost = small.bytesPerRow * small.height
+        let cache = MemoryCache(limit: cost * 2)
+        cache.insert(small, for: "a")
+        cache.insert(small, for: "b")
+        #expect(cache["a"] === small)
+        cache.insert(small, for: "c")
+        #expect(cache["b"] == nil)
+        cache.insert(small, for: "a")
+        cache.insert(large, for: "too large")
+        #expect(cache["too large"] == nil)
+        #expect(cache["a"] === small && cache["c"] === small)
+        cache.setLimit(cost, keeping: ["a"])
+        #expect(cache["a"] === small && cache["c"] == nil)
+        cache.insert(small, for: "b")
+        #expect(cache["a"] == nil && cache["b"] === small)
+        cache.setLimit(cost * 2, keeping: [])
+        cache.insert(small, for: "c")
+        #expect(cache["b"] === small && cache["c"] === small)
+    }
+
     @Test func keepsOnlyThePlayingSongsArtworkWhileHidden() throws {
         let pipeline = ImagePipeline()
         // Blank, as only its cost counts here.
@@ -232,124 +297,231 @@ private actor RequestRecorder {
         #expect(held(next) && !held(playing), "a memory warning keeps only the playing song's")
     }
 
-    @Test func aRequestDuringAPrefetchWaitsForItsDownload() async {
-        let downloads = Downloads()
-        let log = DownloadLog()
-        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
-        let prefetch = Task {
-            await downloads.prefetch("art") { _ in
-                didStart.yield()
-                try? await Task.sleep(for: .milliseconds(50))
-                await log.add("prefetched")
-            }
-        }
-        for await _ in started { break }
-        let image = await downloads.image(for: "art") {
-            await log.add("loaded")
-            return nil
-        }
-        await prefetch.value
-        #expect(image == nil)
-        #expect(await log.events == ["prefetched", "loaded"], "the request reads what the prefetch downloaded")
-        await downloads.prefetch("art") { _ in await log.add("prefetched again") }
-        #expect(await log.events.count == 3, "a finished prefetch no longer blocks another")
-    }
+    @Test(arguments: [ImagePipeline.smallEdge, ImagePipeline.cardEdge])
+    func aRowTakesThePrefetchedBytesEvenWhenTheCacheCannotStoreThem(prefetchEdge: Int) async throws {
+        let gate = ArtworkGate()
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://i.ytimg.com/vi/shared/hqdefault.jpg?version=1"
+        let prefetch = Task { await pipeline.prefetch([cover], pixelEdge: prefetchEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        #expect(await gate.firstPriority == URLSessionTask.lowPriority)
 
-    @Test func cancellingAPrefetchWithoutWaitersStopsItsDownload() async {
-        let downloads = Downloads()
-        let log = DownloadLog()
-        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
-        let prefetch = Task {
-            await downloads.prefetch("art") { _ in
-                didStart.yield()
-                do {
-                    try await Task.sleep(for: .seconds(10))
-                    await log.add("finished")
-                } catch {
-                    await log.add("cancelled")
-                }
-            }
-        }
-        for await _ in started { break }
+        let row = Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await pipeline.transfers.waiterCount == 2 }
+        #expect(await gate.firstPriority == URLSessionTask.highPriority)
         prefetch.cancel()
         await prefetch.value
-        #expect(await log.events == ["cancelled"], "leaving a page stops its unattached prefetch")
-        await downloads.prefetch("art") { _ in await log.add("prefetched again") }
-        #expect(await log.events == ["cancelled", "prefetched again"], "no leaked entry blocks a later prefetch")
+        #expect(await pipeline.transfers.waiterCount == 1)
+        gate.open()
+
+        #expect(await row.value?.width == ImagePipeline.smallEdge)
+        #expect(await gate.requests.count == 1)
+        #expect(await !gate.cancelled)
+        await pipeline.prefetch([cover], pixelEdge: ImagePipeline.smallEdge)
+        #expect(await gate.requests.count == 1, "the row is already in memory")
     }
 
-    @Test func cancellingAPrefetchWithAnAttachedRequestLetsItFinish() async {
-        let downloads = Downloads()
-        let log = DownloadLog()
-        let (started, didStart) = AsyncStream.makeStream(of: Void.self)
-        let (release, doRelease) = AsyncStream.makeStream(of: Void.self)
-        let prefetch = Task {
-            await downloads.prefetch("art") { delegate in
-                #expect(delegate.priority == URLSessionTask.lowPriority)
-                didStart.yield()
-                for await _ in release { break }
-                #expect(delegate.priority == URLSessionTask.highPriority)
-                if !Task.isCancelled { await log.add("prefetched") }
-            }
-        }
-        for await _ in started { break }
-        let request = Task {
-            await downloads.image(for: "art") {
-                await log.add("loaded")
-                return nil
-            }
-        }
-        while await downloads.prefetchState("art")?.attached != 1 { await Task.yield() }
-        prefetch.cancel()
-        while await downloads.prefetchState("art")?.callerActive != false { await Task.yield() }
-        doRelease.yield()
-        _ = await request.value
-        await prefetch.value
-        #expect(await log.events == ["prefetched", "loaded"], "an attached view keeps the prefetch alive")
+    @Test(arguments: [false, true])
+    func droppingTheLastArtworkWaiterStopsThePrefetch(attached: Bool) async throws {
+        let gate = ArtworkGate()
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://lh3.googleusercontent.com/cancel=w120-h120"
+        let prefetch = Task { await pipeline.prefetch([cover], pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        let row = attached ? Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.smallEdge) } : nil
+        if attached { try await waitForArtwork { await pipeline.transfers.waiterCount == 2 } }
 
-        // Cancelling both the prefetch and its attached view cancels the underlying download
-        let (started2, didStart2) = AsyncStream.makeStream(of: Void.self)
-        let prefetch2 = Task {
-            await downloads.prefetch("art2") { _ in
-                didStart2.yield()
-                do {
-                    try await Task.sleep(for: .seconds(10))
-                    await log.add("finished2")
-                } catch {
-                    await log.add("cancelled2")
-                }
-            }
+        prefetch.cancel()
+        await prefetch.value
+        if let row {
+            #expect(await pipeline.transfers.waiterCount == 1)
+            row.cancel()
+            #expect(await row.value == nil)
         }
-        for await _ in started2 { break }
-        let request2 = Task { await downloads.image(for: "art2") { nil } }
-        while await downloads.prefetchState("art2")?.attached != 1 { await Task.yield() }
-        prefetch2.cancel()
-        while await downloads.prefetchState("art2")?.callerActive != false { await Task.yield() }
-        request2.cancel()
-        _ = await request2.value
-        await prefetch2.value
-        #expect(await log.events.last == "cancelled2", "dropping the last attached view cancels the prefetch")
+        try await waitForArtwork { await gate.cancelled }
+        #expect(await pipeline.transfers.waiterCount == 0)
+        await pipeline.prefetch([cover], pixelEdge: ImagePipeline.smallEdge)
+        #expect(await gate.requests.count == 2, "a cancelled transfer leaves no entry behind")
+    }
+
+    @Test func aFailedPrefetchLetsTheVisibleRequestTryOnItsOwnConnection() async throws {
+        let gate = ArtworkGate(firstError: URLError(.timedOut))
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://lh3.googleusercontent.com/retry=w120-h120"
+        let prefetch = Task { await pipeline.prefetch([cover], pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        let row = Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await pipeline.transfers.waiterCount == 2 }
+        gate.open()
+
+        await prefetch.value
+        #expect(await row.value?.width == ImagePipeline.smallEdge)
+        let requests = await gate.requests
+        try #require(requests.count == 2)
+        #expect(!requests[0].allowsConstrainedNetworkAccess)
+        #expect(requests[0].timeoutInterval < requests[1].timeoutInterval)
+        #expect(requests[1].allowsConstrainedNetworkAccess)
+    }
+
+    @Test(arguments: [false, true])
+    func nowPlayingTakesOverTheNextCoverEvenWhenWiFiDrops(disconnected: Bool) async throws {
+        let gate = ArtworkGate(firstError: disconnected ? URLError(.notConnectedToInternet) : nil)
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://lh3.googleusercontent.com/next=w120-h120"
+        let upcoming = Task { await pipeline.prefetchPlayerArtwork(cover) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        #expect(await gate.firstPriority == URLSessionTask.lowPriority)
+        let playing = Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.playerEdge) }
+        try await waitForArtwork { await gate.firstPriority == URLSessionTask.highPriority }
+        upcoming.cancel()
+        await upcoming.value
+        gate.open()
+
+        let decoded = try #require(await playing.value)
+        #expect(pipeline.cachedImage(for: cover, pixelEdge: ImagePipeline.playerEdge) === decoded)
+        let requests = await gate.requests
+        try #require(requests.count == (disconnected ? 2 : 1))
+        #expect(!requests[0].allowsExpensiveNetworkAccess)
+        #expect(!requests[0].allowsConstrainedNetworkAccess)
+        if disconnected {
+            #expect(requests[1].allowsExpensiveNetworkAccess)
+            #expect(requests[1].allowsConstrainedNetworkAccess)
+        }
+    }
+
+    @Test func aNextCoverNeverRetriesOnMobileByItself() async throws {
+        let gate = ArtworkGate(firstError: URLError(.notConnectedToInternet))
+        gate.open()
+        let pipeline = try gate.pipeline()
+        let cover = "https://lh3.googleusercontent.com/next=w544-h544"
+        await pipeline.prefetchPlayerArtwork(cover)
+        #expect(await gate.requests.count == 1)
+        #expect(pipeline.cachedImage(for: cover, pixelEdge: ImagePipeline.playerEdge) == nil)
+        await pipeline.prefetchPlayerArtwork(cover)
+        #expect(pipeline.cachedImage(for: cover, pixelEdge: ImagePipeline.playerEdge) != nil)
+        #expect(await gate.requests.count == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func aSaveCanTakePrefetchedBytesButRetriesAMiss(missing: Bool) async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = ArtworkGate(firstError: missing ? YTMError(status: 404) : nil)
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://i.ytimg.com/vi/save/hqdefault.jpg"
+        let prefetch = Task { await pipeline.prefetch([cover], pixelEdge: ImagePipeline.cardEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        let save = Task { await pipeline.keep(cover, in: root) }
+        try await waitForArtwork { await pipeline.transfers.waiterCount == 2 }
+        #expect(await gate.firstPriority == URLSessionTask.lowPriority)
+        gate.open()
+        await save.value
+        await prefetch.value
+
+        #expect(await gate.requests.count == (missing ? 2 : 1))
+        let file = ImagePipeline.keptFile(cover, in: root.appending(path: "Artwork"))
+        #expect(try !Data(contentsOf: file).isEmpty)
+    }
+
+    @Test func prefetchesAndVisibleLoadsCoalesceOntoInFlightLargerTiersWithTheSameCrop() async throws {
+        let gate = ArtworkGate()
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://lh3.googleusercontent.com/tiers=w544-h544"
+        let small = "//lh3.googleusercontent.com/tiers=w120-h120"
+        let avatar = "//lh3.googleusercontent.com/tiers=w120-h120-c"
+        let player = Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.playerEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+
+        await pipeline.prefetch([small], pixelEdge: ImagePipeline.cardEdge)
+        await pipeline.prefetch([small], pixelEdge: ImagePipeline.smallEdge)
+        #expect(await gate.requests.count == 1)
+        await pipeline.prefetch([avatar], pixelEdge: ImagePipeline.smallEdge)
+        #expect(await gate.requests.count == 2, "a different crop still needs its own bytes")
+
+        let row = Task { await pipeline.image(for: small, pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await pipeline.transfers.waiterCount == 2 }
+        #expect(await gate.requests.count == 2, "visible smaller tier joins the in-flight player transfer")
+        gate.open()
+        #expect(await row.value?.width == ImagePipeline.smallEdge)
+        #expect(await player.value?.width == 192)
+    }
+
+    @Test func queuedRowsSkipCardsLoadedWhileTheyWaited() async throws {
+        let gate = ArtworkGate()
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let first = "https://lh3.googleusercontent.com/first=w120-h120"
+        let next = "https://lh3.googleusercontent.com/next=w120-h120"
+        let rows = Task { await pipeline.prefetch([first, next], pixelEdge: ImagePipeline.smallEdge, width: 1) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        #expect(await pipeline.image(for: next, pixelEdge: ImagePipeline.cardEdge) != nil)
+        gate.open()
+        await rows.value
+        #expect(await gate.requests.count == 2, "a card fetched during the wait already covers the next row")
+    }
+
+    @Test func aDifferentQueryKeepsItsOwnArtworkRequest() async throws {
+        let gate = ArtworkGate()
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let base = "https://i.ytimg.com/vi/version/hqdefault.jpg?"
+        let prefetch = Task { await pipeline.prefetch([base + "v=1"], pixelEdge: ImagePipeline.cardEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        let row = Task { await pipeline.image(for: base + "v=2", pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await gate.requests.count == 2 }
+        #expect(await row.value != nil)
+        #expect(await gate.firstPriority == URLSessionTask.lowPriority)
+        gate.open()
+        await prefetch.value
+    }
+
+    @Test func aReloadMustNotPickUpAnOrdinaryPrefetch() async throws {
+        let gate = ArtworkGate()
+        defer { gate.open() }
+        let pipeline = try gate.pipeline()
+        let cover = "https://i.ytimg.com/vi/reload/hqdefault.jpg"
+        let url = try #require(ImagePipeline.requestURL(cover, edge: ImagePipeline.smallEdge))
+        let prefetch = Task { await pipeline.prefetch([cover], pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await gate.firstPriority != nil }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        let reload = Task { try await pipeline.transfers.data(for: request, stale: nil) }
+        try await waitForArtwork { await gate.requests.count == 2 }
+        #expect(try await !reload.value.data.isEmpty)
+        #expect(await gate.firstPriority == URLSessionTask.lowPriority)
+        gate.open()
+        await prefetch.value
     }
 
     @Test func reusesLargerDiskAndKeptVariantsWithZeroNetworkRequests() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ytm-art-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let cache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 16 << 20, directory: root.appending(path: "cache"))
-        let keptFolder = root.appending(path: "Artwork")
-        let recorder = RequestRecorder()
-        let pipeline = ImagePipeline(cache: cache, keptFolder: keptFolder) { request, _, _, _ in
-            await recorder.record(request)
-            throw YTMError(.network, "network disabled in test")
+        func diskCache() -> URLCache {
+            URLCache(memoryCapacity: 0, diskCapacity: 16 << 20, directory: root.appending(path: "cache"))
         }
-
         let cover = "https://lh3.googleusercontent.com/reuse=w120-h120-l80-rj"
         let largeURL = try #require(ImagePipeline.requestURL(cover, edge: ImagePipeline.playerEdge))
         let largeJPEG = try #require(ImagePipeline.jpeg(image(800, 800) { x, _ in (UInt8(x % 256), 40, 200) }))
         let response = try #require(HTTPURLResponse(
             url: largeURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Cache-Control": "public, max-age=86400"]
         ))
-        cache.storeCachedResponse(CachedURLResponse(response: response, data: largeJPEG, userInfo: nil, storagePolicy: .allowed), for: URLRequest(url: largeURL))
-        _ = try #require(cache.cachedResponse(for: URLRequest(url: largeURL)))
+        let request = URLRequest(url: largeURL)
+        diskCache().storeCachedResponse(CachedURLResponse(response: response, data: largeJPEG), for: request)
+        // Read through a new cache so the test waits for URLCache's background write
+        let cache = diskCache()
+        try await waitForArtwork { cache.cachedResponse(for: request)?.data == largeJPEG }
+        let keptFolder = root.appending(path: "Artwork")
+        let recorder = RequestRecorder()
+        let pipeline = ImagePipeline(cache: cache, keptFolder: keptFolder) { request, _, _, _ in
+            await recorder.record(request)
+            throw YTMError(.network, "network disabled in test")
+        }
+        #expect(await pipeline.diskCacheBytes() > 0)
 
         // `cachedOnDisk` and `image(for:)` both downsample locally from the cached player tier
         let diskSmall = try #require(await pipeline.cachedOnDisk(for: cover, pixelEdge: ImagePipeline.smallEdge))
@@ -370,8 +542,7 @@ private actor RequestRecorder {
         // Offline artwork saved under canonical key serves any size variant with zero network calls
         let offlineSmall = "https://lh3.googleusercontent.com/offline=w120-h120-l80-rj"
         let offlineHeader = "https://lh3.googleusercontent.com/offline=w544-h544-l80-rj"
-        try FileManager.default.createDirectory(at: keptFolder, withIntermediateDirectories: true)
-        try largeJPEG.write(to: ImagePipeline.keptFile(offlineSmall, in: keptFolder))
+        _ = try #require(pipeline.keepEmbedded(largeJPEG, for: offlineSmall, in: root))
         let fromKept = try #require(await pipeline.image(for: offlineHeader, pixelEdge: ImagePipeline.cardEdge))
         #expect((fromKept.width, fromKept.height) == (384, 384))
         #expect(await recorder.requests.isEmpty)
@@ -391,7 +562,7 @@ private actor RequestRecorder {
     @Test func deduplicatesConcurrentKeepDownloadsAcrossSizeVariants() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ytm-keep-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 4 << 20, directory: root.appending(path: "cache"))
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 0, directory: nil)
         let jpeg = try #require(ImagePipeline.jpeg(image(128, 128) { _, _ in (10, 200, 10) }))
         let recorder = RequestRecorder()
         let (started, didStart) = AsyncStream.makeStream(of: Void.self)
@@ -413,7 +584,8 @@ private actor RequestRecorder {
         #expect(await recorder.requests.count == 1, "concurrent keeps on the same cover fetch once")
     }
 
-    @Test func visibleArtworkPromotesAnOfflineSaveWithoutStartingAnotherTransfer() async throws {
+    @Test(arguments: [false, true])
+    func visibleArtworkPromotesAnOfflineSaveWithoutStartingAnotherTransfer(earlierMiss: Bool) async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = URLCache(memoryCapacity: 0, diskCapacity: 0, directory: nil)
@@ -425,27 +597,28 @@ private actor RequestRecorder {
         let recorder = RequestRecorder()
         let (started, didStart) = AsyncStream.makeStream(of: Void.self)
         let (release, doRelease) = AsyncStream.makeStream(of: Void.self)
-        let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { request, _, delegate, _ in
+        let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { request, _, priority, _ in
             await recorder.record(request)
-            delegate.urlSession(HTTP.media, didCreateTask: task)
+            if !request.allowsConstrainedNetworkAccess { throw YTMError(status: 404) }
+            priority.configure(task)
             didStart.yield()
             for await _ in release { break }
             return jpeg
         }
+        if earlierMiss { await pipeline.prefetch([cover], pixelEdge: ImagePipeline.playerEdge) }
         async let saved: Void = pipeline.keep(cover, in: root)
         for await _ in started { break }
         #expect(task.priority == URLSessionTask.lowPriority)
         async let visible = pipeline.image(for: cover, pixelEdge: ImagePipeline.playerEdge)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while await pipeline.transfers.waiterCount < 2, ContinuousClock.now < deadline { await Task.yield() }
+        try await waitForArtwork { await pipeline.transfers.waiterCount >= 2 }
         #expect(task.priority == URLSessionTask.highPriority)
-        #expect(ArtworkDelegate.prefetch.priority == URLSessionTask.lowPriority)
+        #expect(ArtworkPriority.prefetch.priority == URLSessionTask.lowPriority)
         doRelease.finish()
         let result = await visible
         await saved
         #expect(result != nil)
         #expect(pipeline.hasKept(cover, in: root))
-        #expect(await recorder.requests.count == 1)
+        #expect(await recorder.requests.count == (earlierMiss ? 2 : 1))
     }
 
     @Test func releasesTheDuplicateOnlyOnceArtworkIsSafeOffline() async throws {
@@ -472,6 +645,94 @@ private actor RequestRecorder {
         #expect(cache.cachedResponse(for: request) == nil)
         #expect(try Data(contentsOf: ImagePipeline.keptFile(cover, in: folder)) == jpeg)
         #expect(await pipeline.image(for: cover, pixelEdge: ImagePipeline.smallEdge) != nil)
+    }
+
+    @Test(arguments: [false, true])
+    func damagedArtworkNeverSettlesAnOfflineSave(truncated: Bool) async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = URLCache(memoryCapacity: 1 << 20, diskCapacity: 0, directory: nil)
+        let folder = root.appending(path: "Artwork")
+        let cover = "https://lh3.googleusercontent.com/damaged=w120-h120"
+        let url = try #require(ImagePipeline.requestURL(cover, edge: ImagePipeline.playerEdge))
+        let request = URLRequest(url: url)
+        let http = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let good = try #require(ImagePipeline.jpeg(image { _, _ in (120, 10, 40) }))
+        let broken = truncated ? good.dropLast(2) : Data("not a picture".utf8)
+        let available = Mutex(false)
+        let pipeline = ImagePipeline(cache: cache, keptFolder: folder) { request, _, _, _ in
+            #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+            return available.withLock(\.self) ? good : broken
+        }
+        for ready in [false, true] {
+            available.withLock { $0 = ready }
+            cache.storeCachedResponse(CachedURLResponse(response: http, data: broken), for: request)
+            await pipeline.keep(cover, in: root)
+            #expect(pipeline.hasKept(cover, in: root) == ready)
+            #expect(cache.cachedResponse(for: request) == nil)
+        }
+        #expect(try Data(contentsOf: ImagePipeline.keptFile(cover, in: folder)) == good)
+    }
+
+    @Test func aJPEGCanHavePaddingAndMetadataAfterItsEndMarker() throws {
+        var bytes = try #require(ImagePipeline.jpeg(image { _, _ in (60, 90, 120) }))
+        bytes.append(contentsOf: [0, 0, 0, 0])
+        bytes.append(contentsOf: "metadata".utf8)
+        let decoded = try #require(ImagePipeline.decode(bytes, edge: ImagePipeline.smallEdge))
+        #expect((decoded.width, decoded.height) == (8, 8))
+    }
+
+    @Test func validatesRIFFWebPPayloadLengthAndRejectsTruncatedFrames() throws {
+        // Minimal 1x1 lossless WebP, a 30 byte RIFF payload plus the 8 byte header makes 38 bytes
+        let valid = try #require(Data(base64Encoded: "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA="))
+        let decoded = try #require(ImagePipeline.decode(valid, edge: ImagePipeline.smallEdge))
+        #expect((decoded.width, decoded.height) == (1, 1))
+        #expect(ImagePipeline.decode(valid.dropLast(2), edge: ImagePipeline.smallEdge) == nil, "truncated WebP rejected")
+        #expect(ImagePipeline.decode(valid.prefix(10), edge: ImagePipeline.smallEdge) == nil, "truncated RIFF header rejected")
+        var padded = valid
+        padded.append(contentsOf: [0, 0])
+        #expect(ImagePipeline.decode(padded, edge: ImagePipeline.smallEdge) != nil, "trailing bytes allowed")
+    }
+
+    @Test func revalidatesWithIfModifiedSinceFallbackAndHintsHTTP3ForGoogleImageHosts() throws {
+        let url = try #require(URL(string: "https://yt3.ggpht.com/avatar=w128-h128-c-l80-rw"))
+        let base = ImagePipeline.request(for: url)
+        #expect(base.assumesHTTP3Capable)
+        let gstatic = try #require(URL(string: "https://www.gstatic.com/music/liked.png"))
+        #expect(ImagePipeline.request(for: gstatic).assumesHTTP3Capable)
+        let apple = try #require(URL(string: "https://is1-ssl.mzstatic.com/preview.webp"))
+        #expect(!ImagePipeline.request(for: apple).assumesHTTP3Capable)
+
+        let lastModified = "Sun, 06 Nov 1994 08:49:37 GMT"
+        let withLastMod = ImagePipeline.StaleCopy(url: url, headers: ["Last-Modified": lastModified], data: Data([1]))
+        let imsRequest = ImagePipeline.revalidationRequest(for: base, stale: withLastMod)
+        #expect(imsRequest.cachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(imsRequest.value(forHTTPHeaderField: "If-Modified-Since") == lastModified)
+
+        let withETag = ImagePipeline.StaleCopy(url: url, headers: ["ETag": "\"v1\"", "Last-Modified": lastModified], data: Data([1]))
+        #expect(ImagePipeline.revalidationRequest(for: base, stale: withETag).value(forHTTPHeaderField: "If-Modified-Since") == nil)
+
+        let badLastMod = ImagePipeline.StaleCopy(url: url, headers: ["Last-Modified": "not a date"], data: Data([1]))
+        #expect(ImagePipeline.revalidationRequest(for: base, stale: badLastMod).value(forHTTPHeaderField: "If-Modified-Since") == nil)
+
+        #expect(ArtworkPriority.onDemand.cachesResponse)
+        #expect(ArtworkPriority.prefetch.cachesResponse)
+        #expect(!ArtworkPriority.save.cachesResponse && ArtworkPriority.save.priority == URLSessionTask.lowPriority)
+    }
+
+    @Test(arguments: [200, 206, 404])
+    func emptyPartialAndErrorBodiesAreNeverCachedCovers(status: Int) throws {
+        let cache = URLCache(memoryCapacity: 1 << 20, diskCapacity: 0, directory: nil)
+        let url = try #require(URL(string: "https://i.ytimg.com/vi/cache/hqdefault.jpg"))
+        let request = URLRequest(url: url)
+        let http = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+        let data = status == 200 ? Data() : Data([42])
+        cache.storeCachedResponse(CachedURLResponse(response: http, data: data), for: request)
+        guard case .miss = ImagePipeline.cacheLookup(for: request, in: cache) else {
+            Issue.record("The response can't provide a complete picture")
+            return
+        }
+        #expect(cache.cachedResponse(for: request) == nil)
     }
 
     @Test func missingArtworkWaitsBeforeRetryingButTransientErrorsAndExplicitSavesDoNot() async throws {
@@ -507,8 +768,7 @@ private actor RequestRecorder {
 
     @Test func recoversFromCorruptFreshURLCacheOnFirstLoad() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ytm-corrupt-cache-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 4 << 20, directory: root.appending(path: "cache"))
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 0, directory: nil)
         let goodJPEG = try #require(ImagePipeline.jpeg(image(128, 128) { _, _ in (20, 120, 220) }))
         let recorder = RequestRecorder()
         let cacheClearedBeforeLoad = Mutex(false)
@@ -558,8 +818,7 @@ private actor RequestRecorder {
 
     @Test func fallsBackToTheExpiredCopyWhenRevalidationFails() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ytm-stale-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 4 << 20, directory: root.appending(path: "cache"))
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 0, directory: nil)
         let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { _, _, _, _ in
             throw YTMError(.network, "network disabled in test")
         }
@@ -729,36 +988,38 @@ private actor RequestRecorder {
         #expect(refreshedHTTP.value(forHTTPHeaderField: "Content-Range") == nil)
         #expect(refreshedHTTP.value(forHTTPHeaderField: "Cache-Control") == "public, max-age=3600")
 
-        // Prefetch requests opt out of constrained networks (Low Data Mode), while on-demand requests stay allowed
-        #expect(!ImagePipeline.request(for: url, prefetch: true).allowsConstrainedNetworkAccess)
-        #expect(ImagePipeline.request(for: url, prefetch: false).allowsConstrainedNetworkAccess)
+        let speculative = ImagePipeline.request(for: url, prefetch: true)
+        let visible = ImagePipeline.request(for: url)
+        #expect(!speculative.allowsConstrainedNetworkAccess)
+        #expect(!speculative.allowsExpensiveNetworkAccess)
+        #expect(visible.allowsConstrainedNetworkAccess)
+        #expect(visible.allowsExpensiveNetworkAccess)
+        #expect(visible.assumesHTTP3Capable)
     }
 
-    @Test func separatesArtworkPrioritiesAndChecksRedirects() async throws {
-        #expect(ArtworkDelegate.onDemand.priority == URLSessionTask.highPriority)
-        #expect(ArtworkDelegate.prefetch.priority == URLSessionTask.lowPriority)
-        #expect(ArtworkDelegate.onDemand.priority > ArtworkDelegate.prefetch.priority)
+    @Test func separatesArtworkPrioritiesAndChecksRedirects() throws {
+        #expect(ArtworkPriority.onDemand.priority == URLSessionTask.highPriority)
+        #expect(ArtworkPriority.prefetch.priority == URLSessionTask.lowPriority)
+        #expect(ArtworkPriority.onDemand.priority > ArtworkPriority.prefetch.priority)
 
         let allowed = try #require(URL(string: "https://lh3.googleusercontent.com/abc=w240-h240-l80-rj"))
         let blocked = try #require(URL(string: "https://example.com/evil.jpg"))
         let task = HTTP.media.dataTask(with: allowed)
         defer { task.cancel() }
-        ArtworkDelegate.onDemand.urlSession(HTTP.media, didCreateTask: task)
+        ArtworkPriority.onDemand.configure(task)
         #expect(task.priority == URLSessionTask.highPriority)
-        ArtworkDelegate.prefetch.urlSession(HTTP.media, didCreateTask: task)
+        let active = ArtworkPriority.prefetch
+        active.configure(task)
         #expect(task.priority == URLSessionTask.lowPriority)
-        let promoted = ArtworkDelegate.prefetch
+        active.promote()
+        #expect(task.priority == URLSessionTask.highPriority)
+        let promoted = ArtworkPriority.prefetch
         promoted.promote()
-        promoted.urlSession(HTTP.media, didCreateTask: task)
+        promoted.configure(task)
         #expect(task.priority == URLSessionTask.highPriority)
 
-        let redirect = try #require(HTTPURLResponse(url: allowed, statusCode: 302, httpVersion: nil, headerFields: nil))
-        let kept = await ArtworkDelegate.onDemand.urlSession(
-            HTTP.media, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: allowed)
-        )
-        let dropped = await ArtworkDelegate.prefetch.urlSession(
-            HTTP.media, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: blocked)
-        )
+        let kept = HTTP.allowedRedirect(URLRequest(url: allowed), from: task.originalRequest)
+        let dropped = HTTP.allowedRedirect(URLRequest(url: blocked), from: task.originalRequest)
         #expect(kept?.url == allowed)
         #expect(dropped == nil, "disallowed redirect host is blocked")
     }
@@ -816,8 +1077,8 @@ private actor RequestRecorder {
 
     @Test func cachedOnDiskRespectsAllowStaleAndCancellationWithoutNetwork() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ytm-cached-stale-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let cache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 16 << 20, directory: root.appending(path: "cache"))
+        // Only the dates matter here, and a deferred disk write could outlive the test folder
+        let cache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 0, directory: nil)
         let recorder = RequestRecorder()
         let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { request, _, _, _ in
             await recorder.record(request)
@@ -905,8 +1166,7 @@ private actor RequestRecorder {
         }
 
         let root = FileManager.default.temporaryDirectory.appending(path: "ytm-prefetch-width-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 4 << 20, directory: root.appending(path: "cache"))
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 0, directory: nil)
         let tracker = ConcurrencyTracker()
         let jpeg = try #require(ImagePipeline.jpeg(image(64, 64) { _, _ in (40, 160, 220) }))
         let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { _, _, _, _ in
@@ -952,5 +1212,152 @@ private actor RequestRecorder {
             hotInMemory,
         ], pixelEdge: ImagePipeline.smallEdge, width: 4)
         #expect(tracker.snapshot().total == 1)
+    }
+
+    @Test func keptIndexStaysInSyncAcrossKeepEmbeddedAndKeepOnlyAndAssumesHTTP3() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ytm-kept-idx-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keptFolder = root.appending(path: "Artwork")
+        let cache = URLCache(memoryCapacity: 0, diskCapacity: 0, directory: nil)
+        let jpeg = try #require(ImagePipeline.jpeg(image(128, 128) { _, _ in (30, 120, 210) }))
+        let recorder = RequestRecorder()
+        let pipeline = ImagePipeline(cache: cache, keptFolder: keptFolder) { request, _, _, _ in
+            await recorder.record(request)
+            return jpeg
+        }
+
+        let keptURL = "https://yt3.ggpht.com/kept=w120-h120-l80-rj"
+        let embeddedURL = "https://www.gstatic.com/embedded.jpg"
+
+        // Prime the empty index via a negative lookup first
+        #expect(!pipeline.hasKept(keptURL, in: root))
+        #expect(!pipeline.hasKept(embeddedURL, in: root))
+
+        // `keep` updates the in-memory index so subsequent reads hit disk with zero extra wire calls
+        await pipeline.keep(keptURL, in: root)
+        #expect(pipeline.hasKept(keptURL, in: root))
+        #expect(await recorder.requests.count == 1)
+        #expect(await pipeline.image(for: "https://yt3.ggpht.com/kept=w544-h544-l80-rj", pixelEdge: ImagePipeline.cardEdge) != nil)
+        #expect(await recorder.requests.count == 1, "indexed kept artwork serves without network")
+
+        // `keepEmbedded` updates the in-memory index synchronously
+        let embedded = pipeline.keepEmbedded(jpeg, for: embeddedURL, in: root)
+        #expect(embedded != nil)
+        #expect(pipeline.hasKept(embeddedURL, in: root))
+        #expect(await pipeline.image(for: embeddedURL, pixelEdge: ImagePipeline.smallEdge) != nil)
+        #expect(await recorder.requests.count == 1, "indexed embedded artwork serves without network")
+
+        // `keepOnly` removes swept entries from the in-memory index
+        await pipeline.keepOnly([embeddedURL], in: root)
+        #expect(!pipeline.hasKept(keptURL, in: root), "swept entry dropped from index")
+        #expect(pipeline.hasKept(embeddedURL, in: root), "retained entry stays in index")
+
+        // HTTP/3 assumption covers ggpht.com and gstatic.com as well as ytimg and googleusercontent
+        for raw in [
+            "https://yt3.ggpht.com/a=w120-h120",
+            "https://www.gstatic.com/youtube/media/ytm/images/sbg/liked/544.png",
+            "https://lh3.googleusercontent.com/a=w120-h120",
+            "https://i.ytimg.com/vi/x/hqdefault.jpg",
+        ] {
+            let url = try #require(URL(string: raw))
+            #expect(ImagePipeline.request(for: url).assumesHTTP3Capable, "\(raw) should assume HTTP/3")
+        }
+    }
+
+    @Test func keptIndexGenerationGuardRescansOnConcurrentMutationAndEmptyKeepOnlyClears() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ytm-kept-gen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keptFolder = root.appending(path: "Artwork")
+        try FileManager.default.createDirectory(at: keptFolder, withIntermediateDirectories: true)
+        let cache = URLCache(memoryCapacity: 0, diskCapacity: 0, directory: nil)
+        let jpeg = try #require(ImagePipeline.jpeg(image(64, 64) { _, _ in (40, 80, 160) }))
+        let pipeline = ImagePipeline(cache: cache, keptFolder: keptFolder) { _, _, _, _ in jpeg }
+
+        let cover = "https://lh3.googleusercontent.com/race=w120-h120-l80-rj"
+        let scans = Mutex(0)
+        // A mutation during the initial disk scan bumps generation and forces a fresh scan instead of caching stale data
+        let names = pipeline.keptNames(in: keptFolder) { _ in
+            let pass = scans.withLock { $0 += 1; return $0 }
+            if pass == 1 {
+                _ = pipeline.keepEmbedded(jpeg, for: cover, in: root)
+                return ["stale-ghost"]
+            }
+            return ["fresh-entry"]
+        }
+        let scanCount = scans.withLock(\.self)
+        #expect(scanCount == 2)
+        #expect(names == ["fresh-entry"], "stale first scan is never kept or unioned")
+
+        // Removing all files externally and calling keepOnly([], in:) clears the cached index to empty
+        let file = ImagePipeline.keptFile(cover, in: keptFolder)
+        try FileManager.default.removeItem(at: file)
+        await pipeline.keepOnly([], in: root)
+        #expect(pipeline.keptNames(in: keptFolder).isEmpty)
+        #expect(!pipeline.hasKept(cover, in: root))
+
+        // Capacity eviction during a scan still bumps the global generation, preventing an ABA stale commit
+        let targetRoot = FileManager.default.temporaryDirectory.appending(path: "ytm-kept-aba-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: targetRoot) }
+        let targetFolder = targetRoot.appending(path: "Artwork")
+        try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+        let evictionScans = Mutex(0)
+        let afterEviction = pipeline.keptNames(in: targetFolder) { _ in
+            let pass = evictionScans.withLock { $0 += 1; return $0 }
+            if pass == 1 {
+                // Touch 9 distinct folders to trigger capacity eviction of `targetFolder` mid-scan
+                for index in 0..<9 {
+                    let other = root.appending(path: "other-\(index)")
+                    _ = pipeline.keptNames(in: other) { _ in [] }
+                }
+                return ["stale-after-eviction"]
+            }
+            return ["fresh-after-eviction"]
+        }
+        let evictionScanCount = evictionScans.withLock(\.self)
+        #expect(evictionScanCount == 2)
+        #expect(afterEviction == ["fresh-after-eviction"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func corruptJoinedLargerTierEvictsLargerURLAndFallsBackToExactTier() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "ytm-tier-fallback-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 0, directory: nil)
+        let goodJPEG = try #require(ImagePipeline.jpeg(image(128, 128) { _, _ in (20, 180, 90) }))
+        let cover = "https://lh3.googleusercontent.com/corrupttier=w120-h120-l80-rj"
+        let playerURL = try #require(ImagePipeline.requestURL(cover, edge: ImagePipeline.playerEdge))
+        let smallURL = try #require(ImagePipeline.requestURL(cover, edge: ImagePipeline.smallEdge))
+        let playerHTTP = try #require(HTTPURLResponse(
+            url: playerURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Cache-Control": "public, max-age=86400"]
+        ))
+        let recorder = RequestRecorder()
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (release, openRelease) = AsyncStream<Void>.makeStream()
+        let pipeline = ImagePipeline(cache: cache, keptFolder: root.appending(path: "Artwork")) { request, _, _, activeCache in
+            await recorder.record(request)
+            if request.url == playerURL {
+                let bad = Data("corrupt-large-tier".utf8)
+                activeCache.storeCachedResponse(
+                    CachedURLResponse(response: playerHTTP, data: bad, userInfo: nil, storagePolicy: .allowed),
+                    for: URLRequest(url: playerURL)
+                )
+                markStarted.yield()
+                for await _ in release { break }
+                return bad
+            }
+            return goodJPEG
+        }
+
+        let player = Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.playerEdge) }
+        for await _ in started { break }
+        let row = Task { await pipeline.image(for: cover, pixelEdge: ImagePipeline.smallEdge) }
+        try await waitForArtwork { await pipeline.transfers.waiterCount == 2 }
+        openRelease.finish()
+
+        #expect(await player.value == nil)
+        let decoded = try #require(await row.value)
+        #expect((decoded.width, decoded.height) == (ImagePipeline.smallEdge, ImagePipeline.smallEdge))
+        #expect(cache.cachedResponse(for: URLRequest(url: playerURL)) == nil, "corrupt larger tier evicted from cache")
+        let urls = await recorder.requests.compactMap(\.url)
+        #expect(urls == [playerURL, smallURL], "falls back to exact requested tier after corrupt larger decode")
     }
 }

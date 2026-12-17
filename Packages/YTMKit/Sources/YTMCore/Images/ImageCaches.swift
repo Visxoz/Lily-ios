@@ -2,186 +2,70 @@ import CoreGraphics
 import Foundation
 import Synchronization
 
-final class MemoryCache: @unchecked Sendable {
-    // `@unchecked`: NSCache is thread-safe, and this holds nothing else.
-    private let cache = NSCache<NSString, CGImage>()
+/// Holds the most recently drawn covers within a decoded byte budget, the app drops the rest when hidden or
+/// warned about memory but keeps the current song for the lock screen
+final class MemoryCache: Sendable {
+    private struct Cover {
+        let image: CGImage
+        let cost: Int
+    }
+
+    private struct Contents {
+        // A full cache of 128 px rows, also a bound on keys for unusually small images
+        var covers = LRUCache<String, Cover>(limit: 1_536)
+        var bytes = 0
+        var limit: Int
+
+        mutating func insert(_ cover: Cover, for key: String) {
+            if let old = covers.remove(key) { bytes -= old.cost }
+            guard cover.cost <= limit else { return }
+            while bytes > limit - cover.cost || covers.count == covers.limit {
+                guard let oldest = covers.oldestKey, let removed = covers.remove(oldest) else { break }
+                bytes -= removed.cost
+            }
+            covers.set(cover, for: key)
+            bytes += cover.cost
+        }
+    }
+
+    private let contents: Mutex<Contents>
 
     init(limit: Int) {
-        cache.totalCostLimit = limit
+        contents = Mutex(Contents(limit: limit))
     }
 
     subscript(key: String) -> CGImage? {
-        cache.object(forKey: key as NSString)
-    }
-
-    /// A lower limit needn't evict anything, nor in any set order, so lowering it empties the cache but for `kept`.
-    /// The limit drops first, so an image a fetch inserts meanwhile is held to it.
-    func setLimit(_ limit: Int, keeping kept: [String] = []) {
-        let lowered = limit < cache.totalCostLimit
-        let keep = lowered ? held(kept) : []
-        cache.totalCostLimit = limit
-        if lowered { refill(keep) }
-    }
-
-    func removeAll(keeping kept: [String]) {
-        refill(held(kept))
-    }
-
-    private func held(_ keys: [String]) -> [(String, CGImage)] {
-        keys.compactMap { key in self[key].map { (key, $0) } }
-    }
-
-    private func refill(_ keep: [(String, CGImage)]) {
-        cache.removeAllObjects()
-        for (key, image) in keep { insert(image, for: key) }
+        contents.withLock { $0.covers.value(for: key)?.image }
     }
 
     func insert(_ image: CGImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
-    }
-}
-
-/// Downloads under way, each shared by everyone waiting for its image.
-actor Downloads {
-    private struct Download {
-        /// Its starter's ID, so a cancelled download that ends late never answers a newer one's waiters.
-        let id: UInt64
-        let task: Task<Void, Never>
-        /// The in-flight prefetch this download attached to, cleared once released
-        var prefetchID: UInt64?
-        /// Told the result when it comes, or nil if they stop waiting.
-        var waiters: [UInt64: CheckedContinuation<CGImage?, Never>]
+        let (cost, overflow) = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
+        guard !overflow, cost > 0 else { return }
+        contents.withLock { $0.insert(Cover(image: image, cost: cost), for: key) }
     }
 
-    private struct Prefetch {
-        let id: UInt64
-        let task: Task<Void, Never>
-        let delegate: ArtworkDelegate
-        /// False once the prefetch caller cancels, letting the task stop as soon as no on-demand waiter remains
-        var callerActive: Bool
-        var attached: Int
+    func setLimit(_ limit: Int, keeping keys: [String]) {
+        reset(limit: limit, keeping: keys)
     }
 
-    private var downloads: [String: Download] = [:]
-    /// A request for an image being prefetched waits for that download, then reads it from the URL cache rather than
-    /// fetching it twice.
-    private var prefetches: [String: Prefetch] = [:]
-    private var nextID: UInt64 = 0
+    func removeAll(keeping keys: [String]) {
+        reset(limit: nil, keeping: keys)
+    }
 
-    /// Starts `load` unless the image is on its way. A cancelled caller gets nil at once; the download stops with the
-    /// last.
-    func image(for key: String, load: @escaping @Sendable () async -> CGImage?) async -> CGImage? {
-        let id = nextID
-        nextID += 1
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                // Still on this actor: `leave` can only run once this has registered the waiter.
-                if Task.isCancelled {
-                    continuation.resume(returning: nil)
-                } else if downloads[key] != nil {
-                    downloads[key]?.waiters[id] = continuation
-                } else {
-                    let prefetch: (id: UInt64, task: Task<Void, Never>)?
-                    if var active = prefetches[key] {
-                        active.delegate.promote()
-                        active.attached += 1
-                        prefetches[key] = active
-                        prefetch = (active.id, active.task)
-                    } else {
-                        prefetch = nil
-                    }
-                    let task = Task { [weak self] in
-                        if let prefetch {
-                            await prefetch.task.value
-                            await self?.detachPrefetch(forDownload: id, key: key)
-                        }
-                        guard !Task.isCancelled else { return }
-                        let image = await load()
-                        await self?.finish(key, id: id, with: image)
-                    }
-                    downloads[key] = Download(
-                        id: id, task: task, prefetchID: prefetch?.id, waiters: [id: continuation]
-                    )
-                }
+    private func reset(limit: Int?, keeping keys: [String]) {
+        // Release the old images outside the lock so a large purge doesn't hold up a lookup
+        _ = contents.withLock { current -> Contents? in
+            if let limit, limit >= current.limit {
+                current.limit = limit
+                return nil
             }
-        } onCancel: {
-            Task { await self.leave(key, id: id) }
-        }
-    }
-
-    /// Starts `download` unless the image is on its way already, cancelling it if the caller stops with no view waiting
-    func prefetch(_ key: String, download: @escaping @Sendable (ArtworkDelegate) async -> Void) async {
-        guard !Task.isCancelled, downloads[key] == nil, prefetches[key] == nil else { return }
-        let id = nextID
-        nextID += 1
-        let delegate = ArtworkDelegate.prefetch
-        let task = Task { [weak self] in
-            await download(delegate)
-            await self?.finishPrefetch(key, id: id)
-        }
-        prefetches[key] = Prefetch(id: id, task: task, delegate: delegate, callerActive: true, attached: 0)
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            Task { await self.cancelPrefetch(key, id: id) }
-        }
-    }
-
-    func prefetchState(_ key: String) -> (callerActive: Bool, attached: Int)? {
-        prefetches[key].map { ($0.callerActive, $0.attached) }
-    }
-
-    private func finish(_ key: String, id: UInt64, with image: CGImage?) {
-        guard downloads[key]?.id == id, let download = downloads.removeValue(forKey: key) else { return }
-        if let prefetchID = download.prefetchID {
-            releasePrefetch(key, id: prefetchID)
-        }
-        for waiter in download.waiters.values { waiter.resume(returning: image) }
-    }
-
-    private func leave(_ key: String, id: UInt64) {
-        guard let waiter = downloads[key]?.waiters.removeValue(forKey: id) else { return }
-        waiter.resume(returning: nil)
-        if downloads[key]?.waiters.isEmpty == true,
-           let download = downloads.removeValue(forKey: key) {
-            download.task.cancel()
-            if let prefetchID = download.prefetchID {
-                releasePrefetch(key, id: prefetchID)
+            var next = Contents(limit: limit ?? current.limit)
+            for key in keys {
+                if let cover = current.covers.peek(key) { next.insert(cover, for: key) }
             }
+            swap(&current, &next)
+            return next
         }
-    }
-
-    private func detachPrefetch(forDownload downloadID: UInt64, key: String) {
-        guard downloads[key]?.id == downloadID, let prefetchID = downloads[key]?.prefetchID else { return }
-        downloads[key]?.prefetchID = nil
-        releasePrefetch(key, id: prefetchID)
-    }
-
-    private func cancelPrefetch(_ key: String, id: UInt64) {
-        guard var prefetch = prefetches[key], prefetch.id == id else { return }
-        prefetch.callerActive = false
-        if prefetch.attached == 0 {
-            prefetches.removeValue(forKey: key)
-            prefetch.task.cancel()
-        } else {
-            prefetches[key] = prefetch
-        }
-    }
-
-    private func releasePrefetch(_ key: String, id: UInt64) {
-        guard var prefetch = prefetches[key], prefetch.id == id else { return }
-        prefetch.attached = max(0, prefetch.attached - 1)
-        if !prefetch.callerActive && prefetch.attached == 0 {
-            prefetches.removeValue(forKey: key)
-            prefetch.task.cancel()
-        } else {
-            prefetches[key] = prefetch
-        }
-    }
-
-    private func finishPrefetch(_ key: String, id: UInt64) {
-        guard prefetches[key]?.id == id else { return }
-        prefetches.removeValue(forKey: key)
     }
 }
 
@@ -197,6 +81,10 @@ extension ImagePipeline {
 
         var etag: String? {
             headers.first { $0.key.caseInsensitiveCompare("ETag") == .orderedSame }?.value
+        }
+
+        var lastModified: String? {
+            headers.first { $0.key.caseInsensitiveCompare("Last-Modified") == .orderedSame }?.value
         }
 
         init?(cached: CachedURLResponse) {
@@ -229,7 +117,12 @@ extension ImagePipeline {
 
     static func cacheLookup(for request: URLRequest, in cache: URLCache, now: Date = .now) -> CacheLookup {
         guard let cached = cache.cachedResponse(for: request) else { return .miss }
-        guard isStale(cached.response, now: now) else { return .fresh(cached.data) }
+        let data = cached.data
+        guard (cached.response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty, data.count <= maxTransferBytes else {
+            cache.removeCachedResponse(for: request)
+            return .miss
+        }
+        guard isStale(cached.response, now: now) else { return .fresh(data) }
         return StaleCopy(cached: cached).map { .stale($0) } ?? .miss
     }
 
@@ -348,11 +241,13 @@ extension ImagePipeline {
     }
 }
 
-/// Sets task priority so visible artwork beats prefetches, while keeping the host allowlist on redirects
-final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    static let onDemand = ArtworkDelegate(priority: URLSessionTask.highPriority)
+/// A row can move its prefetch up the queue even after the transfer has started
+final class ArtworkPriority: Sendable {
+    static let onDemand = ArtworkPriority(priority: URLSessionTask.highPriority)
     // Only this transfer should be promoted when a view starts waiting for it
-    static var prefetch: ArtworkDelegate { ArtworkDelegate(priority: URLSessionTask.lowPriority) }
+    static var prefetch: ArtworkPriority { ArtworkPriority(priority: URLSessionTask.lowPriority) }
+    // Offline saves write straight to Downloads/Artwork, so skip URLCache's SQLite store
+    static var save: ArtworkPriority { ArtworkPriority(priority: URLSessionTask.lowPriority, cachesResponse: false) }
 
     private struct State {
         var priority: Float
@@ -360,10 +255,16 @@ final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     }
 
     private let state: Mutex<State>
+    let cachesResponse: Bool
     var priority: Float { state.withLock(\.priority) }
 
-    private init(priority: Float) {
+    private init(priority: Float, cachesResponse: Bool = true) {
+        self.cachesResponse = cachesResponse
         state = Mutex(State(priority: priority))
+    }
+
+    func joined<Key, Value>() -> Joined<Key, Value>.Priority {
+        self === Self.onDemand ? .normal : .background(promote: promote)
     }
 
     func promote() {
@@ -374,7 +275,7 @@ final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
         task?.priority = URLSessionTask.highPriority
     }
 
-    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    func configure(_ task: URLSessionTask) {
         if self === Self.onDemand {
             task.priority = URLSessionTask.highPriority
             return
@@ -386,12 +287,5 @@ final class ArtworkDelegate: NSObject, URLSessionTaskDelegate, Sendable {
             return state.priority
         }
         if priority == URLSessionTask.highPriority { task.priority = priority }
-    }
-
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        HTTP.allowedRedirect(request)
     }
 }

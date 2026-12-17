@@ -77,37 +77,42 @@ import Testing
             """#.utf8)
     }
 
-    @Test func prefersSyncedLyrics() {
+    @Test func prefersSyncedLyrics() throws {
         let data = answer(#""instrumental":false,"plainLyrics":"Alpha\nBeta","syncedLyrics":"[00:13.13]Alpha\n[00:16.56]\n[00:27.16]Beta""#)
         let expected = Lyrics(lines: ["Alpha", "♪", "Beta"], starts: [13.13, 16.56, 27.16], source: "Source: LRCLIB")
-        #expect(LRCLIB.lookup(data, for: track) == .lyrics(expected))
+        #expect(try LRCLIB.lookup(data, for: track) == .lyrics(expected))
     }
 
-    @Test func fallsBackToPlainLyrics() {
+    @Test func fallsBackToPlainLyrics() throws {
         let data = answer(#""instrumental":false,"plainLyrics":"Alpha\n\nBeta\n","syncedLyrics":null"#)
-        #expect(LRCLIB.lookup(data, for: track) == .lyrics(Lyrics(lines: ["Alpha", "", "Beta"], source: "Source: LRCLIB")))
+        #expect(try LRCLIB.lookup(data, for: track) == .lyrics(Lyrics(lines: ["Alpha", "", "Beta"], source: "Source: LRCLIB")))
     }
 
-    @Test func anInstrumentalIsNone() {
-        #expect(LRCLIB.lookup(answer(#""instrumental":true,"plainLyrics":null,"syncedLyrics":null"#), for: track) == .instrumental)
-        #expect(LRCLIB.lookup(answer(#""instrumental":true,"plainLyrics":"","syncedLyrics":"[00:00.00]""#), for: track) == .instrumental)
+    @Test func anInstrumentalIsNone() throws {
+        #expect(try LRCLIB.lookup(answer(#""instrumental":true,"plainLyrics":null,"syncedLyrics":null"#), for: track) == .instrumental)
+        #expect(try LRCLIB.lookup(answer(#""instrumental":true,"plainLyrics":"","syncedLyrics":"[00:00.00]""#), for: track) == .instrumental)
     }
 
-    @Test func anotherSongIsNone() {
+    @Test func anotherSongIsNoneAndMalformedJSONThrows() throws {
         var other = track
         other.title = "Another Tune Entirely"
-        #expect(LRCLIB.lookup(answer(#""instrumental":false,"plainLyrics":"Alpha","syncedLyrics":"[00:01.00]Alpha""#), for: other) == .miss)
-        #expect(LRCLIB.lookup(Data("<html></html>".utf8), for: track) == .miss, "not JSON")
+        #expect(try LRCLIB.lookup(answer(#""instrumental":false,"plainLyrics":"Alpha","syncedLyrics":"[00:01.00]Alpha""#), for: other) == .miss)
+        #expect(throws: YTMError.unreadable) {
+            try LRCLIB.lookup(Data("<html></html>".utf8), for: track)
+        }
     }
 
-    @Test func searchesForTheFirstTimedRecordOfTheSong() {
+    @Test func searchesForTheFirstTimedRecordOfTheSong() throws {
         let records = Data(#"""
             [{"trackName":"Dummy Song","artistName":"Dummy Artist","duration":198.4,"instrumental":false,"plainLyrics":"Plain","syncedLyrics":null},
              {"trackName":"Dummy Song","artistName":"Dummy Artist","duration":230,"instrumental":false,"plainLyrics":"Far","syncedLyrics":"[00:01.00]Far"},
              {"trackName":"Dummy Song","artistName":"Dummy Artist","duration":201.6,"instrumental":false,"plainLyrics":"Timed","syncedLyrics":"[00:01.00]Timed"}]
             """#.utf8)
-        #expect(LRCLIB.lyrics(searched: records, for: track) == Lyrics(lines: ["Timed"], starts: [1], source: "Source: LRCLIB"))
-        #expect(LRCLIB.lyrics(searched: Data("[]".utf8), for: track) == nil)
+        #expect(try LRCLIB.lyrics(searched: records, for: track) == Lyrics(lines: ["Timed"], starts: [1], source: "Source: LRCLIB"))
+        #expect(try LRCLIB.lyrics(searched: Data("[]".utf8), for: track) == nil)
+        #expect(throws: YTMError.unreadable) {
+            try LRCLIB.lyrics(searched: Data("<html></html>".utf8), for: track)
+        }
     }
 
     @Test func exactMatchInstrumentalSkipsSearchFallback() async throws {

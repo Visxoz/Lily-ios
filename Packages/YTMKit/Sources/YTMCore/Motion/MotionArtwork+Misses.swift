@@ -39,6 +39,12 @@ extension MotionArtwork {
 
     func recordMiss(_ key: String, now: Date = .now) async {
         await ensureMissesLoaded(now: now)
+        recordLoadedMiss(key, now: now)
+    }
+
+    /// A search has already read the misses, keep both caches together across a change of account
+    func recordLoadedMiss(_ key: String, now: Date = .now) {
+        guard !Task.isCancelled else { return }
         misses.set(now, for: key) { !Self.isFreshMiss($0, now: now) }
         scheduleMissSave()
     }

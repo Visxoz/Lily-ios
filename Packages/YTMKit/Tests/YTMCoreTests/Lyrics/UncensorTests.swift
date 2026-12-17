@@ -67,4 +67,11 @@ import Testing
         let filled = lyrics("What the **** is this").uncensored(from: [lyrics("What the hell is this")])
         #expect(try JSONDecoder().decode(Lyrics.self, from: JSONEncoder().encode(filled)) == filled)
     }
+
+    @Test func detectsCensoredWordsUsingTheSameRulesAsUncensor() {
+        #expect(Lyrics(lines: ["What the f**k"]).hasCensoredWords)
+        #expect(Lyrics(lines: ["****"]).hasCensoredWords)
+        #expect(!Lyrics(lines: ["Just a single * star"]).hasCensoredWords)
+        #expect(!Lyrics(lines: ["Clean line"]).hasCensoredWords)
+    }
 }

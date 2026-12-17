@@ -7,16 +7,20 @@ import os
 extension MotionArtwork {
     /// Clips kept on disk, about 25 Apple covers, or 50 Canvases, with stills alongside
     static let diskLimit = 200 << 20
+    /// Upper bound on any single clip, so a malformed playlist or an ignored Range never keeps a huge file
+    static let maxClipBytes: Int64 = 32 << 20
     /// A still's shorter side, matching Apple's 480x640 and 480x480 stills
     static let stillEdge = 480
 
     /// Joins the clip's download, or starts it, Canvases cancel immediately when abandoned, album clips linger briefly
     func share(_ file: URL, from cover: MotionCover, shape: MotionShape, canvas: Bool, cellular: Bool) async -> URL? {
+        guard !Task.isCancelled else { return nil }
         // One allowed on cellular isn't joined once only Wi-Fi is
-        if !cellular, downloads[file]?.cellular == true { downloads.removeValue(forKey: file)?.task.cancel() }
+        if !cellular, downloads[file]?.cellular == true { stop(file) }
         let download = downloads[file] ?? start(file, from: cover, shape: shape, canvas: canvas, cellular: cellular)
+        download.linger?.cancel()
+        downloads[file]?.linger = nil
         downloads[file]?.waiters += 1
-        downloads[file]?.joins += 1
         return await withTaskCancellationHandler {
             await download.task.value
         } onCancel: {
@@ -27,9 +31,13 @@ extension MotionArtwork {
     private func start(_ file: URL, from cover: MotionCover, shape: MotionShape, canvas: Bool, cellular: Bool) -> Download {
         let id = nextID
         nextID += 1
+        beginWrite()
         let task = Task { [weak self, directory] in
-            let saved = await Self.download(cover, shape: shape, to: file, in: directory, canvas: canvas, cellular: cellular)
-            await self?.finish(file, id: id)
+            let saved = await Self.download(cover, shape: shape, to: file, in: directory, canvas: canvas, cellular: cellular) { [weak self] clip in
+                guard let self else { throw CancellationError() }
+                try await self.install(clip, at: file, id: id)
+            }
+            await self?.finish(file, id: id, saved: saved != nil)
             return saved
         }
         let download = Download(id: id, task: task, cellular: cellular, canvas: canvas, waiters: 0)
@@ -37,25 +45,43 @@ extension MotionArtwork {
         return download
     }
 
-    private func finish(_ file: URL, id: UInt64) {
-        if downloads[file]?.id == id { downloads[file] = nil }
+    private func finish(_ file: URL, id: UInt64, saved: Bool) {
+        if saved { resetStillTrimCount() }
+        endWrite()
+        if downloads[file]?.id == id { downloads.removeValue(forKey: file)?.linger?.cancel() }
     }
 
-    private func leave(_ file: URL, id: UInt64) async {
+    func stop(_ file: URL) {
+        guard let download = downloads.removeValue(forKey: file) else { return }
+        download.linger?.cancel()
+        download.task.cancel()
+    }
+
+    private func leave(_ file: URL, id: UInt64) {
         guard downloads[file]?.id == id else { return }
         downloads[file]?.waiters -= 1
         guard let download = downloads[file], download.waiters == 0 else { return }
         if download.canvas {
             // A Canvas belongs to one song alone, so no next song can reuse it
-            downloads.removeValue(forKey: file)?.task.cancel()
+            stop(file)
             return
         }
-        let joins = download.joins
-        // Brief linger so the next song sharing the album cover joins without finishing a skipped album's clip
-        try? await Task.sleep(for: .seconds(1))
-        if downloads[file]?.id == id, downloads[file]?.joins == joins {
-            downloads.removeValue(forKey: file)?.task.cancel()
+        // Give the next song on this album a chance to join, a join cancels the timer without waking the actor
+        downloads[file]?.linger = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            await self?.endLinger(file, id: id)
         }
+    }
+
+    private func endLinger(_ file: URL, id: UInt64) {
+        guard !Task.isCancelled, downloads[file]?.id == id, downloads[file]?.waiters == 0 else { return }
+        stop(file)
+    }
+
+    /// Keep the final rename on the actor so a sign out or replacement can't slip between checking and saving
+    func install(_ clip: URL, at file: URL, id: UInt64) throws {
+        guard !Task.isCancelled, downloads[file]?.id == id else { throw CancellationError() }
+        try Self.place(clip, at: file)
     }
 
     /// A rename replaces a kept clip atomically
@@ -68,32 +94,46 @@ extension MotionArtwork {
     static func mediaRequest(for media: HLSPlaylist.MediaFile, cellular: Bool) -> URLRequest {
         var request = MotionLookup.request(media.url, cellular: cellular)
         if let byteEnd = media.byteEnd, byteEnd > 0 {
-            request.setValue("bytes=0-\(byteEnd - 1)", forHTTPHeaderField: "Range")
+            let capped = min(byteEnd, maxClipBytes)
+            request.setValue("bytes=0-\(capped - 1)", forHTTPHeaderField: "Range")
         }
         return request
+    }
+
+    /// Rejects empty clips or downloads larger than the clip cap
+    static func validateDownloadedClip(_ file: URL, expectedMaxBytes: Int64 = maxClipBytes) throws {
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        guard size > 0 else { throw YTMError.unreadable }
+        guard size <= expectedMaxBytes else { throw YTMError(status: 413) }
     }
 
     /// A Canvas's file cut to the tall shape, Tidal's 640px file, or the one file an Apple cover's segments are ranges
     /// of, moved into place so it's whole or absent
     @concurrent
     private static func download(
-        _ cover: MotionCover, shape: MotionShape, to file: URL, in directory: URL, canvas: Bool, cellular: Bool
+        _ cover: MotionCover, shape: MotionShape, to file: URL, in directory: URL, canvas: Bool, cellular: Bool,
+        install: @Sendable (URL) async throws -> Void
     ) async -> URL? {
         do {
             let playlist = cover.video.pathExtension == "m3u8"
             let media = playlist
                 ? try await mediaFile(of: cover.video, shape: shape, cellular: cellular)
                 : HLSPlaylist.MediaFile(url: cover.video, byteEnd: nil)
+            if let byteEnd = media.byteEnd, byteEnd > maxClipBytes {
+                throw YTMError(status: 413)
+            }
             try Task.checkCancellation()
             let downloaded = try await ThirdParty.shared.download(for: mediaRequest(for: media, cellular: cellular))
             // Gone once moved or cut into another file
             defer { try? FileManager.default.removeItem(at: downloaded) }
+            try validateDownloadedClip(downloaded)
+            try Task.checkCancellation()
             // Only a Canvas is cut, as Apple's and Tidal's come in their shape already
             let clip = try (canvas ? CleanAperture.tall(downloaded) : nil) ?? downloaded
             defer { if clip != downloaded { try? FileManager.default.removeItem(at: clip) } }
             // Recreated each time, as the system may empty Caches
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try place(clip, at: file)
+            try await install(clip)
             trim(directory, keeping: file)
             return file
         } catch is CancellationError {
@@ -141,7 +181,6 @@ extension MotionArtwork {
             guard let image = ImagePipeline.decode(data, edge: stillEdge) else { throw YTMError(.parse, "The cover's still isn't an image.") }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: file, options: .atomic)
-            trim(directory, keeping: file)
             return image
         } catch is CancellationError {
             return nil
@@ -158,6 +197,8 @@ extension MotionArtwork {
 
     /// One playing keeps going, as its open file outlives the removal
     public func clearClips() {
+        beginWrite()
+        defer { endWrite() }
         directory.removeFiles(where: Self.isCover)
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -10,10 +11,16 @@ import Testing
 
     /// The whole answer, as one that has already ended.
     private func read(_ text: String) async -> LyricsHub.Found {
-        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
-        for byte in text.utf8 { continuation.yield(byte) }
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        continuation.yield(Data(text.utf8))
         continuation.finish()
-        return await LyricsHub.found(streaming: stream)
+        return await LyricsHub.found(streamingChunks: stream)
+    }
+
+    private func token(claims: String) -> String {
+        let payload = Data(claims.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return "header.\(payload).signature"
     }
 
     @Test func readsEachSitesLyricsBestFirst() async throws {
@@ -39,9 +46,7 @@ import Testing
     }
 
     @Test func readsWhenAPassWasIssuedAndLapses() throws {
-        let claims = Data(#"{"iat":1795411254,"exp":1795497654,"ip":"192.0.2.1"}"#.utf8).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let pass = try #require(HubPass.Saved(jwt: "header.\(claims).signature"))
+        let pass = try #require(HubPass.Saved(jwt: token(claims: #"{"iat":1795411254,"exp":1795497654,"ip":"192.0.2.1"}"#)))
         #expect(pass.issued == Date(timeIntervalSince1970: 1_795_411_254))
         #expect(pass.expiry.timeIntervalSince(pass.issued) == 86_400)
         #expect(HubPass.Saved(jwt: "not a token") == nil)
@@ -51,7 +56,7 @@ import Testing
     }
 
     @Test func aSongAskingWhileAPassIsOnItsWayIsNotFinal() async {
-        let hub = HubPass()
+        let hub = HubPass(persists: false)
         let (gate, open) = AsyncStream<Never>.makeStream()
         hub.use {
             for await _ in gate {}
@@ -67,6 +72,31 @@ import Testing
         #expect(!hub.missed(since: .now), "fetches after it stand")
     }
 
+    @Test(.timeLimit(.minutes(1))) func aCancelledPickerDoesNotStartACheckOrMarkOtherSongsAsMissed() async {
+        let hub = HubPass(persists: false)
+        let gate = CallGate()
+        hub.use {
+            await gate.enter()
+            return .failed
+        }
+        let start = ContinuousClock.now
+        let dismissed = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await hub.pass(within: .seconds(30))
+        }
+        #expect(await dismissed.value == nil)
+        #expect(await gate.runs == 0)
+
+        let waiting = Task { await hub.pass(within: .seconds(30)) }
+        await gate.waitUntilEntered()
+        waiting.cancel()
+        #expect(await waiting.value == nil)
+        #expect(!hub.missed(since: start))
+        await gate.open()
+        #expect(await hub.pass(within: .seconds(5)) == nil)
+        #expect(await gate.runs == 1)
+    }
+
     @Test func aSlowOrFailingSiteIsNone() async {
         #expect(await LyricsSite.within(.seconds(5)) { 1 } == 1)
         #expect(await LyricsSite.within(.seconds(5)) { () throws -> Int? in throw CancellationError() } == nil)
@@ -77,5 +107,66 @@ import Testing
             return 1
         } == nil)
         #expect(clock.now - started < .seconds(2), "the slow fetch is cancelled")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func hungRenewalIsAbandonedAndLateCompletionDoesNotClobberFreshPass() async throws {
+        let issued = Int(Date.now.timeIntervalSince1970)
+        let freshPass = try #require(HubPass.Saved(jwt: token(claims: #"{"iat":\#(issued),"exp":\#(issued + 3600)}"#)))
+        let attempts = Mutex(0)
+        let firstCancelled = Mutex(false)
+        let (firstStarted, markFirstStarted) = AsyncStream<Void>.makeStream()
+        let (releaseFirst, openFirst) = AsyncStream<Void>.makeStream()
+        let hub = HubPass(persists: false, renewalLimit: .milliseconds(30)) { token in
+            token == "ok" ? freshPass : nil
+        }
+        hub.use {
+            let attempt = attempts.withLock { $0 += 1; return $0 }
+            if attempt == 1 {
+                markFirstStarted.yield()
+                for await _ in releaseFirst { break }
+                if Task.isCancelled { firstCancelled.withLock { $0 = true } }
+                // Finish late with `.failed` after being abandoned
+                return .failed
+            }
+            return .passed(token: "ok")
+        }
+
+        #expect(await hub.pass(within: .milliseconds(10)) == nil)
+        for await _ in firstStarted { break }
+        try await Task.sleep(for: .milliseconds(45))
+
+        // Past renewalLimit, a fresh caller abandons the hung renewal and gets the new pass
+        let recovered = await hub.pass(within: .seconds(5))
+        let attemptCount = attempts.withLock(\.self)
+        #expect(recovered == freshPass.jwt)
+        #expect(attemptCount == 2)
+
+        // Letting the abandoned renewal finish late must not clear the saved pass or trigger backoff
+        openFirst.finish()
+        try await Task.sleep(for: .milliseconds(20))
+        let wasCancelled = firstCancelled.withLock(\.self)
+        #expect(wasCancelled)
+        #expect(await hub.pass(within: .seconds(5)) == freshPass.jwt)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func skippedRenewalMarksInFlightLookupAsProvisional() async {
+        let hub = HubPass(persists: false)
+        hub.use { .skipped }
+        let start = ContinuousClock.now
+        #expect(await hub.pass(within: .seconds(5)) == nil)
+        #expect(hub.missed(since: start), "lookup started before background skip stays provisional")
+        #expect(!hub.missed(since: .now), "lookup starting after skip isn't marked by the earlier one")
+    }
+
+    @Test func hubCacheKeyIgnoresAlbumMetadata() {
+        let first = Track(
+            id: "v1", title: "Song", artists: [ArtistRef(id: nil, name: "Band")],
+            album: AlbumRef(id: "a1", name: "Single"), duration: 200
+        )
+        let second = Track(
+            id: "v1", title: "Song", artists: [ArtistRef(id: nil, name: "Band")],
+            album: AlbumRef(id: "a2", name: "Greatest Hits"), duration: 200
+        )
+        #expect(LyricsHub.CacheKey(first) == LyricsHub.CacheKey(second))
     }
 }

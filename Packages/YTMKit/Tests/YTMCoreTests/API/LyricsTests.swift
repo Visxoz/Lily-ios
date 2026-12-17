@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -21,10 +22,8 @@ import Testing
         let lines = Lyrics(lines: ["Alpha", "Beta"], starts: [1.1, 3.1], source: "Source: lrc.red")
         let kugou = Lyrics(lines: ["Alpha", "Beta"], starts: [1.3, 3.3], words: words, source: "Source: KuGou")
         func chosen(_ own: Lyrics?, apple: Lyrics? = nil, kugou: Lyrics? = nil, community: Lyrics? = nil) -> Lyrics? {
-            Lyrics.chosen(
-                youtube: own, apple: [apple].compactMap { .checked($0, against: own) },
-                others: [kugou, community].compactMap { .checked($0, against: own) }
-            )
+            let checked = Lyrics.checking(against: own)
+            return Lyrics.chosen(youtube: own, apple: [apple].compactMap(checked), others: [kugou, community].compactMap(checked))
         }
         #expect(chosen(youtube, apple: apple, kugou: kugou) == apple)
         #expect(chosen(youtube, apple: late) == youtube, "out of time with the recording")
@@ -157,5 +156,181 @@ import Testing
         #expect(Lyrics.lines("a") == ["a"])
         #expect(Lyrics.lines("a\n\n") == ["a", ""])
         #expect(Lyrics.lines("a\r\nb") == ["a", "b"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func waveTwoCancelsSlowerPeersOnceCleanBestMatchArrives() async throws {
+        let track = Track(id: "v1", title: "Song", artists: [ArtistRef(id: nil, name: "Band")], duration: 200)
+        let sharedLines = ["Alpha one two three", "Beta four five six", "Gamma seven eight nine"]
+        let own = Lyrics(lines: sharedLines, starts: [1, 2, 3])
+        let wordSpans = sharedLines.enumerated().map { idx, line in
+            [Lyrics.Word(text: line, start: Double(idx + 1), end: Double(idx + 2))]
+        }
+        let cleanLrcRed = Lyrics(lines: sharedLines, starts: [1, 2, 3], words: wordSpans, source: LrcRed.source)
+        let cleanKuGou = Lyrics(lines: sharedLines, starts: [1, 2, 3], words: wordSpans, source: KuGou.source)
+        let cleanLRCLIB = Lyrics(lines: sharedLines, starts: [1, 2, 3], source: LyricsSource.lrclib.credit)
+
+        final class CancelledSources: Sendable {
+            let set = Mutex(Set<LyricsSource>())
+            func mark(_ source: LyricsSource) { set.withLock { _ = $0.insert(source) } }
+            func snapshot() -> Set<LyricsSource> { set.withLock(\.self) }
+            // Stands in for a slow site and notes whether the winner cut it short
+            func stall(_ source: LyricsSource) async -> Lyrics? {
+                try? await Task.sleep(for: .seconds(30))
+                if Task.isCancelled { mark(source) }
+                return nil
+            }
+        }
+
+        // Case 1: clean lrc.red word-synced cancels slow KuGou immediately
+        let case1Cancelled = CancelledSources()
+        let fullPlan = YTMusic.WaveTwoPlan(kugou: true, lrclib: false, lrcRed: true, netease: false)
+        let case1 = try await YTMusic.runWaveTwo(for: track, plan: fullPlan, excluding: [], own: own) { source, _ in
+            if source == .lrcRed { return cleanLrcRed }
+            return await case1Cancelled.stall(source)
+        }
+        #expect(case1.apple == [cleanLrcRed] && case1.others.isEmpty)
+        #expect(case1Cancelled.snapshot() == [.kugou])
+
+        // Case 2: censored lrc.red waits for KuGou as a potential uncensoring donor
+        let censoredLines = ["What the f**k one two", "Beta four five six", "Gamma seven eight nine"]
+        let censoredLrcRed = Lyrics(lines: censoredLines, starts: [1, 2, 3], words: wordSpans, source: LrcRed.source)
+        let censoredOwn = Lyrics(lines: censoredLines, starts: [1, 2, 3])
+        let uncensoredLines = ["What the fuck one two", "Beta four five six", "Gamma seven eight nine"]
+        let donorKuGou = Lyrics(lines: uncensoredLines, starts: [1, 2, 3], source: KuGou.source)
+        #expect(censoredLrcRed.hasCensoredWords)
+        #expect(!cleanLrcRed.hasCensoredWords)
+        let case2 = try await YTMusic.runWaveTwo(for: track, plan: fullPlan, excluding: [], own: censoredOwn) { source, _ in
+            if source == .lrcRed { return censoredLrcRed }
+            try? await Task.sleep(for: .milliseconds(20))
+            return donorKuGou
+        }
+        #expect(case2.apple == [censoredLrcRed] && case2.others == [donorKuGou])
+
+        // Case 3: without lrc.red planned, clean KuGou word-synced cancels slow line providers
+        let case3Cancelled = CancelledSources()
+        let kugouPlan = YTMusic.WaveTwoPlan(kugou: true, lrclib: true, lrcRed: false, netease: true)
+        let case3 = try await YTMusic.runWaveTwo(for: track, plan: kugouPlan, excluding: [], own: own) { source, _ in
+            if source == .kugou { return cleanKuGou }
+            return await case3Cancelled.stall(source)
+        }
+        #expect(case3.others == [cleanKuGou])
+        #expect(case3Cancelled.snapshot() == [.lrclib, .netease])
+
+        // Case 4: with only line-synced providers planned, clean synced LRCLIB cancels slow NetEase
+        let case4Cancelled = CancelledSources()
+        let linePlan = YTMusic.WaveTwoPlan(kugou: false, lrclib: true, lrcRed: false, netease: true)
+        let case4 = try await YTMusic.runWaveTwo(for: track, plan: linePlan, excluding: [], own: nil) { source, _ in
+            if source == .lrclib { return cleanLRCLIB }
+            return await case4Cancelled.stall(source)
+        }
+        #expect(case4.others == [cleanLRCLIB])
+        #expect(case4Cancelled.snapshot() == [.netease])
+
+        // Case 5: fast clean NetEase must never cancel still-pending LRCLIB
+        let cleanNetEase = Lyrics(lines: sharedLines, starts: [1, 2, 3], source: NetEase.source)
+        let case5Cancelled = CancelledSources()
+        let case5 = try await YTMusic.runWaveTwo(for: track, plan: linePlan, excluding: [], own: nil) { source, _ in
+            if source == .netease { return cleanNetEase }
+            try? await Task.sleep(for: .milliseconds(25))
+            if Task.isCancelled { case5Cancelled.mark(source) }
+            return cleanLRCLIB
+        }
+        #expect(case5Cancelled.snapshot().isEmpty, "NetEase never cancels LRCLIB")
+        #expect(case5.others == [cleanLRCLIB, cleanNetEase])
+        #expect(Lyrics.chosen(youtube: nil, apple: case5.apple, others: case5.others) == cleanLRCLIB)
+
+        // Case 6: censored word-synced lrc.red keeps later peers alive as uncensoring donors even if KuGou is clean
+        let cleanKuGouCensoredOwn = Lyrics(lines: uncensoredLines, starts: [1, 2, 3], words: wordSpans, source: KuGou.source)
+        let donorLRCLIB = Lyrics(lines: uncensoredLines, starts: [1, 2, 3], source: LyricsSource.lrclib.credit)
+        let case6Cancelled = CancelledSources()
+        let donorPlan = YTMusic.WaveTwoPlan(kugou: true, lrclib: true, lrcRed: true, netease: false)
+        let case6 = try await YTMusic.runWaveTwo(for: track, plan: donorPlan, excluding: [], own: censoredOwn) { source, _ in
+            switch source {
+            case .lrcRed:
+                return censoredLrcRed
+            case .kugou:
+                try? await Task.sleep(for: .milliseconds(10))
+                return cleanKuGouCensoredOwn
+            case .lrclib:
+                try? await Task.sleep(for: .milliseconds(30))
+                if Task.isCancelled { case6Cancelled.mark(source) }
+                return donorLRCLIB
+            default:
+                return nil
+            }
+        }
+        #expect(case6Cancelled.snapshot().isEmpty, "censored lrc.red winner preserves remaining donors")
+        #expect(case6.apple == [censoredLrcRed] && case6.others == [cleanKuGouCensoredOwn, donorLRCLIB])
+    }
+
+    @Test func captionsRequestUsesHTTP3AndCachesHitsAndMissesButNotFailures() async throws {
+        let url = try #require(URL(string: "https://www.youtube.com/api/timedtext?v=abc&lang=en&fmt=json3"))
+        #expect(YTMusic.captionRequest(for: url).assumesHTTP3Capable)
+
+        let api = YTMusic(auth: GoogleAuth(persists: false))
+        let captionLyrics = Lyrics(lines: ["Hello"], starts: [1], source: LyricsSource.captions.credit)
+        final class Counter: Sendable {
+            let count = Mutex(0)
+            func bump() -> Int { count.withLock { $0 += 1; return $0 } }
+            var value: Int { count.withLock(\.self) }
+        }
+
+        // Hit is cached per (videoId, language)
+        let hitCounter = Counter()
+        let firstHit = await api.youtubeCaptions(videoId: "vidHit", language: "en") {
+            _ = hitCounter.bump()
+            return captionLyrics
+        }
+        let secondHit = await api.youtubeCaptions(videoId: "vidHit", language: "en") {
+            _ = hitCounter.bump()
+            return nil
+        }
+        #expect(firstHit == captionLyrics && secondHit == captionLyrics)
+        #expect(hitCounter.value == 1)
+
+        // Genuine miss is cached too
+        let missCounter = Counter()
+        let firstMiss = await api.youtubeCaptions(videoId: "vidMiss", language: "en") {
+            _ = missCounter.bump()
+            return nil
+        }
+        let secondMiss = await api.youtubeCaptions(videoId: "vidMiss", language: "en") {
+            _ = missCounter.bump()
+            return captionLyrics
+        }
+        #expect(firstMiss == nil && secondMiss == nil)
+        #expect(missCounter.value == 1)
+
+        // Different language misses cache and fetches separately
+        let otherLang = await api.youtubeCaptions(videoId: "vidMiss", language: "ja") {
+            _ = missCounter.bump()
+            return captionLyrics
+        }
+        #expect(otherLang == captionLyrics && missCounter.value == 2)
+
+        // Network failure is never cached
+        let errCounter = Counter()
+        let failed = await api.youtubeCaptions(videoId: "vidErr", language: "en") {
+            if errCounter.bump() == 1 { throw YTMError.offline }
+            return captionLyrics
+        }
+        let retried = await api.youtubeCaptions(videoId: "vidErr", language: "en") {
+            if errCounter.bump() == 1 { throw YTMError.offline }
+            return captionLyrics
+        }
+        #expect(failed == nil && retried == captionLyrics && errCounter.value == 2)
+
+        // Oversized caption replies return once without staying in cache
+        let huge = Lyrics(lines: [String(repeating: "A", count: 150_000)], starts: [1], source: LyricsSource.captions.credit)
+        let hugeCounter = Counter()
+        let firstHuge = await api.youtubeCaptions(videoId: "vidHuge", language: "en") {
+            _ = hugeCounter.bump()
+            return huge
+        }
+        let secondHuge = await api.youtubeCaptions(videoId: "vidHuge", language: "en") {
+            _ = hugeCounter.bump()
+            return captionLyrics
+        }
+        #expect(firstHuge == huge && secondHuge == captionLyrics && hugeCounter.value == 2)
     }
 }

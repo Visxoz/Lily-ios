@@ -36,9 +36,9 @@ import Testing
         #expect(LyricsMatch.bareTitle("Song (Live at Wembley) [feat. Someone]") == "Song")
         #expect(LyricsMatch.bareTitle("Song - 2011 Remaster") == "Song")
         #expect(LyricsMatch.bareTitle("(Official Video)") == "(Official Video)", "nothing would be left")
-        #expect(LyricsMatch.sameWork("Song (Live)", "Song (Official Music Video)"))
-        #expect(LyricsMatch.sameWork("Song - Acoustic", "SONG"))
-        #expect(!LyricsMatch.sameWork("Song Two", "Song"))
+        #expect(LyricsMatch.workKey("Song (Live)") == LyricsMatch.workKey("Song (Official Music Video)"))
+        #expect(LyricsMatch.workKey("Song - Acoustic") == LyricsMatch.workKey("SONG"))
+        #expect(LyricsMatch.workKey("Song Two") != LyricsMatch.workKey("Song"))
     }
 
     @Test func musicVideosLoseTheirLeadingArtist() {
@@ -160,7 +160,7 @@ import Testing
         """#
     }
 
-    @Test func takesTheFirstResultOfTheSameRecording() {
+    @Test func takesTheFirstResultOfTheSameRecording() throws {
         let data = results(
             result("Dynamite (Live)", duration: 199, isrc: "KRAAA2000001"),
             result("Dynamite", duration: 230, isrc: "KRAAA2000002"),
@@ -168,18 +168,20 @@ import Testing
             result("Dynamite", duration: 199, isrc: "kraaa2000003"),
             result("Dynamite", duration: 199, isrc: "KRAAA2000004")
         )
-        #expect(LrcRed.isrc(in: data, for: track("Dynamite", "BTS", duration: 199)) == "KRAAA2000003")
+        #expect(try LrcRed.isrc(in: data, for: track("Dynamite", "BTS", duration: 199)) == "KRAAA2000003")
     }
 
-    @Test func refusesAnISRCUnfitForThePath() {
+    @Test func refusesAnISRCUnfitForThePath() throws {
         let dynamite = track("Dynamite", "BTS", duration: 199)
-        #expect(LrcRed.isrc(in: results(result("Dynamite", duration: 199, isrc: "../KRAAA20000")), for: dynamite) == nil)
-        #expect(LrcRed.isrc(in: results(result("Dynamite", duration: 199, isrc: "KRAAA200000")), for: dynamite) == nil)
+        #expect(try LrcRed.isrc(in: results(result("Dynamite", duration: 199, isrc: "../KRAAA20000")), for: dynamite) == nil)
+        #expect(try LrcRed.isrc(in: results(result("Dynamite", duration: 199, isrc: "KRAAA200000")), for: dynamite) == nil)
     }
 
-    @Test func aMissIsNone() async throws {
-        #expect(LrcRed.isrc(in: results(), for: track("Dynamite", "BTS")) == nil)
-        #expect(LrcRed.isrc(in: Data("<html>".utf8), for: track("Dynamite", "BTS")) == nil)
+    @Test func aMissIsNoneAndMalformedJSONThrows() async throws {
+        #expect(try LrcRed.isrc(in: results(), for: track("Dynamite", "BTS")) == nil)
+        #expect(throws: YTMError.unreadable) {
+            try LrcRed.isrc(in: Data("<html>".utf8), for: track("Dynamite", "BTS"))
+        }
         #expect(try await LrcRed.lyrics(for: track("Song", duration: 200)) == nil, "no artist, so not asked")
         #expect(try await LrcRed.lyrics(for: track("Song", "Band", duration: nil)) == nil, "no length, so not asked")
     }

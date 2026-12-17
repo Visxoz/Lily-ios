@@ -111,6 +111,8 @@ actor SpotifyCanvas {
                 if uris.isEmpty { return [:] }
                 return try await Self.canvas(for: uris, bearer: session.token.bearer, networks: networks).map { [.tall: $0] } ?? [:]
             }
+        } catch is CancellationError {
+            return nil
         } catch let error as YTMError where error == Self.notSession {
             Logger.motion.error("Spotify's cookie no longer signs in.")
             return nil
@@ -132,7 +134,9 @@ actor SpotifyCanvas {
         let used = cookie
         var asked: Session?
         do {
+            try Task.checkCancellation()
             let session = try await session(networks, stale: stale)
+            try Task.checkCancellation()
             asked = session
             return try await work(session)
         } catch let error as YTMError where error == Self.notSession {

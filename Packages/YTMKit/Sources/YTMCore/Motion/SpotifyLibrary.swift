@@ -52,32 +52,36 @@ extension MotionArtwork {
 /// The library read as the web player reads it, for playlist import
 extension SpotifyCanvas {
     /// How many entries a page held and Spotify's count of them all, as songs it can't import are passed over
-    struct Page<Item> {
+    struct Page<Item: Sendable>: Sendable {
         let items: [Item]
         let read: Int
         let total: Int
     }
 
     /// Liked Songs' query or a playlist's, chosen once as they differ in name, variables and the answer's shape
-    struct TrackQuery {
+    struct TrackQuery: Sendable {
         let operation: String
         let hash: String?
-        let variables: [String: Any]
+        private let playlistURI: String?
         /// Where the songs sit in the answer, and the key each one's data is under
         let list: [String]
         let entry: String
+
+        var variables: [String: Any] {
+            playlistURI.map { ["uri": $0, "includeEpisodeContentRatingsV2": true] } ?? [:]
+        }
 
         init(uri: String, config: Config) {
             if uri == SpotifyCanvas.likedSongs {
                 operation = "fetchLibraryTracks"
                 hash = config.liked
-                variables = [:]
+                playlistURI = nil
                 list = ["data", "me", "library", "tracks"]
                 entry = "track"
             } else {
                 operation = "fetchPlaylistContents"
                 hash = config.playlist
-                variables = ["uri": uri, "includeEpisodeContentRatingsV2": true]
+                playlistURI = uri
                 list = ["data", "playlistV2", "content"]
                 entry = "itemV2"
             }
@@ -92,6 +96,7 @@ extension SpotifyCanvas {
     static let likedSongs = "spotify:collection:tracks"
     private static let libraryPage = 50
     private static let trackPage = 100
+    private static let pageWidth = 4
     private static let unreadLibrary = YTMError(.parse, String(localized: "Spotify's library couldn't be read."))
     private static let unreadPlaylist = YTMError(.parse, String(localized: "Spotify's playlist couldn't be read."))
 
@@ -105,7 +110,7 @@ extension SpotifyCanvas {
 
     @concurrent
     private static func playlists(session: Session) async throws -> [SpotifyPlaylist] {
-        try await pages(cap: .max, failing: unreadLibrary) { offset in
+        try await pages(pageSize: libraryPage, cap: .max, failing: unreadLibrary) { offset in
             // Liked Songs and playlists in folders listed with the rest
             let variables: [String: Any] = [
                 "filters": ["Playlists"], "order": NSNull(), "textFilter": NSNull(), "features": ["LIKED_SONGS"],
@@ -122,7 +127,7 @@ extension SpotifyCanvas {
     @concurrent
     private static func rows(of uri: String, session: Session) async throws -> (rows: [ImportRow], cut: Bool) {
         let query = TrackQuery(uri: uri, config: session.config)
-        let found = try await pages(cap: ImportRow.maxRows, failing: unreadPlaylist) { offset in
+        let found = try await pages(pageSize: trackPage, cap: ImportRow.maxRows, failing: unreadPlaylist) { offset in
             let variables = query.variables.merging(["offset": offset, "limit": trackPage]) { $1 }
             let answer = try await pathfinder(
                 query.operation, hash: query.hash, variables, session: session, networks: .asked
@@ -133,22 +138,73 @@ extension SpotifyCanvas {
         return (found.items, found.cut)
     }
 
-    /// From the first entry until Spotify's count or `cap` items, each page starting where the last ended, `cut` when
-    /// more were left, `failing` when a page comes back empty short of the count
-    static func pages<Item>(
-        cap: Int, failing unread: YTMError, _ fetch: (Int) async throws -> Page<Item>
+    /// From the first entry until Spotify's count or `cap` items, fetching full pages in parallel after offset 0 reveals
+    /// the total while keeping exact offset order, `cut` when more were left, `failing` on an empty page short of total
+    static func pages<Item: Sendable>(
+        pageSize: Int = trackPage, cap: Int, width: Int = pageWidth, failing unread: YTMError,
+        _ fetch: @escaping @Sendable (Int) async throws -> Page<Item>
     ) async throws -> (items: [Item], cut: Bool) {
-        var items: [Item] = [], offset = 0
-        while true {
-            try Task.checkCancellation()
-            let page = try await fetch(offset)
-            if offset == 0, page.total > 0 { items.reserveCapacity(min(page.total, cap)) }
+        var items: [Item] = [], offset = 0, total = 0
+        // Every page lands here in offset order, true once Spotify's count or the cap is reached
+        func take(_ page: Page<Item>, at start: Int) throws -> Bool {
             items += page.items
-            offset += page.read
-            let whole = offset >= page.total
-            if whole || items.count >= cap { return (Array(items.prefix(cap)), !whole || items.count > cap) }
+            offset = start + page.read
+            total = page.total
+            if offset >= total || items.count >= cap { return true }
             // Ending there would import part unseen, and asking again would never end
             if page.read == 0 { throw unread }
+            return false
+        }
+        try Task.checkCancellation()
+        let first = try await fetch(0)
+        if first.total > 0 { items.reserveCapacity(min(first.total, cap, 4_096)) }
+        var finished = try take(first, at: 0)
+        var sequential = first.read != pageSize || width <= 1
+        while !finished {
+            try Task.checkCancellation()
+            if sequential {
+                finished = try take(try await fetch(offset), at: offset)
+                continue
+            }
+            // Never ask past the cap, written so a cap of .max can't overflow
+            let remaining = cap - items.count
+            let wanted = min(width, remaining / pageSize + (remaining % pageSize == 0 ? 0 : 1))
+            let starts = Array(stride(from: offset, to: min(total, offset + wanted * pageSize), by: pageSize))
+            let landed = try await batch(starts, fetch)
+            for (start, result) in zip(starts, landed) {
+                let page = try result.get()
+                finished = try take(page, at: start)
+                if finished { break }
+                if page.read != pageSize {
+                    // A short or oversized page shifts later offsets, so step sequentially from its end
+                    sequential = true
+                    break
+                }
+            }
+        }
+        return (Array(items.prefix(cap)), offset < total || items.count > cap)
+    }
+
+    /// Pages fetched together and handed back in `starts` order, a failure past the list's real end is never read
+    private static func batch<Item: Sendable>(
+        _ starts: [Int], _ fetch: @escaping @Sendable (Int) async throws -> Page<Item>
+    ) async throws -> [Result<Page<Item>, any Error>] {
+        try await withThrowingTaskGroup(of: (Int, Result<Page<Item>, any Error>).self) { group in
+            for (index, start) in starts.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await fetch(start)))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            var landed: [(Int, Result<Page<Item>, any Error>)] = []
+            landed.reserveCapacity(starts.count)
+            for try await pair in group { landed.append(pair) }
+            return landed.sorted { $0.0 < $1.0 }.map { $0.1 }
         }
     }
 

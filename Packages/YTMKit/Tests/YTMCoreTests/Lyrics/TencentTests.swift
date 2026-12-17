@@ -73,7 +73,7 @@ import Testing
 @Suite struct KuGouTests {
     private let track = Track(id: "dummyVideo1", title: "晴天", artists: [ArtistRef(id: nil, name: "周杰倫")], duration: 270)
 
-    @Test func picksTheNearestRecordingOfTheSong() {
+    @Test func picksTheNearestRecordingOfTheSong() throws {
         let results = Data(#"""
             {"data":{"info":[
               {"songname":"晴天 (Live)","singername":"周杰伦","duration":270,"hash":"AAAA0001"},
@@ -83,7 +83,8 @@ import Testing
               {"songname":"晴天","singername":"周杰伦","duration":269,"hash":"../evil"}
             ]}}
             """#.utf8)
-        #expect(KuGou.hash(in: results, for: track) == "AAAA0004")
+        #expect(try KuGou.hash(in: results, for: track) == "AAAA0004")
+        #expect(throws: YTMError.unreadable) { try KuGou.hash(in: Data("<html>".utf8), for: track) }
     }
 
     @Test func takesTheFirstLyricsFiledUnderTheSong() throws {
@@ -94,8 +95,9 @@ import Testing
               {"id":"3","accesskey":"K3","song":"晴天","singer":"周杰伦","duration":270000}
             ]}
             """#.utf8)
-        let pick = try #require(KuGou.candidate(in: results, for: track))
+        let pick = try #require(try KuGou.candidate(in: results, for: track))
         #expect(pick.id == "2" && pick.key == "K2")
-        #expect(KuGou.candidate(in: Data("{}".utf8), for: track) == nil)
+        #expect(try KuGou.candidate(in: Data("{}".utf8), for: track) == nil)
+        #expect(throws: YTMError.unreadable) { try KuGou.candidate(in: Data("<html>".utf8), for: track) }
     }
 }

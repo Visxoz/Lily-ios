@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -117,6 +118,8 @@ import Testing
         #expect(try video(boxerEditions, album: "+") == nil, "only symbols")
         #expect(try named(boxerEditions, album: "Greatest Hits"), "none is the album's where Tidal has it")
         #expect(try !named(formationEditions, album: "Homecoming"), "none is the song's where Tidal hasn't the album")
+        let blankAlbum = #"{"items":[{"album":{"title":"","videoCover":"07942bd5-bddc-4301-95bf-dc4cd2c593fa"}}]}"#
+        #expect(try video(blankAlbum, album: "") == nil && !named(blankAlbum, album: ""), "empty album never matches")
     }
 
     @Test func matchesANameOfOnlySymbolsByItself() throws {
@@ -142,5 +145,85 @@ import Testing
         for id in malformed {
             #expect(TidalCovers.clip(id) == nil, "\(id)")
         }
+    }
+
+    @Test func coolsDownForSixtySecondsAfterDeezerQuotaError() async throws {
+        let quotaReply = Data(#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.utf8)
+        let otherError = Data(#"{"error":{"type":"Exception","message":"Other","code":500}}"#.utf8)
+        #expect(TidalCovers.isDeezerQuotaError(try JSON(data: quotaReply)))
+        #expect(!TidalCovers.isDeezerQuotaError(try JSON(data: otherError)))
+        #expect(!TidalCovers.isDeezerQuotaError(try JSON(data: Data(formation.utf8))))
+
+        final class Requests: Sendable {
+            let count = Mutex(0)
+            func bump() { count.withLock { $0 += 1 } }
+            var value: Int { count.withLock(\.self) }
+        }
+
+        let tidal = TidalCovers()
+        let requests = Requests()
+        let start = ContinuousClock.now
+
+        // First call hits Deezer quota error (code 4) and opens a 60s cooldown
+        let first = await tidal.covers(
+            title: "Formation", artist: "Beyoncé", album: "Lemonade", duration: 206, cellular: false, now: { start }
+        ) { _ in
+            requests.bump()
+            return quotaReply
+        }
+        #expect(first == nil && requests.value == 1)
+
+        // Second call within 60s skips Deezer with zero requests
+        let skipped = await tidal.covers(
+            title: "SAOKO", artist: "ROSALÍA", album: "MOTOMAMI", duration: 137, cellular: false, now: { start + .seconds(30) }
+        ) { _ in
+            requests.bump()
+            return Data(self.formation.utf8)
+        }
+        #expect(skipped == nil && requests.value == 1, "cooldown skips Deezer while quota is exhausted")
+
+        // After 60s, calls resume querying Deezer
+        let resumed = await tidal.covers(
+            title: "Unknown", artist: "Artist", album: "Album", duration: 200, cellular: false,
+            now: { start + TidalCovers.quotaCooldown }
+        ) { _ in
+            requests.bump()
+            return Data(#"{"data":[]}"#.utf8)
+        }
+        #expect(resumed?.covers.isEmpty == true && requests.value == 2)
+
+        // Concurrent quota errors never move deezerBlockedUntil backwards
+        let monotonic = TidalCovers()
+        let monotonicRequests = Requests()
+        let (earlyStarted, markEarlyStarted) = AsyncStream<Void>.makeStream()
+        let (releaseEarly, openEarly) = AsyncStream<Void>.makeStream()
+        let earlyCall = Task {
+            await monotonic.covers(
+                title: "A", artist: "B", album: "C", duration: 200, cellular: false, now: { start }
+            ) { _ in
+                monotonicRequests.bump()
+                markEarlyStarted.yield()
+                for await _ in releaseEarly { break }
+                return quotaReply
+            }
+        }
+        for await _ in earlyStarted { break }
+        // Later call sets cooldown to start + 20s + 60s
+        _ = await monotonic.covers(
+            title: "D", artist: "E", album: "F", duration: 200, cellular: false, now: { start + .seconds(20) }
+        ) { _ in
+            monotonicRequests.bump()
+            return quotaReply
+        }
+        // Earlier call finishes late with an earlier clock instant and must not shorten the cooldown
+        openEarly.finish()
+        _ = await earlyCall.value
+        let stillBlocked = await monotonic.covers(
+            title: "G", artist: "H", album: "I", duration: 200, cellular: false, now: { start + .seconds(70) }
+        ) { _ in
+            monotonicRequests.bump()
+            return Data(#"{"data":[]}"#.utf8)
+        }
+        #expect(stillBlocked == nil && monotonicRequests.value == 2, "later cooldown survives an older quota reply")
     }
 }

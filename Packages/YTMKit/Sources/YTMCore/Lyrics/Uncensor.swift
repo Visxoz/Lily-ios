@@ -1,6 +1,13 @@
 import Foundation
 
 extension Lyrics {
+    /// True when any word contains an asterisk mask that another site could fill
+    var hasCensoredWords: Bool {
+        lines.contains { line in
+            line.utf8.contains(UInt8(ascii: "*")) && Censor.words(line).contains(where: \.isMask)
+        }
+    }
+
     /// Censored words such as "f**k" or "****" filled in from `donors` that agree with these lyrics, timing kept.
     /// A word's only filled where a real neighbour on the line matches and every donor that fits says the same.
     func uncensored(from donors: [Lyrics]) -> Lyrics {

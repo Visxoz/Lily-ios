@@ -16,12 +16,12 @@ import Testing
 
     @Test func stopsOnceNothingToComeCouldBeChosen() async throws {
         #expect(TTML.lyrics(Data(wordTimed.utf8), source: "")?.isWordSynced == true)
-        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
         for byte in try event("binimum", ["lyrics": lineTimed]) + event("golyrics", [:]) + event("spicy", ["lyrics": wordTimed]) {
-            continuation.yield(byte)
+            continuation.yield(Data([byte]))
         }
         // The answer stays open, as the slowest sites' would.
-        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streaming: stream) }
+        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streamingChunks: stream) }
         continuation.finish()
         #expect(found?.apple.map(\.source) == ["Source: Spicy Lyrics", "Source: lrc.red"])
         #expect(found?.answered == ["binimum", "golyrics", "spicy"])
@@ -29,28 +29,42 @@ import Testing
 
     @Test func readsOnWhileABetterSiteMayAnswer() async throws {
         let golyrics = String(decoding: try JSONSerialization.data(withJSONObject: ["ttml": wordTimed]), as: UTF8.self)
-        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
-        for byte in try event("spicy", ["lyrics": wordTimed]) + event("golyrics", ["lyrics": golyrics]) { continuation.yield(byte) }
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        continuation.yield(Data(try event("spicy", ["lyrics": wordTimed]) + event("golyrics", ["lyrics": golyrics])))
         continuation.finish()
-        let found = await LyricsHub.found(streaming: stream)
+        let found = await LyricsHub.found(streamingChunks: stream)
         #expect(found.apple.map(\.source) == ["Source: Better Lyrics", "Source: Spicy Lyrics"])
     }
 
     @Test func readsPastWhatWouldBeChosenUntilTheSitesAwaitedAnswer() async throws {
-        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
         let events = try event("spicy", ["lyrics": wordTimed]) + event("golyrics", [:]) + event("kugou", ["lyrics": "[00:01.00]Alpha"])
-        for byte in events { continuation.yield(byte) }
+        continuation.yield(Data(events))
         // Left open, as the slowest sites' would be
-        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streaming: stream, awaiting: ["kugou"]) }
+        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streamingChunks: stream, awaiting: ["kugou"]) }
         continuation.finish()
         #expect(found.map { Set($0.byProvider.keys) } == ["spicy", "kugou"])
     }
 
+    @Test func recognisesEverySplitOfAMultilineEventIncludingTheLastUnterminatedLine() {
+        let text = ": keep-alive\r\n\r\ndata:\t{\"provider\":\"kugou\",\r\ndata: \"results\":{\"lyrics\":\"[00:01.00]Łódź 🎵\"}}"
+        let bytes = Data(text.utf8)
+        for split in bytes.startIndex...bytes.endIndex {
+            var events = LyricsHub.Events()
+            _ = events.feed(bytes[..<split], awaiting: nil)
+            _ = events.feed(bytes[split...], awaiting: nil)
+            #expect(events.answered.isEmpty)
+            events.finish()
+            #expect(events.found.others.first?.lines == ["Łódź 🎵"])
+        }
+    }
+
     @Test func aStallKeepsWhatCame() async throws {
-        let (stream, continuation) = AsyncThrowingStream.makeStream(of: UInt8.self)
-        for byte in try event("kugou", ["lyrics": "[00:01.00]Alpha"]) + Array("data: {\"provi".utf8) { continuation.yield(byte) }
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
+        continuation.yield(Data(try event("kugou", ["lyrics": "[00:01.00]Alpha"])))
+        continuation.yield(Data("data: {\"provi".utf8))
         continuation.finish(throwing: URLError(.timedOut))
-        let found = await LyricsHub.found(streaming: stream)
+        let found = await LyricsHub.found(streamingChunks: stream)
         #expect(found.others.map(\.source) == ["Source: KuGou"])
         #expect(found.answered == ["kugou"])
     }
@@ -153,13 +167,36 @@ import Testing
     }
 
     @Test func aSiteReportedWrongDoesNotSettleTheStream() async throws {
-        let (stream, continuation) = AsyncStream.makeStream(of: UInt8.self)
-        for byte in try event("golyrics", ["lyrics": wordTimed]) + event("spicy", ["lyrics": wordTimed]) { continuation.yield(byte) }
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        continuation.yield(Data(try event("golyrics", ["lyrics": wordTimed]) + event("spicy", ["lyrics": wordTimed])))
         // Left open, so it returns only if Spicy's settles it
-        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streaming: stream, ignoring: ["golyrics"]) }
+        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streamingChunks: stream, ignoring: ["golyrics"]) }
         continuation.finish()
         #expect(found?.apple.map(\.source) == ["Source: Spicy Lyrics"])
         #expect(found?.answered == ["golyrics", "spicy"])
+    }
+
+    @Test func aReportedSiteNeverHoldsUpTheNextSitesWordTiming() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        continuation.yield(Data(try event("spicy", ["lyrics": wordTimed])))
+        let found = await LyricsSite.within(.seconds(5)) {
+            await LyricsHub.found(streamingChunks: stream, ignoring: ["golyrics"])
+        }
+        continuation.finish()
+        #expect(found?.apple.first?.isWordSynced == true)
+        #expect(found?.answered == ["spicy"])
+    }
+
+    @Test func everySiteHasAnsweredEvenWhenTheStreamStaysOpen() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        let sites = ["golyrics", "spicy", "binimum", "qq", "kugou", "lrclib"]
+        for site in sites {
+            continuation.yield(Data(try event(site, site == "spicy" ? ["lyrics": lineTimed] : [:])))
+        }
+        let found = await LyricsSite.within(.seconds(5)) { await LyricsHub.found(streamingChunks: stream) }
+        continuation.finish()
+        #expect(found?.answered == Set(sites))
+        #expect(found?.apple.first?.isSynced == true && found?.apple.first?.isWordSynced == false)
     }
 
     @Test func lineSyncedLyricsDoNotSettleTheStream() throws {
@@ -167,5 +204,79 @@ import Testing
         try events.read(data("golyrics", [:]))
         try events.read(data("spicy", ["lyrics": lineTimed]))
         #expect(!events.isSettled, "a site ranked below may still have word timing")
+    }
+
+    @Test func deadlineReturnsProvidersAlreadyReceivedFromATricklingStream() async throws {
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self)
+        continuation.yield(Data(try event("kugou", ["lyrics": "[00:01.00]Alpha"])))
+        let clock = ContinuousClock()
+        let started = clock.now
+        let found = await LyricsHub.found(streamingChunks: stream, deadline: .milliseconds(50))
+        continuation.finish()
+        #expect(clock.now - started < .seconds(2), "deadline ends a stalled SSE stream promptly")
+        #expect(found.others.map(\.source) == [KuGou.source])
+        #expect(found.answered == ["kugou"])
+    }
+
+    @Test func hubCacheReusesSatisfiedAnswersMergesNewProvidersAndExpires() throws {
+        let cache = LyricsHub.Cache(limit: 2, lifetime: .seconds(120))
+        let track = Track(
+            id: "v1", title: "Alpha", artists: [ArtistRef(id: nil, name: "Beta")],
+            album: AlbumRef(id: "a1", name: "Record"), duration: 200
+        )
+        let key = LyricsHub.CacheKey(track)
+        let goWords = try #require(TTML.lyrics(Data(wordTimed.utf8), source: LyricsSource.betterLyrics.credit))
+        let spicyWords = try #require(TTML.lyrics(Data(wordTimed.utf8), source: LyricsSource.spicyLyrics.credit))
+        let lrcLines = Lyrics(lines: ["Alpha"], starts: [1], source: LyricsSource.lrclib.credit)
+        let start = ContinuousClock.now
+
+        // Empty answers are never cached
+        cache.store(LyricsHub.Found(), for: key, now: start)
+        #expect(cache.value(for: key, now: start) == nil)
+
+        // Word-synced golyrics and spicy answers serve both the default read and a wrong-source report that ignores golyrics
+        let first = LyricsHub.Found(
+            apple: [goWords, spicyWords], answered: ["golyrics", "spicy"],
+            byProvider: ["golyrics": goWords, "spicy": spicyWords]
+        )
+        cache.store(first, for: key, now: start)
+        #expect(cache.value(for: key, now: start + .seconds(30)) == first)
+
+        let reported = try #require(cache.value(for: key, ignoring: ["golyrics"], now: start + .seconds(30)))
+        #expect(reported.apple == [spicyWords])
+        #expect(reported.byProvider["golyrics"] == nil)
+
+        // Source picker needing lrclib misses until merged, then hits on later opens
+        #expect(cache.value(for: key, awaiting: ["golyrics", "spicy", "lrclib"], now: start + .seconds(30)) == nil)
+        let pickerFetch = LyricsHub.Found(
+            others: [lrcLines], answered: ["lrclib", "kugou"], byProvider: ["lrclib": lrcLines]
+        )
+        cache.store(pickerFetch, for: key, now: start + .seconds(40))
+        let merged = try #require(cache.value(for: key, awaiting: ["golyrics", "spicy", "lrclib", "kugou"], now: start + .seconds(50)))
+        #expect(merged.byProvider["golyrics"] == goWords && merged.byProvider["lrclib"] == lrcLines)
+
+        // An ignored provider is not recorded as answered for later non-ignoring callers
+        let otherKey = LyricsHub.CacheKey(Track(id: "v2", title: "Two", artists: [ArtistRef(id: nil, name: "Band")], duration: 180))
+        cache.store(
+            LyricsHub.Found(apple: [spicyWords], answered: ["golyrics", "spicy"], byProvider: ["spicy": spicyWords]),
+            for: otherKey, ignoring: ["golyrics"], now: start
+        )
+        #expect(cache.value(for: otherKey, ignoring: ["golyrics"], now: start)?.apple == [spicyWords])
+        #expect(cache.value(for: otherKey, now: start) == nil, "golyrics was ignored so still unasked")
+
+        // Expires after 120s and respects LRU limit
+        #expect(cache.value(for: key, now: start + .seconds(161)) == nil)
+        let thirdKey = LyricsHub.CacheKey(Track(id: "v3", title: "Three", artists: [ArtistRef(id: nil, name: "Band")], duration: 150))
+        cache.store(first, for: key, now: start)
+        cache.store(first, for: otherKey, now: start)
+        cache.store(first, for: thirdKey, now: start)
+        #expect(cache.value(for: key, now: start) == nil, "oldest entry evicted at limit")
+        #expect(cache.value(for: thirdKey, now: start) != nil)
+    }
+}
+
+private extension LyricsHub.Events {
+    mutating func read(_ event: String) {
+        _ = feed(Data((event + "\n\n").utf8), awaiting: nil)
     }
 }

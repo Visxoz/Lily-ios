@@ -20,16 +20,45 @@ enum LyricsSite {
         return form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
 
+    /// A body that isn't JSON is a broken or anti-bot reply rather than no lyrics, so it shouldn't be cached as a miss
+    static func json(_ data: Data) throws -> JSON {
+        guard let json = try? JSON(data: data) else { throw YTMError.unreadable }
+        return json
+    }
+
+    /// Distinguishes a site's genuine answer from a timeout, cancellation or thrown error
+    enum TimedResult<T: Sendable>: Sendable {
+        case answered(T)
+        case failed
+    }
+
     /// `fetch`'s answer, or nil on failure or once `deadline` passes.
     static func within<T: Sendable>(_ deadline: Duration, _ fetch: @escaping @Sendable () async throws -> T?) async -> T? {
-        await withTaskGroup(of: T?.self) { group in
-            group.addTask { try? await fetch() }
+        switch await withinResult(deadline, fetch) {
+        case .answered(let value): value
+        case .failed: nil
+        }
+    }
+
+    /// Runs `fetch` up to `deadline`, keeping a genuine nil distinct from an error, timeout or cancellation
+    static func withinResult<T: Sendable>(
+        _ deadline: Duration, _ fetch: @escaping @Sendable () async throws -> T
+    ) async -> TimedResult<T> {
+        await withTaskGroup(of: TimedResult<T>.self) { group in
+            group.addTask {
+                do {
+                    let value = try await fetch()
+                    return Task.isCancelled ? .failed : .answered(value)
+                } catch {
+                    return .failed
+                }
+            }
             group.addTask {
                 try? await Task.sleep(for: deadline)
-                return nil
+                return .failed
             }
             defer { group.cancelAll() }
-            return await group.next() ?? nil
+            return await group.next() ?? .failed
         }
     }
 
@@ -41,17 +70,8 @@ enum LyricsSite {
         }
     }
 
-    /// `send`'s answer as it arrives, for one sent in parts.
-    static func stream(_ request: URLRequest) async throws -> URLSession.AsyncBytes? {
-        do {
-            return try await ThirdParty.shared.bytes(for: prepared(request))
-        } catch let error as YTMError where error.status == 404 {
-            return nil
-        }
-    }
-
     /// The 4 s is how long the site may fall silent, not how long it may take.
-    private static func prepared(_ request: URLRequest) -> URLRequest {
+    static func prepared(_ request: URLRequest) -> URLRequest {
         var request = request
         request.timeoutInterval = 4
         request.setValue("Lily", forHTTPHeaderField: "User-Agent")

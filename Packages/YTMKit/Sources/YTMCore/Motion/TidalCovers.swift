@@ -5,30 +5,51 @@ import os
 actor TidalCovers {
     /// Its embed player's, shipped to every visitor, which lookups by code take without an account
     private static let token = "vNVdglQOjFJJGG2U"
+    /// Deezer signals quota exhaustion with HTTP 200 and error code 4, rest it briefly
+    static let quotaCooldown: Duration = .seconds(60)
     /// Tidal refused the token, so neither it nor Deezer is asked again this launch
     private var withdrawn = false
+    private var deezerBlockedUntil: ContinuousClock.Instant?
 
     /// The album's square cover, empty when Tidal surely has none, nil when it couldn't be asked, `forAlbum` false when
     /// the answer is the song's alone, as Deezer had no sure match or Tidal no edition of the album
     func covers(
         title: String, artist: String, album: String, duration: Int?, cellular: Bool
     ) async -> (covers: [MotionShape: MotionCover], forAlbum: Bool)? {
-        guard !withdrawn else { return nil }
+        await covers(title: title, artist: artist, album: album, duration: duration, cellular: cellular) { request in
+            try await ThirdParty.shared.data(for: request)
+        }
+    }
+
+    func covers(
+        title: String, artist: String, album: String, duration: Int?, cellular: Bool,
+        now: @Sendable () -> ContinuousClock.Instant = { .now },
+        fetch: @Sendable (URLRequest) async throws -> Data
+    ) async -> (covers: [MotionShape: MotionCover], forAlbum: Bool)? {
+        guard !withdrawn, deezerBlockedUntil.map({ now() >= $0 }) ?? true else { return nil }
         do {
             guard let search = Self.search(title: title, artist: artist) else {
                 throw YTMError(.parse, "Deezer's search address couldn't be made.")
             }
-            let found = try JSON(data: try await ThirdParty.shared.data(for: MotionLookup.request(search, cellular: cellular)))["data"]
-            // A refusal, as a spent quota, comes with 200 and an error in place of results
+            let reply = try JSON(data: try await fetch(MotionLookup.request(search, cellular: cellular)))
+            if Self.isDeezerQuotaError(reply) {
+                let until = now() + Self.quotaCooldown
+                deezerBlockedUntil = deezerBlockedUntil.map { max($0, until) } ?? until
+                return nil
+            }
+            let found = reply["data"]
+            // Other refusals come with 200 too, an error in place of results
             guard found.isArray else { throw YTMError(.parse, "Deezer's search answer couldn't be read.") }
             let isrcs = Self.isrcs(in: found.array, title: title, artist: artist, album: album, duration: duration)
             guard let first = isrcs.first else { return ([:], false) }
-            let match = try await cover(of: first, album: album, cellular: cellular)
+            let match = try await cover(of: first, album: album, cellular: cellular, fetch: fetch)
             // Another edition, as the clean one to an explicit one, may hold the cover, asked once Tidal surely has the album without
             guard match.cover == nil, match.named, isrcs.count > 1 else { return Self.answer(match) }
             do {
-                let other = try await cover(of: isrcs[1], album: album, cellular: cellular)
+                let other = try await cover(of: isrcs[1], album: album, cellular: cellular, fetch: fetch)
                 if other.cover != nil { return Self.answer(other) }
+            } catch is CancellationError {
+                return nil
             } catch let error as YTMError where error.kind == .network {
                 // Asked again, as a first ask that couldn't be made is
                 throw error
@@ -36,20 +57,29 @@ actor TidalCovers {
                 // An answer Tidal refused leaves the first's, so the album isn't asked again
             }
             return Self.answer(match)
+        } catch is CancellationError {
+            return nil
         } catch {
             Logger.motion.error("Tidal's cover couldn't be had: \(sentence(for: error), privacy: .public)")
             return nil
         }
     }
 
+    static func isDeezerQuotaError(_ reply: JSON) -> Bool {
+        reply["error", "code"].int == 4
+    }
+
     /// The album's cover among the recording's editions
-    private func cover(of isrc: String, album: String, cellular: Bool) async throws -> (cover: MotionCover?, named: Bool) {
+    private func cover(
+        of isrc: String, album: String, cellular: Bool,
+        fetch: @Sendable (URLRequest) async throws -> Data
+    ) async throws -> (cover: MotionCover?, named: Bool) {
         guard let editions = Self.editions(of: isrc) else { throw YTMError(.parse, "Tidal's address couldn't be made.") }
         var request = MotionLookup.request(editions, cellular: cellular)
         request.setValue(Self.token, forHTTPHeaderField: "x-tidal-token")
         let items: JSON
         do {
-            items = try JSON(data: try await ThirdParty.shared.data(for: request))["items"]
+            items = try JSON(data: try await fetch(request))["items"]
         } catch let error as YTMError where error.status == 404 {
             // Tidal hasn't this recording, which says nothing of the album's others
             return (nil, false)
@@ -99,10 +129,11 @@ actor TidalCovers {
     /// none the album's
     static func cover(in tracks: [JSON], album: String) -> (cover: MotionCover?, named: Bool) {
         let album = MotionLookup.album(album)
+        guard !album.isEmpty else { return (nil, false) }
         var named = false
         for track in tracks where track["album", "title"].string.map(MotionLookup.album) == album {
             named = true
-            if !album.isEmpty, let cover = track["album", "videoCover"].string.flatMap(clip) { return (cover, true) }
+            if let cover = track["album", "videoCover"].string.flatMap(clip) { return (cover, true) }
         }
         return (nil, named)
     }

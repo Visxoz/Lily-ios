@@ -44,12 +44,12 @@ enum LyricsMatch {
 
     /// The same album name, editions aside
     static func sameAlbum(_ album: String, _ other: String) -> Bool {
-        parts(album).name == parts(other).name
+        workKey(album) == workKey(other)
     }
 
-    /// The same song whatever the version, so a live take counts
-    static func sameWork(_ title: String, _ other: String) -> Bool {
-        sameAlbum(title, other)
+    /// Leave off the version so a live take still counts
+    static func workKey(_ title: String) -> String {
+        nameAndSuffix(title).name
     }
 
     /// A music video's title without the artist it leads with
@@ -229,13 +229,18 @@ enum LyricsMatch {
 
     /// The name outside brackets and before any " - " suffix, and the version words in the rest.
     private static func parts(_ title: String, versions kinds: Set<Substring> = versionWords) -> (name: String, versions: Set<Substring>) {
+        let (name, rest) = nameAndSuffix(title)
+        return (name, Set(words(rest).filter(kinds.contains)))
+    }
+
+    private static func nameAndSuffix(_ title: String) -> (name: String, rest: String) {
         let kept = Self.title(title)
         let (outside, rest) = split(kept)
         var name = key(outside)
         // A title of symbols keeps them, lest "✨" and "🪐" both have no name and pass as one.
         if name.isEmpty { name = folded(outside).filter { !$0.isWhitespace } }
         if name.isEmpty { name = key(kept) }
-        return (name, Set(words(rest).filter(kinds.contains)))
+        return (name, rest)
     }
 
     /// The part outside brackets and before any spaced dash, and the rest

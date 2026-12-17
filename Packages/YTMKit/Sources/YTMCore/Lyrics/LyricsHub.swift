@@ -18,7 +18,7 @@ public enum LyricsHub {
         HubPass.shared.use(check)
     }
 
-    struct Found: Equatable {
+    struct Found: Equatable, Sendable {
         /// Apple Music's lyrics and those like them, best first.
         var apple: [Lyrics] = []
         var others: [Lyrics] = []
@@ -26,6 +26,81 @@ public enum LyricsHub {
         var answered: Set<String> = []
         /// Each site's lyrics by the hub's name for it
         var byProvider: [String: Lyrics] = [:]
+
+        func filtered(ignoring ignored: Set<String>) -> Found {
+            guard !ignored.isEmpty else { return self }
+            return Found(byProvider: byProvider.filter { !ignored.contains($0.key) }, answered: answered)
+        }
+    }
+
+    struct CacheKey: Hashable, Sendable {
+        let videoId: String
+        let title: String
+        let artist: String
+        let duration: Int?
+
+        init(_ track: Track) {
+            videoId = track.id
+            title = track.title
+            artist = track.artistNames
+            duration = track.duration
+        }
+    }
+
+    /// Reuses recent hub answers across source picker opens and wrong-source reports without a second SSE stream
+    final class Cache: Sendable {
+        private struct Entry: Sendable {
+            var found: Found
+            var expiry: ContinuousClock.Instant
+        }
+
+        private let entries: Mutex<LRUCache<CacheKey, Entry>>
+        private let lifetime: Duration
+
+        init(limit: Int = 16, lifetime: Duration = .seconds(120)) {
+            entries = Mutex(LRUCache(limit: limit))
+            self.lifetime = lifetime
+        }
+
+        func value(
+            for key: CacheKey, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = [],
+            now: ContinuousClock.Instant = .now
+        ) -> Found? {
+            entries.withLock { entries in
+                guard let entry = entries.value(for: key) else { return nil }
+                guard now < entry.expiry else {
+                    entries.remove(key)
+                    return nil
+                }
+                let filtered = entry.found.filtered(ignoring: ignored)
+                let sufficient = if let providers {
+                    filtered.answered.isSuperset(of: providers.subtracting(ignored))
+                } else {
+                    Events.isSettled(answered: filtered.answered, byProvider: filtered.byProvider, ignored: ignored)
+                }
+                return sufficient ? filtered : nil
+            }
+        }
+
+        func store(
+            _ found: Found, for key: CacheKey, ignoring ignored: Set<String> = [],
+            now: ContinuousClock.Instant = .now
+        ) {
+            // Ignored providers were dropped without parsing, so don't record them as misses for later callers
+            let usableAnswered = found.answered.subtracting(ignored)
+            guard !usableAnswered.isEmpty || !found.byProvider.isEmpty else { return }
+            entries.withLock { entries in
+                var byProvider: [String: Lyrics] = [:]
+                var answered = Set<String>()
+                if let existing = entries.peek(key), now < existing.expiry {
+                    byProvider = existing.found.byProvider
+                    answered = existing.found.answered
+                }
+                byProvider.merge(found.byProvider) { _, new in new }
+                answered.formUnion(usableAnswered)
+                entries.set(Entry(found: Found(byProvider: byProvider, answered: answered), expiry: now + lifetime), for: key)
+            }
+        }
     }
 
     /// Nil without a pass after a short wait for one on its way, or on failure, `providers` read until they answer
@@ -33,6 +108,8 @@ public enum LyricsHub {
         for track: Track, awaiting providers: Set<String>? = nil,
         ignoring ignored: Set<String> = []
     ) async -> Found? {
+        let cacheKey = CacheKey(track)
+        if let cached = cache.value(for: cacheKey, awaiting: providers, ignoring: ignored) { return cached }
         guard let jwt = await HubPass.shared.pass(within: passWait), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -41,32 +118,36 @@ public enum LyricsHub {
             "videoId": track.id, "song": track.title, "artist": track.artistNames, "duration": track.duration.map(String.init), "token": jwt,
         ]).map { Data($0.utf8) }
         // A song loading while fetched ahead shares one answer
-        let key = Read(body: request.httpBody, providers: providers, ignored: ignored)
+        let key = Read(track: cacheKey, providers: providers, ignored: ignored)
         return try? await reads.value(for: key) { [request] in
-            await read(request, jwt: jwt, awaiting: providers, ignoring: ignored)
+            if let cached = cache.value(for: cacheKey, awaiting: providers, ignoring: ignored) { return cached }
+            let result = await read(request, jwt: jwt, awaiting: providers, ignoring: ignored)
+            if let result { cache.store(result, for: cacheKey, ignoring: ignored) }
+            return result
         }
     }
 
     private struct Read: Hashable, Sendable {
-        let body: Data?
+        let track: CacheKey
         let providers: Set<String>?
         let ignored: Set<String>
     }
 
+    private static let cache = Cache()
     private static let reads = Joined<Read, Found?>()
     /// How long a song waits on a check under way, as the other sites' lyrics wait on the hub's
     private static let passWait = Duration.seconds(5)
+    /// Caps trickled SSE streams so whatever arrived already returns instead of stalling lyrics
+    private static let readDeadline = Duration.seconds(8)
 
     private static func read(
         _ request: URLRequest, jwt: String, awaiting providers: Set<String>?,
         ignoring ignored: Set<String>
     ) async -> Found? {
-        var prepared = request
-        prepared.timeoutInterval = 4
-        prepared.setValue("Lily", forHTTPHeaderField: "User-Agent")
+        let start = ContinuousClock.now
         let chunks: AsyncThrowingStream<Data, any Error>
         do {
-            chunks = try await ThirdParty.shared.chunks(for: prepared)
+            chunks = try await ThirdParty.shared.chunks(for: LyricsSite.prepared(request))
         } catch let error as YTMError where error.status == 404 {
             return nil
         } catch let error as YTMError where error.status == 403 {
@@ -75,101 +156,142 @@ public enum LyricsHub {
         } catch {
             return nil
         }
-        return await found(streamingChunks: chunks, awaiting: providers, ignoring: ignored)
+        let elapsed = ContinuousClock.now - start
+        guard elapsed < readDeadline else { return nil }
+        return await found(
+            streamingChunks: chunks, awaiting: providers, ignoring: ignored, deadline: readDeadline - elapsed
+        )
     }
 
-    /// Each site's data event as chunks arrive, ending early once nothing still to come can beat what has
-    static func found<Chunks: AsyncSequence>(
-        streamingChunks chunks: Chunks, awaiting providers: Set<String>? = nil,
-        ignoring ignored: Set<String> = []
-    ) async -> Found where Chunks.Element == Data {
-        var events = Events()
-        events.ignored = ignored
-        var event: [UInt8] = []
-        event.reserveCapacity(4096)
+    /// Holds `Events` behind a reference-counted lock so a deadline task group can read partial results safely
+    private final class EventBuffer: Sendable {
+        private let events: Mutex<Events>
+
+        init(ignored: Set<String>) {
+            events = Mutex(Events(ignored: ignored))
+        }
+
+        func feed(_ chunk: Data, awaiting providers: Set<String>?) -> Bool {
+            events.withLock { $0.feed(chunk, awaiting: providers) }
+        }
+
+        func finish() {
+            events.withLock { $0.finish() }
+        }
+
+        var found: Found {
+            events.withLock { $0.found }
+        }
+    }
+
+    private static func drain<Chunks: AsyncSequence>(
+        _ chunks: Chunks, into buffer: EventBuffer, awaiting providers: Set<String>?
+    ) async where Chunks.Element == Data {
         do {
             for try await chunk in chunks {
-                if events.feed(chunk, buffer: &event, awaiting: providers) { return events.found }
+                if buffer.feed(chunk, awaiting: providers) { return }
             }
-            events.read(bytes: event)
+            buffer.finish()
         } catch {
             // What came is kept, as each site's lyrics are whole in its own event
         }
-        return events.found
     }
 
-    /// Each site's data event as it comes, not once the slowest answers, read until nothing still to come could be
-    /// chosen over what has, on a stall or failure what came before it
-    static func found<Bytes: AsyncSequence>(
-        streaming bytes: Bytes, awaiting providers: Set<String>? = nil,
-        ignoring ignored: Set<String> = []
-    ) async -> Found where Bytes.Element == UInt8 {
-        var events = Events()
-        events.ignored = ignored
-        var event: [UInt8] = []
-        do {
-            for try await byte in bytes {
-                if events.feed(CollectionOfOne(byte), buffer: &event, awaiting: providers) { return events.found }
+    /// Each site's data event as chunks arrive, ending early once nothing still to come can beat what has or at `deadline`
+    static func found<Chunks: AsyncSequence & Sendable>(
+        streamingChunks chunks: Chunks, awaiting providers: Set<String>? = nil,
+        ignoring ignored: Set<String> = [], deadline: Duration? = nil
+    ) async -> Found where Chunks.Element == Data {
+        let buffer = EventBuffer(ignored: ignored)
+        if let deadline {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await drain(chunks, into: buffer, awaiting: providers) }
+                group.addTask { try? await Task.sleep(for: deadline) }
+                _ = await group.next()
+                group.cancelAll()
             }
-            events.read(bytes: event)
-        } catch {
-            // What came is kept, as each site's lyrics are whole in its own event
+        } else {
+            await drain(chunks, into: buffer, awaiting: providers)
         }
-        return events.found
+        return buffer.found
     }
 
     /// The events read so far, by site.
-    struct Events {
+    struct Events: Sendable {
         /// Apple Music's kind, best first, then the others.
-        private static let apple = ["golyrics", "spicy", "binimum"]
-        private static let others = ["qq", "kugou", "lrclib"]
+        static let apple = ["golyrics", "spicy", "binimum"]
+        static let others = ["qq", "kugou", "lrclib"]
         /// Every site in the order `Lyrics.chosen` takes word timing
-        private static let ranked = apple + others
+        static let ranked = apple + others
 
         private var byProvider: [String: Lyrics] = [:]
         private(set) var answered: Set<String> = []
         /// Sites reported wrong, read as answering with none so later ones are still waited for
         var ignored: Set<String> = []
 
-        var found: Found {
-            Found(
-                apple: Self.apple.compactMap { byProvider[$0] }, others: Self.others.compactMap { byProvider[$0] }, answered: answered,
-                byProvider: byProvider
-            )
+        init(ignored: Set<String> = []) {
+            self.ignored = ignored
         }
 
-        /// Timing from a site every higher one answered without, which Lyrics.chosen takes if it agrees with YouTube's
+        var found: Found {
+            Found(byProvider: byProvider, answered: answered)
+        }
+
+        /// Stop at the best remaining word timing, or once every usable site has answered
         var isSettled: Bool {
-            for provider in Self.ranked {
+            Self.isSettled(answered: answered, byProvider: byProvider, ignored: ignored)
+        }
+
+        static func isSettled(answered: Set<String>, byProvider: [String: Lyrics], ignored: Set<String>) -> Bool {
+            for provider in ranked where !ignored.contains(provider) {
                 guard answered.contains(provider) else { return false }
                 if byProvider[provider]?.isWordSynced == true { return true }
             }
+            return true
+        }
+
+        private static let dataPrefix = Data("data:".utf8)
+        private var partial = Data()
+        private var payload = Data()
+
+        /// Most lines fit in a single chunk, so they can go straight to the parser as slices
+        mutating func feed(_ chunk: Data, awaiting providers: Set<String>?) -> Bool {
+            var start = chunk.startIndex
+            // A plain byte scan beats Data.range(of:), which sets up a substring search for every line
+            while let end = chunk[start...].firstIndex(of: 10) {
+                if consume(chunk[start..<end]), providers.map({ answered.isSuperset(of: $0) }) ?? isSettled { return true }
+                start = chunk.index(after: end)
+            }
+            if start < chunk.endIndex { partial.append(chunk[start...]) }
             return false
         }
 
-        private static let dataPrefix: [UInt8] = Array("data:".utf8)
+        mutating func finish() {
+            if !partial.isEmpty { _ = consume(Data()) }
+            if !payload.isEmpty { read() }
+        }
 
-        mutating func feed(_ chunk: some Sequence<UInt8>, buffer: inout [UInt8], awaiting providers: Set<String>?) -> Bool {
-            let (newline, carriageReturn): (UInt8, UInt8) = (10, 13)
-            for byte in chunk where byte != carriageReturn {
-                if byte == newline, buffer.last == newline {
-                    read(bytes: buffer)
-                    buffer.removeAll(keepingCapacity: true)
-                    if providers.map({ answered.isSuperset(of: $0) }) ?? isSettled { return true }
-                } else {
-                    buffer.append(byte)
-                }
+        private mutating func consume(_ bytes: Data) -> Bool {
+            var line = bytes
+            if !partial.isEmpty {
+                partial.append(bytes)
+                line = partial
+                partial = Data()
+            }
+            if line.last == 13 { line = line.dropLast() }
+            if line.isEmpty {
+                if !payload.isEmpty { read() }
+                return true
+            } else if line.starts(with: Self.dataPrefix) {
+                let value = line.dropFirst(Self.dataPrefix.count).drop { $0 == 0x20 || $0 == 0x09 }
+                if payload.isEmpty { payload = value } else { payload.append(value) }
             }
             return false
         }
 
-        mutating func read(_ event: String) {
-            read(bytes: Array(event.utf8))
-        }
-
-        mutating func read(bytes event: [UInt8]) {
-            guard let payload = Self.extractData(from: event),
-                  payload.first == UInt8(ascii: "{"),
+        private mutating func read() {
+            defer { payload = Data() }
+            guard payload.first == UInt8(ascii: "{"),
                   let json = try? JSON(data: payload), let provider = json["provider"].string
             else { return }
             answered.insert(provider)
@@ -185,38 +307,6 @@ public enum LyricsHub {
             default: nil
             }
             if let lyrics { byProvider[provider] = lyrics }
-        }
-
-        /// Pulls the `data:` payload bytes straight out of an SSE event without decoding to a string first
-        private static func extractData(from event: [UInt8]) -> Data? {
-            let newline: UInt8 = 10
-            var firstSlice: ArraySlice<UInt8>?
-            var joined: [UInt8]?
-            var start = 0
-            let count = event.count
-            while start < count {
-                var end = start
-                while end < count, event[end] != newline { end += 1 }
-                if end - start >= 5, event[start..<(start + 5)].elementsEqual(dataPrefix) {
-                    var bodyStart = start + 5
-                    while bodyStart < end, event[bodyStart] == 0x20 || event[bodyStart] == 0x09 { bodyStart += 1 }
-                    let slice = event[bodyStart..<end]
-                    if joined != nil {
-                        joined?.append(contentsOf: slice)
-                    } else if let existing = firstSlice {
-                        var buffer = [UInt8]()
-                        buffer.reserveCapacity(existing.count + slice.count)
-                        buffer.append(contentsOf: existing)
-                        buffer.append(contentsOf: slice)
-                        joined = buffer
-                    } else {
-                        firstSlice = slice
-                    }
-                }
-                start = end + 1
-            }
-            if let joined { return Data(joined) }
-            return firstSlice.map { Data($0) }
         }
     }
 
@@ -236,11 +326,23 @@ public enum LyricsHub {
     }
 }
 
+extension LyricsHub.Found {
+    // Kept out of the struct body so the memberwise init stays available
+    init(byProvider: [String: Lyrics], answered: Set<String>) {
+        self.init(
+            apple: LyricsHub.Events.apple.compactMap { byProvider[$0] },
+            others: LyricsHub.Events.others.compactMap { byProvider[$0] },
+            answered: answered,
+            byProvider: byProvider
+        )
+    }
+}
+
 /// The hub's pass: a JWT good for a day from one address, kept in the Keychain and renewed in the background.
 actor HubPass {
     static let shared = HubPass()
 
-    struct Saved: Codable, Equatable {
+    struct Saved: Codable, Equatable, Sendable {
         var jwt: String
         var issued: Date
         var expiry: Date
@@ -267,11 +369,27 @@ actor HubPass {
     /// Until when a song asked without a pass while one was on its way, as a site's hold, read with no actor hop
     private nonisolated let missedUntil = Mutex<ContinuousClock.Instant?>(nil)
     /// A renewal's longest, past which one hanging outside the check's own limit is neither awaited nor marks songs
-    private static let renewalLimit = Duration.seconds(60)
-    private lazy var saved: Saved? = Keychain.data(for: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+    private static let defaultRenewalLimit = Duration.seconds(60)
+    private let persists: Bool
+    private let renewalLimit: Duration
+    private let exchange: @Sendable (String) async -> Saved?
+    private lazy var saved: Saved? = persists ? Keychain.data(for: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } : nil
     private var renewal: Task<Void, Never>?
+    private var renewalID: UInt64 = 0
+    private var renewalWaiters: [UInt64: AsyncStream<Never>.Continuation] = [:]
+    private var nextWaiterID: UInt64 = 0
     private var renewalDeadline = ContinuousClock.now
     private var retryAfter = ContinuousClock.now
+
+    init(
+        persists: Bool = true,
+        renewalLimit: Duration = HubPass.defaultRenewalLimit,
+        exchange: @escaping @Sendable (String) async -> Saved? = HubPass.pass
+    ) {
+        self.persists = persists
+        self.renewalLimit = renewalLimit
+        self.exchange = exchange
+    }
 
     nonisolated func use(_ check: @escaping @Sendable () async -> LyricsHub.Check) {
         checkState.withLock { $0 = check }
@@ -284,24 +402,28 @@ actor HubPass {
 
     /// The pass, waiting up to `limit` for one on its way, as the check can't be cancelled it's never awaited past that
     func pass(within limit: Duration) async -> String? {
+        guard !Task.isCancelled else { return nil }
         if let jwt = valid, let saved {
             if Self.renewsEarly(saved, now: .now) { renew() }
             return jwt
         }
         renew()
-        guard let renewal, renewing else { return nil }
+        guard renewing else { return nil }
         let (ended, end) = AsyncStream<Never>.makeStream()
+        let waiterID = nextWaiterID
+        nextWaiterID &+= 1
+        renewalWaiters[waiterID] = end
         let timer = Task {
             try? await Task.sleep(for: limit)
             end.finish()
         }
-        Task {
-            await renewal.value
-            end.finish()
+        defer {
+            timer.cancel()
+            renewalWaiters.removeValue(forKey: waiterID)?.finish()
         }
         // Also ends when the caller is cancelled
         for await _ in ended {}
-        timer.cancel()
+        guard !Task.isCancelled else { return nil }
         if let valid { return valid }
         noteMiss()
         return nil
@@ -337,21 +459,55 @@ actor HubPass {
     }
 
     private func renew() {
+        let now = ContinuousClock.now
+        if let active = renewal {
+            guard now >= renewalDeadline else { return }
+            // Abandon a hung renewal so later songs can start a fresh check
+            renewalID &+= 1
+            active.cancel()
+            renewal = nil
+            wakeWaiters()
+        }
         // Not while the hub is on hold, no pass could be had
-        guard renewal == nil, ContinuousClock.now >= retryAfter,
+        guard now >= retryAfter,
               let check = checkState.withLock({ $0 }), !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
-        renewalDeadline = .now + Self.renewalLimit
+        renewalID &+= 1
+        let id = renewalID
+        let exchange = self.exchange
+        renewalDeadline = now + renewalLimit
         renewal = Task {
             let outcome = await check()
-            let fresh: Saved? = if case .passed(let token) = outcome { await Self.pass(token) } else { nil }
-            renewal = nil
-            if let fresh { store(fresh) } else if outcome != .skipped { retryAfter = .now + Self.backOff }
-            missedUntil.withLock { $0 = $0.map { min($0, .now) } }
+            let fresh: Saved? = if case .passed(let token) = outcome { await exchange(token) } else { nil }
+            finishRenewal(id: id, outcome: outcome, fresh: fresh)
         }
+    }
+
+    private func finishRenewal(id: UInt64, outcome: LyricsHub.Check, fresh: Saved?) {
+        guard id == renewalID else { return }
+        renewal = nil
+        let now = ContinuousClock.now
+        if let fresh {
+            store(fresh)
+            missedUntil.withLock { $0 = $0.map { min($0, now) } }
+        } else if outcome == .skipped {
+            // In-flight lookups started before a background skip stay provisional
+            missedUntil.withLock { $0 = max($0 ?? now, now) }
+        } else {
+            retryAfter = now + Self.backOff
+            missedUntil.withLock { $0 = $0.map { min($0, now) } }
+        }
+        wakeWaiters()
+    }
+
+    private func wakeWaiters() {
+        let waiters = renewalWaiters
+        renewalWaiters.removeAll()
+        for waiter in waiters.values { waiter.finish() }
     }
 
     private func store(_ pass: Saved?) {
         saved = pass
+        guard persists else { return }
         Keychain.set(pass.flatMap { try? JSONEncoder().encode($0) }, for: Self.key)
     }
 

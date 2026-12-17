@@ -24,7 +24,7 @@ enum LRCLIB {
         guard let artist = LyricsMatch.artist(track), let duration = track.duration else { return nil }
         let title = LyricsMatch.title(track.title)
         if let data = try await get("/api/get", ["track_name": title, "artist_name": artist, "duration": String(duration)]) {
-            switch lookup(data, for: track) {
+            switch try lookup(data, for: track) {
             case .lyrics(let found): return found
             case .instrumental: return nil
             case .miss: break
@@ -32,7 +32,7 @@ enum LRCLIB {
         }
         // The exact lookup wants the length to the second, which a record a little off misses
         guard let data = try await get("/api/search", ["track_name": title, "artist_name": artist]) else { return nil }
-        return lyrics(searched: data, for: track)
+        return try lyrics(searched: data, for: track)
     }
 
     /// Whether `lyrics` searches under the names `track` has, with nothing cut, as the hub is sent them
@@ -42,14 +42,14 @@ enum LRCLIB {
     }
 
     /// Distinguishes a matching instrumental from a miss so `/api/get` skips `/api/search`
-    static func lookup(_ data: Data, for track: Track) -> Lookup {
-        guard let json = try? JSON(data: data) else { return .miss }
+    static func lookup(_ data: Data, for track: Track) throws -> Lookup {
+        let json = try LyricsSite.json(data)
         return lookup(json, for: track)
     }
 
     /// The first timed record of the track's song in a search's results, else the first untimed one
-    static func lyrics(searched data: Data, for track: Track) -> Lyrics? {
-        guard let json = try? JSON(data: data) else { return nil }
+    static func lyrics(searched data: Data, for track: Track) throws -> Lyrics? {
+        let json = try LyricsSite.json(data)
         var plain: Lyrics?
         for record in json.array {
             // Once an untimed fallback is in hand, only synced records can improve on it
@@ -65,12 +65,12 @@ enum LRCLIB {
     static func search(title: String, artist: String) async throws -> [LyricsSearch.Result] {
         guard let data = try await LyricsSite.get(host, "/api/search", ["track_name": title, "artist_name": artist.isEmpty ? nil : artist])
         else { return [] }
-        return results(data)
+        return try results(data)
     }
 
     /// Each record with lyrics, in the site's order, the first of any that would list alike
-    static func results(_ data: Data) -> [LyricsSearch.Result] {
-        guard let json = try? JSON(data: data) else { return [] }
+    static func results(_ data: Data) throws -> [LyricsSearch.Result] {
+        let json = try LyricsSite.json(data)
         var listed = Set<Listing>()
         return json.array.compactMap { record in
             guard let id = record["id"].int, let title = record["trackName"].string else { return nil }
@@ -105,8 +105,9 @@ enum LRCLIB {
     static func lyrics(record: String) async throws -> Lyrics? {
         // The path's built from a saved ID, so only digits get in
         guard !record.isEmpty, record.allSatisfy(\.isASCIIDigit),
-              let data = try await LyricsSite.get(host, "/api/get/\(record)"), let json = try? JSON(data: data)
+              let data = try await LyricsSite.get(host, "/api/get/\(record)")
         else { return nil }
+        let json = try LyricsSite.json(data)
         return lyrics(synced: json["syncedLyrics"].string, plain: json["plainLyrics"].string)
     }
 
