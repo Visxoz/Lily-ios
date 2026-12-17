@@ -11,6 +11,30 @@ import AVFoundation
     public let events: AsyncStream<AudioEvent>
     public private(set) var isPlaying = false
 
+    nonisolated package static let progressInterval = Duration.seconds(1)
+    /// A seek can move the next progress update back by a buffer
+    nonisolated package static func progressWindow(at speed: Double) -> Duration {
+        progressInterval + .seconds(PlaybackEngine.bufferSeconds / max(speed, 0.1))
+    }
+
+    /// The engine is already awake to refill the player
+    package var onProgress: (@MainActor @Sendable (String) -> Void)? {
+        didSet {
+            if onProgress == nil {
+                engine.send { $0.progress = nil }
+            } else if oldValue == nil {
+                engine.send { [weak self] engine in
+                    engine.progress = PlaybackEngine.Progress { [weak self] session, id in
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, session == self.session, id == currentID, isPlaying else { return }
+                            onProgress?(id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public var equaliser: (enabled: Bool, gains: [Float]) = (false, Array(repeating: 0, count: EqualiserBands.frequencies.count)) {
         didSet {
             guard equaliser.enabled != oldValue.enabled || equaliser.gains != oldValue.gains else { return }
@@ -233,14 +257,21 @@ import AVFoundation
         engine.send { $0.resume() }
     }
 
-    /// Pass `keepingOutput` for a change of song: a running output keeps the app awake in the background until the
-    /// next one plays. Otherwise the output stops after a while, so the device can sleep.
+    /// A running output keeps iOS awake while the next song opens
     public func stop(keepingOutput: Bool = false) {
+        stop(output: keepingOutput ? .changingSong : .drain)
+    }
+
+    package enum OutputHold: Sendable {
+        case changingSong, waitingForMusic, drain
+    }
+
+    package func stop(output: OutputHold) {
         session += 1
         currentID = nil
         isPlaying = false
         let session = session
-        engine.send { $0.stop(session: session, keepingOutput: keepingOutput) }
+        engine.send { $0.stop(session: session, output: output) }
     }
 
     /// For a media services reset, which takes the old graph with it. Mute, sound settings and speed carry over.

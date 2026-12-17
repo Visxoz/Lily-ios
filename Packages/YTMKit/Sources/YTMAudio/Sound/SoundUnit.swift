@@ -1,5 +1,6 @@
+import Accelerate
 import AVFoundation
-import os
+import Synchronization
 
 /// After the mixer, as Windows runs them in the device callback, so a change is heard at once rather than after
 /// the few seconds already scheduled. In-process, so offline renders in tests run it too.
@@ -15,12 +16,8 @@ final class SoundUnit: AUAudioUnit {
         return description
     }()
 
-    /// Allocated once for the unit's life, as the engine stops and starts again around it and the filters' state
-    /// carries on through that, as on Windows.
-    private let render = UnsafeMutablePointer<Render>.allocate(capacity: 1)
-    /// What the engine last asked for, taken up by the render thread whenever the lock is free, so it never waits.
-    private let pending = UnsafeMutablePointer<Pending>.allocate(capacity: 1)
-    private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+    private let storage = RenderStorage()
+    private let controls = Controls()
     private let input: AUAudioUnitBus
     private let output: AUAudioUnitBus
     private lazy var inputArray = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: [input])
@@ -41,27 +38,57 @@ final class SoundUnit: AUAudioUnit {
         var level: Float = 1
         /// Bumped by a seek or a load, as Windows resets its output then.
         var resets: UInt64 = 0
-        /// Bumped on every change so the render thread skips taking unchanged settings
-        var revision: UInt64 = 1
+    }
+
+    private final class Controls: Sendable {
+        let pending = Mutex(Pending())
+        let changed = Atomic(true)
+
+        func take() -> Pending? {
+            // Leave the lock alone during steady playback, retry a busy one on the next pull
+            guard changed.load(ordering: .acquiring) else { return nil }
+            return pending.withLockIfAvailable { value in
+                changed.store(false, ordering: .relaxed)
+                return value
+            }
+        }
+    }
+
+    /// The block can outlive the unit, keep its buffers with it and through engine restarts
+    private final class RenderStorage {
+        let render = UnsafeMutablePointer<Render>.allocate(capacity: 1)
+
+        init() {
+            render.initialize(to: Render())
+        }
+
+        deinit {
+            render.pointee.samples?.deallocate()
+            render.pointee.limiter.deallocate()
+            free(render.pointee.pulled.unsafeMutablePointer)
+            render.deinitialize(count: 1)
+            render.deallocate()
+        }
     }
 
     /// The render thread's own, written elsewhere only while the unit is not rendering
     private struct Render {
         var rate = 0.0
         var resets: UInt64 = 0
-        var revision: UInt64 = 0
         var equaliser = Equaliser()
         var stereo = Stereo()
         var fade = PauseFade()
         /// False until the first take, which starts the fade where it's headed.
         var settled = false
         var limiter = Limiter()
+        var quiet = false
         /// The input is pulled into these, one channel after the other, `capacity` frames each.
         var samples: UnsafeMutablePointer<Float>?
         var capacity = 0
         let pulled = AudioBufferList.allocate(maximumBuffers: 2)
 
         mutating func take(_ wanted: Pending) {
+            quiet = false
             equaliser.target = wanted.equaliser
             (stereo.crossfeed, stereo.widen, stereo.mono, stereo.balance) = (wanted.crossfeed, wanted.widen, wanted.mono, wanted.balance)
             fade.target = wanted.paused ? 0 : wanted.level.squareRoot()
@@ -80,12 +107,14 @@ final class SoundUnit: AUAudioUnit {
             }
         }
 
-        mutating func process(_ left: UnsafeMutableBufferPointer<Float>, _ right: UnsafeMutableBufferPointer<Float>) {
+        mutating func process(_ left: UnsafeMutableBufferPointer<Float>, _ right: UnsafeMutableBufferPointer<Float>, silent: Bool) {
             equaliser.process(left, right, rate: rate)
             stereo.process(left, right, rate: rate)
             fade.process(left, right, rate: rate)
             // Last, after the boost, the equaliser and a crossfade's sum.
             limiter.process(left, right)
+            // The last sound may have left in this pull. Only the next one can skip the effects.
+            quiet = silent && fade.value == fade.target && equaliser.settledOnSilence && stereo.settledOnSilence && limiter.settledOnSilence
         }
     }
 
@@ -95,36 +124,18 @@ final class SoundUnit: AUAudioUnit {
         }
         input = try AUAudioUnitBus(format: format)
         output = try AUAudioUnitBus(format: format)
-        render.initialize(to: Render())
-        pending.initialize(to: Pending())
-        lock.initialize(to: os_unfair_lock())
         try super.init(componentDescription: componentDescription, options: options)
     }
 
-    deinit {
-        render.pointee.samples?.deallocate()
-        render.pointee.limiter.deallocate()
-        free(render.pointee.pulled.unsafeMutablePointer)
-        render.deinitialize(count: 1)
-        render.deallocate()
-        pending.deinitialize(count: 1)
-        pending.deallocate()
-        lock.deinitialize(count: 1)
-        lock.deallocate()
-    }
-
     var wanted: Pending {
-        os_unfair_lock_lock(lock)
-        defer { os_unfair_lock_unlock(lock) }
-        return pending.pointee
+        controls.pending.withLock { $0 }
     }
 
     func change(_ body: (inout Pending) -> Void) {
-        os_unfair_lock_lock(lock)
-        defer { os_unfair_lock_unlock(lock) }
-        let next = pending.pointee.revision &+ 1
-        body(&pending.pointee)
-        pending.pointee.revision = next
+        controls.pending.withLock { pending in
+            body(&pending)
+            controls.changed.store(true, ordering: .releasing)
+        }
     }
 
     override var inputBusses: AUAudioUnitBusArray { inputArray }
@@ -132,6 +143,7 @@ final class SoundUnit: AUAudioUnit {
 
     override func allocateRenderResources() throws {
         try super.allocateRenderResources()
+        let render = storage.render
         let frames = Int(maximumFramesToRender)
         if frames > render.pointee.capacity {
             render.pointee.samples?.deallocate()
@@ -139,67 +151,79 @@ final class SoundUnit: AUAudioUnit {
             render.pointee.capacity = frames
         }
         render.pointee.rate = output.format.sampleRate
+        render.pointee.quiet = false
         render.pointee.limiter.prepare(rate: output.format.sampleRate)
     }
 
     override var internalRenderBlock: AUInternalRenderBlock {
-        let (render, pending, lock) = (render, pending, lock)
-        return { _, timestamp, frameCount, _, outputData, _, pullInput in
+        let (storage, controls) = (storage, controls)
+        return { actions, timestamp, frameCount, _, outputData, _, pullInput in
             guard let pullInput else { return kAudioUnitErr_NoConnection }
             let frames = Int(frameCount)
             guard frames > 0 else { return noErr }
+            let render = storage.render
             let capacity = render.pointee.capacity
             guard frames <= capacity, let samples = render.pointee.samples else { return kAudioUnitErr_TooManyFramesToProcess }
             let pulled = render.pointee.pulled
             let out = UnsafeMutableAudioBufferListPointer(outputData)
             let bytes = frameCount * 4
-            let distinctOutputs = out.count < 2 || out[0].mData != out[1].mData
-            for index in pulled.indices {
-                let scratch = UnsafeMutableRawPointer(samples + index * capacity)
-                let canAlias = distinctOutputs && index < out.count && out[index].mData != nil && out[index].mDataByteSize >= bytes
-                pulled[index] = AudioBuffer(
-                    mNumberChannels: 1, mDataByteSize: bytes, mData: canAlias ? out[index].mData : scratch
-                )
-            }
+            guard out.count == 2,
+                  out[0].mData == nil || out[0].mDataByteSize >= bytes,
+                  out[1].mData == nil || out[1].mDataByteSize >= bytes else { return kAudio_ParamError }
+            let left = out[0].mData ?? UnsafeMutableRawPointer(samples)
+            let right = out[1].mData ?? UnsafeMutableRawPointer(samples + capacity)
+            guard left != right else { return kAudio_ParamError }
+            // Pull straight into the host's buffers, lending ours wherever it left one blank
+            let leftBuffer = AudioBuffer(mNumberChannels: 1, mDataByteSize: bytes, mData: left)
+            let rightBuffer = AudioBuffer(mNumberChannels: 1, mDataByteSize: bytes, mData: right)
+            pulled.unsafeMutablePointer.pointee.mNumberBuffers = 2
+            pulled[0] = leftBuffer
+            pulled[1] = rightBuffer
             var flags = AudioUnitRenderActionFlags()
             let status = pullInput(&flags, timestamp, frameCount, 0, pulled.unsafeMutablePointer)
             guard status == noErr else { return status }
-            // Upstream usually renders straight into outputData, only copy when pointers differ or outputData had no buffer
-            for index in out.indices where index < pulled.count {
-                let copiedBytes = min(Int(pulled[index].mDataByteSize), Int(bytes))
-                let scratch = UnsafeMutableRawPointer(samples + index * capacity)
-                if let into = out[index].mData, let from = pulled[index].mData {
-                    let limit = min(copiedBytes, Int(out[index].mDataByteSize))
-                    if into != from {
-                        into.copyMemory(from: from, byteCount: limit)
-                    }
-                    out[index].mDataByteSize = UInt32(limit)
-                } else if out[index].mData == nil {
-                    // Never mutate upstream-owned memory in place if pullInput swapped in its own pointer
-                    if let from = pulled[index].mData, from != scratch {
-                        scratch.copyMemory(from: from, byteCount: copiedBytes)
-                    }
-                    out[index].mData = scratch
-                    out[index].mDataByteSize = UInt32(copiedBytes)
+            let silent = flags.contains(.unitRenderAction_OutputIsSilence)
+            if silent {
+                memset(left, 0, Int(bytes))
+                memset(right, 0, Int(bytes))
+            } else {
+                // Upstream may hand back its own memory, the filters can't write there
+                guard pulled.count == 2, let l = pulled[0].mData, let r = pulled[1].mData,
+                      pulled[0].mDataByteSize >= bytes, pulled[1].mDataByteSize >= bytes else { return kAudio_ParamError }
+                if l != left || r != right {
+                    SoundUnit.copyInput(l, r, to: left, right, frames: frames)
                 }
             }
-            if os_unfair_lock_trylock(lock) {
-                let revision = pending.pointee.revision
-                if revision != render.pointee.revision {
-                    let wanted = pending.pointee
-                    os_unfair_lock_unlock(lock)
-                    render.pointee.revision = revision
-                    render.pointee.take(wanted)
-                } else {
-                    os_unfair_lock_unlock(lock)
-                }
+            out[0] = leftBuffer
+            out[1] = rightBuffer
+            if let wanted = controls.take() { render.pointee.take(wanted) }
+            if silent, render.pointee.quiet {
+                actions.pointee.insert(.unitRenderAction_OutputIsSilence)
+                return noErr
             }
-            guard out.count == 2, let left = out[0].mData, let right = out[1].mData else { return noErr }
+            actions.pointee.remove(.unitRenderAction_OutputIsSilence)
             render.pointee.process(
                 UnsafeMutableBufferPointer(start: left.assumingMemoryBound(to: Float.self), count: frames),
-                UnsafeMutableBufferPointer(start: right.assumingMemoryBound(to: Float.self), count: frames)
+                UnsafeMutableBufferPointer(start: right.assumingMemoryBound(to: Float.self), count: frames),
+                silent: silent
             )
             return noErr
         }
+    }
+
+    private static func copyInput(
+        _ l: UnsafeMutableRawPointer, _ r: UnsafeMutableRawPointer,
+        to left: UnsafeMutableRawPointer, _ right: UnsafeMutableRawPointer, frames: Int
+    ) {
+        // A channel remap can hand our own buffers back in the opposite order
+        if r == left, l == right {
+            vDSP_vswap(left.assumingMemoryBound(to: Float.self), 1, right.assumingMemoryBound(to: Float.self), 1, vDSP_Length(frames))
+            return
+        }
+        let bytes = frames * MemoryLayout<Float>.stride
+        // Read a shared source before the other copy overwrites it
+        if r == left { right.copyMemory(from: r, byteCount: bytes) }
+        if l != left { left.copyMemory(from: l, byteCount: bytes) }
+        if r != right, r != left { right.copyMemory(from: r, byteCount: bytes) }
     }
 }

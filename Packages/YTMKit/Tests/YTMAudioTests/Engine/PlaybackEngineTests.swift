@@ -295,11 +295,11 @@ struct PlaybackEngineTests {
     }
 
     @Test func normalisationTurnedOffReachesTheItemPlaying() async throws {
-        let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 288_000), loudnessDB: -6)
+        let (playback, file, item) = try OfflinePlayback.single(Fixtures.signal(frames: 384_000), loudnessDB: -6)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.heard(seconds: 0.25)
         playback.engine.send { $0.normalise = nil }
-        let output = before + (await playback.render(seconds: 5.5))
+        let output = before + (await playback.render(seconds: 7.0))
         let decoded = try DecodableFile(file).decode()
         let gain = pow(10, Float(-6) / 20)
         // What was scheduled plays as it was, at least the few seconds the
@@ -351,7 +351,7 @@ struct PlaybackEngineTests {
             try await Task.sleep(for: .milliseconds(1))
         }
         // A skip to the queued item, the engine stops, then plays it.
-        playback.engine.send { $0.stop(session: 2, keepingOutput: true) }
+        playback.engine.send { $0.stop(session: 2, output: .changingSong) }
         playback.engine.send { $0.play(next, from: 0, paused: false, session: 3) }
         let output = await playback.heard(seconds: 0.5)
         while await playback.state({ $0.clock.buffered }) < 1 {
@@ -387,7 +387,7 @@ struct PlaybackEngineTests {
         let stillRunning = await playback.state { engine -> Bool in
             engine.prepareIdleAfter = .milliseconds(30)
             engine.prepare()
-            engine.stop(session: 1, keepingOutput: true)
+            engine.stop(session: 1, output: .changingSong)
             engine.prepare()
             return engine.graph.engine.isRunning
         }
@@ -403,16 +403,14 @@ struct PlaybackEngineTests {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 96_000))
         await playback.state { engine in
             engine.prepareIdleAfter = .milliseconds(60)
-            // Wide enough that a 90 ms sleep never overshoots the ramp on a busy CI runner
             engine.pauseRamp = .milliseconds(800)
             engine.prepare()
+            engine.play(item, from: 0, paused: false, session: 1)
         }
-        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         _ = await playback.render(seconds: 0.1)
-        playback.engine.send { $0.pause() }
         // Past the stale prepare timer, still inside pause's ramp
-        try await Task.sleep(for: .milliseconds(90))
-        #expect(await playback.state { $0.graph.engine.isRunning }, "stale prepare timer left pause's ramp alone")
+        let running = await playback.outputRunning(after: .milliseconds(90)) { $0.pause() }
+        #expect(running, "stale prepare timer left pause's ramp alone")
         for _ in 0..<1_000 {
             guard await playback.state({ $0.graph.engine.isRunning }) else { break }
             try await Task.sleep(for: .milliseconds(2))

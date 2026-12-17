@@ -230,5 +230,22 @@ struct LimiterTests {
         Fixtures.stereo(&zL, &zR) { zeroDelay.process($0, $1) }
         #expect(zL[0] == 0 && zL[1] == 0 && zL[2] == 0 && zL[3] == 0.25)
         #expect(zR[0] == 0.25 && zR[1] == 0 && zR[2] == 0 && zR[3] == -0.25)
+
+        // `settledOnSilence` reads the live delay rings after `delay()` swaps pointers, ignoring old scratch data.
+        var silent = self.limiter()
+        defer { silent.deallocate() }
+        var tone = [Float](repeating: 0.5, count: 512)
+        Fixtures.mono(&tone) { silent.process($0, $1) }
+        #expect(!silent.settledOnSilence)
+        var zeros = [Float](repeating: 0, count: held)
+        Fixtures.mono(&zeros) { silent.process($0, $1) }
+        #expect(silent.settledOnSilence)
+
+        // After a peak over the ceiling, `settledOnSilence` stays false until the release finishes.
+        var peak = [Float](repeating: 2, count: 16)
+        Fixtures.mono(&peak) { silent.process($0, $1) }
+        var shortZero = [Float](repeating: 0, count: held)
+        Fixtures.mono(&shortZero) { silent.process($0, $1) }
+        #expect(!silent.settledOnSilence)
     }
 }

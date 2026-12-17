@@ -62,6 +62,25 @@ struct Limiter {
     private var ringAt = 0
     private var frame: UInt32 = 0
 
+    var settledOnSilence: Bool {
+        guard lowCount == 0, sincePeak >= gains.count else { return false }
+        guard held > 0, let rL = ringLeft, let rR = ringRight else { return true }
+        let rawL = UnsafeRawPointer(rL)
+        let rawR = UnsafeRawPointer(rR)
+        var i = 0
+        while i + 4 <= held {
+            let vL = rawL.loadUnaligned(fromByteOffset: i &* 4, as: SIMD4<Float>.self)
+            let vR = rawR.loadUnaligned(fromByteOffset: i &* 4, as: SIMD4<Float>.self)
+            if any((vL .!= 0) .| (vR .!= 0)) { return false }
+            i += 4
+        }
+        while i < held {
+            if rL[i] != 0 || rR[i] != 0 { return false }
+            i += 1
+        }
+        return true
+    }
+
     /// Frames each sample is held back at `rate`, one short of the lookahead window.
     static func delay(rate: Double) -> Int {
         max(Int((lookaheadSeconds * rate).rounded()), 1) - 1

@@ -15,6 +15,8 @@ final class AudioGraph {
     private var silenced = false
     private(set) var speed = 1.0
     private var reverbPreset: AVAudioUnitReverbPreset?
+    private var equalising = false
+    private var flattenedAt: ContinuousClock.Instant?
     /// 0 dry to 1, with 0.5 the preset's own mix
     private var reverbMix: Float = 0.5
 
@@ -121,6 +123,9 @@ final class AudioGraph {
     /// Glides to the new gains; off, it glides to flat and rings out before resting.
     func setEqualiser(enabled: Bool, gains: [Float]) {
         let gains = enabled ? EqualiserBands.clamped(gains) : EqualiserBands.Gains(repeating: 0)
+        let active = gains.indices.contains { gains[$0] != 0 }
+        if equalising && !active { flattenedAt = .now }
+        equalising = active
         unit?.change { $0.equaliser = gains }
     }
 
@@ -189,6 +194,14 @@ final class AudioGraph {
     private func rewire(resetting node: AVAudioNode?) {
         engine.stop()
         node?.reset()
+        if speed == 1, let timePitch = timePitchNode {
+            engine.detach(timePitch)
+            timePitchNode = nil
+        }
+        if reverbPreset == nil, let reverb = reverbNode {
+            engine.detach(reverb)
+            reverbNode = nil
+        }
         connectOutput()
     }
 
@@ -212,6 +225,8 @@ final class AudioGraph {
     func adoptSettings(of old: AudioGraph) {
         setSilenced(old.silenced)
         if let wanted = old.unit?.wanted { unit?.change { $0 = wanted } }
+        equalising = old.equalising
+        flattenedAt = old.flattenedAt
         _ = setSpeed(old.speed)
         reverbMix = old.reverbMix
         _ = setReverb(old.reverbPreset)
@@ -234,6 +249,21 @@ final class AudioGraph {
         }
         guard let last = player.lastRenderTime else { return 0 }
         return Double(engine.manualRenderingSampleTime - last.sampleTime) / last.sampleRate
+    }
+
+    /// A 31 Hz band at full boost takes nearly half a second to die away
+    static let equaliserTail = 0.5
+    /// Bounded tail for an active reverb so the hardware output stops instead of waiting out the 30 s idle cap
+    static let reverbTail = 5.0
+
+    var drainDelay: DispatchTimeInterval? {
+        let ringing = equalising || flattenedAt.map { .now - $0 < .seconds(Self.equaliserTail) } == true
+        let reverb = reverbPreset != nil && reverbMix > 0 ? Self.reverbTail : 0
+        // The device can have a buffer in hand and another on its way
+        let delay = player.outputPresentationLatency + 2 * renderSeconds + held / speed + Limiter.lookaheadSeconds
+            + (ringing ? Self.equaliserTail : 0) + reverb
+        guard (0...30).contains(delay) else { return nil }
+        return .milliseconds(Int((delay * 1_000).rounded(.up)) + 50)
     }
 
     private static func audioUnit(of node: AVAudioUnit) -> AUAudioUnit {

@@ -18,8 +18,8 @@ actor PlaybackEngine {
     nonisolated let queue = DispatchSerialQueue(label: "Lily.audio", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    static let bufferSeconds = 0.5
-    static let aheadSeconds = 3.5
+    static let bufferSeconds = 1.0
+    static let aheadSeconds = 4.0
     /// Slack past the pause fade and the device's buffers before the output stops.
     static let pauseRamp = DispatchTimeInterval.milliseconds(50)
     /// After this long with nothing playing, the output stops so the device can sleep.
@@ -37,6 +37,7 @@ actor PlaybackEngine {
     private nonisolated let cacheIndex: AudioCache.Index
     let source: any ByteSource
     let events: AsyncStream<Stamped>.Continuation
+    var progress: Progress?
     private var observers: [any NSObjectProtocol] = []
 
     var session: UInt64 = 0
@@ -88,6 +89,8 @@ actor PlaybackEngine {
     }
     /// Still sounding while the item skipped to opens
     var skippedFrom: Track?
+    /// Bumped on every blended skip/seek so stale timers cannot cut a newer skip
+    var skipToken: UInt64 = 0
     /// The item heard has ended, and the next is still opening.
     var awaitingNext = false
     /// The A-B loop in song seconds, which holds off any fade or next
@@ -97,14 +100,16 @@ actor PlaybackEngine {
 
     /// Oldest first.
     var scheduled: [Scheduled] = []
-    /// Rendered full-size buffers kept for reuse so playback avoids 192 KB VM churn twice a second
+    /// Rendered full-size buffers kept for reuse so playback avoids 384 KB VM churn every second
     var bufferPool: [AVAudioPCMBuffer] = []
-    static let maxPooledBuffers = 8
+    static let maxPooledBuffers = 5
     var aheadFrames = 0
     /// Frames scheduled since the player last started, its timeline.
     var playerFrames: Int64 = 0
     /// Bumped as the player or the output stops, so completions of its old buffers are ignored.
-    var generation = 0
+    var generation = 0 {
+        didSet { cancelIdleStop() }
+    }
     var playerRunning = false
     /// The next buffer's fade-in seconds
     var fadeInNext: Double? = PlaybackEngine.fadeInSeconds
@@ -121,8 +126,10 @@ actor PlaybackEngine {
     /// Bumped by every pause and resume, so a stale delayed stop does nothing.
     var pauseToken = 0
     var pauseRamp = PlaybackEngine.pauseRamp
-    var idleAfter = PlaybackEngine.idleAfter
+    private var idleStop: (any DispatchSourceTimer)?
     var prepareIdleAfter = PlaybackEngine.prepareIdleAfter
+    /// Safety-net sleep after `.finished` if the caller never follows up with `play()` or `stop()`
+    var finishGrace = PlaybackEngine.idleAfter
 
     struct Scheduled {
         let track: Track
@@ -204,10 +211,7 @@ actor PlaybackEngine {
         // As a pause does, so iOS stops counting a song loaded paused as playing.
         if paused { stopOutput() }
         guard let track = open(item, at: seconds, announcingStart: true) else {
-            if !paused {
-                graph.setSilenced(true)
-                if graph.engine.isRunning { stopOutputWhenIdle(after: prepareIdleAfter) }
-            }
+            failOpen()
             return
         }
         // Sent after the download's first job, so the output wakes while the first range is in flight, not after it.
@@ -318,9 +322,21 @@ actor PlaybackEngine {
         updateBuffering()
     }
 
+    /// Tidies up after `open` fails before a track sounds, leaving a warm output silent until idle.
+    func failOpen() {
+        clock.hold()
+        describeHeard()
+        updateBuffering()
+        if !paused {
+            graph.setSilenced(true)
+            if graph.engine.isRunning { stopOutputWhenIdle(after: prepareIdleAfter) }
+        }
+    }
+
     func resume() {
         paused = false
         pauseToken += 1
+        if heard != nil { cancelIdleStop() }
         graph.setPaused(false)
         if heard != nil, !graph.engine.isRunning {
             // The output stopped while paused, idle or interrupted and took the player's schedule with it, so it is
@@ -330,19 +346,31 @@ actor PlaybackEngine {
             _ = graph.start()
         } else if !scheduled.isEmpty, !playerRunning {
             startPlayer()
+        } else if heard != nil {
+            if scheduled.isEmpty, playerRunning {
+                resetPlayer()
+                clock.hold()
+            } else if skippedFrom == nil, let following = scheduled.first, following.track !== heard {
+                crossed(into: following.track, first: following.first)
+            }
+            pinClock()
+            fill()
         }
         updateBuffering()
     }
 
-    /// `keepingOutput` for a change of song: a stopped output lets iOS suspend the app in the background while it
-    /// fetches that song.
-    func stop(session: UInt64, keepingOutput: Bool = false) {
+    func stop(session: UInt64, output: AudioPlayer.OutputHold = .drain) {
         self.session = session
+        pauseToken += 1
         clear()
         clock.pin(0, since: nil)
         describeHeard()
         updateBuffering()
-        if !keepingOutput { stopOutputWhenIdle() }
+        switch output {
+        case .changingSong: break
+        case .waitingForMusic: stopOutputWhenIdle()
+        case .drain: stopOutputWhenIdle(after: graph.drainDelay)
+        }
     }
 
     func setLevel(_ level: Float) {
@@ -435,6 +463,7 @@ actor PlaybackEngine {
     }
 
     func shutDown() {
+        cancelIdleStop()
         beatPrepareTask?.cancel()
         beatPrepareTask = nil
         beatPreparationPending = false
@@ -485,18 +514,43 @@ actor PlaybackEngine {
         seek(to: clock.position(), session: session)
     }
 
+    private func cancelIdleStop() {
+        idleStop?.cancel()
+        idleStop = nil
+    }
+
     func stopOutputWhenIdle(after delay: DispatchTimeInterval? = nil) {
-        let generation = generation
+        cancelIdleStop()
+        guard graph.engine.isRunning else {
+            if heard == nil { releaseIdleModels() }
+            return
+        }
+        // A fresh schedule cancels this at source so a quick skip leaves no wake behind
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        idleStop = timer
         let pauseToken = pauseToken
-        queue.asyncAfter(deadline: .now() + (delay ?? idleAfter)) { [weak self] in
-            guard let self else { return }
-            self.assumeIsolated { engine in
-                guard engine.generation == generation,
-                      engine.heard == nil || (engine.paused && engine.pauseToken == pauseToken)
-                else { return }
+        timer.setEventHandler { [weak self] in
+            self?.assumeIsolated { engine in
+                engine.cancelIdleStop()
+                guard engine.heard == nil || (engine.paused && engine.pauseToken == pauseToken) else { return }
                 engine.stopOutput()
                 if engine.heard == nil { engine.releaseIdleModels() }
             }
+        }
+        let wait = delay ?? Self.idleAfter
+        let leeway: DispatchTimeInterval = Self.seconds(of: wait) >= 5 ? .seconds(1) : .milliseconds(20)
+        timer.schedule(deadline: .now() + wait, leeway: leeway)
+        timer.activate()
+    }
+
+    private static func seconds(of interval: DispatchTimeInterval) -> Double {
+        switch interval {
+        case .seconds(let n): Double(n)
+        case .milliseconds(let n): Double(n) / 1_000
+        case .microseconds(let n): Double(n) / 1_000_000
+        case .nanoseconds(let n): Double(n) / 1_000_000_000
+        case .never: .infinity
+        @unknown default: 0
         }
     }
 
@@ -515,6 +569,7 @@ actor PlaybackEngine {
         generation += 1
         playerRunning = false
         clock.hold()
+        bufferPool.removeAll()
         // iOS wakes the app after a call only for an output it stopped itself
         if !unlessInterrupted || graph.engine.isRunning { graph.engine.stop() }
     }

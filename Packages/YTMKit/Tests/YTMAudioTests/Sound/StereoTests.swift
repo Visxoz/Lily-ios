@@ -98,4 +98,19 @@ struct StereoTests {
         Fixtures.stereo(&left, &right) { stereo.process($0, $1, rate: 48_000) }
         #expect(left == music.0 && right == music.1, "idle again once ramped out")
     }
+
+    @Test func monoFastPathWithCrossfeedAndWideningStillSumsTheSidesAndSettlesOnSilence() {
+        var stereo = Stereo()
+        stereo.crossfeed = 0.373_3
+        stereo.widen = true
+        stereo.mono = true
+        let settled = run(&stereo, (0.6, -0.2))
+        #expect(abs(settled[0] - 0.2) < 1e-6 && abs(settled[1] - 0.2) < 1e-6)
+        #expect(stereo.settledOnSilence, "lows stay zero on the mono fast path")
+
+        stereo.balance = -1
+        let panned = run(&stereo, (0.6, -0.2))
+        let root2 = Float(2).squareRoot()
+        #expect(abs(panned[0] - 0.2 * root2) < 1e-6 && panned[1] == 0)
+    }
 }

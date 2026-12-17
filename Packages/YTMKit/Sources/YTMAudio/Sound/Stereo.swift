@@ -29,6 +29,12 @@ struct Stereo {
     private var pole: Float = 0
     private var rate = 0.0
 
+    private var target: (feed: Float, widen: Float, mono: Float, balance: Float) {
+        (crossfeed, widen ? 1 : 0, mono ? 1 : 0, balance)
+    }
+
+    var settledOnSilence: Bool { now == target && lows == .zero }
+
     mutating func reset() {
         lows = .zero
     }
@@ -36,7 +42,7 @@ struct Stereo {
     mutating func process(_ left: UnsafeMutableBufferPointer<Float>, _ right: UnsafeMutableBufferPointer<Float>, rate: Double) {
         let frames = min(left.count, right.count)
         guard frames > 0 else { return }
-        let target = (feed: crossfeed, widen: Float(widen ? 1 : 0), mono: Float(mono ? 1 : 0), balance: balance)
+        let target = self.target
         let ramping = now != target
         if rate == 0 || (!ramping && target == (0, 0, 0, 0)) {
             lows = .zero
@@ -91,12 +97,13 @@ struct Stereo {
             lows = .zero
             return
         }
-        if now.feed == 0, now.widen == 0 {
+        if (now.feed == 0 && now.widen == 0) || now.mono == 1 {
             lows = .zero
             if now.mono == 0 {
                 Self.scale(l, by: gains.left, frames: frames)
                 Self.scale(r, by: gains.right, frames: frames)
             } else {
+                // Crossfeed and widening cancel in mono since (sL + shift) + (sR - shift) == sL + sR
                 var half: Float = 0.5
                 vDSP_vasm(l, 1, r, 1, &half, l, 1, vDSP_Length(frames))
                 if gains.left == gains.right {
@@ -116,8 +123,6 @@ struct Stereo {
         let pole = self.pole
         let feed = now.feed
         let widenGain = now.widen * Self.widen
-        let monoHalf = now.mono * 0.5
-        let hasMono = now.mono != 0
         let hasBalance = now.balance != 0
         let (gL, gR) = gains
         var lows = self.lows
@@ -131,13 +136,8 @@ struct Stereo {
                 // Both sides move by the same amount, so a centred sound is kept, lows across and highs apart
                 var shift = feed * (lows.y - lows.x)
                 if widenGain != 0 { shift += widenGain * ((sL - lows.x) - (sR - lows.y)) }
-                var outL = sL + shift
-                var outR = sR - shift
-                if hasMono {
-                    let m = monoHalf * (outR - outL)
-                    outL += m
-                    outR -= m
-                }
+                let outL = sL + shift
+                let outR = sR - shift
                 l[frame] = hasBalance ? outL * gL : outL
                 r[frame] = hasBalance ? outR * gR : outR
             }

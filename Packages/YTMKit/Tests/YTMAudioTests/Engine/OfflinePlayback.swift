@@ -125,6 +125,19 @@ final class OfflinePlayback: Sendable {
         }
     }
 
+    /// Check alongside the engine's timers. A busy test runner can wake after both deadlines.
+    func outputRunning(after delay: DispatchTimeInterval, performing action: @escaping @Sendable (isolated PlaybackEngine) -> Void) async -> Bool {
+        let engine = engine
+        return await withCheckedContinuation { result in
+            engine.send { player in
+                action(player)
+                engine.queue.asyncAfter(deadline: .now() + delay) {
+                    result.resume(returning: engine.assumeIsolated { $0.graph.engine.isRunning })
+                }
+            }
+        }
+    }
+
     /// The left channel of `seconds` rendered.
     func render(seconds: Double) async -> [Float] {
         await render(seconds: seconds, stereo: false).left

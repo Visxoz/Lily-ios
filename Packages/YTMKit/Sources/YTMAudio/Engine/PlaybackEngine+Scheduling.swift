@@ -1,6 +1,19 @@
 import AVFoundation
 
 extension PlaybackEngine {
+    /// Allow for a short last buffer or a late callback, without sending a burst after a stall
+    struct Progress {
+        var next = ContinuousClock.now + AudioPlayer.progressInterval
+        let send: @Sendable (UInt64, String) -> Void
+
+        mutating func rendered(session: UInt64, id: String, at now: ContinuousClock.Instant = .now) {
+            let slack = Duration.milliseconds(200)
+            guard now + slack >= next else { return }
+            next = max(next, now - slack) + AudioPlayer.progressInterval
+            send(session, id)
+        }
+    }
+
     func fill() {
         guard settleSkip() else { return }
         // Paused with the output stopped, `resume` remakes the schedule, so one buffer announces the start
@@ -323,15 +336,23 @@ extension PlaybackEngine {
         let done = scheduled.removeFirst()
         recycleBuffer(done.buffer)
         aheadFrames -= done.frames
+        // Paused, the player still runs silently till its stop; reset only if the schedule ran dry.
+        guard !paused else {
+            if scheduled.isEmpty, playerRunning {
+                resetPlayer()
+                clock.hold()
+            }
+            return
+        }
         if let following = scheduled.first, following.track !== done.track {
             crossed(into: following.track, first: following.first)
         }
-        // Paused, the player still runs silently till its stop, and a pin then would move resume past the fade
-        if !paused { pinClock() }
+        pinClock()
+        if heard === done.track { progress?.rendered(session: session, id: done.track.item.id) }
         fill()
     }
 
-    private func crossed(into track: Track, first: Int64) {
+    func crossed(into track: Track, first: Int64) {
         heard = track
         if let rate = track.sampleRate {
             clock.pin(Double(first) / rate, since: nil)
@@ -395,6 +416,8 @@ extension PlaybackEngine {
         resetPlayer()
         if track.hasSounded {
             emit(.finished)
+            // Keep output alive for the caller's next play() or stop(), while still sleeping if `.finished` goes unanswered
+            stopOutputWhenIdle(after: finishGrace)
         } else {
             emit(.failed(id: track.item.id, message: AudioFailure.silent.message, fromCopy: track.loader.playsCopy))
             stopOutputWhenIdle()

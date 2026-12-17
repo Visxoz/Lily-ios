@@ -28,7 +28,7 @@ struct EqualiserTests {
         }
     }
 
-    private func memory(_ eq: Equaliser) -> [Float] {
+    private func memory(_ eq: Equaliser) -> [SIMD2<Float>] {
         eq.memory.indices.map { eq.memory[$0] }
     }
 
@@ -41,6 +41,19 @@ struct EqualiserTests {
         eq.target = EqualiserBands.clamped(flat)
         Fixtures.stereo(&left, &right) { eq.process($0, $1, rate: 48_000) }
         #expect(left == music.0 && right == music.1, "flat runs no filters")
+    }
+
+    @Test func theLowestBandRingsOutBeforeTheOutputSleeps() {
+        for rate in [44_100, 48_000, 96_000, 192_000] {
+            var eq = Equaliser()
+            eq.target = EqualiserBands.clamped([EqualiserBands.maxGain])
+            let tail = Int(AudioGraph.equaliserTail * Double(rate))
+            var samples = tone(31, rate: Double(rate), frames: rate, level: 1)
+            samples += [Float](repeating: 0, count: tail + rate / 10)
+            process(&eq, &samples, from: 0, to: samples.count, by: 512, rate: Double(rate))
+            #expect(peak(samples[(rate + rate / 16)..<(rate + rate / 10)]) > 0.01)
+            #expect(peak(samples[(rate + tail)...]) < 0.000001)
+        }
     }
 
     @Test func boostsLeaveHeadroom() {
@@ -122,13 +135,13 @@ struct EqualiserTests {
         process(&eq, &samples)
         eq.target = EqualiserBands.clamped(flat)
         process(&eq, &samples, 0..<32)
-        #expect(eq.memory[0] != 0, "still gliding")
+        #expect(eq.memory[0] != .zero, "still gliding")
         // Arriving, then ringing out.
         process(&eq, &samples)
         process(&eq, &samples)
         var untouched: [Float] = [0.5, 0.5, 0.5, 0.5]
         process(&eq, &untouched)
-        #expect(memory(eq).allSatisfy { $0 == 0 }, "leaves the filters at rest")
+        #expect(memory(eq).allSatisfy { $0 == .zero }, "leaves the filters at rest")
         #expect(untouched == [0.5, 0.5, 0.5, 0.5], "passes through")
     }
 
@@ -141,6 +154,49 @@ struct EqualiserTests {
         #expect(left != tone(100, frames: 4_800, level: 1), "filtered")
     }
 
+    @Test(arguments: [22_050.0, 48_000.0, 192_000.0], [false, true])
+    func bandsAndTheirTailsMatchTenScalarFilters(rate: Double, dense: Bool) {
+        var eq = Equaliser()
+        var gains: [Float] = dense ? [-0.02, -1, -2, 0, -3, -4, -1, -2, -4, -3] : [-0.02, 0, 0, 0, 0, -4, 0, 0, 0, 0]
+        eq.target = EqualiserBands.clamped(gains)
+        var silence = [Float](repeating: 0, count: 8_192)
+        process(&eq, &silence, rate: rate)
+        var z1 = [Float](repeating: 0, count: 20)
+        var z2 = z1
+        for (block, frames) in [509, 47, 1, 4_096].enumerated() {
+            // The bass cut glides to flat in one block, the mid stays on throughout
+            if block == 1 {
+                gains[0] = 0
+                eq.target = EqualiserBands.clamped(gains)
+            }
+            var left = tone(37, rate: rate, frames: frames, level: 0.7)
+            var right = tone(997, rate: rate, frames: frames, level: -0.3)
+            let input = [left, right]
+            let filters = eq.filters(for: eq.target, rate: rate)
+            Fixtures.stereo(&left, &right) { eq.process($0, $1, rate: rate) }
+            #expect(eq.preamp == 1)
+            for channel in 0..<2 {
+                let expected = input[channel].map { sample in
+                    var x = sample
+                    for band in filters.indices {
+                        let f = filters[band]
+                        let index = channel * 10 + band
+                        let y = f.b0 * x + z1[index]
+                        z1[index] = f.a1 * (x - y) + z2[index]
+                        z2[index] = f.b2 * x - f.a2 * y
+                        x = y
+                    }
+                    return x
+                }
+                let actual = channel == 0 ? left : right
+                let exact = zip(actual, expected).allSatisfy { $0.bitPattern == $1.bitPattern }
+                #expect(exact, "block \(block), channel \(channel)")
+            }
+            z1 = z1.map(\.flushed)
+            z2 = z2.map(\.flushed)
+        }
+    }
+
     @Test func turningOffRingsOutWithoutAClick() {
         var eq = Equaliser()
         var gains = flat
@@ -151,7 +207,7 @@ struct EqualiserTests {
         process(&eq, &samples, from: 0, to: 48_000, by: 480)
         eq.target = EqualiserBands.clamped(flat)
         process(&eq, &samples, from: 48_000, to: 96_000, by: 480)
-        #expect(memory(eq).allSatisfy { $0 == 0 }, "at rest")
+        #expect(memory(eq).allSatisfy { $0 == .zero }, "at rest")
         // A 31 Hz sine moves at most 0.004 a sample, the glide adding little.
         let largest = largestStep(samples[48_000...])
         #expect(largest < 0.006, "no click: \(largest)")
