@@ -10,7 +10,9 @@ extension YTMusic {
             )
         }
         var page = try await playlistPage(id, locale: locale)
-        if let response = await show?.response, let header = Renderers.podcastHeader(response, id: id, episodes: page.header) {
+        let showResponse = await show?.response
+        try Task.checkCancellation()
+        if let response = showResponse, let header = Renderers.podcastHeader(response, id: id, episodes: page.header) {
             page.header = header
         } else {
             page.header?.label = String(localized: "Podcast")
@@ -21,13 +23,14 @@ extension YTMusic {
 
     func podcastsPage(_ header: PageHeader, _ sorts: [LibraryList: LibrarySort], locale: ContentLocale? = nil) async throws -> Page {
         let locale = locale ?? innerTube.currentLocale()
-        async let new = try? playlistPage(BuiltInPlaylist.newEpisodes, locale: locale)
+        async let new = try? playlistFirstBatch(BuiltInPlaylist.newEpisodes, locale: locale)
         let shows = try await libraryCards(libraryShelf(.podcasts, sorts, locale: locale), all: true, locale: locale).filter { $0.id != BuiltInPlaylist.newEpisodes }
         let episodes = await new
+        try Task.checkCancellation()
         let sections: [Section?] = [
             .tracks(
-                String(localized: "New episodes"), episodes?.headerTracks ?? [], mode: .section,
-                more: episodes?.more == nil ? nil : .playlist(BuiltInPlaylist.newEpisodes)
+                String(localized: "New episodes"), episodes?.tracks ?? [], mode: .section,
+                more: episodes?.hasMore == true ? .playlist(BuiltInPlaylist.newEpisodes) : nil
             ),
             .cards(String(localized: "Your shows"), shows, layout: .grid),
         ]

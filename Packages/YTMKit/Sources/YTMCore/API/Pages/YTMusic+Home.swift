@@ -16,13 +16,13 @@ extension YTMusic {
     /// Signed in, the feed's first shelves with `more` fetching the rest, or mood chip `mood`'s, signed out, the charts.
     /// A blip is asked again for a while so it never brings on the saved feed, which a mood's failure never does.
     @concurrent
-    func homePage(mood: String? = nil) async throws -> Page {
+    func homePage(mood: String? = nil, reload: Bool = false) async throws -> Page {
         if let mood, await auth.isSignedIn { return try await moodHome(mood) }
         let start = ContinuousClock.now
         var attempt = 1
         while true {
             do {
-                guard await auth.isSignedIn else { return try await publicHome() }
+                guard await auth.isSignedIn else { return try await publicHome(reload: reload) }
                 return try await personalHome()
             } catch where HomeFeed.asksAgain(after: error, attempt: attempt, elapsed: start.duration(to: .now)) {
                 try await Task.sleep(for: .seconds(attempt))
@@ -87,7 +87,7 @@ extension YTMusic {
 
     public func forgetSavedContentPages() {
         homePrefetch.clear()
-        apiCache.clearAccountState()
+        clearAccountState()
         PlayTrackings.shared.withLock { $0.clear() }
         store.remove(.home)
         store.remove(.library)
@@ -127,6 +127,7 @@ extension YTMusic {
     }
 
     private func personalHome() async throws -> Page {
+        let cache = apiCache
         let locale = innerTube.currentLocale()
         let first = try await homeFeed(continuation: nil, locale: locale)
         let chips = HomeFeed.chips(first)
@@ -169,7 +170,7 @@ extension YTMusic {
             throw YTMError(.parse, String(localized: "YouTube sent an empty Home feed."))
         }
         if let next, pagesLeft > 0, !HomeFeed.isComplete(sections) {
-            if Task.isCancelled {
+            guard !Task.isCancelled, apiCache === cache, innerTube.currentLocale() == locale else {
                 remaining?.cancel()
                 throw CancellationError()
             }
@@ -203,19 +204,31 @@ extension YTMusic {
         }
     }
 
+    /// A signed-out launch can skip both requests while the charts are fresh.
+    @concurrent
+    public func savedPublicHome(maxAge: TimeInterval) async -> (page: Page, fetchedAt: Date)? {
+        let locale = innerTube.currentLocale()
+        let cache = apiCache
+        let saved = await pages.publicHome(for: locale, maxAge: maxAge)
+        guard !Task.isCancelled, apiCache === cache, innerTube.currentLocale() == locale else { return nil }
+        return saved
+    }
+
     /// Single-wave signed-out Home from Explore and Charts, falling back individually if Explore omits a shelf
-    private func publicHome() async throws -> Page {
-        async let explore = exploreFeed()
-        let charts = try await charts()
+    private func publicHome(reload: Bool = false) async throws -> Page {
+        let cache = apiCache
+        let locale = innerTube.currentLocale()
+        async let explore = exploreFeed(locale: locale)
+        let charts = try await Charts(chartShelves(locale: locale, reload: reload).sections)
         let feed = await explore
         try Task.checkCancellation()
         var trending = feed.trending
         var albums = feed.albums
         var genres = feed.genres
         if feed.trending.isEmpty || feed.albums.isEmpty || feed.genres.isEmpty {
-            async let fallbackTrending = feed.trending.isEmpty ? trendingTracks(charts) : []
-            async let fallbackAlbums = feed.albums.isEmpty ? newReleaseAlbums() : []
-            async let fallbackGenres = try? (feed.genres.isEmpty ? moodsAndGenres() : nil)
+            async let fallbackTrending = feed.trending.isEmpty ? trendingTracks(charts, locale: locale) : []
+            async let fallbackAlbums = feed.albums.isEmpty ? newReleaseAlbums(locale: locale) : []
+            async let fallbackGenres = try? (feed.genres.isEmpty ? moodsAndGenres(locale: locale) : nil)
             if feed.trending.isEmpty { trending = await fallbackTrending }
             if feed.albums.isEmpty { albums = await fallbackAlbums }
             if feed.genres.isEmpty { genres = await fallbackGenres?.all ?? [] }
@@ -227,12 +240,16 @@ extension YTMusic {
             .cards(String(localized: "Top artists"), Array(charts.artists.prefix(Self.shelfLimit)), layout: .carousel),
             .cards(String(localized: "Browse moods & genres"), Array(genres.prefix(Self.homeGenres)), layout: .chips),
         ]
-        return Page(sections: sections.compactMap(\.self))
+        let page = Page(sections: sections.compactMap(\.self))
+        if page.sections.count == sections.count, apiCache === cache, innerTube.currentLocale() == locale {
+            pages.savePublicHome(page, for: locale)
+        }
+        return page
     }
 
     /// From the trending playlist, as the chart lists come empty; none should it fail.
-    private func trendingTracks(_ charts: Charts) async -> [Track] {
+    private func trendingTracks(_ charts: Charts, locale: ContentLocale) async -> [Track] {
         guard let id = charts.trendingPlaylistId else { return charts.trendingTracks }
-        return (try? await playlistTracks(id, limit: Self.trendingLimit, asOwner: false)) ?? []
+        return (try? await playlistTracks(id, limit: Self.trendingLimit, asOwner: false, locale: locale)) ?? []
     }
 }

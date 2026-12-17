@@ -45,7 +45,9 @@ enum HomeFeed {
     /// Whether a failed Home is asked again rather than given up for the saved feed: a dropped connection or an odd
     /// answer, while under `attempts` and 20 seconds, as a timeout's own retries can take most of a minute.
     static func asksAgain(after error: any Error, attempt: Int, elapsed: Duration) -> Bool {
-        guard let error = error as? YTMError, [.network, .parse].contains(error.kind) else { return false }
+        guard let error = error as? YTMError, error.kind == .network || error.kind == .parse,
+              !error.definiteOffline, !error.constrained
+        else { return false }
         return attempt < attempts && elapsed < .seconds(20)
     }
 

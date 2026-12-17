@@ -4,26 +4,35 @@ extension YTMusic {
     /// Asked as the account when signed in, so private playlists' radios play.
     @concurrent
     public func radio(playlistId: String) async throws -> [Track] {
+        let cache = apiCache
         let locale = innerTube.currentLocale()
-        let next = try await innerTube.next(
-            ["playlistId": playlistId, "params": Self.radioParams],
-            authenticated: true, fieldMask: FieldMasks.radio(authenticated: true), locale: locale
-        )
-        return try Renderers.queue(in: next, language: locale.hl)
+        return try await cache.playlistRadios.value(for: APICache.localeKey(playlistId, locale)) { [innerTube] in
+            let next = try await innerTube.next(
+                ["playlistId": playlistId, "params": Self.radioParams],
+                authenticated: true, fieldMask: FieldMasks.radio(authenticated: true), locale: locale
+            )
+            let tracks = try Renderers.queue(in: next, language: locale.hl)
+            cache.rememberDurations(of: tracks)
+            return tracks
+        }
     }
 
     /// The song itself then about 50 more, as its watch link opens, callers already holding it drop it as a repeat.
     @concurrent
     public func radio(videoId: String) async throws -> [Track] {
+        let cache = apiCache
         let locale = innerTube.currentLocale()
-        let next = try await innerTube.next(
-            ["videoId": videoId, "playlistId": "RDAMVM" + videoId, "params": Self.radioParams],
-            authenticated: false, fieldMask: FieldMasks.radio(authenticated: false), locale: locale
-        )
-        let tracks = try Renderers.queue(in: next, language: locale.hl)
-        // Harvest the tabs when the radio starts on the seed song so lyrics and Related skip a second /next
-        if tracks.first?.id == videoId { storeTabIds(from: next, for: videoId) }
-        return tracks
+        // A download and the player can share one call, a later radio still gets a fresh mix
+        return try await cache.coalesceVideoRadio(for: videoId, locale: locale) { [innerTube] in
+            let next = try await innerTube.next(
+                ["videoId": videoId, "playlistId": "RDAMVM" + videoId, "params": Self.radioParams],
+                authenticated: false, fieldMask: FieldMasks.radio(authenticated: false), locale: locale
+            )
+            let tracks = try Renderers.queue(in: next, language: locale.hl)
+            if tracks.first?.id == videoId { cache.storeTabIds(from: next, for: videoId) }
+            cache.rememberDurations(of: tracks)
+            return tracks
+        }
     }
 
     public static func radioId(forPlaylist id: String) -> String { "RDAMPL" + id }
@@ -42,22 +51,22 @@ extension InnerTube {
             "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
         ]
         body.merge(target) { $1 }
-        return try await post("next", body: body, authenticated: authenticated, fieldMask: fieldMask, locale: locale)
+        return try await post("next", body: body, authenticated: authenticated, needsVisitorData: false, fieldMask: fieldMask, locale: locale)
     }
 }
 
 extension Renderers {
     static func watchNextTabs(_ next: JSON) -> [JSON] {
         next["contents", "singleColumnMusicWatchNextResultsRenderer", "tabbedRenderer", "watchNextTabbedResultsRenderer", "tabs"]
-            .array.map { $0["tabRenderer"] }
+            .elements.map { $0["tabRenderer"] }
     }
 
     static let lyricsTab = "MUSIC_PAGE_TYPE_TRACK_LYRICS"
     static let relatedTab = "MUSIC_PAGE_TYPE_TRACK_RELATED"
 
     /// The browse ID of the tab opening `pageType`, which a song without that tab, or with it greyed out, leaves out
-    static func tabBrowseId(in next: JSON, pageType: String) -> String? {
-        watchNextTabs(next).lazy.compactMap { tab -> String? in
+    static func tabBrowseId(in tabs: [JSON], pageType: String) -> String? {
+        tabs.lazy.compactMap { tab -> String? in
             let endpoint = tab["endpoint"]
             guard tab["unselectable"].bool != true, Renderers.pageType(endpoint) == pageType,
                   let id = endpoint["browseEndpoint", "browseId"].string, !id.isEmpty
@@ -78,11 +87,15 @@ extension Renderers {
             .map({ $0["content", "musicQueueRenderer", "content", "playlistPanelRenderer"] })
             .first(where: \.exists)
         else { throw YTMError(.notFound, String(localized: "YouTube has no radio for this.")) }
-        return panel["contents"].array.compactMap { item in
-            // Signed in, a song with a music video comes wrapped with it; the song is the primary one.
-            let direct = item["playlistPanelVideoRenderer"]
-            return queueTrack(direct.exists ? direct : item["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"], language: language)
+        return panel["contents"].elements.compactMap { item in
+            queueTrack(panelVideo(item), language: language)
         }
+    }
+
+    /// A song can come wrapped with its video, with the song first
+    static func panelVideo(_ item: JSON) -> JSON {
+        let direct = item["playlistPanelVideoRenderer"]
+        return direct.exists ? direct : item["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"]
     }
 
     /// The byline's first part names the artists and, for songs, the second the album.
@@ -108,7 +121,7 @@ extension Renderers {
             thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
             isVideo: isVideo,
             isUpload: type == uploadType,
-            isExplicit: isExplicit(renderer["badges"].array),
+            isExplicit: isExplicit(renderer["badges"].elements),
             episode: type == episodeType ? "" : nil,
             showId: type == episodeType ? showId(byline) : nil
         )

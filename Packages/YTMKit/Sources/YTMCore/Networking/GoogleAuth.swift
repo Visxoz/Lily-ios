@@ -47,12 +47,19 @@ public actor GoogleAuth {
         "__Secure-1PSIDTS", "__Secure-3PSIDTS", "__Secure-1PSIDCC", "__Secure-3PSIDCC",
         "LOGIN_INFO", "SOCS", "CONSENT", "SIDCC",
     ]
+    /// Lets a Set-Cookie full of tracking cookies skip parsing with a single-pass UTF-8 check
+    private static let essentialCookieBytes = essentialCookies.map { Array($0.utf8) }
     /// What tells a login apart, first found first; sign-in waits for one, as Windows's google_sign_in.rs.
     public static let loginCookies = ["SAPISID", "__Secure-3PAPISID"]
 
     /// Whether session cookies and renewal timestamps are backed by the Keychain, false for isolated tests
     private let persists: Bool
+    private let persistDelay: Duration
+    private let saveSessions: (@Sendable (Data) -> Bool)?
     private let encoder = JSONEncoder()
+    /// Coalesces rapid `Set-Cookie` rotations into one Keychain write
+    private var pendingPersist: Task<Void, Never>?
+    private var needsPersist = false
     /// Reuses the derived Authorization header across requests landing in the same second
     private var cachedAuth: (cookie: String, origin: String, time: Int, header: String?)?
 
@@ -72,17 +79,20 @@ public actor GoogleAuth {
     private nonisolated let lost: AsyncStream<Void>.Continuation
 
     public init() {
-        persists = true
+        self.init(persists: true)
+    }
+
+    init(persists: Bool, persistDelay: Duration = .seconds(2), saveSessions: (@Sendable (Data) -> Bool)? = nil) {
+        self.persists = persists
+        self.persistDelay = persistDelay
+        self.saveSessions = saveSessions
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         signInLost = stream
         lost = continuation
     }
 
-    init(persists: Bool) {
-        self.persists = persists
-        let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-        signInLost = stream
-        lost = continuation
+    isolated deinit {
+        pendingPersist?.cancel()
     }
 
     /// Waits for the first unlock after a restart, as the logins and proxy are read once and locked ones would pass
@@ -99,8 +109,16 @@ public actor GoogleAuth {
     /// The stored `Cookie` header, kept current by the cookies signed-in answers set.
     var sessionCookie: String? { cookie }
 
-    /// Read together, so a request's channel goes with the login it was built for
-    var identity: (signedIn: Bool, page: String?) { (cookie != nil, saved.current?.page) }
+    /// The login and its channel, safe to use as a key without keeping a copy of the cookie
+    struct Identity: Hashable, Sendable {
+        let id: UUID?
+        let page: String?
+    }
+
+    var identity: Identity {
+        let current = saved.current
+        return Identity(id: current?.id, page: current?.page)
+    }
 
     public var activeID: UUID? { saved.active }
 
@@ -180,9 +198,41 @@ public actor GoogleAuth {
 
     private var activeIndex: Int? { saved.list.firstIndex { $0.id == saved.active } }
 
+    /// Writes any debounced cookie rotations to the Keychain right away, as when leaving the foreground
+    public func flush() {
+        guard needsPersist else { return }
+        persist()
+    }
+
     private func persist() {
-        guard persists, let data = try? encoder.encode(saved) else { return }
-        Keychain.set(data, for: Self.sessionsKey)
+        pendingPersist?.cancel()
+        pendingPersist = nil
+        needsPersist = false
+        guard persists || saveSessions != nil, let data = try? encoder.encode(saved) else { return }
+        let wrote = if let saveSessions {
+            saveSessions(data)
+        } else {
+            Keychain.set(data, for: Self.sessionsKey)
+        }
+        if !wrote { needsPersist = true }
+    }
+
+    private func persistSoon() {
+        guard persists || saveSessions != nil else { return }
+        needsPersist = true
+        guard pendingPersist == nil else { return }
+        let delay = persistDelay
+        pendingPersist = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled, let self else { return }
+            await self.finishScheduledPersist()
+        }
+    }
+
+    private func finishScheduledPersist() {
+        guard !Task.isCancelled else { return }
+        pendingPersist = nil
+        flush()
     }
 
     /// Moves the one cookie older builds kept into the list, deleting it only once the list is saved
@@ -217,6 +267,12 @@ public actor GoogleAuth {
         !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) }
     }
 
+    /// A retry can use a renewed cookie, but never one from another login or channel
+    func headers(origin: String, for expected: Identity) throws -> [String: String]? {
+        guard identity == expected else { throw CancellationError() }
+        return headers(origin: origin)
+    }
+
     /// Nil when signed out.
     func headers(origin: String) -> [String: String]? {
         guard let cookie else { return nil }
@@ -233,10 +289,37 @@ public actor GoogleAuth {
         return headers
     }
 
+    /// Skips HTTPCookie parsing when a reply only rotates tracking cookies
+    static func mayContainEssentialCookie(_ header: String) -> Bool {
+        let bytes = header.utf8
+        var tokenStart = bytes.startIndex
+        var index = bytes.startIndex
+        while index < bytes.endIndex {
+            switch bytes[index] {
+            case UInt8(ascii: "="):
+                let slice = bytes[tokenStart..<index]
+                let count = slice.count
+                if count >= 3, count <= 17,
+                   essentialCookieBytes.contains(where: { $0.count == count && slice.elementsEqual($0) }) {
+                    return true
+                }
+                tokenStart = bytes.index(after: index)
+            case UInt8(ascii: ","), UInt8(ascii: ";"), UInt8(ascii: " "), UInt8(ascii: "\t"):
+                tokenStart = bytes.index(after: index)
+            default:
+                break
+            }
+            bytes.formIndex(after: &index)
+        }
+        return false
+    }
+
     /// Takes in an answer's Set-Cookies as a browser does, so the stored session keeps up with Google rotating it
     /// Answers for a login other than sent's, or off youtube.com after a redirect, are left out
     func take(_ response: HTTPURLResponse, sent: String) {
-        guard let setCookie = response.value(forHTTPHeaderField: "Set-Cookie"), let url = response.url, HTTP.isYouTube(url.host()),
+        guard let setCookie = response.value(forHTTPHeaderField: "Set-Cookie"),
+              let url = response.url, HTTP.isYouTube(url.host()),
+              Self.mayContainEssentialCookie(setCookie),
               let stored = cookie, let login = Self.login(sent), Self.login(stored) == login
         else { return }
         // Foundation splits the joined header, whose Expires dates hold commas too.
@@ -244,10 +327,12 @@ public actor GoogleAuth {
         guard let merged = Self.merge(stored, setting: cookies, now: .now), let index = activeIndex else { return }
         saved.list[index].cookie = merged
         cachedAuth = nil
-        persist()
+        persistSoon()
     }
 
-    nonisolated func lostSignIn() {
+    /// A late refusal from the old login mustn't sign the new one out
+    func lostSignIn(for expected: Identity) throws {
+        guard identity == expected else { throw CancellationError() }
         Self.log.warning("YouTube answered a signed-in request as signed out")
         lost.yield()
     }

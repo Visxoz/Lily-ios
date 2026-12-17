@@ -38,6 +38,7 @@ import zlib
         #expect(!allowed("https://raw.githubusercontent.com/a.csv"), "only the AI artists list's own fetch")
         #expect(allowed("https://raw.githubusercontent.com/a.csv", allowing: host))
         #expect(allowed("https://RAW.githubusercontent.com/a.csv", allowing: host))
+        #expect(allowed("https://raw.githubusercontent.com/a.csv", allowing: "RAW.GITHUBUSERCONTENT.COM"))
         #expect(!allowed("http://raw.githubusercontent.com/a.csv", allowing: host), "plain HTTP")
         #expect(!allowed("https://x.raw.githubusercontent.com/", allowing: host))
         #expect(!allowed("https://raw.githubusercontent.com.evil.com/", allowing: host))
@@ -45,6 +46,8 @@ import zlib
 
     @Test func blocksEverythingElse() {
         #expect(!allowed("http://music.youtube.com/"), "plain HTTP")
+        #expect(!allowed("https://person@music.youtube.com/"))
+        #expect(!allowed("https://music.youtube.com:444/"))
         #expect(!allowed("https://youtube.com.evil.com/"))
         #expect(!allowed("https://evilyoutube.com/"))
         #expect(!allowed("https://example.com/image.jpg"))
@@ -60,28 +63,55 @@ import zlib
         #expect(!allowed("file:///etc/passwd"))
     }
 
+    @Test func redirectsKeepCredentialsAndBodiesAtTheirOriginAndRespectNetworkPreferences() throws {
+        let host = try #require(URL(string: "https://music.youtube.com/browse"))
+        let other = try #require(URL(string: "https://lh3.googleusercontent.com/cover"))
+        let target = URLRequest(url: other)
+        var original = URLRequest(url: host)
+        original.allowsExpensiveNetworkAccess = false
+        original.allowsConstrainedNetworkAccess = false
+        original.allowsCellularAccess = false
+        let redirected = try #require(HTTP.allowedRedirect(target, from: original))
+        #expect(!redirected.allowsExpensiveNetworkAccess && !redirected.allowsConstrainedNetworkAccess && !redirected.allowsCellularAccess)
+        for name in ["Cookie", "Authorization", "x-tidal-token", "X-Goog-Visitor-Id"] {
+            var signed = original
+            signed.setValue("private", forHTTPHeaderField: name)
+            #expect(HTTP.allowedRedirect(target, from: signed) == nil)
+            #expect(HTTP.allowedRedirect(signed, from: target) == nil)
+            #expect(HTTP.allowedRedirect(signed, from: original)?.url == host)
+        }
+        original.httpMethod = "POST"
+        original.httpBody = Data("private".utf8)
+        #expect(HTTP.allowedRedirect(target, from: original) == nil)
+        #expect(HTTP.allowedRedirect(target, from: nil) == nil)
+
+        // Extra allowlisted host permits redirects on that host alone
+        let ghFrom = URLRequest(url: try #require(URL(string: "https://raw.githubusercontent.com/a/b/main/1.txt")))
+        let ghTo = URLRequest(url: try #require(URL(string: "https://raw.githubusercontent.com/a/b/main/2.txt")))
+        #expect(HTTP.allowedRedirect(ghTo, from: ghFrom) == nil)
+        #expect(HTTP.allowedRedirect(ghTo, from: ghFrom, allowing: HTTP.githubFiles)?.url == ghTo.url)
+    }
+
     @Test func wordsFailuresWithoutURLs() {
         let error = YTMError(URLError(.timedOut, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://a.googlevideo.com/x?sig=secret") as Any]))
         #expect(error.kind == .network)
         #expect(!error.message.contains("googlevideo"))
         #expect(YTMError(status: 403).status == 403)
         #expect(YTMError(status: 302).kind == .http)
-    }
 
-    @Test func aBodyIsReadOnlyUpToItsLimit() async throws {
-        func body(_ count: Int, ends: Bool = true) async throws -> Data? {
-            let (stream, continuation) = AsyncThrowingStream.makeStream(of: UInt8.self)
-            for byte in 0..<count { continuation.yield(UInt8(byte)) }
-            if ends { continuation.finish() }
-            return try await HTTP.body(of: stream, limit: 4)
-        }
-        #expect(try await body(3) == Data([0, 1, 2]))
-        #expect(try await body(4)?.count == 4, "exactly the limit")
-        // Left open, so returning at all proves the read stopped
-        #expect(try await body(5, ends: false) == nil)
-        let (stalled, continuation) = AsyncThrowingStream.makeStream(of: UInt8.self)
-        continuation.finish(throwing: URLError(.timedOut))
-        await #expect(throws: YTMError.self) { try await HTTP.body(of: stalled, limit: 4) }
+        // Constrained or expensive policy refusals must not masquerade as definite offline errors
+        let offline = YTMError(URLError(.notConnectedToInternet))
+        #expect(offline.definiteOffline && !offline.constrained)
+        let constrained = YTMError(URLError(
+            .notConnectedToInternet,
+            userInfo: [NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.constrained.rawValue]
+        ))
+        #expect(constrained.constrained && !constrained.definiteOffline)
+        let expensive = YTMError(URLError(
+            .notConnectedToInternet,
+            userInfo: [NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.expensive.rawValue]
+        ))
+        #expect(expensive.constrained && !expensive.definiteOffline)
     }
 }
 
@@ -404,8 +434,10 @@ private func gunzip(_ data: Data) -> Data? {
         let seen = Self.stub.seenRequests.withLock(\.self)
         try #require(seen.count == 2)
         #expect(!seen[0].allowsConstrainedNetworkAccess)
+        #expect(seen[0].assumesHTTP3Capable)
         #expect(seen[1].value(forHTTPHeaderField: "If-None-Match") == "\"rel-1\"")
         #expect(!seen[1].allowsConstrainedNetworkAccess)
+        #expect(seen[1].assumesHTTP3Capable)
 
         // An invalid ETag on 304 preserves the cached ETag rather than replacing it
         Self.stub.reset([
@@ -491,6 +523,65 @@ private func gunzip(_ data: Data) -> Data? {
         #expect(within == Data("abcd".utf8))
         let over = try await HTTP.body(of: URLRequest(url: url), session: session, allowing: HTTP.githubFiles, limit: 4)
         #expect(over == nil)
+    }
+
+    @Test func unredirectedEnforcesAllowlistLimitAndPreservesStatusBodies() async throws {
+        let discord = try #require(URL(string: "https://discord.com/api/v10/oauth2/token"))
+        Self.stub.reset([
+            .init(status: 429, headers: ["Retry-After": "5"], body: Data(#"{"retry_after":5}"#.utf8)),
+            .init(status: 200, headers: [:], body: Data("12345".utf8)),
+        ])
+        let (body, response) = try await HTTP.unredirected(URLRequest(url: discord), session: session, limit: 128)
+        #expect(response.statusCode == 429)
+        #expect(body == Data(#"{"retry_after":5}"#.utf8))
+
+        await #expect(throws: URLError.self) {
+            _ = try await HTTP.unredirected(URLRequest(url: discord), session: session, limit: 4)
+        }
+        let blocked = try #require(URL(string: "https://example.com/token"))
+        await #expect(throws: YTMError.blocked) {
+            _ = try await HTTP.unredirected(URLRequest(url: blocked), session: session)
+        }
+    }
+
+    @Test func boundedDownloadEnforcesAllowlistLimitAndStatus() async throws {
+        let url = try #require(URL(string: "https://canvaz.scdn.co/clip.mp4"))
+        Self.stub.reset([
+            .init(status: 200, headers: ["Content-Length": "4"], body: Data("clip".utf8)),
+            .init(status: 200, headers: ["Content-Length": "10"], body: Data("0123456789".utf8)),
+            .init(status: 429, headers: ["Retry-After": "60"], body: Data("busy".utf8)),
+            .init(status: 429, headers: ["Content-Length": "32"], body: Data(repeating: UInt8(ascii: "x"), count: 32)),
+        ])
+        let seenStatuses = Mutex<[Int]>([])
+        let file = try await HTTP.download(URLRequest(url: url), session: session, limit: 4) { http in
+            seenStatuses.withLock { $0.append(http.statusCode) }
+        }
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try Data(contentsOf: file) == Data("clip".utf8))
+
+        await #expect(throws: YTMError(status: 413)) {
+            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 4) { http in
+                seenStatuses.withLock { $0.append(http.statusCode) }
+            }
+        }
+        await #expect(throws: YTMError(status: 429)) {
+            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 128) { http in
+                seenStatuses.withLock { $0.append(http.statusCode) }
+            }
+        }
+        // Oversized non-2xx error body reports its HTTP status rather than 413
+        await #expect(throws: YTMError(status: 429)) {
+            _ = try await HTTP.download(URLRequest(url: url), session: session, limit: 4) { http in
+                seenStatuses.withLock { $0.append(http.statusCode) }
+            }
+        }
+        let reported = seenStatuses.withLock(\.self)
+        #expect(reported.contains(200) && reported.contains(429))
+
+        let blocked = try #require(URL(string: "https://example.com/clip.mp4"))
+        await #expect(throws: YTMError.blocked) {
+            _ = try await HTTP.download(URLRequest(url: blocked), session: session) { _ in }
+        }
     }
 
     @Test func innerTubePostTakesCookiesIndependentlyOfWatchesSession() async throws {
@@ -665,6 +756,110 @@ private final class ChunkStub: URLProtocol {
         }
     }
 
+    @Test func aFastProducerCannotBufferPastTheMetadataLimit() async throws {
+        let request = URLRequest(url: try #require(URL(string: "https://music.youtube.com/")))
+        ChunkStub.reset([
+            .chunks(status: 200, headers: [:], parts: [Data("ab".utf8), Data("cdefgh".utf8)]),
+            .chunks(status: 200, headers: [:], parts: [Data("abcd".utf8)]),
+        ])
+        let stream = try await HTTP.chunks(for: request, session: session, limit: 4)
+        var prefix = Data()
+        await #expect(throws: YTMError(status: 413)) {
+            for try await chunk in stream { prefix.append(chunk) }
+        }
+        #expect(prefix == Data("abcd".utf8))
+        var exact = Data()
+        for try await chunk in try await HTTP.chunks(for: request, session: session, limit: 4) {
+            exact.append(chunk)
+        }
+        #expect(exact == prefix)
+    }
+
+    @Test func aSecondResponseCannotRenewTheByteLimit() async throws {
+        let request = URLRequest(url: try #require(URL(string: "https://music.youtube.com/")))
+        ChunkStub.reset([
+            .chunks(status: 200, headers: [:], parts: [Data(count: 3)]),
+            .chunks(status: 200, headers: [:], parts: [Data(count: 3)]),
+        ])
+        let first = Mutex<URLSessionDataTask?>(nil)
+        let session = session
+        // URLProtocol can merge the headers, so send the second set straight to the task's delegate.
+        func sendSecondResponse(policy: HTTP.BodyPolicy) async throws {
+            _ = try await HTTP.boundedData(
+                for: request, session: session, limit: 4, policy: policy,
+                configure: { task in first.withLock { $0 = task as? URLSessionDataTask } }
+            ) { response in
+                guard let task = first.withLock({ $0.take() }), let delegate = task.delegate as? any URLSessionDataDelegate else { return }
+                delegate.urlSession?(session, dataTask: task, didReceive: response) { disposition in
+                    #expect(disposition == .cancel)
+                }
+            }
+        }
+        await #expect(throws: YTMError.unreadable) { try await sendSecondResponse(policy: .success) }
+        await #expect(throws: URLError(.badServerResponse)) { try await sendSecondResponse(policy: .unredirected) }
+    }
+
+    @Test func boundedReadsStopAtOverflowWithoutWaitingForTheServerToFinish() async throws {
+        let url = try #require(URL(string: "https://music.youtube.com/bounded"))
+        let request = URLRequest(url: url)
+        ChunkStub.reset([
+            .chunks(status: 200, headers: [:], parts: [Data([0, 1, 2])]),
+            .holdAfterFirst(Data(count: 5)),
+            .failImmediately(URLError(.timedOut)),
+            .chunks(status: 200, headers: [:], parts: [Data(count: 3), Data(count: 2)]),
+        ])
+        #expect(try await HTTP.body(of: request, session: session, limit: 4) == Data([0, 1, 2]))
+        #expect(try await HTTP.body(of: request, session: session, limit: 4) == nil)
+        await #expect(throws: YTMError.self) { try await HTTP.body(of: request, session: session, limit: 4) }
+        let configured = Mutex(false)
+        await #expect(throws: YTMError(status: 413)) {
+            try await HTTP.conditionalData(for: request, etag: nil, session: session, limit: 4) { task in
+                configured.withLock { $0 = task.state == .suspended }
+            }
+        }
+        let wasConfigured = configured.withLock { $0 }
+        #expect(wasConfigured)
+    }
+
+    @Test func apiReadsLimitDecodedBytesAndStillReportTheHeaders() async throws {
+        let request = URLRequest(url: try #require(URL(string: "https://music.youtube.com/browse")))
+        ChunkStub.reset([
+            .chunks(status: 200, headers: ["Content-Length": "10"], parts: []),
+            .chunks(status: 200, headers: [:], parts: [Data(count: 3), Data(count: 2)]),
+            .chunks(status: 403, headers: [:], parts: [Data(count: (64 << 10) + 1)]),
+            .chunks(status: 200, headers: [:], parts: [Data([1, 2]), Data([3, 4])]),
+        ])
+        let statuses = Mutex<[Int]>([])
+        let answer: @Sendable (HTTPURLResponse) -> Void = { http in statuses.withLock { $0.append(http.statusCode) } }
+        for _ in 0..<2 {
+            await #expect(throws: YTMError(status: 413)) {
+                try await HTTP.data(for: request, session: session, retries: 1, limit: 4, answered: answer)
+            }
+        }
+        // Too large to check for a permission error, don't risk repeating it
+        await #expect(throws: YTMError(status: 403)) {
+            try await HTTP.data(for: request, session: session, retries: 1, retryDelay: { _ in .zero }, answered: answer)
+        }
+        let exact = try await HTTP.data(for: request, session: session, limit: 4, answered: answer)
+        #expect(exact.0 == Data([1, 2, 3, 4]))
+        #expect(statuses.withLock(\.self) == [200, 200, 403, 200])
+    }
+
+    @Test func apiReadsRetryTimeoutsAndIgnoreServerErrorBodies() async throws {
+        let request = URLRequest(url: try #require(URL(string: "https://music.youtube.com/browse")))
+        ChunkStub.reset([
+            .failImmediately(URLError(.timedOut)),
+            .chunks(status: 503, headers: ["Content-Length": "1024"], parts: [Data(count: 100)]),
+            .chunks(status: 200, headers: [:], parts: [Data([42])]),
+        ])
+        var answers: [Int] = []
+        let result = try await HTTP.data(
+            for: request, session: session, retries: 2, limit: 1, retryDelay: { _ in .zero },
+            answered: { answers.append($0.statusCode) }
+        )
+        #expect(result.0 == Data([42]) && answers == [503, 200])
+    }
+
     @Test func boundedBodyEnforcesExactLimitContentLengthAndCancellation() async throws {
         let url = try #require(URL(string: "https://music.youtube.com/bounded"))
         ChunkStub.reset([
@@ -696,7 +891,9 @@ private final class ChunkStub: URLProtocol {
             ("music.youtube.com", "YOUTUBE.COM", true),
             ("YOUTUBE.COM", "youtube.com", true),
             ("evilyoutube.com", "youtube.com", false),
-            (".youtube.com", "youtube.com", true),
+            (".youtube.com", "youtube.com", false),
+            ("..youtube.com", "youtube.com", false),
+            (".café.com", "café.com", false),
             ("", "youtube.com", false),
             ("youtube.com", "", false),
             ("café.youtube.com", "youtube.com", true),
@@ -743,10 +940,13 @@ private final class ChunkStub: URLProtocol {
     }
 
     @Test func preconnectAndArtworkCacheRespectWireBudgets() throws {
+        #expect(YTMusic.artworkHosts(signedIn: false) == ["yt3.googleusercontent.com", "lh3.googleusercontent.com", "i.ytimg.com"])
+        #expect(YTMusic.artworkHosts(signedIn: true) == ["yt3.googleusercontent.com", "lh3.googleusercontent.com"])
         let url = try #require(URL(string: "https://lh3.googleusercontent.com/generate_204"))
         let request = YTMusic.preconnectRequest(url)
         #expect(request.httpMethod == "GET")
-        #expect(!request.allowsConstrainedNetworkAccess)
+        #expect(!request.allowsConstrainedNetworkAccess && !request.allowsExpensiveNetworkAccess)
+        #expect(request.timeoutInterval <= 3)
         #expect(request.assumesHTTP3Capable)
         #expect(HTTP.artworkCache.diskCapacity == 128 << 20)
     }

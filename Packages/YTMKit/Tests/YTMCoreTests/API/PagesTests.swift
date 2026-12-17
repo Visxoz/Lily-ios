@@ -233,7 +233,7 @@ private func libraryToggle(toggled: Bool, _ off: String, _ on: String) -> String
     }
 }
 
-private let artist = #"""
+let artistFixture = #"""
 {"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"Radiohead"}]},
   "subscriptionButton":{"subscribeButtonRenderer":{"subscriberCountText":{"runs":[{"text":"5.47M"}]}}},
   "startRadioButton":{"buttonRenderer":{"navigationEndpoint":{"watchEndpoint":{"playlistId":"RDEMradio"}}}},
@@ -271,7 +271,7 @@ private let artist = #"""
     }
 
     @Test func readsAnArtist() throws {
-        let details = try Renderers.artist(try json(artist), id: "UCalias", signedIn: false)
+        let details = try Renderers.artist(try json(artistFixture), id: "UCalias", signedIn: false)
         #expect(details.id == "UCr_iyUANcn9OX_yy9piYoLw", "an alias names the artist's own ID")
         let page = details.page
         let header = try #require(page.header)
@@ -361,6 +361,21 @@ private let artist = #"""
             }
         }
         #expect(failFlags == [false], "signed-out error is not retried a second time")
+
+        // Signed-in network failure skips the signed-out fallback
+        let signedInAuth = GoogleAuth(persists: false)
+        let cookie = try #require(HTTPCookie(properties: [.name: "SAPISID", .value: "abc", .domain: ".youtube.com", .path: "/"]))
+        try await signedInAuth.signIn(cookies: [cookie])
+        let signedInAPI = YTMusic(auth: signedInAuth, store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
+        var networkFlags: [Bool] = []
+        await #expect(throws: YTMError.self) {
+            _ = try await signedInAPI.asAccount(true) { authenticated in
+                networkFlags.append(authenticated)
+                throw YTMError(.network, "offline")
+            }
+        }
+        #expect(networkFlags == [true], "network failure does not fall back to signed out")
+        await signedInAuth.signOut()
     }
 
     @Test func readsALocalisedJapaneseArtist() throws {
@@ -514,5 +529,9 @@ private let artist = #"""
         #expect(mixed.page.more == .search(token: "t3", stepsLeft: 3))
         let repeats = YTMusic.addingSearchBatch((album, "t3"), to: next.page, stepsLeft: 4)
         #expect(repeats.whole && repeats.page.more == nil, "a batch of only repeats ends it")
+
+        let emptyPage = Page(sections: [], more: .search(token: "t1", stepsLeft: 5))
+        let onEmpty = YTMusic.addingSearchBatch((album, "t2"), to: emptyPage, stepsLeft: 5)
+        #expect(onEmpty.whole && onEmpty.page.sections.isEmpty && onEmpty.page.more == nil)
     }
 }

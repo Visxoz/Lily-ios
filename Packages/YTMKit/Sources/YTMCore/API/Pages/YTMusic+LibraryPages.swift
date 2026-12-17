@@ -16,6 +16,7 @@ extension YTMusic {
         let playlists = try await libraryPlaylists(all: false, locale: locale)
         let (albumShelf, artistShelf, songShelf) = await (albums ?? .missing, artists ?? .missing, songs ?? .missing)
         let podcastShelf = await podcasts ?? .missing
+        try Task.checkCancellation()
         let liked = Renderers.tracks(LibraryList.items(songShelf), context: context)
         let moreSongs = liked.count > Self.librarySongsShown || Renderers.continuation(songShelf) != nil
         let sections: [Section?] = [
@@ -75,7 +76,9 @@ extension YTMusic {
         if let last { return LibraryArtists(try await artists, last.credited) }
         let songs = try await libraryShelf(.songs, [:], fieldMask: FieldMasks.libraryArtists, locale: locale)
         var credited = Set(Renderers.tracks(LibraryList.items(songs), context: context).flatMap(\.artists))
-        try await following(songs, authenticated: true, whole: true, fieldMask: FieldMasks.libraryArtists, locale: locale) {
+        try await following(
+            token: Renderers.continuation(songs), authenticated: true, whole: true, fieldMask: FieldMasks.libraryArtists, locale: locale
+        ) {
             credited.formUnion(Renderers.tracks($0, context: context).flatMap(\.artists))
         }
         return LibraryArtists(try await artists, credited)
@@ -119,6 +122,7 @@ extension YTMusic {
         let shelf = try await libraryShelf(.playlists, [:], locale: locale)
         let saved = try await libraryCards(shelf, all: all, locale: locale)
         let likedCard = await liked
+        try Task.checkCancellation()
         let keepsListed = all && likedCard == nil
         let playlists = saved.filter { keepsListed || $0.id != BuiltInPlaylist.likedMusic }
         return ((likedCard.map { [$0] } ?? []) + playlists, !all && Renderers.continuation(shelf) != nil)
@@ -133,9 +137,10 @@ extension YTMusic {
 
     func libraryShelf(
         _ list: LibraryList, _ sorts: [LibraryList: LibrarySort],
-        fieldMask: String = FieldMasks.libraryShelf, locale: ContentLocale
+        fieldMask: String? = nil, locale: ContentLocale
     ) async throws -> JSON {
-        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]), fieldMask: fieldMask, locale: locale)
+        let mask = fieldMask ?? FieldMasks.libraryShelf(list)
+        let response = try await innerTube.continuation(list.token(sorts[list, default: .added]), fieldMask: mask, locale: locale)
         return LibraryList.shelf(in: try Self.ofAccount(response, Self.librarySignIn))
     }
 
@@ -145,7 +150,10 @@ extension YTMusic {
         let context = ItemContext(language: locale.hl)
         var cards = Renderers.cards(LibraryList.items(shelf), context: context)
         if all {
-            try await following(shelf, authenticated: true, whole: whole, fieldMask: fieldMask, locale: locale) {
+            try await following(
+                token: Renderers.continuation(shelf), authenticated: true, whole: whole,
+                fieldMask: fieldMask ?? FieldMasks.libraryCardsContinuation, locale: locale
+            ) {
                 cards += Renderers.cards($0, context: context)
             }
         }

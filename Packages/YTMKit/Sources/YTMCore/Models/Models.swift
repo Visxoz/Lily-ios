@@ -462,8 +462,10 @@ public struct YTMError: Error, Hashable, Sendable, CustomStringConvertible {
     public var message: String
     /// The HTTP status, when the failure was one.
     public var status: Int?
-    /// Refused by Low Data Mode, which a request off constrained networks can expect
+    /// A network policy stopped the request, so playback can try again without the warm-up's restrictions
     package var constrained = false
+    /// Definitely offline, so retrying is pointless
+    package var definiteOffline = false
 
     public init(_ kind: Kind, _ message: String, status: Int? = nil) {
         self.kind = kind

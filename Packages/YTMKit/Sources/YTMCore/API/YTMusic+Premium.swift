@@ -13,9 +13,17 @@ extension YTMusic {
     /// resort at Low and Normal quality; a cap rules out Premium formats.
     @concurrent
     public func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int? = nil) async throws -> PremiumOutcome {
+        try await premiumStream(videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps, wantTracking: true)
+    }
+
+    /// Lets downloads, refreshes and rechecks omit play tracking and lets 403 recovery wait for a fresh player script
+    @concurrent
+    public func premiumStream(
+        videoId: String, anyFormat: Bool, maxKbps: Int? = nil, wantTracking: Bool, awaitFresh: Bool = false
+    ) async throws -> PremiumOutcome {
         let player: PlayerScript
         do {
-            player = try await PlayerScripts.shared.player(store: store)
+            player = try await PlayerScripts.shared.player(store: store, awaitFresh: awaitFresh)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -23,7 +31,7 @@ extension YTMusic {
             throw YTMError.playerUnprepared
         }
         return try await PremiumResolver(innerTube: innerTube, player: player).resolve(
-            videoId: videoId, signedIn: auth.isSignedIn, anyFormat: anyFormat, maxKbps: maxKbps
+            videoId: videoId, signedIn: auth.isSignedIn, anyFormat: anyFormat, maxKbps: maxKbps, wantTracking: wantTracking
         )
     }
 

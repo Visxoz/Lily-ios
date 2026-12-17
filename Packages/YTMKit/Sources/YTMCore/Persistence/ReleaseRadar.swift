@@ -62,7 +62,7 @@ public struct ReleaseRadar: Codable, Equatable, Sendable {
         return order.prefix(readsLeft(at: now)).map(\.element)
     }
 
-    func readsLeft(at now: Date) -> Int {
+    public func readsLeft(at now: Date) -> Int {
         max(Self.artistsPerDay - checked.values.count(where: { Self.isRecent($0, at: now) }), 0)
     }
 

@@ -2,6 +2,7 @@ import Foundation
 
 /// One heading of the song credits in the app language, and the names under it
 public struct Credit: Equatable, Sendable {
+    static let prefix = "MPTC"
     public let role: String
     public let names: [String]
 }
@@ -12,20 +13,17 @@ extension YTMusic {
     public func credits(videoId: String) async throws -> [Credit] {
         let id = try Self.videoId(videoId)
         let locale = innerTube.currentLocale()
-        if let cached = apiCache.credits(for: id, language: locale.hl) {
-            return cached
+        let key = APICache.localeKey(id, locale)
+        return try await apiCache.credits.value(for: key) { [innerTube] in
+            do {
+                return Credit.list(in: try await innerTube.browse(
+                    Credit.prefix + id, authenticated: false, fieldMask: FieldMasks.credits, locale: locale
+                ))
+            } catch let error as YTMError where error.status == 404 {
+                // Plain channel videos have no credits page at all
+                return []
+            }
         }
-        let list: [Credit]
-        do {
-            list = Credit.list(in: try await innerTube.browse(
-                "MPTC" + id, authenticated: false, fieldMask: FieldMasks.credits, locale: locale
-            ))
-        } catch let error as YTMError where error.status == 404 {
-            // Plain channel videos have no credits page at all
-            list = []
-        }
-        apiCache.storeCredits(list, for: id, language: locale.hl)
-        return list
     }
 }
 

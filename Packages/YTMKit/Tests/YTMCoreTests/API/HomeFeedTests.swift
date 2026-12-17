@@ -181,6 +181,20 @@ private func carousel(_ title: String, _ items: [String]) -> String {
         #expect(!HomeFeed.asksAgain(after: CancellationError(), attempt: 1, elapsed: .zero))
     }
 
+    @Test func failsFastWithoutRetryingWhenDefinitelyOfflineOrConstrained() {
+        for code: URLError.Code in [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff] {
+            let error = YTMError(URLError(code))
+            #expect(error.definiteOffline)
+            #expect(!HomeFeed.asksAgain(after: error, attempt: 1, elapsed: .zero), "\(code) must fail fast without retrying")
+        }
+        #expect(!HomeFeed.asksAgain(after: YTMError.offline, attempt: 1, elapsed: .zero))
+        var constrained = YTMError(.network, "Low Data Mode")
+        constrained.constrained = true
+        #expect(!HomeFeed.asksAgain(after: constrained, attempt: 1, elapsed: .zero))
+        let dropped = YTMError(URLError(.networkConnectionLost))
+        #expect(!dropped.definiteOffline && HomeFeed.asksAgain(after: dropped, attempt: 1, elapsed: .zero), "transient drop still retries")
+    }
+
     @Test func showsListenAgainAsSpeedDial() throws {
         let listenAgain = #"{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Listen again","navigationEndpoint":{"browseEndpoint":{"browseId":"FEmusic_listen_again"}}}]}}},"contents":[\#(mixTile)]}}"#
         let page = try json(#"{"continuationContents":{"sectionListContinuation":{"contents":[\#(listenAgain),\#(carousel("Mixed for you", [mixTile]))]}}}"#)

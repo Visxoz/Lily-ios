@@ -72,28 +72,49 @@ package enum HTTP {
         return true
     }
 
+    /// The host of a URL with no userinfo on the default TLS port, as anything else could smuggle a request elsewhere
+    private static func plainHost(of url: URL, scheme expected: [UInt8]) -> String? {
+        guard let scheme = url.scheme, matchesASCII(scheme, lowercase: expected),
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+              let host = url.host(), !host.isEmpty
+        else { return nil }
+        return host
+    }
+
+    private static func isSameHost(_ lhs: String, _ rhs: String) -> Bool {
+        let a = lhs.utf8
+        let b = rhs.utf8
+        guard a.count == b.count else {
+            return (a.contains(where: { $0 >= 0x80 }) || b.contains(where: { $0 >= 0x80 }))
+                && lhs.lowercased() == rhs.lowercased()
+        }
+        var i = a.startIndex
+        var j = b.startIndex
+        while i < a.endIndex {
+            var x = a[i]
+            var y = b[j]
+            if x >= 0x80 || y >= 0x80 { return lhs.lowercased() == rhs.lowercased() }
+            if x >= 65, x <= 90 { x |= 0x20 }
+            if y >= 65, y <= 90 { y |= 0x20 }
+            guard x == y else { return false }
+            a.formIndex(after: &i)
+            b.formIndex(after: &j)
+        }
+        return true
+    }
+
     /// `extra` is one more exact host, for this request alone
     static func isAllowed(_ url: URL, allowing extra: String? = nil) -> Bool {
-        guard let scheme = url.scheme, matchesASCII(scheme, lowercase: httpsScheme),
-              let rawHost = url.host(), !rawHost.isEmpty
-        else {
-            return false
-        }
+        guard let rawHost = plainHost(of: url, scheme: httpsScheme) else { return false }
         if domains.contains(where: { HostAllowlist.isHost(rawHost, within: $0) }) { return true }
+        if let extra, isSameHost(rawHost, extra) { return true }
         let host = rawHost.utf8.allSatisfy({ $0 < 0x80 && !($0 >= 65 && $0 <= 90) }) ? rawHost : rawHost.lowercased()
-        return host == extra || hosts.contains(host)
+        return hosts.contains(host)
     }
 
     /// WebSocket connections go only to Discord's gateway over TLS on the standard port
     static func isAllowedSocket(_ url: URL) -> Bool {
-        guard let scheme = url.scheme, matchesASCII(scheme, lowercase: wssScheme),
-              url.user == nil,
-              url.password == nil,
-              url.port == nil || url.port == 443,
-              let host = url.host(),
-              !host.isEmpty
-        else { return false }
-        return HostAllowlist.isHost(host, within: "discord.gg")
+        plainHost(of: url, scheme: wssScheme).map { HostAllowlist.isHost($0, within: "discord.gg") } ?? false
     }
 
     /// youtube.com or a subdomain: the only hosts sent or let set the account's cookies.
@@ -101,9 +122,28 @@ package enum HTTP {
         host.map { HostAllowlist.isHost($0, within: "youtube.com") } ?? false
     }
 
-    /// `request` if a redirect to it may be followed, else nil
-    static func allowedRedirect(_ request: URLRequest) -> URLRequest? {
-        request.url.map { isAllowed($0) } == true ? request : nil
+    /// Any of these pins a request to its own host, as they'd leak a login or token to a CDN
+    private static let credentialHeaders = ["Authorization", "Cookie", "X-Tidal-Token", "X-Goog-Visitor-Id"]
+
+    /// Public artwork can hop between CDNs, but a signed request or one with a body stays on its own host
+    static func allowedRedirect(_ request: URLRequest, from original: URLRequest?, allowing extra: String? = nil) -> URLRequest? {
+        guard let original, let source = original.url?.host(), let target = request.url,
+              let targetHost = target.host(), isAllowed(target, allowing: extra)
+        else { return nil }
+        func isAnonymousRead(_ hop: URLRequest) -> Bool {
+            guard hop.httpMethod == "GET" || hop.httpMethod == "HEAD", hop.httpBody == nil, hop.httpBodyStream == nil
+            else { return false }
+            return credentialHeaders.allSatisfy { hop.value(forHTTPHeaderField: $0) == nil }
+        }
+        var next = request
+        if !isSameHost(source, targetHost) {
+            guard isAnonymousRead(original), isAnonymousRead(request) else { return nil }
+            next.setValue(nil, forHTTPHeaderField: "Referer")
+        }
+        if !original.allowsExpensiveNetworkAccess { next.allowsExpensiveNetworkAccess = false }
+        if !original.allowsConstrainedNetworkAccess { next.allowsConstrainedNetworkAccess = false }
+        if !original.allowsCellularAccess { next.allowsCellularAccess = false }
+        return next
     }
 
     /// Nothing is cached and no cookie is kept: the signed-in Cookie header is set per request from the Keychain.
@@ -142,6 +182,7 @@ package enum HTTP {
     private static func session(
         _ config: URLSessionConfiguration, delegate: any URLSessionTaskDelegate = RedirectGuard.shared
     ) -> URLSession {
+        config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
@@ -168,25 +209,27 @@ package enum HTTP {
         return session(config)
     }()
 
-    /// Checks the host and fails outside 2xx; errors omit the URL, which may carry stream signatures. `retries`
-    /// re-asks a 5xx, 429, stray 403 or timeout. `refusals` pauses and counts each attempt, `sign` sets its headers
-    /// once its turn comes, and `answered` sees every answer.
+    /// Checks the host, fails outside 2xx without leaking URLs and retries 5xx, 429, stray 403 or timeouts.
+    /// `refusals` paces attempts, `sign` sets headers per turn and `answered` sees every response.
     static func data(
-        for request: URLRequest, session: URLSession = api, retries: Int = 0, refusals: Refusals? = nil,
+        for request: URLRequest, session: URLSession = api, retries: Int = 0, refusals: Refusals? = nil, limit: Int = 32 << 20,
         retryDelay: (Int) -> Duration = HTTP.retryDelay(after:),
-        sign: (inout URLRequest) async -> Void = { _ in },
+        sign: (inout URLRequest) async throws -> Void = { _ in },
         answered: (HTTPURLResponse) async -> Void = { _ in }
     ) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
         var attempt = 0
         while true {
             let paused = await refusals?.waitForTurn() ?? false
+            try Task.checkCancellation()
             var signed = request
-            await sign(&signed)
+            try await sign(&signed)
+            try Task.checkCancellation()
+            var minimumDelay = Duration.zero
             do {
-                let (data, response) = try await session.data(for: signed)
-                guard let http = response as? HTTPURLResponse else { throw YTMError.unreadable }
+                let (data, http) = try await boundedData(for: signed, session: session, limit: limit, policy: .api)
                 await answered(http)
+                guard let data else { throw YTMError(status: http.statusCode == 403 ? 403 : 413) }
                 let refused = isStrayRefusal(status: http.statusCode, body: data)
                 refusals?.answered(refused: refused)
                 if (200..<300).contains(http.statusCode) { return (data, http) }
@@ -194,200 +237,16 @@ package enum HTTP {
                 guard attempt < retries, refused || isTransient(status: http.statusCode), !(paused && refused) else {
                     throw YTMError(status: http.statusCode)
                 }
+                if let seconds = retryAfterSeconds(in: http), seconds > 0 {
+                    // Don't retry early or hold the screen past our usual retry window
+                    guard seconds <= 5 else { throw YTMError(status: http.statusCode) }
+                    minimumDelay = .seconds(seconds)
+                }
             } catch let error as URLError {
                 guard attempt < retries, error.code == .timedOut else { throw surfaced(error) }
             }
-            try await Task.sleep(for: retryDelay(attempt))
+            try await Task.sleep(for: max(minimumDelay, retryDelay(attempt)))
             attempt += 1
-        }
-    }
-
-    /// Result of a conditional GET, either a fresh body or an unchanged 304
-    enum ConditionalData: Sendable {
-        case modified(Data, HTTPURLResponse)
-        case notModified(HTTPURLResponse)
-    }
-
-    /// Checks the host and sends `If-None-Match` when given a valid ETag, failing with 413 past `limit`
-    static func conditionalData(
-        for request: URLRequest, etag: String?, session: URLSession = api,
-        delegate: (any URLSessionTaskDelegate)? = nil, allowing extra: String? = nil, limit: Int? = nil
-    ) async throws -> ConditionalData {
-        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
-        var request = request
-        if let etag, ETagStore.isValid(etag) {
-            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        }
-        do {
-            guard let limit else {
-                let (data, response) = try await session.data(for: request, delegate: delegate)
-                return try await conditional(response) { data }
-            }
-            if delegate == nil || delegate is NoRedirects {
-                let outcome = try await boundedData(
-                    for: request, session: session, limit: limit,
-                    allowsNotModified: true, allowRedirects: !(delegate is NoRedirects), allowing: extra
-                )
-                switch outcome {
-                case .modified(let data, let http): return .modified(data, http)
-                case .notModified(let http): return .notModified(http)
-                case .tooLarge: throw YTMError(status: 413)
-                }
-            }
-            let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
-            do {
-                // A 304 is left to end by itself, keeping the connection alive
-                return try await conditional(response) {
-                    guard let data = try await whole(bytes, limit: limit) else { throw YTMError(status: 413) }
-                    return data
-                }
-            } catch {
-                bytes.task.cancel()
-                throw error
-            }
-        } catch let error as URLError {
-            throw surfaced(error)
-        }
-    }
-
-    /// `body` read only for a 2xx, failing on any status but 304
-    private static func conditional(
-        _ response: URLResponse, body: () async throws -> Data
-    ) async throws -> ConditionalData {
-        guard let http = response as? HTTPURLResponse else { throw YTMError.unreadable }
-        if http.statusCode == 304 { return .notModified(http) }
-        guard (200..<300).contains(http.statusCode) else { throw YTMError(status: http.statusCode) }
-        let data = try await body()
-        return .modified(data, http)
-    }
-
-    /// Not retried, `allowing` admits one more host but not its redirects
-    static func bytes(
-        for request: URLRequest, session: URLSession = api, allowing extra: String? = nil,
-        answered: (HTTPURLResponse) -> Void = { _ in }
-    ) async throws -> URLSession.AsyncBytes {
-        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
-        do {
-            let (bytes, response) = try await session.bytes(for: request)
-            let http = response as? HTTPURLResponse
-            if let http { answered(http) }
-            let status = http?.statusCode ?? 0
-            guard (200..<300).contains(status) else {
-                bytes.task.cancel()
-                throw YTMError(status: status)
-            }
-            return bytes
-        } catch let error as URLError {
-            throw surfaced(error)
-        }
-    }
-
-    /// Streams response chunks directly after validating status
-    package static func chunks(
-        for request: URLRequest, session: URLSession = api,
-        answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
-    ) async throws -> AsyncThrowingStream<Data, any Error> {
-        guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
-        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
-        let task = session.dataTask(with: request)
-        let delegate = ChunkStreamDelegate(stream: continuation, answered: answered)
-        task.delegate = delegate
-        continuation.onTermination = { termination in
-            if case .cancelled = termination { task.cancel() }
-        }
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<Void, any Error>) in
-                if delegate.start(waiting) {
-                    task.cancel()
-                } else {
-                    task.resume()
-                }
-            }
-        } onCancel: {
-            delegate.cancel()
-            task.cancel()
-        }
-        if Task.isCancelled {
-            task.cancel()
-            throw CancellationError()
-        }
-        return stream
-    }
-
-    /// `bytes` whole or nil past `limit`, a failed read surfaced like a failed request
-    static func body<Bytes: AsyncSequence>(of bytes: Bytes, limit: Int) async throws -> Data? where Bytes.Element == UInt8 {
-        // Appends far faster than `Data`
-        var body: [UInt8] = []
-        body.reserveCapacity(min(limit, 64 << 10))
-        do {
-            for try await byte in bytes {
-                guard body.count < limit else { return nil }
-                body.append(byte)
-            }
-        } catch let error as URLError {
-            throw surfaced(error)
-        }
-        return Data(body)
-    }
-
-    /// Nil past `limit`, `extra` admitting one more host
-    static func body(
-        of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, limit: Int
-    ) async throws -> Data? {
-        guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
-        switch try await boundedData(for: request, session: session, limit: limit, allowsNotModified: false, allowRedirects: true, allowing: extra) {
-        case .modified(let data, _): return data
-        case .notModified: throw YTMError.unreadable
-        case .tooLarge: return nil
-        }
-    }
-
-    /// Reads response chunks on a task delegate up to `limit`, avoiding byte-by-byte async iteration
-    private static func boundedData(
-        for request: URLRequest, session: URLSession, limit: Int,
-        allowsNotModified: Bool, allowRedirects: Bool, allowing extra: String?
-    ) async throws -> BoundedDataDelegate.Outcome {
-        let task = session.dataTask(with: request)
-        let delegate = BoundedDataDelegate(limit: limit, allowsNotModified: allowsNotModified, allowRedirects: allowRedirects, extraHost: extra)
-        task.delegate = delegate
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { waiting in
-                if delegate.start(waiting) {
-                    task.cancel()
-                } else {
-                    task.resume()
-                }
-            }
-        } onCancel: {
-            delegate.cancel()
-            task.cancel()
-        }
-    }
-
-    /// `body(of:limit:)`, its download ended unless read to the end
-    private static func whole(_ stream: URLSession.AsyncBytes, limit: Int) async throws -> Data? {
-        var finished = false
-        defer { if !finished { stream.task.cancel() } }
-        let data = try await body(of: stream, limit: limit)
-        finished = data != nil
-        return data
-    }
-
-    /// To a temporary file the caller moves, so a large body never sits in memory; checked as `data` is, without retries.
-    static func download(_ request: URLRequest, session: URLSession, answered: (HTTPURLResponse) -> Void) async throws -> URL {
-        guard let url = request.url, isAllowed(url) else { throw YTMError.blocked }
-        do {
-            let (file, response) = try await session.download(for: request)
-            let http = response as? HTTPURLResponse
-            if let http { answered(http) }
-            let status = http?.statusCode ?? 0
-            guard (200..<300).contains(status) else {
-                try? FileManager.default.removeItem(at: file)
-                throw YTMError(status: status)
-            }
-            return file
-        } catch let error as URLError {
-            throw surfaced(error)
         }
     }
 
@@ -406,9 +265,11 @@ package enum HTTP {
     }
 
     /// To the host asked only, any status returned and every failure a `URLError` for the caller to word
-    static func unredirected(_ request: URLRequest, session: URLSession = api) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request, delegate: NoRedirects.shared)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+    static func unredirected(
+        _ request: URLRequest, session: URLSession = api, limit: Int = 4 << 20
+    ) async throws -> (Data, HTTPURLResponse) {
+        let (data, http) = try await boundedData(for: request, session: session, limit: limit, policy: .unredirected)
+        guard let data else { throw URLError(.dataLengthExceedsMaximum) }
         return (data, http)
     }
 
@@ -475,9 +336,10 @@ public enum HostAllowlist {
         let domainUTF8 = domain.utf8
         let hostCount = hostUTF8.count
         let domainCount = domainUTF8.count
+        guard domainCount > 0 else { return false }
         func fallback() -> Bool {
             let (hLower, dLower) = (host.lowercased(), domain.lowercased())
-            return hLower == dLower || hLower.hasSuffix("." + dLower)
+            return !hLower.hasPrefix(".") && (hLower == dLower || hLower.hasSuffix("." + dLower))
         }
         guard hostCount >= domainCount else {
             return (hostUTF8.contains(where: { $0 >= 0x80 }) || domainUTF8.contains(where: { $0 >= 0x80 })) ? fallback() : false
@@ -486,7 +348,7 @@ public enum HostAllowlist {
         var hostIndex = hostUTF8.startIndex
         if offset > 0 {
             let dotIndex = hostUTF8.index(hostIndex, offsetBy: offset - 1)
-            guard hostUTF8[dotIndex] == UInt8(ascii: ".") else {
+            guard dotIndex > hostUTF8.startIndex, hostUTF8[hostUTF8.startIndex] != UInt8(ascii: "."), hostUTF8[dotIndex] == UInt8(ascii: ".") else {
                 return (hostUTF8.contains(where: { $0 >= 0x80 }) || domainUTF8.contains(where: { $0 >= 0x80 })) ? fallback() : false
             }
             hostIndex = hostUTF8.index(after: dotIndex)
@@ -507,298 +369,6 @@ public enum HostAllowlist {
     }
 }
 
-/// Accumulates response chunks up to `limit`, failing fast when `Content-Length` or received bytes exceed it
-private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Sendable {
-    enum Outcome: Sendable {
-        case modified(Data, HTTPURLResponse)
-        case notModified(HTTPURLResponse)
-        case tooLarge
-    }
-
-    private struct State {
-        var continuation: CheckedContinuation<Outcome, any Error>?
-        var response: HTTPURLResponse?
-        var body = Data()
-        var settled = false
-    }
-
-    private let state = Mutex(State())
-    private let limit: Int
-    private let allowsNotModified: Bool
-    private let allowRedirects: Bool
-    private let extraHost: String?
-
-    init(limit: Int, allowsNotModified: Bool, allowRedirects: Bool, extraHost: String?) {
-        self.limit = limit
-        self.allowsNotModified = allowsNotModified
-        self.allowRedirects = allowRedirects
-        self.extraHost = extraHost
-    }
-
-    func start(_ continuation: CheckedContinuation<Outcome, any Error>) -> Bool {
-        let alreadySettled = state.withLock { state -> Bool in
-            guard !state.settled else { return true }
-            state.continuation = continuation
-            return false
-        }
-        if alreadySettled { continuation.resume(throwing: CancellationError()) }
-        return alreadySettled
-    }
-
-    func cancel() {
-        let waiting = state.withLock { state -> CheckedContinuation<Outcome, any Error>? in
-            guard !state.settled else { return nil }
-            state.settled = true
-            state.body = Data()
-            let waiting = state.continuation
-            state.continuation = nil
-            return waiting
-        }
-        waiting?.resume(throwing: CancellationError())
-    }
-
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        completionHandler(allowRedirects ? HTTP.allowedRedirect(request) : nil)
-    }
-
-    func urlSession(
-        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
-    ) {
-        if let url = response.url, !HTTP.isAllowed(url, allowing: extraHost) {
-            finish(.failure(YTMError.blocked))
-            completionHandler(.cancel)
-            return
-        }
-        guard let http = response as? HTTPURLResponse else {
-            finish(.failure(YTMError.unreadable))
-            completionHandler(.cancel)
-            return
-        }
-        if allowsNotModified, http.statusCode == 304 {
-            finish(.success(.notModified(http)))
-            // Leave the empty 304 to finish naturally so the connection stays alive
-            completionHandler(.allow)
-            return
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            finish(.failure(YTMError(status: http.statusCode)))
-            completionHandler(.cancel)
-            return
-        }
-        if response.expectedContentLength > Int64(limit) {
-            finish(.success(.tooLarge))
-            completionHandler(.cancel)
-            return
-        }
-        let active = state.withLock { state -> Bool in
-            guard !state.settled else { return false }
-            state.response = http
-            if response.expectedContentLength > 0 {
-                state.body.reserveCapacity(min(Int(response.expectedContentLength), limit))
-            }
-            return true
-        }
-        completionHandler(active ? .allow : .cancel)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let overflow: CheckedContinuation<Outcome, any Error>? = state.withLock { state in
-            guard !state.settled else { return nil }
-            if data.count > limit - state.body.count {
-                state.settled = true
-                state.body = Data()
-                let waiting = state.continuation
-                state.continuation = nil
-                return waiting
-            }
-            state.body.append(data)
-            return nil
-        }
-        if let overflow {
-            dataTask.cancel()
-            overflow.resume(returning: .tooLarge)
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let mapped: (any Error)? = error.map { ($0 as? URLError).map(HTTP.surfaced) ?? $0 }
-        let settled = state.withLock { state -> (CheckedContinuation<Outcome, any Error>?, HTTPURLResponse?, Data) in
-            guard !state.settled else { return (nil, nil, Data()) }
-            state.settled = true
-            let waiting = state.continuation
-            let response = state.response
-            let body = state.body
-            state.continuation = nil
-            state.body = Data()
-            return (waiting, response, body)
-        }
-        guard let waiting = settled.0 else { return }
-        if let mapped {
-            waiting.resume(throwing: mapped)
-        } else if let response = settled.1 {
-            waiting.resume(returning: .modified(settled.2, response))
-        } else {
-            waiting.resume(throwing: YTMError.unreadable)
-        }
-    }
-
-    private func finish(_ result: Result<Outcome, any Error>) {
-        let waiting = state.withLock { state -> CheckedContinuation<Outcome, any Error>? in
-            guard !state.settled else { return nil }
-            state.settled = true
-            state.body = Data()
-            let waiting = state.continuation
-            state.continuation = nil
-            return waiting
-        }
-        waiting?.resume(with: result)
-    }
-}
-
-/// Passes response chunks directly on a task delegate so callers avoid byte-by-byte reads without making a new session
-private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, Sendable {
-    private enum State {
-        case initial
-        case cancelledBeforeStart
-        case waiting(CheckedContinuation<Void, any Error>)
-        case streaming
-        case ended
-    }
-
-    private let state = Mutex<State>(.initial)
-    private let stream: AsyncThrowingStream<Data, any Error>.Continuation
-    private let answered: @Sendable (HTTPURLResponse) -> Void
-
-    init(stream: AsyncThrowingStream<Data, any Error>.Continuation, answered: @escaping @Sendable (HTTPURLResponse) -> Void) {
-        self.stream = stream
-        self.answered = answered
-    }
-
-    /// Registers the header continuation, returning true if cancellation arrived first
-    func start(_ continuation: CheckedContinuation<Void, any Error>) -> Bool {
-        let cancelled = state.withLock { state -> Bool in
-            switch state {
-            case .initial:
-                state = .waiting(continuation)
-                return false
-            case .cancelledBeforeStart, .waiting, .streaming, .ended:
-                state = .ended
-                return true
-            }
-        }
-        if cancelled {
-            continuation.resume(throwing: CancellationError())
-            stream.finish(throwing: CancellationError())
-        }
-        return cancelled
-    }
-
-    func cancel() {
-        let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
-            switch state {
-            case .initial:
-                state = .cancelledBeforeStart
-                return nil
-            case .waiting(let continuation):
-                state = .ended
-                return continuation
-            case .cancelledBeforeStart, .streaming, .ended:
-                return nil
-            }
-        }
-        if let waiting {
-            waiting.resume(throwing: CancellationError())
-            stream.finish(throwing: CancellationError())
-        }
-    }
-
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        completionHandler(HTTP.allowedRedirect(request))
-    }
-
-    func urlSession(
-        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
-    ) {
-        if let url = response.url, !HTTP.isAllowed(url) {
-            failWaiting(YTMError.blocked)
-            completionHandler(.cancel)
-            return
-        }
-        let http = response as? HTTPURLResponse
-        if let http { answered(http) }
-        let status = http?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            failWaiting(YTMError(status: status))
-            completionHandler(.cancel)
-            return
-        }
-        let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
-            guard case .waiting(let continuation) = state else { return nil }
-            state = .streaming
-            return continuation
-        }
-        guard let waiting else {
-            completionHandler(.cancel)
-            return
-        }
-        waiting.resume()
-        completionHandler(.allow)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let active = state.withLock { state in
-            if case .streaming = state { true } else { false }
-        }
-        if active, !data.isEmpty { stream.yield(data) }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let mapped: (any Error)? = error.map { ($0 as? URLError).map(HTTP.surfaced) ?? $0 }
-        let outcome = state.withLock { state -> (waiting: CheckedContinuation<Void, any Error>?, streaming: Bool) in
-            switch state {
-            case .waiting(let continuation):
-                state = .ended
-                return (continuation, false)
-            case .streaming:
-                state = .ended
-                return (nil, true)
-            case .initial, .cancelledBeforeStart, .ended:
-                state = .ended
-                return (nil, false)
-            }
-        }
-        if let waiting = outcome.waiting {
-            let failure = mapped ?? YTMError.unreadable
-            waiting.resume(throwing: failure)
-            stream.finish(throwing: failure)
-        } else if outcome.streaming {
-            if let mapped {
-                stream.finish(throwing: mapped)
-            } else {
-                stream.finish()
-            }
-        }
-    }
-
-    private func failWaiting(_ error: any Error) {
-        let waiting = state.withLock { state -> CheckedContinuation<Void, any Error>? in
-            guard case .waiting(let continuation) = state else { return nil }
-            state = .ended
-            return continuation
-        }
-        waiting?.resume(throwing: error)
-        stream.finish(throwing: error)
-    }
-}
-
 /// Follows a redirect only to an allowed host; any other ends the request with the redirect's own status, which
 /// `HTTP.data` reports as refused.
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
@@ -808,7 +378,7 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? {
-        HTTP.allowedRedirect(request)
+        HTTP.allowedRedirect(request, from: task.originalRequest)
     }
 }
 
@@ -871,7 +441,11 @@ final class PercentReport: Sendable {
 
 extension YTMError {
     public static let blocked = YTMError(.refused, String(localized: "The app blocked a request to a site it doesn't use."))
-    package static let offline = YTMError(.network, String(localized: "You're offline."))
+    package static let offline: YTMError = {
+        var error = YTMError(.network, String(localized: "You're offline."))
+        error.definiteOffline = true
+        return error
+    }()
     static let unreadable = YTMError(.network, String(localized: "The server's answer couldn't be read."))
 
     init(_ error: URLError) {
@@ -889,7 +463,12 @@ extension YTMError {
             String(localized: "The connection failed.")
         }
         self.init(.network, message)
-        constrained = error.networkUnavailableReason == .constrained
+        let reason = error.networkUnavailableReason
+        constrained = reason == .constrained || reason == .expensive
+        definiteOffline = switch error.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff: reason == nil
+        default: false
+        }
     }
 
     /// A redirect only gets here when `RedirectGuard` refused to follow it.

@@ -21,7 +21,7 @@ enum RemixVersion {
     /// Keeps the check clear of launch's own requests
     private static let checkDelay: Duration = .seconds(60)
     /// The ytcfg sits in the page's head, far inside this
-    private static let pageLimit = 2 << 20
+    static let pageLimit = 2 << 20
     private static let key = Array(#""INNERTUBE_CLIENT_VERSION":""#.utf8)
     private static let maxLength = 24
 
@@ -86,7 +86,7 @@ enum RemixVersion {
     private static func fetch() async -> FetchOutcome {
         do {
             let found = try await MotionLookup.scan(
-                HTTP.chunks(for: VisitorData.homePage(allowsConstrained: false)),
+                HTTP.chunks(for: VisitorData.homePage(allowsConstrained: false), limit: pageLimit),
                 overlap: key.count + maxLength, limit: pageLimit
             ) { window, _ in
                 find(in: window)

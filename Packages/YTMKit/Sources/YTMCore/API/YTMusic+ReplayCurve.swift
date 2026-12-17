@@ -115,10 +115,13 @@ extension YTMusic {
     /// From the web client as YouTube Music has none, omitting chapters on plain songs so YouTube sends only the heat map
     @concurrent
     package func markers(videoId: String, includeChapters: Bool = true) async throws -> Markers {
-        let next = try await innerTube.post(
-            "next", body: ["videoId": videoId], client: .web, authenticated: false, retries: 0,
-            fieldMask: Markers.fieldMask(includeChapters: includeChapters)
-        )
-        return Markers(next: next)
+        let key = APICache.MarkersKey(videoId: videoId, includeChapters: includeChapters)
+        return try await apiCache.markers.value(for: key) { [innerTube] in
+            let next = try await innerTube.post(
+                "next", body: ["videoId": videoId], client: .web, authenticated: false,
+                needsVisitorData: false, retries: 0, fieldMask: Markers.fieldMask(includeChapters: includeChapters)
+            )
+            return Markers(next: next)
+        }
     }
 }

@@ -7,10 +7,11 @@ extension YTMusic {
     @concurrent
     public func rating(videoId: String) async throws -> Rating {
         let id = try Self.videoId(videoId)
-        return try await apiCache.coalesceRating(for: id) {
+        let cache = apiCache
+        return try await cache.coalesceRating(for: id) {
             let next = try await self.edit("next", ["videoId": id], fieldMask: FieldMasks.rating)
             // Harvest the tabs' browse IDs from the same /next answer to save a separate lookup
-            return (Rating(next: next), self.storeTabIds(from: next, for: id))
+            return (Rating(next: next), cache.storeTabIds(from: next, for: id))
         }
     }
 
@@ -271,9 +272,7 @@ public struct SongLibrary: Sendable, Equatable {
 extension SongLibrary {
     /// The default icon says which way the default endpoint goes, `isToggled` whether the other one is showing
     init?(queue reply: JSON) {
-        let content = reply["queueDatas"][0]["content"]
-        let plain = content["playlistPanelVideoRenderer"]
-        let song = plain.exists ? plain : content["playlistPanelVideoWrapperRenderer", "primaryRenderer", "playlistPanelVideoRenderer"]
+        let song = Renderers.panelVideo(reply["queueDatas"][0]["content"])
         for item in song["menu", "menuRenderer", "items"].elements {
             let toggle = item["toggleMenuServiceItemRenderer"]
             let removes: Bool

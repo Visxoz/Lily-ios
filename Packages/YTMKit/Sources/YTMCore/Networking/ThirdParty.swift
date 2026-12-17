@@ -18,7 +18,10 @@ final class ThirdParty: Sendable {
         let headers: [String: String]?
         let body: Data?
         let cellular: Bool
+        let expensive: Bool
         let constrained: Bool
+        let timeout: TimeInterval
+        let cachePolicy: URLRequest.CachePolicy
         let session: ObjectIdentifier
 
         init(_ request: URLRequest, on session: URLSession) {
@@ -26,8 +29,11 @@ final class ThirdParty: Sendable {
             url = request.url
             headers = request.allHTTPHeaderFields
             body = request.httpBody
-            cellular = request.allowsExpensiveNetworkAccess
+            cellular = request.allowsCellularAccess
+            expensive = request.allowsExpensiveNetworkAccess
             constrained = request.allowsConstrainedNetworkAccess
+            timeout = request.timeoutInterval
+            cachePolicy = request.cachePolicy
             self.session = ObjectIdentifier(session)
         }
     }
@@ -36,30 +42,26 @@ final class ThirdParty: Sendable {
     /// When each busy host's hold ends, at most one per allowlisted host
     private let holds = Mutex<[String: ContinuousClock.Instant]>([:])
 
-    /// `HTTP.data`'s body, without retries
+    /// Small metadata and scripts only, clips go straight to a file
     func data(for request: URLRequest, session: URLSession = HTTP.api) async throws -> Data {
         let host = try admitted(request)
-        return try await calls.value(for: Request(request, on: session)) { [self] in
-            try await HTTP.data(for: request, session: session, answered: { note($0, from: host) }).0
+        return try await calls.value(for: Request(request, on: session)) {
+            let body = try await HTTP.body(of: request, session: session, limit: 16 << 20) { self.note($0, from: host) }
+            guard let body else { throw YTMError(status: 413) }
+            return body
         }
     }
 
-    /// Not joined as each reader stops at its own point
-    func bytes(for request: URLRequest, session: URLSession = HTTP.api) async throws -> URLSession.AsyncBytes {
-        let host = try admitted(request)
-        return try await HTTP.bytes(for: request, session: session, answered: { note($0, from: host) })
-    }
-
-    /// Not joined as each reader stops at its own point, yielding chunks directly
+    /// Each reader stops at its own point
     func chunks(for request: URLRequest, session: URLSession = HTTP.api) async throws -> AsyncThrowingStream<Data, any Error> {
         let host = try admitted(request)
-        return try await HTTP.chunks(for: request, session: session, answered: { [self] in note($0, from: host) })
+        return try await HTTP.chunks(for: request, session: session, answered: { self.note($0, from: host) })
     }
 
     /// Not joined as each caller moves its own file
     func download(for request: URLRequest, session: URLSession = HTTP.clips) async throws -> URL {
         let host = try admitted(request)
-        return try await HTTP.download(request, session: session, answered: { note($0, from: host) })
+        return try await HTTP.download(request, session: session, answered: { self.note($0, from: host) })
     }
 
     /// Ended holds are kept, so a past `now` asks whether any hold ran since
@@ -89,15 +91,11 @@ final class ThirdParty: Sendable {
 
     /// A 503 holds only for a `Retry-After`, a 429 always
     static func hold(after response: HTTPURLResponse, now: Date) -> Duration? {
-        let given = response.value(forHTTPHeaderField: "Retry-After").flatMap { header -> Duration? in
-            let text = header.trimmingCharacters(in: .whitespaces)
-            let seconds = Int(text).map { Double($0) } ?? (try? Date(text, strategy: HTTP.date))?.timeIntervalSince(now)
-            return seconds.flatMap { $0 > 0 ? Duration.seconds($0) : nil }
-        }
-        switch response.statusCode {
-        case 429: return min(max(given ?? .zero, defaultHold), longestHold)
-        case 503: return given.map { min($0, longestHold) }
-        default: return nil
-        }
+        guard response.statusCode == 429 || response.statusCode == 503 else { return nil }
+        let seconds = HTTP.retryAfterSeconds(in: response, now: now) ?? 0
+        // Clamp before converting so an absurd header can't overflow the Duration
+        let delay = Duration.seconds(min(max(seconds, 0), Double(longestHold.components.seconds)))
+        if response.statusCode == 429 { return max(delay, defaultHold) }
+        return delay > .zero ? delay : nil
     }
 }

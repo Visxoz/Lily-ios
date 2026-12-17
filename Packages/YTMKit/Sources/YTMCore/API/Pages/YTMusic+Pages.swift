@@ -9,15 +9,18 @@ extension YTMusic {
 
     /// As `page(_:sorts:)`, skipping Library's podcasts shelf when hidden
     @concurrent
-    public func page(_ route: Route, sorts: [LibraryList: LibrarySort] = [:], includePodcasts: Bool) async throws -> Page {
+    public func page(
+        _ route: Route, sorts: [LibraryList: LibrarySort] = [:], includePodcasts: Bool, reload: Bool = false,
+        deferSearchShelves: Bool = false
+    ) async throws -> Page {
         switch route {
-        case .home: try await homePage()
+        case .home: try await homePage(reload: reload)
         case .homeMood(let params): try await homePage(mood: params)
         case .explore: try await explorePage()
         case .library: try await libraryPage(sorts, includePodcasts: includePodcasts)
         case .history: try await historyPage()
-        case .search(let query, nil): try await searchPage(query)
-        case .search(let query, let kind?): try await searchPage(query, kind)
+        case .search(let query, nil): try await searchPage(query, reload: reload, onScroll: deferSearchShelves)
+        case .search(let query, let kind?): try await searchPage(query, kind, reload: reload)
         case .album(let id): try await albumPage(id)
         case .playlist(let id): try await playlistPage(id)
         case .artist(let id) where Renderers.isUploadPage(id): try await uploadedArtistPage(id)
@@ -28,7 +31,7 @@ extension YTMusic {
         case .libraryUploads, .libraryUploadedAlbums, .libraryUploadedArtists: try await uploadsPage(route)
         case .browse(let id, let params): try await browsePage(id, params: params)
         case .newReleases: try await newReleasesPage()
-        case .charts: try await chartsPage()
+        case .charts: try await chartsPage(reload: reload)
         case .moodsAndGenres: try await moodsAndGenresPage()
         case .downloads: throw YTMError(.notFound, String(localized: "Downloads are kept on the phone, not on YouTube."))
         case .replay: throw YTMError(.notFound, String(localized: "Replay is kept on the phone, not on YouTube."))
@@ -61,16 +64,19 @@ extension YTMusic {
             let entries = page.header?.editable == true
             let hasUploads = list.tracks.contains(where: \.isUpload)
             let locale = innerTube.currentLocale()
-            let mask: (Bool) -> String = { FieldMasks.playlistTracks(authenticated: $0, includeDeleteMenu: hasUploads) }
             let before = seen.count
             guard let batch = try await playlistBatch(
-                after: token, asOwner: true, entries: entries, fieldMask: mask, locale: locale, seen: &seen
+                after: token, asOwner: true, entries: entries, includeDeleteMenu: hasUploads, locale: locale, seen: &seen
             ) else {
                 return (page, false)
             }
             page = Renderers.addingBatch(
                 batch, to: page, followed: followed.union([token]), seen: seen, newEntries: seen.count > before, fetched: fetched
             )
+        case .searchShelves(let query)?:
+            guard let shelves = try await remainingSearchShelves(query) else { return (page, false) }
+            page.sections += shelves
+            page.more = nil
         case .search(let token, let stepsLeft)?:
             guard !page.sections.isEmpty else {
                 page.more = nil

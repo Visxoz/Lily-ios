@@ -13,9 +13,11 @@ extension YTMusic {
         guard let details = stream.sabr else { return nil }
         let (innerTube, store, itag) = (innerTube, store, stream.itag)
         let session = SABRStream(stream: stream, details: details, reload: {
+            // A 403 or reload may mean YouTube rotated base.js, await the refreshed script so reload succeeds first try
+            await PlayerScripts.shared.suspect()
             let visitor = try await innerTube.visitorData()
             let fresh = try await TokenStreams(innerTube: innerTube, store: store)
-                .resolve(videoId: details.videoId, maxKbps: nil, itag: itag, visitorData: visitor, sabrOnly: true)
+                .resolve(videoId: details.videoId, maxKbps: nil, itag: itag, visitorData: visitor, sabrOnly: true, awaitFresh: true)
             guard let sabr = fresh.sabr, sabr.lastModified == details.lastModified, fresh.contentLength == stream.contentLength
             else { throw StreamResolver.noAudio }
             return (fresh.url, sabr)
@@ -29,8 +31,13 @@ extension YTMusic {
         guard client != TokenStreams.client else { return await POTokens.shared.discard() }
         let allCut = StreamResolver.cutOff(client: client)
         Task { [store] in
-            await PlayerScripts.shared.prepare(store: store)
-            if allCut { await POTokens.shared.prepare() }
+            if allCut {
+                async let script: Void = PlayerScripts.shared.prepare(store: store)
+                async let tokens: Void = POTokens.shared.prepare()
+                _ = await (script, tokens)
+            } else {
+                await PlayerScripts.shared.prepare(store: store)
+            }
         }
     }
 }

@@ -19,9 +19,15 @@ public enum AppRelease {
     /// The latest release's page, and its IPA, which GitHub redirects to the newest.
     public static let page = URL(string: "https://github.com/\(repository)/releases/latest")
     public static let ipa = "https://github.com/\(repository)/releases/latest/download/Lily.ipa"
+    private struct CheckKey: Hashable, Sendable {
+        let version: String
+        let cacheFile: URL
+    }
+
     private static let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")
     private static let freshFor: TimeInterval = 24 * 60 * 60
     private static var cacheFile: URL { URL.cachesDirectory.appending(path: "app-release.json", directoryHint: .notDirectory) }
+    private static let checks = Joined<CheckKey, Bool>()
     private static let log = Logger(subsystem: "Lily", category: "AppRelease")
 
     /// False on any failure, as a missed update matters less than a false one.
@@ -35,39 +41,47 @@ public enum AppRelease {
     static func hasUpdate(
         current version: String, cacheFile: URL, session: URLSession = HTTP.api, now: Date = .now
     ) async -> Bool {
-        let cached = cachedCheck(at: cacheFile)
-        if let cached {
-            let age = now.timeIntervalSince(cached.checkedAt)
-            if age >= 0, age < freshFor {
-                return cached.latestTag.map { isNewer($0, than: version) } ?? false
+        if let fresh = freshResult(cachedCheck(at: cacheFile), version: version, now: now) { return fresh }
+        let key = CheckKey(version: version, cacheFile: cacheFile.standardizedFileURL)
+        return (try? await checks.value(for: key) {
+            // Another caller may have refreshed the cache while we joined, one read serves both checks
+            let cached = cachedCheck(at: cacheFile)
+            if let fresh = freshResult(cached, version: version, now: now) { return fresh }
+            guard let latest else { return false }
+            var request = URLRequest(url: latest)
+            // Update checks are opportunistic, so stay off constrained networks
+            request.allowsConstrainedNetworkAccess = false
+            request.assumesHTTP3Capable = true
+            // A cache from before notes were kept fetches the body once
+            let etag = cached?.latestTag == nil || cached?.notes == nil ? nil : cached?.etag
+            guard let answer = try? await HTTP.conditionalData(for: request, etag: etag, session: session) else {
+                return false
             }
-        }
-        guard let latest else { return false }
-        var request = URLRequest(url: latest)
-        // Update checks are opportunistic, so stay off constrained networks
-        request.allowsConstrainedNetworkAccess = false
-        // A cache from before notes were kept fetches the body once
-        let etag = cached?.latestTag == nil || cached?.notes == nil ? nil : cached?.etag
-        guard let answer = try? await HTTP.conditionalData(for: request, etag: etag, session: session) else {
-            return false
-        }
-        let tag: String
-        let notes: String?
-        let freshEtag: String?
-        switch answer {
-        case .notModified(let response):
-            guard let known = cached?.latestTag else { return false }
-            tag = known
-            notes = cached?.notes
-            freshEtag = ETagStore.etag(of: response) ?? cached?.etag
-        case .modified(let data, let response):
-            guard let json = try? JSON(data: data), let found = json["tag_name"].string else { return false }
-            tag = found
-            notes = json["body"].string ?? ""
-            freshEtag = ETagStore.etag(of: response)
-        }
-        save(CachedCheck(etag: freshEtag, checkedAt: now, latestTag: tag, notes: notes), to: cacheFile)
-        return isNewer(tag, than: version)
+            let tag: String
+            let notes: String?
+            let freshEtag: String?
+            switch answer {
+            case .notModified(let response):
+                guard let known = cached?.latestTag else { return false }
+                tag = known
+                notes = cached?.notes
+                freshEtag = ETagStore.etag(of: response) ?? cached?.etag
+            case .modified(let data, let response):
+                guard let json = try? JSON(data: data), let found = json["tag_name"].string else { return false }
+                tag = found
+                notes = json["body"].string ?? ""
+                freshEtag = ETagStore.etag(of: response)
+            }
+            save(CachedCheck(etag: freshEtag, checkedAt: now, latestTag: tag, notes: notes), to: cacheFile)
+            return isNewer(tag, than: version)
+        }) ?? false
+    }
+
+    private static func freshResult(_ cached: CachedCheck?, version: String, now: Date) -> Bool? {
+        guard let cached else { return nil }
+        let age = now.timeIntervalSince(cached.checkedAt)
+        guard age >= 0, age < freshFor else { return nil }
+        return cached.latestTag.map { isNewer($0, than: version) } ?? false
     }
 
     /// The latest release's version and notes, from the last check's cache, nil without any.

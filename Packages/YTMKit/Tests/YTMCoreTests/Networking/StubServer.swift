@@ -59,3 +59,30 @@ let gmtCalendar: Calendar = {
     calendar.timeZone = .gmt
     return calendar
 }()
+
+/// Holds a request until the test has attached all its readers
+actor CallGate {
+    private(set) var runs = 0
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var entered: [CheckedContinuation<Void, Never>] = []
+
+    func enter() async {
+        runs += 1
+        for waiter in entered { waiter.resume() }
+        entered = []
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func waitUntilEntered() async {
+        guard runs == 0 else { return }
+        await withCheckedContinuation { entered.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        for waiter in waiting { waiter.resume() }
+        waiting = []
+    }
+}

@@ -55,7 +55,7 @@ import Testing
 
     @Test func sharesOneFetchAndForgetsFailures() async throws {
         let counter = Counter()
-        let cache = SessionCache<String, Int>()
+        let cache = CachedReads<String, Int>(limit: 1)
         await #expect(throws: YTMError.self) {
             try await cache.value(for: "en") {
                 _ = await counter.next()
@@ -69,26 +69,26 @@ import Testing
             for await _ in release { break }
             return await counter.next()
         }
-        let first = Task { try await cache.value(for: "en", fetch) }
+        let first = Task { try await cache.value(for: "en", fetch: fetch) }
         for await _ in started { break }
-        let second = Task { try await cache.value(for: "en", fetch) }
+        let second = Task { try await cache.value(for: "en", fetch: fetch) }
         try await Task.sleep(for: .milliseconds(35))
         doRelease.yield()
         let values = try await [first.value, second.value]
         #expect(values == [2, 2], "the failure was not kept, the two callers shared one fetch")
-        #expect(try await cache.value(for: "en", fetch) == 2)
+        #expect(try await cache.value(for: "en", fetch: fetch) == 2)
         #expect(await counter.calls == 2)
     }
 
     @Test func aNewKeyDropsTheCachedValue() async throws {
         let counter = Counter()
-        let cache = SessionCache<String, Int>()
+        let cache = CachedReads<String, Int>(limit: 1)
         let fetch: @Sendable () async throws -> Int = { await counter.next() }
-        #expect(try await cache.value(for: "en", fetch) == 1)
-        #expect(try await cache.value(for: "en", fetch) == 1)
-        #expect(try await cache.value(for: "ja", fetch) == 2)
-        #expect(try await cache.value(for: "ja", fetch) == 2)
-        #expect(try await cache.value(for: "en", fetch) == 3, "only the latest key is kept")
+        #expect(try await cache.value(for: "en", fetch: fetch) == 1)
+        #expect(try await cache.value(for: "en", fetch: fetch) == 1)
+        #expect(try await cache.value(for: "ja", fetch: fetch) == 2)
+        #expect(try await cache.value(for: "ja", fetch: fetch) == 2)
+        #expect(try await cache.value(for: "en", fetch: fetch) == 3, "only the latest key is kept")
         #expect(await counter.calls == 3)
     }
 

@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import zlib
 
-struct ContentLocale: Equatable, Sendable {
+struct ContentLocale: Hashable, Sendable {
     var language: String?
     var region: String?
 
@@ -54,7 +54,7 @@ final class InnerTube: Sendable {
         self.store = store
         self.session = session
         visitor = VisitorData(store: store) { allowsConstrained in
-            try await VisitorData.request(store: store, allowsConstrained: allowsConstrained)
+            try await VisitorData.request(store: store, allowsConstrained: allowsConstrained, session: session)
         }
     }
 
@@ -86,8 +86,9 @@ final class InnerTube: Sendable {
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, needsVisitorData: Bool = true,
         retries: Int = InnerTube.retries, watchesSession: Bool = true, takesCookies: Bool = true,
-        fieldMask: String? = nil, locale: ContentLocale? = nil
+        fieldMask: String? = nil, locale: ContentLocale? = nil, identity expected: GoogleAuth.Identity? = nil
     ) async throws -> JSON {
+        try Task.checkCancellation()
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
@@ -95,7 +96,13 @@ final class InnerTube: Sendable {
         let accountWeb = client.isWeb && authenticated && client.origin != nil
         let watched = watchesSession && accountWeb
         let rotatesCookies = takesCookies && accountWeb
-        let (signedIn, page): (Bool, String?) = authenticated && client.isWeb ? await auth.identity : (false, nil)
+        let identity: GoogleAuth.Identity?
+        if let expected {
+            identity = expected
+        } else {
+            identity = authenticated && client.isWeb ? await auth.identity : nil
+        }
+        let signedIn = identity?.id != nil
         let resolvedVisitor: String?
         let visitorGeneration: Int?
         if let visitorData {
@@ -117,7 +124,7 @@ final class InnerTube: Sendable {
             .merging(context["client"] as? [String: Any] ?? [:]) { $1 }
         // Only where the cookie goes too. `player` answers a brand channel with a 401, so streams stay the login's,
         // and the channel list is the login's
-        if let page, client.origin != nil, endpoint != "player", endpoint != "account/accounts_list" {
+        if let page = identity?.page, client.origin != nil, endpoint != "player", endpoint != "account/accounts_list" {
             context["user"] = ["onBehalfOfUser": page]
         }
         body["context"] = context
@@ -132,7 +139,8 @@ final class InnerTube: Sendable {
         let encoded = Self.encodedBody(try JSONSerialization.data(withJSONObject: body))
         request.httpBody = encoded.data
         var headers = client.headers(visitorData: resolvedVisitor)
-        headers["X-Goog-FieldMask"] = fieldMask
+        // A cold read picks up the visitor ID without adding it to every later reply
+        headers["X-Goog-FieldMask"] = resolvedVisitor == nil ? fieldMask.map(Self.addingVisitorData(to:)) : fieldMask
         if let encoding = encoded.contentEncoding {
             headers["Content-Encoding"] = encoding
         }
@@ -146,7 +154,8 @@ final class InnerTube: Sendable {
             sign: { request in
                 sent = nil
                 guard client.isWeb else { return }
-                if authenticated, let origin = client.origin, let account = await auth.headers(origin: origin) {
+                if authenticated, let identity, let origin = client.origin,
+                   let account = try await auth.headers(origin: origin, for: identity) {
                     for (name, value) in account { request.setValue(value, forHTTPHeaderField: name) }
                     sent = account["Cookie"]
                 } else {
@@ -159,8 +168,8 @@ final class InnerTube: Sendable {
             }
         )
         let json = try JSON(data: data)
-        if watched, sent != nil, Renderers.answeredSignedOut(json) {
-            auth.lostSignIn()
+        if watched, sent != nil, let identity, Renderers.answeredSignedOut(json) {
+            try await auth.lostSignIn(for: identity)
         } else if resolvedVisitor == nil {
             await visitor.adoptIfMissing(json["responseContext", "visitorData"].string, generation: visitorGeneration)
         }
@@ -184,16 +193,29 @@ final class InnerTube: Sendable {
 
     func continuation(
         _ token: String, endpoint: String = "browse", authenticated: Bool = true,
-        fieldMask: String? = nil, locale: ContentLocale? = nil
+        fieldMask: String? = nil, locale: ContentLocale? = nil, identity: GoogleAuth.Identity? = nil
     ) async throws -> JSON {
         try await post(
             endpoint, body: ["continuation": token], authenticated: authenticated,
-            needsVisitorData: false, fieldMask: fieldMask, locale: locale
+            needsVisitorData: false, fieldMask: fieldMask, locale: locale, identity: identity
         )
     }
 
     func visitorData() async throws -> String {
         try await visitor.value()
+    }
+
+    func cachedVisitorData() async -> String? {
+        await visitor.cachedValue()
+    }
+
+    /// Folds visitorData into the mask so a cold read learns it without asking for responseContext twice
+    static func addingVisitorData(to fieldMask: String) -> String {
+        if fieldMask.contains("visitorData") { return fieldMask }
+        guard let tracking = fieldMask.range(of: "responseContext.serviceTrackingParams") else {
+            return "responseContext.visitorData," + fieldMask
+        }
+        return fieldMask.replacingCharacters(in: tracking, with: "responseContext(visitorData,serviceTrackingParams)")
     }
 
     /// Not kept yet. Callers asking together share one fetch.
@@ -264,13 +286,22 @@ actor VisitorData {
         let fetched: Date
     }
 
+    private struct InFlight {
+        let task: Task<Void, Never>
+        let background: Bool
+        var waiters: [UInt64: (continuation: CheckedContinuation<String, any Error>, foreground: Bool)]
+    }
+
     private static let maxAge: TimeInterval = 24 * 60 * 60
     private let store: FileStore
     private let request: @Sendable (Bool) async throws -> String
     /// Checked, as it goes into a header.
     private lazy var saved: Saved? = store.load(Saved.self, from: .visitor).flatMap { Self.isUsable($0.value) ? $0 : nil }
-    /// Every caller arriving meanwhile awaits it.
-    private var fetching: Task<String, any Error>?
+    /// Current joinable fetch ID and all live fetches, including post-`forget` foreground ones
+    private var fetchingID: UInt64?
+    private var calls: [UInt64: InFlight] = [:]
+    private var nextID: UInt64 = 0
+    private var nextRefresh: ContinuousClock.Instant?
     /// Bumped by `forget`.
     private var generation = 0
 
@@ -295,11 +326,13 @@ actor VisitorData {
         cached().value
     }
 
-    func cached() -> (value: String?, generation: Int) {
+    func cached(now: ContinuousClock.Instant = .now) -> (value: String?, generation: Int) {
         guard let saved else { return (nil, generation) }
-        if !Self.isFresh(saved), fetching == nil {
+        if !Self.isFresh(saved), fetchingID == nil, nextRefresh.map({ now >= $0 }) ?? true {
+            // Claim the refresh here so a burst of requests can't queue one task per shelf
+            nextRefresh = now + .seconds(60)
             let expected = generation
-            Task { try? await refresh(generation: expected) }
+            Task(priority: .utility) { try? await refresh(generation: expected) }
         }
         return (saved.value, generation)
     }
@@ -337,27 +370,94 @@ actor VisitorData {
         keep(candidate)
     }
 
-    /// The ID belongs to the account it was sent with, a fetch on its way still answers its waiters but isn't kept.
+    /// The ID belongs to the account it was sent with, cancelling background refreshes while foreground waiters finish
     func forget() {
         generation += 1
         saved = nil
-        fetching = nil
+        if let id = fetchingID {
+            fetchingID = nil
+            if let call = calls[id], call.background, !call.waiters.values.contains(where: \.foreground) {
+                call.task.cancel()
+                finish(id, with: .failure(CancellationError()))
+            }
+        }
+        nextRefresh = nil
         store.remove(.visitor)
     }
 
     private func fetch(allowsConstrained: Bool) async throws -> String {
-        if let fetching { return try await fetching.value }
-        let request = request
-        let task = Task { try await request(allowsConstrained) }
-        fetching = task
-        // Unless `forget` let another start meanwhile.
-        defer { if fetching == task { fetching = nil } }
-        return try await task.value
+        try Task.checkCancellation()
+        let expected = generation
+        let callID: UInt64
+        let isBackground: Bool
+        if let currentID = fetchingID, let current = calls[currentID] {
+            callID = currentID
+            isBackground = current.background
+        } else {
+            callID = nextID
+            nextID += 1
+            isBackground = !allowsConstrained
+            let request = request
+            let task = Task {
+                let result: Result<String, any Error>
+                do {
+                    result = .success(try await request(allowsConstrained))
+                } catch {
+                    result = .failure(error)
+                }
+                finish(callID, with: result)
+            }
+            calls[callID] = InFlight(task: task, background: isBackground, waiters: [:])
+            fetchingID = callID
+        }
+        do {
+            return try await wait(on: callID, foreground: allowsConstrained)
+        } catch let error as YTMError where isBackground && allowsConstrained && error.constrained {
+            // A user request can go ahead on a link the background refresh couldn't use
+            try Task.checkCancellation()
+            guard expected == generation else { throw CancellationError() }
+            if fetchingID == callID { fetchingID = nil }
+            return try await fetch(allowsConstrained: true)
+        }
+    }
+
+    private func wait(on callID: UInt64, foreground: Bool) async throws -> String {
+        let waiterID = nextID
+        nextID += 1
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                // Still on the actor, so neither finish nor leave can run before registration
+                guard calls[callID] != nil else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                calls[callID]?.waiters[waiterID] = (continuation, foreground)
+            }
+        } onCancel: {
+            Task { await self.leave(callID, waiter: waiterID) }
+        }
+    }
+
+    private func finish(_ callID: UInt64, with result: Result<String, any Error>) {
+        if fetchingID == callID { fetchingID = nil }
+        guard let call = calls.removeValue(forKey: callID) else { return }
+        for waiter in call.waiters.values { waiter.continuation.resume(with: result) }
+    }
+
+    private func leave(_ callID: UInt64, waiter waiterID: UInt64) {
+        guard let waiter = calls[callID]?.waiters.removeValue(forKey: waiterID) else { return }
+        waiter.continuation.resume(throwing: CancellationError())
+        if let call = calls[callID],
+           call.waiters.isEmpty || (callID != fetchingID && call.background && !call.waiters.values.contains(where: \.foreground)) {
+            call.task.cancel()
+            finish(callID, with: .failure(CancellationError()))
+        }
     }
 
     private func keep(_ value: String) {
         let saved = Saved(value: value, fetched: .now)
         self.saved = saved
+        nextRefresh = nil
         store.save(saved, to: .visitor)
     }
 
@@ -375,6 +475,7 @@ actor VisitorData {
         request.httpMethod = "POST"
         request.assumesHTTP3Capable = true
         request.allowsConstrainedNetworkAccess = allowsConstrained
+        request.allowsExpensiveNetworkAccess = allowsConstrained
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "context": ["client": ["clientName": client.name, "clientVersion": client.version]],
         ])
@@ -393,40 +494,57 @@ actor VisitorData {
         var request = URLRequest(url: home)
         request.assumesHTTP3Capable = true
         request.allowsConstrainedNetworkAccess = allowsConstrained
+        request.allowsExpensiveNetworkAccess = allowsConstrained
         request.allHTTPHeaderFields = ["User-Agent": ClientProfile.webRemix.userAgent, "Cookie": InnerTube.consentCookie]
         return request
     }
 
     /// Falls back to the home page when the endpoint answers in another shape, a refusal fails at once as the page on
     /// the same host would be refused too. The page also answers the day's client version check.
-    static func request(store: FileStore, allowsConstrained: Bool = true) async throws -> String {
+    static func request(store: FileStore, allowsConstrained: Bool, session: URLSession) async throws -> String {
         let request = try visitorRequest(allowsConstrained: allowsConstrained)
-        let (data, _) = try await HTTP.data(for: request)
+        let (data, _) = try await HTTP.data(for: request, session: session)
         if let value = try? JSON(data: data)["responseContext", "visitorData"].string, isUsable(value) {
             return value
         }
 
-        let (html, _) = try await HTTP.data(for: homePage(allowsConstrained: allowsConstrained))
-        RemixVersion.learn(RemixVersion.find(in: html), store: store)
-        guard let value = visitorData(inPage: String(decoding: html, as: UTF8.self)) else {
+        let page = try await HTTP.chunks(
+            for: homePage(allowsConstrained: allowsConstrained), session: session, limit: RemixVersion.pageLimit
+        )
+        let details = try await pageDetails(in: page)
+        RemixVersion.learn(details.version, store: store)
+        guard let value = details.visitor else {
             throw YTMError(.parse, String(localized: "YouTube didn't give the app a visitor ID."))
         }
         return value
     }
 
-    /// The first `"visitorData":"…"` in YouTube's page.
-    static func visitorData(inPage html: String) -> String? {
-        let marker = #""visitorData":""#
-        guard let start = html.range(of: marker)?.upperBound,
-              let end = html[start...].firstIndex(of: "\"")
-        else { return nil }
-        let value = String(html[start..<end])
-        return isUsable(value) ? value : nil
+    private static let marker = Array(#""visitorData":""#.utf8)
+    private static let maxLength = 4 << 10
+
+    /// Both values usually sit in the head, and the overlap catches a field split across chunks
+    static func pageDetails<Chunks: AsyncSequence>(
+        in chunks: Chunks
+    ) async throws -> (visitor: String?, version: String?) where Chunks.Element == Data {
+        var visitor: String?
+        var version: String?
+        _ = try await MotionLookup.scan(
+            chunks, overlap: marker.count + maxLength, limit: RemixVersion.pageLimit
+        ) { bytes, _ -> Bool? in
+            if version == nil { version = RemixVersion.find(in: bytes) }
+            if visitor == nil, let start = bytes.firstRange(of: marker)?.upperBound,
+               let end = bytes[start...].prefix(maxLength + 1).firstIndex(of: UInt8(ascii: "\"")) {
+                let value = String(decoding: bytes[start..<end], as: UTF8.self)
+                if isUsable(value) { visitor = value }
+            }
+            return visitor != nil && version != nil ? true : nil
+        }
+        return (visitor, version)
     }
 
     /// Sent as a header with every request, so it must be base64url and percent escapes only.
     private static func isUsable(_ value: String) -> Bool {
-        !value.isEmpty && value.utf8.allSatisfy { b in
+        (1...maxLength).contains(value.utf8.count) && value.utf8.allSatisfy { b in
             (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
                 || b == UInt8(ascii: "_") || b == UInt8(ascii: "-") || b == UInt8(ascii: "%") || b == UInt8(ascii: "=")
         }

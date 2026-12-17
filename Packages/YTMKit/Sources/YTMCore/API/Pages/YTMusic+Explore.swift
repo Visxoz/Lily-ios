@@ -4,19 +4,20 @@ import os
 // Explore's pages are the same for every account, so are asked signed out.
 
 extension YTMusic {
-    private static let moodsAndGenresCache = SessionCache<ContentLocale, MoodsAndGenres>()
-
     @concurrent
     func explorePage() async throws -> Page {
-        async let albums = newAlbums()
-        async let videos = newVideos()
-        let chips = try await moodsAndGenres()
+        let locale = innerTube.currentLocale()
+        async let albums = newAlbums(locale: locale)
+        async let videos = newVideos(locale: locale)
+        let chips = try await moodsAndGenres(locale: locale)
+        let (albumCards, videoTracks) = await (albums, videos)
+        try Task.checkCancellation()
         let sections: [Section?] = [
             .cards(String(localized: "Moods & moments"), chips.moods, layout: .chipRows, more: .moodsAndGenres),
-            .cards(String(localized: "New albums & singles"), await albums, layout: .carousel, more: .newReleases),
+            .cards(String(localized: "New albums & singles"), albumCards, layout: .carousel, more: .newReleases),
             .cards(String(localized: "Genres"), chips.genres, layout: .chipRows, more: .moodsAndGenres),
             // All of them, so keeping to the account's artists leaves more than a shelf's few, cut on screen
-            .tracks(String(localized: "New music videos"), await videos, mode: .radio),
+            .tracks(String(localized: "New music videos"), videoTracks, mode: .radio),
         ]
         return Page(sections: sections.compactMap(\.self))
     }
@@ -51,24 +52,23 @@ extension YTMusic {
     }
 
     @concurrent
-    func chartsPage() async throws -> Page {
+    func chartsPage(reload: Bool) async throws -> Page {
         let locale = innerTube.currentLocale()
-        return try await browsePage(
-            Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
-            authenticated: false, shownTitle: String(localized: "Charts"), locale: locale
-        )
+        let first = try await chartShelves(locale: locale, reload: reload)
+        return try await complete(first, title: String(localized: "Charts"), authenticated: false, locale: locale)
     }
 
     static let shelfLimit = 20
 
-    func moodsAndGenres() async throws -> MoodsAndGenres {
-        let locale = innerTube.currentLocale()
-        return try await Self.moodsAndGenresCache.value(for: locale) { [innerTube] in
-            if let saved = MoodsCache.shared.load(for: locale) { return saved }
+    func moodsAndGenres(locale: ContentLocale? = nil) async throws -> MoodsAndGenres {
+        let locale = locale ?? innerTube.currentLocale()
+        return try await apiCache.moods.value(for: locale) { [innerTube, moods = pages.moods] in
+            if let saved = moods?.load(for: locale) { return saved }
             let fetched = try MoodsAndGenres(try await innerTube.browse(
                 "FEmusic_moods_and_genres", authenticated: false, fieldMask: FieldMasks.moodsAndGenres, locale: locale
             ))
-            MoodsCache.shared.save(fetched, for: locale)
+            try Task.checkCancellation()
+            moods?.save(fetched, for: locale)
             return fetched
         }
     }
@@ -76,35 +76,36 @@ extension YTMusic {
     static let newAlbumsId = "FEmusic_new_releases_albums"
     static let newVideosId = "FEmusic_new_releases_videos"
 
-    func exploreFeed() async -> ExploreFeed {
-        ExploreFeed(await browseSections(ExploreFeed.browseId))
+    func exploreFeed(locale: ContentLocale) async -> ExploreFeed {
+        ExploreFeed(await browseSections(ExploreFeed.browseId, mask: FieldMasks.exploreHome, locale: locale))
     }
 
-    func newReleaseAlbums() async -> [Card] {
-        await browseSections("FEmusic_new_releases").cards(.album)
+    func newReleaseAlbums(locale: ContentLocale) async -> [Card] {
+        await browseSections("FEmusic_new_releases", mask: FieldMasks.releaseTiles, locale: locale).cards(.album)
     }
 
-    func newAlbums() async -> [Card] {
-        await browseSections(Self.newAlbumsId).cards(.album)
+    func newAlbums(locale: ContentLocale? = nil) async -> [Card] {
+        await browseSections(Self.newAlbumsId, mask: FieldMasks.releaseTiles, locale: locale).cards(.album)
     }
 
-    private func newVideos() async -> [Track] {
-        await browseSections(Self.newVideosId).cards(.song).compactMap(\.track)
+    private func newVideos(locale: ContentLocale) async -> [Track] {
+        await browseSections(Self.newVideosId, mask: FieldMasks.releaseTiles, locale: locale).cards(.song).compactMap(\.track)
     }
 
-    func charts() async throws -> Charts {
-        let locale = innerTube.currentLocale()
-        let response = try await innerTube.browse(
-            Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
-            authenticated: false, fieldMask: FieldMasks.browse(authenticated: false), locale: locale
-        )
-        return Charts(Renderers.sections(Renderers.sectionList(in: response), context: ItemContext(language: locale.hl)))
+    func chartShelves(locale: ContentLocale, reload: Bool) async throws -> BrowseShelves {
+        try await apiCache.charts.value(for: locale, reload: reload, keep: { !$0.sections.isEmpty }) { [innerTube] in
+            let response = try await innerTube.browse(
+                Charts.browseId, params: Charts.params, formData: Charts.formData(region: locale.gl),
+                authenticated: false, fieldMask: FieldMasks.charts, locale: locale
+            )
+            return BrowseShelves(response, context: ItemContext(language: locale.hl))
+        }
     }
 
-    private func browseSections(_ id: String) async -> [Section] {
-        let locale = innerTube.currentLocale()
+    private func browseSections(_ id: String, mask: String, locale: ContentLocale?) async -> [Section] {
+        let locale = locale ?? innerTube.currentLocale()
         guard let response = try? await innerTube.browse(
-            id, authenticated: false, fieldMask: FieldMasks.browse(authenticated: false), locale: locale
+            id, authenticated: false, fieldMask: mask, locale: locale
         ) else {
             return []
         }
@@ -364,22 +365,5 @@ public struct LibraryArtists: Hashable, Codable, Sendable {
         return starts.indices.contains { first in
             ends[first...].contains { starts[first] <= $0 && names.contains(String(credit[starts[first]..<$0])) }
         }
-    }
-}
-
-actor SessionCache<Key: Equatable & Sendable, Value: Sendable> {
-    private var cached: (key: Key, value: Value)?
-    private var fetching: (key: Key, task: Task<Value, any Error>)?
-
-    func value(for key: Key, _ fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
-        if let cached, cached.key == key { return cached.value }
-        if let fetching, fetching.key == key { return try await fetching.task.value }
-        fetching?.task.cancel()
-        let task = Task { try await fetch() }
-        fetching = (key, task)
-        defer { if fetching?.task == task { fetching = nil } }
-        let fetched = try await task.value
-        if fetching?.task == task { cached = (key, fetched) }
-        return fetched
     }
 }

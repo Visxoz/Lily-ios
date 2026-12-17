@@ -1,14 +1,14 @@
 import Foundation
 import Synchronization
 
-/// Key for a filtered search chip page, scoped to the normalised query and content locale
+/// Nil kind is the top result, the other keys also serve their filter chips
 struct SearchShelfKey: Hashable, Sendable {
     let query: String
-    let kind: SearchKind
+    let kind: SearchKind?
     let hl: String
     let gl: String?
 
-    init(query: String, kind: SearchKind, locale: ContentLocale) {
+    init(query: String, kind: SearchKind?, locale: ContentLocale) {
         self.query = Self.normalise(query)
         self.kind = kind
         hl = locale.hl
@@ -20,232 +20,166 @@ struct SearchShelfKey: Hashable, Sendable {
     }
 }
 
-/// Short-lived in-memory caches shared across YTMusic calls so repeat lookups cost no wire bytes
+/// One set of answers and pending reads per account and content locale
 final class APICache: Sendable {
     static let searchShelfTTL: Duration = .seconds(5 * 60)
 
-    private struct TimedPage: Sendable {
-        let page: Page
-        let at: ContinuousClock.Instant
+    struct Batch: Hashable, Sendable {
+        let token: String
+        let endpoint: String
+        let mask: String
+        let locale: ContentLocale
+        let identity: GoogleAuth.Identity?
     }
 
-    private enum RatingShare: Sendable {
-        case rating(Result<(rating: Rating, browseId: String??), any Error>)
-        case notRunning
-    }
+    let batches = Joined<Batch, JSON>()
+    let moods = CachedReads<ContentLocale, MoodsAndGenres>(limit: 1)
+    let charts = CachedReads<ContentLocale, BrowseShelves>(limit: 1, lifetime: .seconds(5 * 60))
+    let searchShelves = CachedReads<SearchShelfKey, Page>(limit: 32, lifetime: searchShelfTTL)
+    let suggestions = CachedReads<String, [String]>(limit: 64)
+    let credits = CachedReads<String, [Credit]>(limit: 64)
+    let related = CachedReads<String, [Section]>(limit: 8)
+    let aiTags = CachedReads<String, Bool>(limit: 256)
+    let captions = CachedReads<String, Lyrics?>(limit: 16, lifetime: .seconds(120))
+    let radios = Joined<String, [Track]>()
+    let playlistRadios = Joined<String, [Track]>()
+    let accounts = Joined<GoogleAuth.Identity, Account?>()
 
-    /// A rating is the signed-in account's, so a join never crosses an account change
-    private struct RatingKey: Hashable, Sendable {
-        let account: UInt64
+    struct MarkersKey: Hashable, Sendable {
         let videoId: String
+        let includeChapters: Bool
     }
 
-    private struct State: Sendable {
-        /// Bumped by `clearAccountState`, so calls the old account started are not joined
-        var account: UInt64 = 0
-        /// Both tabs come from one `/next`, so they're kept and evicted together
-        var tabIds = LRUCache<String, (lyrics: String?, related: String?)>(limit: 256)
-        /// So flipping back to the Related tab or reopening Now Playing asks nothing
-        var related = LRUCache<String, [Section]>(limit: 8)
-        var timedLyrics = LRUCache<String, Lyrics?>(limit: 32)
-        var credits = LRUCache<String, [Credit]>(limit: 64)
-        var suggestions = LRUCache<String, [String]>(limit: 64)
-        var searchShelves = LRUCache<SearchShelfKey, TimedPage>(limit: 32)
+    let markers = Joined<MarkersKey, Markers>()
+
+    struct LyricsRequest: Hashable, Sendable {
+        let track: LyricsRecording
+        let excluding: Set<LyricsSource>
     }
 
-    private let state = Mutex(State())
-    private let ratingInFlight = Joined<RatingKey, RatingShare>()
-    private let lyricsBrowseIdInFlight = Joined<String, String?>()
-    private let androidLyricsInFlight = Joined<String, YTMusic.AndroidLyricsOutcome>()
-    private let relatedInFlight = Joined<String, [Section]>()
-    private let suggestionsInFlight = Joined<String, [String]>()
-    private let aiTagInFlight = Joined<String, Bool>()
+    let songLyrics = Joined<LyricsRequest, Lyrics?>()
+    let directLyrics = DirectLyrics()
+    let plainLyrics = Joined<String, Lyrics?>()
+    let lengths = Joined<String, (duration: Int?, lyrics: String??)>()
+    private let durations = Mutex(LRUCache<String, Int>(limit: 256))
 
-    /// Nil means uncached, `.some(nil)` means YouTube confirmed the song has no lyrics tab
-    func lyricsBrowseId(for videoId: String) -> String?? {
-        // `map`, not `?.`, which would flatten a miss into `.some(nil)`
-        state.withLock { $0.tabIds.value(for: videoId).map(\.lyrics) }
+    func duration(for videoId: String) -> Int? {
+        durations.withLock { $0.value(for: videoId) }
     }
 
-    /// Nil means uncached, `.some(nil)` means YouTube confirmed the song has no Related tab
-    func relatedBrowseId(for videoId: String) -> String?? {
-        state.withLock { $0.tabIds.value(for: videoId).map(\.related) }
+    func rememberDuration(_ duration: Int?, for videoId: String) {
+        guard let duration, duration > 0 else { return }
+        durations.withLock { $0.set(duration, for: videoId) }
     }
 
-    func storeTabIds(lyrics: String?, related: String?, for videoId: String) {
-        state.withLock { $0.tabIds.set((lyrics, related), for: videoId) }
-    }
-
-    /// Keyed by locale too, so a fetch that lands after a locale change never serves the old language
-    func related(for browseId: String, locale: ContentLocale) -> [Section]? {
-        state.withLock { $0.related.value(for: Self.localeKey(browseId, locale)) }
-    }
-
-    func storeRelated(_ sections: [Section], for browseId: String, locale: ContentLocale) {
-        state.withLock { $0.related.set(sections, for: Self.localeKey(browseId, locale)) }
-    }
-
-    /// Nil means uncached, `.some(nil)` means YouTube answered with no lyrics available
-    func timedLyrics(for browseId: String) -> Lyrics?? {
-        state.withLock { $0.timedLyrics.value(for: browseId) }
-    }
-
-    func storeTimedLyrics(_ lyrics: Lyrics?, for browseId: String) {
-        state.withLock { $0.timedLyrics.set(lyrics, for: browseId) }
-    }
-
-    func credits(for videoId: String, language: String) -> [Credit]? {
-        state.withLock { $0.credits.value(for: "\(language)|\(videoId)") }
-    }
-
-    func storeCredits(_ list: [Credit], for videoId: String, language: String) {
-        state.withLock { $0.credits.set(list, for: "\(language)|\(videoId)") }
-    }
-
-    func suggestions(for query: String, locale: ContentLocale) -> [String]? {
-        state.withLock { $0.suggestions.value(for: Self.localeKey(SearchShelfKey.normalise(query), locale)) }
-    }
-
-    func storeSuggestions(_ list: [String], for query: String, locale: ContentLocale) {
-        state.withLock { $0.suggestions.set(list, for: Self.localeKey(SearchShelfKey.normalise(query), locale)) }
-    }
-
-    func searchShelf(
-        query: String, kind: SearchKind, locale: ContentLocale, now: ContinuousClock.Instant = .now
-    ) -> Page? {
-        let key = SearchShelfKey(query: query, kind: kind, locale: locale)
-        return state.withLock { state in
-            guard let entry = state.searchShelves.value(for: key) else { return nil }
-            guard entry.at.duration(to: now) < Self.searchShelfTTL else {
-                state.searchShelves.remove(key)
-                return nil
+    /// One lock for a whole radio rather than one per row
+    func rememberDurations(of tracks: [Track]) {
+        durations.withLock { cache in
+            for track in tracks {
+                if let duration = track.duration, duration > 0 { cache.set(duration, for: track.id) }
             }
-            return entry.page
         }
     }
 
-    func storeSearchShelf(
-        _ page: Page, query: String, kind: SearchKind, locale: ContentLocale, now: ContinuousClock.Instant = .now
-    ) {
-        let key = SearchShelfKey(query: query, kind: kind, locale: locale)
-        state.withLock { $0.searchShelves.set(TimedPage(page: page, at: now), for: key) }
+    private typealias Rated = (rating: Rating, browseId: String??)
+    private let activeVideoRadios = Mutex<[String: (key: String, callers: Int)]>([:])
+    private let ratings = Joined<String, Rated>()
+    private let lyricsTabs = Joined<String, String?>()
+    private let androidLyrics = Joined<String, YTMusic.AndroidLyricsOutcome>()
+    private let timed = Mutex(LRUCache<String, Lyrics?>(limit: 32))
+    private let tabs = Mutex(LRUCache<String, (lyrics: String?, related: String?)>(limit: 256))
+
+    static func localeKey(_ key: String, _ locale: ContentLocale) -> String {
+        "\(locale.hl)|\(locale.gl ?? "")|\(key)"
     }
 
-    /// Shares one authenticated `/next` rating call per video and lets concurrent lyrics lookups harvest its browse ID
+    /// Nil means uncached, .some(nil) means YouTube confirmed there's no tab
+    func lyricsBrowseId(for videoId: String) -> String?? {
+        tabs.withLock { $0.value(for: videoId).map(\.lyrics) }
+    }
+
+    func relatedBrowseId(for videoId: String) -> String?? {
+        tabs.withLock { $0.value(for: videoId).map(\.related) }
+    }
+
+    func storeTabIds(lyrics: String?, related: String?, for videoId: String) {
+        tabs.withLock { $0.set((lyrics, related), for: videoId) }
+    }
+
+    /// Keep the two tabs together, an answer without any tabs tells us nothing
+    @discardableResult
+    func storeTabIds(from next: JSON, for videoId: String) -> String?? {
+        let tabs = Renderers.watchNextTabs(next)
+        guard !tabs.isEmpty else { return nil }
+        let lyrics = Renderers.tabBrowseId(in: tabs, pageType: Renderers.lyricsTab)
+        let related = Renderers.tabBrowseId(in: tabs, pageType: Renderers.relatedTab)
+        storeTabIds(lyrics: lyrics, related: related, for: videoId)
+        return .some(lyrics)
+    }
+
+    func timedLyrics(for browseId: String) -> Lyrics?? {
+        timed.withLock { $0.value(for: browseId) }
+    }
+
+    func storeTimedLyrics(_ lyrics: Lyrics?, for browseId: String) {
+        timed.withLock { $0.set(lyrics, for: browseId) }
+    }
+
     func coalesceRating(
         for videoId: String,
         fetch: @escaping @Sendable () async throws -> (rating: Rating, browseId: String??)
     ) async throws -> Rating {
-        while true {
-            try Task.checkCancellation()
-            let shared = try await ratingInFlight.value(for: ratingKey(videoId)) {
-                do {
-                    return .rating(.success(try await fetch()))
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    return .rating(.failure(error))
-                }
-            }
-            switch shared {
-            case .rating(let result):
-                return try result.get().rating
-            case .notRunning:
-                // A lyrics probe ran right ahead of us and exited at once, retry to start the rating call
-                continue
-            }
-        }
+        try await ratings.value(for: videoId, fetch).rating
     }
 
-    /// Joins an in-flight rating or lyrics `/next` for `videoId`, falling back to `fetch` if rating fails or lacks tabs
+    func coalesceVideoRadio(
+        for videoId: String, locale: ContentLocale,
+        fetch: @escaping @Sendable () async throws -> [Track]
+    ) async throws -> [Track] {
+        let key = Self.localeKey(videoId, locale)
+        activeVideoRadios.withLock { map in
+            let callers = (map[videoId].flatMap { $0.key == key ? $0.callers : nil } ?? 0) + 1
+            map[videoId] = (key, callers)
+        }
+        defer {
+            activeVideoRadios.withLock { map in
+                guard var entry = map[videoId], entry.key == key else { return }
+                entry.callers -= 1
+                if entry.callers <= 0 { map.removeValue(forKey: videoId) } else { map[videoId] = entry }
+            }
+        }
+        return try await radios.value(for: key, fetch)
+    }
+
+    /// A rating, length or radio call on the way carries both tabs, a failed one still leaves us the public lookup
     func coalesceLyricsBrowseId(
         for videoId: String,
         fetch: @escaping @Sendable () async throws -> String?
     ) async throws -> String? {
-        try await lyricsBrowseIdInFlight.value(for: videoId) { [self] in
-            if let cached = self.lyricsBrowseId(for: videoId) {
-                return cached
-            }
-            // Join an in-flight rating `/next` when one is already running, never starting one
-            let shared = try? await self.ratingInFlight.value(for: self.ratingKey(videoId)) { .notRunning }
-            if case .rating(.success(let outcome)) = shared, let browseId = outcome.browseId {
-                return browseId
+        try await lyricsTabs.value(for: videoId) { [self] in
+            if let cached = lyricsBrowseId(for: videoId) { return cached }
+            if let rating = try? await ratings.runningValue(for: videoId), let id = rating.browseId { return id }
+            if let detail = try? await lengths.runningValue(for: videoId), let id = detail.lyrics { return id }
+            if let radioKey = activeVideoRadios.withLock({ $0[videoId]?.key }) {
+                _ = try? await radios.runningValue(for: radioKey)
             }
             try Task.checkCancellation()
-            if let cached = self.lyricsBrowseId(for: videoId) {
-                return cached
-            }
+            if let cached = lyricsBrowseId(for: videoId) { return cached }
             return try await fetch()
         }
     }
 
-    /// Coalesces concurrent `ANDROID_MUSIC /browse` calls for the same lyrics browse ID
+    /// Only a definite answer from Android can rule out timed lyrics
     func coalesceAndroidLyrics(
         for browseId: String,
         fetch: @escaping @Sendable () async throws -> YTMusic.AndroidLyricsOutcome
     ) async throws -> YTMusic.AndroidLyricsOutcome {
-        try await androidLyricsInFlight.value(for: browseId) { [self] in
-            if let cached = self.timedLyrics(for: browseId) {
-                return .resolved(cached)
-            }
+        try await androidLyrics.value(for: browseId) { [self] in
+            if let cached = timedLyrics(for: browseId) { return .resolved(cached) }
             let outcome = try await fetch()
-            if case .resolved(let lyrics) = outcome {
-                self.storeTimedLyrics(lyrics, for: browseId)
-            }
+            try Task.checkCancellation()
+            if case .resolved(let lyrics) = outcome { storeTimedLyrics(lyrics, for: browseId) }
             return outcome
         }
-    }
-
-    /// Coalesces concurrent Related-tab `/browse` calls for the same browse ID and locale
-    func coalesceRelated(
-        for browseId: String, locale: ContentLocale,
-        fetch: @escaping @Sendable () async throws -> [Section]
-    ) async throws -> [Section] {
-        let key = Self.localeKey(browseId, locale)
-        return try await relatedInFlight.value(for: key) { [self] in
-            if let cached = self.related(for: browseId, locale: locale) {
-                return cached
-            }
-            let sections = try await fetch()
-            self.storeRelated(sections, for: browseId, locale: locale)
-            return sections
-        }
-    }
-
-    /// Coalesces concurrent search suggestion calls for the same normalised query and locale
-    func coalesceSuggestions(
-        for query: String, locale: ContentLocale,
-        fetch: @escaping @Sendable () async throws -> [String]
-    ) async throws -> [String] {
-        let key = Self.localeKey(SearchShelfKey.normalise(query), locale)
-        return try await suggestionsInFlight.value(for: key) { [self] in
-            if let cached = self.suggestions(for: query, locale: locale) {
-                return cached
-            }
-            let result = try await fetch()
-            self.storeSuggestions(result, for: query, locale: locale)
-            return result
-        }
-    }
-
-    /// Coalesces concurrent AI-label `/next` checks for the same video without caching past the call
-    func coalesceAITag(
-        for videoId: String,
-        fetch: @escaping @Sendable () async throws -> Bool
-    ) async throws -> Bool {
-        try await aiTagInFlight.value(for: videoId, fetch)
-    }
-
-    /// Drops cached API answers synchronously when locale or account changes
-    func clearAccountState() {
-        state.withLock { $0 = State(account: $0.account &+ 1) }
-    }
-
-    private func ratingKey(_ videoId: String) -> RatingKey {
-        RatingKey(account: state.withLock { $0.account }, videoId: videoId)
-    }
-
-    private static func localeKey(_ key: String, _ locale: ContentLocale) -> String {
-        "\(locale.hl)|\(locale.gl ?? "")|\(key)"
     }
 }

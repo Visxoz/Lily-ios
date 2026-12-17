@@ -26,6 +26,38 @@ import Testing
         #expect(loaded.fetchedAt == savedAt)
     }
 
+    @Test func aCancelledReadLeavesTheSavedPageAlone() async {
+        let store = PageStore(directory: directory)
+        let route = Route.album("MPREb1")
+        let page = samplePage("Discovery")
+        store.save(page, for: route)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await store.loadTimed(route)
+        }
+        #expect(await cancelled.value == nil)
+        #expect(await store.loadTimed(route)?.page == page)
+    }
+
+    @Test func publicHomeKeepsItsOwnAgeAndLocaleAndNeverReadsAPersonalFeed() async throws {
+        let store = PageStore(directory: directory)
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let locale = ContentLocale(language: "en", region: "GB")
+        let page = samplePage("Charts")
+        store.save(samplePage("My feed"), for: .home)
+        #expect(!store.keeps(.home))
+        #expect(await store.publicHome(for: locale, maxAge: 60, now: now) == nil)
+        store.savePublicHome(page, for: locale, fetchedAt: now)
+        var part = samplePage("Part")
+        part.more = .tracks(token: "next")
+        store.savePublicHome(part, for: locale, fetchedAt: now)
+        #expect(await store.loadTimed(.home) == nil)
+        #expect(await store.publicHome(for: locale, maxAge: 60, now: now)?.page == page)
+        #expect(await store.publicHome(for: locale, maxAge: 60, now: now.addingTimeInterval(60)) == nil)
+        #expect(await store.publicHome(for: locale, maxAge: 60, now: now.addingTimeInterval(-1)) == nil)
+        #expect(await store.publicHome(for: ContentLocale(language: "fr", region: "GB"), maxAge: 60, now: now) == nil)
+    }
+
     @Test func decodesLegacyBarePageWithDistantPastTimestamp() async throws {
         let store = PageStore(directory: directory)
         let route = Route.playlist("PLlegacy")

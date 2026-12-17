@@ -17,17 +17,22 @@ extension YTMusic {
     func upload(_ file: URL, session: URLSession, progress: @escaping @Sendable (Double) -> Void) async throws {
         let size = try Self.checkUpload(file, size: try file.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         let client = ClientProfile.webRemix
-        guard let origin = client.origin, let account = await auth.headers(origin: origin) else {
+        let identity = await auth.identity
+        guard identity.id != nil else {
             throw YTMError(.notSignedIn, String(localized: "Sign in to upload songs."))
         }
         // Uploads take no channel, so they'd land on the login's own one.
-        guard await auth.identity.page == nil else {
+        guard identity.page == nil else {
             throw YTMError(.refused, String(localized: "Switch to your own channel to upload songs."))
+        }
+        guard let origin = client.origin, let account = try await auth.headers(origin: origin, for: identity) else {
+            throw YTMError(.notSignedIn, String(localized: "Sign in to upload songs."))
         }
         var parts = URLComponents(string: "https://upload.youtube.com/upload/usermusic/http")
         parts?.queryItems = [URLQueryItem(name: "authuser", value: account["X-Goog-AuthUser"])]
         guard let url = parts?.url else { throw YTMError(.parse, String(localized: "The request couldn't be made.")) }
-        var headers = client.headers(visitorData: try await innerTube.visitorData()).merging(account) { $1 }
+        // Uploads authenticate with cookies, avoiding a cold visitor_id round trip
+        var headers = client.headers(visitorData: await innerTube.cachedVisitorData()).merging(account) { $1 }
         headers["Content-Type"] = "application/x-www-form-urlencoded;charset=utf-8"
         headers["X-Goog-Upload-Command"] = "start"
         headers["X-Goog-Upload-Header-Content-Length"] = String(size)
@@ -55,7 +60,7 @@ extension YTMusic {
         guard uploadTypes.contains(file.pathExtension.lowercased()) else {
             throw YTMError(.refused, String(localized: "YouTube Music takes MP3, M4A, WMA, FLAC and OGG files."))
         }
-        guard let size, size < uploadLimit else {
+        guard let size, size > 0, size < uploadLimit else {
             throw YTMError(.refused, String(localized: "YouTube Music takes files under 300 MB."))
         }
         return size

@@ -9,7 +9,7 @@ extension YTMusic {
         case .playlist, .podcast: try await playlistTracks(card.id)
         // The first batch alone, as Play goes by the page
         case .artist where Renderers.isUploadPage(card.id): try await uploadedArtistPage(card.id).headerTracks
-        case .artist: try await artist(card.id).songs
+        case .artist: try await artist(card.id, songsOnly: true).songs
         case .genre, .song: []
         }
     }
@@ -37,28 +37,36 @@ extension YTMusic {
     public func otherVersions(of track: Track) async throws -> [Track] {
         let title = LyricsMatch.songTitle(track)
         let query = "\(LyricsMatch.bareTitle(title)) \(track.artistNames)"
-        async let videos = try? search(query, .videos, retries: 0)
-        let songs = try await search(query, .songs)
+        async let videos = try? search(query, .videos, retries: 0, bulk: false)
+        let songs = try await search(query, .songs, bulk: false)
+        let key = LyricsMatch.workKey(title)
         var seen: Set<String> = [track.id]
-        return [songs, await videos].flatMap { section -> [Track] in
-            guard case .tracks(let found)? = section else { return [] }
-            return found.tracks
+        var matches: [Track] = []
+        for case .tracks(let found)? in [songs, await videos] {
+            for version in found.tracks where !seen.contains(version.id) && version.isBy(anyOf: track.artists) {
+                let name = LyricsMatch.songTitle(version)
+                guard name == title || LyricsMatch.workKey(name) == key else { continue }
+                seen.insert(version.id)
+                matches.append(version)
+            }
         }
-        .filter { version in
-            LyricsMatch.sameWork(LyricsMatch.songTitle(version), title) && version.isBy(anyOf: track.artists) && seen.insert(version.id).inserted
-        }
+        return matches
     }
 
     @concurrent
-    public func suggestions(for query: String) async -> [String] {
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+    public func suggestions(for query: String, onMiss: @Sendable () async throws -> Void = {}) async -> [String] {
+        let prefix = SearchShelfKey.normalise(query)
+        guard !Task.isCancelled, !prefix.isEmpty else { return [] }
+        let cache = apiCache
         let locale = innerTube.currentLocale()
-        if let cached = apiCache.suggestions(for: query, locale: locale) {
-            return cached
-        }
-        return (try? await apiCache.coalesceSuggestions(for: query, locale: locale) {
-            let response = try await self.innerTube.post(
-                "music/get_search_suggestions", body: ["input": query], authenticated: false,
+        let key = APICache.localeKey(prefix, locale)
+        // Backspacing to a prefix we've seen can skip the typing delay too.
+        if let hit = cache.suggestions.cached(key) { return hit }
+        guard (try? await onMiss()) != nil, cache === apiCache else { return [] }
+        // Suggestions can come back empty for a popular prefix, give it another go next time
+        return (try? await cache.suggestions.value(for: key, keep: { !$0.isEmpty }) { [innerTube] in
+            let response = try await innerTube.post(
+                "music/get_search_suggestions", body: ["input": query], authenticated: false, needsVisitorData: false,
                 fieldMask: FieldMasks.searchSuggestions, locale: locale
             )
             return Renderers.suggestions(in: response)

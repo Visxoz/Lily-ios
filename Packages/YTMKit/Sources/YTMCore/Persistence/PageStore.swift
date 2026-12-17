@@ -5,7 +5,9 @@ import Synchronization
 
 /// Whole pages kept in Caches to open at once and offline, the oldest going past `limit`, one serial queue ordering reads after writes
 public final class PageStore: Sendable {
-    public static let shared = PageStore(directory: URL.cachesDirectory.appending(path: "pages", directoryHint: .isDirectory))
+    public static let shared = PageStore(
+        directory: URL.cachesDirectory.appending(path: "pages", directoryHint: .isDirectory), moods: .shared
+    )
     static let limit = 200
 
     private struct SavedPage: Codable, Sendable {
@@ -18,6 +20,7 @@ public final class PageStore: Sendable {
         var byFile: [String: UInt64] = [:]
     }
 
+    let moods: MoodsCache?
     private let directory: URL
     private let limit: Int
     private let queue = DispatchQueue(label: "Lily.PageStore", qos: .utility)
@@ -28,7 +31,8 @@ public final class PageStore: Sendable {
     private static let log = Logger(subsystem: "Lily", category: "PageStore")
 
     /// `directory` is created on the first save
-    init(directory: URL, limit: Int = PageStore.limit) {
+    init(directory: URL, limit: Int = PageStore.limit, moods: MoodsCache? = nil) {
+        self.moods = moods
         self.directory = directory
         self.limit = limit
     }
@@ -37,14 +41,36 @@ public final class PageStore: Sendable {
     @concurrent
     public func loadTimed(_ route: Route) async -> (page: Page, fetchedAt: Date)? {
         guard let url = url(route) else { return nil }
+        return await loadTimed(from: url)
+    }
+
+    /// The public charts have their own file. A personal feed never goes in here.
+    private static func publicHomeName(_ locale: ContentLocale) -> String {
+        "public-home-\(InnerTube.appLanguage)-\(locale.hl)-\(locale.gl ?? "auto").json"
+    }
+
+    func publicHome(for locale: ContentLocale, maxAge: TimeInterval, now: Date = .now) async -> (page: Page, fetchedAt: Date)? {
+        let url = directory.appending(path: Self.publicHomeName(locale), directoryHint: .notDirectory)
+        guard let saved = await loadTimed(from: url), !saved.page.sections.isEmpty else { return nil }
+        let age = now.timeIntervalSince(saved.fetchedAt)
+        return age >= 0 && age < maxAge ? saved : nil
+    }
+
+    func savePublicHome(_ page: Page, for locale: ContentLocale, fetchedAt: Date = .now) {
+        save(page, as: Self.publicHomeName(locale), fetchedAt: fetchedAt)
+    }
+
+    private func loadTimed(from url: URL) async -> (page: Page, fetchedAt: Date)? {
+        guard !Task.isCancelled else { return nil }
         let data = await withCheckedContinuation { (read: CheckedContinuation<Data?, Never>) in
-            queue.async {
+            // A screen or a Play tap is waiting. Leave saves and trimming at utility priority.
+            queue.async(qos: .userInitiated, flags: .enforceQoS) {
                 let data = try? Data(contentsOf: url)
                 if data != nil { url.touch() }
                 read.resume(returning: data)
             }
         }
-        guard let data else { return nil }
+        guard !Task.isCancelled, let data else { return nil }
         do {
             guard let json = PageData.unpack(data) else { throw CocoaError(.fileReadCorruptFile) }
             let decoder = JSONDecoder()
@@ -65,7 +91,12 @@ public final class PageStore: Sendable {
     /// Whole pages only, a long playlist's first batch would stand in as a shorter one. `fetchedAt` is the copy's own,
     /// so an edit saved later never renews it
     public func save(_ page: Page, for route: Route, fetchedAt: Date = .now) {
-        guard page.more == nil, let name = Self.fileName(for: route) else { return }
+        guard let name = Self.fileName(for: route) else { return }
+        save(page, as: name, fetchedAt: fetchedAt)
+    }
+
+    private func save(_ page: Page, as name: String, fetchedAt: Date) {
+        guard page.more == nil else { return }
         let url = directory.appending(path: name, directoryHint: .notDirectory)
         let (generation, ticket) = nextTicket(for: name)
         queue.async { [directory, limit] in

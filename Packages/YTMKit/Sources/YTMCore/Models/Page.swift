@@ -149,6 +149,8 @@ public enum Continuation: Codable, Hashable, Sendable {
     /// The Home feed's further shelves, with those read but held back until the ones above them in
     /// `HomeFeed.shelfOrder` arrive.
     case shelves(token: String, pagesLeft: Int, held: [Section])
+    /// The shelves below Songs on All, the filter chips can load them first
+    case searchShelves(query: String)
     /// The rest of one kind of search result.
     case search(token: String, stepsLeft: Int)
     /// A mood chip's further Home pages, each shelf showing as it comes.

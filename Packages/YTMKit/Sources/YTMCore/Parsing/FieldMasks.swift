@@ -6,24 +6,27 @@ enum FieldMasks {
 
     static let textPlain = "(simpleText,runs.text)"
 
-    private static let browseEp =
-        "browseEndpoint(browseId,params,browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType)"
-    private static let watchEp =
-        "watchEndpoint(videoId,playlistId,watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType)"
-    private static let watchTrackEp =
-        "watchEndpoint(videoId,watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType)"
+    // These tiny configs hold the page or video type. Repeating the full paths in a playlist
+    // request adds over a kilobyte to the headers.
+    private static let browseEp = "browseEndpoint(browseId,browseEndpointContextSupportedConfigs)"
+    private static let routeEp = "browseEndpoint(browseId,params,browseEndpointContextSupportedConfigs)"
+    private static let watchEp = "watchEndpoint(videoId,playlistId,watchEndpointMusicSupportedConfigs)"
+    private static let watchTrackEp = "watchEndpoint(videoId,watchEndpointMusicSupportedConfigs)"
     private static let watchPlaylistEp = "watchPlaylistEndpoint.playlistId"
-    private static let textBrowse = "(simpleText,runs(text,navigationEndpoint.\(browseEp)))"
+    private static let textBrowse = ".runs(text,navigationEndpoint.\(browseEp))"
     private static let textNav = "(simpleText,runs(text,navigationEndpoint(\(browseEp),\(watchTrackEp))))"
     private static let homeTextNav = "(simpleText,runs(text,navigationEndpoint(\(browseEp),\(watchEp))))"
-    private static let headerTitle = "(simpleText,runs(text,navigationEndpoint(\(browseEp),searchEndpoint.query)))"
-    private static let thumbs = "thumbnail.thumbnails(url,width,height)"
+    private static let headerSearchTitle = "(simpleText,runs(text,navigationEndpoint(\(routeEp),searchEndpoint.query)))"
+    private static let headerRouteTitle = "(simpleText,runs(text,navigationEndpoint.\(routeEp)))"
+    private static let thumbs = "thumbnail.thumbnails"
     private static let thumbRenderer = "(musicThumbnailRenderer.\(thumbs),croppedSquareThumbnailRenderer.\(thumbs))"
     // nextRadioContinuationData is invalid on sectionList, musicShelf and grid continuations
     private static let contData = "continuations.nextContinuationData.continuation"
     private static let contItem =
         "continuationItemRenderer.continuationEndpoint(continuationCommand.token,commandExecutorCommand.commands.continuationCommand.token)"
     private static let rowBadges = "badges(musicInlineBadgeRenderer.icon.iconType,liveBadgeRenderer)"
+    private static let sectionContents =
+        "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
     private static let playNav =
         "overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint"
     private static let descriptionShelf = "description.musicDescriptionShelfRenderer.description\(textPlain)"
@@ -40,79 +43,144 @@ enum FieldMasks {
     private static let detailCore =
         "title\(textPlain),subtitle\(textBrowse),secondSubtitle\(textPlain),description\(textPlain),thumbnail\(thumbRenderer)"
 
-    private static let twoRow =
+    private static func twoRow(links: String) -> String {
         "musicTwoRowItemRenderer("
-        + "title\(textPlain),subtitle\(textBrowse),thumbnailRenderer\(thumbRenderer),"
-        + "navigationEndpoint(\(browseEp),\(watchEp),\(watchPlaylistEp)),"
-        + "subtitleBadges.musicInlineBadgeRenderer.icon.iconType)"
+            + "title\(textPlain),subtitle\(textBrowse),thumbnailRenderer\(thumbRenderer),"
+            + "navigationEndpoint(\(links)),subtitleBadges.musicInlineBadgeRenderer.icon.iconType)"
+    }
 
-    private static func listItemBase(text: String) -> String {
-        "flexColumns.musicResponsiveListItemFlexColumnRenderer.text\(text),"
+    private static let twoRow = twoRow(links: "\(browseEp),\(watchEp),\(watchPlaylistEp)")
+    private static let cardGrid = "(\(contData),items(\(twoRow),\(contItem)))"
+
+    private static let likeButton = "topLevelButtons.likeButtonRenderer.likeStatus"
+    private static let likeStatus = "menu.menuRenderer.\(likeButton)"
+
+    private enum RowBrowse {
+        case full
+        case checkOnly
+        case none
+    }
+
+    private static func makeRow(
+        authenticated: Bool, text: String = textNav, entries: Bool = false,
+        thumbnail: Bool = true, browse: RowBrowse = .full, menuItems: String? = nil, extra: String? = nil
+    ) -> String {
+        let ids = entries ? "playlistItemData(videoId,playlistSetVideoId)" : "playlistItemData.videoId"
+        var fields = "flexColumns.musicResponsiveListItemFlexColumnRenderer.text\(text),"
             + "fixedColumns.musicResponsiveListItemFixedColumnRenderer.text\(textPlain),"
-            + "thumbnail\(thumbRenderer),\(rowBadges),playlistItemData(videoId,playlistSetVideoId),"
-            + "navigationEndpoint.\(browseEp),\(playNav).\(watchTrackEp),\(likeStatus)"
+        if thumbnail { fields += "thumbnail\(thumbRenderer)," }
+        fields += "\(rowBadges),\(ids),"
+        switch browse {
+        case .full: fields += "navigationEndpoint.\(browseEp),"
+        case .checkOnly: fields += "navigationEndpoint.browseEndpoint.browseId,"
+        case .none: break
+        }
+        fields += "\(playNav).\(watchTrackEp)"
+        switch (authenticated, menuItems) {
+        case (true, let items?): fields += ",menu.menuRenderer(\(likeButton),\(items))"
+        case (true, nil): fields += ",\(likeStatus)"
+        case (false, let items?): fields += ",menu.menuRenderer.\(items)"
+        case (false, nil): break
+        }
+        if let extra { fields += ",\(extra)" }
+        return "musicResponsiveListItemRenderer(\(fields))"
     }
 
-    // The account's like on each row, which only signed-in replies carry
-    private static let likeStatus = "menu.menuRenderer.topLevelButtons.likeButtonRenderer.likeStatus"
-
-    private static let listItem = "musicResponsiveListItemRenderer(\(listItemBase(text: textNav)))"
+    // Only playlist walks need the entry IDs to tell repeats from separate copies of the same song
+    private static let publicRow = makeRow(authenticated: false)
+    private static let accountRow = makeRow(authenticated: true)
+    private static let publicTrackRow = makeRow(authenticated: false, browse: .checkOnly)
+    private static let playlistRow = makeRow(authenticated: true, entries: true, browse: .checkOnly)
+    private static let publicPlaylistRow = makeRow(authenticated: false, entries: true, browse: .checkOnly)
+    private static let mixedPlaylistRow = makeRow(authenticated: true, entries: true)
     // Signed-in Home reads watchEndpoint.playlistId on flexColumns to spot Song mixes
-    private static let homeListItem = "musicResponsiveListItemRenderer(\(listItemBase(text: homeTextNav)))"
-
-    private static func listItem(extra: String) -> String {
-        "musicResponsiveListItemRenderer(\(listItemBase(text: textNav)),\(extra))"
-    }
+    private static let homeListItem = makeRow(authenticated: true, text: homeTextNav)
 
     private static let multiRow =
         "musicMultiRowListItemRenderer("
-        + "title\(textPlain),subtitle\(textPlain),secondTitle\(textBrowse),"
+        + "title\(textPlain),subtitle.runs.text,secondTitle\(textBrowse),"
         + "thumbnail\(thumbRenderer),onTap.watchEndpoint.videoId,"
-        + "playbackProgress.musicPlaybackProgressRenderer.durationText\(textPlain))"
+        + "playbackProgress.musicPlaybackProgressRenderer.durationText.runs.text)"
 
     private static let navButton =
         "musicNavigationButtonRenderer(buttonText\(textPlain),solid.leftStripeColor,clickCommand.browseEndpoint(browseId,params))"
 
     // musicImmersiveCarouselShelfBasicHeaderRenderer is only valid on immersive carousels, never plain carousels
-    private static let carouselHeader =
-        "musicCarouselShelfBasicHeaderRenderer("
-        + "title\(headerTitle),thumbnail.musicThumbnailRenderer.\(thumbs),"
-        + "moreContentButton.buttonRenderer.navigationEndpoint(\(browseEp),searchEndpoint.query))"
+    private static func carouselHeader(avatar: Bool, search: Bool) -> String {
+        let title = search ? headerSearchTitle : headerRouteTitle
+        let thumb = avatar ? "thumbnail.musicThumbnailRenderer.\(thumbs)," : ""
+        let more = search
+            ? "moreContentButton.buttonRenderer.navigationEndpoint(\(routeEp),searchEndpoint.query)"
+            : "moreContentButton.buttonRenderer.navigationEndpoint.\(routeEp)"
+        return "musicCarouselShelfBasicHeaderRenderer(title\(title),\(thumb)\(more))"
+    }
+
+    private static let homeCarouselHeader = carouselHeader(avatar: true, search: true)
+    private static let browseCarouselHeader = carouselHeader(avatar: false, search: true)
+    private static let plainCarouselHeader = carouselHeader(avatar: false, search: false)
 
     // musicNavigationButtonRenderer is only valid inside carousel and grid shelves, never musicShelfRenderer or immersive carousels,
     // and immersive carousel header stays whole because it is small and uses its own header renderer
     private static func makeSectionListShelves(row: String) -> String {
-        "musicCarouselShelfRenderer(header.\(carouselHeader),contents(\(twoRow),\(row),\(multiRow),\(navButton))),"
+        let items = "\(row),\(multiRow)"
+        return "musicCarouselShelfRenderer(header.\(browseCarouselHeader),contents(\(twoRow),\(items),\(navButton))),"
             + "musicImmersiveCarouselShelfRenderer(header,contents(\(twoRow),\(row))),"
-            + "musicShelfRenderer(title\(textPlain),\(contData),bottomEndpoint(\(browseEp),searchEndpoint.query),contents(\(row),\(multiRow))),"
+            + "musicShelfRenderer(title\(textPlain),\(contData),bottomEndpoint(\(routeEp),searchEndpoint.query),contents(\(items))),"
             + "gridRenderer(header.gridHeaderRenderer.title\(textPlain),\(contData),items(\(twoRow),\(navButton),\(contItem)))"
     }
 
-    private static let sectionListShelves = makeSectionListShelves(row: listItem)
-    private static let homeSectionListShelves = makeSectionListShelves(row: homeListItem)
+    private static let sectionListShelves = makeSectionListShelves(row: publicRow)
+    // Signed-in Home has no grids, nav buttons, episodes or inner shelf continuations
+    private static let homeSectionListShelves =
+        "musicCarouselShelfRenderer(header.\(homeCarouselHeader),contents(\(twoRow),\(homeListItem))),"
+        + "musicImmersiveCarouselShelfRenderer(header,contents(\(twoRow),\(homeListItem))),"
+        + "musicShelfRenderer(title\(textPlain),bottomEndpoint(\(routeEp),searchEndpoint.query),contents.\(homeListItem))"
     private static let sectionList = "(\(contData),contents(\(sectionListShelves)))"
     private static let homeSectionList = "(\(contData),contents(\(homeSectionListShelves)))"
 
-    private static let playlistShelf = "(\(contData),contents(\(listItem),\(multiRow),\(contItem)))"
-    private static let musicShelf = "(\(contData),contents(\(listItem),\(multiRow)))"
+    private struct Rows {
+        let items: String
+        let playlist: String
+        let shelf: String
+
+        init(_ row: String, episode: String = multiRow) {
+            items = "\(row),\(episode)"
+            playlist = "(\(contData),contents(\(items),\(contItem)))"
+            shelf = "(\(contData),contents(\(items)))"
+        }
+
+        var shelves: String { "musicPlaylistShelfRenderer\(playlist),musicShelfRenderer\(shelf)" }
+    }
+
+    private static let publicRows = Rows(publicRow)
+    private static let accountRows = Rows(playlistRow)
+    private static let mixedAccountRows = Rows(mixedPlaylistRow)
+    private static let publicPlaylist = Rows(publicPlaylistRow)
 
     private static let videoIdRow =
         "musicResponsiveListItemRenderer(playlistItemData(videoId,playlistSetVideoId),\(playNav).watchEndpoint.videoId)"
     private static let videoIdMultiRow = "musicMultiRowListItemRenderer.onTap.watchEndpoint.videoId"
-    private static let videoIdPlaylistShelf = "(\(contData),contents(\(videoIdRow),\(videoIdMultiRow),\(contItem)))"
-    private static let videoIdMusicShelf = "(\(contData),contents(\(videoIdRow),\(videoIdMultiRow)))"
 
-    private static let historyMenu =
-        "menu.menuRenderer.items.menuServiceItemRenderer(icon.iconType,serviceEndpoint.feedbackEndpoint.feedbackToken)"
-    private static let uploadDeleteMenu =
-        "menu.menuRenderer.items.menuNavigationItemRenderer.navigationEndpoint.confirmDialogEndpoint.content"
+    private static let historyMenuItems =
+        "items.menuServiceItemRenderer(icon.iconType,serviceEndpoint.feedbackEndpoint.feedbackToken)"
+    private static let uploadDeleteMenuItems =
+        "items.menuNavigationItemRenderer.navigationEndpoint.confirmDialogEndpoint.content"
         + ".confirmDialogRenderer.confirmButton.buttonRenderer.command.musicDeletePrivatelyOwnedEntityCommand.entityId"
+    private static let creditsMenuItems =
+        "items.menuNavigationItemRenderer.navigationEndpoint.browseEndpoint.browseId"
+    private static let uploadRow =
+        makeRow(authenticated: true, entries: true, browse: .checkOnly, menuItems: uploadDeleteMenuItems)
 
-    private static let panelItem =
-        "playlistPanelVideoRenderer("
-        + "videoId,title\(textPlain),longBylineText\(textBrowse),lengthText\(textPlain),"
-        + "\(thumbs),badges.musicInlineBadgeRenderer.icon.iconType,"
-        + "navigationEndpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType,\(likeStatus))"
+    private static func panelItem(authenticated: Bool) -> String {
+        let like = authenticated ? ",\(likeStatus)" : ""
+        return "playlistPanelVideoRenderer("
+            + "videoId,title\(textPlain),longBylineText\(textBrowse),lengthText\(textPlain),"
+            + "\(thumbs),badges.musicInlineBadgeRenderer.icon.iconType,"
+            + "navigationEndpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType\(like))"
+    }
+
+    private static let publicPanelItem = panelItem(authenticated: false)
+    private static let accountPanelItem = panelItem(authenticated: true)
     private static let panelLength = "playlistPanelVideoRenderer(videoId,lengthText\(textPlain))"
     private static let watchNextTab =
         "contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs.tabRenderer"
@@ -128,14 +196,17 @@ enum FieldMasks {
             + "\(item),playlistPanelVideoWrapperRenderer.primaryRenderer.\(item)))"
     }
 
+    // InnerTube adds visitorData only on cold requests that lack a cached ID
+    private static let accountContext = "responseContext.serviceTrackingParams,"
+
     private static func context(authenticated: Bool) -> String {
-        authenticated ? "responseContext(visitorData,serviceTrackingParams)" : "responseContext.visitorData"
+        authenticated ? accountContext : ""
     }
 
     // MARK: - Home, Explore & Browse
 
     private static func makeBrowse(authenticated: Bool) -> String {
-        "\(context(authenticated: authenticated)),"
+        context(authenticated: authenticated)
             + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer"
             + (authenticated ? homeSectionList : sectionList)
     }
@@ -155,24 +226,39 @@ enum FieldMasks {
 
     /// Signed-in Home's later pages, the only section-list continuations fetched with this shape
     static let homeContinuation =
-        "\(context(authenticated: true)),continuationContents.sectionListContinuation\(homeSectionList)"
+        "\(accountContext)continuationContents.sectionListContinuation\(homeSectionList)"
+
+    /// Signed-out Home reads only carousels and plain track shelves from Explore, skipping episodes and grids
+    static let exploreHome =
+        "\(sectionContents)("
+        + "musicCarouselShelfRenderer(header.\(plainCarouselHeader),contents(\(twoRow),\(publicRow),\(navButton))),"
+        + "musicShelfRenderer(title\(textPlain),bottomEndpoint.\(routeEp),contents.\(publicRow)))"
+
+    /// The page supplies its own title. Keep the playlists and any links to further batches.
+    static let charts =
+        "\(sectionContents)("
+        + "musicCarouselShelfRenderer(header.\(plainCarouselHeader),contents(\(twoRow),\(publicRow))),"
+        + "musicShelfRenderer(title\(textPlain),\(contData),bottomEndpoint.\(routeEp),contents.\(publicRow)),"
+        + "musicPlaylistShelfRenderer(\(contData),contents(\(publicRow),\(contItem))))"
+
+    /// The two new release grids only contribute their tiles to Explore
+    static let releaseTiles = "\(sectionContents)(gridRenderer.items.\(twoRow),musicCarouselShelfRenderer.contents.\(twoRow))"
 
     /// Moods & genres grid chips alone
-    static let moodsAndGenres =
-        "responseContext.visitorData,"
-        + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.gridRenderer.items.\(navButton)"
+    static let moodsAndGenres = "\(sectionContents).gridRenderer.items.\(navButton)"
 
     /// Single genre page: title header plus playlist carousels and grids
     static let genrePage =
-        "responseContext.visitorData,"
-        + "header.musicHeaderRenderer.title\(textPlain),"
+        "header.musicHeaderRenderer.title\(textPlain),"
         + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer\(sectionList)"
 
     private static func makeBrowsePage(authenticated: Bool) -> String {
-        "\(context(authenticated: authenticated)),"
+        let shelves = authenticated ? makeSectionListShelves(row: accountRow) : sectionListShelves
+        let rows = authenticated ? mixedAccountRows : publicRows
+        return context(authenticated: authenticated)
             + "header(musicHeaderRenderer.title\(textPlain),musicDetailHeaderRenderer.title\(textPlain),musicResponsiveHeaderRenderer.title\(textPlain)),"
             + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer("
-            + "\(contData),contents(\(sectionListShelves),musicPlaylistShelfRenderer\(playlistShelf)))"
+            + "\(contData),contents(\(shelves),musicPlaylistShelfRenderer\(rows.playlist)))"
     }
 
     private static let browsePageAuthenticated = makeBrowsePage(authenticated: true)
@@ -184,12 +270,13 @@ enum FieldMasks {
     }
 
     private static func makeNextBatch(authenticated: Bool) -> String {
-        "\(context(authenticated: authenticated)),"
+        let rows = authenticated ? mixedAccountRows : publicRows
+        return context(authenticated: authenticated)
             + "continuationContents("
             + "gridContinuation(\(contData),items(\(twoRow),\(navButton),\(contItem))),"
-            + "musicShelfContinuation\(musicShelf),"
-            + "musicPlaylistShelfContinuation\(playlistShelf)),"
-            + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(twoRow),\(listItem),\(multiRow),\(contItem))"
+            + "musicShelfContinuation\(rows.shelf),"
+            + "musicPlaylistShelfContinuation\(rows.playlist)),"
+            + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(twoRow),\(rows.items),\(contItem))"
     }
 
     private static let nextBatchAuthenticated = makeNextBatch(authenticated: true)
@@ -200,72 +287,68 @@ enum FieldMasks {
         authenticated ? nextBatchAuthenticated : nextBatchUnauthenticated
     }
 
+    /// Grid-only continuation batches such as artist discographies (`MPAD`)
+    static let gridContinuation =
+        "continuationContents.gridContinuation\(cardGrid),"
+        + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(twoRow),\(contItem))"
+
     // MARK: - Playlists, Albums, Artists & Podcasts
 
-    private static func trackListMask(
-        authenticated: Bool, playlistShelf: String, musicShelf: String, appended: String
-    ) -> String {
-        "\(context(authenticated: authenticated)),"
-            + "contents(twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents("
-            + "musicPlaylistShelfRenderer\(playlistShelf),musicShelfRenderer\(musicShelf)),"
-            + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents("
-            + "musicPlaylistShelfRenderer\(playlistShelf),musicShelfRenderer\(musicShelf))),"
-            + "continuationContents(musicPlaylistShelfContinuation\(playlistShelf),musicShelfContinuation\(musicShelf)),"
-            + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(appended))"
-    }
+    /// The first reply can use either layout. Later replies only carry a batch of rows.
+    private struct TrackList {
+        let first: String
+        let more: String
 
-    private static func makePlaylistTracks(authenticated: Bool, includeDeleteMenu: Bool) -> String {
-        let row = includeDeleteMenu ? listItem(extra: uploadDeleteMenu) : listItem
-        let pShelf = "(\(contData),contents(\(row),\(multiRow),\(contItem)))"
-        let mShelf = "(\(contData),contents(\(row),\(multiRow)))"
-        return trackListMask(
-            authenticated: authenticated, playlistShelf: pShelf, musicShelf: mShelf,
-            appended: "\(row),\(multiRow),\(contItem)"
-        )
-    }
-
-    private static let playlistTracksAuthenticated = makePlaylistTracks(authenticated: true, includeDeleteMenu: false)
-    private static let playlistTracksUnauthenticated = makePlaylistTracks(authenticated: false, includeDeleteMenu: false)
-    private static let playlistTracksAuthenticatedDelete = makePlaylistTracks(authenticated: true, includeDeleteMenu: true)
-    private static let playlistTracksUnauthenticatedDelete = makePlaylistTracks(authenticated: false, includeDeleteMenu: true)
-
-    /// Playlist track lists and their continuations, keeping delete entities only on uploads
-    static func playlistTracks(authenticated: Bool, includeDeleteMenu: Bool = false) -> String {
-        switch (authenticated, includeDeleteMenu) {
-        case (true, false): playlistTracksAuthenticated
-        case (false, false): playlistTracksUnauthenticated
-        case (true, true): playlistTracksAuthenticatedDelete
-        case (false, true): playlistTracksUnauthenticatedDelete
+        init(authenticated: Bool, rows: Rows) {
+            let prefix = context(authenticated: authenticated)
+            first = "\(prefix)contents("
+                + "twoColumnBrowseResultsRenderer.secondaryContents.sectionListRenderer.contents(\(rows.shelves)),"
+                + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents(\(rows.shelves)))"
+            more = "\(prefix)continuationContents(musicPlaylistShelfContinuation\(rows.playlist),musicShelfContinuation\(rows.shelf)),"
+                + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(rows.items),\(contItem))"
         }
     }
 
-    private static let videoIdsOnlyAuthenticated = trackListMask(
-        authenticated: true, playlistShelf: videoIdPlaylistShelf, musicShelf: videoIdMusicShelf,
-        appended: "\(videoIdRow),\(videoIdMultiRow),\(contItem)"
-    )
-    private static let videoIdsOnlyUnauthenticated = trackListMask(
-        authenticated: false, playlistShelf: videoIdPlaylistShelf, musicShelf: videoIdMusicShelf,
-        appended: "\(videoIdRow),\(videoIdMultiRow),\(contItem)"
-    )
+    private static let publicTracks = TrackList(authenticated: false, rows: publicPlaylist)
+    private static let accountTracks = TrackList(authenticated: true, rows: accountRows)
+    private static let uploadedTracks = TrackList(authenticated: true, rows: Rows(uploadRow)).more
 
-    /// Minimal playlist video IDs and entry IDs for duplicate checking on `addMissing`
+    static func playlistTracks(authenticated: Bool) -> String {
+        authenticated ? accountTracks.first : publicTracks.first
+    }
+
+    static func playlistContinuation(authenticated: Bool, includeDeleteMenu: Bool = false) -> String {
+        guard authenticated else { return publicTracks.more }
+        return includeDeleteMenu ? uploadedTracks : accountTracks.more
+    }
+
+    private static let ids = Rows(videoIdRow, episode: videoIdMultiRow)
+    private static let publicIds = TrackList(authenticated: false, rows: ids)
+    private static let accountIds = TrackList(authenticated: true, rows: ids)
+
+    /// Just the video and entry IDs for duplicate checks
     static func videoIdsOnly(authenticated: Bool) -> String {
-        authenticated ? videoIdsOnlyAuthenticated : videoIdsOnlyUnauthenticated
+        authenticated ? accountIds.first : publicIds.first
+    }
+
+    static func videoIdsContinuation(authenticated: Bool) -> String {
+        authenticated ? accountIds.more : publicIds.more
     }
 
     private static func makePlaylistPage(authenticated: Bool) -> String {
+        let rows = authenticated ? accountRows : publicPlaylist
         let buttons = authenticated ? ",buttons.\(saveButton)" : ""
         let responsive = "musicResponsiveHeaderRenderer(\(responsiveCore),\(facepile)\(buttons))"
         let detail = "musicDetailHeaderRenderer(\(detailCore))"
         let editable = "musicEditablePlaylistDetailHeaderRenderer(editHeader.musicPlaylistEditHeaderRenderer.privacy,header(\(responsive),\(detail)))"
-        return "\(context(authenticated: authenticated)),"
+        return context(authenticated: authenticated)
             + "header(\(responsive),\(detail),\(editable)),"
             + "contents("
             + "twoColumnBrowseResultsRenderer("
             + "tabs.tabRenderer.content.sectionListRenderer.contents(\(responsive),\(editable)),"
-            + "secondaryContents.sectionListRenderer.contents(musicPlaylistShelfRenderer\(playlistShelf),musicShelfRenderer\(musicShelf))),"
+            + "secondaryContents.sectionListRenderer.contents(\(rows.shelves))),"
             + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents("
-            + "musicPlaylistShelfRenderer\(playlistShelf),musicShelfRenderer\(musicShelf)))"
+            + "\(rows.shelves)))"
     }
 
     private static let playlistPageAuthenticated = makePlaylistPage(authenticated: true)
@@ -281,9 +364,13 @@ enum FieldMasks {
         let buttons = authenticated ? "buttons(\(headerMenu),\(saveButton))" : "buttons.\(headerMenu)"
         let responsive = "musicResponsiveHeaderRenderer(\(responsiveCore),\(buttons))"
         let detail = "musicDetailHeaderRenderer(\(detailCore),menu.\(headerMenu))"
-        let row = isUpload ? listItem(extra: "index\(textPlain),\(uploadDeleteMenu)") : listItem(extra: "index\(textPlain)")
+        // Album rows reuse the header cover and only list tracks
+        let row = makeRow(
+            authenticated: authenticated, thumbnail: false, browse: .none,
+            menuItems: isUpload ? uploadDeleteMenuItems : creditsMenuItems, extra: "index\(textPlain)"
+        )
         let versions = "musicCarouselShelfRenderer(header.musicCarouselShelfBasicHeaderRenderer.title\(textPlain),contents.\(twoRow))"
-        return "\(context(authenticated: authenticated)),"
+        return context(authenticated: authenticated)
             + "microformat.microformatDataRenderer.urlCanonical,"
             + "header(\(responsive),\(detail)),"
             + "contents("
@@ -316,7 +403,11 @@ enum FieldMasks {
             + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.\(shelf))"
     }()
 
+    private static let artistName =
+        "musicImmersiveHeaderRenderer(title\(textPlain),shareEndpoint.shareEntityEndpoint.serializedShareEntity)"
+
     private static func makeArtist(authenticated: Bool) -> String {
+        let listItem = authenticated ? accountRow : publicRow
         let immersiveHeader =
             "musicImmersiveHeaderRenderer("
             + "title\(textPlain),description\(textPlain),thumbnail.musicThumbnailRenderer.\(thumbs),"
@@ -324,12 +415,11 @@ enum FieldMasks {
             + "subscriptionButton.subscribeButtonRenderer(subscriberCountText\(textPlain),subscribed,channelId),"
             + "startRadioButton.buttonRenderer.navigationEndpoint(watchEndpoint.playlistId,\(watchPlaylistEp)))"
         // musicVisualHeaderRenderer is rare and small, keeping it whole avoids schema drift on channel pages
-        return "\(context(authenticated: authenticated)),"
-            + "header(\(immersiveHeader),musicVisualHeaderRenderer),"
-            + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents("
-            + "musicShelfRenderer(title\(textPlain),bottomEndpoint.\(browseEp),contents.\(listItem)),"
+        return context(authenticated: authenticated)
+            + "header(\(immersiveHeader),musicVisualHeaderRenderer),\(sectionContents)("
+            + "musicShelfRenderer(title\(textPlain),bottomEndpoint.\(routeEp),contents.\(listItem)),"
             + "musicCarouselShelfRenderer(header.musicCarouselShelfBasicHeaderRenderer("
-            + "title\(textPlain),moreContentButton.buttonRenderer.navigationEndpoint.\(browseEp)),contents(\(twoRow),\(listItem))))"
+            + "title\(textPlain),moreContentButton.buttonRenderer.navigationEndpoint.\(routeEp)),contents(\(twoRow),\(listItem))))"
     }
 
     private static let artistAuthenticated = makeArtist(authenticated: true)
@@ -340,28 +430,38 @@ enum FieldMasks {
         authenticated ? artistAuthenticated : artistUnauthenticated
     }
 
+    /// Play needs the songs and the videos in the carousels, plus the channel behind an alias
+    private static func makeArtistTracks(authenticated: Bool) -> String {
+        let listItem = authenticated ? accountRow : publicRow
+        return context(authenticated: authenticated)
+            + "header(\(artistName),musicVisualHeaderRenderer),\(sectionContents)("
+            + "musicShelfRenderer(contents.\(listItem)),musicCarouselShelfRenderer(header.musicCarouselShelfBasicHeaderRenderer.title\(textPlain),"
+            + "contents(\(twoRow(links: watchEp)),\(listItem))))"
+    }
+
+    private static let accountArtistTracks = makeArtistTracks(authenticated: true)
+    private static let publicArtistTracks = makeArtistTracks(authenticated: false)
+
+    static func artistSongs(authenticated: Bool) -> String {
+        authenticated ? accountArtistTracks : publicArtistTracks
+    }
+
     /// Artist releases alone for Release Radar, skipping top songs, bio, banner and radio buttons
     static let artistReleases =
-        "responseContext.visitorData,"
-        + "header(musicImmersiveHeaderRenderer(title\(textPlain),shareEndpoint.shareEntityEndpoint.serializedShareEntity),"
-        + "musicVisualHeaderRenderer(title\(textPlain))),"
-        + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
+        "header(\(artistName),musicVisualHeaderRenderer(title\(textPlain))),\(sectionContents)"
         + ".musicCarouselShelfRenderer(header.musicCarouselShelfBasicHeaderRenderer("
-        + "title\(textPlain),moreContentButton.buttonRenderer.navigationEndpoint.\(browseEp)),contents.\(twoRow))"
+        + "title\(textPlain),moreContentButton.buttonRenderer.navigationEndpoint.\(routeEp)),contents.\(twoRow))"
 
     /// Artist discography grid (`MPAD`) for full album/single lists
     static let artistDiscography =
-        "responseContext.visitorData,"
-        + "header.musicHeaderRenderer.title\(textPlain),"
-        + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
-        + ".gridRenderer(\(contData),items(\(twoRow),\(contItem)))"
+        "header.musicHeaderRenderer.title\(textPlain),\(sectionContents).gridRenderer\(cardGrid)"
 
     private static func makePodcastHeader(authenticated: Bool) -> String {
         let buttons = authenticated ? ",buttons.\(saveButton)" : ""
         let responsive =
             "musicResponsiveHeaderRenderer(title\(textPlain),straplineTextOne\(textPlain),\(descriptionShelf),thumbnail\(thumbRenderer)\(buttons))"
         let detail = "musicDetailHeaderRenderer(title\(textPlain),description\(textPlain),thumbnail\(thumbRenderer))"
-        return "\(context(authenticated: authenticated)),"
+        return context(authenticated: authenticated)
             + "header(\(responsive),\(detail)),"
             + "contents.twoColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.\(responsive)"
     }
@@ -378,28 +478,38 @@ enum FieldMasks {
 
     /// Unfiltered search top-result card alone
     static let searchTopResult =
-        "responseContext.visitorData,"
-        + "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicCardShelfRenderer("
+        "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents.musicCardShelfRenderer("
         + "title\(textPlain),subtitle\(textBrowse),thumbnail\(thumbRenderer),onTap.\(browseEp))"
 
-    private static func makeSearchFiltered(authenticated: Bool) -> String {
+    private static func searchShelf(authenticated: Bool, rows: String) -> String {
         context(authenticated: authenticated)
-            + ",contents.tabbedSearchResultsRenderer.tabs.tabRenderer(selected,content.sectionListRenderer.contents"
-            + ".musicShelfRenderer(title\(textPlain),\(contData),contents(\(listItem),\(multiRow))))"
+            + "contents.tabbedSearchResultsRenderer.tabs.tabRenderer(selected,content.sectionListRenderer.contents"
+            + ".musicShelfRenderer(title\(textPlain),\(contData),contents(\(rows))))"
     }
 
-    private static let searchFilteredAuthenticated = makeSearchFiltered(authenticated: true)
-    private static let searchFilteredUnauthenticated = makeSearchFiltered(authenticated: false)
+    private static let cardRow =
+        "musicResponsiveListItemRenderer(flexColumns.musicResponsiveListItemFlexColumnRenderer.text(simpleText,runs(text,navigationEndpoint.\(browseEp))),"
+        + "thumbnail\(thumbRenderer),navigationEndpoint.\(browseEp))"
 
-    /// Filtered search shelf for one `SearchKind`
-    static func searchFiltered(authenticated: Bool) -> String {
-        authenticated ? searchFilteredAuthenticated : searchFilteredUnauthenticated
+    private static let searchAccount = searchShelf(authenticated: true, rows: "\(accountRow),\(multiRow)")
+    private static let searchMixed = searchShelf(authenticated: false, rows: publicRows.items)
+    private static let searchCards = searchShelf(authenticated: false, rows: cardRow)
+    private static let searchTracks = searchShelf(authenticated: false, rows: publicTrackRow)
+
+    /// Album and artist cards have no play button or duration to ask for
+    static func search(_ kind: SearchKind?) -> String {
+        switch kind {
+        case nil: searchTopResult
+        case .albums, .artists, .playlists: searchCards
+        case .songs, .videos: searchTracks
+        case .podcasts, .episodes: searchMixed
+        case .library, .uploads: searchAccount
+        }
     }
 
     /// Continuation batch for `/search` (SearchResponse has no onResponseReceivedActions)
     static let searchContinuation =
-        "responseContext.visitorData,"
-        + "continuationContents.musicShelfContinuation(\(contData),contents(\(listItem),\(multiRow)))"
+        "continuationContents.musicShelfContinuation\(publicRows.shelf)"
 
     /// Search autocomplete strings alone
     static let searchSuggestions =
@@ -407,13 +517,37 @@ enum FieldMasks {
 
     // MARK: - Library, History & Uploads
 
-    /// Library list continuation batches (playlists, albums, artists, songs, podcasts)
-    static let libraryShelf =
-        "\(context(authenticated: true)),"
+    private static let libraryGridShelf =
+        "\(accountContext)continuationContents(sectionListContinuation.contents.gridRenderer\(cardGrid),gridContinuation\(cardGrid))"
+
+    private static let librarySongsShelf =
+        accountContext
         + "continuationContents("
-        + "sectionListContinuation.contents(gridRenderer(\(contData),items(\(twoRow),\(contItem))),musicShelfRenderer\(musicShelf)),"
-        + "gridContinuation(\(contData),items(\(twoRow),\(contItem))),"
-        + "musicShelfContinuation\(musicShelf))"
+        + "sectionListContinuation.contents.musicShelfRenderer(\(contData),contents.\(playlistRow)),"
+        + "musicShelfContinuation(\(contData),contents.\(playlistRow)))"
+
+    private static let cardShelf = "(\(contData),contents.\(cardRow))"
+
+    private static let libraryArtistsShelf =
+        accountContext
+        + "continuationContents("
+        + "sectionListContinuation.contents(gridRenderer\(cardGrid),musicShelfRenderer\(cardShelf)),"
+        + "gridContinuation\(cardGrid),musicShelfContinuation\(cardShelf))"
+
+    /// Library list shelf masks tailored to each list's renderer shape
+    static func libraryShelf(_ list: LibraryList) -> String {
+        switch list {
+        case .playlists, .albums, .podcasts: libraryGridShelf
+        case .songs: librarySongsShelf
+        case .artists: libraryArtistsShelf
+        }
+    }
+
+    /// Continuation batches for library card grids and artist lists
+    static let libraryCardsContinuation =
+        accountContext
+        + "continuationContents(gridContinuation\(cardGrid),musicShelfContinuation\(cardShelf)),"
+        + "onResponseReceivedActions.appendContinuationItemsAction.continuationItems(\(twoRow),\(cardRow),\(contItem))"
 
     /// Artist and song credits alone for `libraryArtists`, omitting thumbnails and durations
     static let libraryArtists: String = {
@@ -422,7 +556,7 @@ enum FieldMasks {
             + "flexColumns.musicResponsiveListItemFlexColumnRenderer.text\(textNav),"
             + "\(rowBadges),playlistItemData.videoId,navigationEndpoint.\(browseEp),\(playNav).\(watchTrackEp))"
         let tile = "musicTwoRowItemRenderer(title\(textPlain),navigationEndpoint.\(browseEp))"
-        return "\(context(authenticated: true)),"
+        return accountContext
             + "continuationContents("
             + "sectionListContinuation.contents(gridRenderer(\(contData),items(\(tile),\(contItem))),musicShelfRenderer(\(contData),contents.\(row))),"
             + "gridContinuation(\(contData),items(\(tile),\(contItem))),"
@@ -441,7 +575,7 @@ enum FieldMasks {
             + "navigationEndpoint.browseEndpoint.browseId,\(playNav).watchEndpoint.videoId)"
         let pShelf = "(\(contData),contents(\(row),\(contItem)))"
         let mShelf = "(\(contData),contents.\(row))"
-        return "\(context(authenticated: true)),"
+        return accountContext
             + "header(\(header),\(detail),\(editable)),"
             + "contents("
             + "twoColumnBrowseResultsRenderer("
@@ -453,19 +587,18 @@ enum FieldMasks {
 
     /// Listening history shelves with each row's remove-from-history feedback token
     static let history =
-        "\(context(authenticated: true)),"
-        + "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents"
-        + ".musicShelfRenderer.contents.\(listItem(extra: historyMenu))"
+        "\(accountContext)\(sectionContents).musicShelfRenderer.contents."
+        + "\(makeRow(authenticated: true, browse: .checkOnly, menuItems: historyMenuItems))"
 
     private static func uploadsTabs(includeDeleteMenu: Bool) -> String {
-        let row = includeDeleteMenu ? listItem(extra: uploadDeleteMenu) : listItem
-        let shelves = "musicShelfRenderer(\(contData),contents.\(row)),gridRenderer(\(contData),items(\(twoRow),\(contItem)))"
+        let row = includeDeleteMenu ? uploadRow : mixedPlaylistRow
+        let shelves = "musicShelfRenderer(\(contData),contents.\(row)),gridRenderer\(cardGrid)"
         return "contents.singleColumnBrowseResultsRenderer.tabs.tabRenderer("
             + "selected,content.sectionListRenderer.contents(\(shelves),itemSectionRenderer.contents(\(shelves))))"
     }
 
-    private static let uploadsWithDelete = "\(context(authenticated: true)),\(uploadsTabs(includeDeleteMenu: true))"
-    private static let uploadsWithoutDelete = "\(context(authenticated: true)),\(uploadsTabs(includeDeleteMenu: false))"
+    private static let uploadsWithDelete = "\(accountContext)\(uploadsTabs(includeDeleteMenu: true))"
+    private static let uploadsWithoutDelete = "\(accountContext)\(uploadsTabs(includeDeleteMenu: false))"
 
     /// Library uploads tabs, keeping the delete confirmation entity only on uploaded songs
     static func uploads(includeDeleteMenu: Bool) -> String {
@@ -474,9 +607,17 @@ enum FieldMasks {
 
     /// Uploaded artist page with its title header and deletable songs shelf
     static let uploadedArtist =
-        "\(context(authenticated: true)),header.musicHeaderRenderer.title\(textPlain),\(uploadsTabs(includeDeleteMenu: true))"
+        "\(accountContext)header.musicHeaderRenderer.title\(textPlain),\(uploadsTabs(includeDeleteMenu: true))"
 
     // MARK: - Radio, Rating, Lyrics, Credits & Edits
+
+    /// Channel switcher entries alone from `account/accounts_list`
+    static let accountsList =
+        "actions.getMultiPageMenuAction.menu.multiPageMenuRenderer.sections.accountSectionListRenderer.contents"
+        + ".accountItemSectionRenderer.contents.accountItem("
+        + "isDisabled,accountName\(textPlain),channelHandle\(textPlain),"
+        + "accountPhoto.thumbnails(url,width),"
+        + "serviceEndpoint.selectActiveIdentityEndpoint.supportedTokens.pageIdToken.pageId)"
 
     /// Like button status plus the Lyrics tab endpoint from `/next`, so `rating` warms the lyrics browse ID cache
     static let rating =
@@ -484,8 +625,8 @@ enum FieldMasks {
         + "responseContext.serviceTrackingParams,"
         + watchNextTabsEndpoint
 
-    private static let radioAuthenticated = "\(context(authenticated: true)),\(watchNextPanel(panelItem))"
-    private static let radioUnauthenticated = "\(context(authenticated: false)),\(watchNextPanel(panelItem))"
+    private static let radioUnauthenticated = watchNextPanel(publicPanelItem)
+    private static let radioAuthenticated = accountContext + watchNextPanel(accountPanelItem)
 
     /// Radio queue from `/next`, piggybacking the Lyrics tab endpoint and omitting sign-out tracking when signed out
     static func radio(authenticated: Bool) -> String {
@@ -517,7 +658,7 @@ enum FieldMasks {
     /// A video's caption tracks alone from `/player`
     static let captionTracks = "captions.playerCaptionsTracklistRenderer.captionTracks(baseUrl,languageCode,kind)"
 
-    /// Song credits dialog sections (`MPTC`)
+    /// Song credits dialogue sections (`MPTC`)
     static let credits =
         "onResponseReceivedActions.openPopupAction.popup.dismissableDialogRenderer.sections"
         + ".dismissableDialogContentSectionRenderer(title\(textPlain),subtitle\(textPlain))"
@@ -535,7 +676,7 @@ enum FieldMasks {
     static let createPlaylistResponse = "responseContext.serviceTrackingParams,playlistId"
 
     /// Write calls checked only for engagement-panel refusals
-    static let editResponse = "responseContext.serviceTrackingParams,actions"
+    static let editResponse = "responseContext.serviceTrackingParams,actions.showEngagementPanelEndpoint"
 
     /// `browse/edit_playlist` status and refusal actions without `playlistEditResults`
     static let editPlaylistResponse = "responseContext.serviceTrackingParams,status,actions"

@@ -1,6 +1,12 @@
 import Foundation
 
 extension YTMusic {
+    private struct AlbumDate: Sendable {
+        let lastDate: Date
+        /// Set only when distinct from the last track, so first reads skip re-browsing the album
+        let firstTrack: String?
+    }
+
     @concurrent
     public func savedReleaseRadar() async -> ReleaseRadar {
         var radar = store.load(ReleaseRadar.self, from: .radar) ?? ReleaseRadar()
@@ -29,22 +35,49 @@ extension YTMusic {
             due = radar.due(ReleaseRadar.artists(library: Self.cardsPage(nil, Renderers.cards(LibraryList.items(newest), context: ItemContext(language: locale.hl))), heard: heard), at: now)
         }
         let before = radar
+        // Collaborators share an album lookup even when one artist is known and the other is new
+        let albums = CachedReads<String, AlbumDate?>(limit: 128)
+        let firstTrackDates = CachedReads<String, Date?>(limit: 128)
         // nil keeps the artist due next time
         await due.concurrently(ReleaseRadar.readsAtOnce) { artist -> (artist: String, cards: [Card]?, released: [String: Date])? in
             do {
-                let releases = try await self.latestReleases(of: artist)
-                let unseen = Set(before.unseen(releases.map(\.card), of: artist, at: now).map(\.id))
+                let releases = try await self.latestReleases(of: artist, locale: locale)
+                var unseen = Set(before.unseen(releases.map(\.card), of: artist, at: now).map(\.id))
+                var byType: [AlbumType: [ArtistRelease]] = [:]
+                for release in releases where unseen.remove(release.card.id) != nil {
+                    byType[release.type, default: []].append(release)
+                }
+                let firstReadAt = before.known[artist] == nil ? now : nil
+                let dateGroup: @Sendable ([ArtistRelease]) async throws -> [String: Date] = { group in
+                    var dates: [String: Date] = [:]
+                    var past = 0
+                    for release in group where past < 2 {
+                        let date = try await self.releaseDate(
+                            of: release.card.id, firstReadAt: firstReadAt, locale: locale,
+                            albums: albums, firstTrackDates: firstTrackDates
+                        )
+                        dates[release.card.id] = date
+                        // Each kind lists newest first, so two in a row from before the window end its dating
+                        past = date.map { ReleaseRadar.isBeforeWindow($0, at: now) } == true ? past + 1 : 0
+                    }
+                    return dates
+                }
                 var released: [String: Date] = [:]
-                var past: [AlbumType: Int] = [:]
-                for release in releases where unseen.contains(release.card.id) && past[release.type, default: 0] < 2 {
-                    let date = try await self.releaseDate(of: release.card.id, firstReadAt: before.known[artist] == nil ? now : nil)
-                    released[release.card.id] = date
-                    // Each kind lists newest first, so two in a row from before the window end its dating
-                    past[release.type] = date.map { ReleaseRadar.isBeforeWindow($0, at: now) } == true ? past[release.type, default: 0] + 1 : 0
+                if byType.count == 1, let only = byType.values.first {
+                    released = try await dateGroup(only)
+                } else if byType.count > 1 {
+                    try await withThrowingTaskGroup(of: [String: Date].self) { group in
+                        for list in byType.values {
+                            group.addTask { try await dateGroup(list) }
+                        }
+                        for try await dates in group {
+                            released.merge(dates) { _, new in new }
+                        }
+                    }
                 }
                 return (artist, releases.map(\.card), released)
             } catch {
-                return Task.isCancelled || (error as? YTMError)?.kind == .network ? nil : (artist, nil, [:])
+                return Task.isCancelled || Self.stopsRadarRefresh(error) ? nil : (artist, nil, [:])
             }
         } take: { read in
             if let read {
@@ -60,29 +93,64 @@ extension YTMusic {
         return (radar, offline)
     }
 
-    /// When the release's last track went up, as the first is often a single's older upload, or on a first read its first
-    /// when newer and the last is before the window, nil should YouTube not say, thrown as offline when throttled or
-    /// failing so the refresh stops with the artist still due
-    func releaseDate(of album: String, firstReadAt now: Date?) async throws -> Date? {
+    /// Last track's upload date, or the first on a first read if newer and the last is old,
+    /// nil if undated and thrown when offline or throttled so the artist stays due
+    func releaseDate(of album: String, firstReadAt now: Date?, locale: ContentLocale? = nil) async throws -> Date? {
+        try await releaseDate(of: album, firstReadAt: now, locale: locale, albums: nil, firstTrackDates: nil)
+    }
+
+    /// A refresh hands in its caches so collaborators share each lookup
+    private func releaseDate(
+        of album: String, firstReadAt now: Date?, locale: ContentLocale?,
+        albums: CachedReads<String, AlbumDate?>?, firstTrackDates: CachedReads<String, Date?>?
+    ) async throws -> Date? {
+        let readAlbum: @Sendable () async throws -> AlbumDate? = { try await self.albumDate(of: album, locale: locale) }
+        let read = if let albums { try await albums.value(for: album, fetch: readAlbum) } else { try await readAlbum() }
+        guard let entry = read else { return nil }
+        // A new edition may lead with its new tracks, read only where a first read would drop it
+        guard let now, ReleaseRadar.isBeforeWindow(entry.lastDate, at: now), let first = entry.firstTrack else {
+            return entry.lastDate
+        }
+        do {
+            let readFirst: @Sendable () async throws -> Date? = { try await self.uploadDate(of: first) }
+            let firstDate = if let firstTrackDates {
+                try await firstTrackDates.value(for: first, fetch: readFirst)
+            } else {
+                try await readFirst()
+            }
+            return max(entry.lastDate, firstDate ?? entry.lastDate)
+        } catch {
+            try Task.checkCancellation()
+            if Self.stopsRadarRefresh(error) { throw error }
+            return entry.lastDate
+        }
+    }
+
+    private static func stopsRadarRefresh(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        guard let error = error as? YTMError else { return false }
+        return error.kind == .network || (error.kind == .http && (error.status.map({ $0 == 429 || $0 >= 500 }) ?? true))
+    }
+
+    private func albumDate(of album: String, locale: ContentLocale?) async throws -> AlbumDate? {
         do {
             let response = try await innerTube.browse(
-                album, authenticated: false, fieldMask: FieldMasks.radarAlbum, locale: innerTube.currentLocale()
+                album, authenticated: false, fieldMask: FieldMasks.radarAlbum, locale: locale
             )
             var seen = Set<String>()
-            let ids = Renderers.playlistVideoIds(Renderers.trackShelf(in: response)["contents"].array, seen: &seen).ids
+            let ids = Renderers.playlistVideoIds(Renderers.trackShelf(in: response)["contents"].elements, seen: &seen).ids
             guard let last = ids.last, let date = try await uploadDate(of: last) else { return nil }
-            // A new edition may lead with its new tracks, read only where a first read would drop it
-            guard let now, ReleaseRadar.isBeforeWindow(date, at: now), let first = ids.first, first != last else { return date }
-            return max(date, (try? await uploadDate(of: first)) ?? date)
+            let first = ids.first.flatMap { $0 != last ? $0 : nil }
+            return AlbumDate(lastDate: date, firstTrack: first)
         } catch let error as YTMError where error.kind != .network {
-            guard error.kind == .http, error.status.map({ $0 == 429 || $0 >= 500 }) ?? true else { return nil }
+            guard Self.stopsRadarRefresh(error) else { return nil }
             throw YTMError(.network, error.message, status: error.status)
         }
     }
 
     private func uploadDate(of video: String) async throws -> Date? {
         Self.publishDate(try await innerTube.post(
-            "player", body: ["videoId": video], authenticated: false,
+            "player", body: ["videoId": video], authenticated: false, needsVisitorData: false,
             fieldMask: "microformat.microformatDataRenderer.publishDate", locale: .english
         ))
     }

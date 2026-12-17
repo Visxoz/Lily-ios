@@ -1,50 +1,53 @@
 import Foundation
 
 extension YTMusic {
-    /// Each kind from its own filtered search, all at once. Only the songs must arrive; any other kind that fails is
-    /// left out, unretried, as the page waits for every kind and a retry waits seconds.
-    func searchPage(_ query: String) async throws -> Page {
-        async let top = try? topResult(query)
-        async let songs = searchShelf(query, .songs, cacheChip: true)
-        // Uploads too: slowed and sped-up edits, mashups and live versions are videos, not songs, on YouTube Music.
-        async let videos = try? searchShelf(query, .videos, retries: 0, cacheChip: true)
-        async let artists = try? searchShelf(query, .artists, retries: 0, cacheChip: true)
-        async let albums = try? searchShelf(query, .albums, retries: 0, cacheChip: true)
-        async let playlists = try? searchShelf(query, .playlists, retries: 0, cacheChip: true)
-        let sections = try await [top, songs, videos, artists, albums, playlists].compactMap(\.self)
+    /// Only Songs has to arrive, don't keep the page waiting on a retry for an optional shelf
+    func searchPage(_ query: String, reload: Bool, onScroll: Bool) async throws -> Page {
+        let request = try SearchRequest(query, api: self, reload: reload)
+        async let top = try? request.shelves(nil)
+        async let songs = request.shelves(.songs, retries: InnerTube.retries)
+        // A refresh replaces every shelf, even those still below the fold
+        if onScroll, !reload, try await !songs.isEmpty {
+            return try await Self.searchResults(query, first: (top ?? []) + songs, remaining: nil, onScroll: true)
+        }
+        async let rest = request.remainingShelves()
+        return try await Self.searchResults(query, first: (top ?? []) + songs, remaining: rest, onScroll: onScroll)
+    }
+
+    /// A refresh that missed the other shelves can try again as they scroll into view.
+    static func searchResults(_ query: String, first: [Section], remaining: [Section]?, onScroll: Bool) throws -> Page {
+        try Task.checkCancellation()
+        let sections = first + (remaining ?? [])
         guard !sections.isEmpty else { throw YTMError(.notFound, Self.noResults(query)) }
-        return Page(sections: sections)
+        return Page(sections: sections, more: onScroll && remaining == nil ? .searchShelves(query: query) : nil)
     }
 
-    func search(_ query: String, _ kind: SearchKind, retries: Int = InnerTube.retries) async throws -> Section? {
-        try await searchShelf(query, kind, retries: retries, cacheChip: false)
+    func remainingSearchShelves(_ query: String) async throws -> [Section]? {
+        let request = try SearchRequest(query, api: self, reload: false)
+        let shelves = await request.remainingShelves()
+        try Task.checkCancellation()
+        return shelves
     }
 
-    private func searchShelf(
-        _ query: String, _ kind: SearchKind, retries: Int = InnerTube.retries, cacheChip: Bool
-    ) async throws -> Section? {
-        try await shelf(query, kind, layout: .carousel, retries: retries, cacheChip: cacheChip)?.section.retitled(kind.title)
+    func search(_ query: String, _ kind: SearchKind, retries: Int = InnerTube.retries, bulk: Bool = true) async throws -> Section? {
+        try await SearchRequest(query, api: self, reload: false).shelves(kind, retries: retries, bulk: bulk).first
     }
 
-    /// One kind in full: reuses a fresh chip cached by "All" when available, else fetches the first batch now
-    func searchPage(_ query: String, _ kind: SearchKind) async throws -> Page {
-        let locale = innerTube.currentLocale()
+    func searchPage(_ query: String, _ kind: SearchKind, reload: Bool) async throws -> Page {
+        let request = try SearchRequest(query, api: self, reload: reload)
+        let locale = request.locale
         // The account's own matches change with its library, so only the app's page cache keeps them
         if kind.scoped {
             let response = try await accountRequest("Sign in to see your library and history.") {
                 try await innerTube.post(
                     "search", body: ["query": query, "params": kind.params], authenticated: true,
-                    fieldMask: FieldMasks.searchFiltered(authenticated: true), locale: locale
+                    fieldMask: FieldMasks.search(kind), locale: locale
                 )
             }
             return try Self.scopedPage(response, query: query, language: locale.hl)
         }
-        if let cached = apiCache.searchShelf(query: query, kind: kind, locale: locale) {
-            return cached
-        }
-        guard let (section, shelf) = try await shelf(
-            query, kind, layout: .grid, retries: InnerTube.retries, locale: locale, cacheChip: true
-        ) else {
+        let page = try await request.page(kind, retries: InnerTube.retries)
+        guard !page.sections.isEmpty else {
             let message = switch kind {
             case .songs: String(localized: "No songs for \u{201C}\(query)\u{201D}")
             case .videos: String(localized: "No videos for \u{201C}\(query)\u{201D}")
@@ -57,7 +60,7 @@ extension YTMusic {
             }
             throw YTMError(.notFound, message)
         }
-        return Self.chipPage(for: section, shelf: shelf)
+        return page
     }
 
     private static func noResults(_ query: String) -> String {
@@ -84,6 +87,7 @@ extension YTMusic {
         guard let batch else { return (page, false) }
         var page = page
         page.more = nil
+        guard !page.sections.isEmpty else { return (page, true) }
         // A batch of only repeats ends it, else a looping continuation pages forever
         let added = page.sections[0].append(batch.items, context: ItemContext(language: language), unique: true)
         if let next = batch.token, added, stepsLeft > 1 {
@@ -95,45 +99,71 @@ extension YTMusic {
     /// YouTube ends a kind's list itself, at around 30 steps for a popular artist's songs; this only stops one that
     /// never ends.
     private static let searchSteps = 50
+}
 
-    private func shelf(
-        _ query: String, _ kind: SearchKind, layout: CardLayout, retries: Int,
-        locale: ContentLocale? = nil, cacheChip: Bool = false
-    ) async throws -> (section: Section, shelf: JSON)? {
-        let locale = locale ?? innerTube.currentLocale()
-        let response = try await innerTube.post(
-            "search", body: ["query": query, "params": kind.params], authenticated: false,
-            retries: retries, fieldMask: FieldMasks.searchFiltered(authenticated: false), locale: locale
-        )
-        return parseSearchShelf(response, query: query, kind: kind, layout: layout, locale: locale, cacheChip: cacheChip)
+private struct SearchRequest: Sendable {
+    let query: String
+    let locale: ContentLocale
+    let cache: APICache
+    let tube: InnerTube
+    let reload: Bool
+
+    init(_ query: String, api: YTMusic, reload: Bool) throws {
+        self.query = query
+        cache = api.apiCache
+        tube = api.innerTube
+        locale = tube.currentLocale()
+        self.reload = reload
     }
 
-    func parseSearchShelf(
-        _ response: JSON, query: String, kind: SearchKind, layout: CardLayout,
-        locale: ContentLocale, cacheChip: Bool = false
-    ) -> (section: Section, shelf: JSON)? {
+    func shelves(_ kind: SearchKind?, retries: Int = 0, bulk: Bool = false) async throws -> [Section] {
+        let sections = try await page(kind, retries: retries, bulk: bulk).sections
+        guard let kind else { return sections }
+        return sections.map { $0.retitled(kind.title) }
+    }
+
+    /// If a request failed and nothing else turned up, scrolling back can try again
+    func remainingShelves() async -> [Section]? {
+        async let videos = try? shelves(.videos)
+        async let artists = try? shelves(.artists)
+        async let albums = try? shelves(.albums)
+        async let playlists = try? shelves(.playlists)
+        let replies = await [videos, artists, albums, playlists]
+        let sections = replies.compactMap(\.self).flatMap(\.self)
+        return sections.isEmpty && replies.contains(nil) ? nil : sections
+    }
+
+    func page(_ kind: SearchKind?, retries: Int, bulk: Bool = false) async throws -> Page {
+        let key = SearchShelfKey(query: query, kind: kind, locale: locale)
+        // Imports share a search already on screen without pushing other chips out of the cache
+        return try await cache.searchShelves.value(
+            for: key, reload: reload, keep: { !bulk && (kind == nil || !$0.sections.isEmpty) }
+        ) {
+            try await fetch(kind, retries: retries)
+        }
+    }
+
+    private func fetch(_ kind: SearchKind?, retries: Int) async throws -> Page {
+        var body = ["query": query]
+        body["params"] = kind?.params
+        let response = try await tube.post(
+            "search", body: body, authenticated: false, needsVisitorData: false, retries: retries,
+            fieldMask: FieldMasks.search(kind), locale: locale
+        )
         let context = ItemContext(language: locale.hl)
-        for wrapped in Renderers.sectionList(in: response)["contents"].array {
-            if let (_, shelf) = wrapped.onlyValue, let section = Renderers.section(wrapped, context: context, mode: .radio, layout: layout) {
-                if cacheChip {
-                    // Keep the chip page with its continuation token so switching to a filter chip costs zero wire bytes
-                    apiCache.storeSearchShelf(Self.chipPage(for: section, shelf: shelf), query: query, kind: kind, locale: locale)
-                }
-                return (section, shelf)
+        let shelves = Renderers.sectionList(in: response)["contents"]
+        if kind == nil {
+            guard response["contents"].exists else { throw YTMError.unreadable }
+            guard let top = Renderers.section(shelves[0], context: context), case .cards(let cards) = top, cards.layout == .top
+            else { return Page(sections: []) }
+            return Page(sections: [top])
+        }
+        for wrapped in shelves.elements {
+            if let (_, shelf) = wrapped.onlyValue, let section = Renderers.section(wrapped, context: context, mode: .radio) {
+                return YTMusic.chipPage(for: section, shelf: shelf)
             }
         }
-        return nil
-    }
-
-    private func topResult(_ query: String) async throws -> Section? {
-        let locale = innerTube.currentLocale()
-        let response = try await innerTube.post(
-            "search", body: ["query": query], authenticated: false, fieldMask: FieldMasks.searchTopResult, locale: locale
-        )
-        guard let lead = Renderers.section(Renderers.sectionList(in: response)["contents"][0], context: ItemContext(language: locale.hl)),
-              case .cards(let cards) = lead, cards.layout == .top
-        else { return nil }
-        return lead
+        return Page(sections: [])
     }
 }
 
@@ -186,6 +216,7 @@ extension Section {
         case .cards(var section):
             section.title = title
             section.more = nil
+            section.layout = .carousel
             return .cards(section)
         }
     }

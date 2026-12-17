@@ -6,12 +6,15 @@ extension YTMusic {
     /// menu has been seen to keep serving the one before a change.
     @concurrent
     public func account() async throws -> Account? {
-        guard await auth.isSignedIn else { return nil }
-        async let guide = try? innerTube.post(
-            "guide", client: .web, watchesSession: false, fieldMask: Account.guideFieldMask
-        )
-        let menu = try await innerTube.post("account/account_menu", fieldMask: Account.menuFieldMask)
-        return Account(menu: menu, guidePhoto: Account.photo(await guide?["userProfile", "accountPhoto", "thumbnails"] ?? .missing))
+        let identity = await auth.identity
+        guard identity.id != nil else { return nil }
+        return try await apiCache.accounts.value(for: identity) { [innerTube] in
+            async let guide = try? innerTube.post(
+                "guide", client: .web, watchesSession: false, fieldMask: Account.guideFieldMask, identity: identity
+            )
+            let menu = try await innerTube.post("account/account_menu", fieldMask: Account.menuFieldMask, identity: identity)
+            return Account(menu: menu, guidePhoto: Account.photo(await guide?["userProfile", "accountPhoto", "thumbnails"] ?? .missing))
+        }
     }
 
     /// The channels the signed-in Google account can act as, from the list YouTube's own account switcher asks for.
@@ -21,7 +24,7 @@ extension YTMusic {
         let list = try await innerTube.post(
             "account/accounts_list",
             body: ["requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER", "callCircumstance": "SWITCHING_USERS_FULL"],
-            client: .web, watchesSession: false
+            client: .web, watchesSession: false, fieldMask: FieldMasks.accountsList
         )
         return AccountChannel.list(in: list)
     }

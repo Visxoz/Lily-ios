@@ -181,6 +181,8 @@ private final class UploadServer: URLProtocol {
         #expect(try YTMusic.checkUpload(URL(filePath: "/a/song.FLAC"), size: 1) == 1)
         #expect(try YTMusic.checkUpload(URL(filePath: "/a/song.ogg"), size: (300 << 20) - 1) == (300 << 20) - 1)
         #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/song.m4a"), size: 300 << 20) }
+        #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/song.mp3"), size: 0) }
+        #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/song.mp3"), size: -1) }
         #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/song.mp3"), size: nil) }
         #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/song.wav"), size: 1) }
         #expect(throws: YTMError.self) { try YTMusic.checkUpload(URL(filePath: "/a/mp3"), size: 1) }

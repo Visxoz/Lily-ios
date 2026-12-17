@@ -16,7 +16,7 @@ extension Renderers {
                 id: videoId, title: title, artists: artists(subtitle, type: type, language: context.language, else: segments(subtitle)),
                 thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
                 isVideo: isVideo(type: type, context: context) ?? false, isUpload: type == uploadType,
-                isExplicit: isExplicit(renderer["subtitleBadges"].array),
+                isExplicit: isExplicit(renderer["subtitleBadges"].elements),
                 episode: type == episodeType ? "" : nil, showId: type == episodeType ? showId(subtitle) : nil
             )
             return Card(
@@ -36,11 +36,11 @@ extension Renderers {
 
     /// A `musicResponsiveListItemRenderer`'s body as an album, artist or playlist card.
     static func listCard(_ renderer: JSON, context: ItemContext = ItemContext()) -> Card? {
-        let columns = renderer["flexColumns"].array.map(columnText)
-        guard let title = columns.first?.text, !title.isEmpty else { return nil }
+        let columns = renderer["flexColumns"].elements
+        guard !columns.isEmpty, let title = columnText(columns[0]).text, !title.isEmpty else { return nil }
         let endpoint = renderer["navigationEndpoint"]
         if case (.playlist, let id)? = page(endpoint), BuiltInPlaylist.skippedInLists.contains(id) { return nil }
-        let subtitle = columns.dropFirst().first?.runs ?? []
+        let subtitle = columns.count > 1 ? columnText(columns[1]).runs : []
         return pageCard(endpoint, title: title, subtitle: subtitle, thumbnails: Thumbnail.list(in: renderer), context: context)
     }
 

@@ -1,8 +1,8 @@
 import Foundation
 
 /// Work under way shared by everyone waiting on it, not a cache
-actor Joined<Key: Hashable & Sendable, Value: Sendable> {
-    enum Priority: Sendable {
+package actor Joined<Key: Hashable & Sendable, Value: Sendable> {
+    package enum Priority: Sendable {
         case normal
         case background(promote: @Sendable () -> Void)
     }
@@ -18,35 +18,67 @@ actor Joined<Key: Hashable & Sendable, Value: Sendable> {
     private var calls: [Key: Call] = [:]
     private var nextID: UInt64 = 0
 
-    var waiterCount: Int { calls.values.reduce(0) { $0 + $1.waiters.count } }
+    package init() {}
+
+    package var waiterCount: Int { calls.values.reduce(0) { $0 + $1.waiters.count } }
+
+    func isRunning(_ key: Key) -> Bool { calls[key] != nil }
+
+    /// A change of account can retire a whole set of calls while unrelated readers carry on
+    func cancel(where matches: @Sendable (Key) -> Bool) {
+        for (key, call) in calls where matches(key) {
+            call.task.cancel()
+            finish(key, id: call.id, with: .failure(CancellationError()))
+        }
+    }
+
+    /// A rating lookup can answer a lyrics request without starting another call
+    func runningValue(for key: Key, priority: Priority = .normal) async throws -> Value? {
+        try Task.checkCancellation()
+        guard isRunning(key) else { return nil }
+        return try await wait(for: key, priority: priority)
+    }
 
     /// A cancelled caller stops waiting at once, the work ends with the last
-    func value(for key: Key, priority: Priority = .normal, _ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+    /// `joining` is a broader call whose answer suits this caller too, so it's shared when already running
+    package func value(
+        for key: Key, joining broader: Key? = nil, priority: Priority = .normal,
+        _ work: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        if let broader, calls[broader] != nil { return try await wait(for: broader, priority: priority) }
+        if calls[key] == nil {
+            let id = nextID
+            nextID += 1
+            let task = Task {
+                let result: Result<Value, any Error>
+                do {
+                    result = .success(try await work())
+                } catch {
+                    result = .failure(error)
+                }
+                finish(key, id: id, with: result)
+            }
+            calls[key] = Call(id: id, task: task, priority: priority, waiters: [:])
+        }
+        return try await wait(for: key, priority: priority)
+    }
+
+    private func wait(for key: Key, priority: Priority) async throws -> Value {
         let id = nextID
         nextID += 1
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                // Still on the actor, so `leave` runs after the waiter is registered
-                if Task.isCancelled {
+                // Still on the actor, so neither finish nor leave can run before registration
+                guard calls[key] != nil else {
                     continuation.resume(throwing: CancellationError())
-                } else if calls[key] != nil {
-                    if case .normal = priority, case .background(let promote) = calls[key]?.priority {
-                        calls[key]?.priority = .normal
-                        promote()
-                    }
-                    calls[key]?.waiters[id] = continuation
-                } else {
-                    let task = Task {
-                        let result: Result<Value, any Error>
-                        do {
-                            result = .success(try await work())
-                        } catch {
-                            result = .failure(error)
-                        }
-                        finish(key, id: id, with: result)
-                    }
-                    calls[key] = Call(id: id, task: task, priority: priority, waiters: [id: continuation])
+                    return
                 }
+                if case .normal = priority, case .background(let promote) = calls[key]?.priority {
+                    calls[key]?.priority = .normal
+                    promote()
+                }
+                calls[key]?.waiters[id] = continuation
             }
         } onCancel: {
             Task { await self.leave(key, id: id) }

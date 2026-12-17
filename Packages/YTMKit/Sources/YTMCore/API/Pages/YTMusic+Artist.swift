@@ -41,10 +41,13 @@ extension YTMusic {
         return merged
     }
 
-    func artist(_ id: String, locale: ContentLocale? = nil) async throws -> ArtistDetails {
+    func artist(_ id: String, songsOnly: Bool = false, locale: ContentLocale? = nil) async throws -> ArtistDetails {
         let locale = locale ?? innerTube.currentLocale()
-        let artist = try await fetchArtist(id, locale: locale)
-        return artist.id == id ? artist : try await fetchArtist(artist.id, locale: locale)
+        let mask = songsOnly ? FieldMasks.artistSongs(authenticated:) : FieldMasks.artist(authenticated:)
+        let artist = try await fetchArtist(id, mask: mask, locale: locale)
+        // An alias can already carry the playable rows, the full page still needs the owner's buttons
+        if artist.id == id || (songsOnly && !artist.songs.isEmpty) { return artist }
+        return try await fetchArtist(artist.id, mask: mask, locale: locale)
     }
 
     func latestReleases(of id: String, locale: ContentLocale? = nil) async throws -> [ArtistRelease] {
@@ -55,9 +58,9 @@ extension YTMusic {
         ).releases
     }
 
-    private func fetchArtist(_ id: String, locale: ContentLocale) async throws -> ArtistDetails {
+    private func fetchArtist(_ id: String, mask: (Bool) -> String, locale: ContentLocale) async throws -> ArtistDetails {
         let (response, signedIn) = try await asAccount(true) {
-            try await self.innerTube.browse(id, authenticated: $0, fieldMask: FieldMasks.artist(authenticated: $0), locale: locale)
+            try await self.innerTube.browse(id, authenticated: $0, fieldMask: mask($0), locale: locale)
         }
         return try Renderers.artist(response, id: id, signedIn: signedIn, language: locale.hl)
     }
@@ -73,7 +76,10 @@ extension YTMusic {
         for grid in Renderers.sectionList(in: response)["contents"].array.map({ $0["gridRenderer"] }) where grid.exists {
             releases += grid["items"].array.compactMap { Renderers.release($0, context: context) }
             // Cap eager discography crawling to one continuation batch, "More" loads the rest
-            try await following(grid, authenticated: false, maxBatches: Self.discographyBatches, locale: locale) { batch in
+            try await following(
+                token: Renderers.continuation(grid), authenticated: false, maxBatches: Self.discographyBatches,
+                fieldMask: FieldMasks.gridContinuation, locale: locale
+            ) { batch in
                 releases += batch.compactMap { Renderers.release($0, context: context) }
             }
         }
@@ -92,7 +98,7 @@ extension Renderers {
     fileprivate static let albumsParams = "ggMIegYIARoCAQI%3D"
 }
 
-struct ArtistRelease {
+struct ArtistRelease: Sendable {
     var card: Card
     var type: AlbumType
 }

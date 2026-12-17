@@ -4,8 +4,8 @@ import Testing
 
 /// A `next` response trimmed to its queue panel and tabs: a song, a music
 /// video, a wrapped song signed-in radios send, and an item without an ID.
-private let next = #"""
-{"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[
+let radioFixture = #"""
+{"responseContext":{"visitorData":"from_next"},"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[
   {"tabRenderer":{"content":{"musicQueueRenderer":{"content":{"playlistPanelRenderer":{"contents":[
     {"playlistPanelVideoRenderer":{"videoId":"pRIZohFFOMo","title":{"runs":[{"text":"Someone You Loved"}]},
       "longBylineText":{"runs":[
@@ -34,7 +34,7 @@ private let next = #"""
 
 @Suite struct RadioTests {
     @Test func readsTheQueuePanel() throws {
-        let tracks = try Renderers.queue(in: JSON(data: Data(next.utf8)), language: InnerTube.english)
+        let tracks = try Renderers.queue(in: JSON(data: Data(radioFixture.utf8)), language: InnerTube.english)
         #expect(tracks.map(\.id) == ["pRIZohFFOMo", "yPYZpwSpKmA", "a8dzSKRtctU"])
 
         let song = tracks[0]
@@ -61,14 +61,14 @@ private let next = #"""
     }
 
     @Test func findsTheTabs() throws {
-        let tabs = try JSON(data: Data(next.utf8))
-        #expect(Renderers.tabBrowseId(in: tabs, pageType: Renderers.lyricsTab) == "MPLYt_lyrics")
-        #expect(Renderers.tabBrowseId(in: tabs, pageType: Renderers.relatedTab) == "MPTRt_related")
-        #expect(Renderers.tabBrowseId(in: try JSON(data: Data("{}".utf8)), pageType: Renderers.lyricsTab) == nil)
-        let greyed = try JSON(data: Data(next.replacingOccurrences(of: #"{"tabRenderer":{"endpoint""#, with: #"{"tabRenderer":{"unselectable":true,"endpoint""#).utf8))
-        #expect(Renderers.tabBrowseId(in: greyed, pageType: Renderers.lyricsTab) == nil, "a greyed-out tab is no tab")
-        let blank = try JSON(data: Data(next.replacingOccurrences(of: "MPTRt_related", with: "").utf8))
-        #expect(Renderers.tabBrowseId(in: blank, pageType: Renderers.relatedTab) == nil, "nor is an empty ID")
+        let tabs = try JSON(data: Data(radioFixture.utf8))
+        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(tabs), pageType: Renderers.lyricsTab) == "MPLYt_lyrics")
+        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(tabs), pageType: Renderers.relatedTab) == "MPTRt_related")
+        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(try JSON(data: Data("{}".utf8))), pageType: Renderers.lyricsTab) == nil)
+        let greyed = try JSON(data: Data(radioFixture.replacingOccurrences(of: #"{"tabRenderer":{"endpoint""#, with: #"{"tabRenderer":{"unselectable":true,"endpoint""#).utf8))
+        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(greyed), pageType: Renderers.lyricsTab) == nil, "a greyed-out tab is no tab")
+        let blank = try JSON(data: Data(radioFixture.replacingOccurrences(of: "MPTRt_related", with: "").utf8))
+        #expect(Renderers.tabBrowseId(in: Renderers.watchNextTabs(blank), pageType: Renderers.relatedTab) == nil, "nor is an empty ID")
     }
 
     @Test func readsRelatedShelves() throws {

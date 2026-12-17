@@ -14,10 +14,14 @@ import Testing
         ("browsePage(anon)", FieldMasks.browsePage(authenticated: false)),
         ("nextBatch(auth)", FieldMasks.nextBatch(authenticated: true)),
         ("nextBatch(anon)", FieldMasks.nextBatch(authenticated: false)),
+        ("gridContinuation", FieldMasks.gridContinuation),
         ("playlistTracks(auth)", FieldMasks.playlistTracks(authenticated: true)),
         ("playlistTracks(anon)", FieldMasks.playlistTracks(authenticated: false)),
-        ("playlistTracks(auth,delete)", FieldMasks.playlistTracks(authenticated: true, includeDeleteMenu: true)),
-        ("playlistTracks(anon,delete)", FieldMasks.playlistTracks(authenticated: false, includeDeleteMenu: true)),
+        ("playlistContinuation(auth)", FieldMasks.playlistContinuation(authenticated: true)),
+        ("playlistContinuation(auth,delete)", FieldMasks.playlistContinuation(authenticated: true, includeDeleteMenu: true)),
+        ("playlistContinuation(anon)", FieldMasks.playlistContinuation(authenticated: false)),
+        ("videoIdsContinuation(auth)", FieldMasks.videoIdsContinuation(authenticated: true)),
+        ("videoIdsContinuation(anon)", FieldMasks.videoIdsContinuation(authenticated: false)),
         ("videoIdsOnly(auth)", FieldMasks.videoIdsOnly(authenticated: true)),
         ("videoIdsOnly(anon)", FieldMasks.videoIdsOnly(authenticated: false)),
         ("playlistPage(auth)", FieldMasks.playlistPage(authenticated: true)),
@@ -29,22 +33,35 @@ import Testing
         ("radarAlbum", FieldMasks.radarAlbum),
         ("artist(auth)", FieldMasks.artist(authenticated: true)),
         ("artist(anon)", FieldMasks.artist(authenticated: false)),
+        ("artistSongs(auth)", FieldMasks.artistSongs(authenticated: true)),
+        ("artistSongs(anon)", FieldMasks.artistSongs(authenticated: false)),
         ("artistReleases", FieldMasks.artistReleases),
         ("artistDiscography", FieldMasks.artistDiscography),
         ("podcastHeader(auth)", FieldMasks.podcastHeader(authenticated: true)),
         ("podcastHeader(anon)", FieldMasks.podcastHeader(authenticated: false)),
         ("searchTopResult", FieldMasks.searchTopResult),
-        ("searchFiltered(auth)", FieldMasks.searchFiltered(authenticated: true)),
-        ("searchFiltered(anon)", FieldMasks.searchFiltered(authenticated: false)),
+        ("searchFiltered(auth)", FieldMasks.search(.library)),
+        ("search(songs)", FieldMasks.search(.songs)),
+        ("search(cards)", FieldMasks.search(.artists)),
+        ("search(episodes)", FieldMasks.search(.episodes)),
+        ("charts", FieldMasks.charts),
+        ("exploreHome", FieldMasks.exploreHome),
+        ("releaseTiles", FieldMasks.releaseTiles),
         ("searchContinuation", FieldMasks.searchContinuation),
         ("searchSuggestions", FieldMasks.searchSuggestions),
-        ("libraryShelf", FieldMasks.libraryShelf),
+        ("libraryShelf(playlists)", FieldMasks.libraryShelf(.playlists)),
+        ("libraryShelf(albums)", FieldMasks.libraryShelf(.albums)),
+        ("libraryShelf(podcasts)", FieldMasks.libraryShelf(.podcasts)),
+        ("libraryShelf(songs)", FieldMasks.libraryShelf(.songs)),
+        ("libraryShelf(artists)", FieldMasks.libraryShelf(.artists)),
+        ("libraryCardsContinuation", FieldMasks.libraryCardsContinuation),
         ("libraryArtists", FieldMasks.libraryArtists),
         ("likedMusicCard", FieldMasks.likedMusicCard),
         ("history", FieldMasks.history),
         ("uploads(delete)", FieldMasks.uploads(includeDeleteMenu: true)),
         ("uploads(plain)", FieldMasks.uploads(includeDeleteMenu: false)),
         ("uploadedArtist", FieldMasks.uploadedArtist),
+        ("accountsList", FieldMasks.accountsList),
         ("rating", FieldMasks.rating),
         ("radio(auth)", FieldMasks.radio(authenticated: true)),
         ("radio(anon)", FieldMasks.radio(authenticated: false)),
@@ -84,6 +101,7 @@ import Testing
     @Test func everyMaskRespectsInnerTubeProtobufSchemaRules() {
         for (name, mask) in Self.allMasks {
             #expect(!mask.isEmpty, "\(name) should not be empty")
+            #expect(!mask.hasPrefix(",") && !mask.hasSuffix(",") && !mask.contains(",,"), "\(name) has an empty path")
             #expect(!mask.contains(".("), "\(name) has illegal dot before parenthesis")
             #expect(!mask.contains("nextRadioContinuationData"), "\(name) uses invalid nextRadioContinuationData")
             var depth = 0
@@ -122,17 +140,24 @@ import Testing
             FieldMasks.genrePage,
             FieldMasks.browsePage(authenticated: false),
             FieldMasks.nextBatch(authenticated: false),
+            FieldMasks.gridContinuation,
             FieldMasks.playlistTracks(authenticated: false),
+            FieldMasks.playlistContinuation(authenticated: false),
+            FieldMasks.videoIdsOnly(authenticated: false),
+            FieldMasks.videoIdsContinuation(authenticated: false),
             FieldMasks.playlistPage(authenticated: false),
             FieldMasks.album(authenticated: false, isUpload: false),
             FieldMasks.radarAlbum,
             FieldMasks.artist(authenticated: false),
+            FieldMasks.artistSongs(authenticated: false),
             FieldMasks.artistReleases,
             FieldMasks.artistDiscography,
             FieldMasks.podcastHeader(authenticated: false),
             FieldMasks.radio(authenticated: false),
+            FieldMasks.accountsList,
             FieldMasks.searchTopResult,
-            FieldMasks.searchFiltered(authenticated: false),
+            FieldMasks.search(.songs), FieldMasks.search(.albums), FieldMasks.search(.episodes),
+            FieldMasks.charts, FieldMasks.exploreHome, FieldMasks.releaseTiles,
             FieldMasks.searchContinuation,
             FieldMasks.searchSuggestions,
             FieldMasks.lyricsNext,
@@ -145,15 +170,44 @@ import Testing
         ] {
             #expect(!mask.contains("serviceTrackingParams"))
         }
-        #expect(FieldMasks.browse(authenticated: true).contains("responseContext(visitorData,serviceTrackingParams)"))
-        #expect(FieldMasks.radio(authenticated: true).contains("responseContext(visitorData,serviceTrackingParams)"))
-        #expect(FieldMasks.searchFiltered(authenticated: true).hasPrefix("responseContext(visitorData,serviceTrackingParams),"))
-        #expect(FieldMasks.searchFiltered(authenticated: false).contains("tabs.tabRenderer(selected,content."))
+        for (name, mask) in Self.allMasks {
+            #expect(!mask.contains("visitorData"), "\(name) should leave visitorData for cold requests")
+        }
+        #expect(FieldMasks.browse(authenticated: true).hasPrefix("responseContext.serviceTrackingParams,"))
+        #expect(FieldMasks.radio(authenticated: true).hasPrefix("responseContext.serviceTrackingParams,"))
+        #expect(FieldMasks.search(.library).hasPrefix("responseContext.serviceTrackingParams,"))
+        #expect(FieldMasks.search(.songs).contains("tabs.tabRenderer(selected,content."))
+    }
+
+    @Test func artistPlaybackKeepsTheVideosAndOmitsTheBiography() {
+        for signedIn in [true, false] {
+            let mask = FieldMasks.artistSongs(authenticated: signedIn)
+            #expect(mask.contains("serializedShareEntity") && mask.contains("musicShelfRenderer"))
+            #expect(mask.contains("musicCarouselShelfRenderer") && mask.contains("musicTwoRowItemRenderer"))
+            #expect(mask.contains("watchEndpoint(videoId,playlistId,"))
+            #expect(mask.contains("serviceTrackingParams") == signedIn)
+            #expect(!mask.contains("subscriptionButton") && !mask.contains("description"))
+            #expect(mask.utf8.count < FieldMasks.artist(authenticated: signedIn).utf8.count)
+        }
+    }
+
+    @Test func publicShelvesStayWithinTheFieldsTheyRead() {
+        for kind in [SearchKind.albums, .artists, .playlists] {
+            let mask = FieldMasks.search(kind)
+            #expect(mask.contains("navigationEndpoint.browseEndpoint"))
+            #expect(!mask.contains("watchEndpoint"))
+            #expect(!mask.contains("fixedColumns"))
+        }
+        #expect(!FieldMasks.exploreHome.contains("musicMultiRowListItemRenderer"))
+        #expect(!FieldMasks.releaseTiles.contains("musicResponsiveListItemRenderer"))
+        #expect(FieldMasks.charts.contains("musicPlaylistShelfRenderer"))
+        #expect(FieldMasks.search(.episodes).contains("musicMultiRowListItemRenderer"))
+        #expect(!FieldMasks.search(.videos).contains("musicMultiRowListItemRenderer"))
     }
 
     @Test func searchMasksOmitBrowseOnlyActionsAndRatingHarvestsLyricsTab() {
         for mask in [
-            FieldMasks.searchTopResult, FieldMasks.searchFiltered(authenticated: false), FieldMasks.searchFiltered(authenticated: true),
+            FieldMasks.searchTopResult, FieldMasks.search(.songs), FieldMasks.search(.library),
             FieldMasks.searchContinuation, FieldMasks.searchSuggestions,
         ] {
             #expect(!mask.contains("onResponseReceivedActions"))
@@ -167,13 +221,20 @@ import Testing
         #expect(!FieldMasks.uploads(includeDeleteMenu: false).contains("musicDeletePrivatelyOwnedEntityCommand"))
         #expect(FieldMasks.uploads(includeDeleteMenu: true).contains("musicDeletePrivatelyOwnedEntityCommand"))
         #expect(!FieldMasks.playlistTracks(authenticated: true).contains("musicDeletePrivatelyOwnedEntityCommand"))
-        #expect(FieldMasks.playlistTracks(authenticated: true, includeDeleteMenu: true).contains("musicDeletePrivatelyOwnedEntityCommand"))
+        #expect(FieldMasks.playlistContinuation(authenticated: true, includeDeleteMenu: true).contains("musicDeletePrivatelyOwnedEntityCommand"))
         #expect(FieldMasks.radarAlbum.contains("singleColumnBrowseResultsRenderer"))
         #expect(FieldMasks.browsePage(authenticated: false).contains("musicResponsiveHeaderRenderer.title(simpleText,runs.text)"))
-        for mask in [FieldMasks.nextBatch(authenticated: true), FieldMasks.libraryShelf, FieldMasks.libraryArtists] {
+        for mask in [
+            FieldMasks.nextBatch(authenticated: true), FieldMasks.gridContinuation,
+            FieldMasks.libraryShelf(.albums), FieldMasks.libraryShelf(.artists),
+            FieldMasks.libraryCardsContinuation, FieldMasks.libraryArtists,
+        ] {
             let grids = Self.bodies(after: "gridContinuation(", in: mask)
             #expect(!grids.isEmpty && grids.allSatisfy { $0.contains("continuationItemRenderer.continuationEndpoint(") })
         }
+        #expect(FieldMasks.editResponse == "responseContext.serviceTrackingParams,actions.showEngagementPanelEndpoint")
+        #expect(FieldMasks.accountsList.contains("accountItem(isDisabled,accountName"))
+        #expect(FieldMasks.accountsList.contains("pageIdToken.pageId"))
     }
 
     @Test func masksPruneUnreadWatchParamsAndKeepPlaylistIdOnlyWhereNeeded() {
@@ -195,7 +256,7 @@ import Testing
         for mask in [
             FieldMasks.browse(authenticated: false),
             FieldMasks.playlistTracks(authenticated: true),
-            FieldMasks.searchFiltered(authenticated: false),
+            FieldMasks.search(.songs),
             FieldMasks.libraryArtists,
         ] {
             let rows = Self.bodies(after: "musicResponsiveListItemRenderer(", in: mask)
@@ -226,15 +287,88 @@ import Testing
         ))
         #expect(!FieldMasks.browse(authenticated: true).contains("chipCloudRenderer"), "a mood's feed leaves its chips unread")
         let continuation = FieldMasks.homeContinuation
-        #expect(continuation.hasPrefix("responseContext(visitorData,serviceTrackingParams),"))
+        #expect(continuation.hasPrefix("responseContext.serviceTrackingParams,"))
         #expect(continuation.contains("continuationContents.sectionListContinuation(continuations.nextContinuationData.continuation,"))
         #expect(!continuation.contains("singleColumnBrowseResultsRenderer"))
         #expect(continuation.components(separatedBy: "musicCarouselShelfRenderer(").count == 2, "one shelf list, not two")
+        for homeMask in [FieldMasks.homeFeed, FieldMasks.homeContinuation] {
+            #expect(!homeMask.contains("gridRenderer"))
+            #expect(!homeMask.contains("musicNavigationButtonRenderer"))
+            #expect(!homeMask.contains("musicMultiRowListItemRenderer"))
+        }
     }
 
-    @Test func rowsAndQueueItemsAskForTheirLike() {
+    @Test func rowsAndQueueItemsAskForTheirLikeOnlyWhenSignedIn() {
         let like = "menu.menuRenderer.topLevelButtons.likeButtonRenderer.likeStatus"
         #expect(FieldMasks.browse(authenticated: true).contains(",\(like))"))
         #expect(FieldMasks.radio(authenticated: true).contains("musicVideoType,\(like))"))
+        #expect(!FieldMasks.radio(authenticated: false).contains("likeStatus"))
+        // Menu fields share one menu.menuRenderer(...) group when both likeStatus and items are requested
+        for grouped in [
+            FieldMasks.history,
+            FieldMasks.album(authenticated: true, isUpload: false),
+            FieldMasks.uploads(includeDeleteMenu: true),
+            FieldMasks.playlistContinuation(authenticated: true, includeDeleteMenu: true),
+        ] {
+            #expect(grouped.contains("menu.menuRenderer(topLevelButtons.likeButtonRenderer.likeStatus,items."))
+        }
+    }
+
+    @Test func publicRowsOmitAccountActionsAndOnlyPlaylistWalksAskForEntryIDs() {
+        for mask in [
+            FieldMasks.search(.songs), FieldMasks.searchContinuation, FieldMasks.exploreHome, FieldMasks.charts,
+            FieldMasks.artist(authenticated: false), FieldMasks.artistSongs(authenticated: false),
+            FieldMasks.album(authenticated: false, isUpload: false), FieldMasks.related,
+            FieldMasks.radio(authenticated: false),
+        ] {
+            #expect(!mask.contains("likeButtonRenderer.likeStatus"))
+            #expect(!mask.contains("playlistSetVideoId"))
+        }
+        for authenticated in [true, false] {
+            for mask in [
+                FieldMasks.playlistTracks(authenticated: authenticated),
+                FieldMasks.playlistPage(authenticated: authenticated),
+                FieldMasks.playlistContinuation(authenticated: authenticated),
+            ] {
+                #expect(mask.contains("playlistSetVideoId"))
+                #expect(mask.contains("likeButtonRenderer.likeStatus") == authenticated)
+            }
+        }
+        #expect(FieldMasks.charts.contains("navigationEndpoint.browseEndpoint(browseId,params,"))
+        #expect(!FieldMasks.charts.contains("searchEndpoint.query"))
+        #expect(!FieldMasks.charts.contains("gridRenderer"))
+        #expect(!FieldMasks.charts.contains("musicImmersiveCarouselShelfRenderer"))
+        #expect(!FieldMasks.charts.contains("musicMultiRowListItemRenderer"))
+        #expect(!FieldMasks.charts.contains("musicNavigationButtonRenderer"))
+        #expect(!FieldMasks.exploreHome.contains("gridRenderer"))
+        #expect(!FieldMasks.exploreHome.contains("musicImmersiveCarouselShelfRenderer"))
+        #expect(!FieldMasks.exploreHome.contains("searchEndpoint.query"))
+        #expect(!FieldMasks.exploreHome.contains("nextContinuationData"))
+        #expect(!FieldMasks.search(.albums).contains("params"))
+        // Album track rows reuse the header cover and only list tracks
+        for albumMask in [
+            FieldMasks.album(authenticated: false, isUpload: false),
+            FieldMasks.album(authenticated: true, isUpload: false),
+        ] {
+            let rows = Self.bodies(after: "musicResponsiveListItemRenderer(", in: albumMask)
+            #expect(!rows.isEmpty)
+            #expect(rows.allSatisfy { !$0.contains("thumbnail(") && !$0.contains("navigationEndpoint.browseEndpoint(") })
+        }
+    }
+
+    @Test func libraryShelvesAndSlimMasksStayWithinHeaderBudgets() {
+        #expect(FieldMasks.search(.songs).utf8.count < 1_000)
+        #expect(FieldMasks.exploreHome.utf8.count < 3_000)
+        #expect(FieldMasks.charts.utf8.count < 3_800)
+        #expect(FieldMasks.gridContinuation.utf8.count < 1_600)
+        #expect(FieldMasks.libraryCardsContinuation.utf8.count < 2_600)
+        #expect(FieldMasks.libraryShelf(.playlists).utf8.count < 1_800)
+        #expect(FieldMasks.libraryShelf(.songs).utf8.count < 2_100)
+        #expect(FieldMasks.libraryShelf(.artists).utf8.count < 2_700)
+        #expect(!FieldMasks.libraryShelf(.albums).contains("musicShelfRenderer"))
+        #expect(!FieldMasks.libraryShelf(.songs).contains("gridRenderer"))
+        #expect(FieldMasks.playlistContinuation(authenticated: false).utf8.count < 4_096)
+        #expect(FieldMasks.album(authenticated: false, isUpload: false).utf8.count < 5_000)
+        #expect(FieldMasks.playlistPage(authenticated: false).utf8.count < 10_000)
     }
 }

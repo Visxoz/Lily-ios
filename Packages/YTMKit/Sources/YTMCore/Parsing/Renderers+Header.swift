@@ -33,7 +33,7 @@ extension Renderers {
     /// Whether the album or playlist is in the library, from its save button, which only signed-in requests get:
     /// saved should a press remove the like that saved it.
     static func saved(_ header: JSON) -> Bool? {
-        for button in header["buttons"].array {
+        for button in header["buttons"].elements {
             let toggle = button["toggleButtonRenderer"]
             let pressed = toggle["isToggled"].bool ?? false
             let off = toggle["defaultServiceEndpoint", "likeEndpoint", "status"].string
@@ -47,13 +47,13 @@ extension Renderers {
 
     /// Whether a signed-in request was answered signed out, as YouTube answers one whose session has ended.
     static func answeredSignedOut(_ response: JSON) -> Bool {
-        response["responseContext", "serviceTrackingParams"].array.contains { service in
-            service["params"].array.contains { $0["key"].string == "logged_in" && $0["value"].string == "0" }
+        response["responseContext", "serviceTrackingParams"].elements.contains { service in
+            service["params"].elements.contains { $0["key"].string == "logged_in" && $0["value"].string == "0" }
         }
     }
 
     static func trackShelf(in response: JSON) -> JSON {
-        sectionList(in: response)["contents"].array.lazy
+        sectionList(in: response)["contents"].elements.lazy
             .map { $0.first("musicShelfRenderer", "musicPlaylistShelfRenderer") }
             .first { $0.exists } ?? .missing
     }

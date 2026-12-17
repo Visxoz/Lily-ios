@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import YTMCore
 
@@ -168,6 +169,23 @@ import Testing
         #expect(GoogleAuth.sessions(from: Data("not json".utf8)) == GoogleAuth.Sessions(), "unreadable is signed out")
     }
 
+    @Test func aRequestCannotChangeLoginOrChannelBetweenAttempts() async throws {
+        let auth = GoogleAuth(persists: false)
+        let origin = "https://music.youtube.com"
+        let guest = await auth.identity
+        try await auth.signIn(cookies: [try cookie("SAPISID", "one", ".youtube.com")])
+        let login = await auth.identity
+        #expect(try await auth.headers(origin: origin, for: login) != nil)
+        await #expect(throws: CancellationError.self) { try await auth.headers(origin: origin, for: guest) }
+        #expect(await auth.choose(page: "98765"))
+        await #expect(throws: CancellationError.self) { try await auth.headers(origin: origin, for: login) }
+        let brand = await auth.identity
+        try await auth.signIn(cookies: [try cookie("SAPISID", "two", ".youtube.com")])
+        #expect(await auth.choose(page: "98765"))
+        await #expect(throws: CancellationError.self) { try await auth.headers(origin: origin, for: brand) }
+        await #expect(throws: CancellationError.self) { try await auth.lostSignIn(for: brand) }
+    }
+
     @Test func switchesBetweenLoginsAndChannels() async throws {
         let auth = GoogleAuth(persists: false)
         try await auth.signIn(cookies: [try cookie("SAPISID", "one", ".youtube.com")])
@@ -212,5 +230,97 @@ import Testing
         #expect(channels.map(\.account.name) == ["Me", "Band"], "disabled and odd page IDs left out")
         #expect(channels.map(\.page) == [nil, "111"])
         #expect(channels.first?.account.handle == "@Me" && channels.first?.account.photo == "https://yt3.ggpht.com/p=s88-rj")
+    }
+
+    private func setCookieResponse(_ header: String, url: URL) throws -> HTTPURLResponse {
+        try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": header]))
+    }
+
+    @Test func debouncesCookieRotationWritesAndSkipsNonEssentialHeaders() async throws {
+        let writes = Mutex(0)
+        let lastSaved = Mutex<Data?>(nil)
+        let auth = GoogleAuth(persists: false, persistDelay: .milliseconds(80)) { data in
+            writes.withLock { $0 += 1 }
+            lastSaved.withLock { $0 = data }
+            return true
+        }
+        try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
+        #expect(writes.withLock { $0 } == 1, "explicit sign-in writes straight away")
+
+        let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
+        // Non-essential tracking cookies skip HTTPCookie parsing and never schedule a write
+        let bloatHeader = "YSC=xyz; Domain=.youtube.com; Path=/, GPS=1; Domain=.youtube.com; Path=/, PREF=tz=UTC; Domain=.youtube.com"
+        #expect(!GoogleAuth.mayContainEssentialCookie(bloatHeader))
+        #expect(!GoogleAuth.mayContainEssentialCookie("XSAPISID=abc; Domain=.youtube.com"))
+        await auth.take(try setCookieResponse(bloatHeader, url: url), sent: "SAPISID=abc")
+        await auth.flush()
+        #expect(writes.withLock { $0 } == 1, "non-essential Set-Cookie does zero Keychain work")
+
+        // Burst of essential cookie rotations coalesces into one debounced write
+        #expect(GoogleAuth.mayContainEssentialCookie("SIDCC=v1; Domain=.youtube.com"))
+        #expect(GoogleAuth.mayContainEssentialCookie("YSC=1; Path=/, __Secure-3PAPISID=abc; Domain=.youtube.com"))
+        for version in 1...5 {
+            await auth.take(try setCookieResponse("SIDCC=v\(version); Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
+        }
+        #expect(writes.withLock { $0 } == 1, "rotations wait for the debounce window")
+        #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=v5", "in-memory cookie updates right away")
+
+        // Explicit flush commits immediately and leaves nothing for the timer to rewrite
+        await auth.flush()
+        #expect(writes.withLock { $0 } == 2)
+        let flushedRaw = lastSaved.withLock { $0 }
+        let flushed = try #require(flushedRaw)
+        #expect(GoogleAuth.sessions(from: flushed).current?.cookie == "SAPISID=abc; SIDCC=v5")
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(writes.withLock { $0 } == 2, "timer was cancelled by flush")
+
+        // Unflushed rotation commits once the debounce window elapses
+        await auth.take(try setCookieResponse("SIDCC=v6; Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
+        #expect(writes.withLock { $0 } == 2)
+        try await Task.sleep(for: .milliseconds(140))
+        #expect(writes.withLock { $0 } == 3)
+        let persistedRaw = lastSaved.withLock { $0 }
+        let persisted = try #require(persistedRaw)
+        #expect(GoogleAuth.sessions(from: persisted).current?.cookie == "SAPISID=abc; SIDCC=v6")
+    }
+
+    @Test func fixedCoalesceWindowAvoidsStarvationAndRetriesFailedKeychainWrite() async throws {
+        let shouldSucceed = Mutex(true)
+        let writes = Mutex(0)
+        let lastSaved = Mutex<Data?>(nil)
+        let auth = GoogleAuth(persists: false, persistDelay: .milliseconds(60)) { data in
+            writes.withLock { $0 += 1 }
+            guard shouldSucceed.withLock(\.self) else { return false }
+            lastSaved.withLock { $0 = data }
+            return true
+        }
+        try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
+        #expect(writes.withLock(\.self) == 1)
+
+        let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
+        // Rotations arriving faster than the 60 ms window must still commit after the fixed window instead of starving
+        for version in 1...6 {
+            await auth.take(try setCookieResponse("SIDCC=s\(version); Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(writes.withLock(\.self) >= 2, "fixed window flushes despite continuous rotations")
+        await auth.flush()
+        let settledRaw = lastSaved.withLock { $0 }
+        let settled = try #require(settledRaw)
+        #expect(GoogleAuth.sessions(from: settled).current?.cookie == "SAPISID=abc; SIDCC=s6")
+
+        // A failed Keychain write keeps `needsPersist` armed so the next `flush()` retries
+        let beforeFailure = writes.withLock(\.self)
+        shouldSucceed.withLock { $0 = false }
+        await auth.take(try setCookieResponse("SIDCC=retry; Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
+        await auth.flush()
+        #expect(writes.withLock(\.self) == beforeFailure + 1)
+
+        shouldSucceed.withLock { $0 = true }
+        await auth.flush()
+        #expect(writes.withLock(\.self) == beforeFailure + 2, "next flush retries after a failed Keychain write")
+        let retriedRaw = lastSaved.withLock { $0 }
+        let retried = try #require(retriedRaw)
+        #expect(GoogleAuth.sessions(from: retried).current?.cookie == "SAPISID=abc; SIDCC=retry")
     }
 }

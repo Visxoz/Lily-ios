@@ -16,19 +16,29 @@ extension YTMusic {
         )
     }
 
+    /// First batch of tracks and whether more follow, skipping the header when callers discard it
+    func playlistFirstBatch(_ id: String, asOwner: Bool = true, locale: ContentLocale) async throws -> (tracks: [Track], hasMore: Bool) {
+        let shelf = Renderers.trackShelf(in: try await playlistResponse(
+            id, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
+        ))
+        var seen = Set<String>()
+        let (tracks, _) = Renderers.playlistRows(shelf["contents"].elements, language: locale.hl, seen: &seen)
+        return (tracks, !tracks.isEmpty && Renderers.continuation(shelf) != nil)
+    }
+
     func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> [Track] {
         let locale = locale ?? innerTube.currentLocale()
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
-            id, asOwner: asOwner, fieldMask: { FieldMasks.playlistTracks(authenticated: $0) }, locale: locale
+            id, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
         ))
         var seen = Set<String>()
-        var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].array, language: locale.hl, seen: &seen)
+        var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].elements, language: locale.hl, seen: &seen)
         var token = Renderers.continuation(shelf)
         var followed = Set<String>()
         while let current = token, fetched < limit, followed.insert(current).inserted {
             let before = seen.count
             guard let batch = try await playlistBatch(
-                after: current, asOwner: asOwner, fieldMask: { FieldMasks.playlistTracks(authenticated: $0) }, locale: locale, seen: &seen
+                after: current, asOwner: asOwner, locale: locale, seen: &seen
             ) else {
                 if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
@@ -49,7 +59,7 @@ extension YTMusic {
             id, asOwner: asOwner, fieldMask: FieldMasks.videoIdsOnly(authenticated:), locale: locale
         ))
         var seen = Set<String>()
-        let first = Renderers.playlistVideoIds(shelf["contents"].array, seen: &seen)
+        let first = Renderers.playlistVideoIds(shelf["contents"].elements, seen: &seen)
         var ids = Set(first.ids)
         var fetched = first.fetched
         var token = Renderers.continuation(shelf)
@@ -58,8 +68,8 @@ extension YTMusic {
             let response: JSON
             do {
                 response = try await asAccount(asOwner) {
-                    try await self.innerTube.continuation(
-                        current, authenticated: $0, fieldMask: FieldMasks.videoIdsOnly(authenticated: $0), locale: locale
+                    try await self.sharedBatch(
+                        current, authenticated: $0, fieldMask: FieldMasks.videoIdsContinuation(authenticated: $0), locale: locale
                     )
                 }.response
             } catch {
@@ -79,13 +89,14 @@ extension YTMusic {
     }
 
     func playlistBatch(
-        after token: String, asOwner: Bool, entries: Bool = false, fieldMask: ((Bool) -> String)? = nil,
+        after token: String, asOwner: Bool, entries: Bool = false, includeDeleteMenu: Bool = false,
         locale: ContentLocale? = nil, seen: inout Set<String>
     ) async throws -> (tracks: [Track], fetched: Int, next: String?)? {
         do {
             let locale = locale ?? innerTube.currentLocale()
             let response = try await asAccount(asOwner) {
-                try await self.innerTube.continuation(token, authenticated: $0, fieldMask: fieldMask?($0), locale: locale)
+                let mask = FieldMasks.playlistContinuation(authenticated: $0, includeDeleteMenu: includeDeleteMenu)
+                return try await self.sharedBatch(token, authenticated: $0, fieldMask: mask, locale: locale)
             }.response
             let (items, next) = Renderers.continuationItems(in: response)
             let batch = Renderers.playlistRows(items, entries: entries, language: locale.hl, seen: &seen)
@@ -97,10 +108,10 @@ extension YTMusic {
     }
 
     private func playlistResponse(
-        _ id: String, asOwner: Bool, fieldMask: ((Bool) -> String)? = nil, locale: ContentLocale
+        _ id: String, asOwner: Bool, fieldMask: (Bool) -> String, locale: ContentLocale
     ) async throws -> JSON {
         try await asAccount(asOwner) {
-            try await self.innerTube.browse("VL" + id, authenticated: $0, fieldMask: fieldMask?($0), locale: locale)
+            try await self.innerTube.browse("VL" + id, authenticated: $0, fieldMask: fieldMask($0), locale: locale)
         }.response
     }
 
@@ -114,7 +125,10 @@ extension YTMusic {
             return (response, signedIn && !Renderers.answeredSignedOut(response))
         } catch {
             try Task.checkCancellation()
-            guard signedIn, let signedOut = try? await request(false) else { throw error }
+            guard !(error is CancellationError), (error as? YTMError)?.kind != .network, signedIn else { throw error }
+            let signedOut = try? await request(false)
+            try Task.checkCancellation()
+            guard let signedOut else { throw error }
             return (signedOut, false)
         }
     }
@@ -130,7 +144,7 @@ extension Renderers {
         let ownership = ownership(in: response)
         let own = ownership.editable && id.hasPrefix("PL")
         var seen = Set<String>()
-        let (tracks, fetched) = playlistRows(shelf["contents"].array, entries: own, language: language, seen: &seen)
+        let (tracks, fetched) = playlistRows(shelf["contents"].elements, entries: own, language: language, seen: &seen)
         let token = continuation(shelf)
         // An empty batch ends the list too
         let whole = token == nil || tracks.isEmpty
@@ -161,19 +175,28 @@ extension Renderers {
         )
     }
 
-    static func playlistRows(
-        _ items: [JSON], entries: Bool = false, language: String = InnerTube.english, seen: inout Set<String>
-    ) -> (tracks: [Track], fetched: Int) {
-        let rows = items.filter { item in
+    static func playlistRows<Items: Collection>(
+        _ items: Items, entries: Bool = false, language: String = InnerTube.english, seen: inout Set<String>
+    ) -> (tracks: [Track], fetched: Int) where Items.Element == JSON {
+        let context = ItemContext(entries: entries, language: language)
+        var tracks: [Track] = []
+        tracks.reserveCapacity(items.count)
+        var skipped = 0
+        for item in items {
             let entry = item["musicResponsiveListItemRenderer", "playlistItemData", "playlistSetVideoId"].string
                 ?? item["musicMultiRowListItemRenderer", "onTap", "watchEndpoint", "videoId"].string
-            return entry.map { seen.insert($0).inserted } ?? true
+            guard entry.map({ seen.insert($0).inserted }) ?? true else {
+                skipped += 1
+                continue
+            }
+            if case .track(let track)? = Self.item(item, context: context) {
+                tracks.append(track)
+            }
         }
-        let tracks = tracks(rows, context: ItemContext(entries: entries, language: language))
-        return (tracks, tracks.count + items.count - rows.count)
+        return (tracks, tracks.count + skipped)
     }
 
-    static func playlistVideoIds(_ items: [JSON], seen: inout Set<String>) -> (ids: [String], fetched: Int) {
+    static func playlistVideoIds<Items: Collection>(_ items: Items, seen: inout Set<String>) -> (ids: [String], fetched: Int) where Items.Element == JSON {
         var ids: [String] = []
         ids.reserveCapacity(items.count)
         var fetched = 0

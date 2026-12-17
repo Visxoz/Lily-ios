@@ -23,7 +23,8 @@ import Testing
     }
 
     @Test func apiCacheScopesByLocaleNormalisesQueriesAndExpiresSearchShelves() {
-        let cache = APICache()
+        let api = YTMusic(auth: GoogleAuth(persists: false))
+        let cache = api.apiCache
         let en = ContentLocale(language: "en", region: "GB")
         let ja = ContentLocale(language: "ja", region: "JP")
 
@@ -35,9 +36,9 @@ import Testing
         #expect(cache.relatedBrowseId(for: "v2") == .some(nil))
         #expect(cache.lyricsBrowseId(for: "v3") == nil)
         #expect(cache.relatedBrowseId(for: "v3") == nil)
-        cache.storeRelated([], for: "MPTRt_1", locale: en)
-        #expect(cache.related(for: "MPTRt_1", locale: en) == [])
-        #expect(cache.related(for: "MPTRt_1", locale: ja) == nil)
+        cache.related.store([], for: APICache.localeKey("MPTRt_1", en))
+        #expect(cache.related.cached(APICache.localeKey("MPTRt_1", en)) == [])
+        #expect(cache.related.cached(APICache.localeKey("MPTRt_1", ja)) == nil)
 
         let synced = Lyrics(lines: ["One"], starts: [1], ends: [2])
         cache.storeTimedLyrics(synced, for: "MPLYt_1")
@@ -45,27 +46,27 @@ import Testing
         #expect(cache.timedLyrics(for: "MPLYt_1") == .some(synced))
         #expect(cache.timedLyrics(for: "MPLYt_none") == .some(nil))
 
-        cache.storeCredits([Credit(role: "Written by", names: ["A"])], for: "v1", language: "en")
-        #expect(cache.credits(for: "v1", language: "en")?.first?.role == "Written by")
-        #expect(cache.credits(for: "v1", language: "ja") == nil)
+        cache.credits.store([Credit(role: "Written by", names: ["A"])], for: APICache.localeKey("v1", en))
+        #expect(cache.credits.cached(APICache.localeKey("v1", en))?.first?.role == "Written by")
+        #expect(cache.credits.cached(APICache.localeKey("v1", ja)) == nil)
 
-        cache.storeSuggestions(["daft punk"], for: "  Daft Pu ", locale: en)
-        #expect(cache.suggestions(for: "daft pu", locale: en) == ["daft punk"])
-        #expect(cache.suggestions(for: "daft pu", locale: ja) == nil)
+        cache.suggestions.store(["daft punk"], for: APICache.localeKey(SearchShelfKey.normalise("  Daft Pu "), en))
+        #expect(cache.suggestions.cached(APICache.localeKey("daft pu", en)) == ["daft punk"])
+        #expect(cache.suggestions.cached(APICache.localeKey("daft pu", ja)) == nil)
 
         let start = ContinuousClock.now
         let chip = Page(sections: [.cards(CardSection(title: "", cards: [Card(kind: .album, id: "MPREb1", title: "RAM")], layout: .grid))], more: .search(token: "T1", stepsLeft: 50))
-        cache.storeSearchShelf(chip, query: " Daft Punk ", kind: .albums, locale: en, now: start)
-        #expect(cache.searchShelf(query: "daft punk", kind: .albums, locale: en, now: start + .seconds(60)) == chip)
-        #expect(cache.searchShelf(query: "daft punk", kind: .songs, locale: en, now: start) == nil)
-        #expect(cache.searchShelf(query: "daft punk", kind: .albums, locale: ja, now: start) == nil)
-        #expect(cache.searchShelf(query: "daft punk", kind: .albums, locale: en, now: start + APICache.searchShelfTTL) == nil, "expired after 5 minutes")
+        cache.searchShelves.store(chip, for: SearchShelfKey(query: " Daft Punk ", kind: .albums, locale: en), now: start)
+        #expect(cache.searchShelves.cached(SearchShelfKey(query: "daft punk", kind: .albums, locale: en), now: start + .seconds(60)) == chip)
+        #expect(cache.searchShelves.cached(SearchShelfKey(query: "daft punk", kind: .songs, locale: en), now: start) == nil)
+        #expect(cache.searchShelves.cached(SearchShelfKey(query: "daft punk", kind: .albums, locale: ja), now: start) == nil)
+        #expect(cache.searchShelves.cached(SearchShelfKey(query: "daft punk", kind: .albums, locale: en), now: start + APICache.searchShelfTTL) == nil, "expired after 5 minutes")
 
-        cache.clearAccountState()
-        #expect(cache.lyricsBrowseId(for: "v1") == nil)
-        #expect(cache.relatedBrowseId(for: "v1") == nil)
-        #expect(cache.related(for: "MPTRt_1", locale: en) == nil)
-        #expect(cache.suggestions(for: "daft pu", locale: en) == nil)
+        api.clearAccountState()
+        #expect(api.apiCache.lyricsBrowseId(for: "v1") == nil)
+        #expect(api.apiCache.relatedBrowseId(for: "v1") == nil)
+        #expect(api.apiCache.related.cached(APICache.localeKey("MPTRt_1", en)) == nil)
+        #expect(api.apiCache.suggestions.cached(APICache.localeKey("daft pu", en)) == nil)
     }
 
     @Test func localeAndAccountInvalidationClearAPICacheSynchronously() {
@@ -103,7 +104,7 @@ import Testing
         #expect(grid.title.isEmpty && grid.layout == .grid && grid.more == nil)
         #expect(chip.more == .search(token: "NEXT_TOKEN", stepsLeft: 50))
 
-        api.apiCache.storeSearchShelf(chip, query: "Daft Punk", kind: .albums, locale: locale)
+        api.apiCache.searchShelves.store(chip, for: SearchShelfKey(query: "Daft Punk", kind: .albums, locale: locale))
         let loaded = try await api.page(.search("daft punk", .albums))
         #expect(loaded == chip, "filter chip returns immediately from APICache")
     }
@@ -119,7 +120,7 @@ import Testing
         #expect(try await api.lyricsBrowseId("none1234567") == nil)
         #expect(try await api.related(videoId: "none1234567").isEmpty, "no Related tab asks nothing")
         api.apiCache.storeTabIds(lyrics: nil, related: "MPTRt_cached", for: "rel12345678")
-        api.apiCache.storeRelated([], for: "MPTRt_cached", locale: api.innerTube.currentLocale())
+        api.apiCache.related.store([], for: APICache.localeKey("MPTRt_cached", api.innerTube.currentLocale()))
         #expect(try await api.related(videoId: "rel12345678").isEmpty, "a cached Related tab asks nothing")
 
         let timed = Lyrics(lines: ["Hello world"], starts: [2.0], ends: [5.0], source: "Source: Musixmatch")
@@ -144,12 +145,14 @@ import Testing
         """#)
         #expect(YTMusic.queueLength(in: lengthNext, videoId: "v1") == 202, "parses length without requiring title")
 
-        let wordUpgrade = YTMusic.waveTwoPlan(own: timed, agreed: [], answered: [])
+        let track = Track(id: "song1234567", title: "Hello", artists: [ArtistRef(id: nil, name: "Band")], duration: 200)
+        let wordUpgrade = YTMusic.waveTwoPlan(for: track, own: timed, agreed: [], answered: [])
         #expect(wordUpgrade.kugou && !wordUpgrade.lrclib && wordUpgrade.lrcRed && !wordUpgrade.netease)
-        #expect(YTMusic.waveTwoPlan(own: nil, agreed: [], answered: ["lrclib"]).netease, "the hub never asks NetEase")
+        let afterMiss = YTMusic.waveTwoPlan(for: track, own: nil, agreed: [], answered: ["lrclib"])
+        #expect(afterMiss.netease, "the hub never asks NetEase")
+        #expect(!afterMiss.lrclib, "the hub already tried the same names")
 
         var hubLines = LyricsHub.Found(others: [Lyrics(lines: ["A"], starts: [1], source: "Source: LRCLIB")], answered: ["lrclib"])
-        let track = Track(id: "song1234567", title: "Hello", artists: [ArtistRef(id: nil, name: "Band")], duration: 200)
         #expect(YTMusic.asksLrcRedNow(&hubLines, for: track))
 
         // lyricsSources reuses hub events for binimum/lrclib on exact names while keeping KuGou direct
@@ -221,10 +224,13 @@ import Testing
         )
         #expect(fallback[.kugou] == hubKuGou)
 
-        // Cleaned titles and artists retry direct LRCLIB even after the hub answered with a miss
-        #expect(YTMusic.missingDirectSources(requested: [.lrclib], found: [:], hub: hubWithKuGou, for: featuredTrack) == [.lrclib])
-        #expect(YTMusic.missingDirectSources(requested: [.lrclib], found: [:], hub: hubWithKuGou, for: multiArtistTrack) == [.lrclib])
-        #expect(YTMusic.missingDirectSources(requested: [.lrclib], found: [:], hub: hubWithKuGou, for: topicTrack) == [.lrclib])
+        // Automatic and the picker both try the shorter names after a miss
+        let plain = Lyrics(lines: ["Alpha"])
+        for track in [featuredTrack, multiArtistTrack, topicTrack] {
+            #expect(YTMusic.missingDirectSources(requested: [.lrclib], found: [:], hub: hubWithKuGou, for: track) == [.lrclib])
+            #expect(YTMusic.waveTwoPlan(for: track, own: plain, agreed: [], answered: hubWithKuGou.answered).lrclib)
+            #expect(!YTMusic.waveTwoPlan(for: track, own: plain, agreed: [hubKuGou], answered: hubWithKuGou.answered).lrclib)
+        }
         let retried = await YTMusic.fetchSources(
             for: featuredTrack,
             needed: [.betterLyrics, .lrclib],
@@ -281,7 +287,8 @@ import Testing
             try await Task.sleep(for: .milliseconds(45))
         }
 
-        let cache = APICache()
+        let api = YTMusic(auth: GoogleAuth(persists: false))
+        let cache = api.apiCache
         let timed = Lyrics(lines: ["Hello"], starts: [1], ends: [2], source: "Source: Musixmatch")
 
         // Concurrent androidLyrics calls coalesce and survive one waiter cancelling
@@ -346,8 +353,9 @@ import Testing
             }
         }
         await oldAccountGate.waitUntilEntered()
-        cache.clearAccountState()
-        #expect(try await cache.coalesceRating(for: "vidSwap") { (.dislike, nil) } == .dislike)
+        api.clearAccountState()
+        let swapped = try await api.apiCache.coalesceRating(for: "vidSwap") { (.dislike, nil) }
+        #expect(swapped == .dislike)
         await oldAccountGate.open()
         #expect(try await oldAccountRating.value == .like)
 
@@ -426,6 +434,42 @@ import Testing
         await browseGate.open()
         #expect(try await secondBrowse.value == "MPLYt_two")
         #expect(await browseGate.runs == 1)
+
+        // lyricsBrowseId joins an in-flight signed-out radio /next without starting a second /next
+        let radioGate = CallGate()
+        let radioLyricsGate = CallGate()
+        let radioTask = Task {
+            try await cache.coalesceVideoRadio(for: "vidRadio", locale: .english) {
+                await radioGate.enter()
+                cache.storeTabIds(lyrics: "MPLYt_radio", related: "MPTRt_radio", for: "vidRadio")
+                return [Track(id: "vidRadio", title: "Song", duration: 180)]
+            }
+        }
+        await radioGate.waitUntilEntered()
+        let (radioJoined, markRadioJoined) = AsyncStream.makeStream(of: Void.self)
+        let lyricsFromRadio = Task {
+            markRadioJoined.yield()
+            return try await cache.coalesceLyricsBrowseId(for: "vidRadio") {
+                await radioLyricsGate.enter()
+                return "MPLYt_fallback"
+            }
+        }
+        try await waitForJoin(radioJoined)
+        await radioGate.open()
+        #expect(try await radioTask.value.map(\.id) == ["vidRadio"])
+        #expect(try await lyricsFromRadio.value == "MPLYt_radio")
+        let radioRuns = await radioGate.runs
+        let radioLyricsRuns = await radioLyricsGate.runs
+        #expect(radioRuns == 1 && radioLyricsRuns == 0)
+
+        // aiTags and captions cache resolved values in APICache
+        // A second read that would answer false proves the first answer was kept
+        let firstTag = try await cache.aiTags.value(for: "ai1") { true }
+        let secondTag = try await cache.aiTags.value(for: "ai1") { false }
+        #expect(firstTag && secondTag)
+        let cap = Lyrics(lines: ["Caption line"], starts: [0], ends: [2])
+        cache.captions.store(cap, for: "cap1")
+        #expect(cache.captions.cached("cap1") == .some(cap))
     }
 
     @Test func kugouUsesPageSizeFiveAndMarkersOmitsChaptersWhenRequested() {
@@ -477,27 +521,6 @@ import Testing
         #expect(cache.load(for: locales[MoodsCache.limit], now: now) == chips)
     }
 
-    @Test func bulkSearchDoesNotPopulateOrEvictInteractiveSearchChips() throws {
-        let dir = URL.temporaryDirectory.appending(path: "ytm-bulk-search-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let api = YTMusic(auth: GoogleAuth(persists: false), store: FileStore(directory: dir), pages: PageStore(directory: dir.appending(path: "pages")))
-        let locale = ContentLocale(language: "en", region: "GB")
-        let response = try json(#"""
-        {"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
-          {"musicShelfRenderer":{"title":{"runs":[{"text":"Songs"}]},"contents":[\#(row(1))]}}
-        ]}}}}]}}}
-        """#)
-        #expect(api.parseSearchShelf(response, query: "interactive", kind: .songs, layout: .carousel, locale: locale, cacheChip: true) != nil)
-        #expect(api.apiCache.searchShelf(query: "interactive", kind: .songs, locale: locale) != nil)
-
-        for i in 0..<40 {
-            #expect(api.parseSearchShelf(response, query: "import \(i)", kind: .songs, layout: .carousel, locale: locale, cacheChip: false) != nil)
-        }
-        #expect(api.apiCache.searchShelf(query: "import 0", kind: .songs, locale: locale) == nil)
-        #expect(api.apiCache.searchShelf(query: "import 39", kind: .songs, locale: locale) == nil)
-        #expect(api.apiCache.searchShelf(query: "interactive", kind: .songs, locale: locale) != nil, "bulk searches never evict interactive chips")
-    }
-
     @Test func parsesMinimalRadarAlbumAndPlaylistVideoIds() throws {
         let albumResponse = try json(#"""
         {"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[
@@ -521,31 +544,5 @@ import Testing
         var seen = Set<String>()
         let parsed = Renderers.playlistVideoIds(items, seen: &seen)
         #expect(parsed.ids == ["a", "ep1"] && parsed.fetched == 3 && seen == ["S1", "ep1"])
-    }
-}
-
-private actor CallGate {
-    private(set) var runs = 0
-    private var isOpen = false
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-    private var entered: [CheckedContinuation<Void, Never>] = []
-
-    func enter() async {
-        runs += 1
-        for waiter in entered { waiter.resume() }
-        entered = []
-        guard !isOpen else { return }
-        await withCheckedContinuation { waiting.append($0) }
-    }
-
-    func waitUntilEntered() async {
-        guard runs == 0 else { return }
-        await withCheckedContinuation { entered.append($0) }
-    }
-
-    func open() {
-        isOpen = true
-        for waiter in waiting { waiter.resume() }
-        waiting = []
     }
 }

@@ -129,7 +129,26 @@ extension Renderers {
         track.published = dated?.day
         let menu = renderer["menu"]
         if menu.exists { track.rating = Rating(menu: menu) }
+        // On an album the play button can point to the video while the credits still name the song
+        if type == "MUSIC_VIDEO_TYPE_OMV", context.album?.id.hasPrefix("MPRE") == true,
+           let duration, duration > 0, let song = creditedSong(in: menu), song != id {
+            track.id = song
+            track.isVideo = false
+        }
         return track
+    }
+
+    /// Leave missing or conflicting links for the album's playlist to settle
+    private static func creditedSong(in menu: JSON) -> String? {
+        var song: String?
+        for item in menu["menuRenderer", "items"].elements {
+            guard let id = item["menuNavigationItemRenderer", "navigationEndpoint", "browseEndpoint", "browseId"].string,
+                  id.hasPrefix(Credit.prefix) else { continue }
+            guard let candidate = try? YTMusic.videoId(String(id.dropFirst(Credit.prefix.count))),
+                  song == nil || song == candidate else { return nil }
+            song = candidate
+        }
+        return song
     }
 
     /// Rows and queue items carry it in badges, song tiles in subtitleBadges

@@ -7,11 +7,13 @@ import Testing
 private final class FlakyServer: URLProtocol {
     static let statuses = Mutex<[Int]>([])
     static let body = Mutex("{}")
+    static let retryAfter = Mutex<String?>(nil)
     static let requests = Mutex(0)
     /// Each request's `X-Attempt` header.
     static let attempts = Mutex<[String?]>([])
 
-    static func reset(_ statuses: [Int], body: String) {
+    static func reset(_ statuses: [Int], body: String, retryAfter: String? = nil) {
+        self.retryAfter.withLock { $0 = retryAfter }
         self.statuses.withLock { $0 = statuses }
         self.body.withLock { $0 = body }
         requests.withLock { $0 = 0 }
@@ -26,8 +28,9 @@ private final class FlakyServer: URLProtocol {
         Self.requests.withLock { $0 += 1 }
         Self.attempts.withLock { $0.append(request.value(forHTTPHeaderField: "X-Attempt")) }
         let status = Self.statuses.withLock { $0.isEmpty ? 200 : $0.removeFirst() }
+        let headers = Self.retryAfter.withLock { $0.map { ["Retry-After": $0] } }
         guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)
         else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(Self.body.withLock(\.self).utf8))
@@ -49,6 +52,41 @@ private final class FlakyServer: URLProtocol {
         return try await HTTP.data(
             for: URLRequest(url: url), session: session, retries: retries, refusals: refusals, retryDelay: { _ in .zero }
         ).1.statusCode
+    }
+
+    @Test func aServerAskingForALongPauseGetsNoEarlyRetry() async throws {
+        let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
+        for status in [429, 503] {
+            FlakyServer.reset([status], body: "{}", retryAfter: "120")
+            await #expect(throws: YTMError(status: status)) {
+                try await HTTP.data(for: URLRequest(url: url), session: session, retries: 2, retryDelay: { _ in .zero })
+            }
+            #expect(FlakyServer.requests.withLock(\.self) == 1)
+        }
+    }
+
+    @Test func aShortRetryAfterIsAMinimumWait() async throws {
+        let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
+        FlakyServer.reset([503], body: "{}", retryAfter: "0.025")
+        let start = ContinuousClock.now
+        let result = try await HTTP.data(for: URLRequest(url: url), session: session, retries: 1, retryDelay: { _ in .zero })
+        #expect(start.duration(to: .now) >= .milliseconds(25))
+        #expect(result.1.statusCode == 200)
+        #expect(FlakyServer.requests.withLock(\.self) == 2)
+    }
+
+    @Test func cancellationDuringSigningSendsNothing() async throws {
+        let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
+        FlakyServer.reset([], body: "{}")
+        let signing = CallGate()
+        let work = Task {
+            try await HTTP.data(for: URLRequest(url: url), session: session, sign: { _ in await signing.enter() })
+        }
+        await signing.waitUntilEntered()
+        work.cancel()
+        await signing.open()
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(FlakyServer.requests.withLock(\.self) == 0)
     }
 
     @Test func signsEachAttemptAndSeesEveryAnswer() async throws {
