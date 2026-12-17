@@ -11,6 +11,8 @@ extension Stretch {
         private static let ease = 4
         /// Frames over which phases wind back to the song's once at speed 1
         private static let settleFrames = 16
+        /// Leave a full synthesis window for the last rotated phases to drain.
+        static let settleLength = settleFrames * hop + size
         /// How far from a frame, in frames played, the onsets it may lock to lie
         private static let reach = half + hop * (1 + ease)
         /// Power rise across an onset that marks a peak region as part of the attack
@@ -143,7 +145,7 @@ extension Stretch {
         private func restart() {
             let y = next - Self.hop
             // Idling began with theta zeroed, stale sums shift out over the discarded blocks as their last hop is clear
-            (frame, discards, dry, primed, cleanSince) = (y / Self.hop, Self.size / Self.hop - 1, false, false, nil)
+            (frame, discards, dry, primed, cleanSince, lastLock) = (y / Self.hop, Self.size / Self.hop - 1, false, false, nil, nil)
             // The first frame can lock to onsets a reach back
             onsets.restart(after: curve.song(at: y - Self.reach) - 1)
         }
@@ -245,13 +247,28 @@ extension Stretch {
             stereoPower(other, into: power, scratch: sine)
             load(other, from: x - 3 * n / 8)
             stereoPower(other, into: cosine, scratch: sine)
+            let power = self.power
+            let cosine = self.cosine
+            let theta = self.theta
+            let rawPower = UnsafeRawPointer(power)
+            let rawCosine = UnsafeRawPointer(cosine)
+            @inline(__always)
             func resetIfTransient(from low: Int, to end: Int, rise: Float) {
                 guard end > low else { return }
-                // Inline sum avoids per-region C calls and Float32 prefix-sum cancellation across steep spectra
-                var (before, after): (Float, Float) = (0, 0)
-                for k in low..<end {
+                var vBefore = SIMD4<Float>.zero
+                var vAfter = SIMD4<Float>.zero
+                var k = low
+                while k + 4 <= end {
+                    vBefore += rawPower.loadUnaligned(fromByteOffset: k &* 4, as: SIMD4<Float>.self)
+                    vAfter += rawCosine.loadUnaligned(fromByteOffset: k &* 4, as: SIMD4<Float>.self)
+                    k += 4
+                }
+                var before = vBefore.sum()
+                var after = vAfter.sum()
+                while k < end {
                     before += power[k]
                     after += cosine[k]
+                    k += 1
                 }
                 if after > rise * before {
                     for k in low..<end { theta[k] = 0 }
@@ -259,16 +276,18 @@ extension Stretch {
             }
             // Reset bass phase only on a sharp low-end attack out of quiet, leaving sustained bass continuous
             resetIfTransient(from: 1, to: resetBin, rise: Self.bassTransientRise)
-            stereoPower(current, into: sine, scratch: peakTheta)
-            let count = findPeaks(sine)
-            var start = 1
+            // Split regions from the attack spectrum already in `cosine` instead of the pre-onset frame.
+            let count = findPeaks(cosine)
+            let peaks = self.peaks
+            var start = resetBin
             // After digital silence there are no peaks, so the whole band above the floor is one region
             for i in 0..<max(count, 1) {
-                let end = regionEnd(i, count, sine)
-                if count == 0 || peaks[i] >= resetBin {
-                    resetIfTransient(from: max(start, resetBin), to: end, rise: Self.transientRise)
+                if i + 1 < count, peaks[i + 1] <= resetBin { continue }
+                let end = regionEnd(i, count, cosine)
+                if end > start {
+                    resetIfTransient(from: start, to: end, rise: Self.transientRise)
+                    start = end
                 }
-                start = end
             }
         }
 
@@ -320,12 +339,29 @@ extension Stretch {
 
         /// Local maxima of nearest neighbours only, so a weak partial three bins from a strong one keeps its own
         private func findPeaks(_ power: UnsafeMutablePointer<Float>) -> Int {
+            let peaks = self.peaks
+            let end = Self.half - 1
             var count = 0
-            for k in 2..<(Self.half - 1) {
-                let v = power[k]
-                if v > 1e-18, v > power[k - 1], v >= power[k + 1] {
-                    peaks[count] = k
-                    count += 1
+            var k = 2
+            var prev = power[1]
+            var curr = power[2]
+            while k < end {
+                let next = power[k + 1]
+                if curr >= next {
+                    if curr > 1e-18, curr > prev {
+                        peaks[count] = k
+                        count += 1
+                    }
+                    // `k + 1` can't beat `k`, so jump straight to `k + 2`
+                    k += 2
+                    if k < end {
+                        prev = next
+                        curr = power[k]
+                    }
+                } else {
+                    prev = curr
+                    curr = next
+                    k += 1
                 }
             }
             return count
@@ -334,8 +370,19 @@ extension Stretch {
         /// A region ends after the quietest bin between its peak and the next
         private func regionEnd(_ i: Int, _ count: Int, _ power: UnsafeMutablePointer<Float>) -> Int {
             guard i + 1 < count else { return Self.half }
+            let peaks = self.peaks
             var low = peaks[i] + 1
-            for j in (peaks[i] + 1)..<peaks[i + 1] where power[j] < power[low] { low = j }
+            var lowPower = power[low]
+            let nextPeak = peaks[i + 1]
+            var j = low + 1
+            while j < nextPeak {
+                let v = power[j]
+                if v < lowPower {
+                    low = j
+                    lowPower = v
+                }
+                j += 1
+            }
             return low + 1
         }
 

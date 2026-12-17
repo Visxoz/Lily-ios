@@ -196,6 +196,32 @@ struct StretchTests {
     private static let pitchTone = sine(1_000, 96_000)
     private static let midSongTone = sine(440, 96_000)
 
+    @Test func padsWindowsOutsideTheRetainedInput() {
+        let input = Stretch.Input(capacity: 4)
+        let output = Stretch.Arena([4, 4])
+        let left = output.slices[0], right = output.slices[1]
+        func check(_ frame: Int, _ expected: [Float]) {
+            left.update(repeating: .nan, count: 4)
+            right.update(repeating: .nan, count: 4)
+            input.read(at: frame, count: 4, into: (left, right))
+            #expect(expected.indices.allSatisfy { left[$0] == expected[$0] && right[$0] == -expected[$0] })
+        }
+        let samples: [Float] = [1, 2, 3, 4, -1, -2, -3, -4]
+        withExtendedLifetime(output) {
+            samples.withUnsafeBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                input.append((base, base + 4), count: 4)
+                check(-20, [0, 0, 0, 0])
+                check(-2, [0, 0, 1, 2])
+                input.drop(before: 3)
+                input.append((base, base + 4), count: 3)
+                check(3, [4, 1, 2, 3])
+                check(5, [2, 3, 0, 0])
+                check(20, [0, 0, 0, 0])
+            }
+        }
+    }
+
     @Test(arguments: [44_100.0, 48_000.0])
     func playsTheSongAsItIsFromFrame0AtSpeed1(rate: Double) throws {
         let input = noise(96_000, seed: 1)
@@ -248,6 +274,9 @@ struct StretchTests {
         #expect(Stretch([(0, 1), (0, 1.1)]) == nil, "frames not rising")
         #expect(Stretch([(-1, 1)]) == nil)
         #expect(Stretch([(0, 1), (.infinity, 1.1)]) == nil)
+        #expect(Stretch([(.greatestFiniteMagnitude, 1)]) == nil, "the frame overflows the fixed-point grid")
+        #expect(Stretch([(.greatestFiniteMagnitude / 1_048_576, 1.3)]) == nil, "the song position overflows the grid")
+        #expect(Stretch([(0, 1), (0x1p-22, 1.1)]) == nil, "the two points round to the same frame")
         #expect(Stretch([(0, .nan)]) == nil)
         let curve = try #require(Stretch([(0, 1)]))
         #expect([15_999, 384_001, .nan].allSatisfy { Stretch.Reader(curve: curve, from: 0, rate: $0) == nil }, "rates out of range")

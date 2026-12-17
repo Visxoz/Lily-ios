@@ -1,5 +1,6 @@
 import Accelerate
 import Foundation
+import simd
 
 /// Mixes a planned blend, its filters and echoes
 extension Automix {
@@ -25,7 +26,7 @@ extension Automix {
     private static let retuneFrames = 32
     /// Where skewed curves have the outgoing item out and the incoming in from, as a share of the blend, so two voices
     /// barely overlap, equal power between 0.4 and 0.6
-    private static let skew: Float = 0.6
+    static let skew: Float = 0.6
     /// Most the shelf lifts a deck's lows to undo its fade, +12 dB, so a fade near silence doesn't blow up
     private static let maxBassLift: Float = 4
     /// Filter memory below this is flushed, as denormal floats are slow
@@ -60,17 +61,19 @@ extension Automix {
         @inline(__always)
         mutating func flush() {
             let limit = Pair(repeating: denormal)
-            let zero = (pointwiseMax(a, -a) .< limit) .& (pointwiseMax(b, -b) .< limit)
-            a.replace(with: 0, where: zero)
-            b.replace(with: 0, where: zero)
+            let absA = simd_abs(a)
+            let absB = simd_abs(b)
+            let clear = .!((absA .< .infinity) .& (absB .< .infinity)) .| ((absA .< limit) .& (absB .< limit))
+            a.replace(with: 0, where: clear)
+            b.replace(with: 0, where: clear)
         }
+    }
 
-        @inline(__always)
-        mutating func run(_ x: SIMD2<Float>) -> SIMD2<Float> {
-            let out = step(x)
-            flush()
-            return out
-        }
+    @inline(__always)
+    private static func sanitise(_ x: Pair) -> Pair {
+        var x = x
+        x.replace(with: 0, where: .!(simd_abs(x) .< .infinity))
+        return x
     }
 
     /// From Double, as `Float.pi` rounds down where Rust's rounds to nearest
@@ -81,21 +84,6 @@ extension Automix {
     static func equalPower(_ t: Float) -> (rise: Float, fall: Float) {
         let angle = min(max(t, 0), 1) * quarterTurn
         return (sin(angle), max(cos(angle), 0))
-    }
-
-    /// A plain fade's curves at `t` along `curve`, the branch is the same every frame so it predicts free
-    @inline(__always)
-    static func faded(_ curve: FadeCurve, _ t: Float) -> (rise: Float, fall: Float) {
-        switch curve {
-        case .equalPower:
-            return equalPower(t)
-        case .linear:
-            let t = min(max(t, 0), 1)
-            return (t, 1 - t)
-        case .smooth:
-            let s = ease(t)
-            return (s, 1 - s)
-        }
     }
 
     /// Eased from 0 to 1, so a change neither clicks nor lingers
@@ -138,9 +126,11 @@ extension Automix {
         /// Double filter states cannot hit subnormals within a buffer, so flushing runs per block
         static func flush(_ z0: inout DoublePair, _ z1: inout DoublePair) {
             let limit = DoublePair(repeating: Double(denormal))
-            let flush = (pointwiseMax(z0, -z0) .< limit) .& (pointwiseMax(z1, -z1) .< limit)
-            z0.replace(with: 0, where: flush)
-            z1.replace(with: 0, where: flush)
+            let abs0 = simd_abs(z0)
+            let abs1 = simd_abs(z1)
+            let clear = .!((abs0 .< .infinity) .& (abs1 .< .infinity)) .| ((abs0 .< limit) .& (abs1 .< limit))
+            z0.replace(with: 0, where: clear)
+            z1.replace(with: 0, where: clear)
         }
 
         @inline(__always)
@@ -202,6 +192,20 @@ extension Automix {
             return Pair(Float(s2.x), Float(s2.y))
         }
 
+        @inline(__always)
+        mutating func high(_ x: Pair) -> Pair {
+            let s1 = stage.stepHigh(DoublePair(Double(x.x), Double(x.y)), &z0a, &z1a)
+            let s2 = stage.stepHigh(s1, &z0b, &z1b)
+            return Pair(Float(s2.x), Float(s2.y))
+        }
+
+        @inline(__always)
+        mutating func shelf(_ x: Pair, gain: Double, bandGain: Double) -> Pair {
+            let s1 = stage.stepShelf(DoublePair(Double(x.x), Double(x.y)), gain: gain, bandGain: bandGain, &z0a, &z1a)
+            let s2 = stage.stepShelf(s1, gain: gain, bandGain: bandGain, &z0b, &z1b)
+            return Pair(Float(s2.x), Float(s2.y))
+        }
+
         /// Cascaded Butterworth low-shelf, yielding exact `|H| = (w^4 + bass w0^4) / (w^4 + w0^4)` with zero retuning
         @inline(__always)
         mutating func shelf(_ x: Pair, bass: Double) -> Pair {
@@ -213,9 +217,7 @@ extension Automix {
                 gain = bass.squareRoot()
                 bandGain = gain.squareRoot() * butterworthK
             }
-            let s1 = stage.stepShelf(DoublePair(Double(x.x), Double(x.y)), gain: gain, bandGain: bandGain, &z0a, &z1a)
-            let s2 = stage.stepShelf(s1, gain: gain, bandGain: bandGain, &z0b, &z1b)
-            return Pair(Float(s2.x), Float(s2.y))
+            return shelf(x, gain: gain, bandGain: bandGain)
         }
     }
 
@@ -331,6 +333,13 @@ extension Automix {
 
             private static let vectorChunk = 256
 
+            @inline(__always)
+            private static func liftGains(_ fade: Float) -> (gain: Double, bandGain: Double) {
+                if fade <= 1 / maxBassLift { return (2, 2) }
+                let gain = Double(1 / fade).squareRoot()
+                return (gain, gain.squareRoot() * butterworthK)
+            }
+
             /// Equal-power crossfade with a fixed-160 Hz 24 dB/oct Butterworth low-shelf bass trade, the deck holding the
             /// bass keeping it whole like a DJ with both faders up
             mutating func mixBlend(_ slice: MixSlice, trade: (at: Int, length: Int)?) {
@@ -343,37 +352,64 @@ extension Automix {
                 let invLength = 1 / Float(length)
                 let end = trade.at + length
                 let chunk = min(Self.vectorChunk, slice.count)
-                withUnsafeTemporaryAllocation(of: Float.self, capacity: 3 * chunk) { scratch in
+                let needsZero = slice.incoming == nil || slice.outgoing == nil
+                withUnsafeTemporaryAllocation(of: Float.self, capacity: (needsZero ? 5 : 4) * chunk) { scratch in
                     guard let base = scratch.baseAddress else { return }
-                    let (tBuf, riseBuf, fallBuf) = (base, base + chunk, base + 2 * chunk)
+                    let (tBuf, riseBuf, fallBuf, outGainBuf) = (base, base + chunk, base + 2 * chunk, base + 3 * chunk)
+                    let zeroBuf = base + 4 * chunk
+                    if needsZero { vDSP_vclr(zeroBuf, 1, vDSP_Length(chunk)) }
+                    let zeroPtr = UnsafePointer(zeroBuf)
                     var start = 0
                     while start < slice.count {
                         let run = min(chunk, slice.count - start)
                         Self.fillEqualPower(
                             from: slice.position + start, step: step, count: run, tBuf: tBuf, rise: riseBuf, fall: fallBuf
                         )
-                        for j in 0..<run {
-                            let i = start + j
-                            let frame = slice.position + i
-                            let (rise, fall) = (riseBuf[j], fallBuf[j])
-                            var new = Self.sample(slice.incoming, i)
-                            var old = Self.sample(slice.outgoing, i)
-                            if frame < trade.at {
-                                new = incomingBass.shelf(new, bass: 0)
-                                old = outgoingFilter.shelf(old, bass: Double(Self.lift(fall)))
-                            } else if frame < end {
-                                // Linear, so in-phase kicks still sum to one through the swap
-                                let s = ease(Float(frame - trade.at) * invLength)
-                                new = incomingBass.shelf(new, bass: Double(s * Self.lift(rise)))
-                                old = outgoingFilter.shelf(old, bass: Double((1 - s) * Self.lift(fall)))
-                            } else {
-                                new = incomingBass.shelf(new, bass: Double(Self.lift(rise)))
-                                old = outgoingFilter.shelf(old, bass: 0)
-                            }
-                            let sum = new * (rise * slice.gains.incoming.at(slice.offset + i))
-                                + old * (fall * slice.gains.outgoing.at(slice.offset + i))
-                            slice.outLeft[i] = sum.x
-                            slice.outRight[i] = sum.y
+                        // Reuse `tBuf` for incoming gain scaling once `fillEqualPower` is done with it
+                        let incGain = Self.applyRamp(
+                            slice.gains.incoming, offset: slice.offset + start, from: riseBuf, into: tBuf, count: run
+                        )
+                        let outGain = Self.applyRamp(
+                            slice.gains.outgoing, offset: slice.offset + start, from: fallBuf, into: outGainBuf, count: run
+                        )
+                        let incL = slice.incoming.map { $0.left + start } ?? zeroPtr
+                        let incR = slice.incoming.map { $0.right + start } ?? zeroPtr
+                        let outgL = slice.outgoing.map { $0.left + start } ?? zeroPtr
+                        let outgR = slice.outgoing.map { $0.right + start } ?? zeroPtr
+                        let outL = slice.outLeft + start
+                        let outR = slice.outRight + start
+                        let chunkFrame = slice.position + start
+                        let preEnd = max(0, min(run, trade.at - chunkFrame))
+                        let midEnd = max(preEnd, min(run, end - chunkFrame))
+                        for j in 0..<preEnd {
+                            let new = incomingBass.high(Pair(incL[j], incR[j]))
+                            let (gain, bandGain) = Self.liftGains(fallBuf[j])
+                            let old = outgoingFilter.shelf(Pair(outgL[j], outgR[j]), gain: gain, bandGain: bandGain)
+                            let sum = new * incGain[j] + old * outGain[j]
+                            outL[j] = sum.x
+                            outR[j] = sum.y
+                        }
+                        for j in preEnd..<midEnd {
+                            // Linear, so in-phase kicks still sum to one through the swap
+                            let s = ease(Float(chunkFrame + j - trade.at) * invLength)
+                            let gain = DoublePair(
+                                Double(s * Self.lift(riseBuf[j])),
+                                Double((1 - s) * Self.lift(fallBuf[j]))
+                            ).squareRoot()
+                            let bandGain = gain.squareRoot() * butterworthK
+                            let new = incomingBass.shelf(Pair(incL[j], incR[j]), gain: gain.x, bandGain: bandGain.x)
+                            let old = outgoingFilter.shelf(Pair(outgL[j], outgR[j]), gain: gain.y, bandGain: bandGain.y)
+                            let sum = new * incGain[j] + old * outGain[j]
+                            outL[j] = sum.x
+                            outR[j] = sum.y
+                        }
+                        for j in midEnd..<run {
+                            let (gain, bandGain) = Self.liftGains(riseBuf[j])
+                            let new = incomingBass.shelf(Pair(incL[j], incR[j]), gain: gain, bandGain: bandGain)
+                            let old = outgoingFilter.high(Pair(outgL[j], outgR[j]))
+                            let sum = new * incGain[j] + old * outGain[j]
+                            outL[j] = sum.x
+                            outR[j] = sum.y
                         }
                         start += run
                     }
@@ -389,7 +425,6 @@ extension Automix {
                 withUnsafeTemporaryAllocation(of: Float.self, capacity: 3 * chunk) { scratch in
                     guard let base = scratch.baseAddress else { return }
                     let (tBuf, riseBuf, fallBuf) = (base, base + chunk, base + 2 * chunk)
-                    var zero: Float = 0
                     var one: Float = 1
                     var negTwo: Float = -2
                     var three: Float = 3
@@ -403,29 +438,21 @@ extension Automix {
                                 from: slice.position + start, step: step, count: run, tBuf: tBuf, rise: riseBuf, fall: fallBuf
                             )
                         case .linear:
-                            var base = Float(slice.position + start)
-                            var s = step
-                            vDSP_vramp(&base, &one, riseBuf, 1, n)
-                            vDSP_vsmul(riseBuf, 1, &s, riseBuf, 1, n)
-                            vDSP_vclip(riseBuf, 1, &zero, &one, riseBuf, 1, n)
-                            // Separate neg + add avoids vDSP FMA tail rounding differences across split packets
-                            vDSP_vneg(riseBuf, 1, fallBuf, 1, n)
-                            vDSP_vsadd(fallBuf, 1, &one, fallBuf, 1, n)
+                            Self.fillRamp(from: slice.position + start, step: step, count: run, into: riseBuf)
                         case .smooth:
-                            var base = Float(slice.position + start)
-                            var s = step
-                            vDSP_vramp(&base, &one, tBuf, 1, n)
-                            vDSP_vsmul(tBuf, 1, &s, tBuf, 1, n)
-                            vDSP_vclip(tBuf, 1, &zero, &one, tBuf, 1, n)
+                            Self.fillRamp(from: slice.position + start, step: step, count: run, into: tBuf)
                             vDSP_vsq(tBuf, 1, riseBuf, 1, n)
                             vDSP_vsmul(tBuf, 1, &negTwo, fallBuf, 1, n)
                             vDSP_vsadd(fallBuf, 1, &three, fallBuf, 1, n)
                             vDSP_vmul(riseBuf, 1, fallBuf, 1, riseBuf, 1, n)
+                        }
+                        if curve != .equalPower {
+                            // Separate neg + add avoids vDSP FMA tail rounding differences across split packets
                             vDSP_vneg(riseBuf, 1, fallBuf, 1, n)
                             vDSP_vsadd(fallBuf, 1, &one, fallBuf, 1, n)
                         }
-                        Self.applyRamp(slice.gains.incoming, offset: slice.offset + start, to: riseBuf, count: run)
-                        Self.applyRamp(slice.gains.outgoing, offset: slice.offset + start, to: fallBuf, count: run)
+                        Self.applyRamp(slice.gains.incoming, offset: slice.offset + start, from: riseBuf, into: riseBuf, count: run)
+                        Self.applyRamp(slice.gains.outgoing, offset: slice.offset + start, from: fallBuf, into: fallBuf, count: run)
                         let outL = slice.outLeft + start
                         let outR = slice.outRight + start
                         if let inc = slice.incoming, let outg = slice.outgoing {
@@ -450,47 +477,64 @@ extension Automix {
                 }
             }
 
+            private static func fillRamp(from position: Int, step: Float, count: Int, into dst: UnsafeMutablePointer<Float>) {
+                guard count > 0 else { return }
+                let n = vDSP_Length(count)
+                var base = Float(position)
+                var one: Float = 1
+                var s = step
+                // Exact integer indices before scaling keep split-packet runs bit-identical across chunk boundaries
+                vDSP_vramp(&base, &one, dst, 1, n)
+                vDSP_vsmul(dst, 1, &s, dst, 1, n)
+                if dst[0] < 0 || dst[count - 1] > 1 {
+                    var zero: Float = 0
+                    vDSP_vclip(dst, 1, &zero, &one, dst, 1, n)
+                }
+            }
+
             private static func fillEqualPower(
                 from position: Int, step: Float, count: Int,
                 tBuf: UnsafeMutablePointer<Float>, rise: UnsafeMutablePointer<Float>, fall: UnsafeMutablePointer<Float>
             ) {
+                guard count > 0 else { return }
                 let n = vDSP_Length(count)
-                var base = Float(position)
-                var one: Float = 1
-                var zero: Float = 0
-                var s = step
                 var qt = quarterTurn
-                // Exact integer indices before scaling keep split-packet runs bit-identical across chunk boundaries
-                vDSP_vramp(&base, &one, tBuf, 1, n)
-                vDSP_vsmul(tBuf, 1, &s, tBuf, 1, n)
-                vDSP_vclip(tBuf, 1, &zero, &one, tBuf, 1, n)
+                fillRamp(from: position, step: step, count: count, into: tBuf)
                 vDSP_vsmul(tBuf, 1, &qt, tBuf, 1, n)
                 var n32 = Int32(count)
                 vvsincosf(rise, fall, tBuf, &n32)
-                vDSP_vthr(fall, 1, &zero, fall, 1, n)
+                if fall[count - 1] <= 0 {
+                    var zero: Float = 0
+                    vDSP_vthr(fall, 1, &zero, fall, 1, n)
+                }
                 // vvsincosf returns 0.99999994 at 0, snap frame 0 to exact unity
-                if position == 0, count > 0 {
+                if position == 0 {
                     rise[0] = 0
                     fall[0] = 1
                 }
             }
 
-            private static func applyRamp(_ ramp: Crossfade.Ramp, offset: Int, to gains: UnsafeMutablePointer<Float>, count: Int) {
+            @discardableResult
+            private static func applyRamp(
+                _ ramp: Crossfade.Ramp, offset: Int,
+                from src: UnsafePointer<Float>, into dst: UnsafeMutablePointer<Float>, count: Int
+            ) -> UnsafePointer<Float> {
                 if ramp.step == 0 {
-                    guard ramp.from != 1 else { return }
+                    guard ramp.from != 1 else { return src }
                     var factor = ramp.from
-                    vDSP_vsmul(gains, 1, &factor, gains, 1, vDSP_Length(count))
-                    return
+                    vDSP_vsmul(src, 1, &factor, dst, 1, vDSP_Length(count))
+                    return UnsafePointer(dst)
                 }
                 if offset + count <= ramp.length {
                     var start = ramp.at(offset)
                     var step = ramp.step
-                    vDSP_vrampmul(gains, 1, &start, &step, gains, 1, vDSP_Length(count))
-                    return
+                    vDSP_vrampmul(src, 1, &start, &step, dst, 1, vDSP_Length(count))
+                    return UnsafePointer(dst)
                 }
                 for i in 0..<count {
-                    gains[i] *= ramp.at(offset + i)
+                    dst[i] = src[i] * ramp.at(offset + i)
                 }
+                return UnsafePointer(dst)
             }
 
             /// The outgoing item's low-pass falls from open as the incoming's high-pass opens, skewed sweeps shift both
@@ -587,23 +631,32 @@ extension Automix {
                         }
                         var new = Self.sample(slice.incoming, i)
                         if frame < openStart {
-                            new = incomingBass.shelf(new, bass: 0)
+                            new = incomingBass.high(new)
                         } else if frame < openEnd {
                             let s = ease(Float(frame - openStart) * invOpen)
                             new = incomingBass.shelf(new, bass: Double(sin(s * quarterTurn)))
                         }
-                        let old = Self.sample(slice.outgoing, i)
                         let left = max(frames - frame, 0)
                         // The line holds the beat at full, so the first repeat is already one feedback down
                         let ring = feedback * (left < beat ? sin(Float(left) * invBeat * quarterTurn) : 1)
                         let echoed = Pair(linePtr[cursor], linePtr[cursor + 1])
-                        let fed = dampLow.step(old * send + echoed * feedback)
-                        let nextEcho = fed - dampHigh.step(fed)
+                        let outMix: Pair
+                        let input: Pair
+                        if send != 0 || dry != 0 {
+                            let old = Self.sample(slice.outgoing, i)
+                            input = Automix.sanitise(old * send + echoed * feedback)
+                            outMix = old * dry + echoed * ring
+                        } else {
+                            input = Automix.sanitise(echoed * feedback)
+                            outMix = echoed * ring
+                        }
+                        let fed = dampLow.step(input)
+                        let nextEcho = Automix.sanitise(fed - dampHigh.step(fed))
                         (linePtr[cursor], linePtr[cursor + 1]) = (nextEcho.x, nextEcho.y)
                         cursor += 2
                         if cursor == lineCount { cursor = 0 }
                         let sum = new * (fadeIn * slice.gains.incoming.at(slice.offset + i))
-                            + (old * dry + echoed * ring) * slice.gains.outgoing.at(slice.offset + i)
+                            + outMix * slice.gains.outgoing.at(slice.offset + i)
                         slice.outLeft[i] = sum.x
                         slice.outRight[i] = sum.y
                     }

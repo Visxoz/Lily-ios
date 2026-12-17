@@ -23,30 +23,32 @@ struct CrossfadeTests {
     }
 
     @Test func crossfadeCurvesMeetHalfwayAndKeepTheirShape() {
+        let count = 1_000
+        let ones = [Float](repeating: 1, count: count)
+        let zeros = [Float](repeating: 0, count: count)
         let curves: [FadeCurve] = [.equalPower, .linear, .smooth]
         for curve in curves {
-            let start = Automix.faded(curve, 0)
-            #expect(start.rise == 0 && start.fall == 1, "\(curve)")
-            let end = Automix.faded(curve, 1)
-            #expect(end.rise == 1 && abs(end.fall) < 1e-6, "\(curve)")
-            let half = Automix.faded(curve, 0.5)
-            #expect(abs(half.rise - half.fall) < 1e-6, "\(curve)")
-        }
-        // Equal power keeps the power whole, the others keep the level whole.
-        for t: Float in [0.1, 0.3, 0.7] {
-            let power = Automix.faded(.equalPower, t)
-            #expect(abs(power.rise * power.rise + power.fall * power.fall - 1) < 1e-5)
-            for curve in curves.dropFirst() {
-                let level = Automix.faded(curve, t)
-                #expect(abs(level.rise + level.fall - 1) < 1e-6, "\(curve) at \(t)")
+            let rise = crossfaded(ones, zeros, style: .fade(curve))
+            let fall = crossfaded(zeros, ones, style: .fade(curve))
+            #expect(rise[0] == 0 && fall[0] == 1, "\(curve)")
+            #expect(rise[count - 1] > 0.99 && fall[count - 1] < 0.01, "\(curve)")
+            #expect(abs(rise[count / 2] - fall[count / 2]) < 1e-5, "\(curve)")
+            // Equal power keeps the power whole, the others keep the level whole.
+            for index in [100, 300, 700] {
+                if curve == .equalPower {
+                    #expect(abs(rise[index] * rise[index] + fall[index] * fall[index] - 1) < 1e-5)
+                } else {
+                    #expect(abs(rise[index] + fall[index] - 1) < 1e-5, "\(curve) at \(index)")
+                }
             }
         }
         // The S-curve starts and ends gentler than a straight line.
-        #expect(Automix.faded(.smooth, 0.1).rise < Automix.faded(.linear, 0.1).rise)
-        #expect(Automix.faded(.smooth, 0.9).rise > Automix.faded(.linear, 0.9).rise)
+        let smoothRise = crossfaded(ones, zeros, style: .fade(.smooth))
+        let linearRise = crossfaded(ones, zeros, style: .fade(.linear))
+        #expect(smoothRise[100] < linearRise[100])
+        #expect(smoothRise[900] > linearRise[900])
 
         // And the mixer follows the curve asked for, where equal power would sum to √2 midway.
-        let ones = [Float](repeating: 1, count: 1_000)
         for curve: FadeCurve in [.linear, .smooth] {
             #expect(abs(crossfaded(ones, ones, style: .fade(curve))[500] - 1) < 1e-6, "\(curve)")
         }

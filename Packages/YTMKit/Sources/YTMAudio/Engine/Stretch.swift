@@ -7,28 +7,36 @@ struct Stretch {
     typealias Point = (frame: Double, speed: Double)
     typealias Frames = (left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>)
 
-    private let frames: [Double]
-    private let speeds: [Double]
-    /// Song frames heard by each point
-    private let songs: [Double]
-    /// Change of speed per frame played after each point, none after the last
-    private let slopes: [Double]
+    private struct Segment {
+        let frame: Double
+        let song: Double
+        let speed: Double
+        var slope = 0.0
+    }
 
-    /// Nil unless the points rise in frame from 0 on with speeds within 30 percent, past which the vocoder smears
+    private let segments: [Segment]
+
+    /// Speeds outside 30 percent smear the sound. Adjacent points must stay distinct on the vocoder's grid.
     init?(_ points: [Point]) {
-        guard let first = points.first, first.frame >= 0, points.allSatisfy({ (0.7...1.3).contains($0.speed) && $0.frame.isFinite }) else {
-            return nil
+        guard let first = points.first, first.frame >= 0 else { return nil }
+        var segments: [Segment] = []
+        segments.reserveCapacity(points.count)
+        for point in points {
+            let frame = Self.onGrid(point.frame)
+            guard frame.isFinite, (0.7...1.3).contains(point.speed) else { return nil }
+            let song: Double
+            if let previous = segments.last {
+                let span = frame - previous.frame
+                guard span > 0 else { return nil }
+                song = Self.onGrid(previous.song + span * (previous.speed + point.speed) / 2)
+                segments[segments.count - 1].slope = (point.speed - previous.speed) / span
+            } else {
+                song = Self.onGrid(frame * point.speed)
+            }
+            guard song.isFinite else { return nil }
+            segments.append(Segment(frame: frame, song: song, speed: point.speed))
         }
-        let (frames, speeds) = (points.map { Self.onGrid($0.frame) }, points.map(\.speed))
-        var (songs, slopes) = ([Self.onGrid(frames[0] * speeds[0])], [Double]())
-        for i in frames.indices.dropFirst() {
-            let span = frames[i] - frames[i - 1]
-            guard span > 0 else { return nil }
-            songs.append(Self.onGrid(songs[i - 1] + span * (speeds[i - 1] + speeds[i]) / 2))
-            slopes.append((speeds[i] - speeds[i - 1]) / span)
-        }
-        slopes.append(0)
-        (self.frames, self.speeds, self.songs, self.slopes) = (frames, speeds, songs, slopes)
+        self.segments = segments
     }
 
     /// On a grid of 2^-20 frames, so played and song frames differ by an exact constant wherever the speed is 1
@@ -36,19 +44,30 @@ struct Stretch {
 
     /// The song frames heard over the first `t` frames played
     func songFrames(_ t: Double) -> Double {
-        let i = Self.segment(frames, t)
-        let d = t - frames[i]
-        guard d > 0 else { return songs[i] + speeds[i] * d }
-        return songs[i] + d * (speeds[i] + slopes[i] * d / 2)
+        let point = segment(at: t, bySong: false)
+        let d = t - point.frame
+        guard d > 0 else { return point.song + point.speed * d }
+        return point.song + d * (point.speed + point.slope * d / 2)
     }
 
     /// The frames played by the time `s` song frames are heard
     func playedFrames(_ s: Double) -> Double {
-        let i = Self.segment(songs, s)
-        let d = s - songs[i]
-        guard d > 0 else { return frames[i] + d / speeds[i] }
+        let point = segment(at: s, bySong: true)
+        let d = s - point.song
+        guard d > 0 else { return point.frame + d / point.speed }
         // The segment's quadratic solved in the form that stays exact when its slope is 0
-        return frames[i] + 2 * d / (speeds[i] + (speeds[i] * speeds[i] + 2 * slopes[i] * d).squareRoot())
+        return point.frame + 2 * d / (point.speed + (point.speed * point.speed + 2 * point.slope * d).squareRoot())
+    }
+
+    /// The last point at or before `x`, or the first.
+    private func segment(at x: Double, bySong: Bool) -> Segment {
+        var (low, high) = (0, segments.count)
+        while high - low > 1 {
+            let middle = low + (high - low) / 2
+            let point = segments[middle]
+            if (bySong ? point.song : point.frame) <= x { low = middle } else { high = middle }
+        }
+        return segments[low]
     }
 
     /// Nearest frame with halves rounded up, so a position never flips sides at 0
@@ -60,16 +79,6 @@ struct Stretch {
     /// At speed 1 over the hop from `played`, within rounding
     func unity(at played: Int) -> Bool {
         abs(songFrames(Double(played + Vocoder.hop)) - songFrames(Double(played)) - Double(Vocoder.hop)) < 1e-6
-    }
-
-    /// The last point at or before `x`, or the first
-    private static func segment(_ points: [Double], _ x: Double) -> Int {
-        var (low, high) = (0, points.count)
-        while high - low > 1 {
-            let middle = (low + high) / 2
-            if points[middle] <= x { low = middle } else { high = middle }
-        }
-        return low
     }
 
     /// Song frames from the stretch's start as appended, silent before it and past the end
@@ -133,8 +142,11 @@ struct Stretch {
             let (before, length) = (low - frame, high - low)
             out.left.update(repeating: 0, count: before)
             out.right.update(repeating: 0, count: before)
-            (out.left + before).update(from: left + start + low - kept, count: length)
-            (out.right + before).update(from: right + start + low - kept, count: length)
+            if length > 0 {
+                let offset = start + (low - kept)
+                (out.left + before).update(from: left + offset, count: length)
+                (out.right + before).update(from: right + offset, count: length)
+            }
             (out.left + before + length).update(repeating: 0, count: stop - high)
             (out.right + before + length).update(repeating: 0, count: stop - high)
         }
