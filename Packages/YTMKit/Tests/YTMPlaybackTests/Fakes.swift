@@ -334,7 +334,7 @@ final class FakeMusic: MusicService {
     var balance: Float = 0
     var pauseOnUnplug = true
     var skipSilence = false
-    var beatModel: URL?
+    var automixModels: AudioPlayer.ModelFiles = (nil, nil, nil)
     var cacheLimitBytes = Int64.max
     var isMuted = false
     var fade: Float = 1

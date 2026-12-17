@@ -120,8 +120,8 @@ public struct MotionClip: Sendable {
     public internal(set) var sleepTimer: SleepTimer?
     /// The device playing, nil in tests
     public internal(set) var output: OutputDevice?
-    /// Automix's beat model, absent until the launch check finds it
-    public internal(set) var beatModel = BeatModelState.absent
+    public internal(set) var automixModels = AutomixModels()
+    public internal(set) var modelProgress: Double?
     /// The Cast device playing in the phone's place, nil while the phone plays
     public internal(set) var casting: Casting?
     /// The A-B loop's edges on the current song, set one at a time, it laps once it has an end
@@ -311,8 +311,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var afterStart: Task<Void, Never>?
     /// Waiting on off-main audio session activation before resuming playback
     @ObservationIgnored var sessionResume: Task<Void, Never>?
-    /// The beat model's launch check, download or removal, here so it outlives Settings
-    @ObservationIgnored var beatModelWork: Task<Void, Never>?
+    /// The model check, download or removal outlives Settings.
+    @ObservationIgnored var modelWork: Task<Void, Never>?
 
     public convenience init(
         api: YTMusic = .shared, settings: SettingsStore = .shared, history: LocalHistory = .shared, audio: AudioPlayer
@@ -375,7 +375,7 @@ public struct MotionClip: Sendable {
         }
         gapless.sung.keep([])
         prefetcher.clear()
-        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, beatModelWork, afterStart, sessionResume, skipping.timer, prefetchPending, artworkPrefetch, guessing, versionLookup, castOpening, castLink?.listening, castLink?.loading, castLink?.syncing] {
+        for task in listening + [ticking, resolving, queueing, extending, autoplay, smartShuffleTask, pendingPlay, continuing, lyricsLoad, markersLoad, ratingLoad, reopenWait, sleepWait, aiArtistsLoad, modelWork, afterStart, sessionResume, skipping.timer, prefetchPending, artworkPrefetch, guessing, versionLookup, castOpening, castLink?.listening, castLink?.loading, castLink?.syncing] {
             task?.cancel()
         }
         for ahead in lyricsAhead.values { ahead.task.cancel() }

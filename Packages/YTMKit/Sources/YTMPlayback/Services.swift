@@ -55,7 +55,7 @@ extension YTMusic: MusicService {
     var balance: Float { get set }
     var pauseOnUnplug: Bool { get set }
     var skipSilence: Bool { get set }
-    var beatModel: URL? { get set }
+    var automixModels: AudioPlayer.ModelFiles { get set }
     var cacheLimitBytes: Int64 { get set }
     var isMuted: Bool { get set }
     var fade: Float { get set }

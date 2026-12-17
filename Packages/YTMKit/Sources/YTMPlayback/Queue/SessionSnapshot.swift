@@ -86,14 +86,14 @@ extension PlayerController {
         writeSession()
         episodeSaving.flush { saveEpisodes() }
         segmentSaving.flush { saveSegments() }
-        automixSaving.flush { saveAutomix() }
         songVersionsSaving.flush { saveSongVersions() }
         history.saveNow()
         recorder.addToReplay(plays: 0)
         settings.saveNow()
         downloads.saveIfPending()
-        // Last, so in iOS's brief time small writes don't wait on its megabyte encode
+        // Last, so in iOS's brief time small writes don't wait on multi-megabyte encodes
         replay.saveNow()
+        automixSaving.flush { saveAutomix() }
     }
 
     /// Where the song shown is, a start still to come counting, 0 once stopped

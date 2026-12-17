@@ -277,12 +277,17 @@ struct PlayerSettingsTests {
         // Low Data Mode: local lyrics for b still populate, network music.sung for a does not fire
         rig.player.downloads.follow(online: true, metered: false, constrained: true)
         await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
-        await rig.yieldToTasks()
+        var currentMissedLocally: Bool {
+            let sung = rig.player.gapless.sung
+            return sung.isLocalChecked("a") && !sung.isAsked("a")
+        }
+        try await waitFor { currentMissedLocally && rig.player.sung(for: .automix, next: "b").next != nil }
         #expect(sungAsked(rig).isEmpty, "network music.sung gated in Low Data Mode")
         #expect(rig.player.sung(for: .automix, next: "b").next == [2..<7], "local download lyrics still feed Automix in LDM")
 
         // Turning LDM off lets a fetch from YouTube, without re-asking b
         rig.player.downloads.follow(online: true, metered: false, constrained: false)
+        try await waitFor { !sungAsked(rig).isEmpty }
         await rig.settle()
         #expect(sungAsked(rig) == ["sung a"], "resumes network sung fallback once LDM clears")
 
@@ -298,7 +303,7 @@ struct PlayerSettingsTests {
         delayed.player.play([song("a", album: "x", number: 1), song("v", album: "y", number: 1, video: true)])
         await delayed.player.resolving?.value
         if let id = delayed.playing?.id { delayed.player.handle(.started(id: id)) }
-        await delayed.yieldToTasks()
+        try await waitFor { !sungAsked(delayed).isEmpty }
         #expect(sungAsked(delayed) == ["sung a"], "next skips network music.sung during prefetchDelay and before swap")
 
         // Once prefetch runs, video swaps to song version s and asks sung s (never sung v)
@@ -306,6 +311,7 @@ struct PlayerSettingsTests {
         delayed.player.prefetchDelay = .zero
         delayed.player.setPaused(false)
         await delayed.settle()
+        try await waitFor { sungAsked(delayed).contains("sung s") }
         #expect(sungAsked(delayed) == ["sung a", "sung s"], "swapped song asked, video never asked")
     }
 
@@ -351,5 +357,13 @@ struct PlayerSettingsTests {
         #expect(NowPlayingCenter.rates(current: .like, asked: .like, negative: true), "rated again to clear it")
         #expect(!NowPlayingCenter.rates(current: .none, asked: .like, negative: true), "nothing to clear")
         #expect(NowPlayingCenter.rates(current: .like, asked: .dislike, negative: false))
+    }
+
+    private func waitFor(_ ready: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !ready() {
+            try #require(ContinuousClock.now < deadline, "Timed out waiting for the player", sourceLocation: sourceLocation)
+            try await Task.sleep(for: .milliseconds(1))
+        }
     }
 }

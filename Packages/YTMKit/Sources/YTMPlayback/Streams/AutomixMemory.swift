@@ -35,12 +35,16 @@ struct AutomixMemory: Codable, Sendable {
         return files[key]?.analyses
     }
 
-    /// False for a file of unknown size, which is never kept
+    /// Only changes to the analysis warrant rewriting the cache.
     mutating func keep(_ analyses: AutomixAnalyses, for key: String, bytes: Int64, now: Date = .now) -> Bool {
         guard bytes > 0 else { return false }
         let kept: AutomixAnalyses
         if let existing = files[key], existing.bytes == bytes {
             kept = analyses.merged(with: existing.analyses)
+            if kept == existing.analyses {
+                files[key]?.used = now
+                return false
+            }
         } else {
             kept = analyses
         }

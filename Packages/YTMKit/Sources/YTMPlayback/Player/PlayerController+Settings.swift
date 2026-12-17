@@ -134,11 +134,11 @@ extension PlayerController {
             audio.equaliser = new.equaliser(on: output?.uid)
         }
         if old?.pauseAtZeroVolume != new.pauseAtZeroVolume { watchVolume(new.pauseAtZeroVolume) }
-        if old?.automix != new.automix { followBeatModel() }
+        if old?.automix != new.automix { followAutomixModels() }
         guard let old else {
             qualityInForce = streamQuality
             nowPlaying?.showModes(of: new)
-            loadBeatModel()
+            loadAutomixModels()
             return
         }
         downloads.settingsChanged(from: old, to: new)

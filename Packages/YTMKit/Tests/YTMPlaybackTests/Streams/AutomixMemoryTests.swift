@@ -68,9 +68,11 @@ struct AutomixMemoryTests {
         let merged = try #require(mergedValue)
         #expect(merged.tail == tailOnly.tail, "tail kept when intro is saved later")
         #expect(merged.intro == introOnly.intro, "intro added alongside tail")
-        let modelled = try #require(merged.fresh(modelling: true))
-        #expect(modelled.tail == tailOnly.tail, "tail's modelled flag kept")
-        #expect(modelled.intro == nil, "intro's unmodelled flag kept")
+        #expect(merged.predicted(.tail), "tail's modelled flag kept")
+        #expect(!merged.predicted(.intro), "intro's unmodelled flag kept")
+
+        let repeated = memory.keep(introOnly, for: "song-1", bytes: 100)
+        #expect(!repeated, "merging the same window again needs no disk write")
 
         // A different byte length means a re-encode and replaces rather than merges
         let keptReplaced = memory.keep(introOnly, for: "song-1", bytes: 200)

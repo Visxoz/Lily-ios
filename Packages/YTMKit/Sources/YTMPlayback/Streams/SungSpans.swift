@@ -10,11 +10,10 @@ struct SungSpans {
     /// Nil while asking, untimed or failed.
     private var known: [String: Found?] = [:]
     /// The lookups in flight, by song.
-    private var fetching: [String: Task<Void, Never>] = [:]
-    /// Songs checked on disk without finding lyrics while network fallback was barred
+    private var fetching: [String: (serial: UInt64, task: Task<Void, Never>)] = [:]
+    /// A miss on disk, so we can pause the network part without forgetting the local check
     private var localChecked: Set<String> = []
     private var serial: UInt64 = 0
-    private var fetchingSerial: [String: UInt64] = [:]
 
     /// Found, or being asked.
     func isAsked(_ id: String) -> Bool {
@@ -26,7 +25,7 @@ struct SungSpans {
     }
 
     /// Unmoved by the timing set, a guess if YouTube's rather than the lyrics'
-    typealias Found = (spans: [Range<Double>], guess: Bool)
+    typealias Found = (spans: [Range<Double>], guess: Bool, exactEnds: [Bool]?)
 
     /// Nil where unknown.
     func spans(of id: String) -> Found? {
@@ -40,13 +39,14 @@ struct SungSpans {
     /// Cancels the lookups of songs not wanted, which are asked afresh should they come back, past the limit forgets
     /// all but those wanted.
     mutating func keep(_ wanted: Set<String>) {
-        for (id, task) in fetching where !wanted.contains(id) {
-            task.cancel()
-            fetching[id] = nil
-            fetchingSerial[id] = nil
-            known[id] = nil
+        if !fetching.isEmpty {
+            let dropped = fetching.keys.filter { !wanted.contains($0) }
+            for id in dropped {
+                fetching.removeValue(forKey: id)?.task.cancel()
+                known[id] = nil
+            }
         }
-        if !localChecked.isEmpty { localChecked = localChecked.intersection(wanted) }
+        if !localChecked.isEmpty { localChecked.formIntersection(wanted) }
         if known.count >= Self.limit { known = known.filter { wanted.contains($0.key) } }
     }
 
@@ -58,29 +58,35 @@ struct SungSpans {
     mutating func begin(_ id: String, serial: UInt64, _ lookup: Task<Void, Never>) {
         // `.some`, as nil assigned through the subscript would remove the entry.
         known[id] = .some(nil)
-        fetching[id] = lookup
-        fetchingSerial[id] = serial
+        fetching[id] = (serial, lookup)
     }
 
-    @discardableResult
-    mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, for id: String) -> Bool {
+    mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, exactEnds: [Bool]? = nil, for id: String) -> Bool {
+        let exactEnds = spans.flatMap { Sung.normalisedExactEnds(exactEnds, count: $0.count) }
         let old = known[id] ?? nil
-        let changed = known[id] == nil || old?.spans != spans || (spans != nil && old?.guess != guess)
-        known[id] = .some(spans.map { ($0, guess) })
+        let changed = known[id] == nil || old?.spans != spans
+            || (spans != nil && (old?.guess != guess || old?.exactEnds != exactEnds))
+        known[id] = .some(spans.map { ($0, guess, exactEnds) })
         localChecked.remove(id)
-        fetchingSerial[id] = nil
-        // Cancel any superseded in-flight fetch so its late result cannot overwrite newer spans
-        fetching.removeValue(forKey: id)?.cancel()
+        // Cancel any older lookup still in flight so a late reply can't overwrite newer spans
+        fetching.removeValue(forKey: id)?.task.cancel()
         return changed
     }
 
-    /// Leaves `id` unasked when local storage missed while network fallback was barred
-    mutating func localMiss(for id: String, serial: UInt64) {
-        guard fetchingSerial[id] == serial else { return }
-        fetching[id] = nil
-        fetchingSerial[id] = nil
-        known[id] = nil
+    /// Leaves `id` unasked when it missed on disk and we couldn't check the network
+    mutating func localMiss(for id: String, serial: UInt64, askingYouTube: Bool = false) {
+        guard fetching[id]?.serial == serial else { return }
         localChecked.insert(id)
+        if askingYouTube { return }
+        fetching[id] = nil
+        known[id] = nil
+    }
+
+    /// Drops an in-flight lookup after a pick change without marking a miss on disk
+    mutating func abandon(_ id: String, serial: UInt64) {
+        guard fetching[id]?.serial == serial else { return }
+        fetching[id] = nil
+        known[id] = nil
     }
 }
 
@@ -94,7 +100,7 @@ extension PlayerController {
             return
         }
         let playing = [queue.current, next].compactMap(\.self)
-        gapless.sung.keep(Set(playing.map(\.id)))
+        if !gapless.sung.isEmpty { gapless.sung.keep(Set(playing.lazy.map(\.id))) }
         // Not before the first sound, which fetches the next song's lyrics ahead first.
         guard playback.started else { return }
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.
@@ -103,9 +109,10 @@ extension PlayerController {
             let isNextOnly = id != queue.current?.id
             let picked = lyricsPicks[id].untimed
             if let kept = lyricsCache.value(for: id), kept.picked == picked {
-                // Copied, as the lyrics cache may be evicted before the song is queued, upgrading any earlier failed lookup
-                if !gapless.sung.isAsked(id) || kept.lyrics?.sung != nil {
-                    if gapless.sung.found(kept.lyrics?.sung, for: id) { pushQueuedSung(for: id) }
+                let detail = kept.lyrics?.sungDetail
+                // Copied so cache eviction doesn't lose it before queueing, and updates or clears older lyric spans.
+                if !gapless.sung.isAsked(id) || detail != nil || gapless.sung.spans(of: id)?.guess == false {
+                    if gapless.sung.found(detail?.spans, exactEnds: detail?.exactEnds, for: id) { pushQueuedSung(for: id) }
                 }
                 continue
             }
@@ -121,12 +128,15 @@ extension PlayerController {
                 }
                 var allowNetwork = false
                 if let self, !Task.isCancelled {
-                    if let kept {
-                        if gapless.sung.found(kept?.sung, for: id) { pushQueuedSung(for: id) }
-                    } else if mayAskYouTube(track, nextOnly: isNextOnly) {
-                        allowNetwork = true
+                    if lyricsPicks[id].untimed != picked {
+                        gapless.sung.abandon(id, serial: serial)
+                        prefetchSung()
+                    } else if let kept {
+                        let detail = kept?.sungDetail
+                        if gapless.sung.found(detail?.spans, exactEnds: detail?.exactEnds, for: id) { pushQueuedSung(for: id) }
                     } else {
-                        gapless.sung.localMiss(for: id, serial: serial)
+                        allowNetwork = mayAskYouTube(track, nextOnly: isNextOnly)
+                        gapless.sung.localMiss(for: id, serial: serial, askingYouTube: allowNetwork)
                     }
                 }
                 guard allowNetwork else { return }
@@ -159,15 +169,18 @@ extension PlayerController {
     /// since.
     func sung(for transition: Transition, next id: String) -> Sung {
         guard transition == .automix else { return Sung() }
-        let spans = { (id: String) -> [Range<Double>]? in
-            let cached = self.lyricsCache.peek(id).flatMap { $0.picked == self.lyricsPicks[id].untimed ? $0.lyrics?.sung : nil }
-            guard let found = cached.map({ (spans: $0, guess: false) }) ?? self.gapless.sung.spans(of: id) else { return nil }
-            let pick = self.lyricsPicks[id]
+        func lookup(_ id: String) -> (spans: [Range<Double>], exactEnds: [Bool]?)? {
+            let cached = lyricsCache.peek(id).flatMap { $0.picked == lyricsPicks[id].untimed ? $0.lyrics?.sungDetail : nil }
+            guard let found = cached.map({ (spans: $0.spans, guess: false, exactEnds: Optional($0.exactEnds)) })
+                ?? gapless.sung.spans(of: id) else { return nil }
+            let pick = lyricsPicks[id]
             // Moved as the lyrics are, YouTube's guess not by timing set for another source's
-            let by = found.guess && (pick.source ?? .youtube) != .youtube ? 0 : self.lyricsOffset(of: pick)
-            return by == 0 ? found.spans : found.spans.map { $0.lowerBound + by..<$0.upperBound + by }
+            let by = found.guess && (pick.source ?? .youtube) != .youtube ? 0 : lyricsOffset(of: pick)
+            let moved = by == 0 ? found.spans : found.spans.map { $0.lowerBound + by..<$0.upperBound + by }
+            return (moved, found.exactEnds)
         }
-        return Sung(current: queue.current.flatMap { spans($0.id) }, next: spans(id))
+        let current = queue.current.flatMap { lookup($0.id) }
+        return Sung(current: current?.spans, next: lookup(id)?.spans, currentExactEnds: current?.exactEnds)
     }
 
     /// Playing and online unconstrained, the next song only once its stream and version are settled
