@@ -115,7 +115,8 @@ public final class FileStore: Sendable {
         return decode(type, from: data, file: file)
     }
 
-    /// A locked file needs another try after unlock. Only a missing file means there's nothing to merge.
+    /// Throws while locked so it's tried again after unlock. Nil when missing or undecodable, the latter set aside
+    /// first so the next save can't write over it.
     package func loadHistory() throws -> PlayHistory? {
         func read(_ file: StoreFile) throws -> Data? {
             do { return try Data(contentsOf: url(file)) }
@@ -125,7 +126,11 @@ public final class FileStore: Sendable {
             guard let whole = try read(.history) else { return (nil, .success(nil)) }
             return (whole, Result { try read(.recentHistory) })
         }
-        guard let whole, let saved = decode(PlayHistory.Saved.self, from: whole, file: .history) else { return nil }
+        guard let whole else { return nil }
+        guard let saved = decode(PlayHistory.Saved.self, from: whole, file: .history) else {
+            setAside(.history, ifMatches: whole)
+            return nil
+        }
         if let stamp = saved.batch, let data = try recent.get(),
            let head = decode(PlayHistory.Saved.self, from: data, file: .recentHistory), head.batch == stamp,
            let skipped = head.skipped {

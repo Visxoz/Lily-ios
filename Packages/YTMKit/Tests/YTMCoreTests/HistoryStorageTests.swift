@@ -110,4 +110,19 @@ struct HistoryStorageTests {
             try check(original, store)
         }
     }
+
+    @Test func anUnreadableHistoryIsSetAsideRatherThanSavedOver() throws {
+        try withStore { store, folder in
+            let damaged = Data("not json".utf8)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try damaged.write(to: folder.appending(path: StoreFile.history.rawValue + ".json"))
+            #expect(store.load(PlayHistory.self, from: .history) == nil)
+            let history = PlayHistory(tracks: [Track(id: "a", title: "A")])
+            store.saveHistory(history)
+            try check(history, store)
+            #expect(store.isSetAside(.history))
+            let aside = try Data(contentsOf: folder.appending(path: StoreFile.history.rawValue + ".json.unreadable"))
+            #expect(aside == damaged)
+        }
+    }
 }
