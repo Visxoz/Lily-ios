@@ -222,12 +222,19 @@ extension ReplayStats {
         }
 
         let streakWeekRange: ClosedRange<Int>?
+        let streakMonthRange: ClosedRange<Int>?
         if scan.longestStreak >= 2, let startDay = scan.longestStreakStartDay, grid.weekCount > 0 {
+            let endDay = startDay + scan.longestStreak - 1
             let startWeek = min((grid.jan1WeekdayOffset + startDay) / 7, grid.weekCount - 1)
-            let endWeek = min((grid.jan1WeekdayOffset + startDay + scan.longestStreak - 1) / 7, grid.weekCount - 1)
+            let endWeek = min((grid.jan1WeekdayOffset + endDay) / 7, grid.weekCount - 1)
             streakWeekRange = startWeek...max(startWeek, endWeek)
+            // Month slots follow the real start offsets, so short and leap months land right
+            let startMonth = grid.monthStartOffsets.lastIndex { $0 <= startDay } ?? 0
+            let endMonth = grid.monthStartOffsets.lastIndex { $0 <= endDay } ?? 0
+            streakMonthRange = startMonth...max(startMonth, endMonth)
         } else {
             streakWeekRange = nil
+            streakMonthRange = nil
         }
 
         return ReplayYearStory.Consistency(
@@ -237,7 +244,8 @@ extension ReplayStats {
             longestStreak: scan.longestStreak,
             bestWeekdayName: grid.weekdayWideNames[bestWeekdayIndex],
             weeklyIntensity: weeklyIntensity,
-            streakWeekRange: streakWeekRange
+            streakWeekRange: streakWeekRange,
+            streakMonthRange: streakMonthRange
         )
     }
 

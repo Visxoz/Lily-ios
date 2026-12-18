@@ -139,6 +139,8 @@ public struct ReplayYearStory: Equatable, Sendable {
         public let weeklyIntensity: [Double]
         /// Inclusive week range covered by the longest streak, nil when the streak is under two days
         public let streakWeekRange: ClosedRange<Int>?
+        /// Inclusive month slots the longest streak's real dates fall in, nil alongside `streakWeekRange`
+        public let streakMonthRange: ClosedRange<Int>?
     }
 
     public struct ListeningRhythm: Equatable, Sendable {

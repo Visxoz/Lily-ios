@@ -1146,6 +1146,28 @@ struct ReplayYearStoryTests {
         #expect(spacedStory.availableSlides.contains(.consistency))
     }
 
+    @Test func streakMonthRangeFollowsRealCalendarMonths() throws {
+        let song = track("months")
+
+        // 27-28 Feb sits wholly in February, though an even split of the year would light March too
+        var february = ReplayStats()
+        for day in 27...28 {
+            play(song, in: &february, times: 1, seconds: 180, at: moment(2026, 2, day, 12))
+        }
+        #expect(february.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.consistency?.streakMonthRange == 1...1)
+
+        var crossing = ReplayStats()
+        for date in [moment(2026, 1, 30), moment(2026, 1, 31), moment(2026, 2, 1), moment(2026, 2, 2)] {
+            play(song, in: &crossing, at: date)
+        }
+        #expect(crossing.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.consistency?.streakMonthRange == 0...1)
+
+        var single = ReplayStats()
+        play(song, in: &single, times: 1, seconds: 180, at: moment(2026, 5, 1, 12))
+        let singleConsistency = try #require(single.yearStory(for: 2026, now: moment(2026, 12, 31), calendar: calendar)?.consistency)
+        #expect(singleConsistency.streakMonthRange == nil)
+    }
+
     @Test func hebrewLeapYearHandlesThirteenthMonthDaysAndBingeDaySafely() throws {
         var hebrew = Calendar(identifier: .hebrew)
         hebrew.timeZone = .gmt

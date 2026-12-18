@@ -129,9 +129,7 @@ struct StoryConsistencySlide: View {
     }
 
     private var visualiserStage: some View {
-        let weekCount = max(consistency.weeklyIntensity.count, 1)
-        let monthCount = max(monthNarrowNames.count, 1)
-        return VStack(spacing: 8) {
+        VStack(spacing: 8) {
             AcousticPulseBars(
                 weeks: consistency.weeklyIntensity,
                 streakRange: consistency.streakWeekRange,
@@ -143,7 +141,7 @@ struct StoryConsistencySlide: View {
 
             HStack(spacing: 0) {
                 ForEach(monthNarrowNames.indices, id: \.self) { month in
-                    let highlighted = monthOverlapsStreak(month: month, monthCount: monthCount, weekCount: weekCount)
+                    let highlighted = consistency.streakMonthRange?.contains(month) ?? false
                     Text(verbatim: monthNarrowNames[month])
                         .storyTelemetry(10, weight: highlighted ? .bold : .semibold)
                         .foregroundStyle(highlighted ? palette.accent : palette.textSecondary.opacity(0.84))
@@ -158,13 +156,6 @@ struct StoryConsistencySlide: View {
         .padding(.top, compact ? 10 : 12)
         .padding(.bottom, compact ? 8 : 10)
         .storyCardSurface(palette: palette, cornerRadius: 18)
-    }
-
-    private func monthOverlapsStreak(month: Int, monthCount: Int, weekCount: Int) -> Bool {
-        guard let range = consistency.streakWeekRange, weekCount > 0, monthCount > 0 else { return false }
-        let startWeek = Int(floor(Double(month) * Double(weekCount) / Double(monthCount)))
-        let endWeek = max(startWeek, Int(ceil(Double(month + 1) * Double(weekCount) / Double(monthCount))) - 1)
-        return range.overlaps(startWeek...endWeek)
     }
 
     private func footerPill(_ footer: LocalizedStringResource) -> some View {
