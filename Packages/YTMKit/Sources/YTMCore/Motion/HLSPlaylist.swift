@@ -71,7 +71,7 @@ enum HLSPlaylist {
         var variants: [Variant] = []
         var pending: [Substring: Substring]?
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = trimmed(rawLine)
+            let line = rawLine.trimmed
             guard !line.isEmpty else { continue }
             if line.hasPrefix("#EXT-X-STREAM-INF:") {
                 pending = attributes(line.dropFirst("#EXT-X-STREAM-INF:".count))
@@ -120,7 +120,7 @@ enum HLSPlaylist {
         var allRanged = true
         var segmentCount = 0
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = trimmed(rawLine)
+            let line = rawLine.trimmed
             guard !line.isEmpty else { continue }
             if line.hasPrefix("#EXT-X-MAP:") {
                 let map = attributes(line.dropFirst("#EXT-X-MAP:".count))
@@ -180,9 +180,9 @@ enum HLSPlaylist {
         var found: [Substring: Substring] = [:]
         for pair in pairs {
             guard let equals = pair.firstIndex(of: "=") else { continue }
-            let key = trimmed(pair[..<equals])
+            let key = pair[..<equals].trimmed
             guard !key.isEmpty else { continue }
-            let value = trimmed(pair[pair.index(after: equals)...])
+            let value = pair[pair.index(after: equals)...].trimmed
             let wrapped = value.count >= 2 && value.first == "\"" && value.last == "\""
             found[key] = wrapped ? value.dropFirst().dropLast() : value
         }
@@ -192,12 +192,5 @@ enum HLSPlaylist {
     private static func isAudioCodec(_ codec: String) -> Bool {
         codec.hasPrefix("mp4a") || codec.hasPrefix("ec-3") || codec.hasPrefix("ac-3")
             || codec.hasPrefix("opus") || codec.hasPrefix("alac") || codec.hasPrefix("flac")
-    }
-
-    private static func trimmed(_ slice: Substring) -> Substring {
-        var value = slice
-        while value.first?.isWhitespace == true { value = value.dropFirst() }
-        while value.last?.isWhitespace == true { value = value.dropLast() }
-        return value
     }
 }

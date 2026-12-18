@@ -3,7 +3,7 @@ import Foundation
 extension YTMusic {
     /// Only Songs has to arrive, don't keep the page waiting on a retry for an optional shelf
     func searchPage(_ query: String, reload: Bool, onScroll: Bool) async throws -> Page {
-        let request = try SearchRequest(query, api: self, reload: reload)
+        let request = SearchRequest(query, api: self, reload: reload)
         async let top = try? request.shelves(nil)
         async let songs = request.shelves(.songs, retries: InnerTube.retries)
         // A refresh replaces every shelf, even those still below the fold
@@ -23,7 +23,7 @@ extension YTMusic {
     }
 
     func remainingSearchShelves(_ query: String) async throws -> [Section]? {
-        let request = try SearchRequest(query, api: self, reload: false)
+        let request = SearchRequest(query, api: self, reload: false)
         let shelves = await request.remainingShelves()
         try Task.checkCancellation()
         return shelves
@@ -34,7 +34,7 @@ extension YTMusic {
     }
 
     func searchPage(_ query: String, _ kind: SearchKind, reload: Bool) async throws -> Page {
-        let request = try SearchRequest(query, api: self, reload: reload)
+        let request = SearchRequest(query, api: self, reload: reload)
         let locale = request.locale
         // The account's own matches change with its library, so only the app's page cache keeps them
         if kind.scoped {
@@ -108,7 +108,7 @@ private struct SearchRequest: Sendable {
     let tube: InnerTube
     let reload: Bool
 
-    init(_ query: String, api: YTMusic, reload: Bool) throws {
+    init(_ query: String, api: YTMusic, reload: Bool) {
         self.query = query
         cache = api.apiCache
         tube = api.innerTube

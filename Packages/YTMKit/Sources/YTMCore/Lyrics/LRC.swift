@@ -93,7 +93,7 @@ enum LRC {
     /// The line less its word stamps, and its words, each sung from its stamp to the next, backwards stamps time none
     private static func unstamped(_ body: Substring, lineStart: Double) -> (text: String, words: [Lyrics.Word]) {
         guard body.utf8.contains(UInt8(ascii: "<")) else {
-            return (String(trimmed(body)), [])
+            return (String(body.trimmed), [])
         }
         var text = ""
         text.reserveCapacity(body.utf8.count)
@@ -150,12 +150,6 @@ enum LRC {
         }
         // A lone stamp at the start times no word, so the line isn't taken for word-synced.
         return (text, words.allSatisfy { $0.end <= $0.start } ? [] : words)
-    }
-
-    private static func trimmed(_ text: Substring) -> Substring {
-        var slice = text.drop(while: \.isWhitespace)
-        while let last = slice.last, last.isWhitespace { slice = slice.dropLast() }
-        return slice
     }
 }
 

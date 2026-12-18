@@ -196,11 +196,6 @@ struct CastMessage: Equatable, Sendable {
         return (1...maxLength).contains(length) ? length : nil
     }
 
-    /// The JSON payload for `object`, which only ever holds strings, numbers, bools, arrays and dictionaries
-    static func json(_ object: [String: Any]) -> String {
-        (try? JSONSerialization.data(withJSONObject: object)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-    }
-
     var object: [String: Any]? {
         (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any]
     }

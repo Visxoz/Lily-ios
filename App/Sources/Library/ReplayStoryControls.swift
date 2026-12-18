@@ -139,49 +139,47 @@ struct ReplayStoryControls: View {
     @Environment(StorySessionState.self) private var session
 
     var body: some View {
-        if !slides.isEmpty {
-            let safePage = min(max(page, 0), slides.count - 1)
-            let slide = slides[safePage]
-            Group {
-                if slide == .cover {
-                    StoryGlassPill(
-                        icon: .play,
-                        title: "Start Replay",
-                        tint: palette.accent,
-                        isLight: palette.isLightChrome,
-                        feedback: nil,
-                        prominent: true,
-                        action: start
-                    )
-                } else if slide == .finale {
-                    GlassEffectContainer(spacing: 10) {
-                        ViewThatFits(in: .horizontal) {
+        // ReplayStory hands over a non-empty list and a clamped page
+        let slide = slides[page]
+        Group {
+            if slide == .cover {
+                StoryGlassPill(
+                    icon: .play,
+                    title: "Start Replay",
+                    tint: palette.accent,
+                    isLight: palette.isLightChrome,
+                    feedback: nil,
+                    prominent: true,
+                    action: start
+                )
+            } else if slide == .finale {
+                GlassEffectContainer(spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            exportPills(for: slide)
+                            chaptersMenu
+                        }
+                        VStack(spacing: 10) {
                             HStack(spacing: 10) {
                                 exportPills(for: slide)
-                                chaptersMenu
                             }
-                            VStack(spacing: 10) {
-                                HStack(spacing: 10) {
-                                    exportPills(for: slide)
-                                }
-                                chaptersMenu
-                            }
+                            chaptersMenu
                         }
                     }
-                    .disabled(session.exporting != nil)
-                } else {
-                    GlassEffectContainer(spacing: 12) {
-                        HStack(spacing: 12) {
-                            exportPills(for: slide)
-                        }
-                    }
-                    .disabled(session.exporting != nil)
                 }
+                .disabled(session.exporting != nil)
+            } else {
+                GlassEffectContainer(spacing: 12) {
+                    HStack(spacing: 12) {
+                        exportPills(for: slide)
+                    }
+                }
+                .disabled(session.exporting != nil)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 16)
-            .opacity(session.chromeDimmed ? 0.25 : 1)
         }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+        .opacity(session.chromeDimmed ? 0.25 : 1)
     }
 
     @ViewBuilder

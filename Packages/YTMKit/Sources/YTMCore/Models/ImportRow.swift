@@ -86,9 +86,7 @@ public struct ImportRow: Hashable, Sendable {
     }
 
     private static func trimWhitespace(_ text: String) -> String {
-        var slice = text[...]
-        while let first = slice.first, first.isWhitespace || first.isNewline { slice = slice.dropFirst() }
-        while let last = slice.last, last.isWhitespace || last.isNewline { slice = slice.dropLast() }
+        let slice = text[...].trimmed
         return slice.startIndex == text.startIndex && slice.endIndex == text.endIndex ? text : String(slice)
     }
 

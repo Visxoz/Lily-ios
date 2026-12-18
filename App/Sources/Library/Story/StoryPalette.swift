@@ -80,19 +80,6 @@ nonisolated struct StorySlidePalette: Equatable, Sendable {
         )
     }
 
-    /// Deterministic four by four mesh swept across a theme accent for safety fallbacks
-    static func fallbackMesh(for theme: Theme) -> [RGB] {
-        let edge = ArtworkPalette.meshEdge
-        let primary = theme.accentBlend(1)
-        let shade = theme.accentBlend(0)
-        return (0..<(edge * edge)).map { cell in
-            let (row, col) = (cell / edge, cell % edge)
-            let tone = primary.mixed(with: shade, weight: 1 - Double(row + col) / Double((edge - 1) * 2))
-            let depth = 0.28 + 0.22 * (1 - abs(Double(col) - 1.5) / 1.5) * (1 - Double(row) * 0.16)
-            return tone.mixed(with: .black, weight: depth)
-        }
-    }
-
     /// Canonical cover URL driving each slide's subtle artwork colour infusion
     static func anchorArtworkURL(for slide: ReplayStorySlide, story: ReplayYearStory) -> String? {
         switch slide {

@@ -8,8 +8,8 @@ struct SpeedDial: View {
 
     @State private var page: Int? = 0
 
-    private static let columns = 3
-    private static let perPage = 9
+    static let columns = 3
+    static let perPage = 9
     /// Past a phone's width, as on iPhone Duo's inner display, a page this wide is as tall as the screen, so the next
     /// one shows beside it instead.
     static let maxPageWidth: CGFloat = 420
@@ -60,9 +60,6 @@ struct SpeedDial: View {
 
 /// Equatable so horizontal page swipes redraw only the dots
 private struct SpeedDialPages: View, Equatable {
-    private static let columns = 3
-    private static let perPage = 9
-
     let cards: [Card]
     let totalTiles: Int
     let pageCount: Int
@@ -74,12 +71,12 @@ private struct SpeedDialPages: View, Equatable {
         let pageHeight = CGFloat(rows) * cell + CGFloat(max(rows - 1, 0)) * SpeedDial.gap
         LazyHStack(alignment: .top, spacing: 2 * Metrics.pagePadding) {
             ForEach(0..<pageCount, id: \.self) { index in
-                let start = index * Self.perPage
-                let count = min(Self.perPage, totalTiles - start)
+                let start = index * SpeedDial.perPage
+                let count = min(SpeedDial.perPage, totalTiles - start)
                 Grid(horizontalSpacing: SpeedDial.gap, verticalSpacing: SpeedDial.gap) {
                     ForEach(0..<SpeedDial.rows(count), id: \.self) { row in
-                        let rowStart = start + row * Self.columns
-                        let rowEnd = min(rowStart + Self.columns, start + count)
+                        let rowStart = start + row * SpeedDial.columns
+                        let rowEnd = min(rowStart + SpeedDial.columns, start + count)
                         GridRow {
                             ForEach(rowStart..<rowEnd, id: \.self) { slot in
                                 if slot < cards.count {

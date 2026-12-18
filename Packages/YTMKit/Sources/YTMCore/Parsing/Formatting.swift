@@ -25,23 +25,22 @@ public enum Formatting {
 
     /// Language only, so English says 1.2M like YouTube, not British 1.2m
     private static let appLocale = Locale(identifier: InnerTube.appLanguage)
-    private static let compactDecimalStyle = IntegerFormatStyle<Int>(locale: appLocale).notation(.compactName).precision(.fractionLength(0...1))
-    private static let compactWholeStyle = IntegerFormatStyle<Int>(locale: appLocale).notation(.compactName).precision(.fractionLength(0))
+    private static let compactDecimalStyle = compactStyle(appLocale, .fractionLength(0...1))
+    private static let compactWholeStyle = compactStyle(appLocale, .fractionLength(0))
     private static let hoursMinutesStyle = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes], width: .condensedAbbreviated, zeroValueUnits: .show(length: 1))
     private static let minutesOnlyStyle = Duration.UnitsFormatStyle(allowedUnits: [.minutes], width: .condensedAbbreviated, zeroValueUnits: .show(length: 1))
 
     /// 1234567 → "1.2M", 312000 → "312K".
     static func compact(_ n: Int, locale: Locale = appLocale) -> String {
-        if locale == appLocale {
-            let decimal = n.formatted(compactDecimalStyle)
-            guard decimal.count(where: \.isASCIIDigit) > 3 else { return decimal }
-            return n.formatted(compactWholeStyle)
-        }
-        let style = IntegerFormatStyle<Int>(locale: locale).notation(.compactName)
-        let decimal = n.formatted(style.precision(.fractionLength(0...1)))
+        let cached = locale == appLocale
+        let decimal = n.formatted(cached ? compactDecimalStyle : compactStyle(locale, .fractionLength(0...1)))
         // Three digits at most, as YouTube shows, units differ by locale
         guard decimal.count(where: \.isASCIIDigit) > 3 else { return decimal }
-        return n.formatted(style.precision(.fractionLength(0)))
+        return n.formatted(cached ? compactWholeStyle : compactStyle(locale, .fractionLength(0)))
+    }
+
+    private static func compactStyle(_ locale: Locale, _ precision: NumberFormatStyleConfiguration.Precision) -> IntegerFormatStyle<Int> {
+        IntegerFormatStyle<Int>(locale: locale).notation(.compactName).precision(precision)
     }
 
     static func episodeText(_ text: String, language: String = InnerTube.english, locale: Locale = appLocale) -> String {
@@ -354,9 +353,7 @@ public enum Formatting {
     }
 
     static func year(_ text: String) -> Int? {
-        var body = text[...]
-        while let first = body.first, first.isWhitespace { body = body.dropFirst() }
-        while let last = body.last, last.isWhitespace { body = body.dropLast() }
+        var body = text[...].trimmed
         if body.last == "年" || body.last == "년" { body = body.dropLast() }
         guard body.utf8.count == 4, body.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
         return Int(body)
@@ -435,5 +432,15 @@ extension Character {
     var asciiDigitValue: Int? {
         guard isASCII, let value = asciiValue, value >= 48, value <= 57 else { return nil }
         return Int(value - 48)
+    }
+}
+
+extension Substring {
+    /// Less any leading and trailing whitespace, newlines included
+    var trimmed: Substring {
+        var value = self
+        while value.first?.isWhitespace == true { value = value.dropFirst() }
+        while value.last?.isWhitespace == true { value = value.dropLast() }
+        return value
     }
 }

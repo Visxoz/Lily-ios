@@ -47,7 +47,6 @@ struct LilyApp: App {
                 app.flushAuthInBackground()
                 Task { await app.sendHeldEdits() }
                 // Asked for on every exit, as the last background allowance may have run out.
-                app.flushAuthInBackground()
                 app.keepTransferring(app.isTransferring)
             case .active:
                 app.player.downloads.resume()

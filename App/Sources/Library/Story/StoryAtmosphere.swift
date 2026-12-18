@@ -19,7 +19,7 @@ struct StoryBackdrop: View {
                 width: Self.meshEdge,
                 height: Self.meshEdge,
                 points: Self.meshPoints,
-                colors: resolvedMesh.map(Color.init(rgb:))
+                colors: palette.mesh.map(Color.init(rgb:))
             )
             stageBloom
             if showTexture {
@@ -60,12 +60,6 @@ struct StoryBackdrop: View {
                 startPoint: .top, endPoint: .bottom
             )
         }
-    }
-
-    /// Guarantees sixteen stops even if a custom palette hands over fewer cells
-    private var resolvedMesh: [RGB] {
-        let count = Self.meshEdge * Self.meshEdge
-        return palette.mesh.count == count ? palette.mesh : StorySlidePalette.fallbackMesh(for: palette.theme)
     }
 }
 

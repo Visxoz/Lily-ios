@@ -25,23 +25,16 @@ struct UpNextPanel: View, Equatable {
 
     var body: some View {
         let queue = app.player.queue
+        let header = UpNextHeader(
+            count: queue.count, editing: editing, selectedCount: selection.count,
+            playNext: { playNext(selection) }, remove: { remove(selection) }, done: stopSelecting,
+            select: { editMode = .active }, clear: clearUpcoming
+        )
         VStack(spacing: 0) {
-            if !actionsBelow {
-                UpNextHeader(
-                    count: queue.count, editing: editing, selectedCount: selection.count,
-                    playNext: { playNext(selection) }, remove: { remove(selection) }, done: stopSelecting,
-                    select: { editMode = .active }, clear: clearUpcoming
-                )
-            }
+            if !actionsBelow { header }
             // Only the list fades, not the actions
             list(queue).mask(SidePanel.fade)
-            if actionsBelow {
-                UpNextHeader(
-                    count: queue.count, editing: editing, selectedCount: selection.count,
-                    playNext: { playNext(selection) }, remove: { remove(selection) }, done: stopSelecting,
-                    select: { editMode = .active }, clear: clearUpcoming
-                )
-            }
+            if actionsBelow { header }
         }
         // Picks stay with their entries through an edit, a new queue lets them go
         .onChange(of: queue.revision) {
