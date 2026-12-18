@@ -8,10 +8,13 @@ actor LoaderDriver {
     private let loader: StreamLoader
     private var task: Task<AudioFailure?, Never>?
 
-    init(item: AudioItem, directory: URL, limit: Int64 = 1 << 20, paced: Bool = true) throws {
+    init(
+        item: AudioItem, directory: URL, limit: Int64 = 1 << 20, paced: Bool = true,
+        baseRetryDelay: Duration = StreamLoader.retryDelay
+    ) throws {
         self.directory = directory
         cache = AudioCache(.init(directory: directory, limit: limit))
-        loader = try StreamLoader(item: item, cache: cache, paced: paced)
+        loader = try StreamLoader(item: item, cache: cache, paced: paced, baseRetryDelay: baseRetryDelay)
     }
 
     deinit {

@@ -347,6 +347,8 @@ final class StreamLoader {
                     }
                 }
                 guard !Task.isCancelled else { return nil }
+                // A pause cut the range to nothing before its first byte, so the pace wait takes over
+                if end == start { continue }
                 guard at > start else { throw ByteSourceError.empty }
                 if end == .max {
                     held.total = at

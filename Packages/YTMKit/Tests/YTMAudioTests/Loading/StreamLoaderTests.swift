@@ -592,6 +592,32 @@ struct StreamLoaderTests {
         _ = await driver.finish()
     }
 
+    @Test func pauseBeforeTheSecondRangeArrivesWaitsWithoutARetry() async throws {
+        let initial = StreamLoader.initialRangeLength
+        let second = StreamLoader.secondRangeLength
+        let large = Self.patternData(count: Int(4 * StreamLoader.rangeLength))
+        let item = try AudioItem.fixture("song", length: large.count)
+        let source = GatedByteSource(file: large, gated: initial)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        // An hour's retry wait, so any retry would hang here and miss the second range
+        let driver = try LoaderDriver(item: item, directory: directory, paced: true, baseRetryDelay: .seconds(3600))
+        await driver.setPaused(true)
+        await driver.start(source: source)
+        try await waitSettled { await driver.available() >= initial }
+        await driver.setPaused(false)
+        try await waitSettled { source.ranges.count >= 2 }
+        // Paused again before the held range's first byte lands, which cuts it to nothing
+        await driver.setPaused(true)
+        source.open()
+        try await Task.sleep(for: .milliseconds(50))
+        await driver.setPaused(false)
+        try await waitSettled(settle: .zero) { await driver.available() >= second }
+        #expect(await driver.available() >= second, "picks up at once rather than after a retry")
+        #expect(source.ranges == [0..<initial, initial..<second, initial..<second])
+        await driver.cancel()
+        _ = await driver.finish()
+    }
+
     @Test func paceWaitDoesNotWakeOnPlaybackUpdatesBelowThreshold() async throws {
         let pace = StreamLoader.Pace(paced: true)
         let checks = Mutex(0)
