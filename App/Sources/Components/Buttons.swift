@@ -122,6 +122,8 @@ struct PlayButton: View {
     var playing = false
     var colour: Color?
     var iconColour: Color?
+    /// Liquid glass with the icon in the accent, for over artwork
+    var glass = false
     var feedback: SensoryFeedback? = .play
     let action: () -> Void
 
@@ -129,13 +131,20 @@ struct PlayButton: View {
 
     var body: some View {
         FeedbackButton(feedback: feedback, action: action) {
-            Circle()
-                .fill(colour ?? theme.accent)
-                .shadow(color: theme.shadow, radius: 6, y: 4)
-                .overlay {
-                    IconView(icon: playing ? .pause : .play, size: size * 0.48, colour: iconColour ?? theme.onColour)
+            Group {
+                if glass {
+                    Circle().fill(.clear).glassEffect(.regular.interactive(), in: Circle())
+                } else {
+                    Circle().fill(colour ?? theme.accent).shadow(color: theme.shadow, radius: 6, y: 4)
                 }
-                .frame(width: size, height: size)
+            }
+            .overlay {
+                IconView(
+                    icon: playing ? .pause : .play, size: size * 0.48,
+                    colour: iconColour ?? (glass ? theme.accent : theme.onColour)
+                )
+            }
+            .frame(width: size, height: size)
         }
         .buttonStyle(PressScale(scale: 0.95))
         .accessibilityLabel(playing ? "Pause" : "Play")

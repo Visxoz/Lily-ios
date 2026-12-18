@@ -6,38 +6,63 @@ struct TopResultCard: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @State private var backdrop: PageBackdrop?
 
     var body: some View {
+        let edge = Metrics.topResultEdge
+        let shape = RoundedRectangle(cornerRadius: 14)
         Button { app.activate(card) } label: {
-            VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                // A cover runs to the card's edge; an artist's face stays whole in a circle
                 ArtworkView(
-                    url: card.thumbnail, size: Metrics.topResultArt, round: card.kind == .artist, radius: Metrics.cardArtRadius,
-                    pixelEdge: ImagePipeline.cardEdge, shadow: (theme.shadow, 8, 0)
+                    url: card.thumbnail, size: card.kind == .artist ? edge - 24 : edge, round: card.kind == .artist, radius: 0,
+                    pixelEdge: ImagePipeline.cardEdge
                 )
-                Spacer(minLength: 16)
-                Text(card.title)
-                    .scaledFont(30, weight: .bold)
-                    .foregroundStyle(theme.text)
-                    .minimumScaleFactor(0.7)
-                Text(card.subtitle)
-                    .scaledFont(14)
-                    .foregroundStyle(theme.textSecondary)
-                    .padding(.top, 4)
-                    .padding(.trailing, 72)
+                .frame(width: edge, height: edge)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(card.title)
+                        .scaledFont(19, weight: .bold)
+                        .foregroundStyle(theme.text)
+                        .lineLimit(2)
+                    Spacer(minLength: 8)
+                    Text(card.subtitle)
+                        .scaledFont(14)
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        // Clear of the play button
+                        .padding(.trailing, 50)
+                }
+                .padding(EdgeInsets(top: 14, leading: 16, bottom: 18, trailing: 14))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
-            .lineLimit(1)
-            .padding(20)
-            .frame(maxWidth: .infinity, minHeight: Metrics.topResultHeight, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(theme.elevated))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .frame(minHeight: edge)
+            // The artwork frosted behind, as an artist's banner is, over the card colour until it's ready
+            .background {
+                theme.elevated.overlay {
+                    if let frosted = backdrop?.frosted {
+                        FrostedGlass(frosted: frosted).transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.4), value: backdrop?.frosted == nil)
+            }
+            .clipShape(shape)
+            .contentShape(shape)
         }
         .buttonStyle(PressScale(scale: 0.98))
         .overlay(alignment: .bottomTrailing) {
-            PlayButton(size: 52) { app.play(card) }
-                .padding(20)
+            PlayButton(size: 46, glass: true) { app.play(card) }
+                .padding(12)
         }
         .contextMenu { CardMenu(card: card) }
         .padding(.horizontal, Metrics.pagePadding)
         .padding(.top, 12)
+        .task(id: card.thumbnail) {
+            guard let url = card.thumbnail else {
+                backdrop = nil
+                return
+            }
+            let found = await ArtworkColours.backdrop(url: url, pixelEdge: ImagePipeline.cardEdge)
+            if !Task.isCancelled { backdrop = found }
+        }
     }
 }

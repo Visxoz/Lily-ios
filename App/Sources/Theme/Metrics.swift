@@ -36,8 +36,8 @@ nonisolated enum Metrics {
     static func headerArt(wide: Bool) -> CGFloat { wide && Fold.isPad ? 384 : 256 }
     static let bannerHeight: CGFloat = 340
     static let actionsHeight: CGFloat = 80
-    static let topResultArt: CGFloat = 96
-    static let topResultHeight: CGFloat = 200
+    /// The top result's cover and card height, `ImagePipeline.cardEdge` at 3x so it shares the cards' decode.
+    static let topResultEdge: CGFloat = 128
 
     static let tintHeight: CGFloat = 520
     /// How far the header scrolls away before its title shows in the bar.
