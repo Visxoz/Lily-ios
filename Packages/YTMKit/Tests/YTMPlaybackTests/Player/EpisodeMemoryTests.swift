@@ -35,6 +35,8 @@ struct EpisodeMemoryTests {
         #expect(memory.position(of: kept) == nil, "all but finished, it starts over")
         memory.leave(kept, at: 3569, length: 3600)
         #expect(memory.position(of: kept) == 3569)
+        memory.leave(kept, at: 4000, length: 3600)
+        #expect(memory.position(of: kept) == nil && memory.isListened(kept), "run on past its end, as a Cast guess can")
         memory.leave(kept, at: 5000, length: 0)
         #expect(memory.position(of: kept) == 5000, "a length unknown ends nothing")
     }

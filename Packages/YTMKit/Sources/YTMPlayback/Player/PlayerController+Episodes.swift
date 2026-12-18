@@ -251,11 +251,11 @@ extension PlayerController {
         leave(current, at: sessionPosition, length: playback.duration)
     }
 
-    /// On a gapless advance, as a trimmed tail can move on before the last 30 s
-    func endPlace() {
+    /// On a gapless advance, as a trimmed tail can move on before the last 30 s; `position` lets the end test decide instead
+    func endPlace(at position: Double? = nil) {
         guard let current else { return }
         let length = max(playback.duration, current.seconds)
-        leave(current, at: length, length: length)
+        leave(current, at: position ?? length, length: length)
     }
 
     private func leave(_ track: Track, at position: Double, length: Double) {

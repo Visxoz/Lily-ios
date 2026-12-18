@@ -112,12 +112,11 @@ extension PlayerController {
         castEnded(lost: false)
     }
 
-    /// `committed` false while a finger drags the level, shown at once but sent only once let go
-    public func setCastVolume(_ volume: CastVolume, committed: Bool = true) {
+    public func setCastVolume(_ volume: CastVolume) {
         guard let session = castLink?.session else { return }
         casting?.volume = volume
         castLink?.volumeSetAt = .now
-        if committed { Task { await session.setVolume(volume) } }
+        Task { await session.setVolume(volume) }
     }
 
     /// `old` is the link lost, whose queue the rejoined receiver still holds
@@ -339,7 +338,8 @@ extension PlayerController {
         // The item changes as the receiver moves on by itself
         let entryChanged = playing.map { $0.entry != currentEntry } ?? false
         if let playing, entryChanged {
-            followCast(to: playing.entry, at: status.position)
+            // Idle means it ran out by itself, and an idle status's position is just 0
+            followCast(to: playing.entry, at: status.position, leaving: link.state == .idle ? nil : link.now)
         }
         let buffering = status.state == .buffering
         if isBuffering != buffering { isBuffering = buffering }
@@ -389,10 +389,10 @@ extension PlayerController {
     private var currentEntry: Int? { queue.currentIndex.map { queue.entries[$0].id } }
 
     /// Moves the phone's queue on to the entry the receiver plays, without a sound here
-    private func followCast(to entry: Int, at position: Double) {
+    private func followCast(to entry: Int, at position: Double, leaving left: Double?) {
         guard let index = queue.entries.firstIndex(where: { $0.id == entry }) else { return }
-        // The receiver moving past a song counts as finishing it, so its place goes
-        endPlace()
+        // Left where it last got to, so a skip on the TV remote keeps the place and only a real end marks it heard
+        endPlace(at: left)
         guard let track = queue.jump(to: index) else { return }
         let shown = withPickedVersion(track)
         playback.generation += 1

@@ -166,7 +166,7 @@ private struct VolumeControl: View {
             castDrag = nil
             cast.level = value
             cast.muted = false
-            app.player.setCastVolume(cast, committed: true)
+            app.player.setCastVolume(cast)
             return
         }
         if app.muted { app.player.toggleMute() }
