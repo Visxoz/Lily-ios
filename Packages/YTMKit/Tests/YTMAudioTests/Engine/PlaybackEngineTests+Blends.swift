@@ -527,7 +527,8 @@ extension PlaybackEngineTests {
             _ = await before.playback.state(OfflinePlayback.piece)
             try await Task.sleep(for: .milliseconds(1))
         }
-        let (heard, incomingTime) = await before.playback.state { ($0.heard?.item.id, $0.clock.position()) }
+        // The pin itself, without the wall time a loaded runner adds before this reads it
+        let (heard, incomingTime) = await before.playback.state { ($0.heard?.item.id, $0.clock.position(at: 0)) }
         #expect(heard == "two")
         #expect(incomingTime < 0.5, "clock pinned to the incoming's start at crossing, got \(incomingTime)")
     }
