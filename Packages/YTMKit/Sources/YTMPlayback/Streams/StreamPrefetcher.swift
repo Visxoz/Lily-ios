@@ -211,7 +211,7 @@ extension PlayerController {
         artworkPrefetch = nil
         guard let art = wanted else { return }
         let task = Task { [weak self] in
-            _ = await ImagePipeline.shared.image(for: art, pixelEdge: ImagePipeline.playerEdge)
+            await ImagePipeline.shared.prefetchPlayerArtwork(art)
             if !Task.isCancelled { self?.artworkPrefetch = nil }
         }
         artworkPrefetch = (art, task)

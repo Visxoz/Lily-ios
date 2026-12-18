@@ -38,6 +38,8 @@ final class PageModel {
     @ObservationIgnored private var lastScreenKey: ScreenKey?
     /// In-flight off-main sort for large pages, cancelled by newer changes
     @ObservationIgnored private var rearrangeTask: Task<Void, Never>?
+    /// What that sort is for, so asking again for the same one doesn't restart it
+    @ObservationIgnored private var rearrangingKey: ScreenKey?
 
     /// Whether the page stands in for Home's feed until the next visit: the saved feed or the charts, or a feed cut
     /// short by a step that failed.
@@ -256,7 +258,7 @@ final class PageModel {
         in app: AppModel, cachedVersion: UInt64? = nil, cachedAt: Date? = nil, _ change: (inout Page) -> R?
     ) -> R? {
         guard var page = source, let result = change(&page) else { return nil }
-        rearrangeTask?.cancel()
+        cancelRearrange()
         source = page
         sourceVersion &+= 1
         phase = .loaded(onScreen(page, in: app))
@@ -379,8 +381,7 @@ final class PageModel {
     }
 
     private func clear() {
-        rearrangeTask?.cancel()
-        rearrangeTask = nil
+        cancelRearrange()
         phase = .loading
         source = nil
         sourceVersion &+= 1
@@ -397,22 +398,33 @@ final class PageModel {
     /// chosen, not a new page, so the place stays
     func rearrange(in app: AppModel) {
         guard let source, let shown = page else { return }
-        rearrangeTask?.cancel()
-        rearrangeTask = nil
         let key = screenKey(for: sourceVersion, in: app)
+        guard key != rearrangingKey else { return }
+        cancelRearrange()
         guard key != lastScreenKey else { return }
         if Self.wantsOffMain(source, key: key), cachedArranged(for: key) == nil {
             let route = route
             let version = sourceVersion
+            rearrangingKey = key
             rearrangeTask = Task { [weak self] in
                 let result = await offMain { Self.transform(source, route: route, key: key, cached: nil) }
-                guard let self, !Task.isCancelled, sourceVersion == version else { return }
+                // A cancelled one leaves the key alone, as it may be a newer sort's
+                guard let self, !Task.isCancelled else { return }
+                rearrangeTask = nil
+                rearrangingKey = nil
+                guard sourceVersion == version else { return }
                 apply(result, key: key, replacing: page)
             }
             return
         }
         let result = Self.transform(source, route: route, key: key, cached: cachedArranged(for: key))
         apply(result, key: key, replacing: shown)
+    }
+
+    private func cancelRearrange() {
+        rearrangeTask?.cancel()
+        rearrangeTask = nil
+        rearrangingKey = nil
     }
 
     /// Signed in, Home's Speed dial takes in this phone's recent plays heard long enough, as YouTube's seldom has them.
@@ -567,8 +579,7 @@ final class PageModel {
     }
 
     private func show(_ page: Page, for app: AppModel, saved: Bool = false) {
-        rearrangeTask?.cancel()
-        rearrangeTask = nil
+        cancelRearrange()
         source = page
         sourceVersion &+= 1
         phase = .loaded(onScreen(page, in: app))
@@ -579,8 +590,7 @@ final class PageModel {
     private func showAsync(
         _ page: Page, for app: AppModel, generation: Int, pageGeneration: Int, saved: Bool = false
     ) async {
-        rearrangeTask?.cancel()
-        rearrangeTask = nil
+        cancelRearrange()
         let startingVersion = sourceVersion
         // A newer batch may arrive while a long list sorts
         let entry = app.pageCache[route]
