@@ -67,6 +67,8 @@ struct PageSkeleton: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var isWide = false
+    /// Home listed chips before this showed; ones its page brings would pop in at full strength as this fades out.
+    @State private var holdsChips = false
 
     var body: some View {
         ZStack {
@@ -159,9 +161,17 @@ struct PageSkeleton: View {
                         }
                         .padding(.horizontal, Metrics.pagePadding)
                     }
-                    // Room for the live pills laid over the bones, fixed 32 pt pill plus 16 pt vertical padding
-                    if app.isSignedIn, app.showsHomeChips, !app.homeChips.isEmpty {
-                        Color.clear.frame(height: 48)
+                    // Room for the live pills laid over the bones, fixed 32 pt pill plus 16 pt vertical padding;
+                    // pill bones before Home first lists them, as signed in it nearly always does.
+                    if app.isSignedIn, app.showsHomeChips, holdsChips || route == .home {
+                        HStack(spacing: 8) {
+                            if !holdsChips {
+                                ForEach([44, 84, 64, 72, 88], id: \.self) { Bone(width: $0, height: 32, radius: 16) }
+                            }
+                        }
+                        .padding(.horizontal, Metrics.pagePadding)
+                        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48, alignment: .leading)
+                        .clipped()
                     }
                     if route != .home {
                         // A mood's shelves are its own, mostly carousels
@@ -182,13 +192,14 @@ struct PageSkeleton: View {
         .skeleton()
         .overlay(alignment: .topLeading) {
             // Out of the skeleton so the pills stay tappable and steady while a mood loads, as on Windows
-            if route.isHome {
+            if route.isHome, holdsChips {
                 VStack(alignment: .leading, spacing: 0) {
                     Greeting().hidden()
                     HomeChips()
                 }
             }
         }
+        .onAppear { holdsChips = !app.homeChips.isEmpty }
     }
 
     private var isAlbum: Bool {

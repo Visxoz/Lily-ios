@@ -24,7 +24,6 @@ private struct PageBody: View {
     @Environment(\.isBackgrounded) private var isBackgrounded
     @Environment(\.offPage) private var offPage
     @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The app went to the background with the page on screen, so the next visit is a return to the app, not the page.
     @State private var backgrounded = false
     /// Warmed track ID, kept so `PageBody` never observes block lists in `body`
@@ -114,15 +113,14 @@ private struct PageBody: View {
                     .navigationTitle(page.header?.title ?? "")
             case .loaded(let page):
                 PageContent(page: page, route: route, model: model)
-                    // Rising, it reads as arriving rather than switched on.
+                    // A fade in place, so the page settles over its skeleton rather than sliding in under it.
                     .transition(.asymmetric(
-                        insertion: (reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .offset(y: 16)))
-                            .animation(.easeOut(duration: PageContent.arrival)),
+                        insertion: .opacity.animation(.easeOut(duration: PageContent.arrival)),
                         removal: .opacity.animation(.easeOut(duration: 0.16))
                     ))
             }
         }
-        // Still behind the rising page, so nothing shows through the gap it leaves.
+        // Behind the fading page, so nothing shows through as it and the skeleton cross.
         .background { theme.panel.ignoresSafeArea() }
         .animation(.easeOut(duration: 0.3), value: model.page != nil)
         .task(id: Visit(page: app.pageGeneration, foreground: !isBackgrounded)) {
