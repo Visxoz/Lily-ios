@@ -233,6 +233,35 @@ import Testing
         }
     }
 
+    @Test func looksUpTheAlbumARowLeftOut() async throws {
+        func queued(_ byline: String, wrapped: Bool = false) -> String {
+            let song = #"{"playlistPanelVideoRenderer":{"longBylineText":{"runs":[{"text":"Rick Astley"},{"text":" • "},\#(byline)]}}}"#
+            let content = wrapped ? #"{"playlistPanelVideoWrapperRenderer":{"primaryRenderer":\#(song)}}"# : song
+            return #"{"queueDatas":[{"content":\#(content)}]}"#
+        }
+        let link = #"""
+        {"text":"Whenever You Need Somebody","navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_w",
+          "browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}
+        """#
+        let replies = [queued(link), queued(link, wrapped: true), queued(#"{"text":"1.8B views"}"#)]
+        try await withAPI(replies.map { reply($0) }) { api in
+            let id = "lYBUbBu4W08"
+            let plain = try await api.album(ofSong: id)
+            let wrapped = try await api.album(ofSong: id)
+            #expect(plain == AlbumRef(id: "MPREb_w", name: "Whenever You Need Somebody"))
+            #expect(wrapped == plain, "wrapped with its video")
+            await #expect(throws: YTMError.self, "a video names none") { try await api.album(ofSong: id) }
+        }
+    }
+
+    @Test func onlyASongMayHaveAnUnnamedAlbum() {
+        #expect(Track(id: "s", title: "S").mayHaveAlbum)
+        #expect(!Track(id: "v", title: "V", isVideo: true).mayHaveAlbum)
+        #expect(!Track(id: "u", title: "U", isUpload: true).mayHaveAlbum)
+        #expect(!Track(id: "e", title: "E", episode: "").mayHaveAlbum)
+        #expect(Track(id: "v", title: "V", album: AlbumRef(id: "MPREb_w", name: "W"), isVideo: true).mayHaveAlbum)
+    }
+
     private func album(_ credits: [String], duration: String = "3:21", type: String = "OMV") -> String {
         let menu = credits.map {
             #"{"menuNavigationItemRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"\#($0)"}}}}"#

@@ -20,7 +20,7 @@ struct TrackTitle: View {
                         .foregroundStyle(theme.text)
                         .lineLimit(compact ? 1 : 2)
                 }
-                .disabled(track.album == nil)
+                .disabled(!track.mayHaveAlbum)
                 Button { app.openArtist(of: track) } label: {
                     Text(track.artistNames)
                         .scaledFont(compact ? 13 : 16)

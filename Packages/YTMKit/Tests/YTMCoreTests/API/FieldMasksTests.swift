@@ -80,6 +80,7 @@ import Testing
         ("editPlaylistResponse", FieldMasks.editPlaylistResponse),
         ("feedbackResponse", FieldMasks.feedbackResponse),
         ("songLibrary", FieldMasks.songLibrary),
+        ("songAlbum", FieldMasks.songAlbum),
     ]
 
     /// Extracts every balanced `(...)` body immediately following `prefix`

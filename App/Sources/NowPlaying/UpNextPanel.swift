@@ -112,6 +112,7 @@ struct UpNextPanel: View, Equatable {
             Button("Remove from queue") { remove([entry.id]) }
                 .disabled(current)
             TrackDownloadItem(track: entry.item)
+            SourceLinks(track: entry.item)
             LinkItems(link: entry.item.link, title: entry.item.title)
             if let artist = entry.item.artists.first { BlockItem(artist: artist) }
             TrackLibraryMenu(track: entry.item)

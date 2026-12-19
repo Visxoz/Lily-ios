@@ -62,7 +62,7 @@ struct PlayerOptions: View {
         case .pin: PinActionButton(track: track)
         case .bestPart: BestPartButton()
         case .goToArtist: plain(.account, action) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
-        case .goToAlbum: plain(.album, action) { app.openAlbum(of: track) }.disabled(track.album == nil)
+        case .goToAlbum: plain(.album, action) { app.openAlbum(of: track) }.disabled(!track.mayHaveAlbum)
         case .copyLink: plain(.link, action) { app.copyLink(track.link) }
         case .share: plain(.share, action) { app.share(track.link, title: track.title) }
         case .block: BlockActionButton(track: track)

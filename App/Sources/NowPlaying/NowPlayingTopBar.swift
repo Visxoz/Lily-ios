@@ -61,7 +61,7 @@ struct NowPlayingTopBar: View {
                 Button(action.name) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
             }
         case .goToAlbum:
-            if !track.isEpisode { Button(action.name) { app.openAlbum(of: track) }.disabled(track.album == nil) }
+            if !track.isEpisode { Button(action.name) { app.openAlbum(of: track) }.disabled(!track.mayHaveAlbum) }
         case .copyLink: Button(action.name) { app.copyLink(track.link) }
         case .share: Button(action.name) { app.share(track.link, title: track.title) }
         case .block: if let artist = track.artists.first { BlockItem(artist: artist) }

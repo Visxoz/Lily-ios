@@ -101,6 +101,8 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var firstArtistId: String? { artists.lazy.compactMap(\.id).first }
+    /// A song may be on one its row didn't name, videos, uploads and episodes only on one they name
+    public var mayHaveAlbum: Bool { album != nil || !(isVideo || isUpload || isEpisode) }
     public var seconds: Double { Double(duration ?? 0) }
 
     /// Quick with none to match, the usual case, as this runs over whole queues and batches.

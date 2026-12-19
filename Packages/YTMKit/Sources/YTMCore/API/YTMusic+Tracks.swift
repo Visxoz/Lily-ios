@@ -25,6 +25,20 @@ extension YTMusic {
         try await playlistTracks(playlistId, limit: Self.cap(for: playlistId), asOwner: true, whole: true)
     }
 
+    /// Read off the byline YouTube's queue gives the song
+    @concurrent
+    public func album(ofSong videoId: String) async throws -> AlbumRef {
+        let reply = try await innerTube.post(
+            "music/get_queue", body: ["videoIds": [try Self.videoId(videoId)]], authenticated: false, needsVisitorData: false,
+            fieldMask: FieldMasks.songAlbum
+        )
+        let song = Renderers.panelVideo(reply["queueDatas"][0]["content"])
+        guard let album = Renderers.album(song["longBylineText"].runs) else {
+            throw YTMError(.notFound, String(localized: "YouTube has no album for this song."))
+        }
+        return album
+    }
+
     /// Found by title and artists. Uploads, such as slowed or sped-up edits, have none.
     @concurrent
     public func songVersion(of video: Track) async throws -> Track? {

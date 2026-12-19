@@ -157,8 +157,22 @@ extension AppModel {
         if let id = track.firstArtistId { open(.artist(id)) }
     }
 
+    /// Cards and some rows don't name the album, so it's looked up on the tap
     func openAlbum(of track: Track) {
-        if let album = track.album { open(.album(album.id)) }
+        if let album = track.album { return open(.album(album.id)) }
+        func place() -> (AppTab, [Route], AppSheet?, AppSheet?, Bool) {
+            (tab, navigation(for: tab).routes, sheet, nowPlayingSheet, lyricShare == nil)
+        }
+        let start = place()
+        Task {
+            let found = await Result { try await api.album(ofSong: track.id) }
+            // Not over wherever they've gone since
+            guard place() == start else { return }
+            switch found {
+            case .success(let album): open(.album(album.id))
+            case .failure(let error): showToast("\(sentence(for: error))")
+            }
+        }
     }
 
     /// The pasteboard never prompts or fails, so the toast always confirms.

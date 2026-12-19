@@ -689,12 +689,18 @@ enum FieldMasks {
     /// What a feedback token's post answers, for history removals and library toggles
     static let feedbackResponse = "responseContext.serviceTrackingParams,feedbackResponses.isProcessed"
 
-    private static let libraryToggle =
-        "playlistPanelVideoRenderer.menu.menuRenderer.items.toggleMenuServiceItemRenderer(defaultIcon.iconType,isToggled,"
-        + "defaultServiceEndpoint.feedbackEndpoint.feedbackToken,toggledServiceEndpoint.feedbackEndpoint.feedbackToken)"
+    /// One part of a song from `music/get_queue`, plain or wrapped
+    private static func queuedSong(_ part: String) -> String {
+        "queueDatas.content(playlistPanelVideoRenderer.\(part),"
+            + "playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer.\(part))"
+    }
 
-    /// A song's library toggle from `music/get_queue`, plain or wrapped
-    static let songLibrary =
-        "responseContext.serviceTrackingParams,queueDatas.content(\(libraryToggle),"
-        + "playlistPanelVideoWrapperRenderer.primaryRenderer.\(libraryToggle))"
+    /// A song's library toggle
+    static let songLibrary = accountContext + queuedSong(
+        "menu.menuRenderer.items.toggleMenuServiceItemRenderer(defaultIcon.iconType,isToggled,"
+            + "defaultServiceEndpoint.feedbackEndpoint.feedbackToken,toggledServiceEndpoint.feedbackEndpoint.feedbackToken)"
+    )
+
+    /// A song's byline, which links its album
+    static let songAlbum = queuedSong("longBylineText\(textBrowse)")
 }

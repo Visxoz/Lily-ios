@@ -37,7 +37,8 @@ struct PodcastLink: View {
     }
 }
 
-struct TrackLinks: View {
+/// The pages a song came from, shared by rows, song cards and the queue
+struct SourceLinks: View {
     let track: Track
 
     @Environment(AppModel.self) private var app
@@ -49,8 +50,16 @@ struct TrackLinks: View {
             Button("Go to artist") { app.openArtist(of: track) }
                 .disabled(track.firstArtistId == nil)
             Button("Go to album") { app.openAlbum(of: track) }
-                .disabled(track.album == nil)
+                .disabled(!track.mayHaveAlbum)
         }
+    }
+}
+
+struct TrackLinks: View {
+    let track: Track
+
+    var body: some View {
+        SourceLinks(track: track)
         SongInfoItems(track: track)
         LinkItems(link: track.link, title: track.title)
         if let artist = track.artists.first { BlockItem(artist: artist) }
@@ -140,6 +149,7 @@ struct CardMenu: View {
         if let track = card.track {
             ListenedItem(episode: track)
             Button("Save to playlist") { app.addToPlaylist(track) }
+            SourceLinks(track: track)
             SongInfoItems(track: track)
         }
         if let link = card.link { LinkItems(link: link, title: card.title) }
