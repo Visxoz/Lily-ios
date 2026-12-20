@@ -528,6 +528,19 @@ import Testing
         let edited = try JSONDecoder().decode(
             RecentSearches.self, from: Data(#"{"queries":["x","  ","X","y ","a","b","c","d"]}"#.utf8))
         #expect(edited.queries == ["x", "y", "a", "b", "c"], "trimmed, without blanks or repeats, the newest five")
+        #expect(edited.played.isEmpty, "a file from before songs were kept still reads")
+    }
+
+    @Test func searchPlaysKeepTheNewestEightOnceEach() throws {
+        var searches = RecentSearches()
+        for id in 0...9 { searches.recordPlay(Track(id: "\(id)", title: "")) }
+        let moved = searches.recordPlay(Track(id: "5", title: ""))
+        let again = searches.recordPlay(Track(id: "5", title: ""))
+        let episode = searches.recordPlay(Track(id: "show", title: "", episode: "1 hr"))
+        #expect(moved && !again && !episode, "only a song not already first changes the list")
+        #expect(searches.played.map(\.id) == ["5", "9", "8", "7", "6", "4", "3", "2"])
+        let saved = try JSONDecoder().decode(RecentSearches.self, from: JSONEncoder().encode(searches))
+        #expect(saved.played == searches.played)
     }
 }
 

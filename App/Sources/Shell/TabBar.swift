@@ -201,6 +201,6 @@ struct TabBar: View {
 
     /// Not the Duo's, which keeps the system's column, nor over the keyboard
     static func shown(on tab: AppTab, in app: AppModel) -> Bool {
-        !app.hasHinge && !(tab == .search && app.isSearching)
+        !app.hasHinge && !(tab == .search && app.searchKeyboardUp)
     }
 }

@@ -60,8 +60,10 @@ final class AppModel {
     var uploading: UploadBatch?
     /// Counts uploads given time to process, so an upload page on screen loads afresh
     var uploadsSent = 0
-    /// The keyboard is up, so the mini player steps aside rather than ride above it.
+    /// Search's field is in use, its choices over the results, whether or not the keyboard is still up
     var isSearching = false
+    /// Search's keyboard is up, so the mini player and tab bar step aside rather than ride above it
+    var searchKeyboardUp = false
     /// From a quick action, Siri or Shortcuts, empty to open the field alone
     var requestedSearch: String?
     /// The last session is restored, which quick actions and intents wait for

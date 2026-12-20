@@ -34,4 +34,23 @@ struct LocalHistoryTests {
         #expect(restored.tracks == resumed.tracks)
         #expect(restored.skipped == resumed.skipped)
     }
+
+    @Test func searchesBeforeTheReadGoOnTopOfTheFile() async {
+        let folder = URL.temporaryDirectory.appending(path: "searches-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = FileStore(directory: folder)
+        var saved = RecentSearches(queries: ["old"])
+        saved.recordPlay(song("a"))
+        store.save(saved, to: .searches)
+
+        let history = await LocalHistory(store: store)
+        await history.recordSearch("new")
+        await history.recordSearchPlay(song("b"))
+        await history.load()
+        let merged = await history.searches
+        #expect(merged.queries == ["new", "old"])
+        #expect(merged.played.map(\.id) == ["b", "a"])
+        let kept = store.load(RecentSearches.self, from: .searches)
+        #expect(kept?.queries == merged.queries && kept?.played == merged.played)
+    }
 }

@@ -35,9 +35,16 @@ import YTMCore
             let (saved, searches) = await Self.read(store)
             guard let self else { return }
             loading = nil
-            if let searches, self.searches.queries.isEmpty { self.searches = searches }
             guard let saved else { return }
             isLoaded = true
+            // Searches and songs from before the read go on top of the file's, which their saves waited for
+            let early = self.searches
+            if var merged = searches {
+                for query in early.queries.reversed() { merged.record(query) }
+                for track in early.played.reversed() { merged.recordPlay(track) }
+                self.searches = merged
+            }
+            if !early.queries.isEmpty || !early.played.isEmpty { saveSearches() }
             // Plays made while the file was locked come first, including their heard state.
             if !saved.tracks.isEmpty {
                 let recorded = Set(history.tracks.map(\.id))
@@ -64,12 +71,22 @@ import YTMCore
 
     public func recordSearch(_ query: String) {
         searches.record(query)
-        store.save(searches, to: .searches)
+        saveSearches()
+    }
+
+    public func recordSearchPlay(_ track: Track) {
+        // A song tapped again is already first, so nothing is written
+        if searches.recordPlay(track) { saveSearches() }
     }
 
     public func removeSearch(_ query: String) {
         searches.remove(query)
-        store.save(searches, to: .searches)
+        saveSearches()
+    }
+
+    /// Not before the file is read, or a search made at launch would save over the ones in it
+    private func saveSearches() {
+        if isLoaded { store.save(searches, to: .searches) }
     }
 
     /// Writes plays still waiting, as when the app leaves the foreground.

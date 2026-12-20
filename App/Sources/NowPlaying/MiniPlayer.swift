@@ -116,7 +116,7 @@ struct MiniPlayer: View {
     }
 
     static func shown(on tab: AppTab, in app: AppModel) -> Bool {
-        app.hasCurrent && !(tab == .search && app.isSearching)
+        app.hasCurrent && !(tab == .search && app.searchKeyboardUp)
     }
 }
 

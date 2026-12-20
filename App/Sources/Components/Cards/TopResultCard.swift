@@ -6,12 +6,13 @@ struct TopResultCard: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.fromSearch) private var fromSearch
     @State private var backdrop: PageBackdrop?
 
     var body: some View {
         let edge = Metrics.topResultEdge
         let shape = RoundedRectangle(cornerRadius: 14)
-        Button { app.activate(card) } label: {
+        Button { start(app.activate) } label: {
             HStack(spacing: 0) {
                 // A cover runs to the card's edge; an artist's face stays whole in a circle
                 ArtworkView(
@@ -50,7 +51,7 @@ struct TopResultCard: View {
         }
         .buttonStyle(PressScale(scale: 0.98))
         .overlay(alignment: .bottomTrailing) {
-            PlayButton(size: 46, glass: true) { app.play(card) }
+            PlayButton(size: 46, glass: true) { start(app.play) }
                 .padding(12)
         }
         .contextMenu { CardMenu(card: card) }
@@ -64,5 +65,11 @@ struct TopResultCard: View {
             let found = await ArtworkColours.backdrop(url: url, pixelEdge: ImagePipeline.cardEdge)
             if !Task.isCancelled { backdrop = found }
         }
+    }
+
+    /// A song started here joins the ones Search's landing lists
+    private func start(_ action: (Card) -> Void) {
+        if fromSearch, let track = card.track { app.history.recordSearchPlay(track) }
+        action(card)
     }
 }

@@ -6,6 +6,8 @@ struct SearchField: View {
     @Binding var query: String
     @Binding var isSearching: Bool
     var focusRequests = 0
+    /// Told as the keyboard comes and goes, which `isSearching` outlasts
+    var keyboard: (Bool) -> Void = { _ in }
     var submit: () -> Void = {}
 
     @Environment(\.theme) private var theme
@@ -40,7 +42,10 @@ struct SearchField: View {
         .onTapGesture { focused = true }
         .glassEffect(.regular.interactive(), in: Capsule())
         // Only focus starts a search: the keyboard going, as a scroll or a sheet sends it, leaves the search open.
-        .onChange(of: focused) { if $1 { isSearching = true } }
+        .onChange(of: focused) {
+            keyboard($1)
+            if $1 { isSearching = true }
+        }
         .onChange(of: isSearching) { focused = $1 }
         .onChange(of: focusRequests) { focused = true }
     }

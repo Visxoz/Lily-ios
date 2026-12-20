@@ -13,6 +13,7 @@ struct SectionRows: View {
     /// Set on the Library page alone, whose previews the layout may cut short
     @Environment(\.sortedList) private var preview
     @Environment(\.restOfList) private var rest
+    @Environment(\.fromSearch) private var fromSearch
     /// Holds the latest section and pending batches so new batches never re-diff visible rows
     @State private var playBox = SectionPlayBox()
 
@@ -25,7 +26,7 @@ struct SectionRows: View {
         }
         switch section {
         case .tracks(let tracks):
-            let _ = playBox.update(section: tracks, rest: rest)
+            let _ = playBox.update(section: tracks, rest: rest, fromSearch: fromSearch)
             if tracks.title.isEmpty {
                 TrackColumns()
                     .padding(.horizontal, Metrics.pagePadding)
@@ -110,14 +111,18 @@ extension LibraryLayout {
 private final class SectionPlayBox {
     var section: TrackSection?
     var rest: PageModel.Remainder?
+    var fromSearch = false
 
-    func update(section: TrackSection, rest: PageModel.Remainder?) {
+    func update(section: TrackSection, rest: PageModel.Remainder?, fromSearch: Bool) {
         self.section = section
         self.rest = rest
+        self.fromSearch = fromSearch
     }
 
     func play(at index: Int, in app: AppModel) {
         guard let section else { return }
+        // Search's landing lists the songs its results started
+        if fromSearch, section.tracks.indices.contains(index) { app.history.recordSearchPlay(section.tracks[index]) }
         app.player.play(section, at: index, rest: rest?.page, hidingListened: rest?.hidesListened == true, read: rest?.read)
     }
 }
@@ -151,4 +156,6 @@ private struct SectionTrack: View, Equatable {
 extension EnvironmentValues {
     /// The partly loaded page a list's first section leads, so a row tap queues the batches still to come
     @Entry var restOfList: PageModel.Remainder?
+    /// Search's results, whose songs played are kept for its landing
+    @Entry var fromSearch = false
 }
