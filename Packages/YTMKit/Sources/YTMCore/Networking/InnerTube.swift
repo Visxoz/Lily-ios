@@ -27,7 +27,9 @@ final class InnerTube: Sendable {
 
     let auth: GoogleAuth
     private let store: FileStore
-    private let session: URLSession
+    private let custom: URLSession?
+    /// Made at the first request, never before: making it reads the proxy, locked until the phone's first unlock
+    private var session: URLSession { custom ?? HTTP.api }
     private let visitor: VisitorData
     private let refusals = Refusals()
     private let localeState = Mutex<ContentLocale?>(nil)
@@ -49,12 +51,12 @@ final class InnerTube: Sendable {
 
     static let consentCookie = "SOCS=CAISAiAD"
 
-    init(auth: GoogleAuth, store: FileStore, session: URLSession = HTTP.api) {
+    init(auth: GoogleAuth, store: FileStore, session: URLSession? = nil) {
         self.auth = auth
         self.store = store
-        self.session = session
+        custom = session
         visitor = VisitorData(store: store) { allowsConstrained in
-            try await VisitorData.request(store: store, allowsConstrained: allowsConstrained, session: session)
+            try await VisitorData.request(store: store, allowsConstrained: allowsConstrained, session: session ?? HTTP.api)
         }
     }
 
@@ -174,7 +176,7 @@ final class InnerTube: Sendable {
             await visitor.adoptIfMissing(json["responseContext", "visitorData"].string, generation: visitorGeneration)
         }
         // Only once YouTube's answered, so an offline launch can't use up the day's check, fake sessions are tests
-        if client.id == ClientProfile.webRemix.id, session === HTTP.api { RemixVersion.checkIfDue(store: store) }
+        if client.id == ClientProfile.webRemix.id, custom == nil { RemixVersion.checkIfDue(store: store) }
         return json
     }
 

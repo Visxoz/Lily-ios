@@ -21,10 +21,10 @@ public final class YTMusic: Sendable {
     public let pages: PageStore
 
     public convenience init(auth: GoogleAuth = .shared, store: FileStore = .shared, pages: PageStore = .shared) {
-        self.init(auth: auth, store: store, pages: pages, session: HTTP.api)
+        self.init(auth: auth, store: store, pages: pages, session: nil)
     }
 
-    init(auth: GoogleAuth, store: FileStore, pages: PageStore, session: URLSession) {
+    init(auth: GoogleAuth, store: FileStore, pages: PageStore, session: URLSession?) {
         self.auth = auth
         self.store = store
         self.pages = pages
