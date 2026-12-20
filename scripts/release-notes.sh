@@ -71,9 +71,10 @@ fi
 
 ios=$(grep -m 1 -oE 'IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+' Lily.xcodeproj/project.pbxproj | cut -d' ' -f3 | sed 's/\.0$//')
 source_url=https://github.com/$repo/releases/latest/download/source.json
-redirect=https://intradeus.github.io/http-protocol-redirector?r=
+# GitHub strips a store's own scheme from a link, so each button opens a page of the repo's site that holds it.
+pages=https://${(L)repo%%/*}.github.io/${repo#*/}/add
 button() {
-  printf '<a href="%s%s"><img src="%s/add-%s.svg" width="230" alt="Add to %s"></a>' "$redirect" "$3" "$assets" "$1" "$2"
+  printf '<a href="%s/%s.html"><img src="%s/add-%s.svg" width="230" alt="Add to %s"></a>' "$pages" "$1" "$assets" "$1" "$2"
 }
 
 printf '## Install\n\n**iPhone** (iOS %s or later). ' "$ios"
@@ -86,7 +87,7 @@ fi
 cat <<EOF
  Lily's source to AltStore, SideStore, Zeus or Feather on your iPhone, then install Lily from it:
 
-<p align="center">$(button altstore AltStore "altstore://source?url=$source_url")&nbsp;&nbsp;$(button sidestore SideStore "sidestore://source?url=$source_url")<br>$(button zeus Zeus "zeus://source?url=$source_url")&nbsp;&nbsp;$(button feather Feather "feather://source/$source_url")</p>
+<p align="center">$(button altstore AltStore)&nbsp;&nbsp;$(button sidestore SideStore)<br>$(button zeus Zeus)&nbsp;&nbsp;$(button feather Feather)</p>
 
 If a button does nothing, paste \`$source_url\` in the **Sources** tab. Or download \`Lily.ipa\` below and open it with any of the four, though updates only come through the source.
 

@@ -12,9 +12,9 @@
 
 <br>
 
-<a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-altstore.svg" width="300" alt="Add to AltStore"></a>&nbsp;&nbsp;<a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-sidestore.svg" width="300" alt="Add to SideStore"></a>
+<a href="https://visxoz.github.io/Lily-ios/add/altstore.html"><img src="docs/add-altstore.svg" width="300" alt="Add to AltStore"></a>&nbsp;&nbsp;<a href="https://visxoz.github.io/Lily-ios/add/sidestore.html"><img src="docs/add-sidestore.svg" width="300" alt="Add to SideStore"></a>
 <br>
-<a href="https://intradeus.github.io/http-protocol-redirector?r=zeus://source?url=https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-zeus.svg" width="300" alt="Add to Zeus"></a>&nbsp;&nbsp;<a href="https://intradeus.github.io/http-protocol-redirector?r=feather://source/https://github.com/Visxoz/Lily-ios/releases/latest/download/source.json"><img src="docs/add-feather.svg" width="300" alt="Add to Feather"></a>
+<a href="https://visxoz.github.io/Lily-ios/add/zeus.html"><img src="docs/add-zeus.svg" width="300" alt="Add to Zeus"></a>&nbsp;&nbsp;<a href="https://visxoz.github.io/Lily-ios/add/feather.html"><img src="docs/add-feather.svg" width="300" alt="Add to Feather"></a>
 <br>
 <a href="https://github.com/Visxoz/Lily-ios/releases/latest"><img src="docs/get-github.svg" width="300" alt="Download the IPA from GitHub"></a>
 
