@@ -85,13 +85,15 @@ struct NowPlayingScreen: View {
         .onAppear { app.nowPlayingShown = true }
         .onDisappear {
             app.nowPlayingShown = false
+            app.lyricsShown = false
             app.player.showsLyrics = false
             app.player.setNowPlayingVisible(false)
         }
         // Only the artwork page in pager layout shows tall motion, keeping lyrics, queue and Duo from fetching `.tall` clips
         .onChange(of: showsTallMotion && page == .artwork && !isBackgrounded, initial: true) { app.player.setNowPlayingVisible($1) }
         // Here, as folding swaps lyrics views in no set order, off once locked as the screen stays up
-        .onChange(of: lyricsShown && !isBackgrounded, initial: true) { app.player.showsLyrics = $1 }
+        .onChange(of: (lyricsShown || peekShown) && !isBackgrounded, initial: true) { app.player.showsLyrics = $1 }
+        .onChange(of: lyricsShown, initial: true) { app.lyricsShown = $1 }
         .modifier(FoldToScrub(isSideBySide: layout == .sideBySide))
     }
 
@@ -100,8 +102,13 @@ struct NowPlayingScreen: View {
         return sizeClass == .regular && shape.isStood ? .stand : .pager
     }
 
+    /// A regular width only once measured, as it may yet turn out side by side or stood
+    private var isPager: Bool {
+        layout == .pager && (shape.measured || sizeClass == .compact)
+    }
+
     private var showsTallMotion: Bool {
-        layout == .pager && (shape.measured || sizeClass == .compact) && !reduceMotion
+        isPager && !reduceMotion
     }
 
     /// The player's, from its first frame, so the screen opens laid out for it, on a regular width only once measured,
@@ -118,11 +125,21 @@ struct NowPlayingScreen: View {
         tab == .lyrics && (layout != .pager || page == .panel)
     }
 
+    /// Only the pager has the line under the title, the wider layouts have room for the lyrics themselves
+    private var peeks: Bool {
+        isPager && app.lyricPeek
+    }
+
+    /// Not `== .artwork`, as the page is nil mid-swipe and the lyrics would load twice
+    private var peekShown: Bool {
+        peeks && page != .panel
+    }
+
     private func pager(_ track: Track) -> some View {
         ScrollView {
             VStack(spacing: 0) {
                 // Each page hidden from VoiceOver while off screen, so it reads one set of controls.
-                ArtworkPageView(track: track, moves: false, stillHidden: tallMotionShown, open: show)
+                ArtworkPageView(track: track, moves: false, stillHidden: tallMotionShown, peeks: peeks, open: show)
                     .equatable()
                     .containerRelativeFrame(.vertical)
                     .accessibilityHidden(page != .artwork)
@@ -154,7 +171,7 @@ struct NowPlayingScreen: View {
     @available(iOS 27.1, *)
     private func sideBySide(_ track: Track) -> some View {
         ArrangementView {
-            ArtworkPageView(track: track, moves: true, stillHidden: false, open: select)
+            ArtworkPageView(track: track, moves: true, stillHidden: false, peeks: false, open: select)
                 .equatable()
         } secondary: {
             SidePanel(tab: tab, isShown: true, select: select, close: nil)
@@ -181,7 +198,7 @@ struct NowPlayingScreen: View {
                 VStack(spacing: 0) {
                     NowPlayingTopBar(track: track, open: standSelect)
                     Spacer(minLength: 0)
-                    NowPlayingControls(track: track, open: standSelect)
+                    NowPlayingControls(track: track, peeks: false, open: standSelect)
                 }
             }
         }
@@ -268,10 +285,11 @@ private struct ArtworkPageView: View, Equatable {
     let track: Track
     let moves: Bool
     let stillHidden: Bool
+    let peeks: Bool
     let open: (PanelTab) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.track == rhs.track && lhs.moves == rhs.moves && lhs.stillHidden == rhs.stillHidden
+        lhs.track == rhs.track && lhs.moves == rhs.moves && lhs.stillHidden == rhs.stillHidden && lhs.peeks == rhs.peeks
     }
 
     var body: some View {
@@ -280,20 +298,31 @@ private struct ArtworkPageView: View, Equatable {
                 .accessibilityAction(named: "Up next") { open(.upNext) }
                 .padding(.vertical, 12)
                 .padding(.horizontal, NowPlayingScreen.padding)
-            NowPlayingControls(track: track, open: open)
+            NowPlayingControls(track: track, peeks: peeks, open: open)
+                // Sized first, or the stack offers them half the page and a long title loses its second line
+                .layoutPriority(1)
         }
     }
 }
 
 private struct NowPlayingControls: View {
     let track: Track
+    let peeks: Bool
     let open: (PanelTab) -> Void
 
     var body: some View {
+        // An episode has chapters instead
+        let showsPeek = peeks && !track.isEpisode
         VStack(spacing: 0) {
             TrackTitle(track: track, compact: false)
+            if showsPeek {
+                // By song, so the last one's line never shows over this one's lyrics
+                LyricPeek { open(.lyrics) }
+                    .id(track.id)
+            }
             Scrubber()
-                .padding(.top, 12)
+                // The line's row already keeps it clear of the title
+                .padding(.top, showsPeek ? 4 : 12)
             TransportControls()
             PlayerOptions(track: track, open: open)
         }

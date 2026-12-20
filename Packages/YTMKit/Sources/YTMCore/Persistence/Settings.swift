@@ -103,6 +103,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var lyricsOffsetTenths = 0
     /// Censored words filled in from another lyrics site that has the same lines
     public var fillCensoredLyrics = true
+    /// The line being sung, under the title on Now Playing
+    public var lyricPeek = true
     /// The account has been served Premium formats, so songs without them (music videos) never mark it as not Premium.
     public var premiumAccount = false
     /// The account was taken as without Premium: songs start on the free stream while a background check confirms it.
@@ -418,6 +420,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&lyricsRomanisation, .lyricsRomanisation)
         file.read(&lyricsOffsetTenths, .lyricsOffsetTenths) { (-LyricsPick.maxTenths...LyricsPick.maxTenths).contains($0) }
         file.read(&fillCensoredLyrics, .fillCensoredLyrics)
+        file.read(&lyricPeek, .lyricPeek)
         file.read(&premiumAccount, .premiumAccount)
         file.read(&noPremium, .noPremium)
         file.read(&downloadQuality, .downloadQuality)

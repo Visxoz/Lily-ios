@@ -46,6 +46,8 @@ final class AppModel {
     private(set) var nowPlayingOpening = false
     /// Now Playing is on screen or still zooming away, while pages fill past their edges (`PastEdges`).
     var nowPlayingShown = false
+    /// The whole lyrics are on screen, not just the line under the title, for `KeepScreenOn`
+    var lyricsShown = false
     /// Replay Story is covering the tabs, so their clocks rest behind it
     var storyShown = false
     /// iPhone Duo, which Settings offers fold to scrub on.
@@ -158,6 +160,7 @@ final class AppModel {
     private(set) var muted = Settings().muted
     private(set) var lyricsRomanisation = Settings().lyricsRomanisation
     private(set) var lyricsTranslation = Settings().lyricsTranslation
+    private(set) var lyricPeek = Settings().lyricPeek
     private(set) var youtubeHistory = Settings().youtubeHistory
     private(set) var showsHomeChips = Settings().showsHomeChips
     private(set) var shuffle = Settings().shuffle
@@ -480,6 +483,7 @@ final class AppModel {
                 muted: s.muted,
                 lyricsRomanisation: s.lyricsRomanisation,
                 lyricsTranslation: s.lyricsTranslation,
+                lyricPeek: s.lyricPeek,
                 youtubeHistory: s.youtubeHistory,
                 showsHomeChips: s.showsHomeChips,
                 shuffle: s.shuffle,
@@ -556,6 +560,7 @@ final class AppModel {
             if next.muted != muted { muted = next.muted }
             if next.lyricsRomanisation != lyricsRomanisation { lyricsRomanisation = next.lyricsRomanisation }
             if next.lyricsTranslation != lyricsTranslation { lyricsTranslation = next.lyricsTranslation }
+            if next.lyricPeek != lyricPeek { lyricPeek = next.lyricPeek }
             if next.youtubeHistory != youtubeHistory { youtubeHistory = next.youtubeHistory }
             if next.showsHomeChips != showsHomeChips { showsHomeChips = next.showsHomeChips }
             if next.shuffle != shuffle { shuffle = next.shuffle }
@@ -1039,6 +1044,7 @@ private nonisolated struct MirroredSettings: Equatable, Sendable {
     let muted: Bool
     let lyricsRomanisation: Bool
     let lyricsTranslation: LyricsTranslation
+    let lyricPeek: Bool
     let youtubeHistory: Bool
     let showsHomeChips: Bool
     let shuffle: ShuffleMode

@@ -30,6 +30,11 @@ struct LyricsRows: View {
                 detail: "Fills in words shown with asterisks, such as f**k, from another lyrics site with the same lines.",
                 isOn: $settings.value.fillCensoredLyrics
             )
+            ToggleRow(
+                label: "Show the current lyric",
+                detail: "Shows the line being sung under the song's title. Tap it to open the lyrics.",
+                isOn: $settings.value.lyricPeek
+            )
         }
     }
 }

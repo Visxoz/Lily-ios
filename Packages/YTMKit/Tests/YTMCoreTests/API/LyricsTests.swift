@@ -106,6 +106,17 @@ import Testing
         #expect(timedLines(["", "♪"], [0, 4]).sung == nil)
     }
 
+    @Test func peeksAtTheLineSungOrANoteThroughABreak() {
+        let timed = timedLines(["One", "♪", "Two"], [1, 2, 3])
+        #expect(timed.peekLine(at: 0, translations: []) == "One" && timed.peekLine(at: 2, translations: []) == "Two")
+        #expect(timed.peekLine(at: nil, translations: []) == "♪" && timed.peekLine(at: 1, translations: []) == "♪", "before the first, and a break")
+        #expect(timed.peekLine(at: 3, translations: []) == "♪", "another song's index")
+        #expect(Lyrics(lines: ["One"]).peekLine(at: 0, translations: []) == nil, "untimed")
+        #expect(timed.peekLine(at: 0, translations: ["Un", "", ""]) == "Un")
+        #expect(timed.peekLine(at: 2, translations: ["Un", "", ""]) == "Two", "a line left untranslated")
+        #expect(timed.peekLine(at: 2, translations: ["Un"]) == "Two", "another song's translations")
+    }
+
     @Test func readsSyncedLinesWithTheirStarts() throws {
         let json = try timed(#"""
             {"lyricLine":"One","cueRange":{"startTimeMilliseconds":"1500","endTimeMilliseconds":"3000","metadata":{"id":"1"}}},

@@ -153,6 +153,7 @@ import Testing
         #expect(try settings(#"{"lyricsOffsetTenths": -50, "fillCensoredLyrics": false}"#).lyricsOffsetTenths == -50)
         #expect(try settings(#"{"lyricsOffsetTenths": 51}"#).lyricsOffsetTenths == 0, "past the limit")
         #expect(try !settings(#"{"fillCensoredLyrics": false}"#).fillCensoredLyrics)
+        #expect(try Settings().lyricPeek && !settings(#"{"lyricPeek": false}"#).lyricPeek)
     }
 
     @Test func keepsTheBalanceWithinTheSides() throws {

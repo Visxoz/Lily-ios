@@ -15,8 +15,8 @@ struct KeepScreenOn: ViewModifier {
         guard scenePhase == .active, app.player.isPlaying, !app.player.savingPower, app.nowPlayingShown else { return false }
         return switch app.keepScreenOn {
         case .never: false
-        case .player: !app.player.showsLyrics
-        case .lyrics: app.player.showsLyrics
+        case .player: !app.lyricsShown
+        case .lyrics: app.lyricsShown
         case .both: true
         }
     }

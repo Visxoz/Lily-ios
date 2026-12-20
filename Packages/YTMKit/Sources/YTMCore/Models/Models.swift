@@ -353,6 +353,18 @@ public struct Lyrics: Codable, Hashable, Sendable {
         lineIndex(at: time - offset + 0.001)
     }
 
+    /// Stands in for a line through a break in the singing
+    public static let breakNote = "♪"
+
+    /// The line to show on its own at `index`, from `translations` where they have it, a note through a break.
+    /// Nil if untimed.
+    public func peekLine(at index: Int?, translations: [String]) -> String? {
+        guard isSynced else { return nil }
+        guard let index, lines.indices.contains(index), !Self.isBreak(lines[index]) else { return Self.breakNote }
+        let translation = translations.indices.contains(index) ? translations[index] : ""
+        return translation.isEmpty ? lines[index] : translation
+    }
+
     /// A blank or ♪ line, a break in the singing
     public static func isBreak(_ line: String) -> Bool {
         !line.unicodeScalars.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil }
