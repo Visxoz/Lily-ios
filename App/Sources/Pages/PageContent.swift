@@ -27,7 +27,7 @@ struct PageContent: View {
     /// The page awaits a further step; set after each change, so the change still reads the page before it.
     @State private var stepDue = false
     /// Typed in the search field, which narrows the loaded rows
-    @State private var query = ""
+    @Environment(\.rowQuery) private var query
     @State private var rowSearch: RowSearch?
     /// Nil while nothing is searched
     @State private var matches: RowMatches?
@@ -128,7 +128,6 @@ struct PageContent: View {
             }
         }
         .modifier(Refresh(model: model))
-        .modifier(RowSearchField(query: $query, enabled: route.searchesRows))
         // Initial too, so a model outliving its view never keeps draining for a cleared field
         .onChange(of: query.isEmpty, initial: true) { _, empty in
             model?.searching = !empty
@@ -558,17 +557,34 @@ private struct Refresh: ViewModifier {
     }
 }
 
-/// On Library's pages and playlists alone, so no other page's bar changes
-private struct RowSearchField: ViewModifier {
-    @Binding var query: String
-    let enabled: Bool
+extension EnvironmentValues {
+    /// What's typed in the page's search field
+    @Entry var rowQuery = ""
+}
+
+/// On Library's pages and playlists alone. Goes outside a page's loading, so the field's there from the start
+struct RowSearchField: ViewModifier {
+    let route: Route
+    /// Off until there are rows to search, with no change in looks
+    var enabled = true
+
+    @State private var query = ""
+    @State private var isSearching = false
 
     func body(content: Content) -> some View {
-        if enabled {
-            // In the bar, clear of the tab bar and mini player at the foot
+        if route.searchesRows {
             content
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+                .environment(\.rowQuery, query)
                 .scrollDismissesKeyboard(.immediately)
+                // Our own field, as iOS drops the glass off `searchable` ones while going between two pages with them
+                .safeAreaBar(edge: .top) {
+                    SearchField(prompt: "Search", query: $query, isSearching: $isSearching)
+                        .allowsHitTesting(enabled)
+                        .accessibilityHidden(!enabled)
+                        .padding(.horizontal, Metrics.pagePadding)
+                        .padding(.bottom, 8)
+                }
+                .onChange(of: isSearching) { if !$1 { query = "" } }
         } else {
             content
         }

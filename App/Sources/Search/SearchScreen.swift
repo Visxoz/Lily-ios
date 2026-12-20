@@ -68,7 +68,10 @@ struct SearchScreen: View {
             VStack(spacing: 0) {
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
-                        SearchField(query: $query, isSearching: $app.isSearching, focusRequests: focusRequests) { search(query) }
+                        SearchField(
+                            prompt: "What do you want to play?", query: $query, isSearching: $app.isSearching,
+                            focusRequests: focusRequests
+                        ) { search(query) }
                         // An iPad's rail has it
                         if !TabBar.isRail(sizeClass) { AccountButton(inline: true) }
                     }
@@ -166,48 +169,6 @@ private struct SearchResultsLayer: View, Equatable {
             .environment(\.offPage, offPage || hidden)
             // Covered by the choices while searching, so VoiceOver skips it
             .accessibilityHidden(hidden)
-    }
-}
-
-private struct SearchField: View {
-    @Binding var query: String
-    @Binding var isSearching: Bool
-    let focusRequests: Int
-    let submit: () -> Void
-
-    @Environment(\.theme) private var theme
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            IconView(icon: .search, size: 17, colour: theme.textSecondary)
-            TextField("What do you want to play?", text: $query)
-                .scaledFont(17)
-                .foregroundStyle(theme.text)
-                .focused($focused)
-                .submitLabel(.search)
-                .onSubmit(submit)
-                .accessibilityAddTraits(.isSearchField)
-                .accessibilityAction(.escape) { isSearching = false }
-            if isSearching {
-                // Clears the text first, as the system's field does, then ends the search.
-                IconButton(icon: .close, size: 44, iconSize: 15) {
-                    if query.isEmpty { isSearching = false } else { query = "" }
-                }
-                .accessibilityLabel(query.isEmpty ? "Cancel" : "Clear text")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, isSearching ? 0 : 14)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        // The whole capsule focuses the field, not only its line of text.
-        .contentShape(Capsule())
-        .onTapGesture { focused = true }
-        .glassEffect(.regular.interactive(), in: Capsule())
-        // Only focus starts a search: the keyboard going, as a scroll or a sheet sends it, leaves the search open.
-        .onChange(of: focused) { if $1 { isSearching = true } }
-        .onChange(of: isSearching) { focused = $1 }
-        .onChange(of: focusRequests) { focused = true }
     }
 }
 

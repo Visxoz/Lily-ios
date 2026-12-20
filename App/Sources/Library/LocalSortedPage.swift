@@ -52,6 +52,7 @@ struct LocalSortedPage: View {
         let sort = saved?.clamped(to: sorts)
         let big = count > PageModel.offMainThreshold
         PageContent(page: shown(sort, big: big), route: route)
+            .modifier(RowSearchField(route: route))
             .toolbar {
                 if canSort, let id = route.listID {
                     ToolbarItem(placement: .topBarTrailing) {

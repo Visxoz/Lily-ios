@@ -24,6 +24,7 @@ private struct LocalHistoryScreen: View {
         Group {
             if let page {
                 PageContent(page: page, route: .history)
+                    .modifier(RowSearchField(route: .history))
             } else {
                 PageStatus(phase: .empty("Songs you play will show up here."), tint: Theme.routeTint(.history))
             }

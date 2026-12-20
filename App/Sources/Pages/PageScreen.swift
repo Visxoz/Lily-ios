@@ -123,6 +123,7 @@ private struct PageBody: View {
         // Behind the fading page, so nothing shows through as it and the skeleton cross.
         .background { theme.panel.ignoresSafeArea() }
         .animation(.easeOut(duration: 0.3), value: model.page != nil)
+        .modifier(RowSearchField(route: route, enabled: model.page.map { !isEmptyUploads($0) } ?? false))
         .task(id: Visit(page: app.pageGeneration, foreground: !isBackgrounded)) {
             guard !isBackgrounded else {
                 backgrounded = true
