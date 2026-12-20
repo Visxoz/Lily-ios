@@ -251,7 +251,7 @@ final class MP4Demuxer: PacketSource {
         guard AudioFormatGetPropertyInfo(kAudioFormatProperty_FormatList, infoSize, &info, &size) == noErr else {
             throw AudioFailure.unsupported
         }
-        var items = [AudioFormatListItem](repeating: AudioFormatListItem(), count: max(Int(size) / MemoryLayout<AudioFormatListItem>.size, 1))
+        var items = [AudioFormatListItem](repeating: AudioFormatListItem(), count: max(Int(size) / MemoryLayout<AudioFormatListItem>.stride, 1))
         guard AudioFormatGetProperty(kAudioFormatProperty_FormatList, infoSize, &info, &size, &items) == noErr,
               let first = items.first, first.mASBD.mFormatID != 0 else { throw AudioFailure.unsupported }
         return first.mASBD

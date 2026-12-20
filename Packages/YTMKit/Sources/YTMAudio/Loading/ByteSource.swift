@@ -396,7 +396,7 @@ final class RangeDelegate: NSObject, URLSessionDataDelegate, Sendable {
         guard let url = request.url, url.scheme?.lowercased() == "https",
               url.user == nil, url.password == nil, url.port == nil || url.port == 443,
               let host = url.host()?.lowercased(), let domain,
-              host == domain || host.hasSuffix("." + domain) else { return nil }
+              !host.hasPrefix("."), host == domain || host.hasSuffix("." + domain) else { return nil }
         var next = request
         let base: URL?
         if queryRanged {
