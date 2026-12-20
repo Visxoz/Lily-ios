@@ -112,6 +112,11 @@ package enum HTTP {
         return hosts.contains(host)
     }
 
+    /// A stream's own URL, which only Google's video hosts serve
+    static func isStream(_ url: URL) -> Bool {
+        plainHost(of: url, scheme: httpsScheme).map { HostAllowlist.isHost($0, within: "googlevideo.com") } ?? false
+    }
+
     /// WebSocket connections go only to Discord's gateway over TLS on the standard port
     static func isAllowedSocket(_ url: URL) -> Bool {
         plainHost(of: url, scheme: wssScheme).map { HostAllowlist.isHost($0, within: "discord.gg") } ?? false
@@ -126,17 +131,22 @@ package enum HTTP {
     private static let credentialHeaders = ["Authorization", "Cookie", "X-Tidal-Token", "X-Goog-Visitor-Id"]
 
     /// Public artwork can hop between CDNs, but a signed request or one with a body stays on its own host
-    static func allowedRedirect(_ request: URLRequest, from original: URLRequest?, allowing extra: String? = nil) -> URLRequest? {
+    /// `sameHost` keeps even an anonymous read there, for a script the app runs
+    static func allowedRedirect(
+        _ request: URLRequest, from original: URLRequest?, allowing extra: String? = nil, sameHost: Bool = false
+    ) -> URLRequest? {
         guard let original, let source = original.url?.host(), let target = request.url,
               let targetHost = target.host(), isAllowed(target, allowing: extra)
         else { return nil }
+        let crosses = !isSameHost(source, targetHost)
+        guard !(sameHost && crosses) else { return nil }
         func isAnonymousRead(_ hop: URLRequest) -> Bool {
             guard hop.httpMethod == "GET" || hop.httpMethod == "HEAD", hop.httpBody == nil, hop.httpBodyStream == nil
             else { return false }
             return credentialHeaders.allSatisfy { hop.value(forHTTPHeaderField: $0) == nil }
         }
         var next = request
-        if !isSameHost(source, targetHost) {
+        if crosses {
             guard isAnonymousRead(original), isAnonymousRead(request) else { return nil }
             next.setValue(nil, forHTTPHeaderField: "Referer")
         }
@@ -328,7 +338,7 @@ package enum HTTP {
 
 /// The audio engine can't import YTMCore, so the player checks each stream URL, refreshed ones too, here.
 public enum HostAllowlist {
-    public static func allows(_ url: URL) -> Bool { HTTP.isAllowed(url) }
+    public static func allows(_ url: URL) -> Bool { HTTP.isStream(url) }
 
     /// `host` is `domain` or one of its subdomains, whatever the case of either.
     public static func isHost(_ host: some StringProtocol, within domain: String) -> Bool {

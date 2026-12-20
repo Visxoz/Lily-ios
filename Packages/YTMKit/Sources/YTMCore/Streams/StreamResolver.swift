@@ -305,7 +305,7 @@ struct StreamResolver: Sendable {
             bestAudio(response.formats, maxKbps: maxKbps, keep: { $0.url != nil })
         }
         guard let format = chosen,
-              let url = format.url.flatMap(URL.init(string:)), HTTP.isAllowed(url)
+              let url = format.url.flatMap(URL.init(string:)), HTTP.isStream(url)
         else { throw noAudio }
         return makeStream(format, url: url, userAgent: userAgent, response: response, isPremium: false)
     }

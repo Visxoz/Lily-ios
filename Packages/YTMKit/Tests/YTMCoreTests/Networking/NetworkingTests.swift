@@ -90,6 +90,20 @@ import zlib
         let ghTo = URLRequest(url: try #require(URL(string: "https://raw.githubusercontent.com/a/b/main/2.txt")))
         #expect(HTTP.allowedRedirect(ghTo, from: ghFrom) == nil)
         #expect(HTTP.allowedRedirect(ghTo, from: ghFrom, allowing: HTTP.githubFiles)?.url == ghTo.url)
+
+        // A script's fetch stays on its host even as an anonymous read
+        let anonymous = URLRequest(url: host)
+        #expect(HTTP.allowedRedirect(target, from: anonymous) != nil)
+        #expect(HTTP.allowedRedirect(target, from: anonymous, sameHost: true) == nil)
+        #expect(HTTP.allowedRedirect(anonymous, from: anonymous, sameHost: true)?.url == host)
+    }
+
+    @Test func streamsComeOnlyFromGooglesVideoHosts() throws {
+        func stream(_ url: String) throws -> Bool { HTTP.isStream(try #require(URL(string: url))) }
+        #expect(try stream("https://rr1---sn-aa1.googlevideo.com/videoplayback?id=1"))
+        #expect(try !stream("https://lh3.googleusercontent.com/videoplayback"), "allowed, but no stream host")
+        #expect(try !stream("http://rr1.googlevideo.com/videoplayback"))
+        #expect(try !stream("https://googlevideo.com.evil.example/videoplayback"))
     }
 
     @Test func wordsFailuresWithoutURLs() {

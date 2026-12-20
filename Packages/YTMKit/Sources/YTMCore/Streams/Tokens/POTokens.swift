@@ -271,7 +271,7 @@ actor POTokens {
         script.assumesHTTP3Capable = true
         script.setValue(Browser.safari, forHTTPHeaderField: "User-Agent")
         guard let host = challenge.interpreter.host(),
-              let body = try await HTTP.body(of: script, allowing: host, limit: 1 << 20)
+              let body = try await HTTP.body(of: script, allowing: host, sameHost: true, limit: 1 << 20)
         else { throw BotGuardFailure.page }
         let text = String(decoding: body, as: UTF8.self)
         return (challenge, Interpreter(url: challenge.interpreter, script: text), .network)

@@ -150,7 +150,7 @@ struct PremiumResolver: Sendable {
     }
 
     private static func allowed(_ url: URL?) throws -> URL {
-        guard let url, HTTP.isAllowed(url) else { throw unreadable }
+        guard let url, HTTP.isStream(url) else { throw unreadable }
         return url
     }
 

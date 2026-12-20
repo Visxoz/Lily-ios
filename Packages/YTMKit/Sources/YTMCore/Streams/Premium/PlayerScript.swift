@@ -153,7 +153,7 @@ struct PlayerScript: Codable, Sendable {
 
     private static func fetch(_ address: String, speculative: Bool, session: URLSession) async throws -> Data {
         let request = try makeRequest(address, speculative: speculative)
-        guard let source = try await HTTP.body(of: request, session: session, limit: 16 << 20) else { throw YTMError(status: 413) }
+        guard let source = try await HTTP.body(of: request, session: session, sameHost: true, limit: 16 << 20) else { throw YTMError(status: 413) }
         return source
     }
 }

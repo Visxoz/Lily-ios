@@ -58,14 +58,14 @@ extension HTTP {
         return stream
     }
 
-    /// Nil past `limit`, `extra` admitting one more host
+    /// Nil past `limit`, `extra` admitting one more host, `sameHost` refusing a redirect to any other
     static func body(
-        of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, limit: Int,
+        of request: URLRequest, session: URLSession = api, allowing extra: String? = nil, sameHost: Bool = false, limit: Int,
         answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> Data? {
         guard limit >= 0 else { return nil }
         return try await boundedData(
-            for: request, session: session, limit: limit, policy: .success, allowing: extra, answered: answered
+            for: request, session: session, limit: limit, policy: .success, allowing: extra, sameHost: sameHost, answered: answered
         ).body
     }
 
@@ -84,14 +84,15 @@ extension HTTP {
     /// Reads response chunks on a task delegate up to `limit`, avoiding byte-by-byte async iteration
     static func boundedData(
         for request: URLRequest, session: URLSession, limit: Int,
-        policy: BodyPolicy, allowing extra: String? = nil, configure: @Sendable (URLSessionTask) -> Void = { _ in },
+        policy: BodyPolicy, allowing extra: String? = nil, sameHost: Bool = false,
+        configure: @Sendable (URLSessionTask) -> Void = { _ in },
         answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
     ) async throws -> LimitedResponse {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
         guard limit >= 0 else { throw YTMError(status: 413) }
         try Task.checkCancellation()
         let task = session.dataTask(with: request)
-        let delegate = BoundedDataDelegate(limit: limit, policy: policy, extraHost: extra, answered: answered)
+        let delegate = BoundedDataDelegate(limit: limit, policy: policy, extraHost: extra, sameHost: sameHost, answered: answered)
         return try await receive(task, using: delegate, configure: configure)
     }
 
@@ -147,13 +148,18 @@ private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Respo
     private let limit: Int
     private let policy: HTTP.BodyPolicy
     private let extraHost: String?
+    private let sameHost: Bool
     private let answered: @Sendable (HTTPURLResponse) -> Void
 
-    init(limit: Int, policy: HTTP.BodyPolicy, extraHost: String?, answered: @escaping @Sendable (HTTPURLResponse) -> Void) {
+    init(
+        limit: Int, policy: HTTP.BodyPolicy, extraHost: String?, sameHost: Bool,
+        answered: @escaping @Sendable (HTTPURLResponse) -> Void
+    ) {
         self.answered = answered
         self.limit = limit
         self.policy = policy
         self.extraHost = extraHost
+        self.sameHost = sameHost
     }
 
     /// Unredirected callers word their own failures, so they get a plain URLError
@@ -182,7 +188,7 @@ private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Respo
         if policy == .unredirected {
             completionHandler(nil)
         } else {
-            completionHandler(HTTP.allowedRedirect(request, from: task.originalRequest, allowing: extraHost))
+            completionHandler(HTTP.allowedRedirect(request, from: task.originalRequest, allowing: extraHost, sameHost: sameHost))
         }
     }
 

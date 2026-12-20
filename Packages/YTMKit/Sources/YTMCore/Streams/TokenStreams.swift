@@ -57,7 +57,7 @@ struct TokenStreams: Sendable {
               let value = token.addingPercentEncoding(withAllowedCharacters: tokenAllowed)
         else { throw StreamResolver.noAudio }
         parts.percentEncodedQueryItems = (parts.percentEncodedQueryItems ?? []) + [URLQueryItem(name: "pot", value: value)]
-        guard let url = parts.url, HTTP.isAllowed(url) else { throw StreamResolver.noAudio }
+        guard let url = parts.url, HTTP.isStream(url) else { throw StreamResolver.noAudio }
         return url
     }
 }

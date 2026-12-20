@@ -349,8 +349,7 @@ final class SABRStream: Sendable {
                     case SABRPart.redirect:
                         let fields = Protobuf.fields(of: ArraySlice(part.payload)) ?? []
                         guard let address = Protobuf.bytes(1, in: fields).map({ String(decoding: $0, as: UTF8.self) }),
-                              let url = URL(string: address), HTTP.isAllowed(url),
-                              url.host().map({ HostAllowlist.isHost($0, within: "googlevideo.com") }) == true
+                              let url = URL(string: address), HTTP.isStream(url)
                         else { throw SABRFailure.malformed }
                         state.withLock { $0.url = url }
                     case SABRPart.contextUpdate:
