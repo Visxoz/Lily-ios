@@ -85,6 +85,13 @@ extension AppModel {
         return cached.page
     }
 
+    /// Fetched behind Home at launch, so History's first visit opens on YouTube's list, a failure left for that visit
+    func warmHistory() async {
+        await settings.load()
+        guard isSignedIn, settings.value.youtubeHistory, !skipsPrefetch else { return }
+        _ = try? await fetchPage(.history)
+    }
+
     /// History keeps a short in-memory copy across rapid tab switches, other pages cache by route TTL.
     /// Leaving the screen doesn't cancel the request, so the page still lands in the cache.
     func fetchPage(_ route: Route, reload: Bool = false) async throws -> Page {
@@ -115,6 +122,11 @@ extension AppModel {
                 }
             } catch {
                 if !Task.isCancelled, let local = self.player.downloads.page(for: route) { return local }
+                // An emptied history, so its copies would bring the old rows back
+                if route == .history, (error as? YTMError)?.kind == .notFound, generation == self.pageGeneration {
+                    self.historyCache = nil
+                    api.pages.remove(route)
+                }
                 throw error
             }
             // Edited meanwhile, as Library is by a rename, the copy fetched is older than the edit: the cached one,
@@ -122,6 +134,9 @@ extension AppModel {
             if edits != self.pageEdits[route] { return self.pageCache[route]?.page ?? page }
             if generation == self.pageGeneration {
                 if route == .history {
+                    // Saved for the next launch's first visit, unless these rows already are and no edit dropped them
+                    let saved = self.historyCache.map { $0.edits == edits ?? 0 && $0.page.kept == page.kept } ?? false
+                    if !saved { api.pages.save(page, for: route) }
                     self.historyCache = (page, presentations, plays, edits ?? 0, .now)
                 } else {
                     if let savedAt {

@@ -223,6 +223,7 @@ public final class PageStore: Sendable {
         case .libraryArtists: return "library-artists.json"
         case .librarySongs: return "library-songs.json"
         case .libraryPodcasts: return "library-podcasts.json"
+        case .history: return "history.json"
         default: return nil
         }
     }

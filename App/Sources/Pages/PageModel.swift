@@ -282,16 +282,24 @@ final class PageModel {
         defer { if generation == self.generation { loadingMore = false } }
         // Only Home's and History's pages start from the top, and only when changed; others keep the reader's place.
         func present(_ page: Page, saved: Bool = false) async {
-            if cached, let shown = source, route.isHome || route == .history,
-               shown.sections != page.sections || shown.header != page.header {
-                replacements += 1
+            if cached, let shown = source, route.isHome || route == .history {
+                // History's without row tokens, which its saved copy lacks and YouTube may renew
+                let (old, new) = route == .history ? (shown.kept, page.kept) : (shown, page)
+                if old.sections != new.sections || old.header != new.header { replacements += 1 }
             }
             await showAsync(page, for: app, generation: generation, pageGeneration: pageGeneration, saved: saved)
         }
-        // A saved page stands in when memory has none, serving directly if still within its TTL
-        if cached, source == nil, app.keptPage(route) == nil {
-            await app.seedSaved(route)
+        if cached, source == nil {
+            // Last visit's History shows at once, YouTube's own takes its place below
+            var lastVisit: Page?
+            if route == .history {
+                lastVisit = await app.api.pages.loadTimed(route)?.page
+            } else if app.keptPage(route) == nil {
+                // A saved page stands in when memory has none, serving directly if still within its TTL
+                await app.seedSaved(route)
+            }
             guard isCurrent(generation, pageGeneration, in: app) else { return }
+            if let lastVisit { await present(lastVisit) }
         }
         if cached, let kept = app.keptPage(route) {
             if kept.version != shownVersion { await present(kept.page) }
@@ -354,6 +362,10 @@ final class PageModel {
                 // Back to Home's own feed, as its error page has no pills to leave by
                 app.homeMood = nil
                 app.showToast("\(sentence(for: error))")
+            } else if route == .history, (error as? YTMError)?.kind == .notFound {
+                // An emptied history, so the rows shown go too
+                clear()
+                phase = .failed(sentence(for: error))
             } else if self.page == nil {
                 phase = .failed(sentence(for: error))
             } else {

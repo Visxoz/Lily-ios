@@ -122,7 +122,7 @@ import Testing
         let routes: [Route] = [
             .explore, .charts, .newReleases, .moodsAndGenres,
             .genre("ggMPOg1uX1JOQW/../unsafe?x=1"),
-            .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs, .libraryPodcasts,
+            .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs, .libraryPodcasts, .history,
         ]
         for (index, route) in routes.enumerated() {
             #expect(store.keeps(route), "expected \(route) to be persisted")
@@ -138,7 +138,7 @@ import Testing
         }
 
         // Unpersisted and malformed routes still return nil
-        for skipped in [Route.home, .library, .history, .search("daft punk"), .genre(""), .album("../escape")] {
+        for skipped in [Route.home, .library, .search("daft punk"), .genre(""), .album("../escape")] {
             #expect(!store.keeps(skipped) && store.url(skipped) == nil)
         }
     }

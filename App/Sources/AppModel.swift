@@ -335,6 +335,7 @@ final class AppModel {
         // Before the update check, which would replace the cached notes with the newest release's
         await showWhatsNew(quiet: quiet)
         await homeSettled.value
+        Task { await warmHistory() }
         async let accountRefresh: Void = refreshAccount()
         async let updateCheck = AppRelease.hasUpdate()
         _ = await accountRefresh
