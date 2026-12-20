@@ -5,6 +5,11 @@ import Testing
 
 @MainActor
 struct ReplayTests {
+    @Test func aBackupsCountsAreBoundedOnDecode() throws {
+        let tally = try JSONDecoder().decode(ReplayStats.Tally.self, from: Data(#"{"plays":9223372036854775807,"seconds":-5}"#.utf8))
+        #expect(tally == ReplayStats.Tally(plays: 1 << 40, seconds: 0))
+    }
+
     private func kept(_ rig: Rig, _ id: String) -> ReplayStats.Tally? {
         rig.player.replay.stats.months.first?.songs[id]
     }

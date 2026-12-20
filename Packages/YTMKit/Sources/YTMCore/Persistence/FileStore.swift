@@ -39,9 +39,13 @@ public enum StoreFile: String, Sendable {
     /// WEB_REMIX's client version the daily check last found
     case clientVersion = "client-version"
 
-    /// The files list, out as its copies are so a restore never brings it back without them, and caches made again
+    /// The files list, out as its copies are so a restore never brings it back without them, caches made again, and
+    /// the player's script and the session, so a backup holds neither code the app runs nor stream URLs
     var leftOutOfBackups: Bool {
-        self == .files || self == .automix || self == .playerUnreadable || self == .libraryArtists || self == .clientVersion
+        switch self {
+        case .files, .automix, .player, .playerUnreadable, .libraryArtists, .clientVersion, .session, .sessionState: true
+        default: false
+        }
     }
 }
 

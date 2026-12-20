@@ -680,7 +680,21 @@ extension ReplayStats.Month {
         let total = try file.decodeIfPresent(ReplayStats.Tally.self, forKey: .total)
         self.init(
             key: try file.decode(ReplayMonth.self, forKey: .key), songs: songs, total: total ?? songs.values.reduce(into: ReplayStats.Tally()) { $0 += $1 },
-            days: try file.decodeIfPresent([Int].self, forKey: .days) ?? [], hours: try file.decodeIfPresent([Int].self, forKey: .hours) ?? []
+            days: try file.decodeIfPresent([Int].self, forKey: .days)?.map(ReplayStats.Tally.bounded) ?? [],
+            hours: try file.decodeIfPresent([Int].self, forKey: .hours)?.map(ReplayStats.Tally.bounded) ?? []
+        )
+    }
+}
+
+extension ReplayStats.Tally {
+    /// Kept far inside Int, so a restored backup's counts can't overflow a sum
+    static func bounded(_ count: Int) -> Int { min(max(count, 0), 1 << 40) }
+
+    init(from decoder: any Decoder) throws {
+        let file = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            plays: Self.bounded(try file.decode(Int.self, forKey: .plays)),
+            seconds: Self.bounded(try file.decode(Int.self, forKey: .seconds))
         )
     }
 }

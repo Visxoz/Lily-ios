@@ -179,18 +179,18 @@ struct EpisodeMemoryTests {
         let (store, unlock) = try lockedStore()
         let rig = await started(Rig(store: store))
         await rig.play([episode("s")])
-        rig.player.setShowSpeed(1.5)
+        rig.player.setShowSpeed(0.9)
         await rig.tick(at: 300)
         await rig.play([episode("t")])
         try unlock()
         await rig.player.loadEpisodes()
-        #expect(rig.audio.speed == 1.5, "the show's speed this session stands")
+        #expect(rig.audio.speed == 0.9, "the show's speed this session stands")
         rig.player.persistSession()
 
         let saved = try #require(store.load(EpisodeMemory.self, from: .episodes))
         #expect(saved.position(of: episode("s")) == 300)
         #expect(saved.position(of: episode("e")) == 600, "the file's own kept")
-        #expect(saved.speed(of: episode("t")) == 1.5)
+        #expect(saved.speed(of: episode("t")) == 0.9)
         #expect(saved.speed(of: episode("x", show: "PLother")) == 1.2)
     }
 
