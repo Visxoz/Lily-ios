@@ -16,6 +16,10 @@ if [[ -n ${CI:-} ]]; then
     print "::error::The LASTFM_API_KEY and LASTFM_API_SECRET secrets are missing."
     exit 1
   fi
+  # Never left on the runner for a later job to read
+  trap 'rm -f "$root/Config/Secrets.xcconfig"' EXIT
+  # A cancelled job's signal otherwise skips the trap above
+  trap 'exit 1' INT TERM
   printf 'LASTFM_API_KEY = %s\nLASTFM_API_SECRET = %s\n' "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > "$root/Config/Secrets.xcconfig"
 fi
 # Post-processing strips the symbol table, which otherwise names every source
