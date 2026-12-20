@@ -520,11 +520,11 @@ extension PlayerController {
     private func castable(_ track: Track) -> @Sendable () async throws -> CastItem {
         let (chooser, quality, signedIn, own) = (chooser, streamQuality, signedIn, files.stream(for: track.id) != nil)
         return {
-            guard !own else { throw Self.uncastable }
+            // A private upload's URL never leaves for a receiver, as nothing proves what the receiver is
+            guard !own, !track.isUpload else { throw Self.uncastable }
             // Free streams, as Premium's come by a path no receiver has been tried with
             let stream = try await chooser.resolve(
-                videoId: track.id, wantPremium: false, signedIn: signedIn, quality: quality, upload: track.isUpload, counting: false,
-                video: track.isVideo
+                videoId: track.id, wantPremium: false, signedIn: signedIn, quality: quality, counting: false, video: track.isVideo
             )
             guard let item = CastItem(track: track, stream: stream) else { throw Self.uncastable }
             return item
