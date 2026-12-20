@@ -16,6 +16,8 @@ final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     private static let page = URL(string: "https://\(LyricsHub.host)/challenge")
     private static let handler = "lily"
+    /// Cloudflare's widget, the one host the page's frames may load
+    private static let widgetHost = "challenges.cloudflare.com"
     /// Isolated store so Turnstile scripts hit disk cache without touching default or sign-in WebKit state
     private static let storeID = UUID(uuid: (
         0x7c, 0x3b, 0x91, 0x4e, 0x52, 0x0a, 0x4d, 0x8b,
@@ -45,10 +47,11 @@ final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private func loadToken(page: URL, in window: UIWindow, store: WKWebsiteDataStore) async -> String? {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
-        // The page posts its answer to its parent, which for a page alone is itself.
+        // The page posts its answer to its parent, which for a page alone is itself: no other frame's is taken.
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
                 addEventListener('message', e => {
+                  if (e.origin !== 'https://\(LyricsHub.host)') return
                   if (typeof e.data?.type === 'string' && e.data.type.startsWith('turnstile-')) webkit.messageHandlers.\(Self.handler).postMessage(e.data)
                 })
                 """,
@@ -91,11 +94,13 @@ final class LyricsPassCheck: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         }
     }
 
-    /// The hub's page only, with Cloudflare's frames inside it, and nothing downloaded.
+    /// The hub's page only, with Cloudflare's frames inside it, over HTTPS, and nothing downloaded.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard !action.shouldPerformDownload else { return .cancel }
-        if action.targetFrame?.isMainFrame ?? true { return action.request.url?.host() == LyricsHub.host ? .allow : .cancel }
-        return .allow
+        guard !action.shouldPerformDownload, let url = action.request.url else { return .cancel }
+        let isMain = action.targetFrame?.isMainFrame ?? true
+        // A frame's blank document carries its parent's origin
+        if url.scheme == "about" { return isMain ? .cancel : .allow }
+        return url.scheme == "https" && url.host() == (isMain ? LyricsHub.host : Self.widgetHost) ? .allow : .cancel
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
