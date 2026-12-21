@@ -198,7 +198,7 @@ struct NowPlayingScreen: View {
                 VStack(spacing: 0) {
                     NowPlayingTopBar(track: track, open: standSelect)
                     Spacer(minLength: 0)
-                    NowPlayingControls(track: track, peeks: false, open: standSelect)
+                    NowPlayingControls(track: track, showsPeek: false, open: standSelect)
                 }
             }
         }
@@ -292,27 +292,31 @@ private struct ArtworkPageView: View, Equatable {
         lhs.track == rhs.track && lhs.moves == rhs.moves && lhs.stillHidden == rhs.stillHidden && lhs.peeks == rhs.peeks
     }
 
+    @Environment(AppModel.self) private var app
+
     var body: some View {
+        // An episode has chapters instead, and a song without lyrics gets its room back
+        let showsPeek = peeks && !track.isEpisode && !app.player.lyrics.isMissing
         VStack(spacing: 0) {
             LargeArtwork(track: track, moves: moves, stillHidden: stillHidden)
                 .accessibilityAction(named: "Up next") { open(.upNext) }
                 .padding(.vertical, 12)
                 .padding(.horizontal, NowPlayingScreen.padding)
-            NowPlayingControls(track: track, peeks: peeks, open: open)
+            NowPlayingControls(track: track, showsPeek: showsPeek, open: open)
                 // Sized first, or the stack offers them half the page and a long title loses its second line
                 .layoutPriority(1)
         }
+        // Here, so the artwork grows as the row goes rather than jumping
+        .animation(Theme.normal, value: showsPeek)
     }
 }
 
 private struct NowPlayingControls: View {
     let track: Track
-    let peeks: Bool
+    let showsPeek: Bool
     let open: (PanelTab) -> Void
 
     var body: some View {
-        // An episode has chapters instead
-        let showsPeek = peeks && !track.isEpisode
         VStack(spacing: 0) {
             TrackTitle(track: track, compact: false)
             if showsPeek {

@@ -11,6 +11,14 @@ public enum LyricsState: Equatable, Sendable {
     /// The sentence to show, such as "Couldn't load lyrics: You're offline."
     case failed(String)
 
+    /// Asked for and not there, so nothing is on its way
+    public var isMissing: Bool {
+        switch self {
+        case .unavailable, .failed: true
+        case .idle, .loading, .loaded: false
+        }
+    }
+
     public var message: String? {
         switch self {
         case .idle: String(localized: "Play something to see its lyrics.")

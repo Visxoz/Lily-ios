@@ -2,7 +2,7 @@ import SwiftUI
 import YTMCore
 import YTMPlayback
 
-/// The line being sung, under the title, a tap opens the lyrics. Always laid out, so the artwork keeps its size.
+/// The line being sung, under the title, a tap opens the lyrics. Laid out while they load, so the artwork keeps its size.
 struct LyricPeek: View {
     let open: () -> Void
 
