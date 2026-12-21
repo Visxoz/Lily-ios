@@ -4,11 +4,34 @@ import YTMCore
 struct PlaybackSettings: View {
     @Environment(AppModel.self) private var app
     @State private var confirmingBlockAI = false
+    /// Fixed as the sheet opens, so its buttons don't vanish as turning on dismisses it
+    @State private var losslessSheet: LosslessSheetMode?
 
     var body: some View {
         @Bindable var settings = app.settings
         AudioQualityRow(label: "Audio quality on Wi-Fi", quality: $settings.value.quality)
         AudioQualityRow(label: "Audio quality on mobile data", quality: $settings.value.meteredQuality)
+        SettingRow(label: "Lossless", detail: "Lossless FLAC from Monochrome, a third-party service, on Wi-Fi.") {
+            HStack(spacing: 12) {
+                if settings.value.lossless {
+                    PillButton(title: "Details", small: true) { losslessSheet = .details }
+                }
+                // On only from the sheet's own button, off at once
+                Toggle("Lossless", isOn: Binding(get: { settings.value.lossless }, set: { on in
+                    if on {
+                        losslessSheet = .consent
+                    } else {
+                        settings.value.lossless = false
+                    }
+                }))
+                .labelsHidden()
+            }
+        }
+        .sheet(item: $losslessSheet) { mode in
+            LosslessSheet(turnOn: mode == .details ? nil : { settings.value.lossless = true })
+                .preferredColorScheme(app.theme.colorScheme)
+                .cappedTypeSize()
+        }
         SettingRow(label: "Speed", detail: "Faster or slower, keeping the pitch.", stacked: true, keywords: "tempo rate") {
             ChoicePills(choices: Self.speedChoices, selection: $settings.value.speed)
         }
@@ -177,4 +200,10 @@ private struct AudioQualityRow: View {
         case .high: "\(app.player.premiumStatus.summary)"
         }
     }
+}
+
+private enum LosslessSheetMode: Identifiable {
+    case consent, details
+
+    var id: Self { self }
 }

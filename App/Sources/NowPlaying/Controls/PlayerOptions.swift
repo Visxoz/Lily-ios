@@ -84,12 +84,17 @@ private struct QualityBadgeButton: View {
     var body: some View {
         if let stream = app.player.stream {
             Button { showsStats = true } label: {
-                // A full row has no room for the whole badge
-                QualityBadge(stream: stream, compact: app.playerButtons.count == Settings.maxPlayerButtons)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                // Whole badge when it fits the row's real width, otherwise just the filled text
+                ViewThatFits(in: .horizontal) {
+                    QualityBadge(stream: stream)
+                    QualityBadge(stream: stream, compact: true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressScale(scale: 0.95))
+            // Offered all the width the buttons leave, not half shared with the spacer
+            .layoutPriority(1)
             .accessibilityHint("Shows stats for nerds")
         }
     }

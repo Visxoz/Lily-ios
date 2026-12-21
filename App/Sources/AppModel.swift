@@ -304,7 +304,9 @@ final class AppModel {
     /// Signed in, Home's feed is asked for at once and the launch's other requests wait for it (two seconds at most).
     func start() async {
         // Registered synchronously at launch so early song taps never miss pass renewal
-        LyricsHub.useCheck { await LyricsPassCheck.run() }
+        LyricsHub.useCheck { await PassCheck.run(.lyrics) }
+        // Only Lossless puts a tap on a card, lyrics stay out of sight
+        Monochrome.useCheck { [weak self] in await PassCheck.run(.monochrome, over: self) } clear: { PassCheck.forget(.monochrome) }
         guard (try? await GoogleAuth.waitForUnlock()) != nil else { return }
         Task { [weak self] in await self?.loadSettings() }
         let signedIn = await api.auth.isSignedIn

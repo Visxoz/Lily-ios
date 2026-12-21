@@ -11,6 +11,9 @@ struct StatsForNerdsSheet: View {
     @Environment(\.theme) private var theme
     /// Kept with the stream it was read for, so a skip never shows the last song's format
     @State private var read: (stream: ResolvedStream, format: PlayingFormat, source: AudioSource)?
+    /// Kept with the song it was read for; Monochrome's answer can land after YouTube's stream plays
+    /// With the minute, so the link's minutes stay fresh while a redraw comes only on a change
+    @State private var lossless: (id: String, outcome: Monochrome.Outcome?, minute: Int)?
 
     private struct Row {
         let name: String
@@ -71,6 +74,15 @@ struct StatsForNerdsSheet: View {
             }
             read = (stream, details.format, details.source)
         }
+        .task(id: app.settings.value.lossless ? player.current?.id : nil) {
+            guard let id = app.settings.value.lossless ? player.current?.id : nil else { return }
+            // Polled while open, as a later lookup can change it
+            while !Task.isCancelled {
+                let next = (id: id, outcome: Monochrome.outcome(for: id), minute: Int(Date.now.timeIntervalSince1970 / 60))
+                if lossless.map({ $0 != next }) ?? true { lossless = next }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     /// Rows nothing knows yet are left out, never guessed
@@ -94,13 +106,19 @@ struct StatsForNerdsSheet: View {
         }
         if let stream {
             // YouTube's own term, left untranslated
-            if stream.itag > 0 { rows.append(Row(name: "itag", value: "\(stream.itag)")) }
+            if stream.itag > 0, !stream.isLossless { rows.append(Row(name: "itag", value: "\(stream.itag)")) }
             add("File size", stream.contentLength > 0 ? stream.contentLength.formatted(.byteCount(style: .file)) : nil)
             add("Client", player.servingClient)
             add("Premium", stream.isPremium ? String(localized: "Yes") : String(localized: "No"))
         }
         if let read {
             add("Source", Self.name(of: read.source))
+        }
+        if settings.lossless, let current = player.current {
+            let outcome = lossless.flatMap { $0.id == current.id ? $0.outcome : nil }
+            // What's left of the signed link, which right after the song starts is how long Monochrome's links last
+            let playing = stream?.losslessExpiry.map { String(localized: "Playing lossless · link \(max(0, Int($0.timeIntervalSinceNow / 60))) min") }
+            add("Lossless", stream?.isLossless == true ? playing ?? String(localized: "Playing lossless") : Self.phrase(outcome))
         }
         add("Loudness", stream?.levelledLoudnessDb.map(Self.decibels))
         if let read {
@@ -114,6 +132,50 @@ struct StatsForNerdsSheet: View {
         add("Output", player.output?.name)
         add("Output sample rate", read?.format.outputRate.map(Self.kilohertz))
         return rows
+    }
+
+    /// Why the song isn't lossless, never naming Monochrome's answer
+    private static func phrase(_ outcome: Monochrome.Outcome?) -> String {
+        switch outcome {
+        case nil: String(localized: "Not asked yet")
+        case .lossless: String(localized: "Found, but YouTube's playing")
+        case .checking: String(localized: "Waiting for Cloudflare's check")
+        case .checkFailed(.noBox): String(localized: "Cloudflare's check didn't pass: no box appeared")
+        case .checkFailed(.oddBox): String(localized: "Cloudflare's check didn't pass: the box was an unexpected size")
+        case .checkFailed(.refusedBox): String(localized: "Cloudflare's check didn't pass: the box failed Lily's checks")
+        case .checkFailed(.pageFailed): String(localized: "Cloudflare's check didn't pass: the page failed to load")
+        case .checkFailed(.timedOut): String(localized: "Cloudflare's check didn't pass: it timed out")
+        case .needsTap: String(localized: "Cloudflare's check wants a tap; Lily asks again later, or turn Lossless off and on")
+        case .declined: String(localized: "Cloudflare's check was put off; turn Lossless off and on to try again")
+        case .refused: String(localized: "Monochrome refused the session; Lily tries again later, or turn Lossless off and on")
+        case .rateLimited: String(localized: "Monochrome asked Lily to slow down")
+        case .resting: String(localized: "Resting after a failure")
+        case .restingLong: String(localized: "Resting after repeated failures; Lily tries again within two hours, or turn Lossless off and on")
+        case .noMatch: String(localized: "No exact match on Monochrome")
+        case .unavailable: String(localized: "Monochrome doesn't have it")
+        case .notFLAC: String(localized: "The file isn't FLAC")
+        case .unsupported: String(localized: "A FLAC Lily can't play")
+        case .otherLength: String(localized: "The file's length doesn't match")
+        case .wrongSize: String(localized: "The file's size doesn't fit its length")
+        case .unreadable: String(localized: "Monochrome's answer couldn't be read")
+        case .unreachable: String(localized: "Monochrome couldn't be reached")
+        case .hostNotAllowed: String(localized: "Audio from an address Lily won't open")
+        case .notPublic: String(localized: "The audio's address isn't public; a VPN or proxy can cause this")
+        case .audioRefused: String(localized: "The audio's server refused it")
+        case .audioUnreachable: String(localized: "The audio's server couldn't be reached")
+        case .noRanges: String(localized: "The file can't be streamed in parts")
+        case .timedOut, .late: String(localized: "Monochrome took too long")
+        case .failedToPlay: String(localized: "The file failed to play")
+        case .expired: String(localized: "The file's link ran out")
+        case .stalled: String(localized: "The file's server stopped sending it")
+        case .cutOff: String(localized: "The download broke off")
+        case .video: String(localized: "Not asked for videos")
+        case .upload: String(localized: "Not asked for uploads")
+        case .noDetails: String(localized: "Not asked without a length and artist")
+        case .guess: String(localized: "Not asked ahead of time")
+        case .metered: String(localized: "Not on mobile data or Low Data Mode")
+        case .offline: String(localized: "Not asked offline")
+        }
     }
 
     private static func kilohertz(_ rate: Double) -> String {
