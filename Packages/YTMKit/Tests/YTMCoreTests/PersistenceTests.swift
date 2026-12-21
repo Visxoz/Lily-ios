@@ -199,6 +199,15 @@ import Testing
         #expect(try settings(#"{"skipSilence": true}"#).skipSilence)
     }
 
+    @Test func readsLossless() throws {
+        #expect(!Settings().lossless)
+        #expect(try !settings(#"{"speed": 1.2}"#).lossless, "off in a file from before it")
+        #expect(try settings(#"{"lossless": true}"#).lossless)
+        var backup = Settings()
+        backup.lossless = true
+        #expect(!Settings().restoring(backup).lossless, "a backup can't turn it on")
+    }
+
     @Test func keepsOnlyACacheSizeSettingsOffers() throws {
         #expect(Settings.audioCacheSizes.contains(Settings().audioCacheBytes))
         #expect(try settings(#"{"audioCacheBytes": 40000000}"#).audioCacheBytes == 40_000_000, "the old default, kept")

@@ -82,17 +82,21 @@ extension HTTP {
     }
 
     /// Reads response chunks on a task delegate up to `limit`, avoiding byte-by-byte async iteration
+    /// `admittingAddress` refuses the answer if any connection went to an address it turns down
     static func boundedData(
         for request: URLRequest, session: URLSession, limit: Int,
         policy: BodyPolicy, allowing extra: String? = nil, sameHost: Bool = false,
         configure: @Sendable (URLSessionTask) -> Void = { _ in },
-        answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in }
+        answered: @escaping @Sendable (HTTPURLResponse) -> Void = { _ in },
+        admittingAddress: (@Sendable (String) -> Bool)? = nil
     ) async throws -> LimitedResponse {
         guard let url = request.url, isAllowed(url, allowing: extra) else { throw YTMError.blocked }
         guard limit >= 0 else { throw YTMError(status: 413) }
         try Task.checkCancellation()
         let task = session.dataTask(with: request)
-        let delegate = BoundedDataDelegate(limit: limit, policy: policy, extraHost: extra, sameHost: sameHost, answered: answered)
+        let delegate = BoundedDataDelegate(
+            limit: limit, policy: policy, extraHost: extra, sameHost: sameHost, answered: answered, admittingAddress: admittingAddress
+        )
         return try await receive(task, using: delegate, configure: configure)
     }
 
@@ -136,6 +140,8 @@ private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Respo
         var expectedLength: Int64 = 0
         var reserved = false
         var settled = false
+        /// Every connection went to an address `admittingAddress` takes, and at least one said where
+        var admitted = false
 
         mutating func end() -> CheckedContinuation<Outcome, any Error>? {
             let waiting = continuation
@@ -150,12 +156,14 @@ private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Respo
     private let extraHost: String?
     private let sameHost: Bool
     private let answered: @Sendable (HTTPURLResponse) -> Void
+    private let admittingAddress: (@Sendable (String) -> Bool)?
 
     init(
         limit: Int, policy: HTTP.BodyPolicy, extraHost: String?, sameHost: Bool,
-        answered: @escaping @Sendable (HTTPURLResponse) -> Void
+        answered: @escaping @Sendable (HTTPURLResponse) -> Void, admittingAddress: (@Sendable (String) -> Bool)?
     ) {
         self.answered = answered
+        self.admittingAddress = admittingAddress
         self.limit = limit
         self.policy = policy
         self.extraHost = extraHost
@@ -275,13 +283,24 @@ private final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, Respo
         }
     }
 
+    /// Metrics land just before completion, which then fails closed without a verdict from here; none with an address
+    /// is a connection that failed, left to completion to say so
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let admittingAddress else { return }
+        let addresses = metrics.transactionMetrics.compactMap(\.remoteAddress)
+        if addresses.contains(where: { !admittingAddress($0) }) { return finish(.failure(HTTP.NotPublic())) }
+        if !addresses.isEmpty { state.withLock { $0.admitted = true } }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let settled = state.withLock { state -> (CheckedContinuation<Outcome, any Error>?, HTTPURLResponse?, Data) in
-            let (response, body) = (state.response, state.body)
-            return (state.end(), response, body)
+        let settled = state.withLock { state -> (CheckedContinuation<Outcome, any Error>?, HTTPURLResponse?, Data, Bool) in
+            let (response, body, admitted) = (state.response, state.body, state.admitted)
+            return (state.end(), response, body, admitted)
         }
         guard let waiting = settled.0 else { return }
-        if let error {
+        if error == nil, admittingAddress != nil, !settled.3 {
+            waiting.resume(throwing: HTTP.NotPublic())
+        } else if let error {
             // API timeouts and unredirected calls keep raw URLErrors for their callers
             if policy != .api, policy != .unredirected, let urlError = error as? URLError {
                 waiting.resume(throwing: HTTP.surfaced(urlError))

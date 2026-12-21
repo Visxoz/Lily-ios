@@ -25,6 +25,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var quality: AudioQuality = .high
     /// On metered networks such as cellular and hotspots
     public var meteredQuality: AudioQuality = .high
+    /// Monochrome's FLAC in place of YouTube's stream where it has the song, off metered networks
+    public var lossless = false
     public var normalise: Normalise = .normal
     /// Fade each track into the next, rather than playing them gaplessly.
     public var crossfade = false
@@ -361,6 +363,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&automix, .automix)
         file.read(&fadeOnSkip, .fadeOnSkip)
         file.read(&skipSilence, .skipSilence)
+        file.read(&lossless, .lossless)
         // One by one, so a kind unknown here loses only itself
         if let categories: [SegmentCategory] = file.readEach(.skipSegments) { skipSegments = Set(categories) }
         file.read(&pauseOnUnplug, .pauseOnUnplug)

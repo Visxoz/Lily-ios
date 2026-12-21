@@ -215,7 +215,7 @@ private final class CancelFlag: Sendable {
     }
 }
 
-private extension Duration {
+extension Duration {
     /// For `DispatchQueue.asyncAfter`, clamped to whole milliseconds without overflowing
     var dispatchInterval: DispatchTimeInterval {
         guard self > .zero else { return .milliseconds(0) }

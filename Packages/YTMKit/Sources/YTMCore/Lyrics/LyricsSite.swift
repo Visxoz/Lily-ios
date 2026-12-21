@@ -4,13 +4,17 @@ import Foundation
 enum LyricsSite {
     /// Nil on a 404, which these sites answer a miss with. Items without a value are left out.
     static func get(_ host: String, _ path: String, _ items: KeyValuePairs<String, String?> = [:]) async throws -> Data? {
+        guard let url = url(host, path, items) else { return nil }
+        return try await send(URLRequest(url: url))
+    }
+
+    static func url(_ host: String, _ path: String, _ items: KeyValuePairs<String, String?> = [:]) -> URL? {
         var address = URLComponents()
         address.scheme = "https"
         address.host = host
         address.path = path
         if !items.isEmpty { address.percentEncodedQuery = query(items) }
-        guard let url = address.url else { return nil }
-        return try await send(URLRequest(url: url))
+        return address.url
     }
 
     /// `items` as a form or query, a "+" kept from being read as a space.
@@ -62,9 +66,9 @@ enum LyricsSite {
         }
     }
 
-    static func send(_ request: URLRequest) async throws -> Data? {
+    static func send(_ request: URLRequest, limit: Int = ThirdParty.dataLimit, allowing extra: String? = nil) async throws -> Data? {
         do {
-            return try await ThirdParty.shared.data(for: prepared(request))
+            return try await ThirdParty.shared.data(for: prepared(request), limit: limit, allowing: extra)
         } catch let error as YTMError where error.status == 404 {
             return nil
         }

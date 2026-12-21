@@ -9,9 +9,18 @@ public enum LyricsHub {
     /// How a run of Cloudflare's check went.
     public enum Check: Equatable, Sendable {
         case passed(token: String)
-        case failed
+        case failed(Failure)
         /// It couldn't run then, as with the app in the background, so it runs again with the next song.
         case skipped
+        /// The widget showed itself for a tap, which a check out of sight can't have
+        case needsTap
+        /// The listener turned the tap down; a declinable pass runs none again until forgotten or the app relaunches
+        case declined
+
+        /// Why a check didn't pass, short and safe to show the listener
+        public enum Failure: Sendable {
+            case noBox, oddBox, refusedBox, pageFailed, timedOut
+        }
     }
 
     public static func useCheck(_ check: @escaping @Sendable () async -> Check) {
@@ -338,7 +347,8 @@ extension LyricsHub.Found {
     }
 }
 
-/// The hub's pass: a JWT good for a day from one address, kept in the Keychain and renewed in the background.
+/// A pass got by Cloudflare's check, as the hub's JWT good for a day from one address, kept in the Keychain and
+/// renewed in the background.
 actor HubPass {
     static let shared = HubPass()
 
@@ -354,13 +364,15 @@ actor HubPass {
             guard let data = Data(base64URLEncoded: parts[1]), let claims = try? JSON(data: data),
                   let issued = claims["iat"].double, let expiry = claims["exp"].double
             else { return nil }
-            self.jwt = jwt
-            self.issued = Date(timeIntervalSince1970: issued)
-            self.expiry = Date(timeIntervalSince1970: expiry)
+            self.init(jwt: jwt, issued: Date(timeIntervalSince1970: issued), expiry: Date(timeIntervalSince1970: expiry))
+        }
+
+        /// Named `jwt` still, so a pass kept before stays readable
+        init(jwt: String, issued: Date, expiry: Date) {
+            (self.jwt, self.issued, self.expiry) = (jwt, issued, expiry)
         }
     }
 
-    private static let key = "lyricsHubPass"
     /// After a check that didn't pass, or a pass refused at once, so a failing check isn't run song after song.
     private static let backOff = Duration.seconds(15 * 60)
 
@@ -371,23 +383,75 @@ actor HubPass {
     /// A renewal's longest, past which one hanging outside the check's own limit is neither awaited nor marks songs
     private static let defaultRenewalLimit = Duration.seconds(60)
     private let persists: Bool
+    private let key: String
+    /// Where the pass is spent, no check run while it's on hold
+    private let host: String
     private let renewalLimit: Duration
-    private let exchange: @Sendable (String) async -> Saved?
-    private lazy var saved: Saved? = persists ? Keychain.data(for: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } : nil
+    /// Renewing no earlier than this before expiry, so a long pass whose every check wants a tap is used for its life
+    private let renewWithin: Duration?
+    /// Whether a check the listener put off holds until `forget`; else it's taken as wanting a tap
+    private let declinable: Bool
+    /// After an exchange that couldn't reach the server
+    private let unreachableBackOff: Duration
+    /// The most that passes refused at once in a row back off, doubling from `backOff`
+    private let longestBackOff: Duration
+    /// The least between a check that passed and the next, so a server refusing each pass can't run checks back to back
+    private let checkGap: Duration
+    private var refusals = 0
+    /// Exchanges in a row that didn't reach the server, the second on waiting out `checkGap` as a refusal would
+    private var unreached = 0
+    /// Nil when the server turns the token down, throwing when it couldn't be reached
+    private let exchange: @Sendable (String) async throws -> Saved?
+    private lazy var saved: Saved? = persists ? Keychain.data(for: key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } : nil
     private var renewal: Task<Void, Never>?
     private var renewalID: UInt64 = 0
     private var renewalWaiters: [UInt64: AsyncStream<Never>.Continuation] = [:]
     private var nextWaiterID: UInt64 = 0
     private var renewalDeadline = ContinuousClock.now
     private var retryAfter = ContinuousClock.now
+    private var lastMiss = Miss.checking
+
+    /// Why there's no pass, for the user to see
+    enum Miss: Equatable, Sendable {
+        case checking, needsTap, declined, refused, unreachable
+        case failed(LyricsHub.Check.Failure)
+    }
+
+    /// The answer to `send`, nil for any failure but the server not being reached, which is thrown
+    static func reaching(_ send: () async throws -> Data?) async throws -> Data? {
+        do {
+            return try await send()
+        } catch let error as URLError {
+            throw error
+        } catch let error as YTMError where error.kind == .network && error != .unreadable {
+            // A garbled answer came from the server, so it backs off as a refusal would
+            throw error
+        } catch {
+            return nil
+        }
+    }
 
     init(
         persists: Bool = true,
+        key: String = "lyricsHubPass",
+        host: String = LyricsHub.host,
         renewalLimit: Duration = HubPass.defaultRenewalLimit,
-        exchange: @escaping @Sendable (String) async -> Saved? = HubPass.pass
+        renewWithin: Duration? = nil,
+        declinable: Bool = false,
+        unreachableBackOff: Duration = HubPass.backOff,
+        longestBackOff: Duration = HubPass.backOff,
+        checkGap: Duration = .zero,
+        exchange: @escaping @Sendable (String) async throws -> Saved? = HubPass.pass
     ) {
         self.persists = persists
+        self.key = key
+        self.host = host
         self.renewalLimit = renewalLimit
+        self.renewWithin = renewWithin
+        self.declinable = declinable
+        self.unreachableBackOff = unreachableBackOff
+        self.longestBackOff = longestBackOff
+        self.checkGap = checkGap
         self.exchange = exchange
     }
 
@@ -400,11 +464,11 @@ actor HubPass {
         missedUntil.withLock { $0.map { $0 > start } ?? false }
     }
 
-    /// The pass, waiting up to `limit` for one on its way, as the check can't be cancelled it's never awaited past that
+    /// The pass, waiting up to `limit` for one on its way and never longer, however long the check runs
     func pass(within limit: Duration) async -> String? {
         guard !Task.isCancelled else { return nil }
         if let jwt = valid, let saved {
-            if Self.renewsEarly(saved, now: .now) { renew() }
+            if Self.renewsEarly(saved, now: .now, within: renewWithin) { renew() }
             return jwt
         }
         renew()
@@ -429,19 +493,40 @@ actor HubPass {
         return nil
     }
 
-    /// Renewed by a song asking in its last tenth, so none finds it lapsed
-    static func renewsEarly(_ pass: Saved, now: Date) -> Bool {
-        pass.expiry.timeIntervalSince(now) < pass.expiry.timeIntervalSince(pass.issued) / 10
+    /// Renewed by a song asking in its last tenth, or within `within` of expiry if that's later, so none finds it lapsed
+    static func renewsEarly(_ pass: Saved, now: Date, within: Duration? = nil) -> Bool {
+        let tenth = pass.expiry.timeIntervalSince(pass.issued) / 10
+        let early = within.map { min(tenth, Double($0.components.seconds)) } ?? tenth
+        return pass.expiry.timeIntervalSince(now) < early
     }
 
     private var valid: String? {
         saved.flatMap { $0.expiry.timeIntervalSinceNow > 60 ? $0.jwt : nil }
     }
 
+    /// Drops the pass, from the Keychain too, as when its feature is turned off, and ends a renewal under way so it
+    /// can't store one after
+    func forget() {
+        abandonRenewal()
+        lastMiss = .checking
+        refusals = 0
+        unreached = 0
+        // Turned back on, a check runs at once rather than after a back-off from before
+        retryAfter = .now
+        store(nil)
+    }
+
     /// The hub refused `jwt`, as it does once the phone's address changes.
     func refused(_ jwt: String) {
         guard let refused = saved, refused.jwt == jwt else { return }
-        if refused.issued.timeIntervalSinceNow > -60 { retryAfter = .now + Self.backOff }
+        if refused.issued.timeIntervalSinceNow > -60 {
+            refusals += 1
+            retryAfter = .now + min(Self.backOff * (1 << min(refusals - 1, 8)), longestBackOff)
+        } else {
+            refusals = 0
+        }
+        // So the status says why nothing runs, never undoing a put-off check
+        if lastMiss != .declined, ContinuousClock.now < retryAfter { lastMiss = .refused }
         store(nil)
         renew()
         noteMiss()
@@ -460,39 +545,68 @@ actor HubPass {
 
     private func renew() {
         let now = ContinuousClock.now
-        if let active = renewal {
+        if renewal != nil {
             guard now >= renewalDeadline else { return }
             // Abandon a hung renewal so later songs can start a fresh check
-            renewalID &+= 1
-            active.cancel()
-            renewal = nil
-            wakeWaiters()
+            abandonRenewal()
         }
         // Not while the hub is on hold, no pass could be had
-        guard now >= retryAfter,
-              let check = checkState.withLock({ $0 }), !ThirdParty.shared.isHeld(LyricsHub.host) else { return }
+        guard now >= retryAfter, lastMiss != .declined,
+              let check = checkState.withLock({ $0 }), !ThirdParty.shared.isHeld(host) else { return }
         renewalID &+= 1
         let id = renewalID
         let exchange = self.exchange
         renewalDeadline = now + renewalLimit
         renewal = Task {
             let outcome = await check()
-            let fresh: Saved? = if case .passed(let token) = outcome { await exchange(token) } else { nil }
+            var fresh = Result<Saved?, any Error>.success(nil)
+            if case .passed(let token) = outcome {
+                do { fresh = .success(try await exchange(token)) } catch { fresh = .failure(error) }
+            }
             finishRenewal(id: id, outcome: outcome, fresh: fresh)
         }
     }
 
-    private func finishRenewal(id: UInt64, outcome: LyricsHub.Check, fresh: Saved?) {
+    /// Cancels the renewal under way, its answer no longer taken
+    private func abandonRenewal() {
+        renewalID &+= 1
+        renewal?.cancel()
+        renewal = nil
+        wakeWaiters()
+    }
+
+    func miss() -> Miss {
+        renewing ? .checking : lastMiss
+    }
+
+    private func finishRenewal(id: UInt64, outcome: LyricsHub.Check, fresh: Result<Saved?, any Error>) {
         guard id == renewalID else { return }
         renewal = nil
         let now = ContinuousClock.now
-        if let fresh {
+        if case .failure = fresh {
+            lastMiss = .unreachable
+            unreached += 1
+            retryAfter = now + (unreached > 1 ? max(unreachableBackOff, checkGap) : unreachableBackOff)
+            missedUntil.withLock { $0 = $0.map { min($0, now) } }
+        } else if case .success(let fresh?) = fresh {
             store(fresh)
+            unreached = 0
+            retryAfter = now + checkGap
+            lastMiss = .checking
             missedUntil.withLock { $0 = $0.map { min($0, now) } }
         } else if outcome == .skipped {
             // In-flight lookups started before a background skip stay provisional
             missedUntil.withLock { $0 = max($0 ?? now, now) }
+            lastMiss = .checking
         } else {
+            // A passed check with no pass is the server turning its token down
+            lastMiss = switch outcome {
+            case .passed: .refused
+            case .needsTap: .needsTap
+            case .declined: declinable ? .declined : .needsTap
+            case .failed(let failure): .failed(failure)
+            case .skipped: .checking
+            }
             retryAfter = now + Self.backOff
             missedUntil.withLock { $0 = $0.map { min($0, now) } }
         }
@@ -508,10 +622,10 @@ actor HubPass {
     private func store(_ pass: Saved?) {
         saved = pass
         guard persists else { return }
-        Keychain.set(pass.flatMap { try? JSONEncoder().encode($0) }, for: Self.key)
+        Keychain.set(pass.flatMap { try? JSONEncoder().encode($0) }, for: key)
     }
 
-    private static func pass(_ token: String) async -> Saved? {
+    private static func pass(_ token: String) async throws -> Saved? {
         guard let url = URL(string: "https://\(LyricsHub.host)/verify-turnstile"),
               let body = try? JSONSerialization.data(withJSONObject: ["token": token])
         else { return nil }
@@ -519,7 +633,8 @@ actor HubPass {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
-        guard let data = try? await LyricsSite.send(request), let jwt = (try? JSON(data: data))?["jwt"].string else { return nil }
+        guard let data = try await reaching({ try await LyricsSite.send(request) }), let jwt = (try? JSON(data: data))?["jwt"].string
+        else { return nil }
         return Saved(jwt: jwt)
     }
 }

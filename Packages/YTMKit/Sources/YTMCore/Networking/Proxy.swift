@@ -74,6 +74,11 @@ public enum Proxy: Sendable {
         return try text == direct ? .direct : .custom(parse(text))
     }
 
+    /// A custom proxy looks names up itself, so the phone's own answers say nothing of where it connects
+    static var resolvesNames: Bool {
+        if case .custom = inUse { true } else { false }
+    }
+
     /// For every session. The first call touches the Keychain, so never on the main actor.
     public static func apply(to config: URLSessionConfiguration) {
         inUse.apply(to: config)

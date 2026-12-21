@@ -71,9 +71,10 @@ struct JSON: @unchecked Sendable {
         return (raw as? String).flatMap { Int($0) }
     }
 
+    /// Finite only, as a string such as "nan" or "inf" parses too and would slip past any bound
     var double: Double? {
-        if let n = raw as? NSNumber { return n.doubleValue }
-        return (raw as? String).flatMap { Double($0) }
+        let value = (raw as? NSNumber)?.doubleValue ?? (raw as? String).flatMap { Double($0) }
+        return value?.isFinite == true ? value : nil
     }
 
     /// Zero-copy view over an underlying `NSArray`

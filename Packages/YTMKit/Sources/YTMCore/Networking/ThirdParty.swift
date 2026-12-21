@@ -9,6 +9,7 @@ final class ThirdParty: Sendable {
     static let defaultHold: Duration = .seconds(60)
     /// So a wrong header can't silence a site for a day
     static let longestHold: Duration = .seconds(5 * 60)
+    static let dataLimit = 16 << 20
     private static let log = Logger(subsystem: "Lily", category: "ThirdParty")
 
     /// Credentials too, so no one is given another's answer
@@ -42,11 +43,16 @@ final class ThirdParty: Sendable {
     /// When each busy host's hold ends, at most one per allowlisted host
     private let holds = Mutex<[String: ContinuousClock.Instant]>([:])
 
-    /// Small metadata and scripts only, clips go straight to a file
-    func data(for request: URLRequest, session: URLSession = HTTP.api) async throws -> Data {
+    /// Small metadata and scripts only, clips go straight to a file; `extra` admits one host for this request alone,
+    /// which then may not redirect elsewhere
+    func data(
+        for request: URLRequest, session: URLSession = HTTP.api, limit: Int = ThirdParty.dataLimit, allowing extra: String? = nil
+    ) async throws -> Data {
         let host = try admitted(request)
         return try await calls.value(for: Request(request, on: session)) {
-            let body = try await HTTP.body(of: request, session: session, limit: 16 << 20) { self.note($0, from: host) }
+            let body = try await HTTP.body(
+                of: request, session: session, allowing: extra, sameHost: extra != nil, limit: limit
+            ) { self.note($0, from: host) }
             guard let body else { throw YTMError(status: 413) }
             return body
         }

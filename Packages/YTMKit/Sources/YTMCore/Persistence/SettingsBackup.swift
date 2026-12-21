@@ -71,6 +71,8 @@ extension Settings {
         restored.premiumAccount = premiumAccount
         restored.noPremium = noPremium
         restored.muted = muted
+        // Consent given on this phone, so a backup can't turn Lossless on
+        restored.lossless = lossless
         restored.shuffle = shuffle
         restored.repeatMode = repeatMode
         // Keyed by this phone's devices

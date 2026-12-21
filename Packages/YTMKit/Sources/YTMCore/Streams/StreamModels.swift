@@ -74,6 +74,10 @@ public struct ResolvedStream: Codable, Hashable, Sendable {
     public var sabr: SABRDetails?
     /// True, or nil for a copy kept before every loudness was moved to -14 LKFS
     public var levelled: Bool? = true
+    /// A lossless copy's first bytes as Monochrome's file was checked, which the engine holds it to
+    public var losslessHead: Data?
+    /// When a lossless copy's signed link runs out, if Monochrome said
+    public var losslessExpiry: Date?
 
     /// An older copy without a client came by the web client, which measures against -7 LKFS
     public var levelledLoudnessDb: Double? {

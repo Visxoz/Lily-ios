@@ -29,6 +29,13 @@ enum LyricsMatch {
         return sameName(track, title: title, artist: artist)
     }
 
+    /// The same title to its last bracket and dash, so "Song (Club Mix)" and "Song (Radio Edit)" stay apart though
+    /// their version words agree, and a remaster too; a version after a bare credit counts as well
+    static func sameTitle(_ title: String, _ other: String) -> Bool {
+        let (ours, theirs) = (nameAndSuffix(title), nameAndSuffix(other))
+        return ours.name == theirs.name && key(ours.rest) == key(theirs.rest) && creditTail(title) == creditTail(other)
+    }
+
     /// `sameSong` for a song without a length
     static func sameName(_ track: Track, title: String, artist: String) -> Bool {
         guard parts(track.title) == parts(title) else { return false }

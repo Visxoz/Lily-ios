@@ -117,6 +117,32 @@ package enum HTTP {
         plainHost(of: url, scheme: httpsScheme).map { HostAllowlist.isHost($0, within: "googlevideo.com") } ?? false
     }
 
+    /// A lossless stream's URL, which Monochrome points at whatever storage it uses: a public DNS name only, never
+    /// an IP or a private-network name, nor one of Lily's allowlisted hosts or Google's; where it resolves is checked apart
+    static func isLosslessStream(_ url: URL) -> Bool {
+        guard let host = plainHost(of: url, scheme: httpsScheme)?.lowercased(), isPublicName(host) else { return false }
+        return !isAllowed(url)
+    }
+
+    /// Names only private networks or nothing resolve under
+    private static let privateSuffixes = [
+        "local", "localhost", "internal", "lan", "home", "home.arpa", "intranet", "corp", "test", "invalid", "example", "onion",
+    ]
+
+    /// Two or more labels of a–z, 0–9 and inner hyphens under a letters-only TLD, which rules out an IP literal in
+    /// any form, a single label and a trailing dot
+    static func isPublicName(_ host: String) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard host.utf8.count <= 253, labels.count >= 2, let tld = labels.last, tld.utf8.count >= 2,
+              tld.utf8.allSatisfy({ (97...122).contains($0) }),
+              labels.allSatisfy({ label in
+                  (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-"
+                      && label.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+              })
+        else { return false }
+        return !privateSuffixes.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     /// WebSocket connections go only to Discord's gateway over TLS on the standard port
     static func isAllowedSocket(_ url: URL) -> Bool {
         plainHost(of: url, scheme: wssScheme).map { HostAllowlist.isHost($0, within: "discord.gg") } ?? false
@@ -160,6 +186,16 @@ package enum HTTP {
     static let api: URLSession = {
         let config = uncached()
         // A request that has not answered in 15 s is not going to.
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 60
+        return session(config)
+    }()
+
+    /// The lossless probe, to a host Monochrome picks, so nothing of it, Alt-Svc included, outlives the launch
+    static let lossless: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 60
         return session(config)
@@ -339,6 +375,7 @@ package enum HTTP {
 /// The audio engine can't import YTMCore, so the player checks each stream URL, refreshed ones too, here.
 public enum HostAllowlist {
     public static func allows(_ url: URL) -> Bool { HTTP.isStream(url) }
+    public static func allowsLossless(_ url: URL) -> Bool { HTTP.isLosslessStream(url) }
 
     /// `host` is `domain` or one of its subdomains, whatever the case of either.
     public static func isHost(_ host: some StringProtocol, within domain: String) -> Bool {
@@ -456,7 +493,7 @@ extension YTMError {
         error.definiteOffline = true
         return error
     }()
-    static let unreadable = YTMError(.network, String(localized: "The server's answer couldn't be read."))
+    package static let unreadable = YTMError(.network, String(localized: "The server's answer couldn't be read."))
 
     init(_ error: URLError) {
         let message = switch error.code {
