@@ -64,6 +64,7 @@ public struct MotionClip: Sendable {
             guard isPlaying != oldValue else { return }
             updateTicking()
             scheduleSleep()
+            watchLossless()
         }
     }
     /// Loading the song, or stalled waiting on the network while playing.
@@ -223,6 +224,7 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var applied: Settings?
     /// Quality of streams kept ahead, which the network changes as well as settings
     @ObservationIgnored var qualityInForce = AudioQuality.high
+    @ObservationIgnored var losslessInForce = false
     @ObservationIgnored let sessionSaving = Debounce()
     @ObservationIgnored var lastWrittenSession: SessionSignature?
     /// Queue window already written to `session.json`, so track advances only update tiny `session-state.json`
@@ -306,6 +308,10 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var ratingLoad: Task<Void, Never>?
     /// Before reopening a dropped song, or between network checks once stopped
     @ObservationIgnored var reopenWait: Task<Void, Never>?
+    /// Gives up on a lossless copy that keeps the listener waiting
+    @ObservationIgnored var losslessWatch: LosslessWatch?
+    /// Tells Monochrome its host is fine once a lossless song has played a good while, not only at its end
+    @ObservationIgnored var losslessHealthy: Task<Void, Never>?
     /// A timed sleep's wait.
     @ObservationIgnored var sleepWait: Task<Void, Never>?
     /// Block AI music's list being read or fetched
@@ -561,6 +567,89 @@ public struct MotionClip: Sendable {
         updateTicking()
         let buffering = playback.loading || (playback.stalled && isPlaying)
         if isBuffering != buffering { isBuffering = buffering }
+        watchLossless()
+    }
+
+    /// A lossless copy kept loading or stalled this long in all while wanted gives way to YouTube's stream, so a host
+    /// that trickles bytes, stall after stall, can't hold it for ever
+    static let losslessPatience = Duration.seconds(10)
+
+    struct LosslessWatch {
+        /// The play it was shown for, so a resolve or another song never counts against it
+        let generation: UInt64
+        var waited = Duration.zero
+        var since: ContinuousClock.Instant?
+        /// The wait began just after the listener's seek into what isn't downloaded yet, so has an allowance of its
+        /// own, kept out of `waited`, and giving up on it rests nothing
+        var afterSeek = false
+        var seekedAt: ContinuousClock.Instant?
+        var timer: Task<Void, Never>?
+    }
+
+    /// Never paused or offline, where any stream would wait as well
+    func watchLossless(seeked: Bool = false) {
+        followLosslessHealth()
+        guard var watch = losslessWatch else { return }
+        guard watch.generation == playback.generation, stream?.isLossless == true else {
+            watch.timer?.cancel()
+            losslessWatch = nil
+            return
+        }
+        let now = ContinuousClock.now
+        if seeked {
+            if let since = watch.since, !watch.afterSeek { watch.waited += now - since }
+            watch.since = nil
+            watch.timer?.cancel()
+            watch.timer = nil
+            watch.afterSeek = false
+            watch.seekedAt = now
+        }
+        let waiting = isBuffering && isPlaying && downloads.online != false
+        guard waiting != (watch.since != nil) else {
+            losslessWatch = watch
+            return
+        }
+        if let since = watch.since {
+            if !watch.afterSeek { watch.waited += now - since }
+            watch.afterSeek = false
+            watch.since = nil
+            watch.timer?.cancel()
+            watch.timer = nil
+        } else {
+            watch.since = now
+            // Only a wait the seek itself began, not a stall long after
+            watch.afterSeek = watch.seekedAt.map { now - $0 <= .seconds(2) } ?? false
+            watch.seekedAt = nil
+            let (generation, afterSeek) = (watch.generation, watch.afterSeek)
+            watch.timer = Task { [weak self, left = afterSeek ? Self.losslessPatience : Self.losslessPatience - watch.waited] in
+                try? await Task.sleep(for: left)
+                guard let self, !Task.isCancelled, losslessWatch?.generation == generation, playback.generation == generation else { return }
+                guard isBuffering, isPlaying, downloads.online != false else {
+                    // Offline as it fired, so the wait starts again once back
+                    losslessWatch?.since = nil
+                    losslessWatch?.timer = nil
+                    return watchLossless()
+                }
+                losslessWatch = nil
+                losslessFailed(afterSeek ? .cutOff : .stalled, counts: !afterSeek)
+            }
+        }
+        losslessWatch = watch
+    }
+
+    /// One timer for 30 s of unbroken playback, which any pause or stall cancels and the next start arms afresh
+    private func followLosslessHealth() {
+        guard stream?.isLossless == true, isAdvancing else {
+            losslessHealthy?.cancel()
+            losslessHealthy = nil
+            return
+        }
+        guard losslessHealthy == nil else { return }
+        losslessHealthy = Task { [weak self, generation = playback.generation] in
+            try? await Task.sleep(for: .seconds(30))
+            guard let self, !Task.isCancelled, playback.generation == generation, isAdvancing else { return }
+            Monochrome.playedThrough()
+        }
     }
 
     /// `position` is for a seek the engine has yet to carry out.
@@ -601,8 +690,11 @@ public struct MotionClip: Sendable {
         audioSession?.watchVolume(on, player: self)
     }
 
-    /// Captures the settings and account now, so the work can run, and run again, off the main actor.
-    func resolver(for track: Track, counting: Bool = true) -> @Sendable () async throws -> ResolvedStream {
+    /// Captures the settings and account now, so the work can run again off the main actor. `lossless` false for a
+    /// guess, so Monochrome is sent only songs played or up next; `youtube` is a guess's kept stream for it to better
+    func resolver(
+        for track: Track, counting: Bool = true, lossless: Bool = true, youtube kept: ResolvedStream? = nil
+    ) -> @Sendable () async throws -> ResolvedStream {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
         let (videoId, upload, video) = (track.id, track.isUpload, track.isVideo)
         let wantPremium = signedIn && quality == .high && !video && playback.forceFree != videoId
@@ -616,8 +708,68 @@ public struct MotionClip: Sendable {
             )
         }
         // Uploads play only signed in, so signed out the chooser refuses one before its cached copy could play
-        if upload, !signedIn { return resolve }
-        return cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy, resolve)
+        let youtube: @Sendable () async throws -> ResolvedStream = if let kept { { kept } } else if upload && !signedIn { resolve } else {
+            cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy, resolve)
+        }
+        // Not on the free retry, which follows a lossless copy failing
+        guard lossless, losslessWanted, playback.forceFree != videoId else {
+            if let reason = losslessSkipped(guess: !lossless) { Monochrome.note(reason, for: videoId) }
+            return youtube
+        }
+        // Asked alongside YouTube, whose stream plays should Monochrome have nothing sure, or not have answered soon after;
+        // a song listed without its length, as a shelf's tiles are, waits for YouTube's to be matched against
+        return {
+            try await withThrowingTaskGroup(of: LosslessRace.self) { group in
+                if track.duration != nil { group.addTask { .lossless(await Monochrome.stream(for: track)) } }
+                group.addTask { .youtube(try await youtube()) }
+                var (stream, found, answered): (ResolvedStream?, Monochrome.Found?, Bool) = (nil, nil, false)
+                while let part = try await group.next() {
+                    switch part {
+                    case .youtube(let resolved):
+                        stream = resolved
+                        if track.duration == nil {
+                            if let timed = Self.timed(track, by: resolved) {
+                                group.addTask { .lossless(await Monochrome.stream(for: timed)) }
+                            } else {
+                                answered = true
+                            }
+                        }
+                        if !answered { group.addTask { try? await Task.sleep(for: Self.losslessGrace); return .late } }
+                    case .lossless(let lossless): (found, answered) = (lossless, true)
+                    case .late:
+                        answered = true
+                        Monochrome.note(.late, for: track.id)
+                    }
+                    guard let stream, answered else { continue }
+                    group.cancelAll()
+                    guard let found, let duration = stream.duration ?? track.duration.map(Double.init) else { return stream }
+                    return ResolvedStream(lossless: found, over: stream, duration: duration)
+                }
+                throw CancellationError()
+            }
+        }
+    }
+
+    /// How long a song with YouTube's stream ready waits on Monochrome, rather than its whole deadline
+    static let losslessGrace = Duration.seconds(2)
+
+    /// `track` with YouTube's own length for one listed without, never Monochrome's, so the match keeps its reference
+    nonisolated static func timed(_ track: Track, by stream: ResolvedStream) -> Track? {
+        guard track.duration == nil, let length = stream.duration, length > 0, let seconds = Int(exactly: length.rounded()) else { return nil }
+        var timed = track
+        timed.duration = seconds
+        return timed
+    }
+
+    private enum LosslessRace: Sendable {
+        case youtube(ResolvedStream)
+        case lossless(Monochrome.Found?)
+        case late
+    }
+
+    /// A guess's stream, resolved without asking Monochrome, when Lossless wants it asked now the song's wanted
+    func guessedStream(_ prefetched: StreamPrefetcher.Prefetched?) -> ResolvedStream? {
+        prefetched.flatMap { $0.guessed && losslessWanted ? $0.stream : nil }
     }
 
     /// The user's file, else a download, plays even online until it fails to play, then the song streams
@@ -659,7 +811,17 @@ public struct MotionClip: Sendable {
         signedIn: Bool, local: Bool, record: (@Sendable () -> Data?)? = nil, analyses: AutomixAnalyses? = nil,
         analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil, refreshed: (@Sendable (String?) -> Void)? = nil
     ) throws(YTMError) -> AudioItem {
-        guard local || HostAllowlist.allows(stream.url) else { throw YTMError.blocked }
+        let head = stream.isLossless ? stream.losslessHead.flatMap { $0.count == Monochrome.headLength ? $0 : nil } : nil
+        let pinned = head.map {
+            AudioItem.Pinned(
+                admits: HostAllowlist.allowsLossless, head: $0, total: stream.contentLength,
+                reachable: { [url = stream.url] in await HostAllowlist.resolvesPublicly(url) },
+                admitsAddress: HostAllowlist.admitsAddress
+            )
+        }
+        guard local || (stream.isLossless ? HostAllowlist.allowsLossless(stream.url) && pinned != nil : HostAllowlist.allows(stream.url)) else {
+            throw YTMError.blocked
+        }
         // YouTube's loudness against its reference level, turned down or up while normalising.
         let loudness = -Float(stream.levelledLoudnessDb ?? 0)
         // The client of the URL last given, cut off should its fresh one be refused too.
@@ -668,6 +830,8 @@ public struct MotionClip: Sendable {
             id: id, url: stream.url, headers: stream.headers, contentLength: stream.contentLength,
             cacheKey: DownloadedSong.key(videoId: videoId, itag: stream.itag), loudnessDB: loudness,
             refresh: { again in
+                // Never for a lossless copy, whose URL names no file to hold a fresh one to; recovery moves it to YouTube
+                if stream.isLossless { throw YTMError.unreadable }
                 let fresh = try await chooser.refresh(
                     videoId: videoId, wasPremium: stream.isPremium, itag: stream.itag,
                     cutOff: again ? client.withLock { $0 } : nil, signedIn: signedIn, quality: quality, upload: upload
@@ -686,9 +850,11 @@ public struct MotionClip: Sendable {
             record: record,
             fetch: local ? nil : chooser.sabrFetch(for: stream),
             analyses: analyses,
-            analysed: analysed
+            analysed: analysed,
+            cheapOnly: stream.isLossless,
+            pinned: pinned
         )
-        if !local, !upload, stream.sabr == nil {
+        if !local, !upload, stream.sabr == nil, !stream.isLossless {
             item.transfers = chooser.transfers(signedIn: signedIn, quality: quality)
         }
         return item

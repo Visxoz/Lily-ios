@@ -180,7 +180,7 @@ private enum PlaybackBench {
         var digest: UInt64 = 0
         for sample in 0...(PlaybackBench.full ? 15 : 1) {
             let started = clock.now
-            let hit = await PlayerController.firstCachedEntry(in: candidates, audio: audio)
+            let hit = await PlayerController.firstCachedEntry(in: candidates, audio: audio, lossless: false)
             let elapsed = started.duration(to: clock.now).components
             #expect(hit == count)
             // The first search also waits for the engine's initial directory scan

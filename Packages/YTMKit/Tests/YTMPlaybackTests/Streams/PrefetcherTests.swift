@@ -4,6 +4,31 @@ import Testing
 @testable import YTMPlayback
 
 struct PrefetcherTests {
+    @MainActor @Test func takesALengthOnlyFromYouTubeForASongListedWithout() {
+        var tile = song("a")
+        tile.duration = nil
+        var resolved = FakeMusic.stream("a")
+        resolved.duration = 212.6
+        #expect(PlayerController.timed(tile, by: resolved)?.duration == 213, "a shelf's tile, matched against YouTube's length")
+        #expect(PlayerController.timed(song("a"), by: resolved) == nil, "one listed with its length keeps it")
+        resolved.duration = nil
+        #expect(PlayerController.timed(tile, by: resolved) == nil, "no length either way, so Monochrome isn't asked")
+        for length in [0, -5, .nan, .infinity, 1e300] {
+            resolved.duration = length
+            #expect(PlayerController.timed(tile, by: resolved) == nil, "no sane length, \(length)")
+        }
+    }
+
+    @Test func refusesAKeptLosslessCopyWhileTheSongHasAMiss() {
+        var lossless = FakeMusic.stream("prefetcher-miss")
+        lossless.itag = Monochrome.itag
+        #expect(PlayerController.usable(lossless, of: "prefetcher-miss", lossless: true))
+        #expect(!PlayerController.usable(lossless, of: "prefetcher-miss", lossless: false), "off stays all YouTube")
+        Monochrome.note(.noMatch, for: "prefetcher-miss")
+        #expect(!PlayerController.usable(lossless, of: "prefetcher-miss", lossless: true), "as `load` refuses it, so the two can't loop")
+        #expect(PlayerController.usable(FakeMusic.stream("prefetcher-miss"), of: "prefetcher-miss", lossless: true), "YouTube's copy still plays")
+    }
+
     @Test func keepsStreamsForThreeHours() {
         var prefetcher = StreamPrefetcher()
         let now = ContinuousClock.now
@@ -13,6 +38,22 @@ struct PrefetcherTests {
         let result13 = prefetcher.take("a", at: now + .seconds(3 * 60 * 60))
         #expect(result13 == nil)
         #expect(!prefetcher.has("a", at: now), "taken, even when stale")
+    }
+
+    @Test func keepsALosslessCopyOnlyWhileItsLinkLasts() {
+        var prefetcher = StreamPrefetcher()
+        let now = ContinuousClock.now
+        var lossless = FakeMusic.stream("a")
+        lossless.itag = Monochrome.itag
+        prefetcher.store("a", .init(stream: lossless, resolvedAt: now, epoch: prefetcher.epoch), at: now)
+        #expect(prefetcher.has("a", at: now + .seconds(5 * 60 - 1)))
+        #expect(!prefetcher.has("a", at: now + .seconds(5 * 60)), "no end named, so minutes")
+        lossless.losslessExpiry = .now + 90
+        prefetcher.storePlaying("b", .init(stream: lossless, resolvedAt: now, epoch: prefetcher.epoch), at: now)
+        #expect(!prefetcher.has("b", at: now) && prefetcher.held("b") == nil, "its link runs out too soon to start on")
+        lossless.losslessExpiry = .now + 60 * 60
+        prefetcher.storePlaying("b", .init(stream: lossless, resolvedAt: now, epoch: prefetcher.epoch), at: now)
+        #expect(prefetcher.has("b", at: now + .seconds(30 * 60)) && prefetcher.held("b") != nil)
     }
 
     @Test func holdsThePlayingSongsStreamHoweverOldWhileItIsWhole() {

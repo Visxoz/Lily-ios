@@ -360,6 +360,7 @@ final class FakeMusic: MusicService {
         set { cachedState.withLock { $0 = newValue } }
     }
     private(set) var removedCopies: [String] = []
+    private(set) var removedLossless = 0
     private(set) var prepares = 0
 
     init() {
@@ -373,6 +374,10 @@ final class FakeMusic: MusicService {
     func removeCachedCopy(_ key: String) {
         removedCopies.append(key)
         cached[key] = nil
+    }
+
+    func removeLosslessCopies() {
+        removedLossless += 1
     }
 
     func playingFormat(of _: String) async -> PlayingFormat? { nil }

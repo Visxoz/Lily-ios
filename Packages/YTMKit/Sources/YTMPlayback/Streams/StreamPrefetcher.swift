@@ -6,6 +6,8 @@ import YTMCore
 /// about six hours, so keeping them for three hours avoids repeat resolves while staying well ahead of expiry.
 struct StreamPrefetcher {
     static let freshFor = Duration.seconds(3 * 60 * 60)
+    /// A lossless copy whose link named no end, as signed links tend to last minutes
+    static let losslessFreshFor = Duration.seconds(5 * 60)
     /// Capped as guesses' streams are kept too
     static let maxKept = 100
 
@@ -14,6 +16,16 @@ struct StreamPrefetcher {
         let resolvedAt: ContinuousClock.Instant
         /// So `store` can refuse one asked for before a `clear`.
         let epoch: Int
+        /// Resolved as a guess, so without asking Monochrome
+        var guessed = false
+
+        /// A lossless copy lasts as its signed link does, else a stream for `freshFor`
+        func isFresh(at now: ContinuousClock.Instant) -> Bool {
+            guard stream.isLossless else { return now - resolvedAt < StreamPrefetcher.freshFor }
+            // Room for it to load whole before its link runs out
+            if let expiry = stream.losslessExpiry { return expiry.timeIntervalSinceNow > 2 * 60 }
+            return now - resolvedAt < StreamPrefetcher.losslessFreshFor
+        }
     }
 
     private var streams: [String: Prefetched] = [:]
@@ -31,7 +43,7 @@ struct StreamPrefetcher {
     }
 
     func kept(_ id: String, at now: ContinuousClock.Instant = .now) -> Prefetched? {
-        streams[id].flatMap { now - $0.resolvedAt < Self.freshFor ? $0 : nil }
+        streams[id].flatMap { $0.isFresh(at: now) ? $0 : nil }
     }
 
     mutating func take(_ id: String, at now: ContinuousClock.Instant = .now) -> Prefetched? {
@@ -45,7 +57,7 @@ struct StreamPrefetcher {
     mutating func store(_ id: String, _ prefetched: Prefetched, at now: ContinuousClock.Instant = .now) -> Bool {
         guard prefetched.epoch == epoch, !prefetched.stream.url.isFileURL else { return false }
         if streams[id] == nil, streams.count >= Self.maxKept {
-            streams = streams.filter { now - $0.value.resolvedAt < Self.freshFor }
+            streams = streams.filter { $0.value.isFresh(at: now) }
             // Never the playing song's, Previous or a restart would resolve it again
             let playingID = playing?.id
             if streams.count >= Self.maxKept,
@@ -62,9 +74,15 @@ struct StreamPrefetcher {
         playing = store(id, prefetched, at: now) ? (id, prefetched) : nil
     }
 
-    /// The playing song's stream, however old.
+    /// The playing song's stream, however old, but a lossless copy past its link
     func held(_ id: String) -> Prefetched? {
-        playing?.id == id ? playing?.prefetched : nil
+        guard let playing, playing.id == id, !playing.prefetched.stream.isLossless || playing.prefetched.isFresh(at: .now) else { return nil }
+        return playing.prefetched
+    }
+
+    /// Only those kept ahead, never the playing song's
+    mutating func dropLossless() {
+        streams = streams.filter { !$0.value.stream.isLossless }
     }
 
     mutating func remove(_ id: String) {
@@ -231,13 +249,15 @@ extension PlayerController {
         // The engine holds the queued song's stream; one that failed to open resolves afresh.
         guard localStream(track.id) == nil, heldStream(track.id) == nil,
               gapless.queued?.trackID != track.id || gapless.queuedFailed else { return }
-        if let kept = prefetcher.kept(track.id) {
+        let kept = prefetcher.kept(track.id)
+        let guessed = guess ? nil : guessedStream(kept)
+        if let kept, guessed == nil {
             // A kept stream may have lost its part file since; the engine skips a file cached or open.
             if current?.id != track.id || isStopped { warm(track, kept.stream, guess: guess) }
             return
         }
         guard !prefetcher.isPending(track.id) else { return }
-        let task = prefetcher.begin(track.id, resolver(for: track, counting: !guess))
+        let task = prefetcher.begin(track.id, resolver(for: track, counting: !guess, lossless: !guess, youtube: guessed))
         Task { [weak self] in
             let result = await task.result
             guard let self else { return }
@@ -247,7 +267,7 @@ extension PlayerController {
             switch result {
             case .success(let stream):
                 // Store before `keep` so `putSongVersion` -> `prefetchLyrics` sees `stream.duration`
-                let stored = prefetcher.store(track.id, .init(stream: stream, resolvedAt: .now, epoch: prefetcher.epoch))
+                let stored = prefetcher.store(track.id, .init(stream: stream, resolvedAt: .now, epoch: prefetcher.epoch, guessed: guess))
                 guard keep(self) else {
                     if stored { prefetcher.remove(track.id) }
                     return
@@ -261,7 +281,7 @@ extension PlayerController {
     }
 
     /// Playback takes over a pending request, including one started at the gapless deadline
-    func streamSource(for track: Track) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
+    func streamSource(for track: Track, youtube: ResolvedStream? = nil) -> @Sendable () async throws -> StreamPrefetcher.Prefetched {
         let id = track.id
         let epoch = prefetcher.epoch
         if let pending = prefetcher.takePending(id) {
@@ -270,7 +290,7 @@ extension PlayerController {
                 return .init(stream: stream, resolvedAt: .now, epoch: epoch)
             }
         }
-        let resolve = resolver(for: track)
+        let resolve = resolver(for: track, youtube: youtube)
         return { .init(stream: try await resolve(), resolvedAt: .now, epoch: epoch) }
     }
 
@@ -285,7 +305,10 @@ extension PlayerController {
         let wanted = guess
             ? prefetcher.guess == track.id && mayGuess
             : queue.peekNext(repeat: repeatMode)?.id == track.id || (isStopped && current?.id == track.id)
-        guard wanted, guess || mayPrefetchNext, let item = try? audioItem(for: track, stream: stream) else { return }
+        // Never a lossless stream left from before Lossless went off; mobile data the system refuses it on
+        guard wanted, guess || mayPrefetchNext, !stream.isLossless || settings.value.lossless,
+              let item = try? audioItem(for: track, stream: stream)
+        else { return }
         audio.warm(item, guess: guess)
     }
 }

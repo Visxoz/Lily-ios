@@ -69,8 +69,31 @@ extension PlayerController {
     /// Mobile data's on a metered network, Wi-Fi's otherwise
     var streamQuality: AudioQuality { settings.value.quality(metered: downloads.metered) }
 
+    /// A lossless stream may play: off mobile data and Low Data Mode, as a FLAC is several times a stream's size
+    var losslessAllowed: Bool { settings.value.lossless && !downloads.metered && !downloads.constrained && !downloads.cellular }
+
+    /// Monochrome asked only once the network's known, so not before the first report says it's unmetered
+    var losslessWanted: Bool { losslessAllowed && downloads.online == true }
+
+    /// Why Monochrome isn't asked with Lossless on, nil with it off or on the free retry, which keeps the last word
+    func losslessSkipped(guess: Bool) -> Monochrome.Outcome? {
+        guard settings.value.lossless else { return nil }
+        if guess { return .guess }
+        if downloads.metered || downloads.constrained || downloads.cellular { return .metered }
+        // Unknown at launch, which says nothing yet
+        return downloads.online == false ? .offline : nil
+    }
+
     func followSettings() {
         let (settings, downloads) = (settings, downloads)
+        // Songs readied without a session are asked again once one lands, and lossless ones let go as a rest begins
+        Monochrome.whenStreamsStale { [weak self] onlyLossless in
+            Task { @MainActor in
+                guard let self else { return }
+                // A rest lets lossless streams go even offline, so none is kept ahead for when it's back
+                if onlyLossless { self.dropLosslessAhead() } else if self.losslessWanted { self.discardStreams() }
+            }
+        }
         listening.append(Task { [weak self] in
             for await value in Observations({ settings.value }) {
                 self?.apply(value)
@@ -78,10 +101,11 @@ extension PlayerController {
         })
         listening.append(Task { [weak self] in
             var barred = false
-            for await _ in Observations({ (downloads.metered, downloads.online, downloads.constrained) }) {
+            for await _ in Observations({ (downloads.metered, downloads.online, downloads.constrained, downloads.cellular) }) {
                 guard let self else { return }
                 followQuality()
                 followPrefetchPolicy()
+                watchLossless()
                 // A load that failed offline is asked again, leaving deferred starts to first sound
                 if showsLyrics, deferredStart?.wantsLyrics != true { loadLyrics() }
                 runDeferredMarkers()
@@ -94,14 +118,27 @@ extension PlayerController {
         })
     }
 
-    /// Drops streams ahead at another quality, sparing the playing song
+    /// Drops streams ahead at another quality or with Lossless switched, sparing the playing song
     @discardableResult func followQuality() -> Bool {
-        let quality = streamQuality
-        guard quality != qualityInForce else { return false }
-        qualityInForce = quality
+        let (quality, lossless) = (streamQuality, losslessAllowed)
+        guard quality != qualityInForce || lossless != losslessInForce else { return false }
+        (qualityInForce, losslessInForce) = (quality, lossless)
         discardStreams()
+        // A lossless song playing moves to YouTube too, so it never carries on with Lossless off or onto mobile data
+        if !lossless, stream?.isLossless == true, !isStopped {
+            if isPlaying { restartCurrent() } else { stop() }
+        }
         preparePremium()
         return true
+    }
+
+    /// Lossless streams kept or queued go, YouTube's and the playing song's stay, so a hand-over near the end survives
+    private func dropLosslessAhead() {
+        prefetcher.dropLossless()
+        guard gapless.queued?.prefetched.stream.isLossless == true else { return }
+        gapless.forget()
+        audio.setNext(nil, .gapless, sung: Sung())
+        queueWhileStalled()
     }
 
     /// The engine may already have a stream from the old account or quality
@@ -141,8 +178,13 @@ extension PlayerController {
         }
         if old?.pauseAtZeroVolume != new.pauseAtZeroVolume { watchVolume(new.pauseAtZeroVolume) }
         if old?.automix != new.automix { followAutomixModels() }
+        if old?.lossless != new.lossless {
+            Monochrome.allow(new.lossless)
+            // Lossless copies can't play with it off, so they free the play cache's share
+            if old != nil, !new.lossless { audio.removeLosslessCopies() }
+        }
         guard let old else {
-            qualityInForce = streamQuality
+            (qualityInForce, losslessInForce) = (streamQuality, losslessAllowed)
             nowPlaying?.showModes(of: new)
             loadAutomixModels()
             return

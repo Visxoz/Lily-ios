@@ -161,7 +161,7 @@ struct YourFilesTests {
         try await add("a", to: rig)
         #expect(await toasts.next() == "Added 1 songs")
         await rig.play(songs("a"))
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(await toasts.next() == "Your file of “Song a” couldn't play")
         #expect(rig.playing?.url.isFileURL == false && streamed("a", rig))
@@ -173,11 +173,11 @@ struct YourFilesTests {
         rig.player.downloads.index.songs = ["a": DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)]
         try await add("a", to: rig)
         await rig.play(songs("a"))
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         let url = try #require(rig.playing?.url)
         #expect(rig.player.downloads.holds(url) && !streamed("a", rig))
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(rig.audio.removedCopies.isEmpty, "a download is never a copy in the play cache")
     }
@@ -191,7 +191,7 @@ struct YourFilesTests {
         await rig.play(songs("a"))
         // Both the stream and the download wait, so neither ends here
         rig.music.set { $0.held.insert("a") }
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         #expect(!rig.player.files.holds("a") && rig.player.files.has("a"), "still there to remove")
         #expect(downloads.progress["a"] != nil && downloads.state(of: .album("MPRE")) != .downloaded, "downloaded meanwhile")
         try await add("a", to: rig)

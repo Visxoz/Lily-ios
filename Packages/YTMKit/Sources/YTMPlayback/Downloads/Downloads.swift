@@ -91,6 +91,8 @@ import YTMCore
     public private(set) var metered = false
     /// Low Data Mode, which unlike `metered` leaves quality and downloads alone
     public private(set) var constrained = false
+    /// Mobile data whatever its plan, as 5G set to allow more data isn't `metered`, for Lossless alone
+    public private(set) var cellular = false
     /// Each with its short reason, tried again when the app or the network comes back.
     var failed: [String: String] {
         get { failedStorage }
@@ -769,6 +771,7 @@ import YTMCore
         let online: Bool
         let metered: Bool
         let constrained: Bool
+        let cellular: Bool
     }
 
     private func watchNetwork() {
@@ -778,7 +781,10 @@ import YTMCore
         let (paths, sink) = AsyncStream.makeStream(of: NetworkPath.self, bufferingPolicy: .bufferingNewest(1))
         let last = Mutex<NetworkPath?>(nil)
         monitor.pathUpdateHandler = { path in
-            let next = NetworkPath(online: path.status == .satisfied, metered: path.isExpensive, constrained: path.isConstrained)
+            let next = NetworkPath(
+                online: path.status == .satisfied, metered: path.isExpensive, constrained: path.isConstrained,
+                cellular: path.usesInterfaceType(.cellular)
+            )
             let changed = last.withLock { previous in
                 if previous == next { return false }
                 previous = next
@@ -789,12 +795,12 @@ import YTMCore
         monitor.start(queue: DispatchQueue(label: "Lily.Downloads.network", qos: .utility))
         watching = Task { [weak self] in
             for await path in paths {
-                self?.follow(online: path.online, metered: path.metered, constrained: path.constrained)
+                self?.follow(online: path.online, metered: path.metered, constrained: path.constrained, cellular: path.cellular)
             }
         }
     }
 
-    func follow(online: Bool, metered: Bool, constrained: Bool = false) {
+    func follow(online: Bool, metered: Bool, constrained: Bool = false, cellular: Bool = false) {
         let could = canDownload
         let wasConstrained = self.constrained
         if self.online != online {
@@ -804,6 +810,7 @@ import YTMCore
         }
         if online, self.metered != metered { self.metered = metered }
         if online, self.constrained != constrained { self.constrained = constrained }
+        if online, self.cellular != cellular { self.cellular = cellular }
         if canDownload != could {
             networkChanged()
         } else if self.constrained != wasConstrained {

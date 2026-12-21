@@ -90,6 +90,7 @@ extension PlayerController {
         // Parts from where it lands play again so get skipped again
         if !skipping.passed.isEmpty { skipping.passed = skipping.passed.filter { $0 < seconds } }
         move(to: seconds)
+        watchLossless(seeked: true)
     }
 
     /// Laps from `loopStart`, or the song's start, to `loopEnd` once there is one
@@ -331,8 +332,11 @@ extension PlayerController {
         if track.id == current?.id || carryingPlay { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         // Before the stop, which forgets how much of the song the engine holds.
         let held = heldStream(track.id)
-        let prefetched = localStream(track.id) ?? held ?? prefetcher.take(track.id)
-        if playback.duration <= 0, let length = prefetched?.stream.duration { playback.duration = length }
+        let ready = localStream(track.id) ?? held ?? prefetcher.take(track.id)
+        if playback.duration <= 0, let length = ready?.stream.duration { playback.duration = length }
+        // A guess went without asking Monochrome, which is asked now the song plays, the guess kept as YouTube's stream
+        let guessed = guessedStream(ready)
+        let prefetched = guessed == nil ? ready : nil
         // The output runs on while the stream resolves, so iOS keeps the app running, and the system's Now Playing,
         // through a slow fetch.
         if !blends || prefetched == nil { audio.stop(output: .changingSong) }
@@ -349,7 +353,7 @@ extension PlayerController {
         }
         if stream != nil { stream = nil }
 
-        let source = streamSource(for: track)
+        let source = streamSource(for: track, youtube: guessed)
         let generation = playback.generation
         resolving = Task { [weak self] in
             async let resolved = Result { try await source() }
@@ -387,6 +391,12 @@ extension PlayerController {
     }
 
     private func load(_ track: Track, _ prefetched: StreamPrefetcher.Prefetched, blending: Bool = false, tightenFallback: Bool = false) {
+        // Lossless went off or the song got a miss as it resolved; asked again, `usable` refuses the copy the same way
+        if prefetched.stream.isLossless, !settings.value.lossless || Monochrome.misses(track.id) {
+            prefetcher.remove(track.id)
+            startCurrent()
+            return
+        }
         show(prefetched.stream)
         do {
             let item = try audioItem(for: track, stream: prefetched.stream)
@@ -444,8 +454,11 @@ extension PlayerController {
         return songVersion(for: video.id).flatMap { $0.isVideo ? nil : $0 }
     }
 
-    /// Retries a few times, then stops so Play or the network's return carries on
+    /// Retries a few times, then stops so Play or the network's return carries on; a lossless copy's host that
+    /// stopped answering while the phone is online gives way to YouTube's stream at once
     func connectionLost() {
+        // Most likely the phone's own blip, so no rest at once, though three running do
+        if downloads.online != false, losslessFailed(.cutOff) { return }
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("lost the connection")
         // Resolved afresh, as on Windows, which offline fails at once rather than riding out another minute.
@@ -508,11 +521,38 @@ extension PlayerController {
         return false
     }
 
+    /// A lossless copy that failed is noted, so the song isn't asked for again while that lasts, and carries on from
+    /// YouTube's stream where it got to, without a word; false when the song isn't playing one
+    @discardableResult
+    func losslessFailed(_ outcome: Monochrome.Outcome, fromCopy: Bool? = nil, counts: Bool = true) -> Bool {
+        guard let id = queue.current?.id, let stream, stream.isLossless else { return false }
+        Logger.playback.warning("\(id, privacy: .private): its lossless copy failed, playing YouTube's")
+        Monochrome.note(outcome, for: id, counts: counts)
+        prefetcher.remove(id)
+        // The same song queued next, as on repeat one, mustn't hand the copy back as the restart unqueues it
+        if let queued = gapless.queued, queued.trackID == id, queued.prefetched.stream.isLossless { gapless.queuedFailed = true }
+        if fromCopy != nil { dropCopy(of: stream, id) }
+        restartCurrent()
+        return true
+    }
+
+    /// The miss an engine failure of a lossless copy leaves: a link refused as it ran out, at `expiry`, a broken-off
+    /// download that may go next time, a refusal before then among them as the host's own doing, anything else the file
+    nonisolated static func losslessOutcome(of failure: AudioFailure?, expiry: Date?) -> Monochrome.Outcome {
+        switch failure {
+        case .refused: expiry.map { $0.timeIntervalSinceNow < 2 * 60 } == true ? .expired : .cutOff
+        case .download, .storage: .cutOff
+        case .notPublic: .notPublic
+        default: .failedToPlay
+        }
+    }
+
     /// A Premium stream or a downloaded file retries once on the free stream without counting a second play, else the next song plays until a few in a row fail
     /// fromCopy, set when the engine failed to play a stream, drops its kept copy, and a copy that failed streams once
-    func playbackFailed(_ title: String, _ message: String, fromCopy: Bool? = nil) {
+    func playbackFailed(_ title: String, _ message: String, fromCopy: Bool? = nil, failure: AudioFailure? = nil) {
         Logger.playback.warning("playback failed: \(message, privacy: .public)")
         if let id = queue.current?.id { prefetcher.remove(id) }
+        if losslessFailed(Self.losslessOutcome(of: failure, expiry: stream?.losslessExpiry), fromCopy: fromCopy) { return }
         if let fromCopy, let id = queue.current?.id, let stream {
             dropCopy(of: stream, id)
             if fromCopy {
@@ -599,9 +639,9 @@ extension PlayerController {
             _ = inspect(queue.entries[..<at])
         }
         guard !ahead.isEmpty else { return land(on: found) }
-        let (audio, generation) = (audio, playback.generation)
+        let (audio, generation, lossless) = (audio, playback.generation, settings.value.lossless)
         resolving = Task { [weak self, ahead, found] in
-            let hit = await Self.firstCachedEntry(in: ahead, audio: audio) ?? found
+            let hit = await Self.firstCachedEntry(in: ahead, audio: audio, lossless: lossless) ?? found
             guard let self, !Task.isCancelled, playback.generation == generation else { return }
             land(on: hit)
         }

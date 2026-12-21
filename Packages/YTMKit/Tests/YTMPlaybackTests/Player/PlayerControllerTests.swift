@@ -167,7 +167,7 @@ struct PlayerControllerTests {
         #expect(rig.player.stream?.isPremium == true)
         await rig.soundStarts()
         rig.audio.currentTime = 60
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         let retry = try #require(rig.audio.played.last)
         #expect(retry.from == 60, "carries on from where the sound got to")
@@ -971,7 +971,7 @@ struct PlayerControllerTests {
         rig.player.afterStartDelay = .seconds(10)
         rig.player.startRadio(from: song("a"))
         await rig.player.resolving?.value
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.player.resolving?.value
         #expect(!rig.music.calls.contains("radio a"))
         await rig.soundStarts()

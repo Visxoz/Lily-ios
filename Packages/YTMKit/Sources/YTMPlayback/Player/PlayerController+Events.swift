@@ -9,6 +9,7 @@ extension PlayerController {
         case .started(let id):
             if id == playback.itemID { soundStarted() }
         case .advanced(let id):
+            if stream?.isLossless == true { Monochrome.playedThrough() }
             if let queued = gapless.queued, queued.itemID == id {
                 gapless.forget()
                 countSleepSong()
@@ -20,21 +21,31 @@ extension PlayerController {
                 songEnded()
             }
         case .finished:
+            if stream?.isLossless == true { Monochrome.playedThrough() }
             songEnded()
-        case .failed(let id, let message, let fromCopy):
+        case .failed(let id, let failure, let fromCopy):
             // The queued song failed to open: the current one ends with `finished`, and the next then loads afresh.
             if let queued = gapless.queued, id == queued.itemID {
                 gapless.queuedFailed = true
+                // So the song, failing as it's queued, isn't fetched from Monochrome again as it plays
+                if queued.prefetched.stream.isLossless { Monochrome.note(Self.losslessOutcome(of: failure, expiry: queued.prefetched.stream.losslessExpiry), for: queued.trackID) }
                 // Its stream may be kept too; the song then resolves afresh.
                 prefetcher.remove(queued.trackID)
                 dropCopy(of: queued.prefetched.stream, queued.trackID)
             } else if id == playback.itemID, !fileStepsAside() {
-                playbackFailed(current?.title ?? "", message, fromCopy: fromCopy)
+                playbackFailed(current?.title ?? "", failure.message, fromCopy: fromCopy, failure: failure)
             }
         case .dropped(let id):
             // The queued song's stream is kept, unlike for `failed`, so it rides out the drop as it plays rather than
             // failing to resolve offline.
-            if id == playback.itemID { connectionLost() }
+            if id == playback.itemID {
+                connectionLost()
+            } else if let queued = gapless.queued, id == queued.itemID, queued.prefetched.stream.isLossless {
+                // A lossless one is dropped only by its host, so it's let go as `failed` would, not ridden out
+                gapless.queuedFailed = true
+                Monochrome.note(.cutOff, for: queued.trackID)
+                prefetcher.remove(queued.trackID)
+            }
         case .outputFailed(let id):
             if id == playback.itemID { outputFailed() }
         case .buffering(let stalled):

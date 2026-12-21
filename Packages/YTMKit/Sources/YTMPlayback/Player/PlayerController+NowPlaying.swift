@@ -260,6 +260,13 @@ extension PlayerController {
     /// Shows the stream's quality, and fills in a length the song lacked.
     func show(_ stream: ResolvedStream) {
         if self.stream != stream { self.stream = stream }
+        if losslessWatch?.generation != playback.generation {
+            losslessWatch?.timer?.cancel()
+            losslessWatch = stream.isLossless ? LosslessWatch(generation: playback.generation) : nil
+            losslessHealthy?.cancel()
+            losslessHealthy = nil
+        }
+        watchLossless()
         playback.currentPremium = stream.isPremium
         if playback.duration <= 0, let length = stream.duration {
             playback.duration = length

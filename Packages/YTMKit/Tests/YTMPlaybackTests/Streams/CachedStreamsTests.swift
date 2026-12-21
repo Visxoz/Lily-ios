@@ -137,7 +137,7 @@ struct CachedStreamsTests {
         await rig.play(songs("a", "b"))
         #expect(rig.playing?.cacheKey == "a-774")
         try cache("a", asked: Self.premium, in: rig)
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(rig.player.playback.forceFree == "a")
         #expect(rig.music.calls.contains("stream a"), "streamed, as the copy may be what failed")
@@ -248,7 +248,7 @@ struct CachedStreamsTests {
         await rig.settle()
         #expect(rig.playing?.cacheKey == "b-251")
         let before = rig.player.playback.generation
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged, fromCopy: true))
         await rig.settle()
         #expect(rig.audio.played.count == 1, "the copy dropped, nothing else kept")
         #expect(!rig.player.isPlaying && rig.player.current?.id == "b")

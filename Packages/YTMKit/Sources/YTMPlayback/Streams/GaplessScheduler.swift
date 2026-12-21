@@ -57,6 +57,10 @@ struct GaplessScheduler {
         return (stale, (next.id, transition))
     }
 
+    mutating func forgetTried() {
+        tried = nil
+    }
+
     mutating func markTried(_ id: String) {
         tried = id
     }
@@ -116,13 +120,15 @@ extension PlayerController {
         // Only resolved ahead, as `startCurrent` gives an episode or long track its place and a show its speed
         if next.isEpisode || episodes.position(of: next) != nil || queue.current?.isEpisode == true { return resolveAhead(next) }
         // Hand a ready stream straight to the engine, a skip on this turn can take it back
-        if let ready = localStream(nextID) ?? heldStream(nextID) ?? prefetcher.kept(nextID) {
+        let ready = localStream(nextID) ?? heldStream(nextID) ?? prefetcher.kept(nextID)
+        let guessed = guessedStream(ready)
+        if let ready, guessed == nil {
             queueNext(next, transition, .success(ready))
             return
         }
         // A seek can beat the prefetch timer, let Next take over that late request too
         let existing = prefetcher.pendingTask(nextID)
-        let task = existing ?? prefetcher.begin(nextID, resolver(for: next))
+        let task = existing ?? prefetcher.begin(nextID, resolver(for: next, youtube: guessed))
         let (generation, epoch) = (playback.generation, prefetcher.epoch)
         queueing = Task { [weak self] in
             let result = await task.result.map { StreamPrefetcher.Prefetched(stream: $0, resolvedAt: .now, epoch: epoch) }
@@ -140,6 +146,12 @@ extension PlayerController {
     private func queueNext(_ next: Track, _ transition: Transition, _ result: Result<StreamPrefetcher.Prefetched, any Error>) {
         do {
             let prefetched = try result.get()
+            // Resolved before its lossless copy failed, which is then never queued
+            if prefetched.stream.isLossless, Monochrome.misses(next.id) {
+                // Tried again on the next tick, which resolves YouTube's stream in time to queue it
+                prefetcher.remove(next.id)
+                return gapless.forgetTried()
+            }
             let item = try audioItem(for: next, stream: prefetched.stream)
             audio.setNext(item, transition, sung: sung(for: transition, next: next.id))
             gapless.setQueued(.init(trackID: next.id, itemID: item.id, prefetched: prefetched))

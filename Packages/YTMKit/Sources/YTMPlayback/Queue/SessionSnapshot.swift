@@ -196,8 +196,9 @@ extension PlayerController {
         keepEpisodePosition()
         guard let currentIndex = queue.currentIndex else { return }
         let position = sessionPosition
-        // Never the user's file, itag 0, which its list gives again and whose codec an older version may not know
-        let kept = current.flatMap { prefetcher.kept($0.id) }.flatMap { $0.stream.itag != 0 ? $0 : nil }
+        // Never the user's file, itag 0, which its list gives again and whose codec an older version may not know, nor
+        // a lossless copy, whose address soon lapses
+        let kept = current.flatMap { prefetcher.kept($0.id) }.flatMap { $0.stream.itag != 0 && !$0.stream.isLossless ? $0 : nil }
         let signature = sessionSignature(index: currentIndex, position: position, duration: playback.duration, stream: kept)
         let fullFailed = store.didSessionFullFail
         guard signature != lastWrittenSession || fullFailed else { return }

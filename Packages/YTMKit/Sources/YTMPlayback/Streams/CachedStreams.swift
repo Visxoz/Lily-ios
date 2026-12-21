@@ -11,10 +11,11 @@ extension PlayerController {
         for videoId: String, quality: AudioQuality, premiumPath: Bool, _ resolve: @escaping @Sendable () async throws -> ResolvedStream
     ) -> @Sendable () async throws -> ResolvedStream {
         let usesCopy = playback.forceFree != videoId
+        let lossless = settings.value.lossless
         // Captured here so the closure never hops back to the main actor before resolving
         let (audio, downloads) = (audio, downloads)
         return { [weak audio, weak downloads] in
-            let copies = usesCopy ? await Self.cachedStreams(videoId, in: audio) : []
+            let copies = usesCopy ? await Self.cachedStreams(videoId, in: audio).filter { Self.usable($0, of: videoId, lossless: lossless) } : []
             if downloads?.isOnline == false {
                 guard let stream = copies.first else { throw YTMError.offline }
                 return stream
@@ -31,10 +32,15 @@ extension PlayerController {
         }
     }
 
-    /// Only host and file parameters, the rest is the phone's address and a short-lived signature
-    /// Should the file be gone its refused URL is refreshed as any other
+    /// Only host and file parameters, the rest being the phone's address and a signature, refreshed once refused;
+    /// a lossless copy keeps its host alone, as its path may be a token and it's never refreshed
     nonisolated static func record(of stream: ResolvedStream) -> Data? {
         guard var parts = URLComponents(url: stream.url, resolvingAgainstBaseURL: false) else { return nil }
+        if stream.isLossless {
+            parts.path = ""
+            parts.query = nil
+            parts.fragment = nil
+        }
         parts.queryItems = parts.queryItems?.filter { AudioItem.fileParameters.contains($0.name) }
         guard let url = parts.url else { return nil }
         var kept = stream
@@ -71,13 +77,21 @@ extension PlayerController {
             .sorted { $0.bitrate > $1.bitrate }
     }
 
-    /// First candidate with any decodable cached copy, in one off-main pass with no sorting
-    @concurrent static func firstCachedEntry(in candidates: [(entry: Int, id: String)], audio: (any AudioOutput)?) async -> Int? {
+    /// A lossless copy only with Lossless on and no live miss for the song, the same test `load` makes, so the two
+    /// can't hand a copy back and forth; on, a whole one plays offline too
+    nonisolated static func usable(_ stream: ResolvedStream, of videoId: String, lossless: Bool) -> Bool {
+        !stream.isLossless || lossless && !Monochrome.misses(videoId)
+    }
+
+    /// First candidate with any decodable cached copy that may play, in one off-main pass with no sorting
+    @concurrent static func firstCachedEntry(
+        in candidates: [(entry: Int, id: String)], audio: (any AudioOutput)?, lossless: Bool
+    ) async -> Int? {
         guard let audio else { return nil }
         let decoder = JSONDecoder()
         for candidate in candidates where !Task.isCancelled {
             let records = await audio.cachedRecords(prefix: "\(candidate.id)-")
-            if records.contains(where: { (try? decoder.decode(ResolvedStream.self, from: $0)) != nil }) {
+            if records.contains(where: { (try? decoder.decode(ResolvedStream.self, from: $0)).map { usable($0, of: candidate.id, lossless: lossless) } == true }) {
                 return candidate.entry
             }
         }

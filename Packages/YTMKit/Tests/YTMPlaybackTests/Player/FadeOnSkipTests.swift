@@ -34,7 +34,7 @@ struct FadeOnSkipTests {
         let rig = await started()
         rig.settings.value.fadeOnSkip = true
         await rig.play(songs("a", "b"))
-        rig.player.handle(.failed(id: rig.playing?.id ?? "", message: "No audio."))
+        rig.player.handle(.failed(id: rig.playing?.id ?? "", failure: .silent))
         await rig.settle()
         #expect(rig.playing?.id.hasPrefix("b#") == true)
         #expect(rig.audio.blended.isEmpty)

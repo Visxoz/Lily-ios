@@ -76,6 +76,7 @@ extension YTMusic: MusicService {
     func rebuild()
     nonisolated func cachedRecords(prefix: String) async -> [Data]
     func removeCachedCopy(_ key: String)
+    func removeLosslessCopies()
     func playingFormat(of id: String) async -> PlayingFormat?
 }
 

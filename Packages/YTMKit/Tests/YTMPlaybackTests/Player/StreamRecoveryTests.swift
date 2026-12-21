@@ -69,7 +69,7 @@ struct StreamRecoveryTests {
         await rig.settle()
         rig.player.seek(to: 50)
         #expect(rig.audio.seeks == [50] && rig.player.playback.resume == nil, "the engine has the song, so takes the seek")
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(rig.player.stream?.isPremium == false)
         #expect(rig.audio.played.last?.from == 0, "as on Windows")
@@ -78,7 +78,7 @@ struct StreamRecoveryTests {
     @Test func aKeptCopyThatFailsIsDroppedAndStreamedOnce() async throws {
         let rig = await started().play(songs("a", "b"))
         rig.audio.currentTime = 60
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged, fromCopy: true))
         await rig.settle()
         #expect(rig.audio.removedCopies == ["a-251"])
         #expect(rig.player.current?.id == "a" && rig.player.playback.failures == 0, "not skipped")
@@ -87,7 +87,7 @@ struct StreamRecoveryTests {
         await rig.soundStarts()
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "one play")
 
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(rig.audio.removedCopies == ["a-251", "a-251"], "the copy kept as it streamed goes too")
         #expect(rig.player.current?.id == "b", "the stream failing too skips")
@@ -96,9 +96,9 @@ struct StreamRecoveryTests {
     @Test func aRetryThatFailsBeforeItSoundsKeepsThePlay() async throws {
         let rig = await started().play(songs("a", "b"))
         rig.audio.currentTime = 60
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged, fromCopy: true))
         await rig.settle()
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged.", fromCopy: true))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged, fromCopy: true))
         await rig.settle()
         #expect(rig.player.current?.id == "a")
         await rig.soundStarts()
@@ -117,7 +117,7 @@ struct StreamRecoveryTests {
     @Test func aQueuedSongThatFailsToOpenLosesItsCopy() async throws {
         let rig = await started().play(songs("a", "b"))
         await rig.tick(at: 186)
-        rig.player.handle(.failed(id: try #require(rig.audio.next).id, message: "Damaged.", fromCopy: true))
+        rig.player.handle(.failed(id: try #require(rig.audio.next).id, failure: .damaged, fromCopy: true))
         #expect(rig.audio.removedCopies == ["b-251"])
         #expect(rig.player.current?.id == "a", "the song playing plays on")
     }
@@ -224,7 +224,7 @@ struct StreamRecoveryTests {
             await rig.settle()
             #expect(rig.player.current?.id == id)
             await rig.soundStarts()
-            rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+            rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         }
         await rig.settle()
     }
@@ -232,6 +232,12 @@ struct StreamRecoveryTests {
     /// YTMAudio can't see YTMCore, so its refresh count is checked against the clients here.
     @Test func refreshesOncePerPlainURLClientThenTheTokenPath() {
         #expect(StreamLoader.maxRefreshes == ClientProfile.plainStreamClients.count + 1)
+    }
+
+    /// The play cache can't see Monochrome, so its lossless keys are checked against Monochrome's own here
+    @Test func thePlayCacheKnowsLosslessKeys() {
+        #expect(DownloadedSong.key(videoId: "x", itag: Monochrome.itag).hasSuffix(AudioCache.losslessSuffix))
+        #expect(!DownloadedSong.key(videoId: "x", itag: 251).hasSuffix(AudioCache.losslessSuffix))
     }
 
     /// The loader can't ask the allowlist, so the second host it builds is checked against it here
@@ -251,8 +257,14 @@ struct StreamRecoveryTests {
         #expect(stored)
         #expect(rig.player.prefetcher.has("b"))
 
-        rig.player.handle(.failed(id: try #require(rig.playing).id, message: "Damaged."))
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(rig.player.prefetcher.has("b"), "a single broken local file must not wipe unrelated prefetched streams")
+    }
+
+    @Test func aRefusalBeforeTheLinkRunsOutIsTheHostsDoing() {
+        #expect(PlayerController.losslessOutcome(of: .refused, expiry: .now + 60) == .expired)
+        #expect(PlayerController.losslessOutcome(of: .refused, expiry: .now + 3600) == .cutOff, "counted, so three rest the host")
+        #expect(PlayerController.losslessOutcome(of: .refused, expiry: nil) == .cutOff)
     }
 }
