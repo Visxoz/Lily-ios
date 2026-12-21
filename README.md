@@ -137,7 +137,7 @@ To scrobble, tap **Settings ▸ Account ▸ Last.fm ▸ Connect**, or paste your
 
 ## Under the hood
 
-Everything you see and hear is native code, written in Swift. A web view appears only to show Google's or Spotify's sign-in page, and, out of sight, for the lyrics hub's Cloudflare check.
+Everything you see and hear is native code, written in Swift. A web view appears only to show Google's or Spotify's sign-in page, out of sight for the lyrics hub's Cloudflare check, and for Monochrome's check with **Lossless** on, which shows Cloudflare's box on a small card only when Cloudflare wants a tap.
 
 <details>
 <summary><b>How it works</b></summary>
@@ -159,9 +159,11 @@ Most YouTube clients get stream URLs that YouTube's player JavaScript has to uns
 
 Apple's AudioToolbox decodes Opus, but can't read the WebM files YouTube keeps it in, so the app reads them itself and hands AudioToolbox the packets as they download.
 
-The app talks only to YouTube's hosts, plus GitHub for updates, AutoEq's corrections and the Automix models when you download them (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB, KuGou (Tencent Music, in China) and NetEase Cloud Music (in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing, NetEase only when they have no timed lines), SponsorBlock for parts of music videos and episodes to skip (sent only the start of a hash of the video's ID), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist.
+The app talks only to YouTube's hosts, plus GitHub for updates, AutoEq's corrections and the Automix models when you download them (and, with **Block AI music** on, for the list of AI artists), Apple Music's and Spotify's for moving covers, Better Lyrics' hub, lrc.red, LRCLIB, KuGou (Tencent Music, in China) and NetEase Cloud Music (in China) for lyrics (sent a song's title, artist and length while lyrics are open, and the hub its video ID too; KuGou only when the others have no word timing, NetEase only when they have no timed lines), SponsorBlock for parts of music videos and episodes to skip (sent only the start of a hash of the video's ID), Monochrome only with **Lossless** on (sent the title and first artist of each song you play or that's up next; it and Cloudflare, whose check it runs behind, see your IP address, the check even past Lily's own proxy, and browser details, and both can recognise the device while Lossless is on; the audio comes from servers Monochrome chooses, currently Cloudflare's storage, which see your IP address and which Lily doesn't choose or vet; turning Lossless off deletes Monochrome's session and the check's data from the device), and Last.fm and ListenBrainz if you connect them, each checked against an allowlist, apart from those audio servers, which need only be a public address that isn't one of Lily's own.
 
 The hub wants a pass from Cloudflare's check, which the app runs about once a day in a hidden web view. It follows the proxy set in iOS, or an HTTP or SOCKS5 proxy of your own entered in **Settings ▸ Account ▸ Proxy**, used from Lily's next start.
+
+With **Lossless** on, Monochrome's session comes from the same kind of check. If Cloudflare wants you to tap its box, Lily shows it on a small card over whatever you're doing; it comes at most once every half hour, and **Not now** closes it, after which Lily won't ask again until you turn **Lossless** off and on or reopen the app. The check's cookies stay on your phone, in a store of their own, so Monochrome and Cloudflare can recognise you next time and skip the tap; turning **Lossless** off deletes them. Monochrome doesn't have every song and can be slow or down, which Lily can't fix, so those songs play from YouTube; songs usually take up to two seconds longer to start while Lily asks, more if its server is slow, and each lossless song downloads whole as it starts.
 
 </details>
 
