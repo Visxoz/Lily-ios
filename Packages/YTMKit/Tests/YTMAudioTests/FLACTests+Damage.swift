@@ -254,19 +254,62 @@ extension FLACTests {
         }
     }
 
-    /// Reading and decoding `file` works or throws AudioFailure, the reader never holding back more than a header
-    private func survives(_ file: Data, scratch: URL) {
+    /// Random damage read in pieces of random sizes, from the seek table's points too, where a test build stops on any
+    /// read outside the bytes given
+    @Test func survivesRandomDamage() throws {
+        let (plain, _) = try Fixtures.lossless(frames: 20_000, bits: 16, rate: 44_100)
+        let original = try Fixtures.parse(plain, piece: plain.count)
+        let audioStart = Int(try #require(original.packets.entries.first).offset)
+        let table = [0, 1, 2].flatMap {
+            MP4Writer.u64(UInt64(original.packets.start(of: $0))) + MP4Writer.u64(UInt64(Int(original.packets[$0].offset) - audioStart))
+                + MP4Writer.u16(4_096)
+        }
+        let file = FLACWriter.rewrapped(plain, audioStart: audioStart, blocks: [(3, table)], tag: 10)
+        let scratch = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var random = Seeded(state: 1)
+        for _ in 0..<300 {
+            var damaged = file
+            for _ in 0..<Int.random(in: 1...6, using: &random) {
+                // Half in the metadata, which is a sliver of the file
+                let place = Int.random(in: 0..<(Bool.random(using: &random) ? 160 : damaged.count), using: &random)
+                // Sync bytes and zeros are what a frame's end is told by
+                damaged[place] = [0xFF, 0xF8, 0, UInt8.random(in: .min ... .max, using: &random)].randomElement(using: &random) ?? 0
+            }
+            survives(damaged, scratch: scratch, piece: Int.random(in: 1...4_096, using: &random), resuming: true)
+        }
+    }
+
+    /// Repeats run to run, so a failure can be found again
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var mixed = state
+            mixed = (mixed ^ mixed >> 30) &* 0xBF58_476D_1CE4_E5B9
+            mixed = (mixed ^ mixed >> 27) &* 0x94D0_49BB_1331_11EB
+            return mixed ^ mixed >> 31
+        }
+    }
+
+    /// Reading and decoding `file` works or throws AudioFailure, the reader never holding back more than a header;
+    /// `resuming` also reads on from each seek point, as a seek does
+    private func survives(_ file: Data, scratch: URL, piece: Int = 7, resuming: Bool = false) {
         do {
             var held = 0
             let source = try file.withUnsafeBytes { bytes in
                 let source = try PacketSources.make(sniffing: bytes)
                 // One cast rather than one per piece
                 let flac = source as? FLACDemuxer
-                for start in stride(from: 0, to: bytes.count, by: 7) {
-                    try source.parse(UnsafeRawBufferPointer(rebasing: bytes[start..<min(start + 7, bytes.count)]))
+                for start in stride(from: 0, to: bytes.count, by: piece) {
+                    try source.parse(UnsafeRawBufferPointer(rebasing: bytes[start..<min(start + piece, bytes.count)]))
                     if let flac {
                         held = max(held, flac.carry.count)
                     }
+                }
+                for point in source.seekPoints where resuming && point.offset < bytes.count {
+                    try? source.resumed(at: point).parse(UnsafeRawBufferPointer(rebasing: bytes[Int(point.offset)...]))
                 }
                 return source
             }
