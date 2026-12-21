@@ -46,6 +46,14 @@ final class RecordingByteSource<Note: Sendable>: ByteSource {
         asked.withLock { $0.append(noting(url, headers, range)) }
         return served.bytes(of: url, headers: headers, range: range)
     }
+
+    func bytes(
+        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
+        onRedirect: (@Sendable (URL) -> Void)?
+    ) -> AsyncThrowingStream<Data, any Error> {
+        asked.withLock { $0.append(noting(url, headers, range)) }
+        return served.bytes(of: url, headers: headers, range: range, cheapOnly: cheapOnly, pinned: pinned, onRedirect: onRedirect)
+    }
 }
 
 /// Stalls the first request for `stalling` after `after` bytes

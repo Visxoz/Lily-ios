@@ -405,7 +405,7 @@ extension PlaybackEngine {
 
     /// An item's failure, as a dropped connection when its download says so.
     static func event(_ track: Track, _ failure: AudioFailure) -> AudioEvent {
-        failure == .dropped ? .dropped(id: track.item.id) : .failed(id: track.item.id, message: failure.message, fromCopy: track.loader.playsCopy)
+        failure == .dropped ? .dropped(id: track.item.id) : .failed(id: track.item.id, failure: failure, fromCopy: track.loader.playsCopy)
     }
 
     /// A silent item's failure may go unanswered by the player, so the output still sleeps after it.
@@ -419,7 +419,7 @@ extension PlaybackEngine {
             // Keep output alive for the caller's next play() or stop(), while still sleeping if `.finished` goes unanswered
             stopOutputWhenIdle(after: finishGrace)
         } else {
-            emit(.failed(id: track.item.id, message: AudioFailure.silent.message, fromCopy: track.loader.playsCopy))
+            emit(.failed(id: track.item.id, failure: .silent, fromCopy: track.loader.playsCopy))
             stopOutputWhenIdle()
         }
     }

@@ -25,6 +25,23 @@ struct AudioCacheTests {
         #expect(cache.size() == 20)
     }
 
+    @Test func losslessCopiesKeepToHalfTheCapAndGoWhenAsked() throws {
+        let cache = AudioCache(.init(directory: directory, limit: 100))
+        try store("a-251", bytes: 30, age: 0, in: cache)
+        try store("b-90000", bytes: 30, age: 0, in: cache)
+        try store("c-90000", bytes: 30, age: 0, in: cache)
+        #expect(cache.completeFile(for: "b-90000", length: 30) == nil, "two would pass half the cap")
+        #expect(cache.completeFile(for: "a-251", length: 30) != nil, "YouTube's copy stays")
+        #expect(cache.completeFile(for: "c-90000", length: 30) != nil)
+        let part = try cache.makePart(for: "big-90000")
+        try Data(count: 60).write(to: part)
+        #expect(!cache.commit(part, as: "big-90000"))
+        #expect(cache.completeFile(for: "big-90000", length: 60) == nil, "over the whole share, played but not kept")
+        cache.removeLossless()
+        #expect(cache.completeFile(for: "c-90000", length: 30) == nil)
+        #expect(cache.size() == 30)
+    }
+
     @Test func keepsTheFileJustCommittedThoughItIsPastTheCap() throws {
         let cache = AudioCache(.init(directory: directory, limit: 15))
         try store("mix", bytes: 20, age: 0, in: cache)

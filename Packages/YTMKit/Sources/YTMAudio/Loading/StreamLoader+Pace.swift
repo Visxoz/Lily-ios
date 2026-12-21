@@ -10,6 +10,8 @@ extension StreamLoader {
 
         struct State: Sendable {
             var paced: Bool
+            /// A pinned lossless file, fetched whole while it plays so seeks land on bytes held
+            var eager = false
             /// The file's length, 0 while unknown
             var total: Int64 = 0
             var playbackByte: Int64 = 0
@@ -22,6 +24,7 @@ extension StreamLoader {
 
             func allowedEnd() -> Int64 {
                 guard paced else { return .max }
+                if eager, upcomingCap == nil, !paused { return .max }
                 if let cap = upcomingCap {
                     return paused ? min(StreamLoader.pauseCushion, cap) : max(cap, neededByte)
                 }
@@ -61,8 +64,8 @@ extension StreamLoader {
 
         private let state: Mutex<State>
 
-        init(paced: Bool, total: Int64 = 0) {
-            state = Mutex(State(paced: paced, total: total))
+        init(paced: Bool, eager: Bool = false, total: Int64 = 0) {
+            state = Mutex(State(paced: paced, eager: eager, total: total))
         }
 
         func allowedEnd() -> Int64 {

@@ -326,6 +326,10 @@ import AVFoundation
         engine.removeCachedCopy(key)
     }
 
+    public func removeLosslessCopies() {
+        engine.send { $0.cache.removeLossless() }
+    }
+
     private func sendStereo() {
         let (crossfeed, widen, mono, balance) = (crossfeed, widen, mono, balance)
         engine.send { $0.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance) }

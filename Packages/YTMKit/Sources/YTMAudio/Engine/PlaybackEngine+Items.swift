@@ -38,7 +38,7 @@ extension PlaybackEngine {
         } catch {
             // A copy that won't open is refused and streamed as one that won't play
             let fromCopy = !item.url.isFileURL && cache.hasComplete(cacheKey: item.cacheKey, contentLength: item.contentLength)
-            emit(.failed(id: item.id, message: error.message, fromCopy: fromCopy))
+            emit(.failed(id: item.id, failure: error, fromCopy: fromCopy))
             return nil
         }
     }

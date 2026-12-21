@@ -159,9 +159,13 @@ final class AudioCache {
     /// In-memory LRU index seeded at launch so commits skip full directory scans until over cap
     private var entries: [String: Entry] = [:]
     private var totalBytes: Int64 = 0
+    /// The lossless copies' share of `totalBytes`
+    private var losslessBytes: Int64 = 0
     private var dirMtime = timespec()
     private var needsRescan = false
     private static let partSuffix = ".part"
+    /// A lossless copy's key ends in Monochrome's itag, which this module can't see; StreamRecoveryTests keeps them in step
+    static let losslessSuffix = "-90000"
     private static let mtimeTouchInterval = 60
 
     /// Works on the disk, so it is made on the engine's queue. Trims to the cap, if it has one.
@@ -179,7 +183,7 @@ final class AudioCache {
                 var info = stat()
                 guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
                 entries[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
-                totalBytes += info.st_size
+                count(name, info.st_size)
             }
         }
         for name in stale { _ = removeFile(at: directory.appending(path: name)) }
@@ -256,11 +260,22 @@ final class AudioCache {
         }
         recordDirectoryAfterMutation()
         var info = stat()
+        // A lossless copy over its whole share plays on from its open descriptor but isn't kept
+        if Self.isLossless(name), limit < .max, urlPath.withCString({ lstat($0, &info) == 0 }), info.st_size > limit / 2 {
+            if removeFile(at: directory.appending(path: name)) {
+                dropEntry(name)
+                index.remove(name)
+            } else {
+                needsRescan = true
+            }
+            recordDirectoryAfterMutation()
+            return false
+        }
         if urlPath.withCString({ lstat($0, &info) == 0 }) {
             if let previous = entries.updateValue(Entry(size: info.st_size, mtime: info.st_mtimespec), forKey: name) {
-                totalBytes -= previous.size
+                count(name, -previous.size)
             }
-            totalBytes += info.st_size
+            count(name, info.st_size)
         } else {
             needsRescan = true
         }
@@ -330,6 +345,7 @@ final class AudioCache {
         if kept.isEmpty && failed.isEmpty {
             entries.removeAll()
             totalBytes = 0
+            losslessBytes = 0
             needsRescan = false
             recordDirectoryAfterMutation()
         } else if needsRescan {
@@ -338,6 +354,23 @@ final class AudioCache {
             recordDirectoryAfterMutation()
         }
         index.retain(failed.isEmpty ? kept : kept.union(failed))
+    }
+
+    /// Lossless copies are of no use with Lossless off, while files being read stay readable until closed
+    func removeLossless() {
+        noteDirectoryBeforeMutation()
+        var dropped: [String] = []
+        Self.visitFiles(in: directory) { name, _ in
+            if Self.isLossless(name) { dropped.append(name) }
+        }
+        let removed = Set(dropped.filter { removeFile(at: directory.appending(path: $0)) })
+        removed.forEach(dropEntry)
+        recordDirectoryAfterMutation()
+        index.remove(removed)
+    }
+
+    private static func isLossless(_ name: String) -> Bool {
+        name.hasSuffix(losslessSuffix)
     }
 
     func setLimit(_ bytes: Int64) {
@@ -356,33 +389,42 @@ final class AudioCache {
         if let count = reading[name] { reading[name] = count > 1 ? count - 1 : nil }
     }
 
-    /// Evicts least-recently-used entries from memory, rescanning disk only if external changes drifted the index
+    /// Evicts least-recently-used entries from memory, rescanning disk only if external changes drifted the index.
+    /// Lossless copies first keep to half the cap between them, so they never push out every YouTube copy
     @discardableResult
     private func evict(sparing kept: String? = nil) -> Set<String> {
         guard limit < .max else { return [] }
         if needsRescan {
             rescan()
         }
-        guard totalBytes > limit else { return [] }
+        return trim(to: limit / 2, sparing: kept, losslessOnly: true).union(trim(to: limit, sparing: kept, losslessOnly: false))
+    }
+
+    private func trim(to budget: Int64, sparing kept: String?, losslessOnly: Bool) -> Set<String> {
+        func used() -> Int64 { losslessOnly ? losslessBytes : totalBytes }
+        var bytes = used()
+        guard bytes > budget else { return [] }
         if directoryChanged() {
             rescan()
-            guard totalBytes > limit else { return [] }
+            bytes = used()
+            guard bytes > budget else { return [] }
         }
         var candidates: [(name: String, used: timespec)] = []
         candidates.reserveCapacity(entries.count)
-        for (name, entry) in entries where name != kept && reading[name] == nil {
+        for (name, entry) in entries where name != kept && reading[name] == nil && (!losslessOnly || Self.isLossless(name)) {
             candidates.append((name, entry.mtime))
         }
         candidates.sort { ($0.used.tv_sec, $0.used.tv_nsec) < ($1.used.tv_sec, $1.used.tv_nsec) }
         var removed: Set<String> = []
         var hitMissing = false
         for candidate in candidates {
-            guard totalBytes > limit else { break }
+            guard bytes > budget else { break }
             let name = candidate.name
             let path = directory.appending(path: name).path(percentEncoded: false)
             let status = path.withCString { unlink($0) == 0 ? 0 : errno }
             if status == 0 || status == ENOENT {
                 removed.insert(name)
+                bytes -= entries[name]?.size ?? 0
                 dropEntry(name)
                 if status == ENOENT {
                     hitMissing = true
@@ -396,22 +438,19 @@ final class AudioCache {
         }
         if hitMissing {
             rescan()
-            if totalBytes > limit {
-                removed.formUnion(evict(sparing: kept))
-            }
+            removed.formUnion(trim(to: budget, sparing: kept, losslessOnly: losslessOnly))
         }
         return removed
     }
 
     private func rescan() {
         var scanned: [String: Entry] = [:]
-        var total: Int64 = 0
+        (totalBytes, losslessBytes) = (0, 0)
         visitCompleteFiles { name, info in
             scanned[name] = Entry(size: info.st_size, mtime: info.st_mtimespec)
-            total += info.st_size
+            count(name, info.st_size)
         }
         entries = scanned
-        totalBytes = total
         needsRescan = false
         recordDirectoryAfterMutation()
         index.populate(Set(scanned.keys))
@@ -419,8 +458,13 @@ final class AudioCache {
 
     private func dropEntry(_ name: String) {
         if let previous = entries.removeValue(forKey: name) {
-            totalBytes -= previous.size
+            count(name, -previous.size)
         }
+    }
+
+    private func count(_ name: String, _ bytes: Int64) {
+        totalBytes += bytes
+        if Self.isLossless(name) { losslessBytes += bytes }
     }
 
     private func currentDirMtime() -> timespec {

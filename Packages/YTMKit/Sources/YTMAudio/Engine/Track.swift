@@ -206,7 +206,10 @@ final class Track {
                     bytes = head
                     head = Data()
                 }
-                source = try bytes.withUnsafeBytes(PacketSources.make)
+                let made = try bytes.withUnsafeBytes(PacketSources.make)
+                // A pinned file was checked as FLAC, so it opens as nothing else, a cached copy included
+                if item.pinned != nil, !(made is FLACDemuxer) { throw AudioFailure.unsupported }
+                source = made
             }
             try bytes.withUnsafeBytes { try source?.parse($0) }
             parsed += Int64(bytes.count)

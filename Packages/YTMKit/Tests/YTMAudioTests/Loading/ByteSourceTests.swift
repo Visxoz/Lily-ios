@@ -160,6 +160,80 @@ struct ByteSourceTests {
         #expect(allowed.value(forHTTPHeaderField: "Range") == "bytes=1048576-2097151")
     }
 
+    @Test func holdsAPinnedFileToWhatWasChecked() async throws {
+        let head = Data("fLaC".utf8) + Data(repeating: 7, count: 38)
+        // As the player's own rule, which takes any public name
+        let pinned = AudioItem.Pinned(admits: { $0.host() != "localhost" }, head: head, total: 1_000, reachable: { true }, admitsAddress: nil)
+        func refusal(_ status: Int = 206, range: Range<Int64> = 0..<100, header: String?, length: Int64 = -1, encoding: String? = nil)
+            -> ByteSourceError?
+        {
+            RangeDelegate.responseError(
+                status: status, range: range, queryRanged: false, expectedContentLength: length, contentRange: header, pinned: pinned,
+                encoding: encoding
+            )
+        }
+        #expect(refusal(header: "bytes 0-99/1000", length: 100) == nil)
+        #expect(refusal(range: 900..<Int64.max, header: "bytes 900-999/1000", length: 100) == nil, "the rest of the file")
+        #expect(refusal(header: "bytes 0-99/1000") == .notTheFile, "no length, so a body that ends short could pass as progress")
+        #expect(refusal(header: "bytes 0-99/1001") == .notTheFile, "the length changed")
+        #expect(refusal(header: "bytes 0-99/*") == .notTheFile)
+        #expect(refusal(header: "bytes 0-49/1000") == .notTheFile, "less than asked")
+        #expect(refusal(header: "bytes 1-100/1000") == .notTheFile, "another slice")
+        #expect(refusal(header: "bytes 0-99/1000", length: 50) == .notTheFile, "a body that isn't the slice")
+        #expect(refusal(header: nil) == .notTheFile)
+        #expect(refusal(200, header: nil, length: 1_000) == .notTheFile, "the whole file for a range")
+        #expect(refusal(header: "bytes 0-99/1000", encoding: "gzip") == .notTheFile)
+        #expect(refusal(header: "bytes 0-99/1000", length: 100, encoding: "identity") == nil)
+        #expect(refusal(403, header: nil) == .refused)
+        #expect(refusal(503, header: nil) == .status(503), "a server's trouble is retried as for any stream")
+        #expect(refusal(429, header: nil) == .status(429))
+        #expect(RangeDelegate.agrees(head.prefix(10), at: 0, with: head) && RangeDelegate.agrees(Data([1]), at: 42, with: head))
+        #expect(RangeDelegate.agrees(head.dropFirst(40) + Data([9, 9]), at: 40, with: head), "only the overlap counts")
+        #expect(!RangeDelegate.agrees(Data("fLaD".utf8), at: 0, with: head))
+
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self, throwing: (any Error).self)
+        let delegate = RangeDelegate(
+            continuation: continuation, queryRanged: false, range: 0..<1_000, domain: "a.r2.cloudflarestorage.com", pinned: pinned
+        )
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: try #require(URL(string: "https://a.r2.cloudflarestorage.com/x")))
+        delegate.urlSession(session, dataTask: task, didReceive: head.prefix(20))
+        delegate.urlSession(session, dataTask: task, didReceive: Data(repeating: 8, count: 30))
+        var passed = Data()
+        await #expect(throws: ByteSourceError.notTheFile) {
+            for try await chunk in stream { passed.append(chunk) }
+        }
+        #expect(passed == head.prefix(20), "nothing of another file passes")
+        #expect(delegate.redirectedRequest(for: URLRequest(url: try #require(URL(string: "https://a.r2.cloudflarestorage.com/y")))) != nil)
+        for address in ["https://b.r2.cloudflarestorage.com/y", "https://x.a.r2.cloudflarestorage.com/y", "http://a.r2.cloudflarestorage.com/y"] {
+            let target = try #require(URL(string: address))
+            #expect(delegate.redirectedRequest(for: URLRequest(url: target)) == nil, "\(address)")
+        }
+
+        let (short, ending) = AsyncThrowingStream.makeStream(of: Data.self, throwing: (any Error).self)
+        let cut = RangeDelegate(continuation: ending, queryRanged: false, range: 0..<100, domain: "a.r2.cloudflarestorage.com", pinned: pinned)
+        cut.urlSession(session, dataTask: task, didReceive: head)
+        cut.urlSession(session, task: task, didCompleteWithError: nil)
+        await #expect(throws: URLError.self, "a range that ends short broke off") {
+            for try await _ in short {}
+        }
+
+        // The last piece waits for the task to end, where the address verdict lands, so leaving early drops it
+        let (held, holding) = AsyncThrowingStream.makeStream(of: Data.self, throwing: (any Error).self)
+        let whole = RangeDelegate(continuation: holding, queryRanged: false, range: 0..<100, domain: "a.r2.cloudflarestorage.com", pinned: pinned)
+        let url = try #require(URL(string: "https://a.r2.cloudflarestorage.com/x"))
+        let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: ["Content-Range": "bytes 0-99/1000", "Content-Length": "100"])
+        whole.urlSession(session, dataTask: task, didReceive: try #require(response)) { #expect($0 == .allow) }
+        whole.urlSession(session, dataTask: task, didReceive: head + Data(repeating: 7, count: 18))
+        whole.urlSession(session, dataTask: task, didReceive: Data(repeating: 7, count: 40))
+        whole.cancel()
+        whole.urlSession(session, task: task, didCompleteWithError: nil)
+        var arrived = 0
+        for try await chunk in held { arrived += chunk.count }
+        #expect(arrived == 60)
+    }
+
     @Test func passesColdChunksStraightThroughThenCoalescesWarmChunksAndFlushesTail() async throws {
         let payload = Data((0..<210_000).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ ($0 >> 7)) })
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)

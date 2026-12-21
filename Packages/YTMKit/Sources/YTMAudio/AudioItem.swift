@@ -30,6 +30,33 @@ public struct AudioItem: Sendable {
     public let analyses: AutomixAnalyses?
     /// Handed the file's analyses each time one is made, to keep
     public let analysed: (@Sendable (AutomixAnalyses) -> Void)?
+    /// Fetched only off cellular, hotspots and Low Data Mode, the system refusing it there
+    public let cheapOnly: Bool
+    /// Set for a host the caller vets that no fixed list covers, which is held to what the caller checked
+    public let pinned: Pinned?
+
+    /// Pins the host, through `admits` on every redirect, the length `total` on every range and the first bytes, `head`;
+    /// the rest of the file goes unchecked, left to the reader's bounds and the decoder
+    public struct Pinned: Sendable {
+        public let admits: @Sendable (URL) -> Bool
+        public let head: Data
+        public let total: Int64
+        /// Whether the host still resolves to public addresses as each download opens, nil if it can't tell
+        public let reachable: @Sendable () async -> Bool?
+        /// Each range's connected address, as metrics give it after; nil leaves it to the user's own proxy
+        public let admitsAddress: (@Sendable (String) -> Bool)?
+
+        public init(
+            admits: @escaping @Sendable (URL) -> Bool, head: Data, total: Int64, reachable: @escaping @Sendable () async -> Bool?,
+            admitsAddress: (@Sendable (String) -> Bool)?
+        ) {
+            self.admits = admits
+            self.head = head
+            self.total = total
+            self.reachable = reachable
+            self.admitsAddress = admitsAddress
+        }
+    }
 
     public init(
         id: String,
@@ -42,7 +69,9 @@ public struct AudioItem: Sendable {
         record: (@Sendable () -> Data?)? = nil,
         fetch: Fetch? = nil,
         analyses: AutomixAnalyses? = nil,
-        analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil
+        analysed: (@Sendable (AutomixAnalyses) -> Void)? = nil,
+        cheapOnly: Bool = false,
+        pinned: Pinned? = nil
     ) {
         self.id = id
         self.url = url
@@ -55,6 +84,8 @@ public struct AudioItem: Sendable {
         self.fetch = fetch
         self.analyses = analyses
         self.analysed = analysed
+        self.cheapOnly = cheapOnly
+        self.pinned = pinned
     }
 
     var loudnessGain: Float { pow(10, loudnessDB / 20) }
@@ -77,7 +108,7 @@ public enum AudioEvent: Sendable, Equatable {
     case finished
     /// The item could not play, one queued by `setNext` is dropped and the current one ends with `finished` so the next loads afresh
     /// fromCopy when it played the copy in the play cache rather than streaming
-    case failed(id: String, message: String, fromCopy: Bool = false)
+    case failed(id: String, failure: AudioFailure, fromCopy: Bool = false)
     /// The item's download gave up on a connection that stopped answering; for the item queued by `setNext`, it was
     /// dropped as for `failed`.
     case dropped(id: String)

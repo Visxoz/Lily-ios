@@ -756,11 +756,12 @@ private final class FailingWarmRedirectByteSource: ByteSource {
     var hosts: [String] { state.withLock(\.hosts) }
 
     func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        bytes(of: url, headers: headers, range: range, onRedirect: nil)
+        bytes(of: url, headers: headers, range: range, cheapOnly: false, pinned: nil, onRedirect: nil)
     }
 
     func bytes(
-        of url: URL, headers: [String: String], range: Range<Int64>, onRedirect: (@Sendable (URL) -> Void)?
+        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
+        onRedirect: (@Sendable (URL) -> Void)?
     ) -> AsyncThrowingStream<Data, any Error> {
         let shouldFail = state.withLock { state -> Bool in
             state.hosts.append(url.host() ?? "")
@@ -888,11 +889,12 @@ private final class RedirectingByteSource: ByteSource {
     var hosts: [String] { state.withLock(\.hosts) }
 
     func bytes(of url: URL, headers: [String: String], range: Range<Int64>) -> AsyncThrowingStream<Data, any Error> {
-        bytes(of: url, headers: headers, range: range, onRedirect: nil)
+        bytes(of: url, headers: headers, range: range, cheapOnly: false, pinned: nil, onRedirect: nil)
     }
 
     func bytes(
-        of url: URL, headers: [String: String], range: Range<Int64>, onRedirect: (@Sendable (URL) -> Void)?
+        of url: URL, headers: [String: String], range: Range<Int64>, cheapOnly: Bool, pinned: AudioItem.Pinned?,
+        onRedirect: (@Sendable (URL) -> Void)?
     ) -> AsyncThrowingStream<Data, any Error> {
         let action: (notifyRedirect: Bool, fail: Bool) = state.withLock { state in
             state.hosts.append(url.host() ?? "")

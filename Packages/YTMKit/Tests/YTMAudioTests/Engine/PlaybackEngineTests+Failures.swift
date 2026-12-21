@@ -25,7 +25,7 @@ extension PlaybackEngineTests {
                 continuation.resume()
             }
         }
-        #expect(events == [.buffering(true), .failed(id: "gone", message: AudioFailure.refused.message)])
+        #expect(events == [.buffering(true), .failed(id: "gone", failure: .refused)])
     }
 
     @Test(arguments: [false, true]) func saysAFailedItemPlayedTheCopyKept(unreadable: Bool) async throws {

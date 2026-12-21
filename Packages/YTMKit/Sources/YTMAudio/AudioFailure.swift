@@ -14,6 +14,8 @@ public enum AudioFailure: Error, Equatable, Sendable {
     /// The audio cache could not be written.
     case storage
     case silent
+    /// A pinned file's host now resolves off the public internet
+    case notPublic
 
     public var message: String {
         switch self {
@@ -24,6 +26,7 @@ public enum AudioFailure: Error, Equatable, Sendable {
         case .damaged: String(localized: "This song's audio is damaged.")
         case .storage: String(localized: "There's no room to store this song. Free some space and try again.")
         case .silent: String(localized: "The song ended before it played.")
+        case .notPublic: String(localized: "The audio's address isn't public.")
         }
     }
 }

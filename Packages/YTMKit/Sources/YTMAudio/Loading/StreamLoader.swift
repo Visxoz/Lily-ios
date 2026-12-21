@@ -18,6 +18,8 @@ final class StreamLoader {
     static let pauseCushion = initialRangeLength
     /// Bytes pre-fetched for a queued next track until it starts decoding or playing
     static let upcomingLimit: Int64 = 1 << 20
+    /// A pinned host isn't throttled, so its ranges run long to spare a round trip each megabyte
+    static let pinnedRangeLength: Int64 = 8 << 20
     private static let maxRetries = 4
     static let retryDelay = Duration.milliseconds(500)
     static let maxRetryDelay = Duration.seconds(5)
@@ -92,7 +94,7 @@ final class StreamLoader {
         } catch {
             throw .storage
         }
-        pace = Pace(paced: paced, total: held.total)
+        pace = Pace(paced: paced, eager: item.pinned != nil, total: held.total)
         if !item.url.isFileURL { cache.hold(item.cacheKey) }
     }
 
@@ -176,6 +178,7 @@ final class StreamLoader {
         if delivered > 0, let failure = await replay(from: 0, upTo: delivered, onBytes) {
             return failure
         }
+        if total <= 0 || available < total, let failure = await unreachable() { return failure }
         var retries = 0
         // Kept apart, so a stray error once a lost connection is back gets its own tries.
         var drops = 0
@@ -201,6 +204,8 @@ final class StreamLoader {
             // A fetch isn't throttled, so it asks for the whole gap up to the pacing ceiling
             if isFetch, total > 0 {
                 end = min(held.gapEnd(from: start), max(allowed, end))
+            } else {
+                end = pinnedEnd(end, from: start, allowed: allowed)
             }
             let fillingGap = saving && (ahead?.start ?? start) > start
             if fillingGap, let ahead { end = min(ahead.start, end) }
@@ -269,7 +274,8 @@ final class StreamLoader {
             }
             let bytes: AsyncThrowingStream<Data, any Error>
             let redirect: RedirectBox?
-            let canPrefetch = !isFetch && !fillingGap && end < total && end < allowed
+            // A pinned range is long enough that asking the next ahead, held unread in memory, isn't worth it
+            let canPrefetch = !isFetch && item.pinned == nil && !fillingGap && end < total && end < allowed
             if let ahead, ahead.start == start {
                 bytes = ahead.bytes
                 redirect = ahead.redirect
@@ -329,12 +335,18 @@ final class StreamLoader {
                         break
                     }
                     if at < end {
+                        // A pause stops a long pinned range where it is, rather than up to 8 MiB on
+                        if item.pinned != nil, pace.shouldWait(for: at) {
+                            end = at
+                            break
+                        }
                         // A seek out of the range is fetched now, not once the range ends, the block keeps what it has.
                         // A fetch's gap counts as a megabyte on from where it is
                         if total > 0 {
                             let sameBlock = !isFetch && Int(max(readPosition, 0) / HeldBlocks.length) == Int(start / HeldBlocks.length)
                             if !sameBlock {
-                                let range = !isFetch ? start..<end : at..<(at + min(end - at, Self.rangeLength))
+                                // A seek over a megabyte ahead in a long range is fetched now, not read up to
+                                let range = !isFetch && item.pinned == nil ? start..<end : at..<(at + min(end - at, Self.rangeLength))
                                 if held.nextRange(readingAt: readPosition).map({ !range.contains($0) }) ?? true {
                                     break
                                 }
@@ -372,6 +384,9 @@ final class StreamLoader {
                     failingSince = nil
                 }
                 let sourceError = error as? ByteSourceError
+                // Not the file the caller checked, which no retry can make it
+                if sourceError == .notTheFile { return .damaged }
+                if sourceError == .notPublic { return .notPublic }
                 // A cached 302 edge URL may expire, drop or fail before its origin URL does, fall back once first
                 if !arrived, fetch == nil, redirected {
                     resetRedirect(to: originalURL)
@@ -385,7 +400,14 @@ final class StreamLoader {
                     fetch = fresh.fetch
                     continue
                 }
+                // The system refusing a cheap-only item on mobile data won't pass, so recovery moves it at once
+                if item.cheapOnly, (error as? URLError)?.networkUnavailableReason != nil {
+                    Logger.audio.warning("A download isn't allowed on this network")
+                    return .dropped
+                }
                 if Self.isConnection(error) {
+                    // A vetted host that won't answer while the phone is online isn't ridden out, as its song has another stream
+                    if item.pinned != nil, (error as? URLError)?.code != .notConnectedToInternet { return .dropped }
                     let since = failingSince ?? .now
                     failingSince = since
                     // A host that won't answer at all is left at once for the second one YouTube names, as its web player does
@@ -455,6 +477,7 @@ final class StreamLoader {
                 if let bytes = active.read(from: 0, upTo: end) { try write(bytes, at: 0) }
                 return
             }
+            guard await unreachable() == nil else { return }
             let opened = request(0..<end, from: source)
             var adoptedRedirect = false
             for try await data in opened.bytes {
@@ -472,7 +495,18 @@ final class StreamLoader {
                 if !isFetch, available >= end { return }
             }
         } catch {
+            // A pinned warm-up that failed may have been refused its address after its bytes, so none is trusted
+            if item.pinned != nil { held = HeldBlocks(total: held.total) }
             Logger.audio.debug("Could not warm a stream")
+        }
+    }
+
+    /// Checked as each download opens, not each range: a pinned host re-pointed after the probe is left at once
+    private func unreachable(isolation: isolated (any Actor)? = #isolation) async -> AudioFailure? {
+        switch await item.pinned?.reachable() {
+        case false?: .notPublic
+        case nil where item.pinned != nil: .dropped
+        default: nil
         }
     }
 
@@ -491,6 +525,12 @@ final class StreamLoader {
         let limit = Self.rangeEnd(from: next, total: total, allowed: allowed)
         let opened = request(next..<limit, from: source)
         return Pending(start: next, bytes: opened.bytes, redirect: opened.redirect)
+    }
+
+    /// A pinned range runs on to the next bytes held, the pace's ceiling or `pinnedRangeLength`
+    private func pinnedEnd(_ end: Int64, from start: Int64, allowed: Int64) -> Int64 {
+        guard item.pinned != nil, total > 0 else { return end }
+        return min(held.gapEnd(from: start), max(end, min(allowed, start + Self.pinnedRangeLength)))
     }
 
     /// Per-request slot so a failed warm-up or abandoned prefetch never poisons `url`
@@ -517,7 +557,7 @@ final class StreamLoader {
     private func request(_ range: Range<Int64>, from source: any ByteSource) -> (bytes: AsyncThrowingStream<Data, any Error>, redirect: RedirectBox?) {
         if let fetch { return (fetch(range), nil) }
         let redirect = RedirectBox()
-        let bytes = source.bytes(of: url, headers: headers, range: range) { target in
+        let bytes = source.bytes(of: url, headers: headers, range: range, cheapOnly: item.cheapOnly, pinned: item.pinned) { target in
             redirect.target.withLock { $0 = target }
         }
         return (bytes, redirect)
