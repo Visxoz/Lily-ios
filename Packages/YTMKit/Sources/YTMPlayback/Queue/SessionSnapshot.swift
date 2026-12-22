@@ -242,7 +242,12 @@ extension PlayerController {
             queue.mark(recommended: session.recommended, queued: queued, suggested: session.suggested ?? [])
         }
         // A pause keeps an episode's or long track's place without writing the session
-        let position = EpisodeMemory.keeps(track, length: session.duration) ? episodes.position(of: track) ?? 0 : session.position
+        let position = if EpisodeMemory.keeps(track, length: session.duration) {
+            // Sessions from before batches kept a long track's place themselves
+            episodes.position(of: track) ?? (session.batch == nil && !track.isEpisode ? session.position : 0)
+        } else {
+            session.position
+        }
         playback.resume = (track.id, position)
         playback.duration = track.duration.map(Double.init) ?? session.duration
         playback.heldPosition = position

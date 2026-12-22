@@ -42,18 +42,21 @@ extension PlayerControllerTests {
     }
 
     @Test func aRestoredSessionStillSavesCorrectionsToThePlaceAndLength() async throws {
-        for seconds in [200, 3600] {
+        // A long track's place is an episode's, but an older session, without a batch, holds it itself
+        let sessions: [(seconds: Int, batch: UUID?, place: Double)] = [(200, nil, 42), (3600, UUID(), 0), (3600, nil, 42)]
+        for (seconds, batch, place) in sessions {
             let rig = Rig()
             var queue = Queue<Track>(seed: 1)
             queue.set(items: [song("a", seconds: seconds)], start: 0, shuffle: false)
             // The short song's length has changed. The long one has no saved episode place.
-            let session = try #require(SessionSnapshot(queue, position: 42, duration: seconds == 200 ? 180 : 3600))
+            var session = try #require(SessionSnapshot(queue, position: 42, duration: seconds == 200 ? 180 : 3600))
+            session.batch = batch
             rig.store.save(session, to: .session)
             await rig.player.start()
             rig.player.persistSession()
             let written = try #require(await SessionSnapshot.load(from: rig.store))
             #expect(written.duration == Double(seconds))
-            #expect(written.position == (seconds == 200 ? 42 : 0))
+            #expect(written.position == place)
         }
     }
 
