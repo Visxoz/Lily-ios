@@ -1,8 +1,7 @@
 import Foundation
 
 public enum JamConfiguration {
-    // Check both sites before switching on a private test build
-    public static let enabled = false
+    public static let enabled = true
     static let relayHost = "jam.visx.red"
     static let pageHost = "visxoz.github.io"
     static let pagePath = "/Lily-ios/jam/"
