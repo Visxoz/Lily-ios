@@ -571,6 +571,75 @@ struct JamGuestTests {
         #expect(rig.audio.played.count == 2)
     }
 
+    @Test func aFailedLookAheadIsAskedAgainWhenItsSongPlays() async {
+        let rig = await started()
+        let key = "jam \(second)"
+        rig.music.set { $0.failing.insert(key) }
+        _ = await join(rig)
+        await follow(rig, state())
+        #expect(rig.music.calls.contains(key))
+        rig.music.set { $0.failing.remove(key) }
+        rig.player.jamGuest?.starts = JamStarts()
+        await follow(rig, state(5))
+        #expect(rig.player.current?.id == second && rig.player.jam?.sittingOut == false)
+    }
+
+    @Test(arguments: [JamEvent.reconnecting, .hostAway])
+    func aSongSatOutPlaysAgainOnceTheConnectionIsBack(lost: JamEvent) async {
+        let rig = await started()
+        let connection = await join(rig)
+        await follow(rig, state())
+        rig.player.sitOutJamSong()
+        #expect(rig.player.jam?.sittingOut == true)
+        connection.emit(lost)
+        connection.emit(lost == .hostAway ? .hostBack : .connected)
+        connection.emit(.message(.queue(rev: 2, entries: [entry(4, first), entry(5, second)]), from: 0))
+        await rig.settle()
+        rig.player.jamGuest?.starts = JamStarts()
+        await follow(rig, state())
+        #expect(rig.player.jam?.sittingOut == false && rig.player.current?.id == first)
+        #expect(rig.audio.played.count == 2)
+    }
+
+    @Test func aGuestsDamagedCopyIsStreamedBeforeSittingOut() async {
+        let rig = await started()
+        _ = await join(rig)
+        await follow(rig, state())
+        rig.player.playbackFailed("private", "unavailable", fromCopy: true)
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(rig.player.jam?.sittingOut == false && rig.audio.played.count == 2)
+        rig.player.playbackFailed("private", "unavailable", fromCopy: false)
+        #expect(rig.player.jam?.sittingOut == true)
+    }
+
+    @Test func aPausedGuestsLosslessSongReloadsPausedThenPlaysOn() async {
+        let rig = await started()
+        _ = await join(rig, entries: [entry(4, "jamlosspaus")])
+        await follow(rig, state())
+        rig.player.stream?.itag = Monochrome.itag
+        rig.player.losslessInForce = true
+        rig.player.setJamPausedHere(true)
+        #expect(rig.player.followQuality())
+        await rig.settle()
+        await rig.soundStarts()
+        #expect(!rig.player.isPlaying && rig.audio.played.count == 2 && rig.audio.played.last?.paused == true)
+        rig.player.setJamPausedHere(false)
+        #expect(rig.player.isPlaying)
+    }
+
+    @Test func choosingASongWhileWaitingToBeLetInUndoesThePause() async {
+        let rig = await started().play(songs("a", "b"))
+        let connection = FakeJam()
+        rig.player.connectJam(connection, hosting: nil)
+        connection.emit(.waiting)
+        await rig.settle()
+        rig.player.setPaused(true)
+        #expect(rig.player.jam?.pausedHere == true)
+        rig.player.next()
+        #expect(rig.player.isPlaying && rig.player.jam?.pausedHere == false)
+    }
+
     /// Its own songs, as Monochrome's misses outlast the test
     @Test(arguments: ["jamlossless", "jamlosslost"])
     func aGuestsFailedLosslessCopyFallsBackBeforeSittingOut(id: String) async {

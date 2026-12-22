@@ -161,10 +161,9 @@ extension PlayerController {
             return finishJamLookup(cached, id: id, guest: guest)
         }
         guest.lookup = Task { [weak self, weak guest, music, settings, ahead = guest.ahead] in
-            let found: Track?
-            if let ahead {
-                found = await ahead.value
-            } else {
+            var found = await ahead?.value
+            // One made ahead may have failed on a passing blip
+            if found == nil, !Task.isCancelled {
                 found = try? await Self.checkedJamTrack(id, cached: cached, music: music, settings: settings)
             }
             guard let self, let guest, !Task.isCancelled, jamGuest === guest else { return }
@@ -254,6 +253,13 @@ extension PlayerController {
         guest.cancelWork()
         if current != nil { clearJamSong() }
         if jam?.sittingOut == false { jam?.sittingOut = true }
+    }
+
+    /// A song lost with the connection starts again from the playhead that follows
+    func retrySatOutJamSong() {
+        guard jam?.sittingOut == true else { return }
+        jam?.sittingOut = false
+        jamGuest?.entry = nil
     }
 
     private func clearJamSong() {

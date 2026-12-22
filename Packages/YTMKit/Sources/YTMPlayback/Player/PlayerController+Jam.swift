@@ -181,8 +181,12 @@ extension PlayerController {
             if jamGuest == nil {
                 jam?.awaitingApproval = false
                 beginJamGuest()
+            } else {
+                retrySatOutJamSong()
             }
-        case .hostBack: jam?.status = .connected
+        case .hostBack:
+            jam?.status = .connected
+            retrySatOutJamSong()
         case .message(let message, _) where jamGuest != nil:
             receiveJamGuest(message)
         default:
