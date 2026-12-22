@@ -332,6 +332,8 @@ final class PageModel {
             guard isCurrent(generation, pageGeneration, in: app) else { return }
             // Edited meanwhile, the page shown is newer and resumes the step this load dropped
             guard edits == app.pageEdits[route] || self.page == nil else {
+                // An edit sent just before the fetch counts too, and the cache then holds the fetched page
+                adoptCached(in: app)
                 step += 1
                 return
             }
