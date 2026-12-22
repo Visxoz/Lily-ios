@@ -34,7 +34,8 @@ struct TokenStreams: Sendable {
             stream = makeStream(format, url: try Self.adding(try await token, to: url), userAgent: Browser.safari, response: response, isPremium: false)
         } else {
             guard let address = response.sabrAddress, let config, let lastModified = format.lastModified,
-                  let seconds = format.durationSeconds, format.contentLength != nil
+                  let seconds = format.durationSeconds, let durationMs = Int64(exactly: (seconds * 1000).rounded()),
+                  format.contentLength != nil
             else { throw StreamResolver.noAudio }
             let url = try await PremiumResolver.unscramble(address: address, signature: nil, with: player)
             // The stream's requests take it from the cache
@@ -42,7 +43,7 @@ struct TokenStreams: Sendable {
             stream = makeStream(format, url: url, userAgent: Browser.safari, response: response, isPremium: false)
             stream.sabr = SABRDetails(
                 videoId: videoId, lastModified: lastModified, xtags: format.xtags, config: config,
-                durationMs: Int64(seconds * 1000)
+                durationMs: durationMs
             )
         }
         stream.client = Self.client
