@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="68" height="72" viewBox="0 0 68 72">
+  <title>Download the IPA from GitHub</title>
+  <rect x="11" y="2" width="46" height="46" rx="11" fill="#38233f"/>
+  <path d="M34 15 V28 M27.5 22 L34 28.5 L40.5 22 M25 35.5 H43" fill="none" stroke="#d65db1" stroke-width="3"/>
+  <text x="34" y="65" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', system-ui, 'Segoe UI Variable Display', 'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#1f2328">IPA</text>
+</svg>

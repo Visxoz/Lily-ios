@@ -1,26 +1,18 @@
 <div align="center">
 
-<img src="docs/banner.svg" width="100%" alt="Lily: a native YouTube Music client for iPhone and iPad">
+<img src="docs/banner.svg" width="100%" alt="Lily: a fully native YouTube Music client for iPhone and iPad, on iOS 26 and iPadOS 26 or later">
 
 <br>
 
-[![Release](https://img.shields.io/github/v/release/Visxoz/Lily-ios?style=flat&labelColor=18181b&color=d65db1&label=release)](https://github.com/Visxoz/Lily-ios/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Visxoz/Lily-ios/total?style=flat&labelColor=18181b&color=d65db1&label=downloads)](https://github.com/Visxoz/Lily-ios/releases)
-[![iOS 26](https://img.shields.io/badge/iOS-26-0a84ff?style=flat&labelColor=18181b&logo=apple&logoColor=white)](#install)
-[![iPadOS 26](https://img.shields.io/badge/iPadOS-26-0a84ff?style=flat&labelColor=18181b&logo=apple&logoColor=white)](#at-home-on-ipad)
-[![Licence](https://img.shields.io/github/license/Visxoz/Lily-ios?style=flat&labelColor=18181b&color=3f3f46&label=licence)](LICENSE)
-
 <br>
 
-<a href="https://visxoz.github.io/Lily-ios/add/altstore.html"><img src="docs/add-altstore.svg" width="300" alt="Add to AltStore"></a>&nbsp;&nbsp;<a href="https://visxoz.github.io/Lily-ios/add/sidestore.html"><img src="docs/add-sidestore.svg" width="300" alt="Add to SideStore"></a>
-<br>
-<a href="https://visxoz.github.io/Lily-ios/add/zeus.html"><img src="docs/add-zeus.svg" width="300" alt="Add to Zeus"></a>&nbsp;&nbsp;<a href="https://visxoz.github.io/Lily-ios/add/feather.html"><img src="docs/add-feather.svg" width="300" alt="Add to Feather"></a>
-<br>
-<a href="https://github.com/Visxoz/Lily-ios/releases/latest"><img src="docs/get-github.svg" width="300" alt="Download the IPA from GitHub"></a>
+<a href="https://visxoz.github.io/Lily-ios/add/altstore.html"><picture><source media="(prefers-color-scheme: light)" srcset="docs/add-altstore-light.svg"><img src="docs/add-altstore.svg" width="68" alt="Add to AltStore"></picture></a>
+<a href="https://visxoz.github.io/Lily-ios/add/sidestore.html"><picture><source media="(prefers-color-scheme: light)" srcset="docs/add-sidestore-light.svg"><img src="docs/add-sidestore.svg" width="68" alt="Add to SideStore"></picture></a>
+<a href="https://visxoz.github.io/Lily-ios/add/zeus.html"><picture><source media="(prefers-color-scheme: light)" srcset="docs/add-zeus-light.svg"><img src="docs/add-zeus.svg" width="68" alt="Add to Zeus"></picture></a>
+<a href="https://visxoz.github.io/Lily-ios/add/feather.html"><picture><source media="(prefers-color-scheme: light)" srcset="docs/add-feather-light.svg"><img src="docs/add-feather.svg" width="68" alt="Add to Feather"></picture></a>
+<a href="https://github.com/Visxoz/Lily-ios/releases/latest"><picture><source media="(prefers-color-scheme: light)" srcset="docs/get-github-light.svg"><img src="docs/get-github.svg" width="68" alt="Download the IPA from GitHub"></picture></a>
 
-New to sideloading? **[Here's how to get set up](#new-to-sideloading)**.
-
-<a href="https://github.com/Visxoz/lily"><img src="docs/windows.svg" width="300" alt="Lily for Windows"></a>
+New to sideloading? **[Get set up](#new-to-sideloading)** · **[Lily&nbsp;for&nbsp;Windows](https://github.com/Visxoz/lily)**
 
 <br>
 
@@ -36,48 +28,73 @@ New to sideloading? **[Here's how to get set up](#new-to-sideloading)**.
 
 ## Why Lily
 
-<table>
-<tr>
-<td width="33%" valign="top">
+Free, native Swift, in eleven languages, and no account needed.
 
-### Moving covers
-Where an album has a moving cover, Now Playing plays it full screen as in Apple Music, and so does the lock screen. Sign in to Spotify in **Settings ▸ Appearance** and songs show their Canvas.
+<details>
+<summary><b>Moving covers</b>: full screen, lock screen too</summary>
+<br>
 
-</td>
-<td width="33%" valign="top">
+Where an album has a moving cover, Now Playing plays it full screen, and so does the lock screen. Sign in to Spotify in **Settings ▸ Appearance** and songs show their Canvas.
 
-### Lyrics, word by word
-Tap the lyrics button in Now Playing for lyrics that light up word by word as they're sung, duets and backing vocals included. Tap a line to jump to it, translate or romanise them on the phone, or share a few lines as a picture.
+</details>
+<details>
+<summary><b>Lyrics</b>: word by word, as they're sung</summary>
+<br>
 
-</td>
-<td width="33%" valign="top">
+Duets and backing vocals light up too, and the line being sung shows under the title on Now Playing. Tap a line to jump to it, translate or romanise the lyrics, or share a few lines as a picture.
 
-### Automix
-Blends each song into the next like a DJ, over a fade-out or a quiet intro, on the bar or the beat, nudging the tempo to meet when it's close. It trades the bass, sweeps or echoes out, and uses singing detection and timed lyrics to keep two singers from overlapping. Turn it on in **Settings ▸ Playback**. The optional **Automix models** download adds beat and vocal detection on the CPU while the screen is locked. If you have beat detection already, tap **Update** to add the vocal models. With Automix off, songs follow on gaplessly.
+</details>
+<details>
+<summary><b>Automix</b>: songs mixed like a DJ</summary>
+<br>
 
-</td>
-</tr>
-<tr>
-<td width="33%" valign="top">
+Blends each song into the next on the beat, nudging the tempo to meet when it's close and keeping two singers from overlapping. Turn it on in **Settings ▸ Playback**, and download **Automix models** there for tighter mixes.
 
-### Sound
-256 kbps Opus with Premium, volume levelling, a ten-band equaliser with AutoEq's correction for your headphones, wide stereo, and reverb that plays the music in a room, a hall or a cathedral, on Apple's own audio engine.
+</details>
+<details>
+<summary><b>Sound</b>: lossless FLAC and an equaliser</summary>
+<br>
 
-</td>
-<td width="33%" valign="top">
+**Lossless** plays a FLAC copy of a song on Wi-Fi when there is one. It's off until you turn it on in **Settings ▸ Playback**, as the copies come from Monochrome, a third party that sees what you play and your IP address. The rest is YouTube's own audio, 256 kbps with Premium.
 
-### Takes it offline
-Download songs, albums and playlists to play anywhere. Smart downloads, in **Settings ▸ Downloads**, keeps the songs you play and more like them on the phone, picked afresh each day. Albums, playlists and artists you've opened, and songs you've played lately, work offline too.
+**Settings ▸ Sound** has a correction for your headphones, a ten-band equaliser, volume levelling, wide stereo and reverb.
 
-</td>
-<td width="33%" valign="top">
+</details>
+<details>
+<summary><b>Offline</b>: downloads that pick themselves</summary>
+<br>
 
-### Native
-Swift and SwiftUI from top to bottom, with no web wrapper, in eleven languages. Siri and Shortcuts can play, pause, skip and search, and a Home Screen widget shows the song playing with its controls. It reopens on the song you left, at the second you left it.
+Download songs, albums and playlists, or turn on **Smart downloads** in **Settings ▸ Downloads** to keep the songs you play, and more like them, on your phone. Songs you've played lately work offline too.
 
-</td>
-</tr>
-</table>
+</details>
+<details>
+<summary><b>Skips</b>: AI music and artists you block</summary>
+<br>
+
+**Block AI music**, an experiment in **Settings ▸ Playback**, leaves out songs YouTube Music labels AI and artists on a community list. Talking and skits in music videos are skipped, podcast sponsors can be, and you can block any artist or song.
+
+</details>
+<details>
+<summary><b>Replay</b>: your top songs, any time of year</summary>
+<br>
+
+See your top songs, artists and albums for any dates, and your year as a story to share. Release Radar finds new releases from artists you play. Both work signed out.
+
+</details>
+<details>
+<summary><b>Bring your music</b>: Spotify and your files</summary>
+<br>
+
+Sign in to Spotify, pick a playlist or paste a shared one's link, and Lily finds its songs. Your listening history comes over from Spotify, Google or Last.fm, and your own FLAC and M4A files play in Lily.
+
+</details>
+<details>
+<summary><b>Everywhere else</b>: widgets, Siri and Discord</summary>
+<br>
+
+Widgets for the Home and Lock Screen, buttons for Control Centre, and Siri and Shortcuts. Show what you're playing on Discord, scrobble to Last.fm and ListenBrainz, or cast to a TV or speaker (experimental).
+
+</details>
 
 <img src="docs/gallery.svg" width="100%" alt="Tame Impala's artist page, a search for LONOWN, and the Currents album page frosted over its cover">
 
@@ -99,6 +116,8 @@ Open it up and every screen is laid out again for its two halves: the player bes
 
 ## Install
 
+Lily needs iOS 26 or iPadOS 26, or later.
+
 <a name="new-to-sideloading"></a>
 <details>
 <summary>New to sideloading?</summary>
@@ -111,7 +130,7 @@ You'll need one of these stores on your iPhone or iPad first:
 
 </details>
 
-1. On your iPhone or iPad, tap **Add to AltStore**, **Add to SideStore**, **Add to Zeus** or **Add to Feather** at the top of this page.
+1. On your iPhone or iPad, tap your store's icon at the top of this page.
 2. Your store opens and adds Lily's source. Install Lily from it.
 3. That's it: Lily works signed out straight away, and new versions show up in your store as updates.
 
@@ -131,7 +150,7 @@ Or grab `Lily.ipa` from the [latest release](https://github.com/Visxoz/Lily-ios/
 
 ## Your account
 
-Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in on Google's own page. Home, Library and history become yours, and you can save albums and playlists, subscribe to artists, and edit your own playlists. Library gathers your podcasts and the songs and albums you've uploaded. Signed in or not, Release Radar finds new releases from artists you play, and Replay shows what you played most each month. What you play counts towards your YouTube history unless you turn off **YouTube history** in **Settings ▸ Account**. The sign-in is kept in the iPhone's Keychain, for this device only.
+Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in on Google's own page. Home, Library and history become yours, and you can save albums and playlists, subscribe to artists, and edit your own playlists. Library gathers your podcasts and the songs and albums you've uploaded. What you play counts towards your YouTube history unless you turn off **YouTube history** in **Settings ▸ Account**. The sign-in is kept in the iPhone's Keychain, for this device only.
 
 To scrobble, tap **Settings ▸ Account ▸ Last.fm ▸ Connect**, or paste your ListenBrainz user token under **ListenBrainz**.
 
