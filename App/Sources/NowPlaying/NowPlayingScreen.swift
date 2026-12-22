@@ -49,6 +49,13 @@ struct NowPlayingScreen: View {
                     NowPlayingTopBar(track: track, overClip: tallMotionShown, open: show)
                     pager(track)
                 }
+            } else if app.player.isLoadingJamSong {
+                NowPlayingTopBar(track: nil, open: show)
+                ProgressView()
+                    .accessibilityLabel("Loading")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if app.player.jam != nil {
+                JamSheet()
             }
         }
         .padding(.bottom, 8)
@@ -82,6 +89,9 @@ struct NowPlayingScreen: View {
         .interactiveDismissDisabled((page == .panel && layout != .sideBySide) || (layout == .stand && lyricsShown))
         // Apart so opening or closing a sheet never redraws Now Playing
         .modifier(NowPlayingSheets())
+        .onChange(of: app.player.jam == nil && app.player.current == nil) { _, empty in
+            if empty, app.sheet == .nowPlaying { app.sheet = nil }
+        }
         .onAppear { app.nowPlayingShown = true }
         .onDisappear {
             app.nowPlayingShown = false

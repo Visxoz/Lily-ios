@@ -60,8 +60,14 @@ struct MiniPlayer: View {
                     radius: compact ? 6 : 8,
                     pixelEdge: ImagePipeline.smallEdge
                 )
+                .overlay(alignment: .bottomTrailing) {
+                    if app.player.jam != nil {
+                        IconView(icon: .group, size: 15, colour: theme.textInverse)
+                            .padding(3).background(theme.text, in: Circle()).offset(x: 4, y: 3)
+                    }
+                }
                 CompactTransport(playSize: compact ? 34 : 42, skipping: !compact) {
-                    MiniTitle(track: track, drag: $drag)
+                    MiniTitle(title: track.title, artist: track.artistNames, drag: $drag)
                 }
             }
             .padding(.leading, docked ? Metrics.pagePadding : artInset)
@@ -88,8 +94,45 @@ struct MiniPlayer: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityAction(named: "Open Now Playing") { app.sheet = .nowPlaying }
                 .accessibilityActions {
+                    if app.player.jam != nil { Button("Jam") { app.present(.jam) } }
                     if compact { Button("Next") { app.player.next() } }
                 }
+        } else if let jam = app.player.jam {
+            let loading = app.player.isLoadingJamSong
+            // The host can change song while this phone is paused, which leaves nothing loaded here
+            let paused = jam.pausedHere ? jam.entry : nil
+            let content = HStack(spacing: 12) {
+                Button {
+                    if loading { app.sheet = .nowPlaying } else { app.present(.jam) }
+                } label: {
+                    HStack(spacing: 12) {
+                        if let paused {
+                            ArtworkView(url: jam.thumbnail(for: paused), size: compact ? Self.compactArt : Self.art, radius: compact ? 6 : 8)
+                                .accessibilityHidden(true)
+                            MiniTitle(title: paused.displayTitle, artist: paused.artist, drag: .constant(0))
+                        } else {
+                            if loading {
+                                ProgressView().frame(width: 22)
+                            } else {
+                                IconView(icon: .group, size: 22, colour: theme.accent)
+                            }
+                            Text(plain: loading ? "Loading" : "Jam").scaledFont(15, weight: .semibold).foregroundStyle(theme.text)
+                            Spacer()
+                            IconView(icon: .chevron, size: 18, colour: theme.textSecondary)
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                }
+                if paused != nil {
+                    PlayPauseButton(size: compact ? 34 : 42).disabled(jam.status != .connected)
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, paused == nil ? 16 : 8)
+            .dynamicTypeSize(...(compact ? DynamicTypeSize.xLarge : .xxxLarge))
+            .frame(height: compact ? TabBar.compactSize : Self.height)
+            chrome(content, docked: docked)
         }
     }
 
@@ -116,13 +159,14 @@ struct MiniPlayer: View {
     }
 
     static func shown(on tab: AppTab, in app: AppModel) -> Bool {
-        app.hasCurrent && !(tab == .search && app.searchKeyboardUp)
+        (app.hasCurrent || app.player.jam != nil) && !(tab == .search && app.searchKeyboardUp)
     }
 }
 
 /// Reads the drag itself, so a swipe redraws the title alone
 private struct MiniTitle: View {
-    let track: Track
+    let title: String
+    let artist: String
     @Binding var drag: CGFloat
 
     @Environment(\.theme) private var theme
@@ -131,10 +175,10 @@ private struct MiniTitle: View {
         // Kept within its gaps and faded, so it never covers the art or buttons
         let slide = SidewaysPan.resisted(drag, within: 12)
         VStack(alignment: .leading, spacing: 2) {
-            Text(track.title)
+            Text(verbatim: title)
                 .scaledFont(15, weight: .semibold)
                 .foregroundStyle(theme.text)
-            Text(track.artistNames)
+            Text(verbatim: artist)
                 .scaledFont(13)
                 .foregroundStyle(theme.textSecondary)
         }

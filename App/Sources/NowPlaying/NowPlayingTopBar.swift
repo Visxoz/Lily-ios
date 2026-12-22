@@ -4,7 +4,7 @@ import YTMPlayback
 
 /// Its menu skips rating, by the title, and queueing, no use for the playing song
 struct NowPlayingTopBar: View {
-    let track: Track
+    let track: Track?
     var overClip = false
     let open: (PanelTab) -> Void
 
@@ -18,31 +18,53 @@ struct NowPlayingTopBar: View {
             IconButton(icon: .close, size: 40, iconSize: 22, colour: colour) { dismiss() }
                 .accessibilityLabel("Close")
             Spacer()
-            Menu {
-                ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
-                LoopItems()
-                TrackDownloadItem(track: track)
-                ListenedItem(episode: track)
-                SongLibraryItem(track: track)
-                SongInfoItems(track: track)
-                // Outside the actions, so a Block button on the player row leaves it here
-                BlockSongItem(track: track)
-                if track.isEpisode, track.showId != nil {
-                    EpisodeSpeedPicker()
-                }
-            } label: {
-                IconView(icon: .more, size: 22, colour: colour)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("More options")
+            if JamConfiguration.enabled { jamButton(colour: colour) }
+            if let track { menu(for: track, colour: colour) }
         }
         .padding(.horizontal, NowPlayingScreen.padding - 8)
         .padding(.top, 12)
     }
 
+    private func jamButton(colour: Color) -> some View {
+        let jam = app.player.jam
+        let waiting = jam?.pending.count ?? 0
+        return IconButton(icon: .group, size: 40, iconSize: 22, colour: jam == nil ? colour : theme.accent) { app.present(.jam) }
+            .accessibilityLabel("Jam")
+            .accessibilityValue(Text(verbatim: waiting > 0 ? String(waiting) : ""))
+            .overlay(alignment: .topTrailing) {
+                if waiting > 0 {
+                    Text(verbatim: String(waiting)).font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.textInverse)
+                        .frame(minWidth: 17, minHeight: 17).background(theme.text, in: Circle())
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    private func menu(for track: Track, colour: Color) -> some View {
+        Menu {
+            ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0, for: track) }
+            LoopItems()
+            TrackDownloadItem(track: track)
+            ListenedItem(episode: track)
+            SongLibraryItem(track: track)
+            SongInfoItems(track: track)
+            // Outside the actions, so a Block button on the player row leaves it here
+            BlockSongItem(track: track)
+            if track.isEpisode, track.showId != nil {
+                EpisodeSpeedPicker()
+            }
+        } label: {
+            IconView(icon: .more, size: 22, colour: colour)
+                .frame(width: 40, height: 40)
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("More options")
+    }
+
     @ViewBuilder
-    private func item(_ action: PlayerAction) -> some View {
+    private func item(_ action: PlayerAction, for track: Track) -> some View {
         switch action {
         case .sleepTimer: SleepTimerMenu(inMenu: true)
         // A menu can't hold a route picker
@@ -99,7 +121,7 @@ private struct LoopItems: View {
 
     var body: some View {
         let player = app.player
-        if player.casting == nil {
+        if player.casting == nil, player.jam == nil {
             // The time isn't observed, so too short a loop is turned down on the tap rather than greyed out
             Section {
                 Button("Set loop start") { player.setLoop(start: player.currentTime, end: player.loopEnd) }

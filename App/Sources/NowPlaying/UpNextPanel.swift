@@ -15,6 +15,7 @@ struct UpNextPanel: View, Equatable {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.isBackgrounded) private var isBackgrounded
     @State private var editMode = EditMode.inactive
     @State private var selection = Set<Queue<Track>.Entry.ID>()
 
@@ -25,17 +26,24 @@ struct UpNextPanel: View, Equatable {
 
     var body: some View {
         let queue = app.player.queue
+        let guest: Jam? = app.player.jam.flatMap { $0.isHost ? nil : $0 }
         let header = UpNextHeader(
-            count: queue.count, editing: editing, selectedCount: selection.count,
+            count: guest?.queue.count ?? queue.count, editing: editing && guest == nil, selectedCount: selection.count,
+            playlist: app.isSignedIn ? app.player.queuePlaylist : nil,
             playNext: { playNext(selection) }, remove: { remove(selection) }, done: stopSelecting,
             select: { editMode = .active }, clear: clearUpcoming
         )
         VStack(spacing: 0) {
             if !actionsBelow { header }
             // Only the list fades, not the actions
-            list(queue).mask(SidePanel.fade)
+            if let guest {
+                guestList(guest).mask(SidePanel.fade)
+            } else {
+                list(queue).mask(SidePanel.fade)
+            }
             if actionsBelow { header }
         }
+        .onChange(of: guest != nil) { stopSelecting() }
         // Picks stay with their entries through an edit, a new queue lets them go
         .onChange(of: queue.revision) {
             guard !selection.isEmpty else { return }
@@ -49,30 +57,69 @@ struct UpNextPanel: View, Equatable {
         if let taken = app.player.clearUpcoming() { offerUndo("Queue cleared", taken) }
     }
 
+    private var rowInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: NowPlayingScreen.padding - 8, bottom: 0, trailing: NowPlayingScreen.padding - 8)
+    }
+
+    private func guestList(_ jam: Jam) -> some View {
+        let visible = isShown && !isBackgrounded
+        let ids = visible && jam.status == .connected ? jam.queue.map(\.videoID) : []
+        return scrolling(to: jam.entryID) {
+            List(jam.queue, id: \.entryID) { entry in
+                let current = jam.entryID == entry.entryID
+                Button {
+                    guard let entries = app.player.jam?.queue,
+                          let index = entries.firstIndex(where: { $0.entryID == entry.entryID }) else { return }
+                    app.player.jump(to: index)
+                } label: {
+                    QueueRow(entry: entry, thumbnail: visible ? jam.thumbnail(for: entry) : nil, current: current, cachedOnly: !isShown)
+                }
+                .disabled(current || jam.status != .connected || !jam.permissions.contains(.control))
+                .buttonStyle(RowPress())
+                .listRowInsets(rowInsets)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
+        .task(id: ids) {
+            guard !ids.isEmpty else { return }
+            // Let quick skips settle before looking up the new window
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { await app.player.loadJamArtwork() }
+        }
+    }
+
     private func list(_ queue: Queue<Track>) -> some View {
         let currentId = queue.currentIndex.map { queue.entries[$0].id }
         let nextId = queue.currentIndex.map { $0 + 1 }.flatMap { queue.entries.indices.contains($0) ? queue.entries[$0].id : nil }
-        return ScrollViewReader { proxy in
+        return scrolling(to: currentId) {
             List(selection: $selection) {
                 ForEach(queue.entries) { entry in
                     row(entry, current: entry.id == currentId, next: entry.id == nextId)
                 }
                 .onMove { app.player.moveQueue(fromOffsets: $0, toOffset: $1) }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, Theme.queueRow)
             .environment(\.editMode, $editMode)
-            .onScrollPhaseChange { old, new, context in
-                if pulledPastTop(old, new, context.geometry) { close() }
-            }
-            .onAppear {
-                if let currentId { proxy.scrollTo(currentId, anchor: .top) }
-            }
-            // Off screen, back to the song playing whenever it changes or the panel goes.
-            .onChange(of: isShown ? nil : currentId) { _, id in
-                if let id { proxy.scrollTo(id, anchor: .top) }
-            }
+        }
+    }
+
+    private func scrolling<ID: Hashable, Content: View>(to current: ID?, @ViewBuilder content: () -> Content) -> some View {
+        let list = content()
+        return ScrollViewReader { proxy in
+            list
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight, Theme.queueRow)
+                .onScrollPhaseChange { old, new, context in
+                    if pulledPastTop(old, new, context.geometry) { close() }
+                }
+                .onAppear {
+                    if let current { proxy.scrollTo(current, anchor: .top) }
+                }
+                // Only follow the playing row while the user's away from the list
+                .onChange(of: isShown ? nil : current) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .top) }
+                }
         }
     }
 
@@ -87,7 +134,7 @@ struct UpNextPanel: View, Equatable {
         }
         .equatable()
         // Inset so the artwork lines up with the header, inside its own 8 points.
-        .listRowInsets(EdgeInsets(top: 0, leading: NowPlayingScreen.padding - 8, bottom: 0, trailing: NowPlayingScreen.padding - 8))
+        .listRowInsets(rowInsets)
         .listRowBackground(selection.contains(entry.id) ? theme.hover : Color.clear)
         .listRowSeparator(.hidden)
         .swipeActions(edge: .trailing) {
@@ -150,6 +197,7 @@ private struct UpNextHeader: View {
     let count: Int
     let editing: Bool
     let selectedCount: Int
+    let playlist: PlayerController.QueuePlaylist?
     let playNext: () -> Void
     let remove: () -> Void
     let done: () -> Void
@@ -189,10 +237,12 @@ private struct UpNextHeader: View {
                 IconButton(icon: .close, size: 28, iconSize: 16, action: done)
                     .accessibilityLabel("Done selecting")
             } else {
-                if app.isSignedIn {
-                    PanelAction(title: "Save") { app.saveQueueAsPlaylist() }
+                if let playlist {
+                    PanelAction(title: "Save") {
+                        app.savePlaylist { [player = app.player] in await player.saveQueueAsPlaylist(playlist) }
+                    }
                 }
-                if count > 1 {
+                if count > 1, app.player.jam?.isHost != false {
                     PanelAction(title: "Select", action: select)
                     PanelAction(title: "Clear", action: clear)
                 }

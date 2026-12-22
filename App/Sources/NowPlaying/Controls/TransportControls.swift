@@ -73,6 +73,8 @@ struct SkipButton: View {
             }
         }
         .accessibilityLabel(Text(plain: label(episode: episode, seconds: seconds)))
+        // A Jam guest can only skip once the host lets them
+        .disabled(player.jam.map { !$0.isHost && !$0.permissions.contains(.control) } ?? false)
     }
 
     private func label(episode: Bool, seconds: Int) -> LocalizedStringResource {

@@ -251,11 +251,6 @@ extension AppModel {
         }
     }
 
-    func saveQueueAsPlaylist() {
-        guard let queue = player.queuePlaylist else { return }
-        savePlaylist { [player] in await player.saveQueueAsPlaylist(queue) }
-    }
-
     func insertCreatedPlaylist(_ card: Card) {
         editLibraryCards(.playlist, on: Self.playlistPages, seeds: true) { cards in
             guard !cards.contains(where: { $0.id == card.id }) else { return false }

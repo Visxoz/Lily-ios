@@ -47,7 +47,7 @@ private struct UpNextLine: View {
 
     var body: some View {
         let queue = app.player.queue
-        let mode = app.repeatMode
+        let mode = app.player.jam?.isHost == false ? RepeatMode.off : app.repeatMode
         // With repeat-one, or one song on repeat-all, the next song is this one again.
         let next = mode == .one || queue.count < 2 ? nil : queue.peekNext(repeat: mode)
         // Always laid out, so the artwork above keeps its size as the line comes and goes.
