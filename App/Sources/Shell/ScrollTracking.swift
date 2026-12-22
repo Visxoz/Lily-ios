@@ -22,7 +22,8 @@ extension TabNavigation {
 }
 
 extension View {
-    /// Compacts the tab's bar and mini player while this page scrolls either way, and restores them once it stops
+    /// Compacts the tab's bar and mini player while this page scrolls either way, unless turned off in Settings, and
+    /// restores them once it stops
     func tracksScroll(onForward: (() -> Void)? = nil) -> some View {
         modifier(ScrollTracking(onForward: onForward))
     }
@@ -34,6 +35,7 @@ private struct ScrollTracking: ViewModifier {
     private enum Direction { case still, forward, back }
     let onForward: (() -> Void)?
 
+    @Environment(AppModel.self) private var app
     @Environment(\.tabNavigation) private var tab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Where a scroll began, never read by the body so a scroll redraws nothing
@@ -58,7 +60,7 @@ private struct ScrollTracking: ViewModifier {
             } action: { _, direction in
                 // A late action after settling must not compact a still page
                 guard direction != .still, start != nil else { return }
-                tab?.setCompact(true, reduceMotion: reduceMotion)
+                if app.settings.value.collapsesBar { tab?.setCompact(true, reduceMotion: reduceMotion) }
                 if direction == .forward { onForward?() }
             }
             .onDisappear(perform: settle)

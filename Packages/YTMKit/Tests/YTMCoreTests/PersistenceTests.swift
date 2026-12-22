@@ -106,6 +106,8 @@ import Testing
         #expect(try settings(#"{"resumeOnOpen": true}"#).resumeOnOpen)
         #expect(read.haptics, "on until turned off")
         #expect(try !settings(#"{"haptics": false}"#).haptics)
+        #expect(read.collapsesBar, "on until turned off")
+        #expect(try !settings(#"{"collapsesBar": false}"#).collapsesBar)
         #expect(read.newReleases == .everyone, "everyone's until chosen")
         #expect(try settings(#"{"newReleases": "yourArtists"}"#).newReleases == .yourArtists)
         #expect(try settings(#"{"newReleases": "friends"}"#).newReleases == .everyone)

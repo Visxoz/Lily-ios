@@ -160,6 +160,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var hidesPodcasts = false
     /// Home's mood pills, All, Energise and the rest
     public var showsHomeChips = true
+    /// The tab bar and mini player shrink while a page scrolls
+    public var collapsesBar = true
     public var newReleases = NewReleases.everyone
     /// Taptic taps as Lily's own controls are used
     public var haptics = true
@@ -476,6 +478,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&hidesListened, .hidesListened)
         file.read(&hidesPodcasts, .hidesPodcasts)
         file.read(&showsHomeChips, .showsHomeChips)
+        file.read(&collapsesBar, .collapsesBar)
         file.read(&newReleases, .newReleases)
         file.read(&haptics, .haptics)
         file.read(&swipeRight, .swipeRight)

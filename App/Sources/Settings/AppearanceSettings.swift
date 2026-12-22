@@ -61,6 +61,15 @@ struct AppearanceSettings: View {
             SettingRow(label: "Start tab", detail: "The tab Lily opens on.", stacked: true) {
                 ChoicePills(choices: Self.startTabChoices, selection: $settings.value.startTab)
             }
+            // The Duo keeps the system's tabs, which never collapse
+            if !app.hasHinge {
+                ToggleRow(
+                    label: "Collapse tab bar when scrolling",
+                    detail: "The tab bar and mini player shrink while a page scrolls.",
+                    keywords: "navigation bar minimise",
+                    isOn: $settings.value.collapsesBar
+                )
+            }
             swipeRow("Swipe right on a song", detail: "Not from the screen's edge, which goes back.", $settings.value.swipeRight)
             swipeRow("Swipe left on a song", $settings.value.swipeLeft)
             ToggleRow(
