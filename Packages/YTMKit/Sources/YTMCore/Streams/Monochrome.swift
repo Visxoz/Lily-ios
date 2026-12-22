@@ -184,6 +184,7 @@ public enum Monochrome {
     typealias Fetch = @Sendable (URLRequest) async throws -> Data?
 
     /// `sessions` stands in for the real pass in tests, which leave the Keychain alone; no outcome when turned off
+    /// or for a miss kept, which was noted already and would rest Monochrome afresh
     static func lookUp(
         _ track: Track, sessions: @Sendable () async throws -> String = session, fetch: @escaping Fetch
     ) async -> (found: Found?, outcome: Outcome?) {
@@ -193,7 +194,7 @@ public enum Monochrome {
         if track.isUpload { return (nil, .upload) }
         guard let duration = track.duration.map(Double.init), let artist = LyricsMatch.artist(track) else { return (nil, .noDetails) }
         let known = lookups.withLock { $0.value(for: track.id) }
-        if let known, known.misses(at: .now) { return (nil, known.outcome) }
+        if let known, known.misses(at: .now) { return (nil, nil) }
         do {
             // Before searching, so no title goes out while no session can be had
             var held = try await sessions()
