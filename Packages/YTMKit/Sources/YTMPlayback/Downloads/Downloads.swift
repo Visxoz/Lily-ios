@@ -273,7 +273,7 @@ import YTMCore
         if fresh.isEmpty {
             reconcile()
         } else {
-            index.singles.insert(contentsOf: fresh, at: 0)
+            index.singles.insert(contentsOf: fresh.map(\.unrated), at: 0)
             changed()
             // A downloaded playlist may have gained them elsewhere
             checksPlaylists = true
@@ -657,7 +657,7 @@ import YTMCore
         setProgress(nil, for: track.id)
         switch result {
         case .success(let outcome):
-            recordDownloadedSong(DownloadedSong(track: track, stream: outcome.stream, added: .now), for: track.id)
+            recordDownloadedSong(DownloadedSong(track: track.unrated, stream: outcome.stream, added: .now), for: track.id)
             // Adopted copies free their download slot right away, queueing their cover through the tracked artwork path
             if outcome.adopted, wantedIDs.contains(track.id), let art = track.thumbnail {
                 collectionArtworkDue.insert(art)

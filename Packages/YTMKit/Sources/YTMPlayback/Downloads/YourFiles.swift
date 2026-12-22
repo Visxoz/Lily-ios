@@ -157,7 +157,7 @@ struct YourFile: Codable, Sendable {
             case kAudioFormatAppleLossless: .alac
             default: .aac
             }
-            filesStorage[id] = YourFile(track: file.song, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now, codec: codec)
+            filesStorage[id] = YourFile(track: file.song.unrated, bytes: file.tags.bytes, seconds: seconds, loudness: loudness, added: .now, codec: codec)
             failingStorage.remove(id)
             revision += 1
             fileSlots.notify(id)

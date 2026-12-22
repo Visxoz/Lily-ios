@@ -59,7 +59,7 @@ struct SongVersionSwapper {
     mutating func found(_ song: Track?, for videoId: String, now: Date = .now) {
         pending.remove(videoId)
         if known.peek(videoId) == nil { evictIfNeeded() }
-        known.set(PersistedEntry(song: song, used: now), for: videoId)
+        known.set(PersistedEntry(song: song?.unrated, used: now), for: videoId)
     }
 
     /// Snapshot of finished entries ready to write to Caches

@@ -19,6 +19,20 @@ struct PlayerSettingsTests {
         #expect(rig.audio.nextTransition == .automix)
     }
 
+    @Test func changingAccountTakesTheOldOnesRatingsOffTheQueue() async {
+        let rig = await started()
+        rig.settings.value.skipDisliked = false
+        rig.player.apply(rig.settings.value)
+        var tracks = songs("a", "b", "c")
+        tracks[0].rating = .like
+        tracks[2].rating = .dislike
+        await rig.play(tracks)
+        await rig.player.accountDidChange()
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"])
+        #expect(rig.player.queue.items.allSatisfy { $0.rating == .none })
+        #expect(rig.player.current?.id == "a" && rig.player.current?.rating == Rating.none)
+    }
+
     /// Plays two songs to 30 s from the first's end, by which Automix has queued the second, though a crossfade hasn't.
     private func automixed(_ rig: Rig, automix: Bool = true) async {
         await playing(rig, [song("a", album: "x", number: 1), song("b", album: "y", number: 1)], automix: automix)

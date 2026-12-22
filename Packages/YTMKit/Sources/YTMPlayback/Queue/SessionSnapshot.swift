@@ -57,7 +57,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         for offset in window {
             let entry = queue.entries[offset]
             let relative = offset - window.lowerBound
-            items.append(entry.item)
+            items.append(entry.item.unrated)
             if entry.isRecommended { recommended.append(relative) }
             if entry.isQueued { queued.append(relative) }
             if entry.jamOrigin != nil { suggested.append(relative) }

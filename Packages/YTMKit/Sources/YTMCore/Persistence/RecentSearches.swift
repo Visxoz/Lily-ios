@@ -25,6 +25,7 @@ public struct RecentSearches: Codable, Sendable {
     /// Puts `track` first, dropping an earlier play of it, false when nothing changed. Episodes are left to their shows.
     @discardableResult
     public mutating func recordPlay(_ track: Track) -> Bool {
+        let track = track.unrated
         guard !track.isEpisode, played.first != track else { return false }
         played.removeAll { $0.id == track.id }
         played.insert(track, at: 0)

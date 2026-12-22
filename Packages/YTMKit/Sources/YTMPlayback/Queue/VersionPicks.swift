@@ -44,7 +44,7 @@ struct VersionPicks: Codable, Sendable {
         if picks[original.id] == nil, picks.count >= Self.limit, let oldest = picks.min(by: { $0.value.picked < $1.value.picked })?.key {
             picks[oldest] = nil
         }
-        picks[original.id] = Pick(original: original, version: version, picked: now)
+        picks[original.id] = Pick(original: original.unrated, version: version.unrated, picked: now)
     }
 }
 

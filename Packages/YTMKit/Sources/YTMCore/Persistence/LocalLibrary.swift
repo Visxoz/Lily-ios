@@ -42,7 +42,7 @@ public struct LocalLibrary: Codable, Equatable, Sendable {
     public mutating func add(_ tracks: [Track], to id: UUID) {
         guard let at = playlists.firstIndex(where: { $0.id == id }) else { return }
         var held = Set(playlists[at].tracks.map(\.id))
-        playlists[at].tracks += tracks.filter { held.insert($0.id).inserted }
+        playlists[at].tracks += tracks.filter { held.insert($0.id).inserted }.map(\.unrated)
     }
 
     public mutating func remove(_ tracks: [Track], from id: UUID) {

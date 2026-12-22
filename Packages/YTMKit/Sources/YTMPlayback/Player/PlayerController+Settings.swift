@@ -56,6 +56,7 @@ extension PlayerController {
         // The old account's, which the app sends before switching
         heldUnlikes.removeAll()
         settings.ratings = [:]
+        forgetListedRatings()
         // Drops the old account's lookup too, so it can't refill the map
         resetRating(to: nil)
         premiumStatus = .unknown
@@ -69,6 +70,13 @@ extension PlayerController {
         exhaustedAutoplaySeed = nil
         preparePremium()
         if let id = current?.id { loadRating(of: id) }
+    }
+
+    /// Kept songs still carry the likes and dislikes the old account's lists gave them
+    private func forgetListedRatings() {
+        smart.reset()
+        if queue.items.contains(where: { $0.rating != .none }) { queue.rewrite(\.unrated) }
+        if let current, current.rating != .none { self.current = current.unrated }
     }
 
     /// Mobile data's on a metered network, Wi-Fi's otherwise

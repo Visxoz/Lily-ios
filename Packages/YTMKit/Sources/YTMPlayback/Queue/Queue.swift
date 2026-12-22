@@ -561,6 +561,12 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         return changed
     }
 
+    /// Rewrites every item where it is, so the revision stays
+    mutating func rewrite(_ change: (Element) -> Element) {
+        for index in entries.indices { entries[index].item = change(entries[index].item) }
+        contentRevision &+= 1
+    }
+
     /// Keeps the entries' places, so the revision stays. Returns the indices replaced.
     @discardableResult
     public mutating func replace(where matches: (Element) -> Bool, with item: Element) -> [Int] {

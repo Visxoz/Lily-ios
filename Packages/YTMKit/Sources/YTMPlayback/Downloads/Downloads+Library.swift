@@ -279,7 +279,7 @@ extension Downloads {
             if settings.value.smartDownloads != enabled || settings.value.smartDownloadCount != count {
                 again = true
             } else if let picks {
-                index.smart = picks
+                index.smart = picks.map(\.unrated)
                 index.smartRefreshed = .now
             } else {
                 index.smartRefreshed = Self.dueInAnHour

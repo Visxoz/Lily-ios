@@ -33,4 +33,31 @@ struct SessionSnapshotTests {
         let older = try JSONDecoder().decode(SessionSnapshot.self, from: JSONEncoder().encode(snapshot))
         #expect(older.queued == nil && older.queue.count == 3)
     }
+
+    @Test @MainActor func filesThatOutliveARatingLeaveItOut() throws {
+        var liked = song("a")
+        liked.rating = .like
+        var queue = Queue<Track>(seed: 1)
+        queue.set(items: [liked], start: 0, shuffle: false)
+        let snapshot = try #require(SessionSnapshot(queue, position: 0, duration: 0))
+        #expect(snapshot.queue == songs("a"))
+
+        var history = PlayHistory()
+        history.record(liked)
+        #expect(history.tracks == songs("a"))
+
+        var searches = RecentSearches()
+        let (first, again) = (searches.recordPlay(liked), searches.recordPlay(liked))
+        #expect(first && !again, "the same song, so nothing to save")
+        #expect(searches.played == songs("a"))
+
+        var picks = VersionPicks()
+        picks.pick(liked, for: song("b"))
+        #expect(picks.version(of: "b") == song("a"))
+
+        let downloads = Rig().player.downloads
+        downloads.download(liked)
+        #expect(downloads.index.singles == songs("a"))
+        #expect(Card(song: liked).track == song("a"))
+    }
 }

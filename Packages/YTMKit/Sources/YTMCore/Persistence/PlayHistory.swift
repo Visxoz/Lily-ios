@@ -61,7 +61,7 @@ public struct PlayHistory: Codable, Sendable {
         if recent == Self.batchSize { restartBatch() }
         recent += 1
         tracks.removeAll { $0.id == track.id }
-        tracks.insert(track, at: 0)
+        tracks.insert(track.unrated, at: 0)
         skipped.insert(track.id)
         trim()
     }
