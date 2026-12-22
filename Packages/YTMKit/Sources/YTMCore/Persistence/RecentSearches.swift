@@ -35,7 +35,7 @@ public struct RecentSearches: Codable, Sendable {
     /// Puts `query` first, dropping an earlier search for it whatever its capitals.
     public mutating func record(_ query: String) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, queries.first != query else { return }
+        guard !query.isEmpty, queries.first != query, !JamInvite.isPrivateText(query) else { return }
         remove(query)
         queries.insert(query, at: 0)
         if queries.count > Self.limit { queries.removeLast(queries.count - Self.limit) }

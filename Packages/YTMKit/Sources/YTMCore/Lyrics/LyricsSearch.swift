@@ -30,6 +30,7 @@ public enum LyricsSearch {
     /// Every site's results, throwing only when every site failed
     @concurrent
     public static func results(title: String, artist: String) async throws -> [Result] {
+        guard !JamInvite.isPrivateText(title), !JamInvite.isPrivateText(artist) else { return [] }
         typealias Answer = Swift.Result<[Result], any Error>
         let answers = await withTaskGroup(of: (Int, Answer).self) { group in
             for (index, site) in sites.enumerated() {

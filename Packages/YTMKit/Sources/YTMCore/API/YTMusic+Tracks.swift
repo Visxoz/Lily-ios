@@ -70,7 +70,7 @@ extension YTMusic {
     @concurrent
     public func suggestions(for query: String, onMiss: @Sendable () async throws -> Void = {}) async -> [String] {
         let prefix = SearchShelfKey.normalise(query)
-        guard !Task.isCancelled, !prefix.isEmpty else { return [] }
+        guard !Task.isCancelled, !prefix.isEmpty, !JamInvite.isPrivateText(query) else { return [] }
         let cache = apiCache
         let locale = innerTube.currentLocale()
         let key = APICache.localeKey(prefix, locale)

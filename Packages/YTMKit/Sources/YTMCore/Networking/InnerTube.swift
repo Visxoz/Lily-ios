@@ -91,6 +91,9 @@ final class InnerTube: Sendable {
         fieldMask: String? = nil, locale: ContentLocale? = nil, identity expected: GoogleAuth.Identity? = nil
     ) async throws -> JSON {
         try Task.checkCancellation()
+        if endpoint == "search", let query = body["query"] as? String, JamInvite.isPrivateText(query) {
+            throw YTMError.unreadable
+        }
         guard let url = client.url(endpoint) else {
             throw YTMError(.parse, String(localized: "The request couldn't be made."))
         }
