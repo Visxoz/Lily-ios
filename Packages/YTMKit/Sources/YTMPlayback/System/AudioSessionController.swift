@@ -256,6 +256,8 @@ import UIKit
         // Taken again, so a resume waits for the next recommendation
         stopWaiting()
         player.forgetCarryOn()
+        // The Cast device plays on through a call here
+        guard player.castLink == nil else { return }
         // A second notice, as when the phone locks mid-call, keeps the first's resume
         guard player.isPlaying || (player.jamGuest != nil && player.jam?.pausedHere == false) else {
             player.noteJamPause(true, user: false)
