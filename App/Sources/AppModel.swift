@@ -333,7 +333,7 @@ final class AppModel {
         isRestored = true
         // Read in the same turn, before a waiting action, link or Spotlight item wakes and finishes, not for a Siri launch
         let quiet = UIApplication.shared.applicationState != .background && pendingActions == 0
-        if settings.value.resumeOnOpen, quiet, !player.isPlaying {
+        if settings.value.resumeOnOpen, quiet, !player.isPlaying, player.jam == nil {
             player.setPaused(false)
         }
         // Only now, as before the restore there is no song and the widget would be cleared on every launch
@@ -843,6 +843,7 @@ final class AppModel {
     /// Another login taking over is a switch, paused and shown as one, so only the last can go quietly
     @discardableResult
     func signOut(quietly: Bool = false) async -> Bool {
+        player.leaveJam()
         // Not when quiet, as YouTube has already refused the cookie
         if !quietly { await sendHeldEdits() }
         await api.auth.signOut()

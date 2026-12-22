@@ -4,6 +4,8 @@ import YTMCore
 
 enum AppSheet: Identifiable, Hashable {
     case nowPlaying
+    case jam
+    case joinJam(JamInvite)
     case settings
     case signIn
     case spotifySignIn
@@ -27,7 +29,7 @@ enum AppSheet: Identifiable, Hashable {
         switch self {
         case .nowPlaying, .settings, .signIn, .spotifySignIn, .fillFolder, .importPlaylist, .importHistory, .addFiles:
             true
-        case .addToPlaylist, .credits, .versions, .sleepTimer, .moveToFolder, .importFromSpotify, .whatsNew:
+        case .jam, .joinJam, .addToPlaylist, .credits, .versions, .sleepTimer, .moveToFolder, .importFromSpotify, .whatsNew:
             false
         }
     }

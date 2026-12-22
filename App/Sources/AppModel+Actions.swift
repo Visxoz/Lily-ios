@@ -2,6 +2,7 @@ import Foundation
 import LinkPresentation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import YTMCore
 import YTMPlayback
 
@@ -149,7 +150,7 @@ extension AppModel {
     }
 
     /// From Now Playing it stacks on it
-    private func present(_ wanted: AppSheet) {
+    func present(_ wanted: AppSheet) {
         if sheet == .nowPlaying { nowPlayingSheet = wanted } else { sheet = wanted }
     }
 
@@ -177,7 +178,14 @@ extension AppModel {
 
     /// The pasteboard never prompts or fails, so the toast always confirms.
     func copyLink(_ link: String) {
-        UIPasteboard.general.string = link
+        if JamInvite.isPrivateText(link) {
+            UIPasteboard.general.setItems(
+                [[UTType.utf8PlainText.identifier: link]],
+                options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(600)]
+            )
+        } else {
+            UIPasteboard.general.string = link
+        }
         showToast("Link copied")
     }
 
@@ -185,6 +193,11 @@ extension AppModel {
     func share(_ link: String, title: String) {
         guard let url = URL(string: link) else { return }
         share(SharedItem(item: url, title: title))
+    }
+
+    func share(_ invite: JamInvite) {
+        guard player.jam?.shareableInvite == invite, let page = URL(string: JamInvite.invitePage) else { return }
+        share(SharedItem(item: page, title: String(localized: "Join Jam"), invite: invite))
     }
 
     /// Also the sheet's thumbnail
@@ -208,6 +221,10 @@ extension AppModel {
         guard var top = UIApplication.shared.activeWindow?.rootViewController else { return nil }
         while let next = top.presentedViewController { top = next }
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        if item.invite != nil {
+            // Lily's own Copy action keeps the invite local and sets an expiry
+            sheet.excludedActivityTypes = [.copyToPasteboard, .addToReadingList]
+        }
         // The open Duo's and iPad's popover needs an anchor or UIKit throws, centred so iOS keeps it off the fold
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view
@@ -224,19 +241,24 @@ nonisolated private final class SharedItem: NSObject, UIActivityItemSource {
     /// A link, a file or a `UIImage`
     let item: Any
     let title: String
+    let invite: JamInvite?
     /// A file's thumbnail, an image is its own
     let image: UIImage?
 
-    init(item: Any, title: String, image: UIImage? = nil) {
+    init(item: Any, title: String, image: UIImage? = nil, invite: JamInvite? = nil) {
         self.item = item
         self.title = title
+        self.invite = invite
         self.image = image ?? item as? UIImage
     }
 
     func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any { item }
 
     func activityViewController(_ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
-        item
+        // Keep the secret out of the placeholder and the link preview
+        guard let invite else { return item }
+        guard let activityType, activityType != .copyToPasteboard, activityType != .addToReadingList else { return nil }
+        return URL(string: invite.shareLink)
     }
 
     func activityViewControllerLinkMetadata(_ activityViewController: UIActivityViewController) -> LPLinkMetadata? {

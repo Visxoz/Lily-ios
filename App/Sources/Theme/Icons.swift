@@ -10,11 +10,16 @@ nonisolated enum Icon: Int, CaseIterable, Sendable {
     case thumbUp, thumbUpFilled, thumbDown, thumbDownFilled, check, add, chevron
     case download, downloaded, pin, saveToPlaylist, inLibrary, airplay, cast, castConnected, bedtime, trendingUp, tune
     case album, link, share, block, folder, upload, chart, radar, sort, filter, delete
+    case group, crown, lock, addToQueue
 
     var path: Path { IconPathCache.shared.basePath(for: self) }
 
     fileprivate var data: String {
         switch self {
+        case .crown: "M2 5l5 4 5-6 5 6 5-4-2.3 12H4.3L2 5zm2.5 14h15v2h-15z"
+        case .lock: "M12 1a5 5 0 0 0-5 5v3H5a1 1 0 0 0-1 1v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a1 1 0 0 0-1-1h-2V6a5 5 0 0 0-5-5zm0 2a3 3 0 0 1 3 3v3H9V6a3 3 0 0 1 3-3zm-6 8h12v9H6zm6 2a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4"
+        case .addToQueue: "M3 5h13v2H3V5zm0 5h13v2H3v-2zm0 5h9v2H3v-2zm14-1v-3h2v3h3v2h-3v3h-2v-3h-3v-2z"
+        case .group: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm7 0a3.5 3.5 0 1 0 0-7c-.43 0-.84.08-1.22.22a5.5 5.5 0 0 1 0 6.56c.38.14.79.22 1.22.22zM9 13c-2.67 0-8 1.34-8 4v3h16v-3c0-2.66-5.33-4-8-4zm7 0c-.34 0-.72.02-1.12.06C17.15 14.01 19 15.36 19 17v3h4v-3c0-2.66-4.67-4-7-4z"
         case .home: "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"
         case .homeOutline: "M12 5.69l5 4.5V18h-2v-6H9v6H7v-7.81l5-4.5M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z"
         case .explore: "M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z"

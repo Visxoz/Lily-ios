@@ -5,6 +5,15 @@ import YTMCore
 nonisolated struct Theme: Equatable, Sendable {
     /// Lily's orchid, the accent when nothing else gives one.
     static let lily = RGB(hex: 0xd65db1)
+    private static let jamColours = [
+        0xf18ed3, 0xbca4ff, 0x58d8ba, 0xffa646, 0x8abfff, 0xf6979d, 0xbbd978, 0x72d4ed
+    ].map(RGB.init(hex:))
+
+    func jamColour(slot: UInt8) -> Color {
+        let colour = Self.jamColours[Int(slot) % Self.jamColours.count]
+        return Color(rgb: isLight ? colour.darker(0.85) : colour)
+    }
+
     /// The icon's orchid-to-violet gradient, as its artwork runs it.
     static let lilyGradient = iconGradient(Color(rgb: RGB(hex: 0xf472d0)), Color(rgb: RGB(hex: 0x9b5cff)))
 

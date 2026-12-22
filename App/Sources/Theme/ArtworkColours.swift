@@ -15,7 +15,7 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
     }
 
     /// Made once, as Core Image contexts are costly to set up and safe to share.
-    private static let context = CIContext(options: [.cacheIntermediates: false])
+    static let context = CIContext(options: [.cacheIntermediates: false])
 
     /// A page's tint, and its artwork frosted for behind its header; `maxWidth` as the banner's, so both share one decode.
     @concurrent

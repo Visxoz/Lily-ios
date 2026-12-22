@@ -213,10 +213,15 @@ struct SheetContent: View {
             switch sheet {
             case .nowPlaying:
                 NowPlayingScreen()
+            case .jam:
+                JamSheet()
+            case .joinJam(let invite):
+                JamSheet(invite: invite)
             case .settings:
                 SettingsScreen()
             case .signIn:
                 SignInScreen(site: .google) { cookies in
+                    app.player.leaveJam()
                     // Adding a second account switches to it
                     if app.isSignedIn { app.player.setPaused(true) }
                     // Under the account they were made in

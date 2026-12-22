@@ -86,6 +86,7 @@ extension AppModel {
     /// A song plays, a page opens on the tab in view
     func open(_ link: LinkDestination) {
         switch link {
+        case .jam(let invite): present(.joinJam(invite))
         case .song(let id, let start): Task { await player.play(songId: id, at: start) }
         case .page(let route): open(route)
         }

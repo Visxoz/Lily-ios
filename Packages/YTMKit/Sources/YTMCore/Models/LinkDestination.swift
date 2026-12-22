@@ -5,6 +5,7 @@ public enum LinkDestination: Hashable, Sendable {
     /// `start` in seconds, from the link's `t=`
     case song(String, start: Int = 0)
     case page(Route)
+    case jam(JamInvite)
 
     /// Nil for anything else, so plain search text never reads as a link
     public init?(_ text: String) {
@@ -28,8 +29,10 @@ public enum LinkDestination: Hashable, Sendable {
                 return .song(String(tail), start: 0)
             }
         }
+        if lily, let invite = JamInvite.link(text) { return .jam(invite) }
         guard containsASCII(text, needle: "youtu") || (lily && containsASCII(text, needle: "lily")) else { return nil }
         let raw = String(text)
+        guard !JamInvite.isPrivateText(raw) else { return nil }
         // Pasted links often come without a scheme
         guard let given = URLComponents(string: raw),
               let parts = given.scheme == nil ? URLComponents(string: "https://" + raw) : given,

@@ -1,12 +1,39 @@
 import SwiftUI
 import YTMCore
 
+extension JamEntry {
+    var displayTitle: String { title.isEmpty ? String(localized: "Not available") : title }
+}
+
 /// The playing title is bold rather than in the accent, which the artwork behind Now Playing drowns.
 struct QueueRow: View {
-    let track: Track
+    let title: String
+    let artist: String
+    let duration: Int?
+    let thumbnail: String?
     let current: Bool
     let recommended: Bool
-    var cachedOnly = false
+    let cachedOnly: Bool
+
+    init(track: Track, current: Bool, recommended: Bool, cachedOnly: Bool = false) {
+        title = track.title
+        artist = track.artistNames
+        duration = track.duration
+        thumbnail = track.thumbnail
+        self.current = current
+        self.recommended = recommended
+        self.cachedOnly = cachedOnly
+    }
+
+    init(entry: JamEntry, thumbnail: String?, current: Bool, cachedOnly: Bool = false) {
+        title = entry.displayTitle
+        artist = entry.artist
+        duration = entry.durationS == 0 ? nil : Int(exactly: entry.durationS)
+        self.thumbnail = thumbnail
+        self.current = current
+        recommended = false
+        self.cachedOnly = cachedOnly
+    }
 
     @Environment(\.theme) private var theme
 
@@ -14,7 +41,7 @@ struct QueueRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkView(url: track.thumbnail, size: Self.art, cachedOnly: cachedOnly)
+            ArtworkView(url: thumbnail, size: Self.art, cachedOnly: cachedOnly)
                 .overlay {
                     if current {
                         RoundedRectangle(cornerRadius: 4)
@@ -23,7 +50,7 @@ struct QueueRow: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
+                Text(verbatim: title)
                     .scaledFont(14, weight: current ? .bold : .medium)
                     .foregroundStyle(theme.text)
                 HStack(spacing: 4) {
@@ -31,14 +58,14 @@ struct QueueRow: View {
                         IconView(icon: .sparkle, size: 12, colour: theme.textSecondary)
                             .accessibilityLabel("Smart Shuffle pick")
                     }
-                    Text(track.artistNames)
+                    Text(verbatim: artist)
                         .scaledFont(13)
                         .foregroundStyle(theme.textSecondary)
                 }
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(track.duration.map(Formatting.duration) ?? "")
+            Text(duration.map(Formatting.duration) ?? "")
                 .monospacedDigit()
                 .scaledFont(13)
                 .foregroundStyle(theme.textSecondary)

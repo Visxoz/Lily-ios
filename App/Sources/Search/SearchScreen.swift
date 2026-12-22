@@ -123,7 +123,7 @@ struct SearchScreen: View {
         guard app.isSearching, !showsRecent else { return nil }
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         // A pasted link is opened on submit, never sent off for suggestions
-        return trimmed.count >= Self.suggestFrom && LinkDestination(trimmed) == nil ? trimmed : nil
+        return trimmed.count >= Self.suggestFrom && !JamInvite.isPrivateText(trimmed) && LinkDestination(trimmed) == nil ? trimmed : nil
     }
 
     private func suggest(_ query: String?) async {
@@ -145,6 +145,11 @@ struct SearchScreen: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         app.isSearching = false
+        if JamInvite.isPrivateText(trimmed) {
+            query = ""
+            if let link = LinkDestination(trimmed) { app.open(link) } else { app.sheet = .jam }
+            return
+        }
         // A pasted link opens or plays rather than going to YouTube as words
         if let link = LinkDestination(trimmed) { return app.open(link) }
         query = trimmed

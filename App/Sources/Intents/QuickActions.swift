@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func applicationWillTerminate(_ application: UIApplication) {
         let group = DispatchGroup()
+        AppModel.shared.player.leaveJam(endingIn: group)
         AppModel.shared.beginEndingDiscordOnTerminate(in: group)
         // Flush any debounced cookie rotations off the main thread so force-quit from foreground persists them
         let auth = AppModel.shared.api.auth
