@@ -342,7 +342,10 @@ private struct LyricsLines: View {
 
     private func seek(to index: Int, offset: Double) {
         let player = app.player
+        let seeks = player.lastSeek.count
         player.seek(to: max(0, lyrics.starts[index] + offset))
+        // A Jam guest's waits on the host, or is turned down
+        guard player.lastSeek.count != seeks else { return }
         seekHold.record(seek: player.lastSeek, presentation: player.presentations)
         current = index
         follow.cancel()
