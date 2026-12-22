@@ -303,7 +303,7 @@ private struct ArtworkPageView: View, Equatable {
                 .padding(.vertical, 12)
                 .padding(.horizontal, NowPlayingScreen.padding)
             NowPlayingControls(track: track, showsPeek: showsPeek, open: open)
-                // Sized first, or the stack offers them half the page and a long title loses its second line
+                // Sized first, so the artwork takes only the room they leave
                 .layoutPriority(1)
         }
         // Here, so the artwork grows as the row goes rather than jumping

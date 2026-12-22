@@ -14,11 +14,10 @@ struct TrackTitle: View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: compact ? 2 : 4) {
                 Button { app.openAlbum(of: track) } label: {
-                    // Under the artwork there is room for a long title to wrap.
                     Text(track.title)
                         .scaledFont(compact ? 16 : 22, weight: .bold)
                         .foregroundStyle(theme.text)
-                        .lineLimit(compact ? 1 : 2)
+                        .lineLimit(1)
                 }
                 .disabled(!track.mayHaveAlbum)
                 Button { app.openArtist(of: track) } label: {
