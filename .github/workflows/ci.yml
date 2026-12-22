@@ -79,7 +79,7 @@ jobs:
           if [[ -d Packages/YTMKit/.build ]]; then
             if [[ -f "$base_file" ]] && base=$(cat "$base_file") && git cat-file -e "${base}^{commit}" 2>/dev/null; then
               while IFS= read -r -d '' file; do
-                [[ -f "$file" ]] && touch "$file"
+                if [[ -f "$file" ]]; then touch "$file"; fi
               done < <(git diff -z --name-only "$base" HEAD -- Packages/YTMKit)
             else
               find Packages/YTMKit/Sources Packages/YTMKit/Tests -type f -exec touch {} +
