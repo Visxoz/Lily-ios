@@ -15,7 +15,10 @@ struct PlayPauseButton: View {
             if player.isBuffering {
                 Spinner(size: size * 0.78)
             } else {
-                PlayButton(size: size, playing: player.isPlaying, colour: theme.text, iconColour: theme.textInverse, feedback: nil) {
+                PlayButton(
+                    size: size, playing: player.isPlaying, colour: theme.isLight ? theme.accent : theme.text,
+                    iconColour: theme.textInverse, feedback: nil
+                ) {
                     taps += 1
                     player.togglePlayPause()
                 }
