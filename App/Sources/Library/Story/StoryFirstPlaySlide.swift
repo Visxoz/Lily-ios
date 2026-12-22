@@ -169,7 +169,7 @@ struct StoryFirstPlaySlide: View {
     private var closingNote: LocalizedStringResource {
         switch opening.precision {
         case .exactDaySingleTrack: "The very first track you put on."
-        case .exactDayTopTrack: "Top of your queue on day one."
+        case .exactDayTopTrack: "Your most played song on day one."
         case .firstActiveDayMonthTop, .firstActiveMonthTop: "Your soundtrack out of the gate."
         }
     }

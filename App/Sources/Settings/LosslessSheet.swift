@@ -7,10 +7,10 @@ struct LosslessSheet: View {
     private static let warnings: [(icon: Icon, lead: LocalizedStringResource, line: LocalizedStringResource)] = [
         (.link, "A third-party service", "Monochrome isn't run, controlled or vetted by Lily."),
         (.search, "Not every song", "Monochrome doesn't have every song, and can be slow or down. Lily can't fix that, so those songs play from YouTube."),
-        (.note, "It sees what you play", "Each song's title and artist, including songs up next, and your IP address. Nothing from your YouTube account is sent."),
+        (.note, "Monochrome sees what you play", "Each song's title and artist, including songs up next, and your IP address. Nothing from your YouTube account is sent."),
         (.folder, "Audio from servers it chooses", "Lily downloads from any public server Monochrome names, currently Cloudflare's storage. They see your IP address, and Lily doesn't vet them."),
         (.album, "Lily can't check what's in the audio", "Lily reads only the file's header, to check it's FLAC of the right length. iOS's decoder plays the rest."),
-        (.radar, "A Cloudflare check", "Monochrome's check page runs hidden inside Lily, limited to Monochrome and Cloudflare, and shows on a small card, at most every half hour, if it needs a tap. Both see your IP address, even past Lily's own proxy, and browser details, and can recognise this device while Lossless is on."),
+        (.radar, "A Cloudflare check", "Monochrome's check page runs hidden inside Lily, limited to Monochrome and Cloudflare, and shows on a small card, at most every half hour, if it needs a tap. Both see your IP address, even if you set a proxy in Lily, and browser details, and can recognise this device while Lossless is on."),
         (.download, "Wi-Fi only", "Not used on mobile data, a personal hotspot iOS reports as one, or in Low Data Mode. It uses much more data and storage: each song downloads whole as it starts."),
         (.clock, "Slower to start", "Lily asks Monochrome before each song plays, so songs usually take up to two seconds longer to start, more if its server is slow."),
         (.play, "If anything goes wrong", "The song switches to YouTube, even part way through."),
