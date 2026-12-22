@@ -278,6 +278,9 @@ public struct Lyrics: Codable, Hashable, Sendable {
     public var ends: [Double]
     /// Each line's words when sung word by word, else empty; a line may still have none.
     public var words: [[Word]]
+    /// Far past any song's, as a site's or uploader's can run to hundreds of thousands and the panel lays out them all
+    static let maxLines = 5_000
+
     /// Each line's translation, "" where it has none; empty without any.
     public var translations: [String]
     /// Each line in Latin letters, likewise.
@@ -323,6 +326,9 @@ public struct Lyrics: Codable, Hashable, Sendable {
         romanised = try file.decode([String].self, forKey: .romanised)
         trailing = try file.decodeIfPresent(IndexSet.self, forKey: .trailing) ?? []
         background = try file.decodeIfPresent([String].self, forKey: .background) ?? []
+        guard lines.count <= Self.maxLines else {
+            throw DecodingError.dataCorruptedError(forKey: .lines, in: file, debugDescription: "Too many lines")
+        }
         backgroundWords = try file.decodeIfPresent([[Word]].self, forKey: .backgroundWords) ?? []
         source = try file.decode(String.self, forKey: .source)
         refills = try file.decodeIfPresent([Int: String].self, forKey: .refills) ?? [:]

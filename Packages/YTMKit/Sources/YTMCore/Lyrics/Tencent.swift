@@ -107,7 +107,7 @@ enum Tencent {
             }
             rows.removeFirst(end)
         }
-        guard !rows.isEmpty else { return nil }
+        guard !rows.isEmpty, rows.count <= Lyrics.maxLines else { return nil }
         let seconds = { (ms: Double) in max(0, ms - offset) / 1000 }
         return Lyrics(
             lines: rows.map { $0.words.map(\.text).joined() },

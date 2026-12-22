@@ -29,7 +29,7 @@ enum LRC {
             let words = starts.count == 1 ? stamped : []
             for start in starts { timed.append((start: start, line: shown, words: words)) }
         }
-        guard !timed.isEmpty else { return nil }
+        guard !timed.isEmpty, timed.count <= Lyrics.maxLines else { return nil }
         // Stable (SE-0372), so lines sharing a start keep the file's order.
         timed.sort { $0.start < $1.start }
         let shift = { (at: Double) in max(0, at - offset) }

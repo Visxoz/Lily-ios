@@ -51,5 +51,7 @@ import Testing
         let lyrics = try #require(Captions.lyrics(auto))
         #expect(lyrics.lines == ["We're no strangers to"] && lyrics.starts == [18.8])
         #expect(Captions.lyrics(Data(#"{"events":[{"tStartMs":0,"segs":[{"utf8":"[Music]"}]}]}"#.utf8)) == nil)
+        let endless = Array(repeating: #"{"tStartMs":0,"segs":[{"utf8":"la"}]}"#, count: Lyrics.maxLines + 1).joined(separator: ",")
+        #expect(Captions.lyrics(Data(#"{"events":[\#(endless)]}"#.utf8)) == nil, "more than any song has")
     }
 }

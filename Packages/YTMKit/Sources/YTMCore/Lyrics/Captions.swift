@@ -58,7 +58,7 @@ enum Captions {
             lines.append(slice.startIndex == flat.startIndex && slice.endIndex == flat.endIndex ? flat : String(slice))
             starts.append(ms / 1000)
         }
-        return lines.isEmpty ? nil : Lyrics(lines: lines, starts: starts, source: source)
+        return lines.isEmpty || lines.count > Lyrics.maxLines ? nil : Lyrics(lines: lines, starts: starts, source: source)
     }
 
     private static func isNewlineScalar(_ scalar: UnicodeScalar) -> Bool {

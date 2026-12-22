@@ -122,7 +122,8 @@ enum LRCLIB {
     static func lyrics(synced: String?, plain: String?) -> Lyrics? {
         if let synced, let lyrics = LRC.lyrics(synced, source: source) { return lyrics }
         guard let plain, !plain.allSatisfy(\.isWhitespace) else { return nil }
-        return Lyrics(lines: Lyrics.lines(plain), source: source)
+        let lines = Lyrics.lines(plain)
+        return lines.count <= Lyrics.maxLines ? Lyrics(lines: lines, source: source) : nil
     }
 
     private static let source = LyricsSource.lrclib.credit

@@ -7,7 +7,7 @@ enum TTML {
         // External entities stay unresolved by default, so a document can't reach outside itself.
         let parser = XMLParser(data: data)
         parser.delegate = reader
-        guard parser.parse(), !reader.lines.isEmpty else { return nil }
+        guard parser.parse(), !reader.lines.isEmpty, reader.lines.count <= Lyrics.maxLines else { return nil }
         return Lyrics(
             lines: reader.lines,
             starts: reader.timed ? reader.starts : [],

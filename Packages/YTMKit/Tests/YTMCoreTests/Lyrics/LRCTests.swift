@@ -8,6 +8,16 @@ import Testing
         #expect(lyrics == Lyrics(lines: ["One", "Chorus", "[Two]", "Chorus"], starts: [1.5, 3, 4, 5.25], source: "S"))
     }
 
+    @Test func refusesMoreLinesThanAnySongHas() throws {
+        let chorus = { (times: Int) in String(repeating: "[00:01.00]", count: times) + "Chorus" }
+        let most = try #require(LRC.lyrics(chorus(Lyrics.maxLines), source: "S"))
+        #expect(LRC.lyrics(chorus(Lyrics.maxLines + 1), source: "S") == nil)
+        #expect(LRCLIB.lyrics(synced: nil, plain: String(repeating: "la\n", count: Lyrics.maxLines + 1)) == nil)
+        #expect(try JSONDecoder().decode(Lyrics.self, from: JSONEncoder().encode(most)) == most)
+        let saved = try JSONEncoder().encode(Lyrics(lines: Array(repeating: "la", count: Lyrics.maxLines + 1)))
+        #expect(throws: DecodingError.self, "saved before the limit") { try JSONDecoder().decode(Lyrics.self, from: saved) }
+    }
+
     @Test func skipsMetadataAndHonoursTheOffset() {
         let text = "[ar:Someone]\r\n[ti:Something]\r\n[length:03:19.13]\r\n[offset:+500]\r\n[00:02.00]One\r\n[01:00.00]Two\r\n"
         #expect(LRC.lyrics(text, source: "") == Lyrics(lines: ["One", "Two"], starts: [1.5, 59.5]))
