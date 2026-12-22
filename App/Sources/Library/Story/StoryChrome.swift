@@ -214,6 +214,8 @@ struct StoryArtworkSlot: View {
                 shape
                     .fill(theme.elevated)
                     .shadow(color: spec.colour, radius: spec.radius, y: spec.y)
+                    // The glow is wider than the cover, and the shape would otherwise grow to match it
+                    .frame(width: size, height: size)
             }
         }
     }
