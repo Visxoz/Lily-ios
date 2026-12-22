@@ -16,7 +16,7 @@ New to sideloading? **[Get set up](#new-to-sideloading)** · **[Lily&nbsp;for&nb
 
 <br>
 
-<img src="docs/hero.svg" width="100%" alt="Currents downloaded to play offline under the glass tab bar, Now Playing on the Spotify Canvas of Drake's National Treasures, and NewJeans' Attention lit word by word, translated, with the lyrics options open">
+<img src="docs/hero.svg" width="100%" alt="Speed dial on Home, behind the glass tab bar and mini player, Now Playing on the Spotify Canvas of Drake's National Treasures, and NewJeans' Attention lit word by word, translated, with the lyrics options open">
 
 <img src="docs/hero-captions.svg" width="100%" alt="Liquid Glass in the tab bar, mini player and icon; moving covers, from Apple Music covers and Spotify Canvas; and Automix and crossfade">
 
@@ -150,7 +150,7 @@ Or grab `Lily.ipa` from the [latest release](https://github.com/Visxoz/Lily-ios/
 
 ## Your account
 
-Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in on Google's own page. Home, Library and history become yours, and you can save albums and playlists, subscribe to artists, and edit your own playlists. Library gathers your podcasts and the songs and albums you've uploaded. What you play counts towards your YouTube history unless you turn off **YouTube history** in **Settings ▸ Account**. The sign-in is kept in the iPhone's Keychain, for this device only.
+Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in on Google's own page. Home, Library and history become yours, with Speed dial at the top of Home, and you can save albums and playlists, subscribe to artists, and edit your own playlists. Library gathers your podcasts and the songs and albums you've uploaded. What you play counts towards your YouTube history unless you turn off **YouTube history** in **Settings ▸ Account**. The sign-in is kept in the iPhone's Keychain, for this device only.
 
 To scrobble, tap **Settings ▸ Account ▸ Last.fm ▸ Connect**, or paste your ListenBrainz user token under **ListenBrainz**.
 
