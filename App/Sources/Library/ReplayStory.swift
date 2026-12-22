@@ -133,6 +133,7 @@ struct ReplayStory: View {
         .onAppear { app.storyShown = true }
         .onDisappear {
             app.storyShown = false
+            app.storyRunning = false
             app.player.endStorySoundtrack()
             paletteCache.clear()
         }

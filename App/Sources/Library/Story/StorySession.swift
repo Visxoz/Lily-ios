@@ -127,7 +127,10 @@ struct StorySessionDriver: View {
                     withAnimation(reduceMotion ? nil : Theme.fast) { session.chromeDimmed = false }
                 }
             }
-            .onChange(of: running, initial: true) { _, isRunning in session.syncRunning(isRunning) }
+            .onChange(of: running, initial: true) { _, isRunning in
+                session.syncRunning(isRunning)
+                app.storyRunning = isRunning
+            }
             .task(id: Countdown(page: safePage, running: running)) {
                 guard running else { return }
                 let expectedPage = safePage

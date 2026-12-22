@@ -179,7 +179,8 @@ private struct ReplayContent: View {
                 guard !Task.isCancelled else { return nil }
                 let storyEntry: CachedStory?
                 if case .year(let year) = period {
-                    let yoy = periodChange?.change
+                    // Only from December, as a younger year is up against the end of the last one, not all of it
+                    let yoy = periodChange.flatMap { $0.days >= 334 ? $0.change : nil }
                     let yearSeconds = stats.totalSeconds(for: year)
                     let sameRevision = cachedYearStory?.stamp == stamp
                     // Past years survive live plays unless bulk data, exact seconds, plays or year-over-year shifted

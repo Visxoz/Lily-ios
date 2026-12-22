@@ -12,7 +12,9 @@ struct KeepScreenOn: ViewModifier {
 
     /// Mirrored setting read last, so unrelated settings edits never wake this
     private var awake: Bool {
-        guard scenePhase == .active, app.player.isPlaying, !app.player.savingPower, app.nowPlayingShown else { return false }
+        guard scenePhase == .active, !app.player.savingPower else { return false }
+        if app.storyRunning { return true }
+        guard app.player.isPlaying, app.nowPlayingShown else { return false }
         return switch app.keepScreenOn {
         case .never: false
         case .player: !app.lyricsShown
