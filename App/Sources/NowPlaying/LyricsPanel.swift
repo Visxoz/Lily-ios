@@ -208,7 +208,7 @@ private struct LyricsLines: View {
             if showsOptions {
                 LyricsOptions(
                     lyrics: lyrics, romanises: lyrics.isRomanised || phone?.romaniser != nil,
-                    translates: lyrics.hasTranslations || phone?.pair != nil, sources: $sources, sharing: picked != nil || opening,
+                    translates: lyrics.hasTranslations || phone?.pairs.isEmpty == false, sources: $sources, sharing: picked != nil || opening,
                     share: togglePicking
                 )
             }

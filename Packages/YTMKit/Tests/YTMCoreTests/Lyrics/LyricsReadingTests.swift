@@ -11,6 +11,28 @@ import YTMCore
         #expect(LyricsReading.language(of: ["♪", ""]) == nil)
     }
 
+    @Test func findsEachForeignLanguageInAMixedSong() {
+        func foreign(_ lines: [String], to reader: String) -> [String: [String]] {
+            let found = LyricsReading.foreign(
+                in: lines, main: LyricsReading.language(of: lines), to: Locale.Language(identifier: reader))
+            return Dictionary(uniqueKeysWithValues: found.map { ($0.language.languageCode?.identifier ?? "", $0.lines) })
+        }
+        let english = ["Walking home tonight, the rain is falling down", "I keep the light on, waiting by the window"]
+        let korean = ["오늘 밤 집으로 걸어가요", "Waiting for you 비가 내려요"]
+        let japanese = ["きょうは雨がふる", "窓のそばで待っている"]
+        let mixed = english + korean + ["♪"] + japanese + english + korean
+        #expect(LyricsReading.language(of: mixed)?.languageCode?.identifier == "en")
+        #expect(foreign(mixed, to: "en-GB") == ["ko": korean, "ja": japanese], "English left as sung")
+        #expect(foreign(mixed, to: "de") == ["en": english, "ko": korean, "ja": japanese])
+        #expect(foreign(mixed, to: "ko") == ["en": english + korean.suffix(1), "ja": japanese], "a line partly in Korean")
+        #expect(foreign(korean + korean.map { $0 + " 정말" } + ["La la la"], to: "en").keys.sorted() == ["ko"], "no language of its own")
+        #expect(foreign(["作词 : Jane Doe", "作曲：Jane Doe"] + english + ["Don ʼt go, café"], to: "en").isEmpty, "credits")
+        let russian = ["Я иду домой по тихой улице", "Он сказал: «Прощай»"]
+        #expect(foreign(russian, to: "en") == ["ru": russian], "a colon once singing starts")
+        let duet = ["男：我在山上等你回来", "女：月光照着回家的路"]
+        #expect(foreign(duet, to: "en") == ["zh": duet])
+    }
+
     @Test func readsByTheScriptsInAnyLine() {
         let chinese = Locale.Language(identifier: "zh-Hans")
         #expect(LyricsReading.romaniser(for: ["Walking home tonight", "Под дождём"], in: nil) == .transliterated)
@@ -37,8 +59,9 @@ import YTMCore
 
     @Test func translatesEachSungLineOnce() {
         let lines = ["Line one", "", "♪", "Line two", "Line one", "Same here"]
-        #expect(LyricsReading.translatable(lines) == ["Line one", "Line two", "Same here"])
-        #expect(LyricsReading.translations(["Un", "Deux", "Same here "], for: lines) == ["Un", "", "", "Deux", "Un", ""])
-        #expect(LyricsReading.translations(["Un"], for: lines) == nil)
+        let asked = LyricsReading.translatable(lines)
+        #expect(asked == ["Line one", "Line two", "Same here"])
+        #expect(LyricsReading.translations(["Un", "Deux", "Same here "], to: asked, for: lines) == ["Un", "", "", "Deux", "Un", ""])
+        #expect(LyricsReading.translations(["Un"], to: asked, for: lines) == nil)
     }
 }

@@ -5,16 +5,25 @@ import YTMCore
 /// The phone's translations and readings, kept out of `Lyrics` so never saved or shared
 @Observable
 final class PhoneLyrics {
+    struct Pair {
+        let languages: TranslationSession.Configuration
+        /// The lines in it, each once
+        let asked: [String]
+        var isDone = false
+    }
+
     struct Made {
         let id: String
         /// Its lines, as a pick can swap a song's lyrics
         let lines: [String]
-        /// Nil where the phone can't translate them
-        var pair: TranslationSession.Configuration?
+        /// One per language sung that the phone can translate
+        var pairs: [Pair]
         let romaniser: LyricsReading.Romaniser?
         /// Per line, empty for a break or until made
         var translations: [String] = []
         var romanised: [String] = []
+        /// Asked for in turn, as a session has one language
+        var next: Pair? { pairs.first { !$0.isDone } }
     }
 
     /// The phone's language
@@ -34,22 +43,26 @@ final class PhoneLyrics {
     /// Even when the lyrics have their own, as another source may not
     func find(for lyrics: Lyrics, id: String) async {
         if var kept = Self.kept[id], kept.lines == lyrics.lines {
-            if let pair = kept.pair, Self.refused.contains(Self.key(pair)) { kept.pair = nil }
+            kept.pairs.removeAll { !$0.isDone && Self.refused.contains(Self.key($0.languages)) }
             found = kept
             return
         }
         let lines = lyrics.lines
-        let (language, romaniser) = await offMain {
-            let read = LyricsReading.language(of: lines)
-            return (read, LyricsReading.romaniser(for: lines, in: read))
+        let (foreign, romaniser) = await offMain { [target = Self.target] in
+            let main = LyricsReading.language(of: lines)
+            let foreign = target.map { LyricsReading.foreign(in: lines, main: main, to: $0) } ?? []
+            return (foreign, LyricsReading.romaniser(for: lines, in: main))
         }
-        var pair: TranslationSession.Configuration?
-        if let language, let target = Self.target, language.languageCode != target.languageCode {
+        var pairs: [Pair] = []
+        for (language, asked) in foreign {
+            guard let target = Self.target else { break }
             let wanted = TranslationSession.Configuration(source: language, target: target)
-            if !Self.refused.contains(Self.key(wanted)), await Self.translates(from: language, to: target) { pair = wanted }
+            if !Self.refused.contains(Self.key(wanted)), await Self.translates(from: language, to: target) {
+                pairs.append(Pair(languages: wanted, asked: asked))
+            }
         }
         guard !Task.isCancelled else { return }
-        keep(Made(id: id, lines: lines, pair: pair, romaniser: romaniser))
+        keep(Made(id: id, lines: lines, pairs: pairs, romaniser: romaniser))
     }
 
     /// Every line's reading, once its pill is first on
@@ -59,14 +72,20 @@ final class PhoneLyrics {
         update(made.lines) { $0.romanised = romanised }
     }
 
-    func translated(_ translations: [String], for lines: [String]) {
-        update(lines) { $0.translations = translations }
+    /// Nil answers when they can't be matched to the lines
+    func translated(_ translations: [String]?, by pair: Pair, for lines: [String]) {
+        update(lines) { made in
+            if let translations {
+                made.translations =
+                    made.translations.isEmpty ? translations : zip(made.translations, translations).map { $0.isEmpty ? $1 : $0 }
+            }
+            for index in made.pairs.indices where made.pairs[index].languages == pair.languages { made.pairs[index].isDone = true }
+        }
     }
 
-    func refuse(_ lines: [String]) {
-        guard let pair = made(for: lines)?.pair else { return }
-        Self.refused.insert(Self.key(pair))
-        update(lines) { $0.pair = nil }
+    func refuse(_ pair: Pair, for lines: [String]) {
+        Self.refused.insert(Self.key(pair.languages))
+        update(lines) { $0.pairs.removeAll { $0.languages == pair.languages } }
     }
 
     private func update(_ lines: [String], _ change: (inout Made) -> Void) {
@@ -105,22 +124,23 @@ extension View {
     ) -> some View {
         let lines = lyrics.lines
         let romanise = romanising && !lyrics.isRomanised && made?.romaniser != nil
-        let translate = translating && !lyrics.hasTranslations && made?.translations.isEmpty == true
+        let pair = translating && !lyrics.hasTranslations ? made?.next : nil
         // Only once something could show it
         let wanted = showsOptions || translating || romanising
         return task(id: wanted ? lines : nil) { if let id, wanted { await phone.find(for: lyrics, id: id) } }
         .task(id: romanise) { if romanise { await phone.romanise() } }
         // Nil once made or off, as a session outliving its configuration traps
-        .translationTask(translate ? made?.pair : nil) { @Sendable session in
-            let requests = LyricsReading.translatable(lines).map { TranslationSession.Request(sourceText: $0, clientIdentifier: nil) }
+        .translationTask(pair?.languages) { @Sendable session in
+            guard let pair else { return }
+            let requests = pair.asked.map { TranslationSession.Request(sourceText: $0, clientIdentifier: nil) }
             let answers: [String]
             do {
                 answers = try await session.translations(from: requests).map(\.targetText)
             } catch {
-                if !(error is CancellationError), !Task.isCancelled { await phone.refuse(lines) }
+                if !(error is CancellationError), !Task.isCancelled { await phone.refuse(pair, for: lines) }
                 return
             }
-            if let translations = LyricsReading.translations(answers, for: lines) { await phone.translated(translations, for: lines) }
+            await phone.translated(LyricsReading.translations(answers, to: pair.asked, for: lines), by: pair, for: lines)
         }
     }
 }

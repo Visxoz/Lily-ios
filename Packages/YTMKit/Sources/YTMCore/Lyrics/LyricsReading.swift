@@ -10,6 +10,11 @@ public enum LyricsReading {
         case transliterated
     }
 
+    /// Told apart before their language, as a recogniser gives a mixed song only one
+    private enum Script: Int {
+        case latin, korean, japaneseOrChinese, other
+    }
+
     /// Enough to tell a language by
     private static let sample = 1_000
     /// Without the marks Chinese lyrics borrow
@@ -19,8 +24,10 @@ public enum LyricsReading {
     private static let han: [ClosedRange<UInt32>] = [0x3400...0x4DBF, 0x4E00...0x9FFF]
     /// Scripts that transliterate well, Han as Mandarin
     private static let transliterable: [ClosedRange<UInt32>] =
-        [0x0370...0x03FF, 0x0400...0x058F, 0x10A0...0x10FF, 0x1100...0x11FF, 0x1F00...0x1FFF, 0x3130...0x318F, 0xAC00...0xD7AF]
-        + han
+        [0x0370...0x03FF, 0x0400...0x058F, 0x10A0...0x10FF, 0x1F00...0x1FFF] + hangul + han
+    private static let hangul: [ClosedRange<UInt32>] = [0x1100...0x11FF, 0x3130...0x318F, 0xAC00...0xD7AF]
+    /// Not Lm, as an apostrophe in English lyrics can be one
+    private static let nonLatinLetter = "[[\\p{Lu}\\p{Ll}\\p{Lo}]-[\\p{script=Latin}]]"
 
     /// The main sung language, nil if unclear
     public static func language(of lines: [String]) -> Locale.Language? {
@@ -28,6 +35,32 @@ public enum LyricsReading {
         recogniser.processString(String(lines.filter { !Lyrics.isBreak($0) }.joined(separator: "\n").prefix(sample)))
         guard let found = recogniser.dominantLanguage, found != .undetermined else { return nil }
         return Locale.Language(identifier: found.rawValue)
+    }
+
+    /// The lines to translate for `reader` by their language, each line once, as one song can mix several.
+    /// Latin lines go with the `main` language, as theirs alone is often only "la la la".
+    public static func foreign(
+        in lines: [String], main: Locale.Language?, to reader: Locale.Language
+    ) -> [(language: Locale.Language, lines: [String])] {
+        // Some files head even English songs with Chinese credits, "作词 : Name"
+        let isChinese = main?.languageCode?.identifier == "zh"
+        let sung = translatable(isChinese ? lines : Array(lines.drop { Lyrics.isBreak($0) || isCredit($0) }))
+        var found: [(language: Locale.Language, lines: [String])] = []
+        for (script, group) in Dictionary(grouping: sung, by: script).sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            var (language, group) = (script == .latin ? main : language(of: group.map(nonLatinWords)), group)
+            if script != .latin, language?.languageCode == reader.languageCode {
+                // Lines partly in the reader's own language still have the rest to translate
+                language = main
+                group.removeAll { $0.range(of: "\\p{script=Latin}", options: .regularExpression) == nil }
+            }
+            guard let language, language.languageCode != reader.languageCode, !group.isEmpty else { continue }
+            if let index = found.firstIndex(where: { $0.language.languageCode == language.languageCode }) {
+                found[index].lines += group
+            } else {
+                found.append((language, group))
+            }
+        }
+        return found
     }
 
     /// By any line's script, so a mostly English song still romanises, nil for Latin
@@ -67,15 +100,32 @@ public enum LyricsReading {
         return lines.filter { !Lyrics.isBreak($0) && seen.insert($0).inserted }
     }
 
-    /// `translatable`'s answers for every line, empty where unchanged, nil on a count mismatch
-    public static func translations(_ answers: [String], for lines: [String]) -> [String]? {
-        let asked = translatable(lines)
+    /// The answers to `asked` for every line, empty where unchanged or not asked, nil on a count mismatch
+    public static func translations(_ answers: [String], to asked: [String], for lines: [String]) -> [String]? {
         guard answers.count == asked.count else { return nil }
         let answered = Dictionary(uniqueKeysWithValues: zip(asked, answers))
         return lines.map { line in
             guard let answer = answered[line] else { return "" }
             return answer.trimmingCharacters(in: .whitespaces) == line.trimmingCharacters(in: .whitespaces) ? "" : answer
         }
+    }
+
+    private static func hasNonLatin(_ text: some StringProtocol) -> Bool {
+        text.range(of: nonLatinLetter, options: .regularExpression) != nil
+    }
+
+    private static func isCredit(_ line: String) -> Bool {
+        hasNonLatin(line) && line.contains { $0 == ":" || $0 == "：" }
+    }
+
+    private static func nonLatinWords(_ line: String) -> String {
+        line.split(whereSeparator: \.isWhitespace).filter(hasNonLatin).joined(separator: " ")
+    }
+
+    private static func script(_ line: String) -> Script {
+        guard hasNonLatin(line) else { return .latin }
+        if line.unicodeScalars.contains(where: { within(hangul, $0.value) }) { return .korean }
+        return readsInJapanese(line) ? .japaneseOrChinese : .other
     }
 
     private static func within(_ ranges: [ClosedRange<UInt32>], _ scalar: UInt32) -> Bool {
