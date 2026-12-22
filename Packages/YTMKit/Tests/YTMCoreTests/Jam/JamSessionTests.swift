@@ -153,7 +153,8 @@ import Testing
         await guest.start()
         admit(try await socket.next(), to: &host)
         await guest.receive(welcome(slot: 1), on: 1)
-        let roster = JamMessage.roster(members: [JamMember(slot: 0, name: "Host"), JamMember(slot: 1, name: "Guest")], permissions: [])
+        let members = [JamMember(slot: 0, name: "Host"), JamMember(slot: 1, name: "Guest")]
+        let roster = JamMessage.roster(members: members, permissions: [], recipient: 1)
         let plain = try roster.encoded()
         var sequence = JamSequence()
         try sequence.reconnect()
@@ -493,6 +494,14 @@ import Testing
             await session.end()
             #expect(approval.isCancelled)
         }
+    }
+
+    @Test func clockProbesStayUnderTheRelaysLimitOfTwelve() async {
+        let socket = Socket()
+        var budget = await JamSession(guest: nil) { _ in socket }.timeBudget
+        var sent = 0
+        while budget.take(at: 0) { sent += 1 }
+        #expect(sent == 11)
     }
 
     @Test func pathChangedOnlyResamplesClockOnRecoveryOrInterfaceSwitch() async throws {

@@ -15,8 +15,8 @@ extension JamMessage {
             }
             let permissions = try JamPermissions(rawValue: fields.integer(2, max: 3))
             guard Set(members.map(\.slot)).count == members.count else { throw YTMError.unreadable }
-            let recipient: UInt8? = fields.values.contains(where: { $0.number == 3 }) ? try fields.integer(3) : nil
-            if let recipient { try RosterData.check(recipient, in: members) }
+            let recipient: UInt8 = try fields.integer(3)
+            try RosterData.check(recipient, in: members)
             return .roster(members: members, permissions: permissions, recipient: recipient)
         case 2:
             let fields = try Fields(body, through: 2, repeating: 2)

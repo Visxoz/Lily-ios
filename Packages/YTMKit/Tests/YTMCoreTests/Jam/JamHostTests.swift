@@ -138,7 +138,8 @@ import Testing
             }
         }
         #expect(nonces.count == 70)
-        for _ in 0..<48 {
+        // Ten frames short of the relay's 120
+        for _ in 0..<40 {
             _ = outbox.enqueue(.deny(8))
             _ = try outbox.next(host: host, sequence: &sequence, at: 0)
         }

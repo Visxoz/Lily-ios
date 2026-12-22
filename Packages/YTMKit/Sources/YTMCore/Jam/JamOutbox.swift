@@ -16,8 +16,8 @@ struct JamOutbox: Sendable {
 
     private var deliveries: [Delivery] = []
     private var commands: [JamCommand] = []
-    // Leave one frame for ending the Jam and one for a delayed arrival
-    private var bucket = JamBucket(burst: 118, everyMs: 500)
+    // Under the relay's 120, as a slow link can deliver a few seconds of frames at once and too many end the Jam
+    private var bucket = JamBucket(burst: 110, everyMs: 500)
 
     mutating func clear() {
         commands.removeAll()

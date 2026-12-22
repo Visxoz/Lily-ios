@@ -75,7 +75,8 @@ public actor JamSession {
     var welcomed = false
     var established = false
     var samples = Set<Int64>()
-    var timeBudget = JamBucket(burst: 12, everyMs: 15_000)
+    // One under the relay's 12, as a probe that travels faster than the last would end the Jam
+    var timeBudget = JamBucket(burst: 11, everyMs: 15_000)
     var inbound = JamMinute(1_200)
 
     public init() {

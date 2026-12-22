@@ -15,7 +15,7 @@ import Testing
         }
         let members = (0..<8).map { JamMember(slot: UInt8($0), name: "Guest") }
         var messages: [JamMessage] = [
-            .state(state), .queue(rev: .max, entries: entries), .roster(members: members, permissions: [.add, .control]),
+            .state(state), .queue(rev: .max, entries: entries), .roster(members: members, permissions: [.add, .control], recipient: 7),
             .knock(name: "Guest"), .refused(.duplicate)
         ]
         messages += actions.map { .request(entryID: .max, action: $0) }
@@ -68,19 +68,20 @@ import Testing
         return Wire.field(2, body)
     }
 
-    private func roster(slot: Int64 = 0, permissions: Int64 = 0, count: Int = 1, extra: Data = Data()) -> Data {
-        var body = Wire.field(2, permissions)
+    /// Sent to a guest in slot 7, on top of the `count` members from `slot`
+    private func roster(slot: Int64 = 0, permissions: Int64 = 0, count: Int = 1, recipient: Data = Protobuf.field(3, 7)) -> Data {
+        var body = Wire.field(2, permissions) + Wire.field(1, Wire.field(1, 7) + Wire.field(2, Data()))
         for i in 0..<count {
             body += Wire.field(1, Wire.field(1, slot + Int64(i)) + Wire.field(2, Data()))
         }
-        return Wire.field(1, body + extra)
+        return Wire.field(1, body + recipient)
     }
 
-    @Test func rosterBindsOneGuestOrOmitsTheBadge() throws {
+    @Test func rosterBindsOneGuest() throws {
         let valid = Wire.field(3, 255)
-        _ = try JamMessage.decode(roster(slot: 255, extra: valid))
-        for extra in [Wire.field(3, 0), Wire.field(3, 3), Wire.field(3, 256), Wire.field(3, -1), Wire.field(3, Data()), valid + valid] {
-            #expect(throws: (any Error).self) { try JamMessage.decode(roster(slot: 255, extra: extra)) }
+        _ = try JamMessage.decode(roster(slot: 255, recipient: valid))
+        for recipient in [Data(), Wire.field(3, 0), Wire.field(3, 3), Wire.field(3, 256), Wire.field(3, -1), Wire.field(3, Data()), valid + valid] {
+            #expect(throws: (any Error).self) { try JamMessage.decode(roster(slot: 255, recipient: recipient)) }
         }
     }
 
