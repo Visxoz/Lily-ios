@@ -68,6 +68,7 @@ import Testing
         ("rating", FieldMasks.rating),
         ("radio(auth)", FieldMasks.radio(authenticated: true)),
         ("radio(anon)", FieldMasks.radio(authenticated: false)),
+        ("jamTrack", FieldMasks.jamTrack),
         ("lyricsNext", FieldMasks.lyricsNext),
         ("aiTag", FieldMasks.aiTag),
         ("lyricsNextWithLength", FieldMasks.lyricsNextWithLength),
@@ -160,6 +161,7 @@ import Testing
             FieldMasks.artistDiscography,
             FieldMasks.podcastHeader(authenticated: false),
             FieldMasks.radio(authenticated: false),
+            FieldMasks.jamTrack,
             FieldMasks.accountsList,
             FieldMasks.searchTopResult,
             FieldMasks.search(.songs), FieldMasks.search(.albums), FieldMasks.search(.episodes),
@@ -309,6 +311,7 @@ import Testing
         #expect(FieldMasks.browse(authenticated: true).contains(",\(like))"))
         #expect(FieldMasks.radio(authenticated: true).contains("musicVideoType,\(like))"))
         #expect(!FieldMasks.radio(authenticated: false).contains("likeStatus"))
+        #expect(!FieldMasks.jamTrack.contains("likeStatus"))
         // Menu fields share one menu.menuRenderer(...) group when both likeStatus and items are requested
         for grouped in [
             FieldMasks.history,
@@ -325,7 +328,7 @@ import Testing
             FieldMasks.search(.songs), FieldMasks.searchContinuation, FieldMasks.exploreHome, FieldMasks.charts,
             FieldMasks.artist(authenticated: false), FieldMasks.artistSongs(authenticated: false),
             FieldMasks.album(authenticated: false, isUpload: false), FieldMasks.related,
-            FieldMasks.radio(authenticated: false),
+            FieldMasks.radio(authenticated: false), FieldMasks.jamTrack,
         ] {
             #expect(!mask.contains("likeButtonRenderer.likeStatus"))
             #expect(!mask.contains("playlistSetVideoId"))

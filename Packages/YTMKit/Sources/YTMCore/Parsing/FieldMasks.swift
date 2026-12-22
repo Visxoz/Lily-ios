@@ -182,6 +182,7 @@ enum FieldMasks {
     private static let publicPanelItem = panelItem(authenticated: false)
     private static let accountPanelItem = panelItem(authenticated: true)
     private static let panelLength = "playlistPanelVideoRenderer(videoId,lengthText\(textPlain))"
+    static let jamTrack = "queueDatas.content(\(publicPanelItem),playlistPanelVideoWrapperRenderer.primaryRenderer.\(publicPanelItem))"
     private static let watchNextTab =
         "contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs.tabRenderer"
     // Keeps `unselectable` so greyed-out tabs are skipped

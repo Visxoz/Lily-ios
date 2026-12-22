@@ -148,6 +148,11 @@ package enum HTTP {
         plainHost(of: url, scheme: wssScheme).map { HostAllowlist.isHost($0, within: "discord.gg") } ?? false
     }
 
+    static func isJamRelay(_ url: URL) -> Bool {
+        guard !JamConfiguration.relayHost.isEmpty, let host = plainHost(of: url, scheme: wssScheme) else { return false }
+        return isSameHost(host, JamConfiguration.relayHost)
+    }
+
     /// youtube.com or a subdomain: the only hosts sent or let set the account's cookies.
     static func isYouTube(_ host: String?) -> Bool {
         host.map { HostAllowlist.isHost($0, within: "youtube.com") } ?? false

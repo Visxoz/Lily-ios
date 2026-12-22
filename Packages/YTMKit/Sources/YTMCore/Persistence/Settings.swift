@@ -178,6 +178,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var discordStatus: DiscordStatus = .online
     /// Empty uses Lily as the activity name
     public var discordAppName = ""
+    public var jamName = "Guest"
 
     public init() {}
 
@@ -492,6 +493,7 @@ public struct Settings: Codable, Equatable, Sendable {
         file.read(&discordHideEpisodes, .discordHideEpisodes)
         file.read(&discordStatus, .discordStatus)
         file.read(&discordAppName, .discordAppName)
+        file.read(&jamName, .jamName) { $0.utf8.count <= 64 && !JamInvite.isPrivateText($0) }
     }
 
     /// Throws for anything but an object

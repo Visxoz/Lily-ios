@@ -1,6 +1,6 @@
 import Foundation
 
-/// Just the protobuf Canvas, Home's tokens and SABR need; malformed or hostile bytes give nil rather than trapping.
+/// Malformed or hostile bytes give nil rather than trapping
 enum Protobuf {
     enum Value {
         case varint(UInt64)
@@ -9,8 +9,8 @@ enum Protobuf {
 
     typealias Fields = [(number: UInt64, value: Value)]
 
-    static func fields(of message: ArraySlice<UInt8>) -> Fields? {
-        guard let entries = entries(of: message) else { return nil }
+    static func fields(of message: ArraySlice<UInt8>, rejectingFixed known: (UInt64) -> Bool = { _ in false }) -> Fields? {
+        guard let entries = entries(of: message, rejectingFixed: known) else { return nil }
         return entries.compactMap { entry in
             switch entry.wireType {
             case 0:
@@ -45,16 +45,19 @@ enum Protobuf {
         entries(of: message)?.first { $0.number == number }?.range
     }
 
-    private static func entries(of message: ArraySlice<UInt8>) -> [(number: UInt64, wireType: UInt64, range: Range<Int>)]? {
+    private static func entries(
+        of message: ArraySlice<UInt8>, rejectingFixed known: (UInt64) -> Bool = { _ in false }
+    ) -> [(number: UInt64, wireType: UInt64, range: Range<Int>)]? {
         var entries: [(number: UInt64, wireType: UInt64, range: Range<Int>)] = []
         var index = message.startIndex
         while index < message.endIndex {
-            guard let key = varint(message, &index) else { return nil }
+            guard let key = varint(message, &index), key >= 8, key <= UInt32.max else { return nil }
             var start = index
             switch key & 7 {
             case 0:
                 guard varint(message, &index) != nil else { return nil }
             case 1, 5:
+                guard !known(key >> 3) else { return nil }
                 let width = key & 7 == 1 ? 8 : 4
                 guard message.endIndex - index >= width else { return nil }
                 index += width
@@ -77,6 +80,7 @@ enum Protobuf {
             guard index < bytes.endIndex else { return nil }
             let byte = bytes[index]
             index += 1
+            guard shift != 63 || byte < 2 else { return nil }
             value |= UInt64(byte & 0x7f) << shift
             if byte < 0x80 { return value }
         }

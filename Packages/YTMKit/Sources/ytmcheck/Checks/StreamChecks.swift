@@ -5,6 +5,12 @@ import Foundation
 /// for it.
 enum StreamChecks {
     static func run(_ report: Report) async {
+        await report.check("signed-out Jam queue lookup") { findings in
+            let ids = (Live.songs + [Live.musicVideo]).map(\.id)
+            let tracks = try await Live.api.jamTracks(videoIds: ids)
+            findings.expect(Set(tracks.map(\.id)) == Set(ids), "Wrong or missing queue entries")
+            findings.expect(tracks.allSatisfy { !$0.artists.isEmpty && $0.thumbnail != nil }, "Missing artist or artwork")
+        }
         for song in Live.songs + [Live.musicVideo] {
             await report.check("stream \(song.name)") { findings in
                 var bitrates: [Int] = []

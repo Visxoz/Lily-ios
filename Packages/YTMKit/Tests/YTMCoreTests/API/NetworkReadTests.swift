@@ -214,6 +214,16 @@ import Testing
         }
     }
 
+    @Test func aColdJamQueueAsksOnlyForTheQueue() async throws {
+        let queue = reply(#"{"responseContext":{"visitorData":"from_queue"},"queueDatas":[]}"#)
+        try await withAPI([queue]) { api in
+            let songs = try await api.jamTracks(videoIds: ["pRIZohFFOMo"])
+            #expect(songs.isEmpty)
+            #expect(try await api.innerTube.visitorData() == "from_queue")
+            #expect(requests.map { $0.url?.lastPathComponent } == ["get_queue"])
+        }
+    }
+
     @Test func overlappingCreditReadsShareARequestAndOnlyKeepDefiniteAnswers() async throws {
         let credit = reply(#"""
         {"onResponseReceivedActions":[{"openPopupAction":{"popup":{"dismissableDialogRenderer":{"sections":[

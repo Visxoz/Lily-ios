@@ -1,6 +1,25 @@
 import Foundation
 
 extension YTMusic {
+    /// A peer can suggest an ID, only YouTube can tell us what it is
+    @concurrent
+    package func jamTracks(videoIds: [String]) async throws -> [Track] {
+        guard !videoIds.isEmpty, videoIds.count <= JamMessage.queueLimit else { throw YTMError.unreadable }
+        let ids = try videoIds.map(Self.videoId)
+        let locale = innerTube.currentLocale()
+        let response = try await innerTube.post(
+            "music/get_queue", body: ["videoIds": ids],
+            authenticated: false, needsVisitorData: false, fieldMask: FieldMasks.jamTrack, locale: locale
+        )
+        var wanted = Set(ids)
+        return response["queueDatas"].elements.prefix(ids.count).compactMap { row in
+            let item = Renderers.panelVideo(row["content"])
+            guard let track = Renderers.queueTrack(item, language: locale.hl),
+                  track.seedsRadio, wanted.remove(track.id) != nil else { return nil }
+            return track
+        }
+    }
+
     /// Asked as the account when signed in, so private playlists' radios play.
     @concurrent
     public func radio(playlistId: String) async throws -> [Track] {
