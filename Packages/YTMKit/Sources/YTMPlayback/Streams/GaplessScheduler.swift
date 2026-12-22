@@ -97,9 +97,9 @@ extension PlayerController {
 
     /// Run every tick while playing; copies nothing until a song is due.
     func updateGapless(at position: Double) {
-        guard sleepTimer != .endOfSong else { return }
+        guard jamGuest == nil, sleepTimer != .endOfSong else { return }
         let next = queue.peekNext(repeat: repeatMode)
-        let setting = settings.value.transition
+        let setting: Transition = syncingJam ? .gapless : settings.value.transition
         if let next, next.isVideo, downloads.metered, gapless.versionTried != next.id, gapless.tried != next.id,
            playback.started, playback.duration > 0, downloads.online == true, !downloads.constrained, !savingPower {
             // Allow up to three seconds to choose the song without delaying the normal gapless start

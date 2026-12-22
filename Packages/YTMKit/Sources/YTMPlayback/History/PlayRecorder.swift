@@ -18,6 +18,8 @@ import YTMCore
     private var watch: WatchReport?
     /// In local history so it may reach Replay, cleared if history pauses as it counts
     private var kept = false
+    /// Local history waits for the play to count, so a Jam's host can't push out a guest's by skipping
+    private var onceHeard = false
     /// Debounce before sending `nowPlaying` scrobble updates so rapid skipping fires nothing
     var nowPlayingDelay = Duration.seconds(4)
     private var online: Bool?
@@ -46,6 +48,30 @@ import YTMCore
 
     isolated deinit {
         nowPlayingPending?.cancel()
+    }
+
+    struct SavedPlay {
+        fileprivate let scrobbler: Scrobbler
+        fileprivate let kept: Bool
+        fileprivate let pending: Track?
+    }
+
+    /// The Jam records its own songs, resuming later mustn't count time towards the wrong one
+    func setAsidePlay() -> SavedPlay {
+        let saved = SavedPlay(scrobbler: scrobbler, kept: kept, pending: pendingNowPlayingTrack)
+        cancelNowPlaying()
+        forgetWatch()
+        scrobbler = Scrobbler()
+        kept = false
+        return saved
+    }
+
+    func restore(_ play: SavedPlay) {
+        scrobbler = play.scrobbler
+        scrobbler.seeked()
+        kept = play.kept
+        onceHeard = false
+        pendingNowPlayingTrack = play.pending
     }
 
     /// Cancels a pending debounced `nowPlaying` update, as on skip, stop or new play
@@ -90,13 +116,14 @@ import YTMCore
 
     /// `reportToYouTube` adds the song to the account's history so recommendations and Listen again follow, false while history is paused, so only scrobbling hears of it
     /// The last play's time goes first, as gapless, repeat and restart never stop
-    func record(_ track: Track, reportToYouTube: Bool, paused: Bool, onScreen: Bool) {
+    func record(_ track: Track, reportToYouTube: Bool, paused: Bool, onScreen: Bool, onceHeard: Bool = false) {
         guard !suspended else { return }
         onRecord?()
         let sendFinal = reportToYouTube && (watch?.hasSent == true || (watch?.watchedSeconds ?? 0) >= Self.minimumSkipWatchSeconds)
         flushWatch(.last, paused: paused, reporting: sendFinal, onScreen: onScreen)
         kept = !settings.value.historyPaused
-        if kept { history.record(track) }
+        self.onceHeard = onceHeard
+        if kept, !onceHeard { history.record(track) }
         scrobbler.start(track, countsAfter: Double(settings.value.playCountsAfter), scrobblePercent: settings.value.scrobblePercent)
         scheduleNowPlaying(track, paused: paused)
         guard reportToYouTube, online != false else { return }
@@ -127,6 +154,7 @@ import YTMCore
         }
         let (heard, scrobble) = scrobbler.heard(position: position, length: length, speed: speed, at: now)
         if let heard, kept {
+            if onceHeard, !settings.value.historyPaused { history.record(heard) }
             history.markHeard(heard.id)
             addToReplay(plays: 1)
         }

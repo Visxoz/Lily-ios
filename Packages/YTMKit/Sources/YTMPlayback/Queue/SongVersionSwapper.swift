@@ -206,18 +206,19 @@ extension PlayerController {
 
     /// A video picked by hand, downloaded or playing stays as is
     func maySwap(_ video: Track) -> Bool {
-        video.isVideo && video.id != current?.id && !isPickedVersion(video.id) && localStream(video.id) == nil
+        jamGuest == nil && video.isVideo && video.id != current?.id && !isPickedVersion(video.id) && localStream(video.id) == nil
     }
 
     /// The video's known song version unless the video was picked by hand or the song is blocked, so the video plays
     func songVersion(for videoId: String) -> Track? {
-        guard let song = songVersions.touchingSong(for: videoId) else { return nil }
+        guard jamGuest == nil, let song = songVersions.touchingSong(for: videoId) else { return nil }
         return swaps(song, for: videoId) ? song : nil
     }
 
     /// Asked again as a swap lands, as a pick or block may have come meanwhile
     private func swaps(_ song: Track, for videoId: String) -> Bool {
-        !isPickedVersion(videoId) && !settings.blocked.has(song)
+        jamGuest == nil && !isPickedVersion(videoId) && !settings.blocked.has(song)
+            && !(settings.value.blockAI && isJamSelection(videoId))
     }
 
     /// Never swaps the video while it is playing, drops its prefetched stream

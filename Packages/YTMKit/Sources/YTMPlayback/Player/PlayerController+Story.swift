@@ -28,7 +28,7 @@ extension PlayerController {
     /// Starts Replay's soundtrack from the user's top songs, saving the active queue to restore on close
     @discardableResult
     public func beginStorySoundtrack(_ tracks: [Track]) -> Bool {
-        guard castLink == nil, casting == nil else { return false }
+        guard jam == nil, castLink == nil, casting == nil else { return false }
         if storySoundtrack != nil { return true }
         var seen = Set<String>()
         seen.reserveCapacity(tracks.count)

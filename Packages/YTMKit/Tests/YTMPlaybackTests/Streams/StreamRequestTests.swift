@@ -206,6 +206,7 @@ private final class TrackingMusic: MusicService, PremiumStreamOptions {
     }
     func preparePremium() async { await inner.preparePremium() }
     func suspectPremiumPlayer() async { await inner.suspectPremiumPlayer() }
+    func jamTracks(videoIds: [String]) async throws -> [Track] { try await inner.jamTracks(videoIds: videoIds) }
     func radio(videoId: String) async throws -> [Track] { try await inner.radio(videoId: videoId) }
     func radio(playlistId: String) async throws -> [Track] { try await inner.radio(playlistId: playlistId) }
     func tracks(of card: Card) async throws -> [Track] { try await inner.tracks(of: card) }

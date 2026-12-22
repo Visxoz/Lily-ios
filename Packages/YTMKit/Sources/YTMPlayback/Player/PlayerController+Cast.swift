@@ -85,6 +85,7 @@ extension PlayerController {
 
     /// Stops the phone's own sound and carries the song on there
     public func startCasting(to device: CastDevice) {
+        guard jam == nil else { return }
         endStorySoundtrack()
         stopCasting()
         casting = Casting(device: device)

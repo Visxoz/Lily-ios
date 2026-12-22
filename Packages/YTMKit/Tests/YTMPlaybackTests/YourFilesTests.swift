@@ -386,6 +386,34 @@ struct YourFilesTests {
         #expect(downloads.lyrics.saved.isEmpty && downloads.keptArtwork.isEmpty)
     }
 
+    @Test func jamGuestSkipsPersonalAudioDurationAndLyricTags() async throws {
+        let rig = await started()
+        let id = "abcdefghijk"
+        var track = song(id)
+        track.duration = nil
+        try await add(id, to: rig, contents: flac(lyrics: "[00:01.00]Private"))
+        #expect(rig.player.withKnownDuration(track).duration == 200)
+        #expect(rig.player.localStream(id) != nil)
+        let tagged = try await rig.player.lyricsFetch(for: track).fetch()
+        #expect(tagged.lyrics?.source == Lyrics.fromFile)
+        rig.player.remember(tagged.lyrics, for: id, picked: LyricsPick(), cacheToDisk: false)
+
+        let session = FakeJam()
+        rig.player.connectJam(session, hosting: nil)
+        session.emit(.connected)
+        await rig.settle()
+        #expect(rig.player.withKnownDuration(track).duration == nil)
+        #expect(rig.player.localStream(id) == nil)
+        rig.player.current = track
+        rig.player.loadLyrics()
+        await rig.player.lyricsLoad?.value
+        #expect(rig.player.lyrics == .unavailable)
+        #expect(rig.player.lyricsCache.peek(id)?.lyrics == tagged.lyrics)
+        rig.player.leaveJam()
+        let restored = try await rig.player.lyricsFetch(for: track).fetch()
+        #expect(restored.lyrics?.source == Lyrics.fromFile)
+    }
+
     @Test func aFilesTaggedLyricsStandUnlessASiteHasTimedOnes() async throws {
         let rig = await started()
         let timed = Lyrics(lines: ["One", "Two"], starts: [1, 2])

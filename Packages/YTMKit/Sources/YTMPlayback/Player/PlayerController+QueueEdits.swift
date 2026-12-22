@@ -1,22 +1,30 @@
 import Foundation
 import YTMCore
 
+extension Queue {
+    func otherIndices(where drop: (Entry) -> Bool) -> [Int] {
+        entries.indices.filter { $0 != currentIndex && drop(entries[$0]) }
+    }
+}
+
 /// Offsets are the queue's entry indices, as SwiftUI's `onMove` and `onDelete` give them.
 extension PlayerController {
     /// As `onMove` reports a drag; the song playing may move too.
     public func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard canEditQueue else { return }
         if queue.move(fromOffsets: offsets, toOffset: destination) { queueEdited() }
     }
 
     /// Removes the entries at `offsets`, all but the song playing.
     @discardableResult
     public func removeFromQueue(atOffsets offsets: IndexSet) -> Queue<Track>.Taken? {
-        holdingUndo(queue.removeMany(offsets))
+        guard canEditQueue else { return nil }
+        return holdingUndo(queue.removeMany(offsets))
     }
 
     /// Undoes a removal or Clear, false once the queue has changed since
     public func putBack(_ taken: Queue<Track>.Taken) -> Bool {
-        guard queue.putBack(taken) else { return false }
+        guard canEditQueue, queue.putBack(taken) else { return false }
         queueEdited()
         return true
     }
@@ -46,28 +54,61 @@ extension PlayerController {
 
     /// Moves the entries to right after the song playing, in their queue order.
     public func playNext(queueOffsets offsets: IndexSet) {
+        guard canEditQueue else { return }
         if queue.playNextMany(offsets) { queueEdited() }
     }
 
     /// Also drops the rest of a playlist, or a radio, still on its way.
     @discardableResult
     public func clearUpcoming() -> Queue<Track>.Taken? {
+        guard canEditQueue else { return nil }
         continuing?.cancel()
         cancelExtending()
         return holdingUndo(queue.clearUpcoming())
     }
 
-    /// Saves the queue as a private playlist, such as "Queue 14 November 2026", answering its card for Library to
-    /// show at once, as YouTube's list of playlists takes a while to hold one just made. Signed in only.
-    public func saveQueueAsPlaylist() async -> Card? {
-        await savePlaylist(String(localized: "Queue \(Date.now.formatted(date: .long, time: .omitted))"), songs: Array(queue.items))
+    public enum QueuePlaylist: Sendable {
+        case local(Queue<Track>)
+        case jam([String])
+    }
+
+    /// Keep the queue on screen, leaving a Jam can bring the user's own queue back before Save runs
+    public var queuePlaylist: QueuePlaylist? {
+        if let jam, !jam.isHost {
+            guard !jam.awaitingApproval, jamGuest != nil else { return nil }
+            let ids = jam.queue.compactMap { $0.videoID.isEmpty ? nil : $0.videoID }
+            return ids.isEmpty ? nil : .jam(ids)
+        }
+        return queue.isEmpty ? nil : .local(queue)
+    }
+
+    /// Answers the card for Library to show while YouTube's list of playlists catches up
+    public func saveQueueAsPlaylist(_ source: QueuePlaylist) async -> Card? {
+        let title = String(localized: "Queue \(Date.now.formatted(date: .long, time: .omitted))")
+        switch source {
+        case .local(let queue): return await savePlaylist(title, songs: Array(queue.items))
+        case .jam(let ids):
+            // The host sent these, so check them before they reach this account
+            let account = settings.value.account
+            say(String(localized: "Saving \(ids.count) songs as a playlist…"))
+            do {
+                let songs = try await music.jamTracks(videoIds: ids).leavingOut(settings.blocked)
+                guard settings.value.account == account else { return nil }
+                guard !songs.isEmpty else {
+                    throw YTMError(.unavailable, String(localized: "YouTube couldn't find that song."))
+                }
+                return await savePlaylist(title, songs: songs)
+            } catch {
+                say(String(localized: "Couldn't save the playlist: \(sentence(for: error))"))
+                return nil
+            }
+        }
     }
 
     /// Saves `songs` as a private playlist, toasting the outcome
     public func savePlaylist(_ title: String, songs: [Track]) async -> Card? {
+        guard !songs.isEmpty else { return nil }
         let ids = songs.map(\.id)
-        guard !ids.isEmpty else { return nil }
-        let thumbnail = songs.lazy.compactMap(\.thumbnail).first
         say(String(localized: "Saving \(ids.count) songs as a playlist…"))
         let id: String, saved: Int
         do {
@@ -83,7 +124,7 @@ extension PlayerController {
             return nil
         }
         let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(saved))"
-        return Card(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: thumbnail)
+        return Card(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: songs.lazy.compactMap(\.thumbnail).first)
     }
 
     func queueEdited() {
@@ -94,6 +135,7 @@ extension PlayerController {
 
     /// Takes the artists' songs out of the queue and skips the one playing; one paused stays, as skipping would play.
     func leaveOutBlocked(_ blocked: Blocked) {
+        if jamGuest != nil { return filterJamPlayback(blocked) }
         // First, so the skip lands on a song kept.
         removeEntries { blocked.has($0.item) }
         guard let at = queue.currentIndex, blocked.has(queue.entries[at].item) else { return }
@@ -128,8 +170,7 @@ extension PlayerController {
 
     /// All but the current entry; the queue is left untouched when none match, so its observers aren't woken.
     func removeEntries(where drop: (Queue<Track>.Entry) -> Bool) {
-        let (entries, current) = (queue.entries, queue.currentIndex)
-        let matching = entries.indices.filter { $0 != current && drop(entries[$0]) }
+        let matching = queue.otherIndices(where: drop)
         guard !matching.isEmpty else { return }
         queue.removeMany(matching)
         queueEdited()
@@ -137,7 +178,7 @@ extension PlayerController {
 
     /// Drops the song queued in the player should it no longer be next.
     func dropStaleNext() {
-        if let queued = gapless.queued, queued.trackID != queue.peekNext(repeat: repeatMode)?.id {
+        if let tried = gapless.tried, tried != queue.peekNext(repeat: repeatMode)?.id {
             dropQueuedNext()
         }
     }

@@ -159,6 +159,9 @@ public struct MotionClip: Sendable {
     /// The A-B loop's edges on the current song, set one at a time, it laps once it has an end
     public internal(set) var loopStart: Double?
     public internal(set) var loopEnd: Double?
+    public internal(set) var jam: Jam?
+    @ObservationIgnored var jamLink: JamLink?
+    @ObservationIgnored var jamGuest: JamGuest?
     @ObservationIgnored var castLink: CastLink?
     @ObservationIgnored var castOpening: Task<Void, Never>?
     /// Low Power Mode or a hot phone, only ever set with the system hooked up
@@ -514,7 +517,7 @@ public struct MotionClip: Sendable {
                 guard let self else { return }
                 onTick()
                 // Account for the last buffer, then only wall-clock work needs a tick
-                if !Task.isCancelled, playback.stalled, undoHold == nil, !recorder.hasWatchTime {
+                if !Task.isCancelled, playback.stalled, jamGuest == nil, undoHold == nil, !recorder.hasWatchTime {
                     ticking = nil
                     return
                 }
@@ -525,6 +528,7 @@ public struct MotionClip: Sendable {
     func onTick() {
         syncPremiumStatus()
         guard let position = countHeard() else { return }
+        if let jamGuest { checkJamDrift(jamGuest) }
         if let current, EpisodeMemory.keeps(current, length: playback.duration) { keepEpisodeEachMinute() }
         if !isPlayingStorySoundtrack, undoHold != nil, !holdsUndo { undoHoldEnded() }
         updateGapless(at: position)
@@ -556,7 +560,7 @@ public struct MotionClip: Sendable {
     /// True when the current network and settings ask for High quality streams
     public var wantsHighQuality: Bool { streamQuality == .high }
 
-    var repeatMode: RepeatMode { isPlayingStorySoundtrack ? .all : settings.value.repeatMode }
+    var repeatMode: RepeatMode { jamGuest != nil ? .off : isPlayingStorySoundtrack ? .all : settings.value.repeatMode }
 
     /// Nothing is loaded for the song shown.
     var isStopped: Bool { !playback.started && !playback.loading }
@@ -655,6 +659,7 @@ public struct MotionClip: Sendable {
     /// `position` is for a seek the engine has yet to carry out.
     func publishPlayback(at position: Double? = nil) {
         nowPlaying?.setPlayback(playing: isPlaying, advancing: isAdvancing, elapsed: position ?? currentTime)
+        if jam?.isHost == true { publishJam(at: position ?? currentTime) }
     }
 
     func clearLoopState() {
@@ -774,7 +779,9 @@ public struct MotionClip: Sendable {
 
     /// The user's file, else a download, plays even online until it fails to play, then the song streams
     func localStream(_ videoId: String) -> StreamPrefetcher.Prefetched? {
-        guard playback.forceFree != videoId, let stream = files.stream(for: videoId) ?? downloads.stream(for: videoId) else { return nil }
+        guard playback.forceFree != videoId else { return nil }
+        let file = isJamSelection(videoId) ? nil : files.stream(for: videoId)
+        guard let stream = file ?? downloads.stream(for: videoId) else { return nil }
         return .init(stream: stream, resolvedAt: .now, epoch: prefetcher.epoch)
     }
 
@@ -782,6 +789,7 @@ public struct MotionClip: Sendable {
     /// refreshed only for the same file, so the download carries on from the same byte, with the issuing client's
     /// headers, as googlevideo checks them. The engine can't import YTMCore, so every URL passes the allowlist here.
     func audioItem(for track: Track, stream: ResolvedStream) throws(YTMError) -> AudioItem {
+        if stream.url.isFileURL, isJamSelection(track.id), !downloads.holds(stream.url) { throw YTMError.blocked }
         itemSerial += 1
         let id = "\(track.id)#\(itemSerial)"
         let (key, bytes) = (DownloadedSong.key(videoId: track.id, itag: stream.itag), stream.contentLength)
@@ -897,6 +905,7 @@ public struct MotionClip: Sendable {
 
     /// A chosen song gets a real try despite a refusal within the hour, or a dislike found as it plays
     func forgetCurrentRefusal() {
+        if jamLink?.applyingGuestControl == true { pickedId = nil; return }
         guard let id = queue.current?.id else { return }
         chooser.forgetRefusal(of: id)
         pickedId = id

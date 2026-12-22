@@ -18,6 +18,8 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         public fileprivate(set) var isRecommended = false
         /// Put in with Play next or Add to queue, so it outlives a new list
         public fileprivate(set) var isQueued = false
+        // Keep the credit with the row through shuffle, edits, Undo and version swaps
+        fileprivate(set) var jamOrigin: JamOrigin?
         /// The entry's place in the order shuffling replaced; nil for entries added while shuffled, which
         /// unshuffling keeps behind the entry they followed.
         fileprivate var rank: Int?
@@ -226,7 +228,7 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         return entries[index].item
     }
 
-    private func nextIndex(user: Bool, repeat mode: RepeatMode) -> Int? {
+    func nextIndex(user: Bool, repeat mode: RepeatMode) -> Int? {
         guard let current = currentIndex else { return nil }
         if mode == .one && !user { return current }
         if current + 1 < entries.count { return current + 1 }
@@ -252,11 +254,19 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     /// The user's songs go right after the current entry, next ahead of those already queued and otherwise behind
     /// them, into an empty queue the first becomes current
     public mutating func enqueue(_ items: some Collection<Element>, next: Bool) {
+        enqueue(items, next: next, from: nil)
+    }
+
+    mutating func enqueue(_ items: some Collection<Element>, next: Bool, from origin: JamOrigin?) {
         guard !items.isEmpty else { return }
         let at = next ? currentIndex.map { $0 + 1 } ?? entries.count : queuedEnd
         var added: [Entry] = []
         added.reserveCapacity(items.count)
-        for item in items { added.append(entry(item, queued: currentIndex != nil || !added.isEmpty)) }
+        for item in items {
+            var new = entry(item, queued: currentIndex != nil || !added.isEmpty)
+            new.jamOrigin = origin
+            added.append(new)
+        }
         entries.insert(contentsOf: added, at: at)
         revision += 1
         if currentIndex == nil { currentIndex = at }
@@ -341,7 +351,10 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     // MARK: Smart Shuffle's recommendations
 
     /// Marks Smart Shuffle's entries and the user's queued ones, as restored from a saved queue
-    mutating func mark(recommended: some Sequence<Int>, queued: some Sequence<Int>) {
+    mutating func mark(recommended: some Sequence<Int>, queued: some Sequence<Int>, suggested: [Int] = []) {
+        for index in suggested where entries.indices.contains(index) {
+            entries[index].jamOrigin = JamOrigin(room: 0, slot: 0)
+        }
         for index in recommended where entries.indices.contains(index) {
             entries[index].isRecommended = true
         }

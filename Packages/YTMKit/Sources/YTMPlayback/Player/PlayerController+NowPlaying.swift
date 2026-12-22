@@ -108,7 +108,7 @@ extension PlayerController {
 
     /// Only a new song, not one shown again as on repeat or a retry, reloads its rating and lyrics.
     func present(_ track: Track, at position: Double, resolving: Bool = false, playing: Bool = true, cancelPrefetch: Bool = true) {
-        let newSong = current?.id != track.id
+        let newSong = current?.id != track.id || (isJamSelection(track.id) && showingFileLyrics)
         let carried = newSong ? nil : deferredStart
         current = track
         presentations += 1
@@ -139,7 +139,7 @@ extension PlayerController {
             cancelPrefetchLyrics(except: track.id)
             cancelStaleAITagLookups()
             // Even in Low Data Mode, as the user asked for the block. Not a video, whose known AI song would skip it mid-start
-            if !track.isVideo { checkAITag(of: track) }
+            if !track.isVideo, !isJamSelection(track.id) { checkAITag(of: track) }
             if immediate {
                 loadRating(of: track.id)
             } else {
@@ -175,6 +175,11 @@ extension PlayerController {
         }
     }
 
+    private var showingFileLyrics: Bool {
+        if case .loaded(let lyrics) = lyrics { return lyrics.source == Lyrics.fromFile }
+        return false
+    }
+
     /// Shows lyrics already in memory or marks an episode unavailable without waiting on sound
     private func showCachedLyrics(for track: Track) -> Bool {
         let id = track.id
@@ -184,7 +189,7 @@ extension PlayerController {
             lyrics = .unavailable
             return true
         }
-        if let cached = lyricsCache.value(for: id), cached.picked == lyricsPicks[id].untimed {
+        if !isolatesJamLyrics(id), let cached = lyricsCache.value(for: id), cached.picked == lyricsPicks[id].untimed {
             lyricsFor = id
             lyrics = cached.lyrics.map { loaded($0) } ?? .unavailable
             return true
@@ -292,7 +297,8 @@ extension PlayerController {
             if lyrics != .unavailable { lyrics = .unavailable }
             return
         }
-        if let cached = lyricsCache.value(for: id), cached.picked == picked {
+        let isolated = isolatesJamLyrics(id)
+        if !isolated, let cached = lyricsCache.value(for: id), cached.picked == picked {
             lyrics = cached.lyrics.map { loaded($0) } ?? .unavailable
             return
         }
@@ -300,7 +306,7 @@ extension PlayerController {
         if case .loaded = lyrics {} else if lyrics != .loading { lyrics = .loading }
         var joined: PrefetchedLyrics?
         if let ahead = lyricsAhead.removeValue(forKey: id) {
-            if ahead.picked == picked {
+            if !isolated, ahead.picked == picked {
                 joined = ahead
             } else {
                 ahead.task.cancel()
@@ -329,7 +335,7 @@ extension PlayerController {
             // Once the state below settles: `prefetchSung` waited for these, or asks itself after a failure.
             defer { prefetchSung() }
             // Kept even when the song has changed meanwhile, for when it plays again.
-            if case .success(let found) = fetched {
+            if !isolated, case .success(let found) = fetched {
                 remember(
                     found.lyrics, for: id, picked: fetchedPick, provisional: found.provisional, cacheToDisk: found.cacheToDisk
                 )
@@ -361,7 +367,7 @@ extension PlayerController {
     /// Fetches the next song's lyrics ahead, only while lyrics are on screen: for a streamed video, its known
     /// song version's, which plays in its place.
     func prefetchLyrics(of track: Track) {
-        guard showsLyrics else { return }
+        guard showsLyrics, !isolatesJamLyrics(track.id) else { return }
         let song = localStream(track.id) == nil ? songVersion(for: track.id) ?? track : track
         let id = song.id
         let picked = lyricsPicks[id].untimed

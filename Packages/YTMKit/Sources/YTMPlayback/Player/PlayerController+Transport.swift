@@ -27,6 +27,7 @@ extension PlayerController {
     /// At the queue's end with autoplay on, plays on into a radio of the last. The song is chosen, so earlier
     /// failures no longer count towards the run that stops playback.
     public func next() {
+        if jamGuest != nil { return requestJamControl(.next) }
         playback.failures = 0
         // Only if it moves on, so a Next that stays put leaves the count
         if queue.peekNext(user: true, repeat: repeatMode) != nil || (settings.value.autoplay && queue.current?.seedsRadio == true) {
@@ -38,6 +39,7 @@ extension PlayerController {
     /// Skips a song disliked or blocked with the radio autoplay queued from it, at the end of the queue or a repeat of
     /// it alone stopping on it until a radio on its way lands, rather than restarting it or autoplaying a radio of it
     func skip(past id: String) {
+        if jamGuest != nil { return sitOutJamSong() }
         dropAutoplayRadio(of: id)
         guard let upcoming = queue.peekNext(user: true, repeat: repeatMode), upcoming.id != id else {
             autoplay?.cancel()
@@ -59,6 +61,7 @@ extension PlayerController {
 
     /// A restart counts as a new play.
     public func previous() {
+        if jamGuest != nil { return requestJamControl(.previous) }
         if sessionPosition > Self.restartAfterSeconds {
             wakeFromSleepFade()
             seek(to: 0)
@@ -73,6 +76,7 @@ extension PlayerController {
     }
 
     public func jump(to index: Int) {
+        if jamGuest != nil { return requestJamJump(to: index) }
         if queue.jump(to: index) != nil {
             flushPendingRadio()
             forgetCurrentRefusal()
@@ -83,6 +87,7 @@ extension PlayerController {
 
     /// Kept short of the song's very end. With nothing loaded yet, or while it is opened again, it starts there.
     public func seek(to seconds: Double) {
+        if jamGuest != nil { return requestJamSeek(to: seconds) }
         if castLink != nil {
             castSeek(to: seconds)
             return
@@ -100,7 +105,7 @@ extension PlayerController {
 
     /// Nil for both clears it. Ignored while casting, and turned down with a toast for one under `AudioPlayer.shortestLoop`
     public func setLoop(start: Double?, end: Double?) {
-        guard castLink == nil else { return }
+        guard jam == nil, castLink == nil else { return }
         guard end.map({ $0 - max(start ?? 0, 0) >= AudioPlayer.shortestLoop }) != false else {
             say(String(localized: "A loop's end needs to be at least 2 seconds after its start"))
             return
@@ -143,19 +148,25 @@ extension PlayerController {
     /// position, so Play carries on through whatever plays now.
     func outputUnplugged() {
         // The Cast device plays on whatever the phone's own output does
-        guard settings.value.pauseOnUnplug, isPlaying, castLink == nil else { return }
-        setPaused(true)
+        guard settings.value.pauseOnUnplug, isPlaying || jam != nil, castLink == nil else { return }
+        setPaused(true, user: jam == nil)
         say(String(localized: "Paused, as the device playing was unplugged"))
     }
 
     func volumeTurnedDown() {
-        guard settings.value.pauseAtZeroVolume, isPlaying, castLink == nil else { return }
-        setPaused(true)
+        guard settings.value.pauseAtZeroVolume, isPlaying || jam != nil, castLink == nil else { return }
+        setPaused(true, user: jam == nil)
         say(String(localized: "Paused, as the volume was turned all the way down"))
     }
 
     /// Play with nothing loaded or a reopen waiting starts the song at once, `user` false for the system's own resumes
     public func setPaused(_ paused: Bool, user: Bool = true) {
+        if let jamGuest { return pauseJamGuest(jamGuest, paused: paused, user: user) }
+        noteJamPause(paused, user: user)
+        setLocalPause(paused, user: user)
+    }
+
+    func setLocalPause(_ paused: Bool, user: Bool) {
         guard current != nil else { return }
         if castLink != nil {
             castSetPaused(paused)
@@ -215,8 +226,8 @@ extension PlayerController {
             recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)
             keepEpisodePosition()
         } else {
-            if playback.started { recorder.resumeNowPlaying() }
-            if prefetchDeferredOnPause {
+            if playback.started { resumeRecordedPlay() }
+            if prefetchDeferredOnPause || jamGuest != nil {
                 prefetchDeferredOnPause = false
                 if playback.started { prefetchNext() }
             } else if playback.started {
@@ -233,6 +244,7 @@ extension PlayerController {
 
     /// With `user` false the song played through, which ends the run of failures.
     func next(user: Bool, blending: Bool = false) {
+        if let jamGuest { return jamSongEnded(jamGuest) }
         if !user { playback.failures = 0 }
         if queue.advance(user: user, repeat: repeatMode) != nil {
             flushPendingRadio()
@@ -243,6 +255,8 @@ extension PlayerController {
             if !user { stopAtQueueEnd() }
             return
         }
+        // Counted at the tap, so an unplug while the radio loads still keeps a Jam's host paused
+        if blending, jam?.isHost == true { noteJamPause(false, user: true) }
         let seed = current.id
         let generation = playback.generation
         let music = music
@@ -256,7 +270,7 @@ extension PlayerController {
                 await pending.value
                 guard let self, !Task.isCancelled, playback.generation == generation else { return }
                 if queue.advance(user: true, repeat: repeatMode) != nil {
-                    startCurrent(blending: blending)
+                    startCurrent(blending: blending && jamWantsSound)
                     return
                 }
             }
@@ -280,7 +294,7 @@ extension PlayerController {
                 queueDownloadsOffline()
             }
             if queue.advance(user: true, repeat: repeatMode) != nil {
-                startCurrent(blending: blending)
+                startCurrent(blending: blending && jamWantsSound)
             } else {
                 stopAtQueueEnd()
             }
@@ -298,11 +312,12 @@ extension PlayerController {
             return
         }
         if blending { wakeFromSleepFade() }
+        if blending, jam?.isHost == true { noteJamPause(false, user: true) }
         keepEpisodePosition()
         // Never between speeds, the outgoing item would take the incoming one's
-        let blends = blending && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && speed(for: track) == audio.speed
-        // Choosing a song since a call began outranks resuming when it ends
-        forgetInterruptionResume()
+        let blends = blending && !syncingJam && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && speed(for: track) == audio.speed
+        // Only a local choice outranks resuming when a call ends
+        if jamGuest == nil { forgetInterruptionResume() }
         let recorded = playback.playRecorded == playback.generation
         playback.generation += 1
         // A song opened again or restored paused carries on without a second play
@@ -342,7 +357,7 @@ extension PlayerController {
         if !blends || prefetched == nil { audio.stop(output: .changingSong) }
         playback.itemID = nil
         resumeEpisode(track)
-        present(track, at: resumePosition(), resolving: prefetched == nil, cancelPrefetch: false)
+        present(track, at: resumePosition(), resolving: prefetched == nil, playing: jamWantsSound, cancelPrefetch: false)
         updateBuffering()
         publishPlayback()
         // A stream resolved ahead needs no await, so the song loads on this turn and the quality badge never shows
@@ -437,6 +452,7 @@ extension PlayerController {
 
     /// A music video YouTube refused online gives way to its song, never a video so no swap leads back, nor kept as a pick
     private func songVersion(ofRefused video: Track, _ error: any Error) async -> Track? {
+        guard jamGuest == nil else { return nil }
         guard video.isVideo, (error as? YTMError)?.kind == .unavailable, downloads.online != false, !isPickedVersion(video.id) else { return nil }
         // The lookup made ahead for this video may still be out, and its answer is the one wanted
         if versionLookupID == video.id { await versionLookup?.value }
@@ -459,6 +475,7 @@ extension PlayerController {
     func connectionLost() {
         // Most likely the phone's own blip, so no rest at once, though three running do
         if downloads.online != false, losslessFailed(.cutOff) { return }
+        if jamGuest != nil { return sitOutJamSong() }
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("lost the connection")
         // Resolved afresh, as on Windows, which offline fails at once rather than riding out another minute.
@@ -475,6 +492,7 @@ extension PlayerController {
 
     /// iOS may refuse the output after a call, not the song's fault so its stream is kept
     func outputFailed() {
+        if jamGuest != nil { return sitOutJamSong() }
         guard let id = queue.current?.id else { return }
         Logger.playback.warning("the audio output couldn't start")
         reopen(id, wait: { _ in Self.reopenOutputAfter }, maxTries: Self.maxOutputReopens, trying: nil,
@@ -553,6 +571,7 @@ extension PlayerController {
         Logger.playback.warning("playback failed: \(message, privacy: .public)")
         if let id = queue.current?.id { prefetcher.remove(id) }
         if losslessFailed(Self.losslessOutcome(of: failure, expiry: stream?.losslessExpiry), fromCopy: fromCopy) { return }
+        if jamGuest != nil { return sitOutJamSong() }
         if let fromCopy, let id = queue.current?.id, let stream {
             dropCopy(of: stream, id)
             if fromCopy {
@@ -710,8 +729,8 @@ extension PlayerController {
         if reopening { recorder.pauseNowPlaying() } else { recorder.cancelNowPlaying() }
         queueing?.cancel()
         gapless.unqueue(into: &prefetcher)
-        // A radio may still have the next song on its way
-        audio.stop(output: playback.skipWaits != nil ? .waitingForMusic : .drain)
+        // A radio or the Jam host may still have the next song on its way
+        audio.stop(output: playback.skipWaits != nil || jam != nil ? .waitingForMusic : .drain)
         markAudioRouteStale()
         if isPlaying { isPlaying = false }
         recorder.flushWatch(reopening ? .now : .last, paused: true, reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen)

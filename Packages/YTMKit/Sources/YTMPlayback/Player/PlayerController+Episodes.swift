@@ -230,12 +230,12 @@ extension PlayerController {
     }
 
     func speed(for track: Track?) -> Double {
-        episodesStorage.speed(of: track) ?? settings.value.speed
+        syncingJam && track?.isEpisode != true ? 1 : episodesStorage.speed(of: track) ?? settings.value.speed
     }
 
     func applySpeed() {
         updateShowSpeed()
-        let wanted = showSpeed ?? settings.value.speed
+        let wanted = speed(for: current)
         guard audio.speed != wanted else { return }
         audio.speed = wanted
         playbackSpeed = wanted
@@ -247,7 +247,7 @@ extension PlayerController {
     func keepEpisodePosition() {
         episodeTicks = 0
         // Stopped, it was kept then, and Replay's soundtrack never touches a place
-        guard !isPlayingStorySoundtrack, let current, EpisodeMemory.keeps(current, length: playback.duration),
+        guard jamGuest == nil, !isPlayingStorySoundtrack, let current, EpisodeMemory.keeps(current, length: playback.duration),
               playback.started || playback.resume?.id == current.id else { return }
         leave(current, at: sessionPosition, length: playback.duration)
     }
@@ -276,7 +276,7 @@ extension PlayerController {
 
     /// Where it was left, unless told where to start
     func resumeEpisode(_ track: Track) {
-        guard !isPlayingStorySoundtrack, playback.resume?.id != track.id, let position = episodesStorage.position(of: track) else { return }
+        guard jamGuest == nil, !isPlayingStorySoundtrack, playback.resume?.id != track.id, let position = episodesStorage.position(of: track) else { return }
         playback.resume = (track.id, position)
     }
 

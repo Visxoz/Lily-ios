@@ -19,6 +19,7 @@ final class FakeMusic: MusicService {
     struct State {
         var signedIn = false
         var radios: [String: [Track]] = [:]
+        var jamTracks: [String: Track] = [:]
         /// A song's radio for its first ask alone, as YouTube's changes between asks
         var firstRadios: [String: [Track]] = [:]
         /// The radio of any song without one of its own.
@@ -62,6 +63,7 @@ final class FakeMusic: MusicService {
         /// Batch tokens, as `PL#1`, that fail as YouTube's do: the page ends there, not whole.
         var failingBatches: Set<String> = []
         var ratings: [String: Rating] = [:]
+        var createdPlaylistIDs: [[String]] = []
         /// Songs saved before a new playlist fails
         var playlistTakes: Int?
         /// Where a play reported goes on to send its watch time.
@@ -161,6 +163,14 @@ final class FakeMusic: MusicService {
 
     func suspectPremiumPlayer() async {
         log("suspect")
+    }
+
+    func jamTracks(videoIds: [String]) async throws -> [Track] {
+        let call = "jam " + videoIds.joined(separator: " ")
+        log(call)
+        await waitWhileHeld(call)
+        if state.withLock({ $0.failing.contains(call) }) { throw YTMError(.unavailable, "No song.") }
+        return state.withLock { state in videoIds.map { state.jamTracks[$0] ?? song($0) } }
     }
 
     func radio(videoId: String) async throws -> [Track] {
@@ -313,6 +323,7 @@ final class FakeMusic: MusicService {
 
     func createPlaylist(title: String, videoIds: [String]) async throws -> String {
         log("create \(videoIds.count)")
+        state.withLock { $0.createdPlaylistIDs.append(videoIds) }
         if let takes = state.withLock(\.playlistTakes) {
             throw PartlySaved(playlistId: "PL1", saved: takes, reason: YTMError(.refused, "YouTube didn't change the playlist."))
         }

@@ -89,6 +89,7 @@ extension PlayerController {
         }
         updateBuffering()
         publishPlayback()
+        if let jamGuest { alignJamPlayback(jamGuest) }
         syncPremiumStatus()
         runAfterStart()
         runDeferredMarkers()
@@ -98,11 +99,24 @@ extension PlayerController {
         armSegmentSkip(at: currentTime)
     }
 
+    func resumeRecordedPlay() {
+        if playback.recordOnResume == playback.generation {
+            recordPlay()
+        } else {
+            recorder.resumeNowPlaying()
+        }
+    }
+
     /// The one place a play is recorded.
     func recordPlay() {
         guard !isPlayingStorySoundtrack, let track = queue.current else { return }
+        if !isPlaying, jamGuest != nil || guestAddedSong {
+            playback.recordOnResume = playback.generation
+            return
+        }
+        playback.recordOnResume = nil
         heard.insert(track.id)
-        recorder.record(track, reportToYouTube: reportsToYouTube, paused: !isPlaying, onScreen: downloads.lyrics.onScreen)
+        recorder.record(track, reportToYouTube: reportsToYouTube, paused: !isPlaying, onScreen: downloads.lyrics.onScreen, onceHeard: jamGuest != nil)
         persistSoon()
     }
 }

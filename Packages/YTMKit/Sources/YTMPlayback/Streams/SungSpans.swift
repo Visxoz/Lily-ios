@@ -170,7 +170,7 @@ extension PlayerController {
 
     /// "End of song" never advances, so sung spans are only fetched and pushed while Automix is active
     private func isAutomixing(to next: Track?) -> Bool {
-        sleepTimer != .endOfSong
+        !syncingJam && sleepTimer != .endOfSong
             && GaplessScheduler.transition(settings.value.transition, from: queue.current, to: next) == .automix
     }
 

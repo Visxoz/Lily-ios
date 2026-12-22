@@ -257,9 +257,12 @@ import UIKit
         stopWaiting()
         player.forgetCarryOn()
         // A second notice, as when the phone locks mid-call, keeps the first's resume
-        guard player.isPlaying else { return }
+        guard player.isPlaying || (player.jamGuest != nil && player.jam?.pausedHere == false) else {
+            player.noteJamPause(true, user: false)
+            return
+        }
         // After the pause, which forgets any resume
-        player.setPaused(true)
+        player.setPaused(true, user: player.jam == nil)
         resumeAfterInterruption = true
     }
 

@@ -150,6 +150,8 @@ extension PlayerController {
     /// Smart Shuffle first as it may pick the next, the rest waits for first sound and `prefetchDelay`
     func prefetchNext() {
         defer { queueWhileStalled() }
+        if jam?.isHost == true { publishJam(at: currentTime) }
+        if let jamGuest, !prepareJamNext(jamGuest) { return }
         if sleepTimer != .endOfSong { topUpSmartShuffle() }
         // A saved pick doesn't need the network, so it still applies when prefetch is off
         var upcoming = queue.peekNext(repeat: repeatMode)
@@ -243,7 +245,7 @@ extension PlayerController {
         // Before the guards, as a download needs no resolve but may still have parts to skip
         if !guess {
             // Never the song playing, as on repeat-one, which only its own start judges
-            guard track.id == current?.id || !checkAITag(of: track) else { return }
+            guard track.id == current?.id || isJamSelection(track.id) || !checkAITag(of: track) else { return }
             fetchSegments(for: track)
         }
         // The engine holds the queued song's stream; one that failed to open resolves afresh.

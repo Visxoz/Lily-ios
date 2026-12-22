@@ -22,6 +22,7 @@ extension PlayerController {
     }
 
     public func setShuffle(_ mode: ShuffleMode) {
+        guard canEditQueue else { return }
         settings.value.shuffle = mode
         apply(settings.value)
     }
@@ -36,15 +37,19 @@ extension PlayerController {
     }
 
     public func setRepeat(_ mode: RepeatMode) {
+        guard canEditQueue else { return }
         settings.value.repeatMode = mode
         apply(settings.value)
     }
 
     /// Plays go to the account's YouTube history, and their watch time with them.
-    var reportsToYouTube: Bool { signedIn && settings.value.youtubeHistory && !settings.value.historyPaused }
+    var reportsToYouTube: Bool {
+        signedIn && settings.value.youtubeHistory && !settings.value.historyPaused && jamGuest == nil && !guestAddedSong
+    }
 
     /// Call after signing in or out. Dropping the saved Home, the old account's, is the caller's job.
     public func accountDidChange() async {
+        leaveJam()
         // Hands the user's queue back paused, so a quiet sign-out can't lose it or start it under Replay
         endStorySoundtrack(resuming: false)
         recorder.forgetWatch()
@@ -168,7 +173,7 @@ extension PlayerController {
         if audio.reverb != reverb { audio.reverb = reverb }
         if audio.reverbMix != new.reverbMix { audio.reverbMix = new.reverbMix }
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
-        if audio.skipSilence != new.skipSilence { audio.skipSilence = new.skipSilence }
+        if !syncingJam, audio.skipSilence != new.skipSilence { audio.skipSilence = new.skipSilence }
         if audio.cacheLimitBytes != new.audioCacheBytes { audio.cacheLimitBytes = new.audioCacheBytes }
         // Only a change, an item loading takes its own as it plays
         if old?.speed != new.speed { applySpeed() }
@@ -197,7 +202,7 @@ extension PlayerController {
         if (old.quality != .high && new.quality == .high) || (old.meteredQuality != .high && new.meteredQuality == .high) {
             chooser.resetRecheck()
         }
-        if old.shuffle != new.shuffle {
+        if jamGuest == nil, old.shuffle != new.shuffle {
             if new.shuffle != .smart {
                 smartShuffleTask?.cancel()
                 smartShuffleTask = nil

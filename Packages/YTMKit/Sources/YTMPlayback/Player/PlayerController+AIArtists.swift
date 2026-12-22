@@ -144,6 +144,7 @@ extension PlayerController {
 
     /// Spares the playing song, unlike blocking an artist
     func leaveOut(_ blocked: Blocked) {
+        if jamGuest != nil { filterJamPlayback(blocked) }
         removeEntries { blocked.has($0.item) }
         downloads.leaveOut(blocked)
     }

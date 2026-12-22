@@ -17,6 +17,8 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     var recommended: [Int]
     /// Entries the user queued, nil from older versions
     var queued: [Int]? = nil
+    // Keep other people's choices out of YouTube history after relaunch, without saving their identities
+    var suggested: [Int]? = nil
     /// The current song's stream, so a play soon after launch needn't ask YouTube again.
     var stream: KeptStream? = nil
 
@@ -51,12 +53,14 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         items.reserveCapacity(window.count)
         var recommended: [Int] = []
         var queued: [Int] = []
+        var suggested: [Int] = []
         for offset in window {
             let entry = queue.entries[offset]
             let relative = offset - window.lowerBound
             items.append(entry.item)
             if entry.isRecommended { recommended.append(relative) }
             if entry.isQueued { queued.append(relative) }
+            if entry.jamOrigin != nil { suggested.append(relative) }
         }
         self.queue = items
         index = current - window.lowerBound
@@ -64,6 +68,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         self.duration = duration
         self.recommended = recommended
         self.queued = queued
+        self.suggested = suggested.isEmpty ? nil : suggested
     }
 
     /// Nil when session.json is missing, can't be read or names no entry.
@@ -88,9 +93,9 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         return snapshot.queue.indices.contains(snapshot.index) ? snapshot : nil
     }
 
-    /// Older or untidy saves still get tidied up on the next write.
+    // Older or untidy saves still get tidied up on the next write.
     fileprivate var hasCanonicalQueue: Bool {
-        guard queue.count <= Self.limit, let queued else { return false }
+        guard queue.count <= Self.limit, let queued, suggested?.isEmpty != true else { return false }
         func valid(_ indices: [Int]) -> Bool {
             var previous = -1
             for index in indices {
@@ -99,7 +104,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
             }
             return true
         }
-        return valid(recommended) && valid(queued)
+        return valid(recommended) && valid(queued) && valid(suggested ?? [])
     }
 }
 
@@ -151,6 +156,7 @@ struct SessionQueueSignature: Equatable {
 extension PlayerController {
     /// Debounced, so skipping through songs costs one write.
     func persistSoon() {
+        guard jamGuest == nil else { return }
         sessionSaving.schedule { [weak self] in self?.writeSession() }
     }
 
@@ -192,7 +198,7 @@ extension PlayerController {
     }
 
     func writeSession() {
-        guard !isPlayingStorySoundtrack else { return }
+        guard jamGuest == nil, !isPlayingStorySoundtrack else { return }
         keepEpisodePosition()
         guard let currentIndex = queue.currentIndex else { return }
         let position = sessionPosition
@@ -232,8 +238,8 @@ extension PlayerController {
         let track = session.queue[session.index]
         replaceQueue(with: session.queue, start: session.index, shuffle: false)
         let queued = session.queued ?? []
-        if !session.recommended.isEmpty || !queued.isEmpty {
-            queue.mark(recommended: session.recommended, queued: queued)
+        if !session.recommended.isEmpty || !queued.isEmpty || session.suggested != nil {
+            queue.mark(recommended: session.recommended, queued: queued, suggested: session.suggested ?? [])
         }
         // A pause keeps an episode's or long track's place without writing the session
         let position = EpisodeMemory.keeps(track, length: session.duration) ? episodes.position(of: track) ?? 0 : session.position

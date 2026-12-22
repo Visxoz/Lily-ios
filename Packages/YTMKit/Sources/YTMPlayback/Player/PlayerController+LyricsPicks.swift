@@ -121,20 +121,26 @@ extension PlayerController {
         let seconds = currentSeconds
             ?? prefetcher.kept(song.id)?.stream.duration
             ?? downloads.index.songs[song.id]?.stream.duration
-            ?? downloads.files.files[song.id]?.seconds
+            ?? (isJamSelection(song.id) ? nil : downloads.files.files[song.id]?.seconds)
         guard let seconds, seconds > 0 else { return song }
         var known = song
         known.duration = Int(seconds.rounded())
         return known
     }
 
-    /// `song`'s pick fetched, a download's copy and disk cache first, `provisional` if a held site may change it
-    func lyricsFetch(for song: Track) -> (picked: LyricsPick, fetch: @Sendable () async throws -> LyricsFetchOutcome) {
+    /// Keep tagged lyrics and any Jam result for the same ID out of each other's cache
+    func isolatesJamLyrics(_ id: String) -> Bool {
+        isJamSelection(id) && (files.has(id) || lyricsCache.peek(id)?.lyrics?.source == Lyrics.fromFile)
+    }
+
+    /// Downloads are the user's own library work, independent of the playing queue
+    func lyricsFetch(for song: Track, forDownload: Bool = false) -> (picked: LyricsPick, fetch: @Sendable () async throws -> LyricsFetchOutcome) {
         let song = withKnownDuration(song)
         let (music, picked, saved, disk) = (music, lyricsPicks[song.id].untimed, downloads.lyrics, lyricsDiskCache)
         let source = picked.source
-        // Automatic reads lyrics tagged in your file too
-        let file = source == nil ? downloads.files.stream(for: song.id)?.url : nil
+        // A Jam suggestion mustn't read tags from a personal file with the same song ID
+        let allowFile = forDownload || !isJamSelection(song.id)
+        let file = allowFile && source == nil ? downloads.files.stream(for: song.id)?.url : nil
         return (picked, {
             if song.isEpisode {
                 return LyricsFetchOutcome(lyrics: nil, provisional: false, cacheToDisk: false)
@@ -145,10 +151,10 @@ extension PlayerController {
             }
             // Timed lyrics beat plain ones from your file
             func best(_ other: Lyrics?) -> Lyrics? { other?.isSynced == true || own == nil ? other : own }
-            if let kept = await saved.read(song.id) {
+            if let kept = await saved.read(song.id), allowFile || kept?.source != Lyrics.fromFile {
                 return LyricsFetchOutcome(lyrics: best(kept), provisional: false, cacheToDisk: false)
             }
-            if let cached = await disk.read(song.id, picked: picked) {
+            if let cached = await disk.read(song.id, picked: picked), allowFile || cached?.source != Lyrics.fromFile {
                 return LyricsFetchOutcome(lyrics: best(cached), provisional: false, cacheToDisk: false)
             }
             if let source {

@@ -21,6 +21,8 @@ struct PlaybackState {
     /// The generation whose play is already recorded: a free-stream retry carrying on a song, so its start is not a
     /// second play.
     var playRecorded: UInt64?
+    /// A Jam can load a paused song before anyone has played it
+    var recordOnResume: UInt64?
     /// A radio is being fetched to carry on from the queue's end.
     var extending = false
     /// The generation stopped on a song skipped past while a radio was on its way, so it carries on into that radio

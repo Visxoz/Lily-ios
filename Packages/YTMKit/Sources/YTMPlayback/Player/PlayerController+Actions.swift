@@ -13,6 +13,7 @@ extension PlayerController {
     /// Shuffle button, turns shuffle on first. Answers whether anything played.
     @discardableResult
     public func play(_ tracks: [Track], startAt index: Int? = nil, shuffle: Bool = false) -> Bool {
+        guard canReplaceQueue else { return false }
         guard !tracks.isEmpty else {
             say(String(localized: "Nothing to play here"))
             return false
@@ -42,6 +43,7 @@ extension PlayerController {
     public func play(
         _ section: TrackSection, at index: Int, rest: Page? = nil, hidingListened: Bool = false, read: PlaylistStep? = nil
     ) {
+        guard canReplaceQueue else { return }
         guard section.tracks.indices.contains(index) else { return }
         // Tapping a song keeps the queue, it goes in after the one playing and plays now
         if settings.value.tapKeepsQueue, let current = queue.currentIndex {
@@ -63,6 +65,7 @@ extension PlayerController {
         _ card: Card, page: CardPage? = nil, read: PlaylistStep? = nil,
         whole: (@MainActor @Sendable (Page) -> Void)? = nil
     ) async {
+        guard canReplaceQueue else { return }
         switch card.kind {
         case .song:
             if let track = card.track { startRadio(from: track) }
@@ -92,6 +95,7 @@ extension PlayerController {
 
     /// An album or artist's radio starts from the first song on its page
     public func startRadio(from card: Card, page: CardPage? = nil) async {
+        guard canReplaceQueue else { return }
         switch card.kind {
         case .playlist:
             if card.seedsRadio { await startRadio(playlistId: YTMusic.radioId(forPlaylist: card.id)) }
@@ -126,6 +130,7 @@ extension PlayerController {
     /// A partly loaded track page plays from the page, shuffled with Shuffle, and adds the rest as it arrives, a
     /// whole page's Shuffle plays its shuffle playlist when it has one
     public func play(_ page: Page, shuffle: Bool = false, read: PlaylistStep? = nil) async {
+        guard canReplaceQueue else { return }
         let tracks = page.headerTracks
         if case .tracks? = page.more {
             await playPlaylist({ page }, shuffle: shuffle, read: read)
@@ -144,6 +149,7 @@ extension PlayerController {
 
     /// An artist page's radio, or a playlist's from `YTMusic.radioId(forPlaylist:)`.
     public func startRadio(playlistId: String) async {
+        guard canReplaceQueue else { return }
         let music = music
         await load({ try await music.radio(playlistId: playlistId) }, radio: true) { player, tracks in
             let picks = player.radioPicks(tracks)
@@ -155,6 +161,7 @@ extension PlayerController {
     /// A song known by its ID alone, as a link gives it, a download plays at once, offline too, else its radio leads with it
     /// `seconds` is the link's `t=`.
     public func play(songId: String, at seconds: Int = 0) async {
+        guard canReplaceQueue else { return }
         // Only once it plays, so a failed radio leaves the song you're hearing where it was
         func skipIn(_ player: PlayerController) { if seconds > 0 { player.seek(to: Double(seconds)) } }
         if let track = downloads.index.songs[songId]?.track {
@@ -174,6 +181,7 @@ extension PlayerController {
 
     /// Plays `track` and queues its radio, alone for an upload or episode
     public func startRadio(from track: Track) {
+        guard canReplaceQueue else { return }
         // Shuffled, if on, so the radio is shuffled in as it arrives.
         replaceQueue(with: [track], start: 0, shuffle: settings.value.shuffle != .off)
         guard track.seedsRadio else {
@@ -215,6 +223,7 @@ extension PlayerController {
     }
 
     private func insert(_ tracks: [Track], next: Bool) {
+        if jamGuest != nil { return requestJamSongs(tracks, next: next) }
         guard !tracks.isEmpty else { return }
         let starting = queue.isEmpty
         let added = enqueue(tracks, next: next)
@@ -252,7 +261,7 @@ extension PlayerController {
 
     /// Queues a radio once the last song has played past halfway or nears its end, so early skips cost nothing
     func extendWithRadioIfEnding(at position: Double? = nil) {
-        guard !isPlayingStorySoundtrack, sleepTimer != .endOfSong, settings.value.autoplay, repeatMode == .off,
+        guard jamGuest == nil, !isPlayingStorySoundtrack, sleepTimer != .endOfSong, settings.value.autoplay, repeatMode == .off,
               queue.peekNext(repeat: repeatMode) == nil,
               !playback.extending, autoplayTriedGeneration != playback.generation,
               let seed = queue.current, seed.seedsRadio, exhaustedAutoplaySeed != seed.id,
@@ -326,7 +335,11 @@ extension PlayerController {
     /// While shuffled, among the songs still to play, so one may now be next
     private func appendShuffledIn(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
-        // Replay's soundtrack holds the queue, so the user's own takes the batch
+        // Any playlist still loading belongs to the user
+        if let jamGuest {
+            jamGuest.saved.queue.extend(tracks)
+            return
+        }
         if case .saved(var saved) = storySoundtrack {
             saved.queue.extend(tracks)
             storySoundtrack = .saved(saved)

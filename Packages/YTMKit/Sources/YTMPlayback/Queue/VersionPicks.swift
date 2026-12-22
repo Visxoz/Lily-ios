@@ -58,6 +58,7 @@ extension PlayerController {
     /// Plays `version` wherever `original` would from now on, at once should it be playing, the original taking the
     /// pick back, never remembered while the file is locked
     public func pickVersion(_ version: Track, for original: Track) {
+        guard canReplaceQueue else { return }
         let old = versionPick(for: original).version
         guard version.id != old.id else { return }
         versionPicks?.pick(version, for: original)
@@ -73,7 +74,8 @@ extension PlayerController {
     /// Puts the version picked for `track` in its place across the queue, offline only should it be on the phone
     /// while the original is
     func withPickedVersion(_ track: Track) -> Track {
-        guard let version = versionPicks?.version(of: track.id) else { return track }
+        guard jamGuest == nil, let version = versionPicks?.version(of: track.id) else { return track }
+        if isJamSelection(track.id), !version.seedsRadio || settings.blocked.has(version) || settings.value.blockAI { return track }
         if downloads.online == false, localStream(version.id) == nil, localStream(track.id) != nil { return track }
         _ = queue.replace(where: { $0.id == track.id }, with: version)
         return version

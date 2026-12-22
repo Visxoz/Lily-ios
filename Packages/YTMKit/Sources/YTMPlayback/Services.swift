@@ -13,6 +13,7 @@ protocol MusicService: Sendable {
     func preparePremium() async
     func suspectPremiumPlayer() async
     func radio(videoId: String) async throws -> [Track]
+    func jamTracks(videoIds: [String]) async throws -> [Track]
     func radio(playlistId: String) async throws -> [Track]
     func tracks(of card: Card) async throws -> [Track]
     func playlistTracks(_ playlistId: String) async throws -> [Track]

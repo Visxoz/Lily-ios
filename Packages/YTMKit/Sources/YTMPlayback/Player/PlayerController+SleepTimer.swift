@@ -27,11 +27,13 @@ extension PlayerController {
         let normalised: SleepTimer? = if case .songs(let left) = timer { .songs(max(left, 1)) } else { timer }
         if sleepTimer != normalised { sleepTimer = normalised }
         scheduleSleep()
+        if wasEnding != (sleepTimer == .endOfSong), jam?.isHost == true { publishJam(at: currentTime) }
         if sleepTimer == .endOfSong {
             dropQueuedNext()
             cancelPrefetchNext()
             cancelPrefetchLyrics(except: current?.id)
             prefetcher.cancelPending(except: prefetcher.guess)
+            if let jamGuest, jamGuest.lookup == nil { cancelJamAhead(jamGuest) }
         } else if wasEnding, playback.started {
             return prefetchNext()
         }
@@ -65,7 +67,7 @@ extension PlayerController {
             // Later means the app was suspended, so paused, a Play since is the user's
             if date.timeIntervalSinceNow > -Self.sleepLateness {
                 noteStorySleepTimerFired()
-                if isPlaying { setPaused(true) }
+                if isPlaying || jam != nil { setPaused(true, user: jam == nil) }
             }
             // After the pause, so the engine's already silenced when the level comes back
             if audio.fade != 1 { audio.fade = 1 }
@@ -80,9 +82,9 @@ extension PlayerController {
         return share * share
     }
 
-    /// Play or a skip mid-fade means they're awake, so the timer goes and the level comes back
+    /// Play or a skip mid-fade means they're awake, so the timer goes and the level comes back. A Jam guest's doesn't
     func wakeFromSleepFade() {
-        guard !isPlayingStorySoundtrack else { return }
+        guard !isPlayingStorySoundtrack, jamLink?.applyingGuestControl != true else { return }
         if audio.fade < 1 { setSleepTimer(nil) }
     }
 
@@ -94,11 +96,14 @@ extension PlayerController {
 
     /// Moves on, or stops on the timer's last song as at the queue's end
     func songEnded() {
+        guard jamGuest == nil || playback.started else { return }
         guard !isPlayingStorySoundtrack, sleepTimer == .endOfSong else {
             countSleepSong()
             return next(user: false)
         }
         sleepTimer = nil
+        if jam?.isHost == false { return setPaused(true, user: false) }
+        noteJamPause(true, user: false)
         stop()
     }
 

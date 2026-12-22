@@ -9,7 +9,7 @@ extension PlayerControllerTests {
         let rig = Rig()
         var queue = Queue<Track>(seed: 1)
         queue.set(items: (0..<SessionSnapshot.limit).map { song(String($0)) }, start: 12, shuffle: false)
-        queue.mark(recommended: [15], queued: [13])
+        queue.mark(recommended: [15], queued: [13], suggested: [14])
         var session = try #require(SessionSnapshot(queue, position: 42, duration: 200))
         if withStream {
             session.stream = .init(stream: FakeMusic.stream("12"), resolved: .now.addingTimeInterval(-60), quality: .high)
@@ -25,7 +25,7 @@ extension PlayerControllerTests {
         rig.player.seek(to: 75)
         rig.player.persistSession()
         let moved = try #require(await SessionSnapshot.load(from: rig.store))
-        #expect(moved.position == 75)
+        #expect(moved.position == 75 && moved.suggested == [14])
         #expect((moved.stream != nil) == withStream)
         rig.player.playNext(songs("next"))
         rig.player.persistSession()
@@ -63,11 +63,12 @@ extension PlayerControllerTests {
         queue.set(items: songs("a", "b"), start: 0, shuffle: false)
         var session = try #require(SessionSnapshot(queue, position: 42, duration: 200))
         session.recommended = [1, 1, 2]
+        session.suggested = [-1, 1]
         rig.store.save(session, to: .session)
         await rig.player.start()
         rig.player.persistSession()
         let written = try #require(await SessionSnapshot.load(from: rig.store))
-        #expect(written.recommended == [1])
+        #expect(written.recommended == [1] && written.suggested == [1])
     }
 
     @Test func savesAndRestoresTheSessionPaused() async throws {
@@ -282,7 +283,7 @@ extension PlayerControllerTests {
         #expect(rig.player.queue.revision == 2 && rig.player.queue.count == 3)
         rig.player.persistSession()
 
-        // Replay Story creates a fresh queue and sets candidates (revision 1)
+        // Replay Story calls takeOverQueue() (fresh Queue) and sets candidates (revision 1)
         #expect(rig.player.beginStorySoundtrack(songs("s1", "s2")))
         await rig.settle()
         #expect(rig.player.isPlayingStorySoundtrack)

@@ -11,7 +11,7 @@ extension PlayerController {
     }
 
     var mayGuess: Bool {
-        mayFetchAhead && downloads.lyrics.onScreen
+        jamGuest == nil && mayFetchAhead && downloads.lyrics.onScreen
     }
 
     /// Revisit optional requests whenever the network or power mode changes
@@ -34,6 +34,7 @@ extension PlayerController {
                 markers = .empty
             }
         }
+        if let jamGuest, jamGuest.lookup == nil { cancelJamAhead(jamGuest) }
         if let guess = prefetcher.guess { dropGuess(guess) }
     }
 

@@ -252,7 +252,8 @@ extension AppModel {
     }
 
     func saveQueueAsPlaylist() {
-        savePlaylist { [player] in await player.saveQueueAsPlaylist() }
+        guard let queue = player.queuePlaylist else { return }
+        savePlaylist { [player] in await player.saveQueueAsPlaylist(queue) }
     }
 
     func insertCreatedPlaylist(_ card: Card) {

@@ -25,7 +25,7 @@ extension PlayerController {
             position: sessionPosition > 0 ? sessionPosition : playback.heldPosition,
             duration: playback.duration,
             wasPlaying: isPlaying,
-            wasPlayRecorded: playback.started || playback.playRecorded == playback.generation,
+            wasPlayRecorded: playback.started && playback.recordOnResume != playback.generation || playback.playRecorded == playback.generation,
             loopStart: loopStart,
             loopEnd: loopEnd,
             smart: smart,

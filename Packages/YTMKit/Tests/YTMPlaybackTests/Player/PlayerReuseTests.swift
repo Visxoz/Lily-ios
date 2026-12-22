@@ -304,7 +304,8 @@ struct PlayerReuseTests {
         var later = song("b")
         later.thumbnail = "https://i.ytimg.com/vi/b/sddefault.jpg"
         rig.player.play([song("a"), later])
-        let card = try #require(await rig.player.saveQueueAsPlaylist())
+        let source = try #require(rig.player.queuePlaylist)
+        let card = try #require(await rig.player.saveQueueAsPlaylist(source))
         #expect(card.kind == .playlist && card.id == "PL1" && card.title.hasPrefix("Queue "))
         #expect(card.subtitle == "Playlist • 2 songs")
         #expect(card.thumbnail == later.thumbnail, "the first queued song with artwork")

@@ -69,7 +69,7 @@ extension PlayerController {
 
     /// Music videos and episodes alone, as song versions and files have other timings
     func segmentCategories(for track: Track) -> Set<SegmentCategory> {
-        guard track.isVideo || track.isEpisode, !track.isUpload else { return [] }
+        guard jamGuest == nil, track.isVideo || track.isEpisode, !track.isUpload else { return [] }
         return settings.value.skipSegments.filter { $0.forEpisodes == track.isEpisode }
     }
 
@@ -183,7 +183,7 @@ extension PlayerController {
         skipping.timer?.cancel()
         skipping.timer = nil
         // A loop over a part would only jump out of it
-        guard isAdvancing, loop == nil, let segment = segments.first(where: { position < min($0.start + Self.segmentReach, $0.end) && !skipping.passed.contains($0.start) })
+        guard jamGuest == nil, isAdvancing, loop == nil, let segment = segments.first(where: { position < min($0.start + Self.segmentReach, $0.end) && !skipping.passed.contains($0.start) })
         else { return }
         let speed = max(audio.speed, 0.1)
         let wait = (segment.start - position) / speed
@@ -207,7 +207,7 @@ extension PlayerController {
 
     /// Back to the part's start, only while the same showing plays
     public func undoSkip(_ skipped: SkippedSegment) {
-        guard let undo = skipped.undo, undo.presentation == presentations else { return }
+        guard jamGuest == nil, let undo = skipped.undo, undo.presentation == presentations else { return }
         move(to: undo.start)
     }
 }

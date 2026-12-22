@@ -173,7 +173,7 @@ extension Downloads {
         else { return }
         lyrics.loadingGeneration += 1
         let generation = lyrics.loadingGeneration
-        let (picked, fetch) = player.lyricsFetch(for: song)
+        let (picked, fetch) = player.lyricsFetch(for: song, forDownload: true)
         lyrics.loading = Task { [weak self] in
             let result = await Result { try await fetch() }
             guard let self, lyrics.loadingGeneration == generation else { return }
