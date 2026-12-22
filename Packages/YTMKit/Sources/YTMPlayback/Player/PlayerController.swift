@@ -917,4 +917,10 @@ public struct Seek: Equatable, Sendable {
     public let count: Int
     /// In seconds.
     public let to: Double
+    /// Left out of `==`
+    public let at = ContinuousClock.now
+
+    public static func == (lhs: Seek, rhs: Seek) -> Bool {
+        lhs.count == rhs.count && lhs.to == rhs.to
+    }
 }

@@ -293,6 +293,17 @@ struct PlayerControllerTests {
         #expect(rig.audio.seeks.suffix(2) == [30, 30])
     }
 
+    @Test func aSeekKeepsWhenItWasMade() async {
+        let rig = await started().play(songs("a"))
+        rig.player.setPaused(true)
+        let before = ContinuousClock.now
+        rig.player.seek(to: 30)
+        let after = ContinuousClock.now
+        let seek = rig.player.lastSeek
+        #expect(before <= seek.at && seek.at <= after)
+        #expect(rig.player.currentTime == 30, "there while paused, so nothing has to hold the place for long")
+    }
+
     @Test func aQueueEditDropsTheQueuedSongNoLongerNext() async throws {
         let rig = await started().play(songs("a", "b", "c"))
         await rig.tick(at: 190)
@@ -704,17 +715,6 @@ struct PlayerControllerTests {
         #expect(rig.history.history.tracks.map(\.id) == ["a"])
     }
 
-    @Test func normalisationChangesTheSongPlayingAndKeepsTheOneQueued() async throws {
-        let rig = await started().play([song("a", album: "x", number: 1), song("b", album: "x", number: 2)])
-        #expect(rig.audio.normalise == 1)
-        await rig.tick(at: 186)
-        let queued = try #require(rig.audio.next)
-        rig.settings.value.normalise = .off
-        rig.player.apply(rig.settings.value)
-        #expect(rig.audio.normalise == nil, "the engine applies it to what plays now")
-        #expect(rig.audio.next?.id == queued.id, "the next song stays queued")
-        rig.settings.value.normalise = .quiet
-        rig.player.apply(rig.settings.value)
     @Test func aMediaServicesResetWhilePausedStaysPaused() async throws {
         let rig = await started().play(songs("a", "b"))
         rig.audio.currentTime = 42
@@ -750,6 +750,17 @@ struct PlayerControllerTests {
         #expect(rig.player.isPlaying != afterNext && rig.audio.played.last?.paused == afterNext)
     }
 
+    @Test func normalisationChangesTheSongPlayingAndKeepsTheOneQueued() async throws {
+        let rig = await started().play([song("a", album: "x", number: 1), song("b", album: "x", number: 2)])
+        #expect(rig.audio.normalise == 1)
+        await rig.tick(at: 186)
+        let queued = try #require(rig.audio.next)
+        rig.settings.value.normalise = .off
+        rig.player.apply(rig.settings.value)
+        #expect(rig.audio.normalise == nil, "the engine applies it to what plays now")
+        #expect(rig.audio.next?.id == queued.id, "the next song stays queued")
+        rig.settings.value.normalise = .quiet
+        rig.player.apply(rig.settings.value)
         #expect(rig.audio.normalise == 0.5, "6 dB under Normal")
     }
 

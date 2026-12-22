@@ -216,7 +216,7 @@ extension EnvironmentValues {
     @Entry var offPage = false
 }
 
-/// Holds a seek target briefly while playing so async engine lag never snaps lyrics or playheads backwards
+/// Holds a seek target for up to a second after the seek so async engine lag never snaps lyrics or playheads backwards
 final class SeekHold {
     private var seenCount: Int?
     private var seenPresentation: Int?
@@ -226,18 +226,13 @@ final class SeekHold {
     func record(seek: Seek, presentation: Int) {
         seenPresentation = presentation
         seenCount = seek.count
-        held = (seek.to, .now)
+        held = (seek.to, seek.at)
     }
 
     func reset(for player: PlayerController) {
         seenPresentation = player.presentations
         seenCount = player.lastSeek.count
         held = nil
-    }
-
-    /// Gives the seek target a fresh grace window when resuming from a paused seek
-    func resumed() {
-        if let pending = held { held = (pending.to, .now) }
     }
 
     func time(for player: PlayerController) -> Double {
@@ -256,11 +251,9 @@ final class SeekHold {
         }
         if seek.count != seenCount {
             seenCount = seek.count
-            held = (seek.to, .now)
+            held = (seek.to, seek.at)
         }
         guard let pending = held else { return now }
-        // While paused the engine clock may never catch up until playback resumes
-        guard player.isPlaying else { return pending.to }
         if abs(now - pending.to) < 0.25 || ContinuousClock.now - pending.at > .seconds(1) {
             held = nil
             return now
@@ -297,9 +290,6 @@ struct Playhead<Content: View>: View {
         .onChange(of: player.lastSeek) { _, seek in
             hold.record(seek: seek, presentation: player.presentations)
             if !offPage && !isBackgrounded { seekTick += 1 }
-        }
-        .onChange(of: player.isPlaying) { _, playing in
-            if playing { hold.resumed() }
         }
         .onChange(of: player.presentations) { hold.reset(for: player) }
     }

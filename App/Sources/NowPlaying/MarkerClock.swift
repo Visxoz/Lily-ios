@@ -88,9 +88,6 @@ struct MarkerClock: View {
                 seekHold.record(seek: seek, presentation: player.presentations)
                 if !hidden { changed(rows.index(at: seek.to)) }
             }
-            .onChange(of: player.isPlaying) { _, playing in
-                if playing { seekHold.resumed() }
-            }
             .onChange(of: player.presentations) { seekHold.reset(for: player) }
             .task(id: key) {
                 // Coming back after a pause on the Lock Screen needs one fresh position.
