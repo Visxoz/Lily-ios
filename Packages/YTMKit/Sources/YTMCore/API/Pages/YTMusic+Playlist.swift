@@ -3,7 +3,7 @@ import Foundation
 /// A playlist's first IDs and song count, which differ once its songs do. A change past the first batch shows by the count alone
 public struct PlaylistStamp: Codable, Equatable, Sendable {
     let ids: [String]
-    let count: Int?
+    public let count: Int?
 
     public init(ids: [String], count: Int?) {
         self.ids = ids
@@ -44,8 +44,9 @@ extension YTMusic {
 
     func playlistTracks(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> [Track] {
         let locale = locale ?? innerTube.currentLocale()
+        let strict = await isStrict(whole && asOwner)
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
-            id, asOwner: asOwner, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
+            id, asOwner: asOwner, strict: strict, fieldMask: FieldMasks.playlistTracks(authenticated:), locale: locale
         ))
         var seen = Set<String>()
         var (tracks, fetched) = Renderers.playlistRows(shelf["contents"].elements, language: locale.hl, seen: &seen)
@@ -54,7 +55,7 @@ extension YTMusic {
         while let current = token, fetched < limit, followed.insert(current).inserted {
             let before = seen.count
             guard let batch = try await playlistBatch(
-                after: current, asOwner: asOwner, locale: locale, seen: &seen
+                after: current, asOwner: asOwner, strict: strict, locale: locale, seen: &seen
             ) else {
                 if whole { throw YTMError(.network, String(localized: "The whole playlist couldn't be loaded.")) }
                 break
@@ -71,8 +72,9 @@ extension YTMusic {
     /// Reads only video IDs from a playlist so `addMissing` avoids pulling titles, thumbnails and artist runs
     func playlistVideoIds(_ id: String, limit: Int, asOwner: Bool, whole: Bool = false, locale: ContentLocale? = nil) async throws -> Set<String> {
         let locale = locale ?? innerTube.currentLocale()
+        let strict = await isStrict(whole && asOwner)
         let shelf = Renderers.trackShelf(in: try await playlistResponse(
-            id, asOwner: asOwner, fieldMask: FieldMasks.videoIdsOnly(authenticated:), locale: locale
+            id, asOwner: asOwner, strict: strict, fieldMask: FieldMasks.videoIdsOnly(authenticated:), locale: locale
         ))
         var seen = Set<String>()
         let first = Renderers.playlistVideoIds(shelf["contents"].elements, seen: &seen)
@@ -83,7 +85,7 @@ extension YTMusic {
         while let current = token, fetched < limit, followed.insert(current).inserted {
             let response: JSON
             do {
-                response = try await asAccount(asOwner) {
+                response = try await asAccount(asOwner, strict: strict) {
                     try await self.sharedBatch(
                         current, authenticated: $0, fieldMask: FieldMasks.videoIdsContinuation(authenticated: $0), locale: locale
                     )
@@ -108,7 +110,7 @@ extension YTMusic {
     @concurrent
     public func playlistStamp(_ id: String) async throws -> PlaylistStamp {
         let response = try await playlistResponse(
-            id, asOwner: true, fieldMask: FieldMasks.playlistStamp(authenticated:), locale: innerTube.currentLocale()
+            id, asOwner: true, strict: await auth.isSignedIn, fieldMask: FieldMasks.playlistStamp(authenticated:), locale: innerTube.currentLocale()
         )
         guard let stamp = Renderers.playlistStamp(response) else {
             throw YTMError(.notFound, String(localized: "This playlist isn't available."))
@@ -117,12 +119,12 @@ extension YTMusic {
     }
 
     func playlistBatch(
-        after token: String, asOwner: Bool, entries: Bool = false, includeDeleteMenu: Bool = false,
+        after token: String, asOwner: Bool, strict: Bool = false, entries: Bool = false, includeDeleteMenu: Bool = false,
         locale: ContentLocale? = nil, seen: inout Set<String>
     ) async throws -> (tracks: [Track], fetched: Int, next: String?)? {
         do {
             let locale = locale ?? innerTube.currentLocale()
-            let response = try await asAccount(asOwner) {
+            let response = try await asAccount(asOwner, strict: strict) {
                 let mask = FieldMasks.playlistContinuation(authenticated: $0, includeDeleteMenu: includeDeleteMenu)
                 return try await self.sharedBatch(token, authenticated: $0, fieldMask: mask, locale: locale)
             }.response
@@ -135,25 +137,38 @@ extension YTMusic {
         }
     }
 
+    /// Whether a whole read has an account to hold to; one begun signed out reads the public list
+    private func isStrict(_ whole: Bool) async -> Bool {
+        guard whole else { return false }
+        return await auth.isSignedIn
+    }
+
     private func playlistResponse(
-        _ id: String, asOwner: Bool, fieldMask: (Bool) -> String, locale: ContentLocale
+        _ id: String, asOwner: Bool, strict: Bool = false, fieldMask: (Bool) -> String, locale: ContentLocale
     ) async throws -> JSON {
-        try await asAccount(asOwner) {
+        try await asAccount(asOwner, strict: strict) {
             try await self.innerTube.browse("VL" + id, authenticated: $0, fieldMask: fieldMask($0), locale: locale)
         }.response
     }
 
     /// With `asOwner`, asks as the account, then signed out should that fail, so a stale cookie still opens public
     /// pages; the first failure is reported. `signedIn` says whether the answer really was the account's.
-    func asAccount(_ asOwner: Bool, _ request: (Bool) async throws -> JSON) async throws -> (response: JSON, signedIn: Bool) {
+    /// `strict` takes no answer but the account's, as YouTube leaves songs out of a signed-out one
+    func asAccount(
+        _ asOwner: Bool, strict: Bool = false, _ request: (Bool) async throws -> JSON
+    ) async throws -> (response: JSON, signedIn: Bool) {
         guard asOwner else { return (try await request(false), false) }
         let signedIn = await auth.isSignedIn
         do {
             let response = try await request(signedIn)
-            return (response, signedIn && !Renderers.answeredSignedOut(response))
+            let answered = signedIn && !Renderers.answeredSignedOut(response)
+            guard answered || !strict else {
+                throw YTMError(.notSignedIn, String(localized: "The whole playlist couldn't be loaded."))
+            }
+            return (response, answered)
         } catch {
             try Task.checkCancellation()
-            guard !(error is CancellationError), (error as? YTMError)?.kind != .network, signedIn else { throw error }
+            guard !(error is CancellationError), (error as? YTMError)?.kind != .network, signedIn, !strict else { throw error }
             let signedOut = try? await request(false)
             try Task.checkCancellation()
             guard let signedOut else { throw error }

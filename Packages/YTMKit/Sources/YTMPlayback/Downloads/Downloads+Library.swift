@@ -36,12 +36,19 @@ extension Downloads {
         return .downloading((Double(tally.done) + partial) / Double(tally.count))
     }
 
+    /// Nil for another account's list, which downloading this one's then replaces
+    private func collection(of route: Route) -> DownloadedCollection? {
+        guard let held = index.collections.first(where: { $0.route == route }) else { return nil }
+        // The account is read only for a list with an owner, so other lists' views don't follow every setting
+        return held.owner != nil && held.isAnother(than: settings.value.account) ? nil : held
+    }
+
     /// Worked out once per change to the index or failed songs rather than at every step of a download.
     /// Reading `revision` keeps views showing it observing those changes even when the tally is kept.
     private func tally(of route: Route) -> CollectionTally? {
         if tallies.revision != revision { tallies = (revision, [:]) }
+        guard let tracks = collection(of: route)?.tracks else { return nil }
         if let tally = tallies.byRoute[route] { return tally }
-        guard let tracks = index.collections.first(where: { $0.route == route })?.tracks else { return nil }
         var ids = Set<String>()
         ids.reserveCapacity(tracks.count)
         var (done, failedCount) = (0, 0)
@@ -61,6 +68,7 @@ extension Downloads {
     /// A playlist page shows its songs a batch at a time, so only the batches still to come are asked for.
     public func download(_ page: Page, from route: Route) async {
         guard let header = page.header, Self.isDownloadable(route), state(of: route) == .none else { return }
+        let account = settings.value.account
         let tracks: [Track]? = if page.more == nil {
             page.headerTracks
         } else if case .tracks? = page.more, !page.headerTracks.isEmpty {
@@ -68,12 +76,14 @@ extension Downloads {
         } else {
             await fetchTracks(of: route)
         }
-        add(route, title: header.title, subtitle: header.subtitle, thumbnail: header.thumbnail, tracks: tracks)
+        add(route, title: header.title, subtitle: header.subtitle, thumbnail: header.thumbnail, tracks: tracks, for: account)
     }
 
     public func download(_ card: Card) async {
         guard let route = card.route, Self.isDownloadable(route), state(of: route) == .none else { return }
-        add(route, title: card.title, subtitle: card.subtitle, thumbnail: card.thumbnail, tracks: await fetchTracks(of: route))
+        let account = settings.value.account
+        let tracks = await fetchTracks(of: route)
+        add(route, title: card.title, subtitle: card.subtitle, thumbnail: card.thumbnail, tracks: tracks, for: account)
     }
 
     public func remove(_ route: Route) {
@@ -84,6 +94,16 @@ extension Downloads {
         }
         changed()
         pruneDueArtwork()
+    }
+
+    /// Keeps an account's lists its own once its handle changes
+    public func accountRenamed(from old: Account, to new: Account) {
+        guard !Settings.same(old, new) else { return }
+        let renamed = index.collections.indices.filter { index.collections[$0].owner != nil && !index.collections[$0].isAnother(than: old) }
+        // None before the index loads, which an empty one mustn't replace
+        guard !renamed.isEmpty else { return }
+        for at in renamed { index.collections[at].owner = new }
+        saveNow()
     }
 
     /// Keeps a downloaded Liked music in step with likes straight away, rather than at the next sync.
@@ -117,7 +137,8 @@ extension Downloads {
 
     /// Brings a downloaded playlist in step with an edit made in Lily, with nothing to load
     private func edit(_ route: Route, _ change: (inout [Track]) -> Void) {
-        guard let at = index.collections.firstIndex(where: { $0.route == route }) else { return }
+        guard let at = index.collections.firstIndex(where: { $0.route == route }),
+              index.collections[at].syncs(for: settings.value.account) else { return }
         var collection = index.collections[at]
         change(&collection.tracks)
         collectionsEdited[route] = .now
@@ -130,7 +151,7 @@ extension Downloads {
     /// Nil when nothing is downloaded or on its way. Kept until the index, failed songs or the network
     /// change. A download finishing only changes the order of the newest songs.
     public var page: Page? {
-        let key = PageKey(revision: revision, canDownload: canDownload, online: online)
+        let key = PageKey(revision: revision, canDownload: canDownload, online: online, account: settings.value.account)
         if let builtPage, builtPage.key == key { return builtPage.page }
         let page = buildPage()
         builtPage = (key, page)
@@ -155,12 +176,14 @@ extension Downloads {
             }
         }
         let songs = held.isEmpty ? downloads.tracks : downloads.tracks + held
+        let account = settings.value.account
+        let cards = index.collections.compactMap { $0.isAnother(than: account) ? nil : $0.card }
         // Downloaded songs first, so the header's Play and Shuffle play only what is on the phone.
         let sections = [
             Section.tracks(Self.songsTitle, songs, mode: .section),
             Section.tracks(status(coming.count), coming, mode: .section),
             Section.tracks(Self.failedTitle, failedTracks, mode: .section),
-            Section.cards(String(localized: "Albums and playlists"), index.collections.compactMap(\.card), layout: .grid),
+            Section.cards(String(localized: "Albums and playlists"), cards, layout: .grid),
             Section.tracks(Self.savedTitle, played, mode: .section),
         ].compactMap(\.self)
         let meta = isEmpty ? "" : "\(Formatting.songs(songs.count)) • \(Formatting.fileSize(bytes(with: held)))"
@@ -170,7 +193,7 @@ extension Downloads {
     /// A downloaded album or playlist as the phone holds it, for when YouTube can't be reached.
     public func page(for route: Route) -> Page? {
         _ = revision
-        guard let collection = index.collections.first(where: { $0.route == route }) else { return nil }
+        guard let collection = collection(of: route) else { return nil }
         let tracks = collection.tracks.filter { index.songs[$0.id] != nil || files.holds($0.id) }
         guard !tracks.isEmpty else { return nil }
         let album = if case .album = route { true } else { false }
@@ -204,9 +227,10 @@ extension Downloads {
         let checking = checksPlaylists
         checksPlaylists = false
         collectionsEdited = collectionsEdited.filter { $0.value.duration(to: .now) < Self.editSettles }
+        let account = settings.value.account
         let syncing = index.collections.compactMap { collection -> CollectionSync? in
             let route = collection.route
-            guard collectionsEdited[route] == nil else { return nil }
+            guard collectionsEdited[route] == nil, collection.syncs(for: account) else { return nil }
             let due = Self.isSyncable(route) && Self.isDue(syncDate(of: route))
             return due || checking && Self.isChecked(route) ? CollectionSync(held: collection, due: due) : nil
         }
@@ -223,8 +247,10 @@ extension Downloads {
     /// Only a full, non-empty answer replaces a list, so a bad connection never loses a download.
     /// Returns true if the smart settings changed meanwhile, so the picks are due again.
     private func refresh(_ syncing: [CollectionSync]) async -> Bool {
+        let account = settings.value.account
         let fetched = await Self.fetchChanged(syncing, using: music)
-        guard !Task.isCancelled else {
+        // Another account's answer never lands in this one's lists
+        guard !Task.isCancelled, Settings.same(account, settings.value.account) else {
             checksPlaylists = true
             return false
         }
@@ -249,7 +275,13 @@ extension Downloads {
                     continue
                 }
                 var synced = index.collections[at]
-                (synced.tracks, synced.stamp) = (tracks, stamp)
+                if loaded {
+                    synced.sync(tracks, stamp: stamp, songs: index.songs)
+                } else {
+                    // The same songs as counted, so none were unlisted
+                    (synced.stamp, synced.unlisted) = (stamp, synced.unlisted ?? 0)
+                }
+                if route.isPerAccount { synced.owner = account }
                 if index.collections[at] != synced { index.collections[at] = synced }
                 if loaded { collectionSynced[route] = .now }
                 anySynced = true
@@ -328,14 +360,18 @@ extension Downloads {
         return picks
     }
 
-    private func add(_ route: Route, title: String, subtitle: String, thumbnail: String?, tracks: [Track]?) {
-        guard let tracks else { return }
+    private func add(_ route: Route, title: String, subtitle: String, thumbnail: String?, tracks: [Track]?, for account: Account?) {
+        // Switched as it loaded, so it mustn't replace the new account's
+        guard let tracks, !route.isPerAccount || account == nil || Settings.same(account, settings.value.account) else { return }
         guard !tracks.isEmpty else {
             toasts.yield(String(localized: "Nothing to download here"))
             return
         }
         index.collections.removeAll { $0.route == route }
-        index.collections.insert(DownloadedCollection(route: route, title: title, subtitle: subtitle, thumbnail: thumbnail, tracks: tracks), at: 0)
+        let owner = route.isPerAccount ? account : nil
+        index.collections.insert(
+            DownloadedCollection(route: route, title: title, subtitle: subtitle, thumbnail: thumbnail, tracks: tracks, owner: owner), at: 0
+        )
         if Self.isSyncable(route) {
             collectionSynced[route] = .now
             saveCollectionSync()

@@ -488,6 +488,12 @@ import YTMCore
 
     func settingsChanged(from old: Settings, to new: Settings) {
         if old.downloadOnWiFiOnly != new.downloadOnWiFiOnly { networkChanged() }
+        if !Settings.same(old.account, new.account) {
+            refreshing?.cancel()
+            refreshing = nil
+            if new.account != nil { checksPlaylists = true }
+            refreshIfDue()
+        }
         if old.smartDownloads != new.smartDownloads || old.smartDownloadCount != new.smartDownloadCount {
             var next = indexStorage
             next.smartRefreshed = nil

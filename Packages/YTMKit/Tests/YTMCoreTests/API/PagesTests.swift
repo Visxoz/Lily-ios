@@ -375,6 +375,23 @@ let artistFixture = #"""
             }
         }
         #expect(networkFlags == [true], "network failure does not fall back to signed out")
+
+        // A whole read takes only the account's own answer
+        var strictFlags: [Bool] = []
+        let refused = await #expect(throws: YTMError.self) {
+            _ = try await signedInAPI.asAccount(true, strict: true) { authenticated in
+                strictFlags.append(authenticated)
+                throw YTMError(.refused, "stale cookie")
+            }
+        }
+        #expect(refused?.kind == .refused && strictFlags == [true], "no signed-out retry")
+        let signedOutAnswer = try json(#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]}}"#)
+        let left = await #expect(throws: YTMError.self) {
+            _ = try await signedInAPI.asAccount(true, strict: true) { _ in signedOutAnswer }
+        }
+        #expect(left?.kind == .notSignedIn)
+        let page = try await signedInAPI.asAccount(true) { _ in signedOutAnswer }
+        #expect(!page.signedIn, "a page still opens")
         await signedInAuth.signOut()
     }
 

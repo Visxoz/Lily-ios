@@ -336,8 +336,9 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     /// By handle, as two accounts of one person may share a name; by name only between accounts without channels.
-    private static func same(_ a: Account, _ b: Account) -> Bool {
-        a.handle == nil && b.handle == nil ? a.name == b.name : a.handle == b.handle
+    public static func same(_ a: Account?, _ b: Account?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.handle == nil && b.handle == nil ? a.name == b.name : a.handle == b.handle
     }
 
     public init(from decoder: any Decoder) throws {
@@ -502,12 +503,12 @@ public struct Settings: Codable, Equatable, Sendable {
         try !decoder.container(keyedBy: CodingKeys.self).allKeys.isEmpty
     }
 
-    /// Older versions' six bands interpolated in log frequency onto the ten, to the whole dB the sliders step in so
     /// The sliders' range, as a backup's huge gains would overflow to infinity, which JSON can't save
     private static func inRange(_ gains: [Float]) -> [Float] {
         gains.map { min(max($0, -12), 12) }
     }
 
+    /// Older versions' six bands interpolated in log frequency onto the ten, to the whole dB the sliders step in so
     /// old presets land on the new ones, nil for any other count
     static func equaliserGains(_ gains: [Float]) -> [Float]? {
         let gains = inRange(gains)

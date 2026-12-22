@@ -507,6 +507,86 @@ struct DownloadsTests {
         #expect(downloads.index.collections[0].tracks.map(\.id) == ["a", "b"], "the older answer is dropped")
     }
 
+    @Test func aSongYouTubeGreysOutStaysButOneRemovedGoes() {
+        func list(_ tracks: [Track]) -> DownloadedCollection {
+            DownloadedCollection(route: .playlist("PL"), title: "", subtitle: "", thumbnail: nil, tracks: tracks)
+        }
+        let onPhone = ["a": downloaded(song("a")), "b": downloaded(song("b")), "c": downloaded(song("c"))]
+        var held = list(songs("a", "b", "c"))
+        held.sync(songs("a", "b", "c"), stamp: PlaylistStamp(ids: ["a", "b", "c"], count: 3), songs: onPhone)
+        for sync in 1...2 {
+            held.sync(songs("a", "c"), stamp: PlaylistStamp(ids: ["a", "c"], count: 3), songs: onPhone)
+            #expect(held.tracks.map(\.id) == ["a", "c", "b"], "b is still counted, sync \(sync)")
+        }
+        held.sync(songs("a"), stamp: nil, songs: onPhone)
+        #expect(held.tracks.map(\.id) == ["a", "b"], "without a count, nothing more is kept")
+        held.sync(songs("a", "c"), stamp: PlaylistStamp(ids: ["a", "c"], count: 3), songs: onPhone)
+        held.sync(songs("a"), stamp: PlaylistStamp(ids: ["a"], count: 2), songs: onPhone)
+        #expect(held.tracks.map(\.id) == ["a", "b"], "c was removed, and b's place in the count doesn't save it")
+        held.sync(songs("a"), stamp: PlaylistStamp(ids: ["a"], count: 1), songs: onPhone)
+        #expect(held.tracks.map(\.id) == ["a"], "b was removed too")
+
+        var back = list(songs("a", "b", "c"))
+        for answer in [songs("a", "b", "c"), songs("a", "c"), songs("a", "b")] {
+            back.sync(answer, stamp: PlaylistStamp(ids: answer.map(\.id), count: 3), songs: onPhone)
+        }
+        #expect(back.tracks.map(\.id) == ["a", "b", "c"], "b came back as c greyed out")
+
+        var first = list(songs("a", "b"))
+        first.sync(songs("a"), stamp: PlaylistStamp(ids: ["a"], count: 3), songs: onPhone)
+        #expect(first.tracks.map(\.id) == ["a"], "nothing says the first load's uncounted songs are the one gone")
+
+        var short = list(songs("a", "b", "d"))
+        short.sync(songs("a", "b", "d"), stamp: PlaylistStamp(ids: ["a", "b", "d"], count: 3), songs: onPhone)
+        short.sync(songs("a"), stamp: PlaylistStamp(ids: ["a"], count: 3), songs: onPhone)
+        #expect(short.tracks.map(\.id) == ["a", "b"], "d never downloaded, so it isn't waited for")
+    }
+
+    @Test func likedMusicStaysWithTheAccountItCameFrom() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let (mine, theirs) = (Account(name: "Same", handle: "@mine"), Account(name: "Same", handle: "@theirs"))
+        func sync(as account: Account?, finding liked: [Track]) async -> [String] {
+            rig.music.set { $0.radios["LM"] = liked }
+            rig.settings.value.account = account
+            downloads.checksPlaylists = true
+            downloads.refreshIfDue()
+            while let refresh = downloads.refreshing { await refresh.value }
+            return downloads.index.collections[0].tracks.map(\.id)
+        }
+        // Saved before downloads had an owner
+        downloads.index.collections = [
+            DownloadedCollection(route: .likedSongs, title: "", subtitle: "", thumbnail: nil, tracks: songs("a", "b")),
+        ]
+        downloads.collectionSynced[.likedSongs] = .now
+        #expect(await sync(as: nil, finding: songs("x", "y")) == ["a", "b"], "signed out, nobody takes it over")
+        #expect(await sync(as: mine, finding: songs("c", "a", "b")) == ["c", "a", "b"])
+        #expect(downloads.index.collections[0].owner == mine)
+
+        for account in [theirs, nil] {
+            #expect(await sync(as: account, finding: songs("x", "a", "b")) == ["c", "a", "b"])
+            downloads.rated(song("x"), .like)
+            #expect(downloads.index.collections[0].tracks.map(\.id) == ["c", "a", "b"], "nor do their likes land in it")
+        }
+        #expect(downloads.state(of: .likedSongs) != .none, "signed out, it's still on the phone")
+        rig.settings.value.account = theirs
+        #expect(downloads.state(of: .likedSongs) == .none, "they can download their own")
+        #expect(await sync(as: mine, finding: songs("d", "c", "a", "b")) == ["d", "c", "a", "b"], "in step again once back")
+        let renamed = Account(name: "Same", handle: "@renamed")
+        downloads.accountRenamed(from: mine, to: renamed)
+        rig.settings.value.account = renamed
+        #expect(downloads.index.collections[0].owner == renamed, "a new handle is no switch")
+        downloads.rated(song("e"), .like)
+        #expect(downloads.index.collections[0].tracks.first?.id == "e")
+
+        #expect(downloads.page?.sections.count == 2, "songs, and the list")
+        rig.settings.value.account = theirs
+        #expect(downloads.page?.sections.count == 1, "another account's list isn't shown")
+        rig.music.set { $0.radios["LM"] = songs("x") }
+        await downloads.download(Card(kind: .playlist, id: "LM", title: "Liked music"))
+        #expect(downloads.index.collections.map(\.owner) == [theirs] && downloads.index.collections[0].tracks.map(\.id) == ["x"])
+    }
+
     @Test func downloadingAPartlyLoadedPageContinuesWithoutRefetchingBatchOne() async {
         let rig = await started()
         rig.music.set { $0.playlistBatches["PL"] = [songs("a", "b"), songs("c", "d")] }

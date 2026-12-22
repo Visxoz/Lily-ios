@@ -31,6 +31,7 @@ struct PageKey: Equatable {
     var revision: Int
     var canDownload: Bool
     var online: Bool?
+    var account: Account?
 }
 
 /// Only dates and positions need sorting. Replacing the index invalidates this snapshot and its wanted positions.
@@ -153,6 +154,12 @@ struct DownloadedCollection: Codable, Equatable, Sendable {
     var tracks: [Track]
     /// YouTube's as `tracks` loaded, nil once edited here
     var stamp: PlaylistStamp?
+    /// Whose list a per-account route is, nil in older files, which the next account to sync takes over
+    var owner: Account?
+    /// Songs in `tracks` that YouTube counts but doesn't list, as with ones it greys out
+    var kept: [String]?
+    /// How many songs YouTube counted but didn't list at the last whole load, on the phone or not
+    var unlisted: Int?
 
     /// Nil for any other route, which is never downloaded.
     var card: Card? {
@@ -161,5 +168,32 @@ struct DownloadedCollection: Codable, Equatable, Sendable {
         case .playlist(let id): Card(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: thumbnail)
         default: nil
         }
+    }
+
+    /// Never signed out, when nothing says whose is wanted
+    func isAnother(than account: Account?) -> Bool {
+        owner != nil && account != nil && !Settings.same(owner, account)
+    }
+
+    func syncs(for account: Account?) -> Bool {
+        !route.isPerAccount || account != nil && !isAnother(than: account)
+    }
+
+    /// Takes YouTube's list, keeping songs on the phone that it still counts but no longer lists. One really removed
+    /// leaves the count as well, so it goes
+    mutating func sync(_ answer: [Track], stamp: PlaylistStamp?, songs: [String: DownloadedSong]) {
+        let (listed, before) = (Set(answer.map(\.id)), Set(kept ?? []))
+        let missing = tracks.filter { !listed.contains($0.id) && songs[$0.id] != nil }
+        let old = missing.filter { before.contains($0.id) }
+        let new = missing.filter { !before.contains($0.id) }
+        let out = stamp?.count.map { max($0 - answer.count, 0) } ?? old.count
+        // Those already unlisted last time say nothing of a song that has only just gone, nor does a first load. A kept
+        // one listed again no longer counts among them
+        let known = (unlisted ?? out) - (before.count - old.count)
+        let stay = old.prefix(out) + new.prefix(max(out - max(old.count, known), 0))
+        tracks = answer + stay
+        kept = stay.isEmpty ? nil : stay.map(\.id)
+        if stamp?.count != nil { unlisted = out }
+        self.stamp = stamp
     }
 }

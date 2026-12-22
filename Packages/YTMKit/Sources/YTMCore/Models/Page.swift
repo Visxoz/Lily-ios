@@ -237,6 +237,11 @@ public enum Route: Codable, Hashable, Sendable {
 
     public static let likedSongs = Route.playlist(BuiltInPlaylist.likedMusic)
 
+    /// One ID that opens a different list for each account
+    public var isPerAccount: Bool {
+        self == .likedSongs || self == .playlist(BuiltInPlaylist.episodesForLater) || self == .playlist(BuiltInPlaylist.newEpisodes)
+    }
+
     /// Home itself or one of its mood chips.
     public var isHome: Bool {
         if case .homeMood = self { true } else { self == .home }

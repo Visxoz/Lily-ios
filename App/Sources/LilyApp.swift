@@ -52,6 +52,8 @@ struct LilyApp: App {
                 app.player.downloads.resume()
                 app.player.refreshAIArtistsIfDue()
                 app.reloadLockedStoresIfNeeded()
+                // Asked again if it couldn't be after a sign-in or switch, as likes and downloads go by it
+                if app.isRestored, app.account == nil { Task { await app.refreshAccount() } }
             default:
                 break
             }

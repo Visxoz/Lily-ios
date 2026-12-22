@@ -751,6 +751,8 @@ final class AppModel {
             var kept = settings.value
             kept.account = found
             kept.keepPins(for: found)
+            // A switch clears it first, so one still here is this login's
+            if let saved = kept.account { player.downloads.accountRenamed(from: saved, to: found) }
             if kept != settings.value { settings.value = kept }
             UserDefaults.standard.set(Date.now, forKey: Self.accountCheckedAtKey)
         }
