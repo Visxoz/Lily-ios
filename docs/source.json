@@ -31,6 +31,16 @@
           "height": 1180
         },
         {
+          "imageURL": "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/lyrics.jpg",
+          "width": 542,
+          "height": 1180
+        },
+        {
+          "imageURL": "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/artist.jpg",
+          "width": 542,
+          "height": 1180
+        },
+        {
           "imageURL": "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/album.jpg",
           "width": 542,
           "height": 1180
@@ -51,11 +61,6 @@
           "height": 1180
         },
         {
-          "imageURL": "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/equaliser.jpg",
-          "width": 542,
-          "height": 1180
-        },
-        {
           "imageURL": "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/home-light.jpg",
           "width": 542,
           "height": 1180
@@ -64,11 +69,12 @@
       "screenshotURLs": [
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/home.jpg",
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/nowplaying.jpg",
+        "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/lyrics.jpg",
+        "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/artist.jpg",
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/album.jpg",
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/search.jpg",
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/explore.jpg",
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/downloads.jpg",
-        "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/equaliser.jpg",
         "https://raw.githubusercontent.com/Visxoz/Lily-ios/refs/heads/main/docs/home-light.jpg"
       ],
       "appPermissions": {
