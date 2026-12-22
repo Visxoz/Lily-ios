@@ -23,6 +23,16 @@ struct SleepTimerTests {
         #expect(rig.player.sleepTimer == nil)
     }
 
+    @Test func onlyATimerInSongsEndsALoop() async {
+        let rig = await started().play(songs("a", "b"))
+        rig.player.setLoop(start: 10, end: 20)
+        rig.player.setSleepTimer(.at(.now + 600))
+        #expect(rig.player.loop == 10...20)
+        rig.player.setSleepTimer(.songs(2))
+        #expect(rig.player.loop == nil && rig.audio.loops.last == .some(nil), "a looped song never ends to be counted")
+        #expect(rig.player.sleepTimer == .songs(2))
+    }
+
     @Test func turnedOffNearTheEndTheNextSongStillQueues() async {
         let rig = await started().play(songs("a", "b"))
         rig.player.setSleepTimer(.endOfSong)
