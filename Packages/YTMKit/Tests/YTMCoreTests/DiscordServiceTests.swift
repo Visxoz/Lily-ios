@@ -620,4 +620,11 @@ enum DiscordTestHarness {
         #expect(s2.closedCodes.contains(1000))
         #expect(await service.state == .idle)
     }
+
+    @Test func liveNetworkWatcherNotifiesOnRecoveryAndInterfaceSwitch() {
+        #expect(LiveDiscordNetworkWatcher.shouldNotify(for: .init(satisfied: true, recovered: true, interfaceChanged: false)))
+        #expect(LiveDiscordNetworkWatcher.shouldNotify(for: .init(satisfied: true, recovered: false, interfaceChanged: true)))
+        #expect(!LiveDiscordNetworkWatcher.shouldNotify(for: .init(satisfied: true, recovered: false, interfaceChanged: false)))
+        #expect(!LiveDiscordNetworkWatcher.shouldNotify(for: .init(satisfied: false, recovered: false, interfaceChanged: false)))
+    }
 }
