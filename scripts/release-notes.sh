@@ -74,7 +74,7 @@ source_url=https://github.com/$repo/releases/latest/download/source.json
 # GitHub strips a store's own scheme from a link, so each button opens a page of the repo's site that holds it.
 pages=https://${(L)repo%%/*}.github.io/${repo#*/}/add
 button() {
-  printf '<a href="%s/%s.html"><img src="%s/add-%s.svg" width="230" alt="Add to %s"></a>' "$pages" "$1" "$assets" "$1" "$2"
+  printf '<a href="%s/%s.html"><picture><source media="(prefers-color-scheme: light)" srcset="%s/add-%s-light.svg"><img src="%s/add-%s.svg" width="68" alt="Add to %s"></picture></a>' "$pages" "$1" "$assets" "$1" "$assets" "$1" "$2"
 }
 
 printf '## Install\n\n**iPhone** (iOS %s or later). ' "$ios"
