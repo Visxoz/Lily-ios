@@ -8,6 +8,7 @@ struct LyricPeek: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
+    @Environment(\.offPage) private var offPage
     @State private var current: Int?
     @State private var seekHold = SeekHold()
     @State private var phone = PhoneLyrics()
@@ -16,8 +17,7 @@ struct LyricPeek: View {
         let title = PanelTab.lyricsTitle(episode: false)
         let lyrics: Lyrics? = if case .loaded(let loaded) = app.player.lyrics { loaded } else { nil }
         // Untimed lyrics have no line to follow, so the row just leads to them
-        // The phone translates only for those who read the translation in place of the line
-        let translating = app.lyricsTranslation == .only
+        let translating = app.lyricsTranslation != .off
         let made = lyrics.flatMap { phone.made(for: $0.lines) }
         let sung = lyrics?.peekLine(at: current, translations: translating ? lyrics?.translations(or: made) ?? [] : [])
         let line = lyrics.map { _ in sung ?? String(localized: title) }
@@ -48,9 +48,10 @@ struct LyricPeek: View {
                 MarkerClock(rows: .lyrics(lyrics, offset: app.player.lyricsOffset), seekHold: seekHold) { line in
                     if line != current { current = line }
                 }
+                // Not while off page, as the lyrics panel would be translating the same lines
                 .phoneLyrics(
                     phone, made: made, for: lyrics, id: app.player.current?.id, showsOptions: false,
-                    translating: translating, romanising: false
+                    translating: translating && !offPage, romanising: false
                 )
             }
         }
