@@ -154,6 +154,12 @@ Tap the account button, then **Settings ▸ Account ▸ Sign in**, and sign in o
 
 To scrobble, tap **Settings ▸ Account ▸ Last.fm ▸ Connect**, or paste your ListenBrainz user token under **ListenBrainz**.
 
+## Jam
+
+Jam is disabled by default while testing continues. Once enabled, open **Jam** in Now Playing to host or paste an invite. Friends can scan your QR code or open your link, choose a name and ask to join. Each phone streams its own music from YouTube. Signed-out playback depends on YouTube making the song available. Nearby phones can echo, and a paused Jam may disconnect when a phone sleeps.
+
+The relay sees IP addresses, room IDs, public keys, message sizes and timing. Lily encrypts names, songs and controls separately for each approved guest. Anyone with an invite can ask to join under any name, so check who’s asking. The invite site could read a link opened through it. Scanning the QR code bypasses that site. Another app can register the same link scheme, so for the most private option paste the full invite directly into Lily. The relay’s free daily allowance can run out, including through abuse, interrupting Jam until 00:00 UTC. Ordinary playback works independently.
+
 ## Under the hood
 
 Everything you see and hear is native code, written in Swift. A web view appears only to show Google's or Spotify's sign-in page, out of sight for the lyrics hub's Cloudflare check, and for Monochrome's check with **Lossless** on, which shows Cloudflare's box on a small card only when Cloudflare wants a tap.
