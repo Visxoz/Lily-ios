@@ -178,7 +178,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var discordStatus: DiscordStatus = .online
     /// Empty uses Lily as the activity name
     public var discordAppName = ""
-    public var jamName = "Guest"
+    public var jamName = JamMember.unnamed
 
     public init() {}
 

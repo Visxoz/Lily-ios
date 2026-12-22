@@ -113,7 +113,7 @@ extension PlayerController {
     }
 
     private func saveJamName(_ name: String) -> String {
-        let safe = JamInvite.isPrivateText(name) ? "Guest" : JamMember(slot: 0, name: name).name
+        let safe = JamMember(slot: 0, name: JamInvite.isPrivateText(name) ? "" : name).name
         settings.value.jamName = safe
         return safe
     }

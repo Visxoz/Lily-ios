@@ -28,7 +28,8 @@ struct JamSheet: View {
                             if conflict {
                                 Text("Leave your current Jam first")
                             } else {
-                                JamSetup(invite: invite, submitted: $submitted, name: app.settings.value.jamName)
+                                let name = app.settings.value.jamName
+                                JamSetup(invite: invite, submitted: $submitted, name: name == JamMember.unnamed ? "" : name)
                             }
                         }
                         .scaledFont(16)

@@ -1,13 +1,14 @@
 import Foundation
 
 public struct JamMember: Equatable, Sendable {
+    public static let unnamed = "Guest"
     public let slot: UInt8
     public let name: String
 
     public init(slot: UInt8, name: String) {
         self.slot = slot
         let cleaned = JamMessage.plain(name, limit: 64)
-        self.name = cleaned.isEmpty ? "Guest" : cleaned
+        self.name = cleaned.isEmpty ? Self.unnamed : cleaned
     }
 }
 
