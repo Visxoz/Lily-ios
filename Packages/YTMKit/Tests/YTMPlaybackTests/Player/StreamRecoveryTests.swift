@@ -105,6 +105,54 @@ struct StreamRecoveryTests {
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "one play")
     }
 
+    @Test func aSongThatFailsWhilePausedNeverStartsAnother() async throws {
+        let rig = await started().play(songs("a", "b"))
+        rig.audio.currentTime = 42
+        rig.player.setPaused(true)
+        rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
+        await rig.settle()
+        #expect(!rig.player.isPlaying && !rig.player.isBuffering && rig.audio.played.count == 1)
+        #expect(rig.player.current?.id == "a" && rig.player.currentTime == 42)
+        rig.player.togglePlayPause()
+        await rig.settle()
+        #expect(rig.audio.played.last?.from == 42, "Play tries it again")
+        await rig.soundStarts()
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "one play")
+    }
+
+    @Test func aLosslessCopyThatFailsWhilePausedReloadsPaused() async {
+        let rig = await started().play(songs("losslesspaused", "b"))
+        rig.player.stream?.itag = Monochrome.itag
+        rig.audio.currentTime = 42
+        rig.player.setPaused(true)
+        #expect(rig.player.losslessFailed(.cutOff, counts: false))
+        await rig.settle()
+        #expect(rig.audio.played.last?.paused == true && rig.audio.played.last?.from == 42)
+        await rig.soundStarts()
+        #expect(!rig.player.isPlaying && !rig.player.isBuffering)
+    }
+
+    @Test func aLosslessCopyCutOffWaitsForTheConnectionRatherThanSkipping() async {
+        let rig = await started().play(songs("losslesscutoff", "b"))
+        rig.player.stream?.itag = Monochrome.itag
+        rig.audio.currentTime = 42
+        rig.music.set { $0.failing = ["losslesscutoff"] }
+        #expect(rig.player.losslessFailed(.cutOff, counts: false))
+        await rig.settle()
+        #expect(rig.player.current?.id == "losslesscutoff" && rig.player.isPlaying)
+        #expect(rig.player.playback.reopen?.tries == 1 && rig.player.currentTime == 42)
+        rig.player.stop()
+    }
+
+    @Test func aLosslessCopyCutOffMovesOnFromASongYouTubeRefusesForGood() async {
+        let rig = await started().play(songs("losslessgone", "b"))
+        rig.player.stream?.itag = Monochrome.itag
+        rig.music.set { $0.refused = ["losslessgone"] }
+        #expect(rig.player.losslessFailed(.cutOff, counts: false))
+        await rig.settle()
+        #expect(rig.player.current?.id == "b" && rig.player.isPlaying)
+    }
+
     @Test func onlyAStreamThatFailedToPlayLosesItsCopy() async throws {
         let rig = await started()
         rig.music.set { $0.failing = ["a"] }

@@ -27,6 +27,22 @@ extension PlayerControllerTests {
         #expect(!rig.player.prefetcher.has("b"), "resolved at mobile data's quality")
     }
 
+    @Test func aPausedLosslessSongLeftForMobileDataKeepsItsPlaceAndItsOnePlay() async {
+        let rig = await started().play(songs("losslessmetered", "b"))
+        rig.player.stream?.itag = Monochrome.itag
+        rig.player.losslessInForce = true
+        rig.audio.currentTime = 42
+        rig.player.setPaused(true)
+        #expect(rig.player.followQuality())
+        await rig.settle()
+        #expect(!rig.player.isPlaying && rig.player.currentTime == 42 && rig.audio.played.count == 1)
+        rig.player.togglePlayPause()
+        await rig.settle()
+        #expect(rig.audio.played.last?.from == 42 && rig.player.isPlaying)
+        await rig.soundStarts()
+        #expect(await rig.scrobblers[0].nowPlaying == ["losslessmetered"], "one play")
+    }
+
     @Test func thePlayerFollowsTheNetworkAsItChanges() async {
         let rig = await started()
         rig.settings.value.meteredQuality = .low

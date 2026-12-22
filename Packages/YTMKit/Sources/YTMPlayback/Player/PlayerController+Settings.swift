@@ -139,7 +139,8 @@ extension PlayerController {
         discardStreams()
         // A lossless song playing moves to YouTube too, so it never carries on with Lossless off or onto mobile data
         if !lossless, stream?.isLossless == true, !isStopped {
-            if isPlaying { restartCurrent() } else { stop() }
+            // A paused guest's song has to stay loaded for the host's play
+            if isPlaying || jamGuest != nil { restartCurrent() } else { stopInPlace() }
         }
         preparePremium()
         return true

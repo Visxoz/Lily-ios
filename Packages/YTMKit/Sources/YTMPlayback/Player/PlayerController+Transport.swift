@@ -259,6 +259,8 @@ extension PlayerController {
         if blending, jam?.isHost == true { noteJamPause(false, user: true) }
         let seed = current.id
         let generation = playback.generation
+        // Paused while the radio loads it stays paused, though Next pressed while paused plays
+        let wasPlaying = isPlaying
         let music = music
         flushPendingRadio()
         let pending = playback.extending ? extending : nil
@@ -270,7 +272,7 @@ extension PlayerController {
                 await pending.value
                 guard let self, !Task.isCancelled, playback.generation == generation else { return }
                 if queue.advance(user: true, repeat: repeatMode) != nil {
-                    startCurrent(blending: blending && jamWantsSound)
+                    startCurrent(blending: blending && jamWantsSound, playing: isPlaying || !wasPlaying)
                     return
                 }
             }
@@ -294,30 +296,31 @@ extension PlayerController {
                 queueDownloadsOffline()
             }
             if queue.advance(user: true, repeat: repeatMode) != nil {
-                startCurrent(blending: blending && jamWantsSound)
+                startCurrent(blending: blending && jamWantsSound, playing: isPlaying || !wasPlaying)
             } else {
                 stopAtQueueEnd()
             }
         }
     }
 
-    /// `blending` for a song the user chose
-    func startCurrent(blending: Bool = false) {
+    /// `blending` for a song the user chose, `playing` false loads it paused, as a restart nobody asked for does while paused
+    func startCurrent(blending: Bool = false, playing: Bool = true) {
         guard let track = queue.current.map({ withPickedVersion($0) }) else {
             stop()
             return
         }
         if castLink != nil {
-            castStart(track, from: resumePosition())
+            castStart(track, from: resumePosition(), playing: playing)
             return
         }
         if blending { wakeFromSleepFade() }
-        if blending, jam?.isHost == true { noteJamPause(false, user: true) }
+        // A guest still waiting to be let in plays their own songs, so choosing one undoes their pause too
+        if blending, playing, jam != nil, jamGuest == nil { noteJamPause(false, user: true) }
         keepEpisodePosition()
         // Never between speeds, the outgoing item would take the incoming one's
         let blends = blending && !syncingJam && settings.value.fadeOnSkip && isAdvancing && track.id != current?.id && speed(for: track) == audio.speed
         // Only a local choice outranks resuming when a call ends
-        if jamGuest == nil { forgetInterruptionResume() }
+        if playing, jamGuest == nil { forgetInterruptionResume() }
         let recorded = playback.playRecorded == playback.generation
         playback.generation += 1
         // A song opened again or restored paused carries on without a second play
@@ -357,7 +360,7 @@ extension PlayerController {
         if !blends || prefetched == nil { audio.stop(output: .changingSong) }
         playback.itemID = nil
         resumeEpisode(track)
-        present(track, at: resumePosition(), resolving: prefetched == nil, playing: jamWantsSound, cancelPrefetch: false)
+        present(track, at: resumePosition(), resolving: prefetched == nil, playing: playing && jamWantsSound, cancelPrefetch: false)
         updateBuffering()
         publishPlayback()
         // A stream resolved ahead needs no await, so the song loads on this turn and the quality badge never shows
@@ -388,8 +391,8 @@ extension PlayerController {
             syncPremiumStatus()
             switch result {
             case .success(let prefetched): load(track, prefetched, tightenFallback: true)
-            // Still offline.
-            case .failure where playback.reopening(track.id): connectionLost()
+            // Still offline, unless YouTube answered that it's gone for good
+            case .failure(let error) where playback.reopening(track.id) && (error as? YTMError)?.kind != .unavailable: connectionLost()
             case .failure(let error):
                 let song = await songVersion(ofRefused: track, error)
                 guard !Task.isCancelled, playback.generation == generation else { return }
@@ -397,7 +400,7 @@ extension PlayerController {
                     Logger.playback.info("\(track.id, privacy: .private): refused, playing its song version, \(song.id, privacy: .private)")
                     // The song stands in for a video picked by hand, so it's as much the listener's choice
                     if pickedId == track.id { pickedId = song.id }
-                    startCurrent()
+                    startCurrent(playing: isPlaying)
                 } else {
                     playbackFailed(track.title, sentence(for: error))
                 }
@@ -409,7 +412,7 @@ extension PlayerController {
         // Lossless went off or the song got a miss as it resolved; asked again, `usable` refuses the copy the same way
         if prefetched.stream.isLossless, !settings.value.lossless || Monochrome.misses(track.id) {
             prefetcher.remove(track.id)
-            startCurrent()
+            startCurrent(playing: isPlaying)
             return
         }
         show(prefetched.stream)
@@ -550,6 +553,8 @@ extension PlayerController {
         // The same song queued next, as on repeat one, mustn't hand the copy back as the restart unqueues it
         if let queued = gapless.queued, queued.trackID == id, queued.prefetched.stream.isLossless { gapless.queuedFailed = true }
         if fromCopy != nil { dropCopy(of: stream, id) }
+        // Most likely the phone's own connection, so YouTube's stream failing to resolve too waits for it rather than skipping
+        if jamGuest == nil, outcome == .cutOff || outcome == .stalled { playback.reopen = (id, 0) }
         restartCurrent()
         return true
     }
@@ -571,7 +576,6 @@ extension PlayerController {
         Logger.playback.warning("playback failed: \(message, privacy: .public)")
         if let id = queue.current?.id { prefetcher.remove(id) }
         if losslessFailed(Self.losslessOutcome(of: failure, expiry: stream?.losslessExpiry), fromCopy: fromCopy) { return }
-        if jamGuest != nil { return sitOutJamSong() }
         if let fromCopy, let id = queue.current?.id, let stream {
             dropCopy(of: stream, id)
             if fromCopy {
@@ -592,7 +596,10 @@ extension PlayerController {
             restartCurrent()
             return
         }
+        if jamGuest != nil { return sitOutJamSong() }
         playback.failures += 1
+        // Moving on would start the next song, so Play tries this one again instead
+        guard isPlaying else { return stopInPlace() }
         if isPlayingStorySoundtrack {
             // Temporary Replay soundtrack skips bad tracks silently and stops quietly once every candidate fails
             if playback.failures < queue.count, queue.peekNext(repeat: .all) != nil {
@@ -673,7 +680,7 @@ extension PlayerController {
         guard let index = queue.entries.firstIndex(where: { $0.id == entry }) else { return skipOffline() }
         queue.jump(to: index)
         flushPendingRadio()
-        startCurrent()
+        startCurrent(playing: isPlaying)
     }
 
     private func stopOffline() {
@@ -690,16 +697,26 @@ extension PlayerController {
     }
 
     /// Reloads the current song from where it got to, or `position`, without counting a second play; at the very
-    /// end it starts over.
+    /// end it starts over. Paused, it stays paused.
     func restartCurrent(from position: Double? = nil) {
         guard let id = queue.current?.id else { return }
         let position = position ?? currentTime
         let carryOn = playback.started && (playback.duration <= 0 || position < playback.duration - 1)
         // A retry that fails before it sounds still carries the play
         let recorded = playback.playRecorded == playback.generation
+        let owed = playback.recordOnResume == playback.generation
         if carryOn { playback.resume = (id, position) }
-        startCurrent()
-        if carryOn || recorded { playback.playRecorded = playback.generation }
+        startCurrent(playing: isPlaying)
+        if (carryOn && !owed) || recorded { playback.playRecorded = playback.generation }
+    }
+
+    /// Stops a paused song so that Play carries on the same play from here
+    func stopInPlace() {
+        if playback.started, let id = queue.current?.id {
+            playback.resume = (id, currentTime)
+            if playback.recordOnResume != playback.generation { playback.playRecorded = playback.generation }
+        }
+        stop()
     }
 
     /// Stops the sound, keeping the song shown where it got to.

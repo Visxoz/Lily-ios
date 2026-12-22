@@ -173,7 +173,7 @@ extension PlayerController {
         endPlace()
         guard let track = queue.advance(user: false, repeat: repeatMode), track.id == queued.trackID else {
             // The queue changed under the engine; play what it says now.
-            startCurrent()
+            startCurrent(playing: isPlaying)
             return
         }
         playback.generation += 1

@@ -715,6 +715,41 @@ struct PlayerControllerTests {
         #expect(rig.audio.next?.id == queued.id, "the next song stays queued")
         rig.settings.value.normalise = .quiet
         rig.player.apply(rig.settings.value)
+    @Test func aMediaServicesResetWhilePausedStaysPaused() async throws {
+        let rig = await started().play(songs("a", "b"))
+        rig.audio.currentTime = 42
+        rig.player.setPaused(true)
+        rig.player.mediaServicesReset()
+        await rig.settle()
+        let reloaded = try #require(rig.audio.played.last)
+        #expect(rig.audio.played.count == 2 && reloaded.paused && reloaded.from == 42)
+        await rig.soundStarts()
+        #expect(!rig.player.isPlaying && !rig.player.isBuffering)
+        rig.player.togglePlayPause()
+        await rig.settle()
+        #expect(rig.player.isPlaying && rig.audio.played.count == 2)
+        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "one play")
+    }
+
+    @Test(arguments: [true, false])
+    func onlyAPauseMadeWhileAutoplaysRadioLoadsKeepsItPaused(afterNext: Bool) async {
+        let rig = await started()
+        rig.music.set {
+            $0.radios["a"] = songs("a", "b")
+            $0.held = ["radio a"]
+        }
+        rig.player.play(songs("a"))
+        await rig.soundStartsUnsettled()
+        if !afterNext { rig.player.setPaused(true) }
+        rig.player.next()
+        if afterNext { rig.player.setPaused(true) }
+        await rig.yieldToTasks()
+        rig.music.release("radio a")
+        await rig.settle()
+        #expect(rig.player.current?.id == "b")
+        #expect(rig.player.isPlaying != afterNext && rig.audio.played.last?.paused == afterNext)
+    }
+
         #expect(rig.audio.normalise == 0.5, "6 dB under Normal")
     }
 
