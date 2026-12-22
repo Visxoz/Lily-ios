@@ -131,12 +131,8 @@ struct SearchScreen: View {
             if !suggestions.isEmpty { suggestions = [] }
             return
         }
-        do {
-            try await Task.sleep(for: Self.suggestDelay)
-        } catch {
-            return
-        }
-        let found = await app.api.suggestions(for: query)
+        let delay = Self.suggestDelay
+        let found = await app.api.suggestions(for: query) { try await Task.sleep(for: delay) }
         guard !Task.isCancelled else { return }
         suggestions = Array(found.prefix(Self.suggestionLimit))
     }

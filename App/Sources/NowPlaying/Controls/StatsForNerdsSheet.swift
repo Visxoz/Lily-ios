@@ -9,6 +9,7 @@ struct StatsForNerdsSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
+    @Environment(\.isBackgrounded) private var isBackgrounded
     /// Kept with the stream it was read for, so a skip never shows the last song's format
     @State private var read: (stream: ResolvedStream, format: PlayingFormat, source: AudioSource)?
     /// Kept with the song it was read for; Monochrome's answer can land after YouTube's stream plays
@@ -32,6 +33,7 @@ struct StatsForNerdsSheet: View {
     var body: some View {
         let player = app.player
         let rows = statRows()
+        let polled = app.settings.value.lossless && !isBackgrounded ? player.current?.id : nil
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
@@ -74,8 +76,8 @@ struct StatsForNerdsSheet: View {
             }
             read = (stream, details.format, details.source)
         }
-        .task(id: app.settings.value.lossless ? player.current?.id : nil) {
-            guard let id = app.settings.value.lossless ? player.current?.id : nil else { return }
+        .task(id: polled) {
+            guard let id = polled else { return }
             // Polled while open, as a later lookup can change it
             while !Task.isCancelled {
                 let next = (id: id, outcome: Monochrome.outcome(for: id), minute: Int(Date.now.timeIntervalSince1970 / 60))
