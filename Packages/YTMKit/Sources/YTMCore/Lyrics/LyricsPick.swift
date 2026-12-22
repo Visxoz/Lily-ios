@@ -63,7 +63,7 @@ public struct LyricsPick: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let file = try decoder.container(keyedBy: CodingKeys.self)
         source = try file.decodeIfPresent(LyricsSource.self, forKey: .source)
-        tenths = try file.decode(Int.self, forKey: .tenths)
+        tenths = min(max(try file.decode(Int.self, forKey: .tenths), -Self.maxTenths), Self.maxTenths)
         wrong = try file.decodeIfPresent(Set<LyricsSource>.self, forKey: .wrong) ?? []
         record = try file.decodeIfPresent(String.self, forKey: .record)
     }

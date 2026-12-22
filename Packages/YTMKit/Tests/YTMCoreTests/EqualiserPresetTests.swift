@@ -32,4 +32,13 @@ import Testing
             + #"{"name": "Short", "gains": [1, 2]}, {"name": 4}]}"#
         #expect(try settings(file).equaliserPresets.map(\.name) == ["Car"])
     }
+
+    @Test func holdsABackupsGainsToTheSliders() throws {
+        let gains = "[1e30, -99, 3, 0, 0, 0, 0, 0, 0, 0]"
+        let read = try settings(#"{"equaliserPresets": [{"name": "Car", "gains": \#(gains)}], "#
+            + #""headphoneProfiles": [{"device": "d", "name": "Buds", "gains": \#(gains), "on": false}]}"#)
+        #expect(read.equaliserPresets.first?.gains.prefix(3) == [12, -12, 3])
+        #expect(read.headphoneProfiles.first?.gains.prefix(3) == [12, -12, 3])
+        #expect(read.headphoneProfiles.first?.on == false)
+    }
 }

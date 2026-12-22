@@ -74,11 +74,13 @@ import Testing
         #expect(metadata["additional_info", "duration_ms"].int == 185_000)
         #expect(metadata["additional_info", "music_service"].string == "music.youtube.com")
 
-        var short = play
-        short.duration = 0
-        let now = try JSON(data: ListenBrainzAPI.body(.init(listenType: "playing_now", payload: [.init(short, listenedAt: nil)])))
-        #expect(!now["payload"][0]["listened_at"].exists, "playing now has no time")
-        #expect(!now["payload"][0]["track_metadata", "additional_info", "duration_ms"].exists, "no zero length")
+        for length in [0, Int.max] {
+            var odd = play
+            odd.duration = length
+            let now = try JSON(data: ListenBrainzAPI.body(.init(listenType: "playing_now", payload: [.init(odd, listenedAt: nil)])))
+            #expect(!now["payload"][0]["listened_at"].exists, "playing now has no time")
+            #expect(!now["payload"][0]["track_metadata", "additional_info", "duration_ms"].exists, "no length of \(length)")
+        }
     }
 
     @Test func readsStatusesAsLilyForWindowsDoes() {

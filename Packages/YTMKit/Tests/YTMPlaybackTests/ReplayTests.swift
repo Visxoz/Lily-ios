@@ -10,6 +10,13 @@ struct ReplayTests {
         #expect(tally == ReplayStats.Tally(plays: 1 << 40, seconds: 0))
     }
 
+    @Test func aBackupsImpossibleMonthsAreLeftOut() throws {
+        let months = ["{\"year\":2026,\"month\":12}", "{\"year\":9223372036854775807,\"month\":1}", "{\"year\":2026,\"month\":-4}"]
+            .map { #"{"key":\#($0),"songs":{}}"# }.joined(separator: ",")
+        let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(#"{"months":[\#(months)],"tracks":{}}"#.utf8))
+        #expect(stats.months.map(\.key) == [ReplayMonth(year: 2026, month: 12)])
+    }
+
     private func kept(_ rig: Rig, _ id: String) -> ReplayStats.Tally? {
         rig.player.replay.stats.months.first?.songs[id]
     }

@@ -38,8 +38,8 @@ enum ListenBrainzAPI {
             self.listenedAt = listenedAt
             trackMetadata = Metadata(
                 artistName: play.artist, trackName: play.track, releaseName: play.album,
-                // Left out at 0 s, which it refuses.
-                additionalInfo: Info(durationMs: play.duration.flatMap { $0 > 0 ? $0 * 1000 : nil })
+                // Left out at 0 s, which it refuses, or too long to count in milliseconds
+                additionalInfo: Info(durationMs: play.duration.flatMap { (1...Int.max / 1000).contains($0) ? $0 * 1000 : nil })
             )
         }
     }

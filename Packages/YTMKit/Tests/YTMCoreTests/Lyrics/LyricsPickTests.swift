@@ -23,6 +23,8 @@ import Testing
         let old = Data(#"{"songs":[{"id":"a","pick":{"source":"kugou","tenths":3}}]}"#.utf8)
         let picks = try JSONDecoder().decode(LyricsPicks.self, from: old)
         #expect(picks["a"] == LyricsPick(source: .kugou, tenths: 3))
+        let huge = try JSONDecoder().decode(LyricsPick.self, from: Data(#"{"tenths":9223372036854775807}"#.utf8))
+        #expect(huge.tenths == LyricsPick.maxTenths, "a damaged backup's")
     }
 
     @Test func lyricsAreTracedToTheirSiteByCredit() {

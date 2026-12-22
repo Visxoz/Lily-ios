@@ -660,7 +660,9 @@ extension ReplayStats {
     /// Files from before imports hold Lily's own plays alone, so those began with the oldest month
     public init(from decoder: any Decoder) throws {
         let file = try decoder.container(keyedBy: CodingKeys.self)
+        // A damaged backup's months, whose days would overflow, are left out
         months = try file.decode([Month].self, forKey: .months)
+            .filter { (1...9_999).contains($0.key.year) && (1...13).contains($0.key.month) }
         tracks = try file.decode([String: Song].self, forKey: .tracks)
         imports = try file.decodeIfPresent([Imported].self, forKey: .imports) ?? []
         daily = try file.decodeIfPresent([Day].self, forKey: .daily) ?? []

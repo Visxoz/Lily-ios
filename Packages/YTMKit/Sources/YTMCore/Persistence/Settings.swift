@@ -386,12 +386,13 @@ public struct Settings: Codable, Equatable, Sendable {
             equaliserGains = gains
         }
         if let presets: [EqualiserPreset] = file.readEach(.equaliserPresets) {
-            equaliserPresets = Array(presets.filter {
+            equaliserPresets = presets.filter {
                 !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.gains.count == Self.equaliserFrequencies.count
-            }.prefix(Self.maxEqualiserPresets))
+            }.prefix(Self.maxEqualiserPresets).map { EqualiserPreset(name: $0.name, gains: Self.inRange($0.gains)) }
         }
         if let profiles: [HeadphoneProfile] = file.readEach(.headphoneProfiles) {
-            headphoneProfiles = Array(profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles))
+            headphoneProfiles = profiles.filter { $0.gains.count == Self.equaliserFrequencies.count }.suffix(Self.maxHeadphoneProfiles)
+                .map { HeadphoneProfile(device: $0.device, name: $0.name, gains: Self.inRange($0.gains), on: $0.on) }
         }
         // Older versions kept it as on or off, which is Medium or Off.
         if !file.read(&crossfeed, .crossfeed), let on = try? file.decodeIfPresent(Bool.self, forKey: .crossfeed) {
@@ -502,10 +503,14 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     /// Older versions' six bands interpolated in log frequency onto the ten, to the whole dB the sliders step in so
+    /// The sliders' range, as a backup's huge gains would overflow to infinity, which JSON can't save
+    private static func inRange(_ gains: [Float]) -> [Float] {
+        gains.map { min(max($0, -12), 12) }
+    }
+
     /// old presets land on the new ones, nil for any other count
     static func equaliserGains(_ gains: [Float]) -> [Float]? {
-        // The sliders' range, as a backup's huge ones would overflow to infinity, which JSON can't save
-        let gains = gains.map { min(max($0, -12), 12) }
+        let gains = inRange(gains)
         if gains.count == equaliserFrequencies.count { return gains }
         let old: [Double] = [60, 150, 400, 1_000, 2_400, 15_000]
         guard gains.count == old.count else { return nil }
