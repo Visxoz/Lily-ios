@@ -61,6 +61,14 @@ import Testing
         #expect(custom.choice == .custom("socks5://127.0.0.1:1080"), "no password shown")
     }
 
+    @Test func aProxySavedBeforeAddressesWereStrictStillApplies() throws {
+        for (saved, shown) in ["proxy.lan": "http://proxy.lan:80", "http://proxy:8080/path?a#b": "http://proxy:8080"] {
+            #expect(try Proxy.read(Data(saved.utf8)).choice == .custom(shown))
+            #expect(refusal(saved) != nil, "typed anew, it's refused")
+        }
+        #expect(throws: YTMError.self) { try Proxy.read(Data("socks5://proxy".utf8)) }
+    }
+
     @Test func offSkipsIOSProxyAndSystemLeavesIt() throws {
         func applied(_ mode: Proxy.Mode) -> URLSessionConfiguration {
             let config = URLSessionConfiguration.ephemeral

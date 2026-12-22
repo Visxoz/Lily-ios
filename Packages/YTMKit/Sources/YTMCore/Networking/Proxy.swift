@@ -71,7 +71,7 @@ public enum Proxy: Sendable {
     static func read(_ saved: Data?) throws(YTMError) -> Mode {
         guard let saved else { return .system }
         let text = String(decoding: saved, as: UTF8.self)
-        return try text == direct ? .direct : .custom(parse(text))
+        return try text == direct ? .direct : .custom(parse(text, saved: true))
     }
 
     /// A custom proxy looks names up itself, so the phone's own answers say nothing of where it connects
@@ -116,7 +116,8 @@ public enum Proxy: Sendable {
     }
 
     /// HTTP, HTTPS or SOCKS5, with a host and a port. Without a scheme, HTTP.
-    static func parse(_ text: String) throws(YTMError) -> Address {
+    /// One already `saved` may have a path or a bare host, as older versions took both and it must still apply.
+    static func parse(_ text: String, saved: Bool = false) throws(YTMError) -> Address {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A sign-in's @, # or / otherwise end the user name or password early.
         let notAnAddress: LocalizedStringResource = text.contains("@")
@@ -137,12 +138,13 @@ public enum Proxy: Sendable {
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         guard !host.isEmpty else { throw YTMError(.refused, String(localized: "The address needs a host.")) }
         // A host with a space or the like is typed words, not an address missing its port, as on Windows.
-        guard parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/", parts.query == nil, parts.fragment == nil,
+        let isBareAddress = ["", "/"].contains(parts.percentEncodedPath) && parts.query == nil && parts.fragment == nil
+        guard saved || isBareAddress,
               !(parts.host ?? "").unicodeScalars.contains(where: { $0.isASCII && !CharacterSet.urlHostAllowed.contains($0) }) else {
             throw YTMError(.refused, String(localized: notAnAddress))
         }
         // SOCKS has no port to assume, nor does a bare address, as ftp:/x would read as host ftp on port 80.
-        guard let port = bare ? parts.port : parts.port ?? ["http": 80, "https": 443][scheme], port > 0 else {
+        guard let port = bare && !saved ? parts.port : parts.port ?? ["http": 80, "https": 443][scheme], port > 0 else {
             throw YTMError(.refused, String(localized: "The address needs a port, like :1080."))
         }
         // A URI can't hold a percent-encoded host, and only http and https turn one outside ASCII into punycode.
