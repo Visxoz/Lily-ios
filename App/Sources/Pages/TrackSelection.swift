@@ -39,19 +39,23 @@ import YTMCore
         return picked
     }
 
+    /// False with no songs, as a search may find none
     func allPicked(in page: Page) -> Bool {
+        var any = false
         for case .tracks(let section) in page.sections {
-            for track in section.tracks where !keys.contains(Self.key(track)) {
-                return false
+            for track in section.tracks {
+                guard keys.contains(Self.key(track)) else { return false }
+                any = true
             }
         }
-        return true
+        return any
     }
 
-    /// Picks every song the page shows, or none once all are, in one change so the rows redraw once
+    /// Picks every song the page shows, or drops them once all are, in one change so the rows redraw once. Picks a
+    /// search hides stay
     func toggleAll(in page: Page) {
         let all = Self.keys(in: page)
-        keys = all.isSubset(of: keys) ? [] : all
+        keys = all.isSubset(of: keys) ? keys.subtracting(all) : keys.union(all)
     }
 
     private static func keys(in page: Page) -> Set<String> {
@@ -108,6 +112,8 @@ struct PickMark: View {
 /// Actions for the picks at the foot of the page, its own view so a pick redraws only this and the rows
 struct SelectionBar: View {
     let page: Page
+    /// Nil while nothing is searched
+    let matches: RowMatches?
     let route: Route
     let model: PageModel?
     let selection: TrackSelection
@@ -157,8 +163,8 @@ struct SelectionBar: View {
                     }
                     .disabled(tracks.isEmpty)
                     Divider()
-                    Button { selection.toggleAll(in: page) } label: {
-                        Text(plain: selection.allPicked(in: page) ? "Deselect all" : "Select all")
+                    Button { selection.toggleAll(in: shown) } label: {
+                        Text(plain: selection.allPicked(in: shown) ? "Deselect all" : "Select all")
                     }
                 } label: {
                     IconLabel(icon: .more, size: 44, iconSize: 22)
@@ -190,6 +196,18 @@ struct SelectionBar: View {
                 }
             }
         }
+    }
+
+    /// The page's songs as a search leaves them, so Select all never picks one out of sight
+    private var shown: Page {
+        guard let matches else { return page }
+        var shown = page
+        shown.sections = page.sections.indices.compactMap { index in
+            guard case .tracks(var section) = page.sections[index] else { return nil }
+            section.tracks = matches.rows(index, in: page.sections).map { section.tracks[$0] }
+            return .tracks(section)
+        }
+        return shown
     }
 
     /// The account's own playlist or one on the phone, nil on other pages

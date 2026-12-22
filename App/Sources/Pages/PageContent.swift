@@ -111,7 +111,9 @@ struct PageContent: View {
                 scroller(header, source: source, bannerWidth: bannerWidth, searched: searched)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { SelectionBar(page: page, route: route, model: model, selection: selection) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SelectionBar(page: page, matches: matches, route: route, model: model, selection: selection)
+        }
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide = $0 }
         // The scroll view is a new one, at the top, either side of the change.
         .onChange(of: splitHeader == nil) { sticky.shown = false }
