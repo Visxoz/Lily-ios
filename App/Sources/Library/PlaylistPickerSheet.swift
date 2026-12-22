@@ -163,6 +163,7 @@ struct PlaylistPickerSheet: View {
                 // Shown afresh, with the song, when next opened
                 app.forget(.playlist(playlist.id))
                 app.recount(playlist.id, by: added, art: tracks.first { !$0.isUpload }?.thumbnail)
+                app.player.downloads.add(tracks, to: .playlist(playlist.id))
             })
         }
         if let new {

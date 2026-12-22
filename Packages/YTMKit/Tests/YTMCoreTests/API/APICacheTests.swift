@@ -545,4 +545,22 @@ import Testing
         let parsed = Renderers.playlistVideoIds(items, seen: &seen)
         #expect(parsed.ids == ["a", "ep1"] && parsed.fetched == 3 && seen == ["S1", "ep1"])
     }
+
+    @Test func aPlaylistStampFollowsItsSongsAndCountAlone() throws {
+        func stamp(_ ids: [String], count: String, title: String = "List") throws -> PlaylistStamp? {
+            let rows = ids.map { #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"\#($0)","playlistSetVideoId":"S\#($0)"}}}"# }
+            return Renderers.playlistStamp(try json(#"""
+            {"contents":{"twoColumnBrowseResultsRenderer":{
+              "tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[{"musicResponsiveHeaderRenderer":{
+                "title":{"runs":[{"text":"\#(title)"}]},"secondSubtitle":{"runs":[{"text":"\#(count)"}]}}}]}}}}],
+              "secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[\#(rows.joined(separator: ","))]}}]}}}}}
+            """#))
+        }
+        let first = try stamp(["a", "b"], count: "120 songs")
+        #expect(first == PlaylistStamp(ids: ["a", "b"], count: 120))
+        #expect(try stamp(["a", "b"], count: "120 songs", title: "Renamed") == first)
+        #expect(try stamp(["b", "a"], count: "120 songs") != first, "moved")
+        #expect(try stamp(["a", "b"], count: "121 songs") != first, "added past the first batch")
+        #expect(try stamp([], count: "120 songs") == nil, "an answer without songs tells nothing")
+    }
 }

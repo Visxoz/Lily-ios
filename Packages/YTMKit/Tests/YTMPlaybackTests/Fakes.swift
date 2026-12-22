@@ -183,7 +183,14 @@ final class FakeMusic: MusicService {
 
     func playlistTracks(_ playlistId: String) async throws -> [Track] {
         log("playlist \(playlistId)")
+        await waitWhileHeld("playlist \(playlistId)")
         return state.withLock { $0.radios[playlistId] } ?? []
+    }
+
+    func playlistStamp(_ playlistId: String) async throws -> PlaylistStamp {
+        log("stamp \(playlistId)")
+        let ids = state.withLock { $0.radios[playlistId] ?? [] }.map(\.id)
+        return PlaylistStamp(ids: ids, count: ids.count)
     }
 
     func wholePlaylistTracks(_ playlistId: String) async throws -> [Track] {

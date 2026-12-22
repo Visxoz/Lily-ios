@@ -128,6 +128,10 @@ import YTMCore
     @ObservationIgnored private var savedCopies: [String: [String]] = [:]
     /// Per-collection sync timestamps, persisted at `Downloads/collection-sync.json` so a broken playlist retries alone
     @ObservationIgnored var collectionSynced: [Route: Date] = [:]
+    /// Set as the app opens or a song downloads, so the next refresh asks YouTube which playlists changed
+    @ObservationIgnored var checksPlaylists = true
+    /// When each playlist was last edited in Lily
+    @ObservationIgnored var collectionsEdited: [Route: ContinuousClock.Instant] = [:]
     /// The serial stops a cancelled or replaced download from reporting.
     @ObservationIgnored private var active: [String: (serial: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var serial = 0
@@ -271,6 +275,9 @@ import YTMCore
         } else {
             index.singles.insert(contentsOf: fresh, at: 0)
             changed()
+            // A downloaded playlist may have gained them elsewhere
+            checksPlaylists = true
+            refreshIfDue()
         }
         announce(fresh + retried)
     }

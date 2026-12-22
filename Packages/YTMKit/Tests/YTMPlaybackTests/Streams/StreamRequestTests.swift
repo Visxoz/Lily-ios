@@ -211,6 +211,7 @@ private final class TrackingMusic: MusicService, PremiumStreamOptions {
     func tracks(of card: Card) async throws -> [Track] { try await inner.tracks(of: card) }
     func playlistTracks(_ playlistId: String) async throws -> [Track] { try await inner.playlistTracks(playlistId) }
     func wholePlaylistTracks(_ playlistId: String) async throws -> [Track] { try await inner.wholePlaylistTracks(playlistId) }
+    func playlistStamp(_ playlistId: String) async throws -> PlaylistStamp { try await inner.playlistStamp(playlistId) }
     func page(_ route: Route, sorts: [LibraryList: LibrarySort]) async throws -> Page { try await inner.page(route, sorts: sorts) }
     func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool) { try await inner.loadStep(page) }
     func songVersion(of video: Track) async throws -> Track? { try await inner.songVersion(of: video) }

@@ -138,7 +138,9 @@ import YTMCore
 extension Downloads {
     public func setOnScreen(_ onScreen: Bool) {
         lyrics.onScreen = onScreen
-        if !onScreen {
+        if onScreen {
+            checksPlaylists = true
+        } else {
             lyrics.loading?.cancel()
             // Coming back after a suspension mustn't press Play for us
             if let player = lyrics.player, player.isStopped { player.forgetCarryOn() }

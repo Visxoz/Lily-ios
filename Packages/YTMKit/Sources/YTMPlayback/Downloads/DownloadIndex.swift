@@ -144,13 +144,15 @@ struct DownloadedSong: Codable, Sendable {
     static func key(videoId: String, itag: Int) -> String { "\(videoId)-\(itag)" }
 }
 
-/// An album or playlist, kept in step with YouTube's once a day.
+/// An album or playlist, kept in step with YouTube's.
 struct DownloadedCollection: Codable, Equatable, Sendable {
     var route: Route
     var title: String
     var subtitle: String
     var thumbnail: String?
     var tracks: [Track]
+    /// YouTube's as `tracks` loaded, nil once edited here
+    var stamp: PlaylistStamp?
 
     /// Nil for any other route, which is never downloaded.
     var card: Card? {

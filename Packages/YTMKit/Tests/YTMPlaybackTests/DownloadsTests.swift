@@ -418,7 +418,93 @@ struct DownloadsTests {
         downloads.refreshIfDue()
         await downloads.refreshing?.value
         let syncCalls = rig.music.calls.filter { !$0.hasPrefix("stream ") }
-        #expect(syncCalls == ["playlist PLbad"], "broken playlist retries alone without forcing healthy ones")
+        #expect(syncCalls == ["stamp PLbad", "playlist PLbad"], "broken playlist retries alone without forcing healthy ones")
+    }
+
+    @Test func onlyAPlaylistChangedOnYouTubeLoadsWholeAsTheAppReturns() async {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        let mix = Route.playlist("RDmix")
+        for route in [Route.playlist("PL1"), .playlist("PL2"), mix] {
+            downloads.index.collections.append(DownloadedCollection(route: route, title: "", subtitle: "", thumbnail: nil, tracks: songs("a")))
+        }
+        rig.music.set { for id in ["PL1", "PL2", "RDmix"] { $0.radios[id] = songs("a") } }
+        func calls(after change: () -> Void) async -> [String] {
+            rig.music.set { $0.calls = [] }
+            change()
+            while let refresh = downloads.refreshing { await refresh.value }
+            return rig.music.calls.filter { $0.hasPrefix("stamp ") || $0.hasPrefix("playlist ") }.sorted()
+        }
+        _ = await calls { downloads.refreshIfDue() }
+
+        #expect(await calls { downloads.resume() }.isEmpty, "Control Centre closing asks nothing")
+        #expect(await calls { downloads.setOnScreen(true); downloads.resume() } == ["stamp PL1", "stamp PL2"], "unchanged, so none load")
+
+        rig.music.set { $0.radios["PL2"] = songs("a", "b") }
+        #expect(await calls { downloads.download(song("b")) } == ["playlist PL2", "stamp PL1", "stamp PL2"])
+        #expect(downloads.index.collections[1].tracks.map(\.id) == ["a", "b"], "the song downloaded is in its playlist at once")
+    }
+
+    /// Downloads holding one playlist, `PL`, already checked against YouTube
+    private func holding(_ held: [Track], stamp: PlaylistStamp? = nil) async -> (Rig, Downloads) {
+        let rig = await started()
+        let downloads = rig.player.downloads
+        downloads.index.collections = [
+            DownloadedCollection(route: .playlist("PL"), title: "", subtitle: "", thumbnail: nil, tracks: held, stamp: stamp),
+        ]
+        downloads.collectionSynced[.playlist("PL")] = .now
+        rig.music.set { $0.calls = [] }
+        return (rig, downloads)
+    }
+
+    @Test func editsMadeInLilyReachADownloadedPlaylistAtOnce() async {
+        let stamp = PlaylistStamp(ids: ["a"], count: 1)
+        let (rig, downloads) = await holding(songs("a"), stamp: stamp)
+        downloads.add(songs("a"), to: .playlist("PL"))
+        #expect(downloads.index.collections[0].stamp == stamp, "nothing changed")
+        downloads.add(songs("a", "b", "c", "d"), to: .playlist("PL"))
+        #expect(downloads.index.collections[0].tracks.map(\.id) == ["a", "b", "c", "d"], "each once")
+        #expect(downloads.index.collections[0].stamp == nil)
+
+        // The page has a's removal, c's still under its Undo, and never had d
+        downloads.update(.playlist("PL"), to: songs("b"), removing: songs("a"))
+        #expect(downloads.index.collections[0].tracks.map(\.id) == ["b", "c", "d"], "only what YouTube removed goes")
+        #expect(downloads.refreshing == nil)
+
+        downloads.download(song("e"))
+        #expect(downloads.refreshing == nil, "just edited, so YouTube's answer may be older")
+        #expect(!rig.music.calls.contains("stamp PL"))
+    }
+
+    @Test func aPlaylistYouTubeAlreadyAgreesWithIsNotLoaded() async {
+        let (rig, downloads) = await holding(songs("a", "b"))
+        rig.music.set { $0.radios["PL"] = songs("a", "b") }
+        downloads.checksPlaylists = true
+        downloads.refreshIfDue()
+        await downloads.refreshing?.value
+        #expect(rig.music.calls.filter { $0.hasSuffix(" PL") } == ["stamp PL"])
+        #expect(downloads.index.collections[0].stamp == PlaylistStamp(ids: ["a", "b"], count: 2))
+        #expect(!PlaylistStamp(ids: ["a", "b"], count: 3).matches(songs("a", "b")), "one more past the first batch")
+        #expect(!PlaylistStamp(ids: ["a", "b"], count: nil).matches(songs("a", "b")))
+    }
+
+    @Test func anEditMadeDuringASyncIsNotUndoneByIt() async {
+        let (rig, downloads) = await holding(songs("a"))
+        rig.music.set {
+            $0.radios["PL"] = songs("a", "c")
+            $0.held = ["playlist PL"]
+        }
+        downloads.checksPlaylists = true
+        downloads.refreshIfDue()
+        for _ in 0..<1000 {
+            guard !rig.music.calls.contains("playlist PL") else { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        downloads.add(songs("b"), to: .playlist("PL"))
+        rig.music.release("playlist PL")
+        await downloads.refreshing?.value
+        #expect(rig.music.calls.contains("playlist PL"))
+        #expect(downloads.index.collections[0].tracks.map(\.id) == ["a", "b"], "the older answer is dropped")
     }
 
     @Test func downloadingAPartlyLoadedPageContinuesWithoutRefetchingBatchOne() async {

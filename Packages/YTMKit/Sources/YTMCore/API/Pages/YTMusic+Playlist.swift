@@ -1,5 +1,21 @@
 import Foundation
 
+/// A playlist's first IDs and song count, which differ once its songs do. A change past the first batch shows by the count alone
+public struct PlaylistStamp: Codable, Equatable, Sendable {
+    let ids: [String]
+    let count: Int?
+
+    public init(ids: [String], count: Int?) {
+        self.ids = ids
+        self.count = count
+    }
+
+    /// Whether `tracks` are already the playlist's, so needn't load. Never so with songs YouTube greys out, which it counts
+    public func matches(_ tracks: [Track]) -> Bool {
+        count == tracks.count && ids.elementsEqual(tracks.prefix(ids.count).lazy.map(\.id))
+    }
+}
+
 extension YTMusic {
     static let playlistLimit = 500
 
@@ -86,6 +102,18 @@ extension YTMusic {
             token = next
         }
         return ids
+    }
+
+    /// One small request, however long the playlist
+    @concurrent
+    public func playlistStamp(_ id: String) async throws -> PlaylistStamp {
+        let response = try await playlistResponse(
+            id, asOwner: true, fieldMask: FieldMasks.playlistStamp(authenticated:), locale: innerTube.currentLocale()
+        )
+        guard let stamp = Renderers.playlistStamp(response) else {
+            throw YTMError(.notFound, String(localized: "This playlist isn't available."))
+        }
+        return stamp
     }
 
     func playlistBatch(
@@ -215,6 +243,13 @@ extension Renderers {
             }
         }
         return (ids, fetched)
+    }
+
+    /// Nil without a song, as a refused or empty answer tells nothing
+    static func playlistStamp(_ response: JSON) -> PlaylistStamp? {
+        var seen = Set<String>()
+        let ids = playlistVideoIds(trackShelf(in: response)["contents"].elements, seen: &seen).ids
+        return ids.isEmpty ? nil : PlaylistStamp(ids: ids, count: trackCount(detailHeader(in: response)))
     }
 
     /// A batch with rows but nothing kept and no new entry means the tokens looped back to songs listed before.

@@ -331,6 +331,21 @@ enum FieldMasks {
         authenticated ? accountIds.first : publicIds.first
     }
 
+    /// The first batch's IDs and the song count, so a change shows without loading the list
+    /// YouTube refuses the whole request if the tab's contents name musicDetailHeaderRenderer
+    static func playlistStamp(authenticated: Bool) -> String {
+        let responsive = "musicResponsiveHeaderRenderer.secondSubtitle\(textPlain)"
+        let detail = "musicDetailHeaderRenderer.secondSubtitle\(textPlain)"
+        let editable = "musicEditablePlaylistDetailHeaderRenderer.header(\(responsive),\(detail))"
+        return context(authenticated: authenticated)
+            + "header(\(responsive),\(detail),\(editable)),"
+            + "contents("
+            + "twoColumnBrowseResultsRenderer("
+            + "tabs.tabRenderer.content.sectionListRenderer.contents(\(responsive),\(editable)),"
+            + "secondaryContents.sectionListRenderer.contents(\(ids.shelves))),"
+            + "singleColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents(\(ids.shelves)))"
+    }
+
     static func videoIdsContinuation(authenticated: Bool) -> String {
         authenticated ? accountIds.more : publicIds.more
     }

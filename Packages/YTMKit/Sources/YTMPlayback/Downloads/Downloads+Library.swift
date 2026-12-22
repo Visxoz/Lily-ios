@@ -3,10 +3,12 @@ import YTMCore
 
 /// Albums, playlists and smart downloads, and the pages that show what is downloaded.
 extension Downloads {
-    /// Collections and smart picks are brought up to date once a day, as YouTube Music's are.
+    /// Smart picks are renewed once a day, as YouTube Music's are. Playlists load whole then too, for changes a stamp misses
     static let refreshEvery: TimeInterval = 24 * 60 * 60
-    /// A failed sync is due again in an hour, not every return
+    /// A failed sync is due again in an hour, unless a check finds the playlist changed sooner
     private static var dueInAnHour: Date { .now.addingTimeInterval(60 * 60 - refreshEvery) }
+    /// YouTube can answer with the old list just after an edit, so an edited playlist is left alone this long
+    static let editSettles = Duration.seconds(60)
     /// Smart downloads mix the latest plays with radios of this many of them.
     static let smartSeeds = 3
     /// The Downloads page's own sections, which the app finds by title to give their rows extra actions
@@ -84,16 +86,44 @@ extension Downloads {
         pruneDueArtwork()
     }
 
-    /// Keeps a downloaded Liked music in step with likes straight away, rather than at the daily sync.
+    /// Keeps a downloaded Liked music in step with likes straight away, rather than at the next sync.
     func rated(_ track: Track, _ rating: Rating) {
-        guard let at = index.collections.firstIndex(where: { $0.route == .likedSongs }) else { return }
-        index.collections[at].tracks.removeAll { $0.id == track.id }
-        if rating == .like {
+        edit(.likedSongs) { tracks in
+            tracks.removeAll { $0.id == track.id }
+            guard rating == .like else { return }
             // The row's copy still holds its list's old rating, which is saved now
             var liked = track
             liked.rating = .like
-            index.collections[at].tracks.insert(liked, at: 0)
+            tracks.insert(liked, at: 0)
         }
+    }
+
+    /// Songs saved to a playlist in Lily, last until YouTube's own order loads
+    public func add(_ tracks: [Track], to route: Route) {
+        edit(route) { held in
+            let ids = Set(held.map(\.id))
+            held += tracks.filter { !ids.contains($0.id) }
+        }
+    }
+
+    /// Takes the order of the page edited and drops only `removed`, as the page may lack songs an Undo still holds or
+    /// a sync brought since
+    public func update(_ route: Route, to shown: [Track], removing removed: [Track] = []) {
+        edit(route) { held in
+            let gone = Set((shown + removed).map(\.id))
+            held = shown + held.filter { !gone.contains($0.id) }
+        }
+    }
+
+    /// Brings a downloaded playlist in step with an edit made in Lily, with nothing to load
+    private func edit(_ route: Route, _ change: (inout [Track]) -> Void) {
+        guard let at = index.collections.firstIndex(where: { $0.route == route }) else { return }
+        var collection = index.collections[at]
+        change(&collection.tracks)
+        collectionsEdited[route] = .now
+        guard collection.tracks != index.collections[at].tracks else { return }
+        collection.stamp = nil
+        index.collections[at] = collection
         changed()
     }
 
@@ -151,7 +181,7 @@ extension Downloads {
         return Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section, numbered: album))])
     }
 
-    /// Albums are immutable so only playlists re-sync daily
+    /// Albums are immutable so only playlists re-sync
     private static func isSyncable(_ route: Route) -> Bool {
         if case .album = route { return false }
         return true
@@ -162,43 +192,66 @@ extension Downloads {
         collectionSynced[route] ?? index.collectionsSynced
     }
 
-    private var dueCollections: [Route] {
-        index.collections.map(\.route).filter { Self.isSyncable($0) && Self.isDue(syncDate(of: $0)) }
+    /// YouTube's own mixes can differ at every load, so they wait for the daily one
+    private nonisolated static func isChecked(_ route: Route) -> Bool {
+        guard case .playlist(let id) = route else { return false }
+        return !id.hasPrefix("RD")
     }
 
-    /// Syncs playlists with YouTube and picks smart downloads afresh, each when due.
+    /// Syncs playlists that changed on YouTube and picks smart downloads afresh when due.
     func refreshIfDue() {
         guard canDownload, !held, !indexHeld, refreshing == nil else { return }
-        let syncing = !dueCollections.isEmpty
+        let checking = checksPlaylists
+        checksPlaylists = false
+        collectionsEdited = collectionsEdited.filter { $0.value.duration(to: .now) < Self.editSettles }
+        let syncing = index.collections.compactMap { collection -> CollectionSync? in
+            let route = collection.route
+            guard collectionsEdited[route] == nil else { return nil }
+            let due = Self.isSyncable(route) && Self.isDue(syncDate(of: route))
+            return due || checking && Self.isChecked(route) ? CollectionSync(held: collection, due: due) : nil
+        }
         let picking = settings.value.smartDownloads && Self.isDue(index.smartRefreshed)
-        guard syncing || picking else { return }
+        guard !syncing.isEmpty || picking else { return }
         refreshing = Task { [weak self] in
-            let again = await self?.refresh(syncing: syncing) ?? false
+            let again = await self?.refresh(syncing) ?? false
             guard let self, !Task.isCancelled else { return }
             refreshing = nil
-            if again { refreshIfDue() }
+            if again || checksPlaylists { refreshIfDue() }
         }
     }
 
     /// Only a full, non-empty answer replaces a list, so a bad connection never loses a download.
     /// Returns true if the smart settings changed meanwhile, so the picks are due again.
-    private func refresh(syncing: Bool) async -> Bool {
-        if syncing {
-            let fetched = await Self.fetchCollections(dueCollections, using: music)
-            guard !Task.isCancelled else { return false }
+    private func refresh(_ syncing: [CollectionSync]) async -> Bool {
+        let fetched = await Self.fetchChanged(syncing, using: music)
+        guard !Task.isCancelled else {
+            checksPlaylists = true
+            return false
+        }
+        // Nothing changed, so nothing is saved
+        guard !fetched.isEmpty || settings.value.smartDownloads && Self.isDue(index.smartRefreshed) else { return false }
+        if !fetched.isEmpty {
             var anySynced = false
             var anyFailed = false
             var syncedCovers: [String] = []
-            for (route, tracks) in fetched {
+            for (held, stamp, tracks, loaded) in fetched {
+                let route = held.route
                 guard let at = index.collections.firstIndex(where: { $0.route == route }) else { continue }
+                // Edited here meanwhile, so the answer may lack that
+                guard index.collections[at].tracks == held.tracks else {
+                    anyFailed = true
+                    continue
+                }
                 guard let tracks, !tracks.isEmpty else {
                     // Only this playlist retries in an hour, sparing every healthy one from hourly re-syncs
                     collectionSynced[route] = Self.dueInAnHour
                     anyFailed = true
                     continue
                 }
-                if index.collections[at].tracks != tracks { index.collections[at].tracks = tracks }
-                collectionSynced[route] = .now
+                var synced = index.collections[at]
+                (synced.tracks, synced.stamp) = (tracks, stamp)
+                if index.collections[at] != synced { index.collections[at] = synced }
+                if loaded { collectionSynced[route] = .now }
                 anySynced = true
                 if let thumbnail = index.collections[at].thumbnail { syncedCovers.append(thumbnail) }
             }
@@ -372,6 +425,15 @@ extension Downloads {
         }
     }
 
+    /// A playlist to compare with YouTube's, loaded whole however it compares when `due`
+    private struct CollectionSync: Sendable {
+        let held: DownloadedCollection
+        let due: Bool
+    }
+
+    /// `loaded` false when a stamp alone showed the songs held are YouTube's
+    private typealias SyncedCollection = (held: DownloadedCollection, stamp: PlaylistStamp?, tracks: [Track]?, loaded: Bool)
+
     private struct CollectionSyncEntry: Codable, Sendable {
         let route: Route
         let syncedAt: Date
@@ -413,16 +475,20 @@ extension Downloads {
     }
 
     @concurrent
-    private static func fetchCollections(
-        _ routes: [Route], using music: any MusicService
-    ) async -> [(route: Route, tracks: [Track]?)] {
-        var results: [(route: Route, tracks: [Track]?)] = []
-        results.reserveCapacity(routes.count)
-        await routes.concurrently(3) { route -> (route: Route, tracks: [Track]?) in
-            guard !Task.isCancelled else { return (route, nil) }
-            return (route, try? await Self.fetchTracks(of: route, using: music))
+    private static func fetchChanged(_ syncing: [CollectionSync], using music: any MusicService) async -> [SyncedCollection] {
+        var results: [SyncedCollection] = []
+        await syncing.concurrently(3) { sync -> SyncedCollection? in
+            guard !Task.isCancelled else { return nil }
+            var stamp: PlaylistStamp?
+            // Before the songs, so a change between the two shows next time
+            if case .playlist(let id) = sync.held.route, Self.isChecked(sync.held.route) { stamp = try? await music.playlistStamp(id) }
+            if !sync.due {
+                guard let stamp, stamp != sync.held.stamp else { return nil }
+                if stamp.matches(sync.held.tracks) { return (sync.held, stamp, sync.held.tracks, false) }
+            }
+            return (sync.held, stamp, try? await Self.fetchTracks(of: sync.held.route, using: music), true)
         } take: { result in
-            results.append(result)
+            if let result { results.append(result) }
             return !Task.isCancelled
         }
         return results

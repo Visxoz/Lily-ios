@@ -49,8 +49,17 @@ extension AppModel {
             send: { [api] in try await api.removeFromPlaylist(id, tracks: [track]) },
             putBack: { [self] _ in editPage(route, shown: model) { $0.putEntry(track, before: taken.next, at: taken.at) } },
             // The Library pages show each playlist's song count, the edited playlist stays cached against YouTube lag
-            applied: { [self] in recount(id, by: -1) }
+            applied: { [self] in
+                recount(id, by: -1)
+                updateDownload(from: model, removing: [track])
+            }
         )
+    }
+
+    /// Once YouTube has the edit, from the page in its own order rather than as sorted
+    private func updateDownload(from model: PageModel, removing removed: [Track] = []) {
+        guard ownPlaylist(model) != nil, let tracks = (model.ownOrder ?? model.page)?.headerTracks else { return }
+        player.downloads.update(model.route, to: tracks, removing: removed)
     }
 
     /// Moves Library's song count for the playlist, forgetting the pages if YouTube worded it in another language
@@ -107,7 +116,10 @@ extension AppModel {
                 forget(route)
                 Task { await model.refresh(in: self) }
             },
-            applied: { [self] in recount(id, by: -removed.count) }
+            applied: { [self] in
+                recount(id, by: -removed.count)
+                updateDownload(from: model, removing: removed)
+            }
         )
     }
 
@@ -125,7 +137,8 @@ extension AppModel {
             { [api] in try await api.moveInPlaylist(id, entry: entry, before: successor.entry) },
             failure: { "Couldn't move the song: \($0)" },
             // Back before the entry it followed.
-            undo: { [self] in editPage(route, shown: model) { $0.shiftEntry(entry, before: moved.next, at: moved.from) } }
+            undo: { [self] in editPage(route, shown: model) { $0.shiftEntry(entry, before: moved.next, at: moved.from) } },
+            applied: { [self] in updateDownload(from: model) }
         )
     }
 
