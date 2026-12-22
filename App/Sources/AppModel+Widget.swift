@@ -112,7 +112,7 @@ private actor WidgetFeed {
     private var shown: NowPlayingSnapshot?
     private var shownURL: String?
     private var shownFetchArtwork = false
-    /// Cached per foreground session so users without widgets spend zero wire bytes on widget artwork
+    /// Only a yes is kept, until the next foreground, as a first widget can be added while Lily plays in the background
     private var hasWidgets: Bool?
     private var widgetGeneration: UInt64 = 0
     private var widgetCheck: (generation: UInt64, task: Task<Bool, Never>)?
@@ -269,7 +269,7 @@ private actor WidgetFeed {
         }
         let installed = await task.value
         if widgetGeneration == generation {
-            hasWidgets = installed
+            hasWidgets = installed ? true : nil
             if widgetCheck?.generation == generation { widgetCheck = nil }
         }
         return installed
