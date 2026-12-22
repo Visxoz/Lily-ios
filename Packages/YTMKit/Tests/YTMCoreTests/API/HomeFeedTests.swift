@@ -109,9 +109,9 @@ private func carousel(_ title: String, _ items: [String]) -> String {
             #"{"chipCloudChipRenderer":{"text":{"runs":[{"text":"\#(text)"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"\#(id)","params":"\#(params)"}}}}"#
         }
         let chips = [
-            chip("Relax", "FEmusic_home", "ggMRelax"), chip("Podcasts", "FEmusic_podcasts", "ggMPod"),
+            chip("Relax", "FEmusic_home", "ggMRelax"), chip("Podcasts", "FEmusic_home", "ggMPod"),
             chip("Blank", "FEmusic_home", ""), chip("", "FEmusic_home", "ggMUntitled"),
-            chip("Energise", "FEmusic_home", "ggMEnergy"), #"{"chipCloudChipRenderer":7}"#,
+            chip("Charts", "FEmusic_charts", "ggMCharts"), chip("Energise", "FEmusic_home", "ggMEnergy"), #"{"chipCloudChipRenderer":7}"#,
         ]
         let page = try json(#"""
         {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
@@ -119,7 +119,10 @@ private func carousel(_ title: String, _ items: [String]) -> String {
           "contents":[\#(carousel("Mixed for you", [mixTile]))]}}}}]}}}
         """#)
         #expect(try HomeFeed.firstPage(page).sections.count == 1, "the shelves still read")
-        #expect(HomeFeed.chips(page) == [HomeChip(title: "Relax", params: "ggMRelax"), HomeChip(title: "Energise", params: "ggMEnergy")])
+        #expect(HomeFeed.chips(page) == [
+            HomeChip(title: "Relax", params: "ggMRelax"), HomeChip(title: "Podcasts", params: "ggMPod"),
+            HomeChip(title: "Energise", params: "ggMEnergy"),
+        ])
         #expect(HomeFeed.chips(try json(#"{"contents":{}}"#)).isEmpty)
     }
 

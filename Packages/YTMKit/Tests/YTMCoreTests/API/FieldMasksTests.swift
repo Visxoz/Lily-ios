@@ -302,7 +302,10 @@ import Testing
         for homeMask in [FieldMasks.homeFeed, FieldMasks.homeContinuation] {
             #expect(!homeMask.contains("gridRenderer"))
             #expect(!homeMask.contains("musicNavigationButtonRenderer"))
-            #expect(!homeMask.contains("musicMultiRowListItemRenderer"))
+            for shelf in ["musicCarouselShelfRenderer(", "musicShelfRenderer("] {
+                let bodies = Self.bodies(after: shelf, in: homeMask)
+                #expect(!bodies.isEmpty && bodies.allSatisfy { $0.contains("musicMultiRowListItemRenderer") }, "the Podcasts mood's episodes")
+            }
         }
     }
 

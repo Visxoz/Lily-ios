@@ -130,11 +130,11 @@ enum FieldMasks {
     }
 
     private static let sectionListShelves = makeSectionListShelves(row: publicRow)
-    // Signed-in Home has no grids, nav buttons, episodes or inner shelf continuations
+    // Signed-in Home has no grids, nav buttons or inner shelf continuations, and only its Podcasts mood has episodes
     private static let homeSectionListShelves =
-        "musicCarouselShelfRenderer(header.\(homeCarouselHeader),contents(\(twoRow),\(homeListItem))),"
+        "musicCarouselShelfRenderer(header.\(homeCarouselHeader),contents(\(twoRow),\(homeListItem),\(multiRow))),"
         + "musicImmersiveCarouselShelfRenderer(header,contents(\(twoRow),\(homeListItem))),"
-        + "musicShelfRenderer(title\(textPlain),bottomEndpoint(\(routeEp),searchEndpoint.query),contents.\(homeListItem))"
+        + "musicShelfRenderer(title\(textPlain),bottomEndpoint(\(routeEp),searchEndpoint.query),contents(\(homeListItem),\(multiRow)))"
     private static let sectionList = "(\(contData),contents(\(sectionListShelves)))"
     private static let homeSectionList = "(\(contData),contents(\(homeSectionListShelves)))"
 
