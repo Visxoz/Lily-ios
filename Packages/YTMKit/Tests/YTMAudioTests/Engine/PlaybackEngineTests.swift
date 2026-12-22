@@ -222,6 +222,21 @@ struct PlaybackEngineTests {
         #expect(abs(lag) <= 1_024, "no more skipped or repeated than one render: \(lag)")
     }
 
+    @Test func anUnplugIsSilentWithoutTheFade() async throws {
+        let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
+        playback.engine.send { $0.pauseRamp = .seconds(10) }
+        playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        _ = await playback.heard(seconds: 0.3)
+        let after = await playback.state { engine in
+            engine.unplugged()
+            return (0..<4).flatMap { _ in OfflinePlayback.piece(engine).left }
+        }
+        #expect(after.dropFirst(playback.held).allSatisfy { $0 == 0 }, "nothing past the limiter's own")
+        playback.engine.send { $0.resume() }
+        let resumed = await playback.heard(seconds: 0.3)
+        #expect(peak(resumed[9_600...]) > 0.2, "playing again once faded in")
+    }
+
     @Test func aSeekWhilePausingStaysSilentAndResumesFromNothing() async throws {
         let (playback, _, item) = try OfflinePlayback.single(Fixtures.signal(frames: 144_000))
         // Offline renders only come when asked, so the output mustn't stop before the fade has run.

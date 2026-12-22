@@ -71,7 +71,7 @@ extension PlaybackEngine {
     /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does, waiting for a
     /// last blend's deck to drain as its decoder is ahead
     func planFade(waitForModels: Bool = true) {
-        guard plan == nil, loop == nil, let next, next.leadTrimmed, let track = producing, track.deck == nil,
+        guard plan == nil, fade == nil, loop == nil, let next, next.leadTrimmed, let track = producing, track.deck == nil,
               let rate = track.sampleRate, let nextRate = next.nativeRate, next.canMatchRate(rate),
               track.length != nil else { return }
         let limit = Self.trimFrames(rate)

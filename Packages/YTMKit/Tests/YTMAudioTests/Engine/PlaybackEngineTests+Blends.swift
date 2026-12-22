@@ -333,6 +333,22 @@ extension PlaybackEngineTests {
         expectHandedBack(blend.output, try await decodedStretchedTwo(), blend)
     }
 
+    @Test func plansNoBlendUntilTheOneUnderWayEnds() async throws {
+        let playback = try await plannedBlend(stretched(), cachedAnalyses: true).playback
+        let (during, after) = await playback.state { engine in
+            guard let plan = engine.plan else { return (true, false) }
+            engine.plan = nil
+            engine.fade = Fade(from: plan.from, length: 1, mixer: plan.mixer)
+            engine.planFade(waitForModels: false)
+            let during = engine.plan != nil
+            engine.fade = nil
+            engine.planFade(waitForModels: false)
+            return (during, engine.plan != nil)
+        }
+        #expect(!during, "a plan made now would start late, over the fade")
+        #expect(after)
+    }
+
     @Test func resumesMidBlendOnTheIncoming() async throws {
         let files = try stretched()
         let incoming = try await decodedStretchedTwo()

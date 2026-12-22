@@ -503,9 +503,11 @@ actor PlaybackEngine {
     }
 
     /// Ahead of the controller, whose own pause still follows with the toast.
-    private func unplugged() {
+    func unplugged() {
         guard pauseOnUnplug, !paused, heard != nil else { return }
         pause()
+        // Silent at once, as the pause's fade would play through the speaker
+        graph.resetSound(dropping: true)
     }
 
     private func outputChanged() {
