@@ -490,6 +490,12 @@ let artistFixture = #"""
          {"searchSuggestionsSectionRenderer":{"contents":[{"musicResponsiveListItemRenderer":{}}]}}]}
         """#)
         #expect(Renderers.suggestions(in: response) == ["radiohead", "radiohead creep"])
+        let shelf = try json(#"""
+        {"contents":[{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[
+          {"searchSuggestionRenderer":{"suggestion":{"runs":[{"bold":true,"text":"radioh"},{"text":"ead"}]}}},
+          {"musicResponsiveListItemRenderer":{}}]}}]}}]}
+        """#)
+        #expect(Renderers.suggestions(in: shelf) == ["radiohead"])
     }
 
     @Test func retitlesWithoutShowAll() {

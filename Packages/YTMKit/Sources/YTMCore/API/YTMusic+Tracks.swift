@@ -77,7 +77,7 @@ extension YTMusic {
         // Backspacing to a prefix we've seen can skip the typing delay too.
         if let hit = cache.suggestions.cached(key) { return hit }
         guard (try? await onMiss()) != nil, cache === apiCache else { return [] }
-        // Suggestions can come back empty for a popular prefix, give it another go next time
+        // An empty answer may be a layout we can't read, give it another go next time
         return (try? await cache.suggestions.value(for: key, keep: { !$0.isEmpty }) { [innerTube] in
             let response = try await innerTube.post(
                 "music/get_search_suggestions", body: ["input": query], authenticated: false, needsVisitorData: false,
@@ -111,12 +111,17 @@ extension YTMusic {
 extension Renderers {
     static func suggestions(in response: JSON) -> [String] {
         var out: [String] = []
-        for section in response["contents"].elements {
-            for item in section["searchSuggestionsSectionRenderer", "contents"].elements {
+        func read(_ list: JSON) {
+            for item in list["contents"].elements {
                 if let text = item["searchSuggestionRenderer", "suggestion"].text, !text.isEmpty {
                     out.append(text)
                 }
             }
+        }
+        for section in response["contents"].elements {
+            read(section["searchSuggestionsSectionRenderer"])
+            // Some visitor IDs always get them in a shelf instead
+            for shelf in section["sectionListRenderer", "contents"].elements { read(shelf["musicShelfRenderer"]) }
         }
         return out
     }

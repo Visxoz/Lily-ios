@@ -532,9 +532,11 @@ enum FieldMasks {
     static let searchContinuation =
         "continuationContents.musicShelfContinuation\(publicRows.shelf)"
 
-    /// Search autocomplete strings alone
+    /// Search autocomplete strings alone, in either layout YouTube answers with
     static let searchSuggestions =
-        "contents.searchSuggestionsSectionRenderer.contents.searchSuggestionRenderer.suggestion\(textPlain)"
+        "contents(searchSuggestionsSectionRenderer.\(suggestionRows),"
+        + "sectionListRenderer.contents.musicShelfRenderer.\(suggestionRows))"
+    private static let suggestionRows = "contents.searchSuggestionRenderer.suggestion\(textPlain)"
 
     // MARK: - Library, History & Uploads
 
