@@ -2,7 +2,7 @@ import SwiftUI
 import YTMCore
 
 /// Where a long page has got to, apart from the page so a scroll redraws only the thumb
-@Observable private final class ScrollerState {
+@Observable final class ScrollerState {
     /// From nought at the top to one at the end
     var progress = 0.0
     var moving = false
@@ -10,6 +10,12 @@ import YTMCore
     @ObservationIgnored var range: CGFloat = 0
     /// The top inset, as offsets start that far below nought
     @ObservationIgnored var top: CGFloat = 0
+    /// The thumb is held, so most rows are only flown past
+    @ObservationIgnored var dragging = false
+}
+
+extension EnvironmentValues {
+    @Entry var scroller: ScrollerState?
 }
 
 extension Page {
@@ -46,6 +52,7 @@ struct FastScroller: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.scroller, state)
             .scrollIndicators(enabled ? .hidden : .automatic)
             .onScrollGeometryChange(for: Reach.self) { geometry in
                 // Held at a constant sentinel without a thumb, so scrolls and inset shifts write nothing
@@ -118,6 +125,8 @@ private struct ScrollerThumb: View {
                 guard !moving, lingers, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
                 lingers = false
             }
+            .onChange(of: drag != nil) { state.dragging = $1 }
+            .onDisappear { state.dragging = false }
             .haptic(reached == nil ? nil : .selection, trigger: reached)
             // VoiceOver scrolls by page already
             .accessibilityHidden(true)

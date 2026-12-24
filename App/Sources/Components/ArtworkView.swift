@@ -49,6 +49,7 @@ struct ArtworkImage: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.isBackgrounded) private var isBackgrounded
     @Environment(\.offPage) private var offPage
+    @Environment(\.scroller) private var scroller
     @Environment(\.theme) private var theme
     @State private var loaded: Loaded?
 
@@ -138,6 +139,11 @@ struct ArtworkImage: View {
                 loaded = Loaded(key: key, image: image, exact: false)
             }
             return
+        }
+        if scroller?.dragging == true {
+            // Rows the thumb flies past are gone before this is up
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
         }
         let start = ContinuousClock.now
         guard let image = await ImagePipeline.shared.image(for: key.url, pixelEdge: key.pixels, maxWidth: key.width), !Task.isCancelled else {
