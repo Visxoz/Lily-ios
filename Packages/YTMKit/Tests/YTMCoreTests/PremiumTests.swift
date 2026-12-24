@@ -851,19 +851,6 @@ private func trimmed(_ player: String) throws -> String {
     }
 }
 
-private final class OfflinePremiumProtocol: URLProtocol {
-    static let attempts = Mutex(0)
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
-    override func startLoading() {
-        Self.attempts.withLock { $0 += 1 }
-        client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
-    }
-}
-
 @Suite(.serialized) struct PremiumResolverNetworkTests: StubbedSuite {
     static let stub = StubLog()
     private let session = StubServer<PremiumResolverNetworkTests>.session
@@ -912,10 +899,8 @@ private final class OfflinePremiumProtocol: URLProtocol {
         let dir = URL.temporaryDirectory.appending(path: "ytm-prem-offline-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let auth = try await signedInAuth()
-        OfflinePremiumProtocol.attempts.withLock { $0 = 0 }
-        let offlineSession = ephemeralStubSession(for: OfflinePremiumProtocol.self)
-        defer { offlineSession.invalidateAndCancel() }
-        let tube = InnerTube(auth: auth, store: FileStore(directory: dir), session: offlineSession)
+        Self.stub.reset([.init(status: 0, headers: [:], body: Data(), error: URLError(.timedOut))])
+        let tube = InnerTube(auth: auth, store: FileStore(directory: dir), session: session)
         let player = try PlayerScript(id: "test", signatureTimestamp: 1, code: trimmed(testPlayer))
         let resolver = PremiumResolver(innerTube: tube, player: player)
 
@@ -923,7 +908,7 @@ private final class OfflinePremiumProtocol: URLProtocol {
             try await resolver.resolve(videoId: "vid1", signedIn: true, anyFormat: false, maxKbps: nil)
         }
         #expect(error?.kind == .network)
-        let attemptCount = OfflinePremiumProtocol.attempts.withLock(\.self)
+        let attemptCount = Self.stub.seenRequests.withLock(\.count)
         #expect(attemptCount == 1, "does not retry webCreator on dead network")
         await auth.signOut()
     }

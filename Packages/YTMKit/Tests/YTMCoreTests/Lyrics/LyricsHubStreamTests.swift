@@ -217,12 +217,12 @@ import Testing
     }
 
     @Test func hubCacheReusesSatisfiedAnswersMergesNewProvidersAndExpires() throws {
-        let cache = LyricsHub.Cache(limit: 2, lifetime: .seconds(120))
+        let cache = LyricsHub.Cache(limit: 2)
         let track = Track(
             id: "v1", title: "Alpha", artists: [ArtistRef(id: nil, name: "Beta")],
             album: AlbumRef(id: "a1", name: "Record"), duration: 200
         )
-        let key = LyricsHub.CacheKey(track)
+        let key = LyricsRecording(track)
         let goWords = try #require(TTML.lyrics(Data(wordTimed.utf8), source: LyricsSource.betterLyrics.credit))
         let spicyWords = try #require(TTML.lyrics(Data(wordTimed.utf8), source: LyricsSource.spicyLyrics.credit))
         let lrcLines = Lyrics(lines: ["Alpha"], starts: [1], source: LyricsSource.lrclib.credit)
@@ -254,7 +254,7 @@ import Testing
         #expect(merged.byProvider["golyrics"] == goWords && merged.byProvider["lrclib"] == lrcLines)
 
         // An ignored provider is not recorded as answered for later non-ignoring callers
-        let otherKey = LyricsHub.CacheKey(Track(id: "v2", title: "Two", artists: [ArtistRef(id: nil, name: "Band")], duration: 180))
+        let otherKey = LyricsRecording(Track(id: "v2", title: "Two", artists: [ArtistRef(id: nil, name: "Band")], duration: 180))
         cache.store(
             LyricsHub.Found(apple: [spicyWords], answered: ["golyrics", "spicy"], byProvider: ["spicy": spicyWords]),
             for: otherKey, ignoring: ["golyrics"], now: start
@@ -264,7 +264,7 @@ import Testing
 
         // Expires after 120s and respects LRU limit
         #expect(cache.value(for: key, now: start + .seconds(161)) == nil)
-        let thirdKey = LyricsHub.CacheKey(Track(id: "v3", title: "Three", artists: [ArtistRef(id: nil, name: "Band")], duration: 150))
+        let thirdKey = LyricsRecording(Track(id: "v3", title: "Three", artists: [ArtistRef(id: nil, name: "Band")], duration: 150))
         cache.store(first, for: key, now: start)
         cache.store(first, for: otherKey, now: start)
         cache.store(first, for: thirdKey, now: start)

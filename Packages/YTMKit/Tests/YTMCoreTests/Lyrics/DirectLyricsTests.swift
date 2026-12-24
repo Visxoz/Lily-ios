@@ -15,6 +15,7 @@ import Testing
         var inPlaylist = song
         inPlaylist.thumbnail = "new"
         inPlaylist.artists[0].id = nil
+        inPlaylist.album = AlbumRef(id: "album", name: "Greatest Hits")
         inPlaylist.setVideoId = "entry"
         inPlaylist.historyToken = "history"
         inPlaylist.trackNumber = 5

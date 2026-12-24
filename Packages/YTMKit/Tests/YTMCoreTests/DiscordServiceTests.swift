@@ -3,12 +3,11 @@ import Synchronization
 import Testing
 @testable import YTMCore
 
-/// Shared fakes and helpers for DiscordPresenceService tests
 enum DiscordTestHarness {
     /// Strict FIFO queue with synchronous pushes and cancellation-free resumes outside the lock
     final class AsyncQueue<Element: Sendable>: Sendable {
         private struct State: Sendable {
-            var buffer: [Result<Element, any Error>] = []
+            var buffer: [Element] = []
             var waiters: [CheckedContinuation<Element, any Error>] = []
             var terminalError: (any Error)?
         }
@@ -19,7 +18,7 @@ enum DiscordTestHarness {
             let waiter = state.withLock { state -> CheckedContinuation<Element, any Error>? in
                 guard state.terminalError == nil else { return nil }
                 if !state.waiters.isEmpty { return state.waiters.removeFirst() }
-                state.buffer.append(.success(value))
+                state.buffer.append(value)
                 return nil
             }
             waiter?.resume(returning: value)
@@ -29,13 +28,8 @@ enum DiscordTestHarness {
             let pending = state.withLock { state -> [CheckedContinuation<Element, any Error>] in
                 guard state.terminalError == nil else { return [] }
                 state.terminalError = error
-                if !state.waiters.isEmpty {
-                    let list = state.waiters
-                    state.waiters.removeAll()
-                    return list
-                }
-                state.buffer.append(.failure(error))
-                return []
+                defer { state.waiters.removeAll() }
+                return state.waiters
             }
             for waiter in pending { waiter.resume(throwing: error) }
         }
@@ -43,7 +37,7 @@ enum DiscordTestHarness {
         func next() async throws -> Element {
             try await withCheckedThrowingContinuation { continuation in
                 let immediate = state.withLock { state -> Result<Element, any Error>? in
-                    if !state.buffer.isEmpty { return state.buffer.removeFirst() }
+                    if !state.buffer.isEmpty { return .success(state.buffer.removeFirst()) }
                     if let error = state.terminalError { return .failure(error) }
                     state.waiters.append(continuation)
                     return nil
@@ -159,8 +153,6 @@ enum DiscordTestHarness {
 
     final class FakeNetworkWatcher: DiscordNetworkWatching {
         private struct State: Sendable {
-            var starts = 0
-            var stops = 0
             var running = false
             var handler: (@Sendable () -> Void)?
         }
@@ -169,7 +161,6 @@ enum DiscordTestHarness {
 
         func start(onAvailable: @escaping @Sendable () -> Void) {
             state.withLock { state in
-                state.starts += 1
                 state.running = true
                 state.handler = onAvailable
             }
@@ -177,7 +168,6 @@ enum DiscordTestHarness {
 
         func stop() {
             state.withLock { state in
-                state.stops += 1
                 state.running = false
                 state.handler = nil
             }
@@ -198,7 +188,6 @@ enum DiscordTestHarness {
         pauseGraceBackground: Duration = .milliseconds(40),
         idleDisconnectDelay: Duration = .milliseconds(40),
         shutdownTimeout: Duration = .milliseconds(300),
-        refreshBuffer: Duration = .seconds(3600),
         minSendInterval: Duration = .milliseconds(10),
         stableConnection: Duration = .zero
     ) -> DiscordPresenceService.Config {
@@ -214,7 +203,6 @@ enum DiscordTestHarness {
             minBackoff: .milliseconds(15),
             maxBackoff: .milliseconds(40),
             shutdownTimeout: shutdownTimeout,
-            refreshBuffer: refreshBuffer,
             maxPreReadyFailures: 3,
             invalidSessionDelay: { .milliseconds(15) },
             heartbeatJitter: { interval in interval / 2 },
@@ -225,14 +213,13 @@ enum DiscordTestHarness {
 
     static func makeService(
         factory: FakeSocketFactory = FakeSocketFactory(),
-        watcher: FakeNetworkWatcher = FakeNetworkWatcher(),
-        session: DiscordPresenceService.Session? = sampleSession(),
         config: DiscordPresenceService.Config = fastConfig()
     ) -> (service: DiscordPresenceService, factory: FakeSocketFactory, watcher: FakeNetworkWatcher) {
+        let watcher = FakeNetworkWatcher()
         let service = DiscordPresenceService(
             socketFactory: factory,
             networkWatcher: watcher,
-            loadSession: { session },
+            loadSession: { DiscordTestHarness.sampleSession() },
             saveSession: { _ in },
             config: config
         )
@@ -246,11 +233,10 @@ enum DiscordTestHarness {
     static func sampleSession(
         accessToken: String = "access.tok",
         refreshToken: String = "refresh.tok",
-        expiresAt: Date = Date.now.addingTimeInterval(604_800),
-        user: DiscordUser = sampleUser()
+        expiresAt: Date = Date.now.addingTimeInterval(604_800)
     ) -> DiscordPresenceService.Session {
         DiscordPresenceService.Session(
-            accessToken: accessToken, refreshToken: refreshToken, expiresAt: expiresAt, user: user
+            accessToken: accessToken, refreshToken: refreshToken, expiresAt: expiresAt, user: sampleUser()
         )
     }
 
@@ -284,13 +270,22 @@ enum DiscordTestHarness {
         await waitUntil(timeout: timeout) { await service.state == expected }
     }
 
-    static func waitForFailed(
-        on service: DiscordPresenceService, timeout: Duration = .seconds(2)
-    ) async -> Bool {
-        await waitUntil(timeout: timeout) {
+    static func waitForFailed(on service: DiscordPresenceService) async -> Bool {
+        await waitUntil(timeout: .seconds(2)) {
             if case .failed = await service.state { return true }
             return false
         }
+    }
+
+    /// Answers with HELLO, takes the Identify, sends READY and waits until the service is connected
+    static func finishHandshake(
+        on socket: FakeSocket, of service: DiscordPresenceService, heartbeat: Int = 5000,
+        ready: String = #"{"op":0,"s":1,"t":"READY","d":{"session_id":"ok"}}"#
+    ) async {
+        socket.push(#"{"op":10,"d":{"heartbeat_interval":\#(heartbeat)}}"#)
+        _ = await socket.nextSent(op: 2)
+        socket.push(ready)
+        #expect(await waitForState(.connected, on: service))
     }
 
     /// For state no fake can signal, with a generous limit so a loaded CI run doesn't flake
@@ -357,8 +352,7 @@ enum DiscordTestHarness {
 
         // Server-requested heartbeat op 1
         socket.push(#"{"op":1}"#)
-        let replyHB = try #require(await socket.nextSent(op: 1))
-        #expect(replyHB["op"].int == 1)
+        _ = try #require(await socket.nextSent(op: 1))
 
         socket.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"sess1","resume_gateway_url":"wss://resume.discord.gg"}}"#)
         #expect(await DiscordTestHarness.waitForState(.connected, on: service))
@@ -401,8 +395,6 @@ enum DiscordTestHarness {
         let service = DiscordPresenceService(
             socketFactory: factory,
             networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            revokeOAuth: { _ in },
-            fetchUser: { _ in DiscordTestHarness.sampleUser() },
             lookUpAsset: { _, _ in .resolved("mp:external/resume") },
             loadSession: { DiscordTestHarness.sampleSession(accessToken: "tok.abc") },
             saveSession: { _ in },
@@ -415,10 +407,7 @@ enum DiscordTestHarness {
 
         // First socket, Identify -> READY -> the song with its image -> op 7 Reconnect
         let s1 = try #require(await factory.nextSocket())
-        s1.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await s1.nextSent(op: 2)
-        s1.push(#"{"op":0,"s":9,"t":"READY","d":{"session_id":"sess9","resume_gateway_url":"wss://resume.discord.gg"}}"#)
-        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
+        await DiscordTestHarness.finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":9,"t":"READY","d":{"session_id":"sess9","resume_gateway_url":"wss://resume.discord.gg"}}"#)
         let shown = try #require(await s1.nextSent(op: 3))
         #expect(shown["d", "activities"][0]["assets", "large_image"].string == "mp:external/resume")
         s1.push(#"{"op":7}"#)
@@ -442,13 +431,12 @@ enum DiscordTestHarness {
         let s3 = try #require(await factory.nextSocket())
         #expect(factory.urls.last?.absoluteString == DiscordGateway.defaultURL?.absoluteString)
         s3.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        let freshIdentify = try #require(await s3.nextSent(op: 2))
-        #expect(freshIdentify["op"].int == 2)
+        _ = try #require(await s3.nextSent(op: 2))
 
         await service.clearAndDisconnect()
     }
 
-    @Test(.timeLimit(.minutes(1))) func handlesCloseCodes4004And4008And4010() async throws {
+    @Test(.timeLimit(.minutes(1))) func handlesCloseCodes4004And4008() async throws {
         // 4004 with invalid_grant refresh revokes session, clears storage, emits accessRevoked, never retries
         let saved = Mutex<DiscordPresenceService.Session?>(DiscordTestHarness.sampleSession())
         let factory4004 = DiscordTestHarness.FakeSocketFactory()
@@ -474,14 +462,7 @@ enum DiscordTestHarness {
         #expect(factory4004.urls.count == 1)
 
         // 4008 cools down without being woken by wakeBackoff, then reconnects
-        let factory4008 = DiscordTestHarness.FakeSocketFactory()
-        let watcher4008 = DiscordTestHarness.FakeNetworkWatcher()
-        let service4008 = DiscordPresenceService(
-            socketFactory: factory4008,
-            networkWatcher: watcher4008,
-            revokeOAuth: { _ in },
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
+        let (service4008, factory4008, watcher4008) = DiscordTestHarness.makeService(
             config: DiscordTestHarness.fastConfig(rateLimitCooldown: .milliseconds(160))
         )
         await service4008.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
@@ -497,43 +478,10 @@ enum DiscordTestHarness {
         second4008.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
         _ = await second4008.nextSent(op: 2)
         await service4008.clearAndDisconnect()
-
-        // 4010 stops fatally and stops watching the network
-        let factory4010 = DiscordTestHarness.FakeSocketFactory()
-        let watcher4010 = DiscordTestHarness.FakeNetworkWatcher()
-        let service4010 = DiscordPresenceService(
-            socketFactory: factory4010,
-            networkWatcher: watcher4010,
-            revokeOAuth: { _ in },
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
-        await service4010.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
-        let s4010 = try #require(await factory4010.nextSocket())
-        s4010.failWithClose(4010)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline {
-            if case .failed = await service4010.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        if case .failed = await service4010.state {
-            #expect(factory4010.urls.count == 1)
-            #expect(!watcher4010.isRunning)
-        } else {
-            Issue.record("Expected fatal failed state")
-        }
     }
 
     @Test(.timeLimit(.minutes(1))) func dropsZombieSocketOnMissedAck() async throws {
-        let factory = DiscordTestHarness.FakeSocketFactory()
-        let service = DiscordPresenceService(
-            socketFactory: factory,
-            networkWatcher: DiscordTestHarness.FakeNetworkWatcher(),
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
+        let (service, factory, _) = DiscordTestHarness.makeService()
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
         // READY right behind HELLO, so a slow run can't drop the socket before there's a session to resume
@@ -550,54 +498,23 @@ enum DiscordTestHarness {
     }
 
     @Test(.timeLimit(.minutes(1))) func givesUpAfterThreePreReadyFailuresAndRecoversOnRetry() async throws {
-        let factory = DiscordTestHarness.FakeSocketFactory(failFirst: 3)
-        let watcher = DiscordTestHarness.FakeNetworkWatcher()
-        let service = DiscordPresenceService(
-            socketFactory: factory,
-            networkWatcher: watcher,
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
+        let (service, factory, watcher) = DiscordTestHarness.makeService(factory: DiscordTestHarness.FakeSocketFactory(failFirst: 3))
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
-
-        let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline {
-            if case .failed = await service.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        guard case .failed = await service.state else {
-            Issue.record("Expected failed state after 3 pre-READY failures")
-            return
-        }
+        try #require(await DiscordTestHarness.waitForFailed(on: service), "Expected failed state after 3 pre-READY failures")
         #expect(factory.urls.count == 3)
         #expect(watcher.isRunning, "network watcher stays armed for offline recovery")
 
         await service.retry()
         let recovered = try #require(await factory.nextSocket())
-        recovered.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await recovered.nextSent(op: 2)
-        recovered.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"ok"}}"#)
-        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
+        await DiscordTestHarness.finishHandshake(on: recovered, of: service)
         await service.clearAndDisconnect()
     }
 
     @Test(.timeLimit(.minutes(1))) func disconnectsWhenIdleAndClearsBeforeShutdown() async throws {
-        let factory = DiscordTestHarness.FakeSocketFactory()
-        let watcher = DiscordTestHarness.FakeNetworkWatcher()
-        let service = DiscordPresenceService(
-            socketFactory: factory,
-            networkWatcher: watcher,
-            loadSession: { DiscordTestHarness.sampleSession() },
-            saveSession: { _ in },
-            config: DiscordTestHarness.fastConfig()
-        )
+        let (service, factory, watcher) = DiscordTestHarness.makeService()
         await service.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
-        s1.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await s1.nextSent(op: 2)
-        s1.push(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"idle1"}}"#)
-        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
+        await DiscordTestHarness.finishHandshake(on: s1, of: service)
         _ = await s1.nextSent(op: 3)
 
         // Pausing with showWhenPaused off clears activity and disconnects cleanly after idle grace
@@ -610,10 +527,7 @@ enum DiscordTestHarness {
         // Reconnect and verify clearAndDisconnect sends empty activities before close 1000
         await service.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: DiscordPreferences(enabled: true))
         let s2 = try #require(await factory.nextSocket())
-        s2.push(#"{"op":10,"d":{"heartbeat_interval":5000}}"#)
-        _ = await s2.nextSent(op: 2)
-        s2.push(#"{"op":0,"s":2,"t":"READY","d":{"session_id":"idle2"}}"#)
-        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
+        await DiscordTestHarness.finishHandshake(on: s2, of: service)
         _ = await s2.nextSent(op: 3)
 
         await service.clearAndDisconnect()

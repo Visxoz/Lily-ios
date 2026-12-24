@@ -47,8 +47,6 @@ public actor GoogleAuth {
         "__Secure-1PSIDTS", "__Secure-3PSIDTS", "__Secure-1PSIDCC", "__Secure-3PSIDCC",
         "LOGIN_INFO", "SOCS", "CONSENT", "SIDCC",
     ]
-    /// Lets a Set-Cookie full of tracking cookies skip parsing with a single-pass UTF-8 check
-    private static let essentialCookieBytes = essentialCookies.map { Array($0.utf8) }
     /// What tells a login apart, first found first; sign-in waits for one, as Windows's google_sign_in.rs.
     public static let loginCookies = ["SAPISID", "__Secure-3PAPISID"]
 
@@ -277,42 +275,16 @@ public actor GoogleAuth {
         return headers
     }
 
-    /// Skips HTTPCookie parsing when a reply only rotates tracking cookies
-    static func mayContainEssentialCookie(_ header: String) -> Bool {
-        let bytes = header.utf8
-        var tokenStart = bytes.startIndex
-        var index = bytes.startIndex
-        while index < bytes.endIndex {
-            switch bytes[index] {
-            case UInt8(ascii: "="):
-                let slice = bytes[tokenStart..<index]
-                let count = slice.count
-                if count >= 3, count <= 17,
-                   essentialCookieBytes.contains(where: { $0.count == count && slice.elementsEqual($0) }) {
-                    return true
-                }
-                tokenStart = bytes.index(after: index)
-            case UInt8(ascii: ","), UInt8(ascii: ";"), UInt8(ascii: " "), UInt8(ascii: "\t"):
-                tokenStart = bytes.index(after: index)
-            default:
-                break
-            }
-            bytes.formIndex(after: &index)
-        }
-        return false
-    }
-
     /// Takes in an answer's Set-Cookies as a browser does, so the stored session keeps up with Google rotating it
     /// Answers for a login other than sent's, or off youtube.com after a redirect, are left out
     func take(_ response: HTTPURLResponse, sent: String) {
         guard let setCookie = response.value(forHTTPHeaderField: "Set-Cookie"),
               let url = response.url, HTTP.isYouTube(url.host()),
-              Self.mayContainEssentialCookie(setCookie),
               let stored = sessionCookie, let login = Self.login(sent), Self.login(stored) == login
         else { return }
         // Foundation splits the joined header, whose Expires dates hold commas too.
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: url)
-        guard let merged = Self.merge(stored, setting: cookies, now: .now), let index = activeIndex else { return }
+        guard let merged = Self.merge(stored, setting: cookies), let index = activeIndex else { return }
         saved.list[index].cookie = merged
         persistSoon()
     }
@@ -354,7 +326,8 @@ public actor GoogleAuth {
     }
 
     /// `cookie` pruned to essential names with youtube.com-wide updates and deletions applied, or nil when unchanged
-    static func merge(_ cookie: String, setting cookies: [HTTPCookie], now: Date) -> String? {
+    static func merge(_ cookie: String, setting cookies: [HTTPCookie]) -> String? {
+        let now = Date.now
         let existing = pairs(cookie).map { (name: String($0.name), value: String($0.value)) }
         var jar = existing.filter { Self.essentialCookies.contains($0.name) }
         var changed = jar.count != existing.count

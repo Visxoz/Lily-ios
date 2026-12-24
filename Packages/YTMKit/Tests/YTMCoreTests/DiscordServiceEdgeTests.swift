@@ -4,22 +4,11 @@ import Testing
 @testable import YTMCore
 
 @Suite struct DiscordPresenceServiceEdgeTests {
-    /// Answers with HELLO, takes the Identify, sends READY and waits until the service is connected
-    private func finishHandshake(
-        on socket: DiscordTestHarness.FakeSocket, of service: DiscordPresenceService, heartbeat: Int = 5000,
-        ready: String = #"{"op":0,"s":1,"t":"READY","d":{"session_id":"ok"}}"#
-    ) async {
-        socket.push(#"{"op":10,"d":{"heartbeat_interval":\#(heartbeat)}}"#)
-        _ = await socket.nextSent(op: 2)
-        socket.push(ready)
-        #expect(await DiscordTestHarness.waitForState(.connected, on: service))
-    }
-
     @Test(.timeLimit(.minutes(1))) func op9ResumableClosesNon1000AndSendsResume() async throws {
         let (service, factory, _) = DiscordTestHarness.makeService()
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
-        await finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":4,"t":"READY","d":{"session_id":"resumable1","resume_gateway_url":"wss://r.discord.gg"}}"#)
+        await DiscordTestHarness.finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":4,"t":"READY","d":{"session_id":"resumable1","resume_gateway_url":"wss://r.discord.gg"}}"#)
         _ = await s1.nextSent(op: 3)
 
         s1.push(#"{"op":9,"d":true}"#)
@@ -39,7 +28,7 @@ import Testing
             _ factory: DiscordTestHarness.FakeSocketFactory, _ service: DiscordPresenceService, advancingClock advance: () -> Void
         ) async throws {
             let socket = try #require(await factory.nextSocket())
-            await finishHandshake(on: socket, of: service)
+            await DiscordTestHarness.finishHandshake(on: socket, of: service)
             _ = await socket.nextSent(op: 3)
             advance()
             socket.failWithClose(4001)
@@ -88,7 +77,7 @@ import Testing
         let (service, factory, _) = DiscordTestHarness.makeService(factory: DiscordTestHarness.FakeSocketFactory(failHostPrefix: "dead-resume"))
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
-        await finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":5,"t":"READY","d":{"session_id":"dead1","resume_gateway_url":"wss://dead-resume.discord.gg"}}"#)
+        await DiscordTestHarness.finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":5,"t":"READY","d":{"session_id":"dead1","resume_gateway_url":"wss://dead-resume.discord.gg"}}"#)
         _ = await s1.nextSent(op: 3)
 
         // Trigger reconnect to dead resume URL -> connect fails -> clears resumeState -> next attempt uses defaultURL + Identify
@@ -108,7 +97,7 @@ import Testing
         // Server never sends HELLO -> handshake timeout closes s1 and spawns s2
         let s2 = try #require(await factory.nextSocket())
         #expect(s1.closedCodes.contains(4000))
-        await finishHandshake(on: s2, of: service)
+        await DiscordTestHarness.finishHandshake(on: s2, of: service)
         await service.clearAndDisconnect()
     }
 
@@ -117,7 +106,7 @@ import Testing
         let (service, factory, _) = DiscordTestHarness.makeService(config: DiscordTestHarness.fastConfig(idleDisconnectDelay: .seconds(30)))
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
-        await finishHandshake(on: s1, of: service)
+        await DiscordTestHarness.finishHandshake(on: s1, of: service)
         _ = await s1.nextSent(op: 3)
 
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: false))
@@ -137,7 +126,7 @@ import Testing
         #expect(await DiscordTestHarness.waitForState(.idle, on: failingService))
         await failingService.update(track: sameTrack, preferences: DiscordPreferences(enabled: true))
         let recovered = try #require(await failingFactory.nextSocket())
-        await finishHandshake(on: recovered, of: failingService)
+        await DiscordTestHarness.finishHandshake(on: recovered, of: failingService)
         await failingService.clearAndDisconnect()
 
         // Network recovery also wakes a non-fatal gaveUp session automatically
@@ -146,7 +135,7 @@ import Testing
         #expect(await DiscordTestHarness.waitForFailed(on: offlineService))
         offlineWatcher.triggerAvailable()
         let autoRecovered = try #require(await offlineFactory.nextSocket())
-        await finishHandshake(on: autoRecovered, of: offlineService)
+        await DiscordTestHarness.finishHandshake(on: autoRecovered, of: offlineService)
         await offlineService.clearAndDisconnect()
     }
 
@@ -169,7 +158,7 @@ import Testing
         await service.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: prefs)
         let s1 = try #require(await factory.nextSocket())
         // Longer than the clock jump below, so the heartbeat never looks stale
-        await finishHandshake(on: s1, of: service, heartbeat: 45000)
+        await DiscordTestHarness.finishHandshake(on: s1, of: service, heartbeat: 45000)
         _ = await s1.nextSent(op: 3)
 
         // Pause, use up all but 35 ms of the background grace, then tweak a preference (must not reset pausedSince)
@@ -200,7 +189,7 @@ import Testing
         )
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let s1 = try #require(await factory.nextSocket())
-        await finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":1,"t":"READY","d":{"session_id":"stale1"}}"#)
+        await DiscordTestHarness.finishHandshake(on: s1, of: service, ready: #"{"op":0,"s":1,"t":"READY","d":{"session_id":"stale1"}}"#)
         _ = await s1.nextSent(op: 3)
 
         // Jump monotonic clock well past interval + ackGrace and foreground
@@ -235,7 +224,7 @@ import Testing
                 _ = try? await releaseSend.next()
             }
         }
-        await finishHandshake(on: s1, of: service)
+        await DiscordTestHarness.finishHandshake(on: s1, of: service)
         try await sendEntered.next()
 
         // While Track A's op 3 is mid-flight, switch to Track B
@@ -286,7 +275,7 @@ import Testing
         let (resumeService, resumeFactory, _) = DiscordTestHarness.makeService()
         await resumeService.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: DiscordPreferences(enabled: true))
         let oldSocket = try #require(await resumeFactory.nextSocket())
-        await finishHandshake(on: oldSocket, of: resumeService)
+        await DiscordTestHarness.finishHandshake(on: oldSocket, of: resumeService)
         _ = await oldSocket.nextSent(op: 3)
 
         // Hook clear frame on oldSocket and trigger clearAndDisconnect while resuming playback mid-flight
@@ -304,7 +293,7 @@ import Testing
         // Playback resumes while oldSocket's clear frame is still sending
         await resumeService.update(track: DiscordTestHarness.sampleTrack(playing: true), preferences: DiscordPreferences(enabled: true))
         let newSocket = try #require(await resumeFactory.nextSocket())
-        await finishHandshake(on: newSocket, of: resumeService, heartbeat: 2000)
+        await DiscordTestHarness.finishHandshake(on: newSocket, of: resumeService, heartbeat: 2000)
 
         // Finishing the old clear-and-disconnect must not tear down newSocket
         releaseClear.push(())
@@ -329,7 +318,7 @@ import Testing
         )
         await service.update(track: DiscordTestHarness.sampleTrack(), preferences: DiscordPreferences(enabled: true))
         let socket = try #require(await factory.nextSocket())
-        await finishHandshake(on: socket, of: service)
+        await DiscordTestHarness.finishHandshake(on: socket, of: service)
         _ = await socket.nextSent(op: 3)
         #expect(await DiscordTestHarness.settled(service))
 

@@ -44,7 +44,6 @@ import Testing
 
     @Test func signsRequestsOnlyWhenSignedIn() async throws {
         let auth = GoogleAuth(persists: false)
-        await auth.signOut()
         #expect(await auth.headers(origin: "https://music.youtube.com") == nil)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
         let headers = try #require(await auth.headers(origin: "https://music.youtube.com"))
@@ -85,16 +84,16 @@ import Testing
             "GPS=1; Domain=.youtube.com",
         ])
         // SID and SOCS are removed when expired, bloat is stripped, and the sole signing cookie stays
-        #expect(GoogleAuth.merge(cookie, setting: cookies, now: .now) == "__Secure-1PSIDTS=new; SAPISID=s; SIDCC=c")
+        #expect(GoogleAuth.merge(cookie, setting: cookies) == "__Secure-1PSIDTS=new; SAPISID=s; SIDCC=c")
         let clean = "SID=a; SAPISID=s"
-        #expect(try GoogleAuth.merge(clean, setting: setCookies(["SID=a; Domain=.youtube.com"]), now: .now) == nil, "nothing changed")
-        #expect(try GoogleAuth.merge(clean, setting: setCookies(["SID=; Domain=.youtube.com"]), now: .now) == "SAPISID=s", "empty value deletes non-signing cookie")
+        #expect(try GoogleAuth.merge(clean, setting: setCookies(["SID=a; Domain=.youtube.com"])) == nil, "nothing changed")
+        #expect(try GoogleAuth.merge(clean, setting: setCookies(["SID=; Domain=.youtube.com"])) == "SAPISID=s", "empty value deletes non-signing cookie")
         #expect(
-            try GoogleAuth.merge("SAPISID=s; __Secure-3PAPISID=p3", setting: setCookies(["SAPISID=gone; Domain=.youtube.com; Max-Age=0"]), now: .now) == "__Secure-3PAPISID=p3",
+            try GoogleAuth.merge("SAPISID=s; __Secure-3PAPISID=p3", setting: setCookies(["SAPISID=gone; Domain=.youtube.com; Max-Age=0"])) == "__Secure-3PAPISID=p3",
             "expired signing cookie is dropped when another login cookie remains"
         )
         #expect(
-            try GoogleAuth.merge("SAPISID=s; __Secure-1PAPISID=p1", setting: setCookies(["SAPISID=gone; Domain=.youtube.com; Max-Age=0"]), now: .now) == nil,
+            try GoogleAuth.merge("SAPISID=s; __Secure-1PAPISID=p1", setting: setCookies(["SAPISID=gone; Domain=.youtube.com; Max-Age=0"])) == nil,
             "sole login cookie stays even when __Secure-1PAPISID remains"
         )
         #expect(GoogleAuth.pruned("SAPISID=s; NID=big; PREF=x; YSC=y; GPS=1") == "SAPISID=s")
@@ -113,20 +112,15 @@ import Testing
         let auth = GoogleAuth(persists: false)
         try await auth.signIn(cookies: [try cookie("SAPISID", "abc", ".youtube.com")])
         let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
-        let response = try #require(HTTPURLResponse(
-            url: url, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "SIDCC=new; Domain=.youtube.com"]
-        ))
+        let response = try setCookieResponse("SIDCC=new; Domain=.youtube.com", url: url)
         await auth.take(response, sent: "SAPISID=xyz")
         #expect(await auth.sessionCookie == "SAPISID=abc", "another login's answer")
         let offSite = try #require(URL(string: "https://lh3.googleusercontent.com/a"))
-        let redirected = try #require(HTTPURLResponse(
-            url: offSite, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "SIDCC=new; Domain=.youtube.com"]
-        ))
+        let redirected = try setCookieResponse("SIDCC=new; Domain=.youtube.com", url: offSite)
         await auth.take(redirected, sent: "SAPISID=abc")
         #expect(await auth.sessionCookie == "SAPISID=abc", "an answer redirected off youtube.com")
         await auth.take(response, sent: "SAPISID=abc")
         #expect(await auth.sessionCookie == "SAPISID=abc; SIDCC=new")
-        await auth.signOut()
     }
 
     @Test func sendsNoWatchTimeWithAnotherLoginsCookie() async throws {
@@ -141,7 +135,6 @@ import Testing
         let watched = Watched(stretches: [0...1], position: 1, elapsed: .seconds(1), paused: true, last: false)
         let refusal = await #expect(throws: YTMError.self) { try await api.reportWatchTime(ping, watched) }
         #expect(refusal?.kind == .notSignedIn, "refused before anything is sent")
-        await auth.signOut()
     }
 
     @Test func movesTheOneOldCookieIntoTheList() throws {
@@ -250,17 +243,13 @@ import Testing
         #expect(writes.withLock { $0 } == 1, "explicit sign-in writes straight away")
 
         let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
-        // Non-essential tracking cookies skip HTTPCookie parsing and never schedule a write
+        // Tracking cookies change nothing stored, so they never schedule a write
         let bloatHeader = "YSC=xyz; Domain=.youtube.com; Path=/, GPS=1; Domain=.youtube.com; Path=/, PREF=tz=UTC; Domain=.youtube.com"
-        #expect(!GoogleAuth.mayContainEssentialCookie(bloatHeader))
-        #expect(!GoogleAuth.mayContainEssentialCookie("XSAPISID=abc; Domain=.youtube.com"))
         await auth.take(try setCookieResponse(bloatHeader, url: url), sent: "SAPISID=abc")
         await auth.flush()
         #expect(writes.withLock { $0 } == 1, "non-essential Set-Cookie does zero Keychain work")
 
         // Burst of essential cookie rotations coalesces into one debounced write
-        #expect(GoogleAuth.mayContainEssentialCookie("SIDCC=v1; Domain=.youtube.com"))
-        #expect(GoogleAuth.mayContainEssentialCookie("YSC=1; Path=/, __Secure-3PAPISID=abc; Domain=.youtube.com"))
         for version in 1...5 {
             await auth.take(try setCookieResponse("SIDCC=v\(version); Domain=.youtube.com; Path=/", url: url), sent: "SAPISID=abc")
         }

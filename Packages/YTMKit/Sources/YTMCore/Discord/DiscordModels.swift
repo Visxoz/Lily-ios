@@ -13,13 +13,6 @@ public struct DiscordUser: Codable, Equatable, Sendable {
         case avatar
     }
 
-    init(id: String, username: String, globalName: String? = nil, avatar: String? = nil) {
-        self.id = id
-        self.username = username
-        self.globalName = globalName
-        self.avatar = avatar
-    }
-
     public var displayName: String {
         if let globalName, !globalName.isEmpty { return globalName }
         return username

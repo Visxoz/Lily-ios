@@ -1,44 +1,19 @@
 import Foundation
-import Synchronization
 import Testing
 @testable import YTMCore
 
-private final class FakeOAuthURLProtocol: URLProtocol {
-    typealias Handler = @Sendable (URLRequest, String) -> (status: Int, headers: [String: String], body: Data)
+@Suite(.serialized) struct DiscordOAuthTests: StubbedSuite {
+    static let stub = StubLog()
+    private let session = StubServer<DiscordOAuthTests>.session
 
-    static let handler = Mutex<Handler?>(nil)
-
-    override class func canInit(with request: URLRequest) -> Bool {
-        true
+    private func reset(_ status: Int, _ body: String = "{}", headers: [String: String] = [:]) {
+        Self.stub.reset([.init(status: status, headers: headers, body: Data(body.utf8))])
     }
 
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
-        request
+    private func sent() throws -> (request: URLRequest, fields: [String: String]) {
+        let request = try #require(Self.stub.seenRequests.withLock(\.self).first)
+        return (request, PremiumResolver.formFields(String(decoding: request.httpBody ?? Data(), as: UTF8.self)))
     }
-
-    override func startLoading() {
-        guard let url = request.url, let handler = Self.handler.withLock({ $0 }) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-            return
-        }
-        let bodyText = String(decoding: requestBody(of: request), as: UTF8.self)
-        let reply = handler(request, bodyText)
-        guard let response = HTTPURLResponse(
-            url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers
-        ) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: reply.body)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
-}
-
-@Suite(.serialized) struct DiscordOAuthTests {
-    private func stubSession() -> URLSession { ephemeralStubSession(for: FakeOAuthURLProtocol.self) }
 
     @Test func generatesRFC7636PKCEAndAuthorizeURL() throws {
         let (req1, ch1) = try DiscordOAuth.makeAuthorizeRequest()
@@ -152,118 +127,74 @@ private final class FakeOAuthURLProtocol: URLProtocol {
     }
 
     @Test func exchangesRefreshesAndRevokesTokens() async throws {
-        let session = stubSession()
-        defer { FakeOAuthURLProtocol.handler.withLock { $0 = nil } }
-
-        let lastBody = Mutex("")
-        let lastContentType = Mutex<String?>(nil)
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { request, body in
-                lastBody.withLock { $0 = body }
-                lastContentType.withLock { $0 = request.value(forHTTPHeaderField: "Content-Type") }
-                return (200, [:], Data(#"{"access_token":"acc.1","refresh_token":"ref.1","expires_in":604800}"#.utf8))
-            }
-        }
+        reset(200, #"{"access_token":"acc.1","refresh_token":"ref.1","expires_in":604800}"#)
         let exchanged = try await DiscordOAuth.exchange(
             code: "code.1", verifier: "ver.1", redirectURI: DiscordPresenceService.redirectURI, session: session
         )
         #expect(exchanged == DiscordTokenResponse(accessToken: "acc.1", refreshToken: "ref.1", expiresIn: 604_800))
-        #expect(lastContentType.withLock { $0 } == "application/x-www-form-urlencoded")
-        let exchangeParams = PremiumResolver.formFields(lastBody.withLock { $0 })
+        let (exchange, exchangeParams) = try sent()
+        #expect(exchange.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
         #expect(exchangeParams["client_id"] == "1580443928241504298")
         #expect(exchangeParams["grant_type"] == "authorization_code")
         #expect(exchangeParams["code"] == "code.1")
         #expect(exchangeParams["redirect_uri"] == "lily-auth://discord/callback")
         #expect(exchangeParams["code_verifier"] == "ver.1")
 
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { _, body in
-                lastBody.withLock { $0 = body }
-                return (200, [:], Data(#"{"access_token":"acc.2","refresh_token":"ref.2","expires_in":604800}"#.utf8))
-            }
-        }
+        reset(200, #"{"access_token":"acc.2","refresh_token":"ref.2","expires_in":604800}"#)
         let refreshed = try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
         #expect(refreshed == DiscordTokenResponse(accessToken: "acc.2", refreshToken: "ref.2", expiresIn: 604_800))
-        let refreshParams = PremiumResolver.formFields(lastBody.withLock { $0 })
+        let refreshParams = try sent().fields
         #expect(refreshParams["client_id"] == "1580443928241504298")
         #expect(refreshParams["grant_type"] == "refresh_token")
         #expect(refreshParams["refresh_token"] == "ref.1")
 
         for status in [400, 401] {
-            FakeOAuthURLProtocol.handler.withLock {
-                $0 = { _, _ in (status, [:], Data(#"{"error":"invalid_grant"}"#.utf8)) }
-            }
+            reset(status, #"{"error":"invalid_grant"}"#)
             await #expect(throws: DiscordOAuthError.invalidGrant) {
                 try await DiscordOAuth.refresh(refreshToken: "stale.ref", session: session)
             }
         }
 
         // 429 parses Retry-After header and JSON retry_after body
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { _, _ in (429, [:], Data(#"{"retry_after":30}"#.utf8)) }
-        }
+        reset(429, #"{"retry_after":30}"#)
         await #expect(throws: DiscordOAuthError.rateLimited(.seconds(30))) {
             try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
         }
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { _, _ in (429, ["Retry-After": "45"], Data(#"{}"#.utf8)) }
-        }
+        reset(429, headers: ["Retry-After": "45"])
         await #expect(throws: DiscordOAuthError.rateLimited(.seconds(45))) {
             try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
         }
 
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { _, _ in (500, [:], Data(#"{}"#.utf8)) }
-        }
+        reset(500)
         do {
             _ = try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
             Issue.record("Expected network error on 500")
         } catch DiscordOAuthError.network {}
 
         // Best-effort revoke posts form body and ignores errors
-        let revokePath = Mutex<String?>(nil)
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { request, body in
-                revokePath.withLock { $0 = request.url?.path() }
-                lastBody.withLock { $0 = body }
-                return (503, [:], Data())
-            }
-        }
+        reset(503, "")
         await DiscordOAuth.revoke(token: "ref.2", session: session)
-        #expect(revokePath.withLock { $0 } == "/api/v10/oauth2/token/revoke")
-        let revokeParams = PremiumResolver.formFields(lastBody.withLock { $0 })
+        let (revoke, revokeParams) = try sent()
+        #expect(revoke.url?.path() == "/api/v10/oauth2/token/revoke")
         #expect(revokeParams["client_id"] == "1580443928241504298")
         #expect(revokeParams["token"] == "ref.2")
         #expect(revokeParams["token_type_hint"] == nil)
     }
 
     @Test func rejectsUnsafeRefreshTokensInResponsesAndRequests() async throws {
-        let session = stubSession()
-        defer { FakeOAuthURLProtocol.handler.withLock { $0 = nil } }
-
         for badRefresh in ["bad\\r\\ntok", "   "] {
-            FakeOAuthURLProtocol.handler.withLock {
-                $0 = { _, _ in
-                    (200, [:], Data("{\"access_token\":\"acc.1\",\"refresh_token\":\"\(badRefresh)\",\"expires_in\":604800}".utf8))
-                }
-            }
+            reset(200, "{\"access_token\":\"acc.1\",\"refresh_token\":\"\(badRefresh)\",\"expires_in\":604800}")
             do {
                 _ = try await DiscordOAuth.refresh(refreshToken: "ref.1", session: session)
                 Issue.record("Expected unsafe refresh_token in response to be rejected")
             } catch DiscordOAuthError.network {}
         }
 
-        let networkCalls = Mutex(0)
-        FakeOAuthURLProtocol.handler.withLock {
-            $0 = { _, _ in
-                networkCalls.withLock { $0 += 1 }
-                return (200, [:], Data(#"{}"#.utf8))
-            }
-        }
+        reset(200)
         await #expect(throws: DiscordOAuthError.invalidGrant) {
             try await DiscordOAuth.refresh(refreshToken: "bad tok", session: session)
         }
         await DiscordOAuth.revoke(token: "bad\rtok", session: session)
-        #expect(networkCalls.withLock { $0 } == 0)
+        #expect(Self.stub.seenRequests.withLock(\.self).isEmpty)
     }
 }

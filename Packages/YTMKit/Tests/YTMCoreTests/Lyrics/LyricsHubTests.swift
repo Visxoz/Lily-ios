@@ -225,16 +225,4 @@ import Testing
         #expect(hub.missed(since: start), "lookup started before background skip stays provisional")
         #expect(!hub.missed(since: .now), "lookup starting after skip isn't marked by the earlier one")
     }
-
-    @Test func hubCacheKeyIgnoresAlbumMetadata() {
-        let first = Track(
-            id: "v1", title: "Song", artists: [ArtistRef(id: nil, name: "Band")],
-            album: AlbumRef(id: "a1", name: "Single"), duration: 200
-        )
-        let second = Track(
-            id: "v1", title: "Song", artists: [ArtistRef(id: nil, name: "Band")],
-            album: AlbumRef(id: "a2", name: "Greatest Hits"), duration: 200
-        )
-        #expect(LyricsHub.CacheKey(first) == LyricsHub.CacheKey(second))
-    }
 }

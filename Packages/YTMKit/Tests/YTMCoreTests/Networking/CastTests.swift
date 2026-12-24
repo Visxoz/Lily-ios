@@ -214,6 +214,5 @@ import Testing
         #expect(await session.append([]) == false)
         #expect(await session.remove([1]) == false)
         #expect(await session.jump(to: 1, from: 0) == false)
-        await session.setVolume(CastVolume(level: 0.5, muted: false))
     }
 }

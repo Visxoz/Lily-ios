@@ -166,7 +166,7 @@ extension NetworkReadTests {
         }
     }
 
-    @Test func aRefreshWithNoReplyForTheOtherShelvesLeavesOneMoreStep() async throws {
+    @Test func aRefreshWithNoReplyForTheOtherShelvesLeavesOneMoreStep() throws {
         let songs = Section.tracks(TrackSection(title: "Songs", tracks: [Track(id: "a", title: "Song", artists: [])], mode: .radio))
         let missed = try YTMusic.searchResults("song", first: [songs], remaining: nil, onScroll: true)
         #expect(missed.sections == [songs] && missed.more == .searchShelves(query: "song"))

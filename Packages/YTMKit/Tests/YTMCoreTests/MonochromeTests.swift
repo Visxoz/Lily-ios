@@ -25,6 +25,11 @@ import Testing
         )
     }
 
+    private func failure(_ work: () throws -> Void) -> Monochrome.Outcome? {
+        do { try work() } catch { return Monochrome.outcome(of: error) }
+        return nil
+    }
+
     @Test func readsSearchRows() throws {
         let rows = try Monochrome.candidates(in: Data(search.utf8))
         #expect(rows.map(\.id) == [eastside, "86474019", "99"], "unplayable, path-like and artistless rows dropped, a number id kept")
@@ -97,10 +102,7 @@ import Testing
             for index in 0..<4 { bytes[22 + index] = UInt8(samples >> (24 - 8 * index) & 0xFF) }
             return Data(bytes)
         }
-        func outcome(_ data: Data) -> Monochrome.Outcome? {
-            do { _ = try Monochrome.head(in: data) } catch { return Monochrome.outcome(of: error) }
-            return nil
-        }
+        func outcome(_ data: Data) -> Monochrome.Outcome? { failure { _ = try Monochrome.head(in: data) } }
         let cd = try Monochrome.head(in: head())
         #expect(cd == Monochrome.Head(rate: 44_100, channels: 2, bits: 16, samples: 7_673_400) && cd.seconds == 174)
         #expect(try Monochrome.head(in: head(rate: 96_000, bits: 24, samples: 1 << 33)).seconds == Double(1 << 33) / 96_000, "the top bits")
@@ -184,16 +186,10 @@ import Testing
     @Test func resolvesTheAudioAgainstTheAPI() {
         func answer(_ address: String, exp: String = "null") -> Data { Data(#"{"url":"\#(address)","quality":"lossless","exp":\#(exp)}"#.utf8) }
         func url(_ address: String) -> String? { (try? Monochrome.link(in: answer(address)))?.url.absoluteString }
-        func outcome(_ address: String) -> Monochrome.Outcome? {
-            do { _ = try Monochrome.link(in: answer(address)) } catch { return Monochrome.outcome(of: error) }
-            return nil
-        }
+        func outcome(_ address: String) -> Monochrome.Outcome? { failure { _ = try Monochrome.link(in: answer(address)) } }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func expiry(_ exp: String) -> Date? { try? Monochrome.link(in: answer("/a", exp: exp), now: now).expiry }
-        func refused(_ exp: String) -> Monochrome.Outcome? {
-            do { _ = try Monochrome.link(in: answer("/a", exp: exp), now: now) } catch { return Monochrome.outcome(of: error) }
-            return nil
-        }
+        func refused(_ exp: String) -> Monochrome.Outcome? { failure { _ = try Monochrome.link(in: answer("/a", exp: exp), now: now) } }
         #expect(expiry("1800000300") == Date(timeIntervalSince1970: 1_800_000_300))
         #expect(refused("1") == .expired, "already past")
         #expect(refused("1800000170") == .expired, "too soon to load before it runs out")

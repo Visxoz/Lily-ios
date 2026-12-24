@@ -42,20 +42,6 @@ public enum LyricsHub {
         }
     }
 
-    struct CacheKey: Hashable, Sendable {
-        let videoId: String
-        let title: String
-        let artist: String
-        let duration: Int?
-
-        init(_ track: Track) {
-            videoId = track.id
-            title = track.title
-            artist = track.artistNames
-            duration = track.duration
-        }
-    }
-
     /// Reuses recent hub answers across source picker opens and wrong-source reports without a second SSE stream
     final class Cache: Sendable {
         private struct Entry: Sendable {
@@ -63,16 +49,16 @@ public enum LyricsHub {
             var expiry: ContinuousClock.Instant
         }
 
-        private let entries: Mutex<LRUCache<CacheKey, Entry>>
-        private let lifetime: Duration
+        private static let lifetime = Duration.seconds(120)
 
-        init(limit: Int = 16, lifetime: Duration = .seconds(120)) {
+        private let entries: Mutex<LRUCache<LyricsRecording, Entry>>
+
+        init(limit: Int = 16) {
             entries = Mutex(LRUCache(limit: limit))
-            self.lifetime = lifetime
         }
 
         func value(
-            for key: CacheKey, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = [],
+            for key: LyricsRecording, awaiting providers: Set<String>? = nil, ignoring ignored: Set<String> = [],
             now: ContinuousClock.Instant = .now
         ) -> Found? {
             entries.withLock { entries in
@@ -92,7 +78,7 @@ public enum LyricsHub {
         }
 
         func store(
-            _ found: Found, for key: CacheKey, ignoring ignored: Set<String> = [],
+            _ found: Found, for key: LyricsRecording, ignoring ignored: Set<String> = [],
             now: ContinuousClock.Instant = .now
         ) {
             // Ignored providers were dropped without parsing, so don't record them as misses for later callers
@@ -107,7 +93,7 @@ public enum LyricsHub {
                 }
                 byProvider.merge(found.byProvider) { _, new in new }
                 answered.formUnion(usableAnswered)
-                entries.set(Entry(found: Found(byProvider: byProvider, answered: answered), expiry: now + lifetime), for: key)
+                entries.set(Entry(found: Found(byProvider: byProvider, answered: answered), expiry: now + Self.lifetime), for: key)
             }
         }
     }
@@ -117,8 +103,8 @@ public enum LyricsHub {
         for track: Track, awaiting providers: Set<String>? = nil,
         ignoring ignored: Set<String> = []
     ) async -> Found? {
-        let cacheKey = CacheKey(track)
-        if let cached = cache.value(for: cacheKey, awaiting: providers, ignoring: ignored) { return cached }
+        let recording = LyricsRecording(track)
+        if let cached = cache.value(for: recording, awaiting: providers, ignoring: ignored) { return cached }
         guard let jwt = await HubPass.shared.pass(within: passWait), let url = URL(string: "https://\(host)/v2/lyrics") else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -127,17 +113,17 @@ public enum LyricsHub {
             "videoId": track.id, "song": track.title, "artist": track.artistNames, "duration": track.duration.map(String.init), "token": jwt,
         ]).map { Data($0.utf8) }
         // A song loading while fetched ahead shares one answer
-        let key = Read(track: cacheKey, providers: providers, ignored: ignored)
+        let key = Read(track: recording, providers: providers, ignored: ignored)
         return try? await reads.value(for: key) { [request] in
-            if let cached = cache.value(for: cacheKey, awaiting: providers, ignoring: ignored) { return cached }
+            if let cached = cache.value(for: recording, awaiting: providers, ignoring: ignored) { return cached }
             let result = await read(request, jwt: jwt, awaiting: providers, ignoring: ignored)
-            if let result { cache.store(result, for: cacheKey, ignoring: ignored) }
+            if let result { cache.store(result, for: recording, ignoring: ignored) }
             return result
         }
     }
 
     private struct Read: Hashable, Sendable {
-        let track: CacheKey
+        let track: LyricsRecording
         let providers: Set<String>?
         let ignored: Set<String>
     }
