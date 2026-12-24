@@ -45,7 +45,6 @@ struct SongVersionSwapper {
     /// False when the lookup is already under way or done
     mutating func beginLookup(_ videoId: String) -> Bool {
         guard known.peek(videoId) == nil, !pending.contains(videoId) else { return false }
-        evictIfNeeded()
         pending.insert(videoId)
         return true
     }
@@ -58,7 +57,6 @@ struct SongVersionSwapper {
     /// Records a completed lookup, `nil` meaning YouTube genuinely had no matching song version
     mutating func found(_ song: Track?, for videoId: String, now: Date = .now) {
         pending.remove(videoId)
-        if known.peek(videoId) == nil { evictIfNeeded() }
         known.set(PersistedEntry(song: song?.unrated, used: now), for: videoId)
     }
 
@@ -75,24 +73,15 @@ struct SongVersionSwapper {
     /// Merges disk entries under anything already looked up this launch, keeping the newest up to `limit`
     mutating func mergeLoaded(_ loaded: [String: PersistedEntry]) {
         let existing = known.keys.compactMap { id in known.peek(id).map { (id, $0) } }
-        let room = max(0, Self.limit - pending.count - existing.count)
-        guard room > 0 else { return }
         let fresh = loaded
             .filter { known.peek($0.key) == nil && !pending.contains($0.key) }
             .sorted { $0.value.used < $1.value.used }
-            .suffix(room)
         for (id, entry) in fresh {
             known.set(entry, for: id)
         }
         // Keep entries resolved this launch ahead of restored ones in LRU order
         for (id, entry) in existing {
             known.set(entry, for: id)
-        }
-    }
-
-    private mutating func evictIfNeeded() {
-        while known.count + pending.count >= Self.limit, let oldest = known.oldestKey {
-            known.remove(oldest)
         }
     }
 }
@@ -118,7 +107,6 @@ extension PlayerController {
         if versionLookupID == next.id, versionLookup != nil { return }
         guard !songVersions.hasKnown(for: next.id) else { return }
         cancelVersionLookup()
-        // A known song refused here starts no lookup either
         guard songVersions.beginLookup(next.id) else { return }
         versionLookupGeneration += 1
         let generation = versionLookupGeneration

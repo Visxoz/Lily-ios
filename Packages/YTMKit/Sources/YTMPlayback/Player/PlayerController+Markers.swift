@@ -5,10 +5,10 @@ import YTMCore
 extension PlayerController {
     /// Only while the scrubber or chapters show, skipping uploads, local files and Low Data Mode, and deferring
     /// songs until sound starts plus `markersDelay` so rapid skipping fetches nothing
-    public func loadMarkers(force: Bool = false) {
+    public func loadMarkers() {
         guard let track = current, markersFor != track.id else { return }
         let id = track.id
-        let retrying = force || markersError != nil
+        let retrying = markersError != nil
         markersError = nil
         markersLoad?.cancel()
         markersLoad = nil
@@ -68,9 +68,7 @@ extension PlayerController {
             }
             let result = await Result { try await music.markers(videoId: id, includeChapters: includeChapters) }
             guard !Task.isCancelled else { return }
-            // Kept even if the song changed meanwhile, for when it plays again
             if case .success(let found) = result { markersCache.set(found, for: id) }
-            guard markersFor == id else { return }
             markersLoad = nil
             switch result {
             case .success(let found): markers = found

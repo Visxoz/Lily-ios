@@ -58,16 +58,15 @@ struct YourFile: Codable, Sendable {
     /// Read by the page even when it is kept, so its views see each change
     private var revision = 0
     @ObservationIgnored private var builtPage: (revision: Int, page: Page?)?
-    /// Until the list is read, so a save never writes over it
-    @ObservationIgnored private(set) var loaded = false
+    @ObservationIgnored private let loader = LockedFileLoader()
+    /// False until the list is read, so a save never writes over it
+    var loaded: Bool { loader.loaded }
     /// Read with no entry lost nor a copy set aside, so what the list doesn't name may be swept
     @ObservationIgnored private(set) var whole = false
     /// Songs whose artwork is still to keep, once songs may download
     @ObservationIgnored var artworkDue: Set<String> = []
     /// Files already checked for embedded art so offline returns skip re-parsing tags
     @ObservationIgnored var embeddedChecked: Set<String> = []
-    /// Shared by every caller until it ends
-    @ObservationIgnored private var loading: Task<Void, Never>?
     /// Songs whose new copies are under way, once per add as adds may overlap, which a removal meanwhile leaves
     @ObservationIgnored private var copying: [String] = []
     /// Chained, and waited on by each copy, so none deletes a newer one
@@ -329,23 +328,17 @@ struct YourFile: Codable, Sendable {
     /// Before the player restores its song, which may be one of these, and as the app comes back should the list have
     /// been locked
     public func load() async {
-        guard !loaded else { return }
-        if loading == nil {
-            let (store, audio) = (store, audio)
-            loading = Task { [weak self] in
-                let read = await Self.read(store, audio)
-                guard let self else { return }
-                loading = nil
-                guard let read else { return }
-                loaded = true
-                whole = read.whole
-                files = read.files
-                // Files added before their artwork was kept, or while it couldn't be fetched, checked once a launch
-                artworkDue = Set(read.files.keys)
-                downloads?.filesChanged()
-            }
+        let (store, audio) = (store, audio)
+        await loader.load {
+            await Self.read(store, audio)
+        } apply: { [weak self] read in
+            guard let self else { return }
+            whole = read.whole
+            files = read.files
+            // Files added before their artwork was kept, or while it couldn't be fetched, checked once a launch
+            artworkDue = Set(read.files.keys)
+            downloads?.filesChanged()
         }
-        await loading?.value
     }
 
     /// Nil while locked, a list that won't read whole left as it is, as a newer version may have written it

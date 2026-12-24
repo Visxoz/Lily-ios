@@ -4,22 +4,39 @@ import Testing
 @testable import YTMPlayback
 
 struct SongVersionTests {
-    @Test func evictsLeastRecentlyUsedFinishedEntryPastLimitWhileKeepingPending() {
+    @Test func evictsLeastRecentlyUsedEntryPastLimitWhileKeepingPending() {
         var versions = SongVersionSwapper()
-        #expect(SongVersionSwapper.limit == 512)
         let startedV = versions.beginLookup("v")
         #expect(startedV)
         let repeatedV = versions.beginLookup("v")
         #expect(!repeatedV, "under way")
         versions.found(song("s"), for: "v")
         #expect(versions.knownSong(for: "v")?.id == "s")
-        for index in 0..<SongVersionSwapper.limit { _ = versions.beginLookup("p\(index)") }
-        versions.found(nil, for: "p0")
-        let startedNew = versions.beginLookup("new")
-        #expect(startedNew, "past the limit, the oldest finished entry goes")
-        #expect(versions.knownSong(for: "v") == nil)
-        let repeatedP1 = versions.beginLookup("p1")
-        #expect(!repeatedP1, "pending ones stay")
+        let startedPending = versions.beginLookup("pending")
+        #expect(startedPending)
+        for index in 1..<SongVersionSwapper.limit { versions.found(nil, for: "p\(index)") }
+        #expect(versions.hasKnown(for: "v"), "full, but not past the limit")
+        versions.found(song("n"), for: "new")
+        #expect(!versions.hasKnown(for: "v"), "past the limit, the oldest finished entry goes")
+        #expect(versions.hasKnown(for: "p1"))
+        #expect(versions.persisted.count == SongVersionSwapper.limit)
+        let repeatedPending = versions.beginLookup("pending")
+        #expect(!repeatedPending, "pending ones stay")
+    }
+
+    @Test func mergingAFullFileKeepsThisLaunchsEntriesAndTheNewestSaved() {
+        var versions = SongVersionSwapper()
+        versions.found(song("now"), for: "v0")
+        versions.found(song("s"), for: "v")
+        let saved = (0..<SongVersionSwapper.limit).map { index in
+            ("v\(index)", SongVersionSwapper.PersistedEntry(song: nil, used: Date(timeIntervalSince1970: Double(index))))
+        }
+        versions.mergeLoaded(Dictionary(uniqueKeysWithValues: saved))
+        #expect(versions.persisted.count == SongVersionSwapper.limit)
+        #expect(versions.knownSong(for: "v0")?.id == "now", "this launch's answer wins")
+        #expect(versions.knownSong(for: "v")?.id == "s")
+        #expect(!versions.hasKnown(for: "v1"), "the oldest saved one goes")
+        #expect(versions.hasKnown(for: "v2"))
     }
 
     @Test func touchingAHotEntryKeepsItAheadOfLRUEviction() {
@@ -130,12 +147,10 @@ struct SongVersionTests {
         }
         rig.player.downloads.setOnScreen(true)
         rig.player.showsLyrics = true
-        // Start warmGuess on s so prefetcher.pendingTask("s") is already in flight
         rig.player.warmGuess(undatedSong)
         await rig.yieldToTasks()
         #expect(rig.player.prefetcher.isPending("s"))
 
-        // Play [a, v]: prefetchSongVersion joins the in-flight guess instead of bailing out
         await rig.play([song("a"), song("v", video: true)])
         #expect(rig.player.queue.items.map(\.id) == ["a", "v"], "still waiting on s to finish")
         rig.music.release("s")

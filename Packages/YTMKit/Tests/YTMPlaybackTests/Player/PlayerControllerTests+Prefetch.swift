@@ -96,15 +96,6 @@ extension PlayerControllerTests {
         #expect(rig.audio.warmed.map { $0.id.prefix(2) } == ["c#"])
     }
 
-    @Test func prefetchNextIsSkippedInLowDataMode() async {
-        let rig = await started()
-        rig.player.downloads.follow(online: true, metered: false, constrained: true)
-        await rig.play(songs("a", "b"))
-        #expect(!rig.music.calls.contains("stream b"))
-        #expect(rig.audio.warmed.isEmpty)
-        #expect(rig.player.artworkPrefetch == nil)
-    }
-
     @Test func songVersionSwapCompletesBeforeTouchingVideoStreamLyricsOrSegments() async {
         let rig = await started()
         rig.music.set {

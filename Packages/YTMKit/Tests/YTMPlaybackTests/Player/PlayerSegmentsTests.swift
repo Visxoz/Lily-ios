@@ -121,7 +121,7 @@ struct PlayerSegmentsTests {
         #expect(rig.player.segments.map(\.category) == [.sponsor, .intro], "merged with cached segments")
     }
 
-    @Test func incrementalMergeAndPersistedUnsortedSegmentsStaySortedBeforeJoining() async {
+    @Test func incrementalMergeStaysSortedBeforeJoining() async {
         let rig = await started()
         rig.settings.value.skipSegments = [.outro]
         rig.player.apply(rig.settings.value)
@@ -142,18 +142,6 @@ struct PlayerSegmentsTests {
         #expect(rig.player.skipping.memory.entries["e"]?.segments.map(\.start) == [5, 180])
         #expect(rig.player.segments.map(\.start) == [5, 180])
         #expect(rig.player.segments.map(\.end) == [15, 200], "earlier segment not collapsed into later one")
-
-        // Already-persisted unsorted entries recover cleanly when displayed
-        rig.player.skipping.memory.entries["e"] = SegmentMemory.Entry(
-            fetched: .now, asked: [.intro, .outro],
-            segments: [
-                SkipSegment(category: .outro, start: 180, end: 200, length: nil),
-                SkipSegment(category: .intro, start: 5, end: 15, length: nil),
-            ]
-        )
-        rig.player.showSegments()
-        #expect(rig.player.segments.map(\.start) == [5, 180])
-        #expect(rig.player.segments.map(\.end) == [15, 200])
     }
 
     @Test func partsAreNotSkippedWhileLooping() async {

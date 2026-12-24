@@ -17,8 +17,6 @@ import YTMCore
     @ObservationIgnored private let saving = Debounce(after: .seconds(15 * 60))
     /// Until the file is read, saves wait so they never write over it
     @ObservationIgnored private let loader = LockedFileLoader()
-    /// Bumped on clear or restore, so an awaiting write never saves stale data over it
-    @ObservationIgnored private var replaceGeneration: UInt64 = 0
     /// Listens since the last whole save, nil once something else changed, so the next is whole again
     @ObservationIgnored private var recent: ReplayRecent?
     /// Balances the few KB every save writes against megabytes every so many
@@ -124,11 +122,9 @@ import YTMCore
 
     private func write() {
         guard !loader.loaded else { return save() }
-        let generation = replaceGeneration
         Task { [weak self] in
             guard let self else { return }
             await load()
-            guard replaceGeneration == generation else { return }
             if loader.loaded {
                 save()
             } else {
@@ -163,9 +159,8 @@ import YTMCore
         save()
     }
 
-    /// Drops any read or write still to come, so neither brings the old stats back
+    /// Drops any read still to come, so it never brings the old stats back. A write already waiting saves the new ones.
     private func replace(with new: ReplayStats) {
-        replaceGeneration &+= 1
         saving.cancel()
         recent = nil
         loader.markLoaded()
@@ -180,7 +175,9 @@ import YTMCore
     @concurrent
     private static func read(_ store: FileStore) async -> (stats: ReplayStats, recent: ReplayRecent?)? {
         // Set aside rather than saved over, it may hold years of plays
-        guard var stats = store.loadSettingAside(ReplayStats.self, from: .replay, or: ReplayStats()) else { return nil }
+        guard var stats = store.loadUnlessLocked(ReplayStats.self, from: .replay, or: ReplayStats(), settingAside: true) else {
+            return nil
+        }
         guard let batch = stats.batch else {
             stats.repairDayKeys(calendar: .autoupdatingCurrent)
             return (stats, nil)

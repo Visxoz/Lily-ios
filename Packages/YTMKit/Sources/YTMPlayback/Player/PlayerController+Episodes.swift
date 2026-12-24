@@ -44,13 +44,6 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         rebuildIndices()
     }
 
-    func encode(to encoder: any Encoder) throws {
-        var file = encoder.container(keyedBy: CodingKeys.self)
-        try file.encode(positions, forKey: .positions)
-        try file.encode(speeds, forKey: .speeds)
-        try file.encode(listened, forKey: .listened)
-    }
-
     static func == (lhs: EpisodeMemory, rhs: EpisodeMemory) -> Bool {
         lhs.positions == rhs.positions && lhs.speeds == rhs.speeds && lhs.listened == rhs.listened
     }

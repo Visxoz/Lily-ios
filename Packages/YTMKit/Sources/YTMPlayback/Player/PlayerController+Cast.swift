@@ -10,7 +10,7 @@ public struct Casting: Equatable, Sendable {
     public internal(set) var volume: CastVolume?
 }
 
-/// Pending Cast queue sync entry, kept at file scope for Swift 6 Sendable conformance
+/// A song the receiver still needs, `reused` when it was sent before and is still fresh
 private struct CastPending: Sendable {
     let entry: Int
     let video: String
@@ -432,22 +432,6 @@ extension PlayerController {
         }
         guard let at = queue.currentIndex, let playing = link.sent.firstIndex(where: { $0.entry == queue.entries[at].id }) else { return }
         let held = link.sent[(playing + 1)...]
-        if repeatMode == .one {
-            if held.isEmpty { return }
-        } else {
-            var matched = 0
-            var same = true
-            for entry in queue.entries.dropFirst(at + 1) where !link.skipped.contains(entry.id) {
-                let slot = playing + 1 + matched
-                if slot >= link.sent.count || link.sent[slot].entry != entry.id || link.sent[slot].video != entry.item.id {
-                    same = false
-                    break
-                }
-                matched += 1
-                if matched == Self.castAhead { break }
-            }
-            if same, held.count == matched { return }
-        }
         let wanted = castWanted(after: at)
         let kept = zip(held, wanted).prefix { pair in pair.0.entry == pair.1.entry && pair.0.video == pair.1.track.id }.count
         let stale = held.dropFirst(kept)

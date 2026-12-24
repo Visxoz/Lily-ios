@@ -53,9 +53,6 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     public var current: Element? { currentIndex.map { entries[$0].item } }
     public var items: LazyMapCollection<[Entry], Element> { entries.lazy.map(\.item) }
 
-    public var recommendedIndices: [Int] { entries.indices.filter { entries[$0].isRecommended } }
-    var queuedIndices: [Int] { entries.indices.filter { entries[$0].isQueued } }
-
     /// Just past the current entry and the run of queued songs behind it, which shuffling and batches leave be
     var queuedEnd: Int {
         guard let current = currentIndex else { return entries.count }

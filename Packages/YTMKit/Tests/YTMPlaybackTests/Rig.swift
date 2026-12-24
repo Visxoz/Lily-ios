@@ -38,6 +38,11 @@ private final class TempFolder: Sendable {
     }
 }
 
+extension Queue {
+    var recommendedIndices: [Int] { entries.indices.filter { entries[$0].isRecommended } }
+    var queuedIndices: [Int] { entries.indices.filter { entries[$0].isQueued } }
+}
+
 @MainActor struct Rig {
     let music = FakeMusic()
     let audio = FakeAudio()

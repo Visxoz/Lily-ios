@@ -279,7 +279,7 @@ struct PlayerSettingsTests {
         #expect(rig.audio.cacheLimitBytes == 1_000_000_000)
     }
 
-    @Test func prefetchSungHonoursLowDataModeLowPowerPauseAndDelayWhileKeepingLocalReads() async throws {
+    @Test func prefetchSungHonoursLowDataModeDelayAndVersionSwapWhileKeepingLocalReads() async throws {
         let rig = await started()
         rig.settings.value.automix = true
         rig.player.apply(rig.settings.value)

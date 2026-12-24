@@ -32,26 +32,19 @@ struct SungSpans {
         known[id] ?? nil
     }
 
-    var isEmpty: Bool {
-        known.isEmpty && fetching.isEmpty && localChecked.isEmpty
-    }
-
     /// Cancels the lookups of songs not wanted, which are asked afresh should they come back, past the limit forgets
     /// all but those wanted.
     mutating func keep(_ wanted: Set<String>) {
-        if !fetching.isEmpty {
-            let dropped = fetching.keys.filter { !wanted.contains($0) }
-            for id in dropped {
-                fetching.removeValue(forKey: id)?.task.cancel()
-                known[id] = nil
-            }
+        let dropped = fetching.keys.filter { !wanted.contains($0) }
+        for id in dropped {
+            fetching.removeValue(forKey: id)?.task.cancel()
+            known[id] = nil
         }
-        if !localChecked.isEmpty { localChecked.formIntersection(wanted) }
+        localChecked.formIntersection(wanted)
         if known.count >= Self.limit { known = known.filter { wanted.contains($0.key) } }
     }
 
     mutating func cancelNetwork() {
-        guard !fetching.isEmpty, !localChecked.isEmpty else { return }
         let dropped = fetching.keys.filter { localChecked.contains($0) }
         for id in dropped {
             fetching.removeValue(forKey: id)?.task.cancel()
@@ -105,11 +98,11 @@ extension PlayerController {
     func prefetchSung() {
         let next = queue.peekNext(repeat: repeatMode)
         guard isAutomixing(to: next) else {
-            if !gapless.sung.isEmpty { gapless.sung.keep([]) }
+            gapless.sung.keep([])
             return
         }
         let playing = [queue.current, next].compactMap(\.self)
-        if !gapless.sung.isEmpty { gapless.sung.keep(Set(playing.lazy.map(\.id))) }
+        gapless.sung.keep(Set(playing.lazy.map(\.id)))
         // Not before the first sound, which fetches the next song's lyrics ahead first.
         guard playback.started else { return }
         // Lyrics on their way call this again as they land, so the song isn't asked for twice.

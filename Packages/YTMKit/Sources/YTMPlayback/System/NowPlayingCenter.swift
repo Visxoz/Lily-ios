@@ -28,7 +28,6 @@ import AppKit
     /// Last published cover, reused across repeats and consecutive tracks on the same album
     private var cachedArtwork: (url: String, edge: Int, loaded: Bool, item: MPMediaItemArtwork)?
     private var showingSkips: Bool?
-    private var shownRating: (rating: Rating, enabled: Bool)?
     /// Local sources found in pass 1 for `motionFor`, avoiding duplicate lookups in pass 2
     var localSources: [MotionShape: MotionSource] = [:]
     var motion: Task<Void, Never>?
@@ -311,8 +310,6 @@ import AppKit
 
     func setRating(_ rating: Rating, enabled: Bool) {
         guard publishToSystem else { return }
-        if let shown = shownRating, shown.rating == rating, shown.enabled == enabled { return }
-        shownRating = (rating, enabled)
         if commands.likeCommand.isEnabled != enabled { commands.likeCommand.isEnabled = enabled }
         let liked = rating == .like
         if commands.likeCommand.isActive != liked { commands.likeCommand.isActive = liked }

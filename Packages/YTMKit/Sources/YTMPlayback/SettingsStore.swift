@@ -122,6 +122,6 @@ import YTMCore
     @concurrent
     private static func read(_ store: FileStore) async -> Settings?? {
         // Nil while locked, `.some(nil)` with no file or one set aside, so what's set already stays
-        store.loadSettingAside(Settings?.self, from: .settings, or: nil)
+        store.loadUnlessLocked(Settings?.self, from: .settings, or: nil, settingAside: true)
     }
 }

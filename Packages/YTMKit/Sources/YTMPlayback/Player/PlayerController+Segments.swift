@@ -149,7 +149,7 @@ extension PlayerController {
             shown = entry.segments.filter { segment in
                 wanted.contains(segment.category) && (length <= 0 || segment.length.map { abs($0 - length) <= Self.segmentLengthSlack } ?? true)
             }
-            if shown.count > 1 { shown = shown.sorted { $0.start < $1.start }.joined() }
+            shown = shown.joined()
         }
         if segments != shown { segments = shown }
         armSegmentSkip(at: currentTime)

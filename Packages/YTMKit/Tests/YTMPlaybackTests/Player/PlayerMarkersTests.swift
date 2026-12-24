@@ -165,13 +165,13 @@ struct PlayerMarkersTests {
 
     @Test func retryingFailedMarkersLoadsImmediatelyEvenBeforeSoundStarts() async {
         let rig = await started()
-        rig.player.markersDelay = .seconds(10)
         rig.music.set { $0.failing = ["markers a"] }
         rig.player.current = song("a")
-        rig.player.loadMarkers(force: true)
+        rig.player.loadMarkers()
         await rig.player.markersLoad?.value
         #expect(rig.player.markersError != nil)
 
+        rig.player.markersDelay = .seconds(10)
         rig.music.set {
             $0.failing = []
             $0.markers["a"] = Markers(replays: ReplayCurve(intensities: [0.2, 1], peak: 40), chapters: [])

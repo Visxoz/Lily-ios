@@ -317,18 +317,14 @@ extension PlayerController {
 
     /// Once each, as a radio may repeat songs already queued
     func appendUnique(_ tracks: [Track]) {
-        var known = Set<String>()
-        known.reserveCapacity(queue.count + tracks.count)
-        for entry in queue.entries { known.insert(entry.item.id) }
+        var known = Set(queue.entries.lazy.map(\.item.id))
         appendShuffledIn(radioPicks(tracks.filter { known.insert($0.id).inserted }))
     }
 
     /// Offline, autoplay plays on through the downloads shuffled, less those queued, so a queue holding them all ends
     func queueDownloadsOffline() {
         guard downloads.online == false, settings.value.autoplay, let downloaded = downloads.downloadedTracks else { return }
-        var queued = Set<String>()
-        queued.reserveCapacity(queue.count)
-        for entry in queue.entries { queued.insert(entry.item.id) }
+        let queued = Set(queue.entries.lazy.map(\.item.id))
         appendShuffledIn(downloaded.leavingOut(settings.blocked).filter { !queued.contains($0.id) }.shuffled())
     }
 

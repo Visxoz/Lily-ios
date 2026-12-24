@@ -52,6 +52,6 @@ import YTMCore
     @concurrent
     private static func read(_ store: FileStore) async -> LocalLibrary? {
         // Set aside rather than saved over, it may come from a newer build
-        store.loadSettingAside(LocalLibrary.self, from: .locals, or: LocalLibrary())
+        store.loadUnlessLocked(LocalLibrary.self, from: .locals, or: LocalLibrary(), settingAside: true)
     }
 }
