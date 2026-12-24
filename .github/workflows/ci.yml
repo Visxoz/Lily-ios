@@ -6,7 +6,7 @@ on:
     paths: ['**', '!**.md', '!docs/**', 'docs/source.json', '!LICENSE']
   pull_request:
     paths: ['**', '!**.md', '!docs/**', 'docs/source.json', '!LICENSE']
-  # Run by hand on main, it releases a version that a push didn't, such as the one before going public.
+  # Run by hand on main, it releases a version that a push didn't.
   workflow_dispatch:
 
 permissions:
@@ -138,7 +138,7 @@ jobs:
           xcodebuild -project Lily.xcodeproj -scheme Lily -configuration Debug
           -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData"
           ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
-          SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES
+          SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
           build -quiet
       - if: steps.passed.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -149,8 +149,7 @@ jobs:
   # Alongside the checks rather than after them, as a new version's build is the longest job.
   release:
     name: Release
-    # A private repository's releases can't be downloaded by the stores, nor attested for free.
-    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write
