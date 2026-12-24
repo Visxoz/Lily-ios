@@ -7,7 +7,6 @@ on:
     inputs:
       version:
         description: Version to name it after, when it is not the one after the last release
-        required: false
 
 permissions: {}
 

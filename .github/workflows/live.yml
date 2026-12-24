@@ -14,24 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A scheduled run's event says nothing of the repository, so its visibility is asked for.
-  visibility:
-    name: Visibility
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      public: ${{ steps.check.outputs.public }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: echo "public=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private | not')" >> "$GITHUB_OUTPUT"
-
   youtube:
     name: YouTube
-    needs: visibility
-    # A private repository pays for macOS minutes, so only a run asked for by hand happens there.
-    if: github.event_name == 'workflow_dispatch' || needs.visibility.outputs.public == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:

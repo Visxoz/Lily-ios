@@ -7,8 +7,6 @@ build/
 DerivedData/
 *.ipa
 .swiftpm/
-Packages/YTMKit/.swiftpm/
 xcuserdata/
-*.xcuserstate
 
 .DS_Store

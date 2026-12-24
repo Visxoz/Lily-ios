@@ -25,6 +25,5 @@ let package = Package(
         .testTarget(name: "YTMCoreTests", dependencies: ["YTMCore"], swiftSettings: strict),
         .testTarget(name: "YTMAudioTests", dependencies: ["YTMAudio"], swiftSettings: strict),
         .testTarget(name: "YTMPlaybackTests", dependencies: ["YTMPlayback"], swiftSettings: strict),
-    ],
-    swiftLanguageModes: [.v6]
+    ]
 )
