@@ -81,7 +81,10 @@
         "entitlements": [
           "com.apple.security.application-groups"
         ],
-        "privacy": {}
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Lily looks for Cast devices on your network so it can play to them.",
+          "NSPhotoLibraryAddUsageDescription": "Lily adds the lyric cards and videos you save to Photos."
+        }
       }
     }
   ],
