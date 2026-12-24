@@ -33,7 +33,7 @@ final class PageModel {
     /// sorted, so further steps, the cache, the saved feed and change checks use YouTube's
     @ObservationIgnored private var source: Page?
     /// The last lists sorted or kept to the artists chosen, so a return doesn't sort thousands of songs again
-    @ObservationIgnored private var arranged: (version: UInt64, filter: FilterKey, by: ArrangeKey, page: Page)?
+    @ObservationIgnored private var arranged: Arranged?
     /// Inputs of the last `onScreen` pass, so a repeat `rearrange` skips work in constant time
     @ObservationIgnored private var lastScreenKey: ScreenKey?
     /// In-flight off-main sort for large pages, cancelled by newer changes
@@ -64,7 +64,7 @@ final class PageModel {
     /// Threshold above which local sorts hop off the main actor
     nonisolated static let offMainThreshold = 150
 
-    private nonisolated enum ArrangeKey: Hashable, Sendable {
+    fileprivate nonisolated enum ArrangeKey: Hashable, Sendable {
         case releases(YourReleases?)
         case podcast(Bool)
         case list(ListSort)
@@ -72,12 +72,21 @@ final class PageModel {
     }
 
     /// Pre-sort filter inputs, keyed with `sourceVersion` so `arranged` skips deep `Page` equality
-    private nonisolated struct FilterKey: Equatable, Sendable {
+    fileprivate nonisolated struct FilterKey: Equatable, Sendable {
         let hidesExplicit: Bool
         let hidesPodcasts: Bool
         let filed: Set<String>
         let started: [Track]
         let listened: [String]
+    }
+
+    /// A page with its lists in order and what that came from, kept beside the cached page for its next visit
+    nonisolated struct Arranged: Sendable {
+        fileprivate var version: UInt64
+        fileprivate let source: Page
+        fileprivate let filter: FilterKey
+        fileprivate let by: ArrangeKey
+        fileprivate var page: Page
     }
 
     /// Snapshot of every input `onScreen` reads for this route
@@ -252,13 +261,21 @@ final class PageModel {
         )
     }
 
-    /// Shows an edit to the page where the reader is, answering what `change` gave. `cachedVersion` and `cachedAt`
-    /// match the cache's copy, edited alike, so it is no newer to adopt on a return.
+    /// Shows an edit where the reader is, `cachedVersion` and `cachedAt` matching the cache's copy, edited alike, so it is
+    /// no newer to adopt on a return. `removes` says `change` only takes songs out, leaving a sorted list in order.
     func edit<R>(
-        in app: AppModel, cachedVersion: UInt64? = nil, cachedAt: Date? = nil, _ change: (inout Page) -> R?
+        in app: AppModel, cachedVersion: UInt64? = nil, cachedAt: Date? = nil, removes: Bool = false,
+        _ change: (inout Page) -> R?
     ) -> R? {
         guard var page = source, let result = change(&page) else { return nil }
         cancelRearrange()
+        // No need to sort a long list again when its order stands
+        if var kept = arranged, kept.version == sourceVersion,
+           page.sections == source?.sections || removes && change(&kept.page) != nil {
+            kept.version &+= 1
+            kept.page.header = page.header
+            arranged = kept
+        }
         source = page
         sourceVersion &+= 1
         phase = .loaded(onScreen(page, in: app))
@@ -427,12 +444,12 @@ final class PageModel {
                 rearrangeTask = nil
                 rearrangingKey = nil
                 guard sourceVersion == version else { return }
-                apply(result, key: key, replacing: page)
+                apply(result, key: key, replacing: page, in: app)
             }
             return
         }
         let result = Self.transform(source, route: route, key: key, cached: cachedArranged(for: key))
-        apply(result, key: key, replacing: shown)
+        apply(result, key: key, replacing: shown, in: app)
     }
 
     private func cancelRearrange() {
@@ -446,7 +463,7 @@ final class PageModel {
     private func onScreen(_ fetched: Page, in app: AppModel) -> Page {
         let key = screenKey(for: sourceVersion, in: app)
         let result = Self.transform(fetched, route: route, key: key, cached: cachedArranged(for: key))
-        applyMetadata(result, key: key)
+        applyMetadata(result, key: key, in: app)
         return result.page
     }
 
@@ -578,17 +595,19 @@ final class PageModel {
         )
     }
 
-    private func applyMetadata(_ result: Transformed, key: ScreenKey) {
+    private func applyMetadata(_ result: Transformed, key: ScreenKey, in app: AppModel) {
         if route == .library, result.pinned != pinned { pinned = result.pinned }
         ownOrder = result.ownOrder
-        if let arrangedKey = result.arrangedKey, let arrangedPage = result.arrangedPage {
-            arranged = (key.sourceVersion, key.filter, arrangedKey, arrangedPage)
+        if let source, let arrangedKey = result.arrangedKey, let arrangedPage = result.arrangedPage {
+            let kept = Arranged(version: key.sourceVersion, source: source, filter: key.filter, by: arrangedKey, page: arrangedPage)
+            arranged = kept
+            app.pageCache[route]?.arranged = kept
         }
         lastScreenKey = key
     }
 
-    private func apply(_ result: Transformed, key: ScreenKey, replacing shown: Page?) {
-        applyMetadata(result, key: key)
+    private func apply(_ result: Transformed, key: ScreenKey, replacing shown: Page?, in app: AppModel) {
+        applyMetadata(result, key: key, in: app)
         if result.page != shown { phase = .loaded(result.page) }
     }
 
@@ -596,6 +615,11 @@ final class PageModel {
         cancelRearrange()
         source = page
         sourceVersion &+= 1
+        // Still in order from its last visit
+        if var kept = app.pageCache[route]?.arranged, kept.source == page {
+            kept.version = sourceVersion
+            arranged = kept
+        }
         phase = .loaded(onScreen(page, in: app))
         finishShow(for: app, entry: app.pageCache[route], saved: saved)
     }
@@ -625,7 +649,7 @@ final class PageModel {
         }
         source = page
         sourceVersion = nextVersion
-        applyMetadata(result, key: key)
+        applyMetadata(result, key: key, in: app)
         phase = .loaded(result.page)
         finishShow(for: app, entry: entry, saved: saved)
         // Re-apply if a sort or filter changed while sorting off the main actor

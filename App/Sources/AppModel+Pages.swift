@@ -13,6 +13,8 @@ struct CachedPage {
     var firstVersion: UInt64
     /// Monotonic access stamp for true LRU eviction without resetting `fetchedAt`
     var accessedAt: ContinuousClock.Instant
+    /// The page as last sorted, so a long list opened again needn't be
+    var arranged: PageModel.Arranged?
 
     func isFresh(for route: Route, now: Date = .now) -> Bool {
         let ttl = AppModel.freshFor(route)

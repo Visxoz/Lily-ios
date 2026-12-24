@@ -1,7 +1,7 @@
 import SwiftUI
 import YTMCore
 
-/// Builds its model in its own body, not the parent's, so what building it reads (the account, and
+/// The page's model is built in `PageBody`'s own body, not a parent's, so what building it reads (the account, and
 /// the history for Home) never re-runs the tab tree or Search.
 struct PageScreen: View {
     let route: Route
@@ -11,15 +11,27 @@ struct PageScreen: View {
     var body: some View {
         // A mood chip swaps Home's feed in place, each with its own model
         let shown = route == .home && app.isSignedIn ? app.homeMood.map(Route.homeMood) ?? route : route
-        PageBody(route: shown, app: app)
+        PageBody(route: shown)
             .id(shown)
+    }
+}
+
+/// Builds the page's model once, as a `State` holding it directly would build and drop one, sorting its list, each redraw
+private final class ModelHolder {
+    private var model: PageModel?
+
+    func model(for route: Route, in app: AppModel) -> PageModel {
+        if let model { return model }
+        let built = PageModel(route: route, app: app)
+        model = built
+        return built
     }
 }
 
 private struct PageBody: View {
     let route: Route
 
-    @State private var model: PageModel
+    @State private var holder = ModelHolder()
     @Environment(AppModel.self) private var app
     @Environment(\.isBackgrounded) private var isBackgrounded
     @Environment(\.offPage) private var offPage
@@ -42,10 +54,7 @@ private struct PageBody: View {
         let started: [String]?
     }
 
-    init(route: Route, app: AppModel) {
-        self.route = route
-        _model = State(initialValue: PageModel(route: route, app: app))
-    }
+    private var model: PageModel { holder.model(for: route, in: app) }
 
     private static let warmAfter = Duration.seconds(1)
 

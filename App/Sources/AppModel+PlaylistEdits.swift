@@ -15,7 +15,9 @@ extension AppModel {
     /// Applies `change` to the cached copy and `model`'s page, answering the page's result, else the cache's,
     /// Counted so an older load can't undo it, the copy then fresh as YouTube may lag, unless `renewing` is off and it had expired
     @discardableResult
-    func editPage<R>(_ route: Route, shown model: PageModel?, renewing: Bool = true, _ change: (inout Page) -> R?) -> R? {
+    func editPage<R>(
+        _ route: Route, shown model: PageModel?, renewing: Bool = true, removes: Bool = false, _ change: (inout Page) -> R?
+    ) -> R? {
         pageEdits[route, default: 0] += 1
         var cached: R?
         if var kept = pageCache[route], let result = change(&kept.page) {
@@ -32,7 +34,9 @@ extension AppModel {
         }
         let shown = model.flatMap {
             $0.route == route
-                ? $0.edit(in: self, cachedVersion: pageCache[route]?.version, cachedAt: pageCache[route]?.fetchedAt, change)
+                ? $0.edit(
+                    in: self, cachedVersion: pageCache[route]?.version, cachedAt: pageCache[route]?.fetchedAt, removes: removes, change
+                )
                 : nil
         }
         return shown ?? cached
@@ -42,7 +46,7 @@ extension AppModel {
         guard let id = ownPlaylist(model) else { return }
         guard let entry = track.setVideoId else { return showToast("Can't remove the song") }
         let route = model.route
-        guard let taken = editPage(route, shown: model, { $0.takeEntry(entry) }) else { return }
+        guard let taken = editPage(route, shown: model, removes: true, { $0.takeEntry(entry) }) else { return }
         holdEdit(
             "Removed from the playlist", touches: [route],
             failure: { "Couldn't remove \u{201C}\(track.title)\u{201D}: \($0)" },
@@ -104,7 +108,8 @@ extension AppModel {
     ) {
         guard let id = ownPlaylist(model) else { return }
         let route = model.route
-        guard let taken = editPage(route, shown: model, { $0.takeEntries(Set(tracks.compactMap(\.setVideoId))) }) else { return }
+        let entries = Set(tracks.compactMap(\.setVideoId))
+        guard let taken = editPage(route, shown: model, removes: true, { $0.takeEntries(entries) }) else { return }
         let removed = taken.map { $0.track }
         holdEdit(
             message(removed.count), touches: [route], failure: failure,

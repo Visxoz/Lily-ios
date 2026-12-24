@@ -84,7 +84,7 @@ extension AppModel {
         case .song(let track):
             // Another page may list it while its delete is on its way
             guard let entity = track.uploadEntity, !libraryEdits.contains(entity) else { return }
-            guard let taken = editPage(route, shown: model, { $0.takeUpload(entity) }) else { return }
+            guard let taken = editPage(route, shown: model, removes: true, { $0.takeUpload(entity) }) else { return }
             sendDelete(
                 entity, named: track.title, { [api] in try await api.deleteUpload(entity: entity) },
                 undo: { [self] in editPage(route, shown: model) { $0.putUpload(taken.track, at: taken.at) } },

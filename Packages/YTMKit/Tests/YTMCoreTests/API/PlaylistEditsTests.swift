@@ -95,6 +95,32 @@ import Testing
         #expect(order(original) == ["a", "b", "d", "c", "e", "g", "f"])
     }
 
+    /// `PageModel.edit` takes them off the sorted list rather than sorting what is left
+    @Test(arguments: LibrarySort.allCases, [false, true]) func takingSongsKeepsASortedListInOrder(by: LibrarySort, reversed: Bool) {
+        let titles = ["Zebra", "alpha", "Beta", "Beta", "Éclair", "eclair", "Song 10", "Song 9", "", "Beta"]
+        let tracks = titles.enumerated().map { at, title in
+            var track = Track(
+                id: "video\(at)", title: title, artists: [ArtistRef(id: nil, name: ["Muse", "Blur", ""][at % 3])],
+                album: at % 4 == 0 ? nil : AlbumRef(id: "al", name: "Album \(at % 2)"), duration: at % 5 == 0 ? nil : 60 * (at % 3)
+            )
+            track.setVideoId = "e\(at)"
+            track.uploadEntity = "u\(at)"
+            return track
+        }
+        let page = Page(header: PageHeader(title: "Mine"), sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))])
+        let sort = ListSort(id: "list", by: by, reversed: reversed)
+        let changes: [(inout Page) -> Void] = [
+            { _ = $0.takeEntry("e3") }, { _ = $0.takeEntries(["e0", "e2", "e5", "e9"]) }, { _ = $0.takeUpload("u4") },
+        ]
+        for change in changes {
+            var (source, sorted) = (page, page.sorted(sort))
+            change(&source)
+            change(&sorted)
+            #expect(sorted.sections == source.sorted(sort).sections)
+            #expect(sorted.headerTracks.count < tracks.count)
+        }
+    }
+
     @Test func findsDuplicatesAndTakesThemOutAndBackInOneGo() throws {
         func entry(_ entry: String?, _ id: String, _ title: String, _ duration: Int?, by artist: String = "Tame Impala") -> Track {
             var track = Track(id: id, title: title, artists: [ArtistRef(id: nil, name: artist)], duration: duration)
