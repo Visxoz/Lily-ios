@@ -3,10 +3,13 @@ import Foundation
 extension YTMusic {
     func artistPage(_ id: String) async throws -> Page {
         let locale = innerTube.currentLocale()
-        // Resolve any alias first so the discography is asked once for the artist's own ID
+        // One try alongside the artist, never in Low Data Mode, asked again below for an alias or a failure
+        async let early = discography(of: id, early: true, locale: locale)
         let artist = try await self.artist(id, locale: locale)
-        return try await Self.artistPage(for: artist) {
-            try await self.releases(of: $0, locale: locale)
+        let first: JSON? = if artist.hasMore, artist.id == id { try? await early } else { nil }
+        return try await Self.artistPage(for: artist) { own in
+            let response = if let first { first } else { try await discography(of: own, locale: locale) }
+            return try await releases(in: response, of: own, locale: locale)
         }
     }
 
@@ -16,7 +19,7 @@ extension YTMusic {
     ) async throws -> Page {
         var artist = artist
         // Skip the MPAD discography request when neither shelf advertises more releases
-        if artist.albumsMore != nil || artist.singlesMore != nil {
+        if artist.hasMore {
             let all = try? await discography(artist.id)
             try Task.checkCancellation()
             if let all {
@@ -129,11 +132,15 @@ extension YTMusic {
         return try Renderers.artist(response, id: id, signedIn: signedIn, language: locale.hl)
     }
 
-    private func releases(of artistId: String, locale: ContentLocale) async throws -> [ArtistRelease] {
-        let response = try await innerTube.browse(
-            "MPAD" + artistId, params: Self.newestFirst, authenticated: false,
+    private func discography(of artistId: String, early: Bool = false, locale: ContentLocale) async throws -> JSON {
+        try await innerTube.post(
+            "browse", body: ["browseId": "MPAD" + artistId, "params": Self.newestFirst], authenticated: false,
+            needsVisitorData: false, retries: early ? 0 : InnerTube.retries, allowsConstrained: !early,
             fieldMask: FieldMasks.artistDiscography, locale: locale
         )
+    }
+
+    private func releases(in response: JSON, of artistId: String, locale: ContentLocale) async throws -> [ArtistRelease] {
         let name = response["header", "musicHeaderRenderer", "title"].text ?? ""
         let context = ItemContext(artists: [ArtistRef(id: artistId, name: name)], language: locale.hl)
         var releases: [ArtistRelease] = []
@@ -178,6 +185,8 @@ struct ArtistDetails {
     var singlesMore: Route?
     var playlists: [Card] = []
     var related: [Card] = []
+
+    var hasMore: Bool { albumsMore != nil || singlesMore != nil }
 
     var page: Page {
         let singles = releases.filter { $0.type == .single || $0.type == .ep }.map(\.card)

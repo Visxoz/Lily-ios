@@ -7,6 +7,8 @@ final class StubLog: Sendable {
         let status: Int
         let headers: [String: String]
         let body: Data
+        /// Answers only a request with this field mask, for replies to requests sent at once
+        var mask: String?
     }
 
     let replies = Mutex<[Reply]>([])
@@ -23,7 +25,7 @@ protocol StubbedSuite {
     static var stub: StubLog { get }
 }
 
-/// Answers each request with the suite's next reply, a 500 once they run out
+/// Answers each request with the suite's next reply for it, a 500 once they run out
 final class StubServer<Suite: StubbedSuite>: URLProtocol {
     static var session: URLSession { ephemeralStubSession(for: Self.self) }
 
@@ -33,7 +35,11 @@ final class StubServer<Suite: StubbedSuite>: URLProtocol {
 
     override func startLoading() {
         Suite.stub.seenRequests.withLock { $0.append(request) }
-        let reply = Suite.stub.replies.withLock { $0.isEmpty ? StubLog.Reply(status: 500, headers: [:], body: Data()) : $0.removeFirst() }
+        let mask = request.value(forHTTPHeaderField: "X-Goog-FieldMask") ?? ""
+        let reply = Suite.stub.replies.withLock { replies in
+            replies.firstIndex { $0.mask.map { mask.contains($0) } ?? true }.map { replies.remove(at: $0) }
+                ?? StubLog.Reply(status: 500, headers: [:], body: Data())
+        }
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)
         else {

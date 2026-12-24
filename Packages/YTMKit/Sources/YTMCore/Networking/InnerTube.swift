@@ -87,7 +87,7 @@ final class InnerTube: Sendable {
     func post(
         _ endpoint: String, body: [String: Any] = [:], client: ClientProfile = .webRemix,
         authenticated: Bool = true, visitorData: String? = nil, needsVisitorData: Bool = true,
-        retries: Int = InnerTube.retries, watchesSession: Bool = true, takesCookies: Bool = true,
+        retries: Int = InnerTube.retries, allowsConstrained: Bool = true, watchesSession: Bool = true, takesCookies: Bool = true,
         fieldMask: String? = nil, locale: ContentLocale? = nil, identity expected: GoogleAuth.Identity? = nil
     ) async throws -> JSON {
         try Task.checkCancellation()
@@ -139,6 +139,7 @@ final class InnerTube: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.allowsConstrainedNetworkAccess = allowsConstrained
         // Skips the 2-RTT TCP and TLS handshake on cold connections to YouTube
         request.assumesHTTP3Capable = true
         let encoded = Self.encodedBody(try JSONSerialization.data(withJSONObject: body))

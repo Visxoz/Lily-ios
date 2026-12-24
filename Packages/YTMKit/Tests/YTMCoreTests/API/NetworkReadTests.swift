@@ -21,8 +21,8 @@ import Testing
         try await run(api)
     }
 
-    func reply(_ json: String, status: Int = 200) -> StubLog.Reply {
-        StubLog.Reply(status: status, headers: [:], body: Data(json.utf8))
+    func reply(_ json: String, status: Int = 200, mask: String? = nil) -> StubLog.Reply {
+        StubLog.Reply(status: status, headers: [:], body: Data(json.utf8), mask: mask)
     }
 
     @Test func aFreshPublicHomeSkipsBothRequestsAndReloadStillRefreshes() async throws {
@@ -88,6 +88,44 @@ import Testing
             #expect(requests.count == 3)
             let mask = "responseContext.visitorData," + FieldMasks.artistSongs(authenticated: false)
             #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "X-Goog-FieldMask") == mask })
+        }
+    }
+
+    /// The discography is asked for beside the artist, and again only where that try was no use
+    @Test(arguments: [("UCr_iyUANcn9OX_yy9piYoLw", 200, 0), ("UCr_iyUANcn9OX_yy9piYoLw", 500, 1), ("UCalias", 200, 1)])
+    func anArtistPageAsksForItsDiscographyAlongside(id: String, early: Int, again: Int) async throws {
+        let grid = #"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"gridRenderer":{"items":[{"musicTwoRowItemRenderer":{"title":{"simpleText":"New"},"subtitle":{"runs":[{"text":"Album"}]},
+            "navigationEndpoint":\#(browse("MPREb_new", "MUSIC_PAGE_TYPE_ALBUM"))}}]}}]}}}}]}}}
+        """#
+        let artist = reply(artistFixture), discography = FieldMasks.artistDiscography
+        try await withAPI([reply(grid, status: early, mask: discography), reply(grid, mask: discography), artist, artist]) { api in
+            let page = try await api.page(.artist(id))
+            guard case .cards(let albums) = page.sections[1] else {
+                Issue.record("expected albums")
+                return
+            }
+            #expect(albums.cards.map(\.id) == ["MPREb_new", "MPREb_wrong"])
+            let asked = requests.filter { $0.value(forHTTPHeaderField: "X-Goog-FieldMask")?.contains(discography) == true }
+            let tries = asked.count(where: { !$0.allowsConstrainedNetworkAccess })
+            // An alias can drop its try before it is sent
+            #expect(tries == 1 || tries == 0 && id == "UCalias", "one early try, refused in Low Data Mode")
+            #expect(asked.count(where: \.allowsConstrainedNetworkAccess) == again)
+        }
+    }
+
+    @Test func aSmallArtistSendsNothingPastTheEarlyTry() async throws {
+        let small = artistFixture.replacing("moreContentButton", with: "unused")
+        let grid = #"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"gridRenderer":{"items":[],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}]}}}}]}}}
+        """#
+        let replies = [reply(grid, mask: FieldMasks.artistDiscography), reply(small)]
+        try await withAPI(replies) { api in
+            let page = try await api.page(.artist("UCr_iyUANcn9OX_yy9piYoLw"))
+            #expect(page.sections.map(\.title) == ["Songs", "Albums", "Singles & EPs", "Fans might also like"])
+            #expect(requests.count <= 2)
         }
     }
 
