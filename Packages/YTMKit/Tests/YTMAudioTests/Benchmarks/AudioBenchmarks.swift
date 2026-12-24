@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import YTMAudio
 
-/// Deterministic DSP timing helper, 1-iteration smoke pass unless `YTM_BENCH=1`
-private enum AudioBench {
+/// Deterministic audio timing helper, 1-iteration smoke pass unless `YTM_BENCH=1`
+enum AudioBench {
     static let full = ProcessInfo.processInfo.environment["YTM_BENCH"] == "1"
     static let blockFrames = 512
     static let rate = 48_000.0
@@ -18,21 +18,21 @@ private enum AudioBench {
     @discardableResult
     static func run(
         _ name: String, warmup: Int = 5, samples: Int = 25, batch: Int = 64,
-        realtimeBlock: Bool = true, _ body: () -> Float
-    ) -> Double {
+        realtimeBlock: Bool = true, _ body: () throws -> Float
+    ) rethrows -> Double {
         let warmups = full ? warmup : 0
         let rounds = full ? samples : 1
         let inner = full ? batch : 1
         var acc: Float = 0
         for _ in 0..<warmups {
-            for _ in 0..<inner { acc += body() }
+            for _ in 0..<inner { acc += try body() }
         }
         var timings: [Double] = []
         timings.reserveCapacity(rounds)
         let clock = ContinuousClock()
         for _ in 0..<rounds {
             let started = clock.now
-            for _ in 0..<inner { acc += body() }
+            for _ in 0..<inner { acc += try body() }
             let elapsed = started.duration(to: clock.now)
             let parts = elapsed.components
             let us = Double(parts.seconds) * 1_000_000 + Double(parts.attoseconds) / 1_000_000_000_000
