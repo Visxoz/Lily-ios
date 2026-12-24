@@ -33,29 +33,9 @@ struct SectionRows: View {
             }
             // Kept whole with each row's own index, so a tap, drag or number still goes by the full list
             if let rows {
-                ForEach(rows, id: \.self) { index in
-                    let track = tracks.tracks[index]
-                    SectionTrack(
-                        box: playBox,
-                        track: track,
-                        index: index,
-                        number: tracks.numbered ? track.trackNumber ?? index + 1 : index + 1,
-                        numbered: tracks.numbered
-                    )
-                    .equatable()
-                }
+                ForEach(rows, id: \.self) { row($0, in: tracks) }
             } else {
-                ForEach(tracks.tracks.indices, id: \.self) { index in
-                    let track = tracks.tracks[index]
-                    SectionTrack(
-                        box: playBox,
-                        track: track,
-                        index: index,
-                        number: tracks.numbered ? track.trackNumber ?? index + 1 : index + 1,
-                        numbered: tracks.numbered
-                    )
-                    .equatable()
-                }
+                ForEach(tracks.tracks.indices, id: \.self) { row($0, in: tracks) }
             }
         case .cards(let cards):
             switch cards.layout {
@@ -88,6 +68,18 @@ struct SectionRows: View {
                 EmptyView()
             }
         }
+    }
+
+    private func row(_ index: Int, in tracks: TrackSection) -> some View {
+        let track = tracks.tracks[index]
+        return SectionTrack(
+            box: playBox,
+            track: track,
+            index: index,
+            number: tracks.numbered ? track.trackNumber ?? index + 1 : index + 1,
+            numbered: tracks.numbered
+        )
+        .equatable()
     }
 
     /// Cards narrowed to those found, as unlike songs they go by nothing but themselves

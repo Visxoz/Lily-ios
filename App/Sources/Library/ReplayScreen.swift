@@ -150,10 +150,8 @@ private struct ReplayContent: View {
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.top, 8)
-                if !sections.isEmpty {
-                    // Width unused, keyed by title so a missing section moves none
-                    ForEach(sections, id: \.title) { SectionRows(section: $0, width: 0) }
-                }
+                // Width unused, keyed by title so a missing section moves none
+                ForEach(sections, id: \.title) { SectionRows(section: $0, width: 0) }
                 ReplayExtrasView(extras: extras, milestoneTiles: milestoneTiles)
                 ImportHistoryRow().padding(.top, 40)
                 ClearRow()
@@ -263,13 +261,12 @@ private struct ReplayContent: View {
         var confirmedMissing = Set<String>()
         if !remaining.isEmpty {
             let batch = await app.api.artistThumbnails(for: remaining, allowNetwork: key.online)
-            guard !Task.isCancelled else { return }
             for (id, url) in batch.found { resolved[id] = url }
             confirmedMissing = batch.confirmedMissing
         }
         guard !Task.isCancelled else { return }
         if !confirmedMissing.isEmpty { confirmedMissingArtistIDs.formUnion(confirmedMissing) }
-        if !resolved.isEmpty { replay.storeArtistThumbnails(resolved) }
+        replay.storeArtistThumbnails(resolved)
         let lookup: (String) -> String? = { replay.stats.artistThumbnail(for: $0) }
         // Hold unresolved misses out of `artistArtKey` until reconnect so offline partial hits don't rescan disk
         for id in key.ids where lookup(id) == nil && !confirmedMissing.contains(id) {

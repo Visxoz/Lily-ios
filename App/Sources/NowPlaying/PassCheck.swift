@@ -280,7 +280,7 @@ final class PassCheck: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
               let data = try? JSONSerialization.data(withJSONObject: block + [allow(site.host), allow(Self.widgetHost), media], options: .sortedKeys)
         else { return nil }
         // Named by its rules, so a list is compiled once and one with other rules is never reused
-        let name = "PassCheck." + SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let name = "PassCheck.\(SHA256.hash(data: data).hex.prefix(16))"
         if let kept = try? await ruleStore.contentRuleList(forIdentifier: name) { return kept }
         return try? await ruleStore.compileContentRuleList(forIdentifier: name, encodedContentRuleList: String(decoding: data, as: UTF8.self))
     }

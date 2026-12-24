@@ -40,7 +40,6 @@ struct PageHeaderView: View {
     private static let washFade = PageTint.fade(from: 0.15, to: 0.45, edge: .bottom)
     private static let bottomFadeNarrow = PageTint.fade(from: 0.7)
     private static let bottomFadeWide = PageTint.fade(from: 0.8)
-    private static let wideSideFade = PageTint.fade(from: 0.3, to: 0.6, edge: .leading)
 
     /// The page samples its tint at this size (and a banner's width) too, so the decode is shared.
     static func artEdge(_ header: PageHeader, topInset: CGFloat, wide: Bool) -> CGFloat {
@@ -126,7 +125,7 @@ struct PageHeaderView: View {
                             // The banner's size, so fades measure it, not the overhanging image
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .mask(Self.frostFade)
-                            .modifier(WideSideMask(enabled: isWide, mask: Self.wideSideFade))
+                            .modifier(WideSideMask(enabled: isWide))
                             .transition(.opacity)
                     }
                 }
@@ -135,7 +134,7 @@ struct PageHeaderView: View {
                 .overlay {
                     LinearGradient(colors: [theme.panel.opacity(0), theme.panel.opacity(0.55)], startPoint: .top, endPoint: .bottom)
                         .mask(Self.washFade)
-                        .modifier(WideSideMask(enabled: isWide, mask: Self.wideSideFade))
+                        .modifier(WideSideMask(enabled: isWide))
                 }
                 .clipped()
                 // Fades into the backdrop, so the songs below meet no edge
@@ -294,11 +293,12 @@ struct PageHeaderView: View {
 /// On a wide screen the banner's frost and wash stay behind the text, skipped on portrait to avoid two offscreen masks
 private struct WideSideMask: ViewModifier {
     let enabled: Bool
-    let mask: LinearGradient
+
+    private static let fade = PageTint.fade(from: 0.3, to: 0.6, edge: .leading)
 
     func body(content: Content) -> some View {
         if enabled {
-            content.mask(mask)
+            content.mask(Self.fade)
         } else {
             content
         }

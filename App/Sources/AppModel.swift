@@ -455,63 +455,18 @@ final class AppModel {
 
     /// Assigned only on change, so views reading them redraw only then
     func followMirroredSettings() async {
-        let changes = Observations { [settings] in
-            let s = settings.value
-            return MirroredSettings(
-                pinned: s.pins(for: self.account),
-                folders: s.folders(for: self.account),
-                blocked: s.blockedArtists,
-                blockedSongs: s.blockedSongs,
-                blockAI: s.blockAI,
-                sparedArtists: s.sparedArtists,
-                hidesExplicit: s.explicitFilter == .hide,
-                hiddenTiles: s.hiddenFromSpeedDial,
-                albumsByArtist: s.albumsByArtist,
-                playerButtons: s.playerButtons,
-                swipeLeft: s.swipeLeft,
-                swipeRight: s.swipeRight,
-                librarySorts: s.librarySorts,
-                libraryReversed: s.libraryReversed,
-                settingsRead: settings.isLoaded,
-                oldestFirstShows: s.oldestFirstShows,
-                libraryLayout: s.libraryLayout,
-                hidesListened: s.hidesListened,
-                hidesPodcasts: s.hidesPodcasts,
-                listSorts: s.listSorts,
-                newReleases: s.newReleases,
-                contentLanguage: s.contentLanguage,
-                contentRegion: s.contentRegion,
-                discordPreferences: DiscordPreferences(settings: s),
-                keepScreenOn: s.keepScreenOn,
-                showsTimeRemaining: s.showsTimeRemaining,
-                muted: s.muted,
-                lyricsRomanisation: s.lyricsRomanisation,
-                lyricsTranslation: s.lyricsTranslation,
-                lyricPeek: s.lyricPeek,
-                youtubeHistory: s.youtubeHistory,
-                showsHomeChips: s.showsHomeChips,
-                shuffle: s.shuffle,
-                repeatMode: s.repeatMode,
-                ratingButtons: s.ratingButtons,
-                automix: s.automix,
-                foldToScrub: s.foldToScrub,
-                usesArtworkAccent: s.accent == .artwork
-            )
-        }
+        let changes = Observations { [settings] in (settings.value, self.account, settings.isLoaded) }
         // The saved sorts arriving at launch change no order
         var sortsRead = false
-        var last: MirroredSettings?
-        for await next in changes {
-            guard next != last else { continue }
-            last = next
-            if next.settingsRead { contentLocaleChanged(language: next.contentLanguage, region: next.contentRegion) }
+        for await (next, account, isLoaded) in changes {
+            if isLoaded { contentLocaleChanged(language: next.contentLanguage, region: next.contentRegion) }
             let wasRead = sortsRead
             if next.librarySorts != librarySorts {
                 if wasRead { reorder(from: librarySorts, to: next.librarySorts) }
                 librarySorts = next.librarySorts
             }
             if next.libraryReversed != libraryReversed { libraryReversed = next.libraryReversed }
-            sortsRead = next.settingsRead
+            sortsRead = isLoaded
             if next.oldestFirstShows != oldestFirstShows { oldestFirstShows = next.oldestFirstShows }
             if next.listSorts != listSorts {
                 listSorts = next.listSorts
@@ -526,18 +481,20 @@ final class AppModel {
                 }
                 hidesPodcasts = next.hidesPodcasts
             }
-            if next.pinned != pinned {
-                pinned = next.pinned
-                pinnedKeys = Set(next.pinned.lazy.map { PinKey(kind: $0.kind, id: $0.id) })
+            let pinned = next.pins(for: account)
+            if pinned != self.pinned {
+                self.pinned = pinned
+                pinnedKeys = Set(pinned.lazy.map { PinKey(kind: $0.kind, id: $0.id) })
             }
-            if next.folders != folders {
-                folders = next.folders
-                let filed = Set(next.folders.lazy.flatMap(\.playlists).map(\.id))
+            let folders = next.folders(for: account)
+            if folders != self.folders {
+                self.folders = folders
+                let filed = Set(folders.lazy.flatMap(\.playlists).map(\.id))
                 if filed != self.filed { self.filed = filed }
             }
-            if next.blocked != blocked {
-                blocked = next.blocked
-                blockedIndex = ArtistIndex(next.blocked)
+            if next.blockedArtists != blocked {
+                blocked = next.blockedArtists
+                blockedIndex = ArtistIndex(next.blockedArtists)
             }
             if next.blockedSongs != blockedSongs {
                 blockedSongs = next.blockedSongs
@@ -548,17 +505,19 @@ final class AppModel {
                 sparedArtists = next.sparedArtists
                 sparedIndex = ArtistIndex(next.sparedArtists)
             }
-            if next.hidesExplicit != hidesExplicit { hidesExplicit = next.hidesExplicit }
-            if next.hiddenTiles != hiddenTiles {
-                hiddenTiles = next.hiddenTiles
-                hiddenFromSpeedDial = Set(next.hiddenTiles.lazy.map(\.id))
+            let hidesExplicit = next.explicitFilter == .hide
+            if hidesExplicit != self.hidesExplicit { self.hidesExplicit = hidesExplicit }
+            if next.hiddenFromSpeedDial != hiddenTiles {
+                hiddenTiles = next.hiddenFromSpeedDial
+                hiddenFromSpeedDial = Set(next.hiddenFromSpeedDial.lazy.map(\.id))
             }
             if next.albumsByArtist != albumsByArtist { albumsByArtist = next.albumsByArtist }
             if next.playerButtons != playerButtons { playerButtons = next.playerButtons }
             let swipes = (left: next.swipeLeft, right: next.swipeRight)
             if swipes != self.swipes { self.swipes = swipes }
             if next.newReleases != newReleases { newReleases = next.newReleases }
-            if next.discordPreferences != discordPreferences { discordPreferences = next.discordPreferences }
+            let discordPreferences = DiscordPreferences(settings: next)
+            if discordPreferences != self.discordPreferences { self.discordPreferences = discordPreferences }
             if next.keepScreenOn != keepScreenOn { keepScreenOn = next.keepScreenOn }
             if next.showsTimeRemaining != showsTimeRemaining { showsTimeRemaining = next.showsTimeRemaining }
             if next.muted != muted { muted = next.muted }
@@ -572,7 +531,8 @@ final class AppModel {
             if next.ratingButtons != ratingButtons { ratingButtons = next.ratingButtons }
             if next.automix != automix { automix = next.automix }
             if next.foldToScrub != foldToScrub { foldToScrub = next.foldToScrub }
-            if next.usesArtworkAccent != usesArtworkAccent { usesArtworkAccent = next.usesArtworkAccent }
+            let usesArtworkAccent = next.accent == .artwork
+            if usesArtworkAccent != self.usesArtworkAccent { self.usesArtworkAccent = usesArtworkAccent }
         }
     }
 
@@ -991,45 +951,4 @@ private nonisolated struct ThemeKey: Equatable, Sendable {
     let accent: Accent
     let artwork: RGB?
     let system: ColorScheme
-}
-
-private nonisolated struct MirroredSettings: Equatable, Sendable {
-    let pinned: [Card]
-    let folders: [PlaylistFolder]
-    let blocked: [ArtistRef]
-    let blockedSongs: [Card]
-    let blockAI: Bool
-    let sparedArtists: [ArtistRef]
-    let hidesExplicit: Bool
-    let hiddenTiles: [Card]
-    let albumsByArtist: Bool
-    let playerButtons: Set<PlayerAction>
-    let swipeLeft: SwipeAction
-    let swipeRight: SwipeAction
-    let librarySorts: [LibraryList: LibrarySort]
-    let libraryReversed: Set<LibraryList>
-    let settingsRead: Bool
-    let oldestFirstShows: Set<String>
-    let libraryLayout: LibraryLayout
-    let hidesListened: Bool
-    let hidesPodcasts: Bool
-    let listSorts: [ListSort]
-    let newReleases: NewReleases
-    let contentLanguage: String?
-    let contentRegion: String?
-    let discordPreferences: DiscordPreferences
-    let keepScreenOn: KeepAwake
-    let showsTimeRemaining: Bool
-    let muted: Bool
-    let lyricsRomanisation: Bool
-    let lyricsTranslation: LyricsTranslation
-    let lyricPeek: Bool
-    let youtubeHistory: Bool
-    let showsHomeChips: Bool
-    let shuffle: ShuffleMode
-    let repeatMode: RepeatMode
-    let ratingButtons: Bool
-    let automix: Bool
-    let foldToScrub: Bool
-    let usesArtworkAccent: Bool
 }

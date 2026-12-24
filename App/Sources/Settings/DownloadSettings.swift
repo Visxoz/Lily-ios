@@ -100,11 +100,7 @@ private struct CacheRows: View {
             return found
         }
         if let bytes = await audioBytes { audio = bytes }
-        if !kindBytes.isEmpty {
-            var updated = sizes
-            for (kind, bytes) in kindBytes { updated[kind] = bytes }
-            sizes = updated
-        }
+        if !kindBytes.isEmpty { sizes.merge(kindBytes) { $1 } }
     }
 
     /// Chained, so a measure from before a clear never lands after it

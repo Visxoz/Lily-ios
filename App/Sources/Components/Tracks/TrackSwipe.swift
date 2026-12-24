@@ -91,11 +91,8 @@ struct TrackSwipe: ViewModifier {
                             drag = state.swipe == nil ? 0 : x
                         },
                         ended: { x, _ in
-                            state.sign = 0
-                            state.swipe = nil
-                            let past = abs(x) >= Self.reach
                             // Checked live on release in case a download finished mid-drag
-                            ended(past ? swipe(x) : nil, past: past)
+                            ended(abs(x) >= Self.reach ? swipe(x) : nil)
                         }
                     )
                 )
@@ -105,9 +102,6 @@ struct TrackSwipe: ViewModifier {
 
     /// The swipe the way `x` points, Download decided now so the row only follows downloads while dragged
     private func swipe(_ x: CGFloat) -> Swipe? {
-        if !track.isEpisode {
-            return offered(x < 0 ? app.swipes.left : app.swipes.right, swiped: true)
-        }
         let live = sides(swiped: true)
         return x < 0 ? live.left : live.right
     }
@@ -130,9 +124,9 @@ struct TrackSwipe: ViewModifier {
         }
     }
 
-    private func ended(_ swipe: Swipe?, past: Bool) {
+    private func ended(_ swipe: Swipe?) {
         withAnimation(Theme.normal) { drag = 0 }
-        guard past, let swipe else { return }
+        guard let swipe else { return }
         switch swipe {
         case .song(SwipeAction.none): return
         case .song(.playNext): app.player.playNext([track])

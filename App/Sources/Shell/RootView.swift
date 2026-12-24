@@ -44,6 +44,7 @@ struct RootView: View {
         .task {
             for await _ in NotificationCenter.default.notifications(named: UIApplication.didReceiveMemoryWarningNotification) {
                 ImagePipeline.shared.purge(keeping: app.player.current?.thumbnail)
+                PageContent.dropBackdrops()
             }
         }
         .modifier(FollowPlayer())

@@ -213,7 +213,6 @@ struct SelectionBar: View {
     /// The account's own playlist or one on the phone, nil on other pages
     private func playlistRemoval(_ tracks: [Track]) -> (count: Int, run: () -> Void)? {
         if let model, app.ownPlaylist(model) != nil {
-            guard !tracks.isEmpty else { return (0, {}) }
             // The playlist's own entries, never its suggestions
             let removable = page.sections.count == 1
                 ? tracks.filter { $0.setVideoId != nil }

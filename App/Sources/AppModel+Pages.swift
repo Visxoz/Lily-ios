@@ -474,25 +474,13 @@ extension AppModel {
 
     private func admit(_ page: Page, for route: Route, fetchedAt: Date) {
         // Expired pages are kept to show while they reload, but not those left half-loaded, which load afresh
-        var expired: [Route] = []
-        for (key, entry) in pageCache where entry.page.more != nil && !entry.isFresh(for: key) {
-            expired.append(key)
-        }
-        for key in expired { pageCache[key] = nil }
+        pageCache = pageCache.filter { $0.value.page.more == nil || $0.value.isFresh(for: $0.key) }
         pageCache[route] = nil
         // True access-LRU, never evicting a route currently being refreshed
         while pageCache.count >= Self.pageCacheSize {
-            var oldestKey: Route?
-            var oldestAt: ContinuousClock.Instant?
-            for (key, entry) in pageCache where pageRefreshes[key] == nil {
-                if let current = oldestAt {
-                    if entry.accessedAt < current { (oldestKey, oldestAt) = (key, entry.accessedAt) }
-                } else {
-                    (oldestKey, oldestAt) = (key, entry.accessedAt)
-                }
-            }
-            guard let oldestKey else { break }
-            pageCache[oldestKey] = nil
+            let idle = pageCache.filter { pageRefreshes[$0.key] == nil }
+            guard let oldest = idle.min(by: { $0.value.accessedAt < $1.value.accessedAt })?.key else { break }
+            pageCache[oldest] = nil
         }
         let version = nextPageVersion()
         pageCache[route] = CachedPage(page: page, fetchedAt: fetchedAt, version: version, firstVersion: version, accessedAt: .now)

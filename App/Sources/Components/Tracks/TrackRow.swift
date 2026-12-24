@@ -85,8 +85,6 @@ struct TrackRowLabel: View, Equatable {
     var dimmed = false
     /// In place of the length
     var note: String?
-    /// Picked or not, nil when not picking
-    var picked: Bool?
     /// Live selection for page rows, read only by the leading tick
     var selection: TrackSelection?
 
@@ -98,13 +96,12 @@ struct TrackRowLabel: View, Equatable {
             && lhs.numbered == rhs.numbered
             && lhs.dimmed == rhs.dimmed
             && lhs.note == rhs.note
-            && lhs.picked == rhs.picked
             && lhs.selection === rhs.selection
     }
 
     var body: some View {
         HStack(spacing: Metrics.rowSpacing) {
-            TrackRowLeading(track: track, number: number, picked: picked, selection: selection)
+            TrackRowLeading(track: track, number: number, selection: selection)
                 .frame(width: Metrics.rowNumber)
 
             if !numbered {
@@ -155,7 +152,6 @@ private struct TrackRowLeading: View {
 
     let track: Track
     let number: Int
-    let picked: Bool?
     let selection: TrackSelection?
 
     @Environment(AppModel.self) private var app
@@ -164,8 +160,6 @@ private struct TrackRowLeading: View {
     var body: some View {
         if let selection {
             PickMark(picked: selection.contains(track))
-        } else if let picked {
-            PickMark(picked: picked)
         } else if app.isPlaying(track) {
             PlayingEqualizer()
         } else {

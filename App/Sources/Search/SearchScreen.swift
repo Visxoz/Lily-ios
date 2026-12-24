@@ -6,26 +6,6 @@ struct SearchScreen: View {
     private static let suggestFrom = 2
     private static let suggestionLimit = 8
 
-    /// Static filter tables for the four sign-in and podcast-hiding combinations, zero allocations per keystroke
-    private struct FilterSet {
-        let kinds: [SearchKind]
-        let titles: [LocalizedStringResource]
-
-        init(signedIn: Bool, hidesPodcasts: Bool) {
-            kinds = SearchKind.allCases.filter { kind in
-                kind.scoped ? signedIn : !(hidesPodcasts && (kind == .podcasts || kind == .episodes))
-            }
-            titles = ["All"] + kinds.map { "\($0.title)" }
-        }
-    }
-
-    private static let filterSets = [
-        FilterSet(signedIn: false, hidesPodcasts: false),
-        FilterSet(signedIn: false, hidesPodcasts: true),
-        FilterSet(signedIn: true, hidesPodcasts: false),
-        FilterSet(signedIn: true, hidesPodcasts: true),
-    ]
-
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var query = ""
@@ -40,14 +20,14 @@ struct SearchScreen: View {
 
     var body: some View {
         @Bindable var app = app
-        let filterSet = self.filterSet
         // Before the first search and until something is typed, the landing fills the page.
         let landing = showsRecent && (app.isSearching || shown == nil)
         // The results stay in the tree under the choices, so cancelling a search shows them again where they were.
         ZStack {
             if let shown {
+                let kinds = self.kinds
                 // Checked, as a switch flipped in Settings shortens the kinds a frame before the filter resets
-                let route = Route.search(shown, filterSet.kinds.indices.contains(filter - 1) ? filterSet.kinds[filter - 1] : nil)
+                let route = Route.search(shown, kinds.indices.contains(filter - 1) ? kinds[filter - 1] : nil)
                 SearchResultsLayer(route: route, hidden: app.isSearching)
                     .equatable()
             }
@@ -73,7 +53,7 @@ struct SearchScreen: View {
                 }
                 .padding(.bottom, 4)
                 if shown != nil, !app.isSearching {
-                    PillGroup(titles: filterSet.titles, selection: $filter)
+                    PillGroup(titles: filters, selection: $filter)
                         .padding(.vertical, 8)
                 }
             }
@@ -100,7 +80,7 @@ struct SearchScreen: View {
         }
         .onChange(of: app.hidesPodcasts) { filter = 0 }
         // The account's kinds come last, so only a pick among them falls off the end
-        .onChange(of: app.isSignedIn) { if filter > self.filterSet.kinds.count { filter = 0 } }
+        .onChange(of: app.isSignedIn) { if filter > kinds.count { filter = 0 } }
         .onChange(of: app.requestedSearch, initial: true) { _, asked in
             guard let asked else { return }
             app.requestedSearch = nil
@@ -110,8 +90,14 @@ struct SearchScreen: View {
     }
 
     /// Shows and episodes leave with podcasts hidden, and the account's own kinds signed out
-    private var filterSet: FilterSet {
-        Self.filterSets[(app.isSignedIn ? 2 : 0) + (app.hidesPodcasts ? 1 : 0)]
+    private var kinds: [SearchKind] {
+        SearchKind.allCases.filter { kind in
+            kind.scoped ? app.isSignedIn : !(app.hidesPodcasts && (kind == .podcasts || kind == .episodes))
+        }
+    }
+
+    private var filters: [LocalizedStringResource] {
+        ["All"] + kinds.map { "\($0.title)" }
     }
 
     private var showsRecent: Bool {

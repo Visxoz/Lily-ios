@@ -115,7 +115,6 @@ final class PageModel {
         let page: Page
         let ownOrder: Page?
         let pinned: Section?
-        let arrangedKey: ArrangeKey?
         let arrangedPage: Page?
     }
 
@@ -149,13 +148,7 @@ final class PageModel {
     var shelvesToCome: [CardLayout?] {
         // Moods and search results usually carry on with carousels
         guard route == .home else { return [.carousel] }
-        var arrived = Set<String>()
-        if let sections = source?.sections {
-            for section in sections { arrived.insert(section.title) }
-        }
-        if let sections = page?.sections {
-            for section in sections { arrived.insert(section.title) }
-        }
+        let arrived = Set(((source?.sections ?? []) + (page?.sections ?? [])).map(\.title))
         return YTMusic.homeShelves.filter { !arrived.contains($0.title) }.map(\.layout)
     }
 
@@ -554,52 +547,39 @@ final class PageModel {
         if route == .home && key.isSignedIn {
             return Transformed(
                 page: page.withRecentPlays(key.heard, hiding: key.hiddenFromSpeedDial),
-                ownOrder: nil, pinned: pinned, arrangedKey: nil, arrangedPage: nil
+                ownOrder: nil, pinned: pinned, arrangedPage: nil
             )
         }
         if key.listsNewReleases {
             let shown = cached ?? page.releases(keepingTo: key.yourReleases)
-            return Transformed(
-                page: shown, ownOrder: nil, pinned: pinned,
-                arrangedKey: .releases(key.yourReleases), arrangedPage: shown
-            )
+            return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: shown)
         }
         if key.isPodcast {
             // Sorted before listened go, so the cap counts every row loaded
             let sorted = cached ?? page.episodes(oldestFirst: key.oldestFirst)
             let shown = key.hidesListened ? sorted.leavingOut(listened: Set(key.podcastListened)) : sorted
-            return Transformed(
-                page: shown, ownOrder: nil, pinned: pinned,
-                arrangedKey: .podcast(key.oldestFirst), arrangedPage: sorted
-            )
+            return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: sorted)
         }
         if key.listsPlaylists { page = page.leavingOut(filed: key.filter.filed) }
         if route == .libraryPodcasts {
             page = page.withEpisodes(started: key.filter.started, listened: Set(key.filter.listened))
         }
-        let ownOrder = key.listSort == nil ? nil : page
         if let sort = key.listSort {
             let shown = cached ?? page.sorted(sort)
-            return Transformed(
-                page: shown, ownOrder: ownOrder, pinned: pinned,
-                arrangedKey: .list(sort), arrangedPage: shown
-            )
+            return Transformed(page: shown, ownOrder: page, pinned: pinned, arrangedPage: shown)
         }
         guard key.sortsLibrary else {
-            return Transformed(page: page, ownOrder: ownOrder, pinned: pinned, arrangedKey: nil, arrangedPage: nil)
+            return Transformed(page: page, ownOrder: nil, pinned: pinned, arrangedPage: nil)
         }
         let shown = cached ?? page.sorted(key.librarySorts, reversed: key.libraryReversed, on: route)
-        return Transformed(
-            page: shown, ownOrder: ownOrder, pinned: pinned,
-            arrangedKey: .library(key.librarySorts, key.libraryReversed), arrangedPage: shown
-        )
+        return Transformed(page: shown, ownOrder: nil, pinned: pinned, arrangedPage: shown)
     }
 
     private func applyMetadata(_ result: Transformed, key: ScreenKey, in app: AppModel) {
         if route == .library, result.pinned != pinned { pinned = result.pinned }
         ownOrder = result.ownOrder
-        if let source, let arrangedKey = result.arrangedKey, let arrangedPage = result.arrangedPage {
-            let kept = Arranged(version: key.sourceVersion, source: source, filter: key.filter, by: arrangedKey, page: arrangedPage)
+        if let source, let sortKey = Self.sortKey(for: key), let arrangedPage = result.arrangedPage {
+            let kept = Arranged(version: key.sourceVersion, source: source, filter: key.filter, by: sortKey, page: arrangedPage)
             arranged = kept
             app.pageCache[route]?.arranged = kept
         }

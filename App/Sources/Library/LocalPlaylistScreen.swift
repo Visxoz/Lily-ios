@@ -88,36 +88,20 @@ struct LocalLibraryRows: View {
             }
             // Signed in, YouTube's library holds saves and these could not be taken out
             if !app.isSignedIn {
-                let albumRows = found.flatMap { $0.count > 1 ? $0[1] : nil }
-                let savedRows = found.flatMap { $0.count > 2 ? $0[2] : nil }
-                let showAlbums = albumRows?.isEmpty != true
-                let showSaved = savedRows?.isEmpty != true
-                if showAlbums || showSaved {
-                    let (albums, saved) = Self.partition(library.saved, albums: showAlbums, playlists: showSaved)
-                    if let section = YTMCore.Section.cards(String(localized: "Albums"), albums, layout: .carousel) {
-                        SectionRows(section: section, width: 0, rows: albumRows)
-                    }
-                    if let section = YTMCore.Section.cards(String(localized: "Saved playlists"), saved, layout: .carousel) {
-                        SectionRows(section: section, width: 0, rows: savedRows)
-                    }
+                let albumRows = found?[1]
+                let savedRows = found?[2]
+                if albumRows?.isEmpty != true,
+                   let section = YTMCore.Section.cards(String(localized: "Albums"), library.saves(of: .album), layout: .carousel) {
+                    SectionRows(section: section, width: 0, rows: albumRows)
+                }
+                if savedRows?.isEmpty != true,
+                   let section = YTMCore.Section.cards(String(localized: "Saved playlists"), library.saves(of: .playlist), layout: .carousel) {
+                    SectionRows(section: section, width: 0, rows: savedRows)
                 }
             }
         }
         // Again should the file have been locked at launch
         .task { await app.locals.load() }
-    }
-
-    private static func partition(_ cards: [Card], albums wantAlbums: Bool, playlists wantPlaylists: Bool) -> (albums: [Card], playlists: [Card]) {
-        var albums: [Card] = []
-        var playlists: [Card] = []
-        for card in cards {
-            if card.kind == .album, wantAlbums {
-                albums.append(card)
-            } else if card.kind == .playlist, wantPlaylists {
-                playlists.append(card)
-            }
-        }
-        return (albums, playlists)
     }
 }
 

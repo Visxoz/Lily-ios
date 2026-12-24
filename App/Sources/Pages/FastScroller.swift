@@ -68,11 +68,7 @@ struct FastScroller: ViewModifier {
                 state.top = reach.top
             }
             .onScrollPhaseChange { _, phase in
-                if enabled {
-                    state.moving = phase.isScrolling
-                } else if state.moving {
-                    state.moving = false
-                }
+                state.moving = enabled && phase.isScrolling
             }
             .overlay(alignment: .trailing) {
                 if enabled {

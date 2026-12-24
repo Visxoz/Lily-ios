@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 import YTMCore
 import YTMPlayback
 
@@ -38,7 +37,6 @@ struct PageContent: View {
     /// So a page opened again starts in its colour. Keyed by URL and a banner's width, which its frost is cut to, the
     /// height isn't known until the header is measured, and doesn't change it.
     private static var backdrops: [String: PageBackdrop] = [:]
-    private static var memoryObserver: (any NSObjectProtocol)?
     /// YTMCore's title for Library's playlists
     private static let playlistsTitle = String(localized: "Playlists")
     /// YTMCore's title for an artist's albums
@@ -460,16 +458,14 @@ struct PageContent: View {
     }
 
     private static func cacheBackdrop(_ found: PageBackdrop, for key: String) {
-        if memoryObserver == nil {
-            memoryObserver = NotificationCenter.default.addObserver(
-                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
-            ) { _ in
-                Task { @MainActor in PageContent.backdrops.removeAll() }
-            }
-        }
         // Emptied once full rather than evicted one by one, past 24 pages a revisit only fades in again
         if backdrops.count >= 24 { backdrops.removeAll() }
         backdrops[key] = found
+    }
+
+    /// When memory runs short
+    static func dropBackdrops() {
+        backdrops.removeAll()
     }
 
     private var canPlay: Bool {

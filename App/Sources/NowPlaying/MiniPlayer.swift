@@ -275,21 +275,17 @@ struct Playhead<Content: View>: View {
     @Environment(\.offPage) private var offPage
     @Environment(\.isBackgrounded) private var isBackgrounded
     @State private var ownHold = SeekHold()
-    /// Triggers a single draw while paused when a seek lands
-    @State private var seekTick = 0
 
     var body: some View {
         let player = app.player
         let hold = seekHold ?? ownHold
-        // Read so a paused seek still pulls one fresh draw
-        let _ = seekTick
         let paused = offPage || isBackgrounded || held || !player.isPlaying || (!showsBuffer && player.isBuffering && player.casting == nil)
         TimelineView(.animation(minimumInterval: interval, paused: paused)) { _ in
             content(hold.time(for: player))
         }
+        // Reading `lastSeek` here is also what redraws a paused playhead after a seek
         .onChange(of: player.lastSeek) { _, seek in
             hold.record(seek: seek, presentation: player.presentations)
-            if !offPage && !isBackgrounded { seekTick += 1 }
         }
         .onChange(of: player.presentations) { hold.reset(for: player) }
     }

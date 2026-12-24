@@ -126,20 +126,8 @@ private actor WidgetFeed {
     /// Whether `shown` has been written for an installed widget, false when skipped while no widget was present
     private var writtenForWidgets = false
 
-    private nonisolated static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
-
     nonisolated static func artworkName(_ url: String) -> String {
-        var hasher = SHA256()
-        var copy = url
-        copy.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
-        let digest = hasher.finalize()
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(16)
-        for byte in digest.prefix(8) {
-            bytes.append(hexDigits[Int(byte >> 4)])
-            bytes.append(hexDigits[Int(byte & 0x0f)])
-        }
-        return "Artwork-\(String(decoding: bytes, as: UTF8.self)).jpg"
+        "Artwork-\(SHA256.hash(data: Data(url.utf8)).hex.prefix(16)).jpg"
     }
 
     func refreshWidgets() async {
