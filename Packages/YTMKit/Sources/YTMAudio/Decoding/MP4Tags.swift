@@ -5,26 +5,22 @@ extension FileTags {
     /// Real files lead with a few boxes, so endless free boxes end the walk
     static let maxBoxes = 64
 
-    static func isMP4(_ file: FileHandle) throws -> Bool {
-        try read(file, at: 0, count: 8).dropFirst(4).elementsEqual("ftyp".utf8)
-    }
-
     /// Listed as playback lists it, so only a file the engine plays and holds whole is taken
-    static func readMP4(_ file: FileHandle, bytes: Int64) throws -> Read {
-        let movie = try movieBox(file, bytes: bytes)
+    static func readMP4(_ file: TagFile) throws -> Read {
+        let movie = try movieBox(file)
         let source = MP4Demuxer()
         try movie.withUnsafeBytes { try source.parse($0) }
         let packets = source.packets
         // A fragmented file's packets lie in fragments, so it lists none here
         guard let format = source.format, packets.count > 0 else { throw AudioFailure.unsupported }
-        guard packets.entries.allSatisfy({ Int64($0.offset) + Int64($0.size) <= bytes }) else { throw AudioFailure.damaged }
+        guard packets.entries.allSatisfy({ Int64($0.offset) + Int64($0.size) <= file.bytes }) else { throw AudioFailure.damaged }
         let frames = packets.frames - format.leadingFrames - source.trailingFrames
         guard frames > 0 else { throw AudioFailure.damaged }
         return (Double(frames) / format.sampleRate, mp4Fields(movie, wanted), format.description.mFormatID)
     }
 
     /// The tags of `movie` in `names`, under FLAC's names, with no demux
-    static func mp4Fields(_ movie: Data, _ names: Set<String>) -> [String: [String]] {
+    static func mp4Fields(_ movie: Data, _ names: [String]) -> [String: [String]] {
         var fields: [String: [String]] = [:]
         // Items read before any damage are kept
         try? movie.withUnsafeBytes { whole in
@@ -34,19 +30,19 @@ extension FileTags {
                 case MP4.artist: "ARTIST"
                 case MP4.album: "ALBUM"
                 case MP4.lyrics: "LYRICS"
-                case MP4.freeform: try MP4.freeformName(of: item).map { upper($0) }
+                case MP4.freeform: try MP4.freeformName(of: item).flatMap { fieldName($0, in: names) }
                 default: nil
                 }
                 guard let name, names.contains(name), let text = try MP4.text(of: item) else { return }
-                keep(text.utf8, as: name, in: &fields)
+                keep(text, as: name, in: &fields)
             }
         }
         return fields
     }
 
     /// The first JPEG or PNG in the cover item
-    static func mp4Picture(_ file: FileHandle) -> Data? {
-        guard let bytes = try? Int64(file.seekToEnd()), let movie = try? movieBox(file, bytes: bytes) else { return nil }
+    static func mp4Picture(_ file: TagFile) -> Data? {
+        guard let movie = try? movieBox(file) else { return nil }
         var found: Data?
         try? movie.withUnsafeBytes { whole in
             try forEachItem(in: whole) { type, item in
@@ -66,15 +62,15 @@ extension FileTags {
     }
 
     /// The movie with its header, found by walking the boxes at the top of the file
-    static func movieBox(_ file: FileHandle, bytes: Int64) throws -> Data {
+    static func movieBox(_ file: TagFile) throws -> Data {
         var offset: Int64 = 0
         for _ in 0..<maxBoxes {
-            let box = try header(file, at: offset, count: 16, MP4.header)
-            guard let size = box.size, size <= bytes - offset - Int64(box.length) else { throw AudioFailure.damaged }
+            let box = try file.header(at: offset, count: 16, MP4.header)
+            guard let size = box.size, size <= file.bytes - offset - Int64(box.length) else { throw AudioFailure.damaged }
             if box.id == MP4.moov {
                 // shortcut: a movie over 16 MB is damaged as playback finds it, read it in parts should covers grow so large
                 guard size <= ElementWalker.maxReadLength else { throw AudioFailure.damaged }
-                return try read(file, at: offset, count: box.length + Int(size))
+                return try file.read(at: offset, count: box.length + Int(size))
             }
             offset += Int64(box.length) + size
         }

@@ -131,6 +131,13 @@ struct PlainMP4Tests {
         #expect(source.packets.count == packets.count && source.packets.entries.allSatisfy { Int($0.size) == packets[0].count })
     }
 
+    @Test func ignoresAnUnusedChunkRunAfterTheLastChunk() throws {
+        let (file, packets) = try Fixtures.plainAAC(samples, layout: .init(chunks: [1, .max]))
+        let oneChunk = try patched(file, box: "stco", at: 4, MP4Writer.u32(1))
+        let data = try patched(oneChunk, box: "stsc", at: 12, MP4Writer.u32(UInt32(packets.count)))
+        #expect(try Fixtures.entries(Fixtures.parse(data, piece: 333)) == Fixtures.entries(Fixtures.parse(file, piece: 333)))
+    }
+
     @Test func refusesTablesThatDontAgree() throws {
         let data = try Fixtures.plainAAC(samples).file
         let wide = try Fixtures.plainAAC(samples, layout: .init(wide: true, uniform: true)).file

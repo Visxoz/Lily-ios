@@ -3,6 +3,46 @@ import Testing
 @testable import YTMAudio
 
 extension FLACTests {
+    /// Each possible incoming CRC includes the one that ends the frame at each byte in the word.
+    @Test func wordScanPreservesEveryPossibleFrameBoundary() {
+        let word: UInt64 = 0x0182_037F_ABCD_10EE
+        let bytes = MP4Writer.u64(word)
+        FLAC.crc16Table.withUnsafeBufferPointer { table in
+            var checked = 0
+            for initial in UInt16.min...UInt16.max {
+                var crc = initial
+                var intermediateZero = false
+                for (i, byte) in bytes.enumerated() {
+                    crc = FLAC.crc16(crc, byte, table)
+                    if crc == 0, i < 7 { intermediateZero = true }
+                }
+                if let fast = FLAC.advance(initial, over: word, table) {
+                    guard !intermediateZero, fast == crc else {
+                        Issue.record("Missed a boundary or changed the CRC starting at \(initial)")
+                        return
+                    }
+                    checked += 1
+                }
+            }
+            #expect(checked > 65_000)
+            for shift in stride(from: 0, to: 64, by: 8) {
+                #expect(FLAC.advance(0x3210, over: word | (UInt64(0xFF) << shift), table) == nil)
+            }
+        }
+    }
+
+    @Test func zeroPaddingKeepsTheSameLastPacketAtEveryAlignment() throws {
+        let frame = FLACWriter.frame(distinctBlocks(1)[0], number: 0)
+        let file = FLACWriter.stream([frame], blockSizes: 64...256, total: 64)
+        for padding in [7, 8, 9, 15, 16, 17, 101, 512, 1_024] {
+            let data = file + Data(count: padding) + Self.id3v1
+            let expected = try Fixtures.entries(Fixtures.parse(data, piece: 1))
+            for piece in [8, 9, 13, 17, 83, data.count] {
+                #expect(try Fixtures.entries(Fixtures.parse(data, piece: piece)) == expected, "padding \(padding), piece \(piece)")
+            }
+        }
+    }
+
     /// `samples` with the one at `index` set so the CRC of frame `number` checks just after it
     private func matching(_ samples: [Int16], at index: Int, number: Int) -> [Int16] {
         var samples = samples

@@ -23,7 +23,8 @@ struct FLACTagsTests {
     @Test func thePictureIsTheFrontCoverElseTheFirst() throws {
         let back = FLACWriter.picture(png, kind: 4)
         let comments = FLACWriter.comments(["TITLE=Title"])
-        #expect(try picture(file([(6, back), (4, comments), (6, FLACWriter.picture(jpeg))])) == Data(jpeg))
+        let cover = try picture(file([(6, back), (4, comments), (6, FLACWriter.picture(jpeg))]))
+        #expect(cover?.startIndex == 0 && cover == Data(jpeg))
         #expect(try picture(file([(6, back), (6, FLACWriter.picture(jpeg, kind: 5))])) == Data(png))
         #expect(try picture(file([(4, comments)])) == nil)
     }
@@ -123,8 +124,11 @@ struct FLACTagsTests {
 
     @Test func readsPastAnID3v2Tag() throws {
         let plain = file([])
-        let tagged = FLACWriter.rewrapped(plain, audioStart: plain.count, blocks: [(4, FLACWriter.comments(["TITLE=Title"]))], tag: 300)
-        #expect(try read(tagged).title == "Title")
+        // The 10-byte ID3 header plus 4,084 bytes puts the FLAC marker across the first page.
+        for size in [300, 4_084] {
+            let tagged = FLACWriter.rewrapped(plain, audioStart: plain.count, blocks: [(4, FLACWriter.comments(["TITLE=Title"]))], tag: size)
+            #expect(try read(tagged).title == "Title")
+        }
     }
 
     @Test func aFileTheEngineWouldRefuseIsKnown() {

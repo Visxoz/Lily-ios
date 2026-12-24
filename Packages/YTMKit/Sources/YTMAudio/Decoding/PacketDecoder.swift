@@ -127,11 +127,8 @@ final class PacketDecoder {
             return true
         }
         guard first else { return }
-        let input = AudioStreamBasicDescription(
-            mSampleRate: 48_000, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0,
-            mFramesPerPacket: 960, mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0
-        )
-        let output = pcmDescription(sampleRate: 48_000, channels: 2)
+        let input = SourceFormat.opusDescription(channels: 2)
+        let output = pcmDescription(sampleRate: input.mSampleRate, channels: input.mChannelsPerFrame)
         if let converter = converter((input, output), cookie: nil) {
             AudioConverterDispose(converter)
         }
@@ -185,9 +182,9 @@ final class PacketDecoder {
     /// Exact to the item frame: decodes from before it with a pre-roll and drops the frames ahead of it.
     func seek(to frame: Int64) {
         readAhead = nil
-        let target = max(frame, 0) + itemOffset
-        seeking = (target, max(target - preRoll, 0))
         position = max(frame, 0)
+        let target = min(position, Int64.max - itemOffset) + itemOffset
+        seeking = (target, max(target - preRoll, 0))
         carry = 0..<0
         ended = false
         failures = 0
@@ -232,7 +229,12 @@ final class PacketDecoder {
         // A partly used block needs no fresh snapshot of the packet index
         let state = source()
         if !state.complete { readAhead = nil }
+        let end = length(of: state).map { $0 + itemOffset } ?? .max
         if let seeking {
+            if state.complete, seeking.target >= end {
+                ended = true
+                return .ended
+            }
             guard let (packet, start) = state.packets.packet(holding: seeking.from) else {
                 guard state.complete else { return .waiting }
                 ended = true
@@ -242,7 +244,6 @@ final class PacketDecoder {
             dropBefore = seeking.target
             self.seeking = nil
         }
-        let end = length(of: state).map { $0 + itemOffset } ?? .max
         while true {
             for channel in 0..<channelCount {
                 output[channel] = AudioBuffer(
@@ -278,6 +279,8 @@ final class PacketDecoder {
             if stop > start {
                 carry = Int(start - first)..<Int(stop - first)
                 position = start - itemOffset
+                // The final trimmed block is still available until consumed. No further fill is needed.
+                ended = stop == end
                 return .frames(carry.count)
             }
             if failed {
@@ -327,24 +330,22 @@ final class PacketDecoder {
         let first = Int64(packets[nextPacket].offset)
         var taken = 0
         var span = 0
-        while nextPacket + taken < usable, taken < (packetsAlone ? 1 : Self.inputPackets) {
+        let limit = min(usable - nextPacket, packetsAlone ? 1 : Self.inputPackets)
+        while taken < limit {
             let entry = packets[nextPacket + taken]
             let start = Int64(entry.offset) - first
             let end = start + Int64(entry.size)
             // One read takes the batch, so each packet must lie after the last; a damaged file's may not, and start a
             // batch of their own.
             guard start >= span, first + end <= source.available, end <= Int64(Self.inputCapacity) else { break }
+            descriptions[taken] = AudioStreamPacketDescription(
+                mStartOffset: start, mVariableFramesInPacket: 0, mDataByteSize: UInt32(entry.size)
+            )
             taken += 1
             span = Int(end)
         }
         // A complete file has every byte it will have, so a packet past its end is where the sound stops.
         guard taken > 0, let bytes = readPackets(source, at: first, size: span) else { return stop(source) }
-        for index in 0..<taken {
-            let entry = packets[nextPacket + index]
-            descriptions[index] = AudioStreamPacketDescription(
-                mStartOffset: Int64(entry.offset) - first, mVariableFramesInPacket: 0, mDataByteSize: UInt32(entry.size)
-            )
-        }
         // Handed as a fill starts, so every frame out before it is counted
         if packetsAlone {
             packetEnd = outputFrame + Int64(packets[nextPacket].frames)
@@ -359,6 +360,7 @@ final class PacketDecoder {
 
     /// Read neighbouring ALAC packets together but still give the converter just the one it's expecting
     private func readPackets(_ source: SourceState, at offset: Int64, size: Int) -> UnsafeMutableRawPointer? {
+        let buffer = UnsafeMutableRawBufferPointer(start: input, count: Self.inputCapacity)
         if packetsAlone, source.complete {
             let next = offset + Int64(size)
             if let cached = readAhead, cached.offset == offset, cached.bytes.count >= size {
@@ -377,13 +379,13 @@ final class PacketDecoder {
                       offset + Int64(end) <= source.available else { break }
                 span = end
             }
-            if span > size, pread(file.fileDescriptor, input, span, off_t(offset)) == span {
+            if span > size, file.readBytes(at: offset, count: span, into: buffer) {
                 readAhead = (next, size..<span)
                 return input
             }
             // A short read further on shouldn't cost us a good packet here
         }
-        return pread(file.fileDescriptor, input, size, off_t(offset)) == size ? input : nil
+        return file.readBytes(at: offset, count: size, into: buffer) ? input : nil
     }
 
     private func stop(_ source: SourceState) -> OSStatus {

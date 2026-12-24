@@ -28,14 +28,14 @@ extension PacketSource {
 struct SeekPoint {
     let frame: Int64
     let offset: Int64
+}
 
-    /// Only points that move on in both time and place, as a damaged index could send a seek anywhere.
-    static func ordered(_ points: [SeekPoint]) -> [SeekPoint] {
-        var kept: [SeekPoint] = []
-        for point in points where kept.last.map({ point.frame > $0.frame && point.offset > $0.offset }) ?? (point.frame >= 0) {
-            kept.append(point)
-        }
-        return kept
+extension Array where Element == SeekPoint {
+    /// Ignore points outside the packet index or going backwards in time or in the file.
+    mutating func appendSeekPoint(frame: Int64, offset: Int64) {
+        guard frame >= 0, UInt32(exactly: offset) != nil else { return }
+        if let last, frame <= last.frame || offset <= last.offset { return }
+        append(SeekPoint(frame: frame, offset: offset))
     }
 }
 
@@ -79,6 +79,16 @@ struct SourceFormat {
 
     var sampleRate: Double { description.mSampleRate }
     var isOpus: Bool { description.mFormatID == kAudioFormatOpus }
+    /// Opus always decodes at 48 kHz, including the converter opened for warm-up.
+    static let opusRate = 48_000.0
+
+    static func opusDescription(channels: UInt32) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
+            mSampleRate: opusRate, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0,
+            mFramesPerPacket: 960, mBytesPerFrame: 0, mChannelsPerFrame: channels, mBitsPerChannel: 0, mReserved: 0
+        )
+    }
+
     /// Lossless frames need no pre-roll
     var framesDecodeAlone: Bool { [kAudioFormatFLAC, kAudioFormatAppleLossless].contains(description.mFormatID) }
 }
@@ -94,11 +104,11 @@ struct PacketIndex {
     /// A day of 20 ms packets. A container can list packets in a few bytes each, so a damaged one could otherwise
     /// fill memory with them.
     static let capacity = Int(SourceFormat.longestSeconds) * 50
-    private static let checkpointShift = 8
+    private static let checkpointShift = 5
     private static let checkpointMask = (1 << checkpointShift) - 1
 
     private(set) var entries: ContiguousArray<Entry> = []
-    /// Cumulative frame at every 256th packet, bounding variable-frame lookups to 255 steps
+    /// Only the variable part needs checkpoints. A lookup walks at most 31 entries after the binary search.
     private var checkpoints: [Int64] = []
     /// Leading packets with identical frame counts, giving O(1) seeks on Opus, AAC and fixed-block lossless
     private var uniformFrames: UInt16 = 0
@@ -117,9 +127,7 @@ struct PacketIndex {
     subscript(index: Int) -> Entry { entries[index] }
 
     mutating func reserveCapacity(_ minimumCapacity: Int) {
-        let clamped = min(max(minimumCapacity, 0), Self.capacity)
-        entries.reserveCapacity(clamped)
-        checkpoints.reserveCapacity((clamped + Self.checkpointMask) >> Self.checkpointShift)
+        entries.reserveCapacity(min(max(minimumCapacity, 0), Self.capacity))
     }
 
     mutating func append(offset: Int64, size: Int, frames: Int) throws {
@@ -130,17 +138,26 @@ struct PacketIndex {
         if let last = entries.last, offset < last.offset {
             offsetsOrdered = false
         }
-        if index & Self.checkpointMask == 0 {
-            checkpoints.append(firstFrame + self.frames)
-        }
-        if index == 0 {
-            uniformFrames = frames
-            uniformCount = frames > 0 ? 1 : 0
-        } else if uniformCount == index, frames == uniformFrames {
+        if index == 0 { uniformFrames = frames }
+        if uniformCount == index, frames == uniformFrames, frames > 0 {
             uniformCount += 1
+        } else if (index - uniformCount) & Self.checkpointMask == 0 {
+            checkpoints.append(firstFrame + self.frames)
         }
         entries.append(Entry(offset: offset, size: size, frames: frames))
         self.frames += Int64(frames)
+    }
+
+    /// A run of adjacent MP4 samples of equal duration. Hold a single mutable access for the whole run.
+    mutating func appendRun(count: Int, at start: Int64, frames: Int, size: (Int) throws -> Int) throws -> Int64 {
+        guard count >= 0, count <= Self.capacity - entries.count else { throw AudioFailure.damaged }
+        var offset = start
+        for index in 0..<count {
+            let bytes = try size(index)
+            try append(offset: offset, size: bytes, frames: frames)
+            offset += Int64(bytes)
+        }
+        return offset
     }
 
     /// For a container whose packets carry no size, as FLAC's frames, the last one's end moving until the next starts
@@ -155,14 +172,12 @@ struct PacketIndex {
         guard let last = entries.popLast() else { return }
         let index = entries.count
         frames -= Int64(last.frames)
-        if index & Self.checkpointMask == 0 {
-            checkpoints.removeLast()
-        }
         if uniformCount > index {
             uniformCount = index
+        } else if (index - uniformCount) & Self.checkpointMask == 0 {
+            checkpoints.removeLast()
         }
         if index == 0 {
-            uniformFrames = 0
             offsetsOrdered = true
         }
     }
@@ -189,7 +204,7 @@ struct PacketIndex {
             }
         }
         var start = checkpoints[low]
-        for index in (low << Self.checkpointShift)..<entries.count {
+        for index in (uniformCount + (low << Self.checkpointShift))..<entries.count {
             let end = start + Int64(entries[index].frames)
             if frame < end {
                 return (index, start)
@@ -205,9 +220,9 @@ struct PacketIndex {
         if clamped <= uniformCount {
             return firstFrame + Int64(clamped) * Int64(uniformFrames)
         }
-        let block = clamped >> Self.checkpointShift
+        let block = (clamped - uniformCount) >> Self.checkpointShift
         var total = checkpoints[block]
-        for i in (block << Self.checkpointShift)..<clamped {
+        for i in (uniformCount + (block << Self.checkpointShift))..<clamped {
             total += Int64(entries[i].frames)
         }
         return total

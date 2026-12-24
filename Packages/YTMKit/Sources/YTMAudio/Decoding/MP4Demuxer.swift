@@ -10,7 +10,7 @@ final class MP4Demuxer: PacketSource {
     private(set) var format: SourceFormat?
     private(set) var packets = PacketIndex()
     private(set) var seekPoints: [SeekPoint] = []
-    private var walker = ElementWalker(maxHeaderLength: 16, header: MP4.header)
+    private var walker = ElementWalker()
     private var trackID: UInt64 = 0
     private var framesPerPacket = 0
     /// Each packet's size when fragments leave it out, from the movie's track extends.
@@ -24,7 +24,7 @@ final class MP4Demuxer: PacketSource {
     }
 
     func parse(_ bytes: UnsafeRawBufferPointer) throws {
-        try walker.walk(bytes, action: Self.action) { header, body, offset in
+        try walker.walk(bytes, maxHeaderLength: 16, header: MP4.header, action: Self.action) { header, body, offset in
             switch header.id {
             case MP4.moov: try readMovie(body)
             case MP4.sidx: readIndex(body, end: offset + Int64(body.count))
@@ -53,7 +53,7 @@ final class MP4Demuxer: PacketSource {
         source.framesPerPacket = framesPerPacket
         source.defaultSize = defaultSize
         source.editedFrames = editedFrames
-        source.walker = ElementWalker(maxHeaderLength: 16, startingAt: point.offset, header: MP4.header)
+        source.walker = ElementWalker(startingAt: point.offset)
         source.packets = PacketIndex(firstFrame: point.frame)
         return source
     }
@@ -74,20 +74,23 @@ final class MP4Demuxer: PacketSource {
             try reader.skip(2)
             guard scale > 0, first <= UInt64(UInt32.max) else { return }
             var offset = end + Int64(first)
-            for _ in 0..<(try reader.uint(2)) {
+            let count = Int(try reader.uint(2))
+            guard count <= reader.remaining / 12 else { return }
+            points.reserveCapacity(count)
+            for _ in 0..<count {
                 let reference = try reader.uint(4)
                 let duration = try reader.uint(4)
                 try reader.skip(4)
                 // A reference to another index rather than to media.
                 guard reference >> 31 == 0 else { return }
-                points.append(SeekPoint(frame: try Self.frames(time, scale: scale, rate: rate), offset: offset))
+                points.appendSeekPoint(frame: try Self.frames(time, scale: scale, rate: rate), offset: offset)
                 time += duration
                 offset += Int64(reference & 0x7FFF_FFFF)
             }
         } catch {
             return
         }
-        seekPoints = SeekPoint.ordered(points)
+        seekPoints = points
     }
 
     private func readMovie(_ movie: UnsafeRawBufferPointer) throws {
@@ -118,13 +121,13 @@ final class MP4Demuxer: PacketSource {
 
     /// Takes the track if it is the movie's sound, which must be AAC or ALAC, listing its packets when given a plain file's `movie`
     private func readTrack(_ trak: UnsafeRawBufferPointer, movie: UnsafeRawBufferPointer?, movieScale: UInt64) throws {
-        guard let handler = try MP4.child([MP4.mdia, MP4.hdlr], in: trak) else { return }
+        guard let mediaBox = try MP4.child([MP4.mdia], in: trak), let handler = try MP4.child([MP4.hdlr], in: mediaBox) else { return }
         var reader = ByteReader(handler)
         try reader.skip(8)
         guard try reader.uint(4) == MP4.soun,
-              let table = try MP4.child([MP4.mdia, MP4.minf, MP4.stbl], in: trak),
+              let table = try MP4.child([MP4.minf, MP4.stbl], in: mediaBox),
               let entries = try MP4.child([MP4.stsd], in: table),
-              let media = try MP4.child([MP4.mdia, MP4.mdhd], in: trak),
+              let media = try MP4.child([MP4.mdhd], in: mediaBox),
               let trackHeader = try MP4.child([MP4.tkhd], in: trak) else { return }
         reader = ByteReader(entries)
         try reader.skip(8)
@@ -251,9 +254,11 @@ final class MP4Demuxer: PacketSource {
         guard AudioFormatGetPropertyInfo(kAudioFormatProperty_FormatList, infoSize, &info, &size) == noErr else {
             throw AudioFailure.unsupported
         }
-        var items = [AudioFormatListItem](repeating: AudioFormatListItem(), count: max(Int(size) / MemoryLayout<AudioFormatListItem>.stride, 1))
+        let stride = MemoryLayout<AudioFormatListItem>.stride
+        guard size >= MemoryLayout<AudioFormatListItem>.size else { throw AudioFailure.unsupported }
+        var items = [AudioFormatListItem](repeating: AudioFormatListItem(), count: (Int(size) + stride - 1) / stride)
         guard AudioFormatGetProperty(kAudioFormatProperty_FormatList, infoSize, &info, &size, &items) == noErr,
-              let first = items.first, first.mASBD.mFormatID != 0 else { throw AudioFailure.unsupported }
+              size >= MemoryLayout<AudioFormatListItem>.size, let first = items.first, first.mASBD.mFormatID != 0 else { throw AudioFailure.unsupported }
         return first.mASBD
     }
 
@@ -281,7 +286,7 @@ final class MP4Demuxer: PacketSource {
     private func readRun(_ run: UnsafeRawBufferPointer, base: Int64, follows end: Int64, defaultSize: UInt64) throws -> Int64 {
         var reader = ByteReader(run)
         let flags = try reader.uint(4)
-        let count = try reader.uint(4)
+        let count = Int(try reader.uint(4))
         var offset = end
         if flags & 0x1 != 0 {
             let (moved, overflow) = base.addingReportingOverflow(Int64(Int32(truncatingIfNeeded: try reader.uint(4))))
@@ -289,14 +294,15 @@ final class MP4Demuxer: PacketSource {
             offset = moved
         }
         try reader.skip(flags & 0x4 != 0 ? 4 : 0)
-        for _ in 0..<count {
-            try reader.skip(flags & 0x100 != 0 ? 4 : 0)
-            let size = flags & 0x200 != 0 ? try reader.uint(4) : defaultSize
-            try reader.skip((flags & 0x400 != 0 ? 4 : 0) + (flags & 0x800 != 0 ? 4 : 0))
-            try packets.append(offset: offset, size: Int(size), frames: framesPerPacket)
-            offset += Int64(size)
+        // Each enabled duration, size, flags or composition offset is four bytes. Check the whole
+        // run before indexing any packet, including fields we don't need for audio.
+        let stride = (flags & 0xF00).nonzeroBitCount * 4
+        let fields = try reader.take(count * stride)
+        let sizeOffset = flags & 0x100 == 0 ? 0 : 4
+        return try packets.appendRun(count: count, at: offset, frames: framesPerPacket) { index in
+            guard flags & 0x200 != 0 else { return Int(defaultSize) }
+            return Int(UInt32(bigEndian: fields.loadUnaligned(fromByteOffset: index * stride + sizeOffset, as: UInt32.self)))
         }
-        return offset
     }
 }
 

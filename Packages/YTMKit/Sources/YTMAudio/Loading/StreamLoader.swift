@@ -587,33 +587,12 @@ final class StreamLoader {
 
     /// Bytes on disk, read without moving `reader`, which a replay may be part way through
     static func bytes(in reader: FileHandle, at offset: Int64, count: Int) -> Data? {
-        guard offset >= 0, count >= 0 else { return nil }
-        if count == 0 { return Data() }
-        var data = Data(count: count)
-        let ok = data.withUnsafeMutableBytes { readBytes(in: reader, at: offset, count: count, into: $0) }
-        return ok ? data : nil
+        reader.readBytes(at: offset, count: count)
     }
 
     /// Reads straight into a caller-owned buffer so seek runs avoid allocating and zeroing per pull
     func readBytes(at offset: Int64, count: Int, into buffer: UnsafeMutableRawBufferPointer) -> Bool {
-        Self.readBytes(in: reader, at: offset, count: count, into: buffer)
-    }
-
-    private static func readBytes(in reader: FileHandle, at offset: Int64, count: Int, into buffer: UnsafeMutableRawBufferPointer) -> Bool {
-        guard offset >= 0, count >= 0, count <= buffer.count else { return false }
-        if count == 0 { return true }
-        guard let base = buffer.baseAddress else { return false }
-        let fd = reader.fileDescriptor
-        var done = 0
-        while done < count {
-            let n = pread(fd, base + done, count - done, off_t(offset + Int64(done)))
-            if n > 0 {
-                done += n
-            } else if n == 0 || errno != EINTR {
-                return false
-            }
-        }
-        return true
+        reader.readBytes(at: offset, count: count, into: buffer)
     }
 
     /// Yields between pieces so commands can run.

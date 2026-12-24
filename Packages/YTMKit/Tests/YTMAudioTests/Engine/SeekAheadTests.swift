@@ -161,7 +161,7 @@ struct SeekAheadTests {
 
     @Test func packetIndexCheckpointsRemoveLastAndOffsetSearch() throws {
         var index = PacketIndex(firstFrame: 100)
-        // First 260 packets uniform, then 300 variable-frame packets spanning multiple 256-packet checkpoints
+        // The uniform prefix ends off a checkpoint boundary.
         var expectedStart: Int64 = 100
         var starts: [Int64] = []
         for i in 0..<560 {
@@ -182,7 +182,7 @@ struct SeekAheadTests {
         #expect(index.packet(holding: 99) == nil && index.packet(holding: expectedStart) == nil)
         #expect(index.index(ofOffset: 99_999) == nil)
 
-        // Pop across the 512 checkpoint boundary, then down to empty
+        // Pop across a checkpoint, then down to empty
         for _ in 0..<50 { index.removeLast() }
         #expect(index.count == 510 && index.start(of: 509) == starts[509])
         #expect(index.packet(holding: starts[509])?.index == 509)
@@ -193,5 +193,27 @@ struct SeekAheadTests {
         try index.append(offset: 500, size: 40, frames: 960)
         try index.append(offset: 200, size: 40, frames: 960)
         #expect(index.index(ofOffset: 200) == 1 && index.index(ofOffset: 500) == 0)
+    }
+
+    @Test func packetIndexRebuildsTheVariableSuffixAfterDamage() throws {
+        var index = PacketIndex(firstFrame: 77)
+        for i in 0..<37 { try index.append(offset: Int64(i), size: 1, frames: 960) }
+        for pass in 0..<2 {
+            var frame = index.firstFrame + index.frames
+            let prefix = index.count
+            for i in 0..<100 {
+                let frames = 120 * (1 + (i + pass) % 5)
+                try index.append(offset: Int64(prefix + i), size: 1, frames: frames)
+                let found = index.packet(holding: frame + Int64(frames) - 1)
+                #expect(found?.index == prefix + i && found?.start == frame)
+                #expect(index.start(of: prefix + i) == frame)
+                frame += Int64(frames)
+            }
+            let snapshot = index
+            for _ in 0..<101 { index.removeLast() }
+            #expect(index.count == prefix - 1 && index.packet(holding: index.firstFrame + index.frames) == nil)
+            try index.append(offset: Int64(prefix - 1), size: 1, frames: 960)
+            #expect(snapshot.packet(holding: frame - 1)?.index == prefix + 99)
+        }
     }
 }

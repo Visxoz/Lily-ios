@@ -220,21 +220,47 @@ enum FLAC {
         return value
     }
 
-    static let crc16Table = table(polynomial: UInt16(0x8005))
+    /// Slicing by eight. Each successive row advances the previous one by a zero byte.
+    static let crc16Table: [UInt16] = {
+        var rows = table(polynomial: UInt16(0x8005))
+        rows.reserveCapacity(8 * 256)
+        for i in 0..<(7 * 256) {
+            let crc = rows[i]
+            rows.append(crc << 8 ^ rows[Int(crc >> 8)])
+        }
+        return rows
+    }()
     private static let crc8Table = table(polynomial: UInt8(0x07))
 
     static func crc8(_ bytes: UnsafeRawBufferPointer, from crc: UInt8 = 0) -> UInt8 {
         crc8Table.withUnsafeBufferPointer { table in bytes.reduce(crc) { table[Int($0 ^ $1)] } }
     }
 
-    /// A byte's step of the frame's CRC, `table` being `crc16Table`, read unchecked as it runs on every byte
     @inline(__always)
-    static func crc16(_ crc: UInt16, _ byte: UInt8, _ table: UnsafePointer<UInt16>) -> UInt16 {
+    static func crc16(_ crc: UInt16, _ byte: UInt8, _ table: UnsafeBufferPointer<UInt16>) -> UInt16 {
         crc << 8 ^ table[Int(UInt8(truncatingIfNeeded: crc >> 8) ^ byte)]
     }
 
-    static func crc16(_ crc: UInt16, _ byte: UInt8, _ table: UnsafeBufferPointer<UInt16>) -> UInt16 {
-        crc << 8 ^ table[Int(UInt8(truncatingIfNeeded: crc >> 8) ^ byte)]
+    /// Nil if a sync or an intermediate CRC zero needs the bytewise scanner.
+    @inline(__always)
+    static func advance(_ crc: UInt16, over word: UInt64, _ table: UnsafeBufferPointer<UInt16>) -> UInt16? {
+        // A zero byte in the complement is a possible 0xFF sync, including across a word boundary.
+        guard (~word &- 0x0101_0101_0101_0101) & word & 0x8080_8080_8080_8080 == 0 else { return nil }
+        let input = word ^ (UInt64(crc) << 48)
+        // A zero after one or two bytes requires the first byte to match the CRC's high byte.
+        guard input >> 56 != 0 else { return nil }
+        func term(_ row: Int) -> UInt16 {
+            table[row * 256 + Int(input >> (row * 8) & 0xFF)]
+        }
+        // Each prefix has been advanced by zero bytes to the end of the word. Those steps are
+        // reversible, so a zero here means a CRC match at that exact byte, even inside the word.
+        let third = term(7) ^ term(6) ^ term(5)
+        let fourth = third ^ term(4)
+        let fifth = fourth ^ term(3)
+        let sixth = fifth ^ term(2)
+        let seventh = sixth ^ term(1)
+        guard third != 0, fourth != 0, fifth != 0, sixth != 0, seventh != 0 else { return nil }
+        return seventh ^ term(0)
     }
 
     /// Most significant bit first from zero, as both of FLAC's CRCs run

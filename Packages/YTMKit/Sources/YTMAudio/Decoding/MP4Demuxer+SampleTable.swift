@@ -15,55 +15,74 @@ extension MP4Demuxer {
         try run.skip(4)
         var runsLeft = try run.uint(4)
         try chunk.skip(4)
-        let chunks = try chunk.uint(4)
+        let chunks = Int(try chunk.uint(4))
+        let offsetWidth = wide == nil ? 4 : 8
         try size.skip(4)
-        let uniform = try size.uint(4)
-        let count = try size.uint(4)
-        // A uniform size lists any count in a few bytes
-        guard count <= PacketIndex.capacity else { throw AudioFailure.damaged }
+        let uniform = Int(try size.uint(4))
+        let count = Int(try size.uint(4))
+        // Check all declared table lengths before reserving the packet index.
+        guard count <= PacketIndex.capacity, uniform > 0 || count <= size.remaining / 4,
+              chunks <= chunk.remaining / offsetWidth, runsLeft <= run.remaining / 12,
+              timeRuns <= time.remaining / 8 else { throw AudioFailure.damaged }
 
-        func nextRun() throws -> (first: UInt64, samples: UInt64)? {
+        func nextRun() throws -> (first: Int, samples: Int)? {
             guard runsLeft > 0 else { return nil }
             runsLeft -= 1
-            let first = try run.uint(4)
-            let samples = try run.uint(4)
+            let first = Int(try run.uint(4))
+            let samples = Int(try run.uint(4))
             // Another sample description is another codec
             guard try run.uint(4) == 1 else { throw AudioFailure.unsupported }
             guard samples > 0 else { throw AudioFailure.damaged }
             return (first, samples)
         }
 
-        var packets = PacketIndex()
-        let planned = uniform > 0 ? count : min(count, UInt64(size.remaining / 4))
-        packets.reserveCapacity(Int(planned))
+        func nextSize() throws -> Int {
+            uniform > 0 ? uniform : Int(try size.uint(4))
+        }
+
         var next = try nextRun()
         guard next?.first == 1 else { throw AudioFailure.damaged }
-        var perChunk: UInt64 = 0
-        var (left, delta, ticks, counted): (UInt64, UInt64, UInt64, Int64) = (0, 0, 0, 0)
+        var packets = PacketIndex()
+        packets.reserveCapacity(count)
+        let native = Double(scale) == rate
+        let longest = rate * SourceFormat.longestSeconds
+        var perChunk = 0
+        var left = 0
+        var delta: UInt64 = 0
+        var ticks: UInt64 = 0
         for index in 0..<chunks {
             if let current = next, current.first == index + 1 {
                 perChunk = current.samples
                 next = try nextRun()
                 guard next.map({ $0.first > current.first }) ?? true else { throw AudioFailure.damaged }
             }
-            var offset = Int64(clamping: try chunk.uint(wide == nil ? 4 : 8))
-            for _ in 0..<perChunk {
-                guard packets.count < count else { throw AudioFailure.damaged }
-                let bytes = uniform > 0 ? uniform : try size.uint(4)
+            guard perChunk <= count - packets.count else { throw AudioFailure.damaged }
+            var offset = Int64(clamping: try chunk.uint(offsetWidth))
+            var remaining = perChunk
+            while remaining > 0 {
                 while left == 0 {
                     guard timeRuns > 0 else { throw AudioFailure.damaged }
                     timeRuns -= 1
-                    left = try time.uint(4)
+                    left = Int(try time.uint(4))
                     delta = try time.uint(4)
                 }
-                left -= 1
-                ticks += delta
-                let end = try frames(ticks, scale: scale, rate: rate)
-                // A packet of no frames would put every later one out of place
-                guard end > counted else { throw AudioFailure.damaged }
-                try packets.append(offset: offset, size: Int(bytes), frames: Int(end - counted))
-                counted = end
-                offset += Int64(bytes)
+                let batch = min(remaining, left)
+                if native {
+                    // One tick is exactly one frame. Validate the duration once per run within this chunk.
+                    guard delta > 0, Double(packets.frames + Int64(batch) * Int64(delta)) <= longest else { throw AudioFailure.damaged }
+                    offset = try packets.appendRun(count: batch, at: offset, frames: Int(delta)) { _ in try nextSize() }
+                } else {
+                    for _ in 0..<batch {
+                        ticks += delta
+                        let end = try frames(ticks, scale: scale, rate: rate)
+                        guard end > packets.frames else { throw AudioFailure.damaged }
+                        let bytes = try nextSize()
+                        try packets.append(offset: offset, size: bytes, frames: Int(end - packets.frames))
+                        offset += Int64(bytes)
+                    }
+                }
+                remaining -= batch
+                left -= batch
             }
         }
         guard packets.count == count, left == 0, timeRuns == 0 else { throw AudioFailure.damaged }

@@ -32,7 +32,7 @@ struct MP4TagsTests {
             text(MP4.title, "Title"), text(MP4.artist, "Artist"), text(MP4.album, "Album"),
             MP4Writer.freeform("replaygain_track_gain", "-7.89 dB"), text(0xA900_0000 | MP4.code("gen"), "Pop"),
         ]
-        for layout in [MP4Writer.Layout(), .init(moovLast: true), .init(versionedMeta: false)] {
+        for layout in [MP4Writer.Layout(), .init(gap: 4_096, moovLast: true), .init(versionedMeta: false)] {
             let data = try file(items, layout: layout)
             let expected = FileTags(
                 title: "Title", artist: "Artist", album: "Album", seconds: Double(samples.count) / 44_100, bytes: Int64(data.count),
@@ -50,6 +50,12 @@ struct MP4TagsTests {
     @Test func withoutATitleTheFileNameStandsIn() throws {
         let tags = try read(file([]), name: "Some Artist - Some Title")
         #expect(tags.title == "Some Title" && tags.artist == "Some Artist" && tags.gain == nil)
+    }
+
+    @Test func aFreeformTitleUsesASCIICaseAndSkipsTheFilenameArtist() throws {
+        let items = [MP4Writer.freeform("T\u{131}TLE", "Ignored"), MP4Writer.freeform("tItLe", " Tagged\n"), text(MP4.artist, "  ")]
+        let tags = try read(file(items), name: "Artist - Title")
+        #expect(tags.title == "Tagged" && tags.artist == nil)
     }
 
     @Test func theCoverIsTheFirstJPEGOrPNG() throws {

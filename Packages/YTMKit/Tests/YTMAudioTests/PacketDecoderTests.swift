@@ -76,6 +76,46 @@ func bestLag(_ signal: ArraySlice<Float>, in reference: [Float], at start: Int, 
 }
 
 struct PacketDecoderTests {
+    @Test func finalTrimmedBlockDrainsWithoutAnotherReadAndCanSeekAgain() throws {
+        let song = try DecodableFile(Fixtures.aacMP4(Fixtures.signal(frames: 4_096), edited: true))
+        let decoder = try PacketDecoder(source: try #require(song.source.format), file: song.file)
+        var reads = 0
+        func state() -> PacketDecoder.SourceState {
+            reads += 1
+            return song.state
+        }
+        try #require(try decoder.supply(state()) == .frames(4_096))
+        decoder.consume(4_095)
+        try #require(try decoder.supply(state()) == .frames(1))
+        decoder.consume(1)
+        #expect(try decoder.supply(state()) == .ended)
+        #expect(reads == 1 && decoder.position == 4_096)
+        decoder.seek(to: .max)
+        #expect(try decoder.supply(song.state) == .ended)
+        decoder.seek(to: 4_095)
+        #expect(try decoder.supply(song.state) == .frames(1))
+    }
+
+    @Test func positionedReadsAreBoundedAndLeaveTheFilePositionAlone() throws {
+        try Fixtures.onDisk(Data([1, 2, 3, 4]), named: "packet") { url in
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            try file.seek(toOffset: 3)
+            #expect(file.readBytes(at: 1, count: 2) == Data([2, 3]))
+            #expect(file.readBytes(at: 1, count: 4) == nil)
+            #expect(file.readBytes(at: .max, count: 1) == nil)
+            #expect(file.readBytes(at: 4, count: 0) == Data())
+            var scratch = [UInt8](repeating: 0, count: 2)
+            scratch.withUnsafeMutableBytes { buffer in
+                #expect(!file.readBytes(at: 0, count: 3, into: buffer))
+                #expect(!file.readBytes(at: -1, count: 2, into: buffer))
+                #expect(file.readBytes(at: 2, count: 2, into: buffer))
+            }
+            #expect(scratch == [3, 4])
+            #expect(try file.offset() == 3)
+        }
+    }
+
     @Test func partlyUsedAudioNeedsNoNewPacketIndex() throws {
         let song = try DecodableFile(Fixtures.opusWebM(Fixtures.signal(frames: 48_000)))
         let decoder = try PacketDecoder(source: try #require(song.source.format), file: song.file)

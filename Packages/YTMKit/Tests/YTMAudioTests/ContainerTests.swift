@@ -4,6 +4,34 @@ import Testing
 @testable import YTMAudio
 
 struct ContainerTests {
+    @Test func readsUnalignedIntegersAndRejectsInvalidWidthsWithoutAdvancing() throws {
+        let bytes = Array(UInt8(0)...16)
+        try bytes.withUnsafeBytes { raw in
+            for width in 0...8 {
+                var reader = ByteReader(raw)
+                try reader.skip(1)
+                let expected = bytes[1..<(1 + width)].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+                #expect(try reader.uint(width) == expected)
+                #expect(reader.offset == 1 + width)
+            }
+            var reader = ByteReader(raw)
+            try reader.skip(raw.count - 1)
+            for width in [-1, 2, 9] {
+                #expect(throws: AudioFailure.damaged) { try reader.uint(width) }
+            }
+            #expect(try reader.uint(1) == 16 && reader.remaining == 0)
+        }
+    }
+
+    @Test func keepsOnlyForwardSeekPointsWithRepresentableOffsets() {
+        var points: [SeekPoint] = []
+        for (frame, offset) in [(-1, 1), (0, -1), (0, 4), (0, 5), (2, 4), (3, 2), (5, 9), (6, 1 << 32), (7, 12)] {
+            points.appendSeekPoint(frame: Int64(frame), offset: Int64(offset))
+        }
+        #expect(points.map(\.frame) == [0, 5, 7])
+        #expect(points.map(\.offset) == [4, 9, 12])
+    }
+
     @Test(arguments: [false, true])
     func readsOpusFromWebMInAnyPieces(chunked: Bool) throws {
         let samples = Fixtures.signal(frames: 30_000)
@@ -24,23 +52,40 @@ struct ContainerTests {
         }
     }
 
-    @Test func readsLacedBlocks() throws {
-        let packets: [[UInt8]] = [[0xFC] + Array(repeating: 1, count: 300), [0xFC, 2, 3]]
+    @Test func readsCompactEBMLHeadersOnlyWhenComplete() throws {
+        let cases: [([UInt8], Int64?)] = [
+            ([0xA3, 0x80], 0), ([0xA3, 0xFE], 126), ([0xA3, 0xFF], nil),
+            ([0xA3, 0x40, 0x7F], 127), ([0xA3, 0x7F, 0xFE], 16_382), ([0xA3, 0x7F, 0xFF], nil),
+        ]
+        for (bytes, size) in cases {
+            for count in bytes.indices {
+                #expect(try bytes.prefix(count).withUnsafeBytes(EBML.header) == nil)
+            }
+            let header = try #require(try bytes.withUnsafeBytes(EBML.header))
+            #expect(header.id == EBML.simpleBlock && header.length == bytes.count && header.size == size)
+        }
+        #expect(throws: AudioFailure.damaged) { try [UInt8(0xA3), 0].withUnsafeBytes(EBML.header) }
+    }
+
+    private func webM(block: [UInt8] = [0x81, 0, 0, 0x80, 0xFC], following: [UInt8] = [], codec: String = "A_OPUS") -> Data {
         let head = Array("OpusHead".utf8) + [1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]
-        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array("A_OPUS".utf8))
+        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array(codec.utf8))
             + EBMLWriter.element(EBML.codecPrivate, head)
         let segment = EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
-            + EBMLWriter.element(EBML.cluster, EBMLWriter.element(EBML.simpleBlock, EBMLWriter.block(timecode: 0, packets: packets)))
-        let file = Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.element(EBML.segment, segment))
+            + EBMLWriter.element(EBML.cluster, EBMLWriter.element(EBML.simpleBlock, block) + following)
+        return Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.element(EBML.segment, segment))
+    }
+
+    @Test func readsLacedBlocks() throws {
+        let packets: [[UInt8]] = [[0xFC] + Array(repeating: 1, count: 300), [0xFC, 2, 3]]
+        let file = webM(block: EBMLWriter.block(timecode: 0, packets: packets))
         let source = try Fixtures.parse(file, piece: 5)
         #expect(source.packets.entries.map { Int($0.size) } == [301, 3])
         #expect(source.packets.entries.map { file[Int($0.offset) + 1] } == [1, 2])
     }
 
     @Test func refusesOtherCodecs() throws {
-        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array("A_VORBIS".utf8))
-        let segment = EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
-        let file = Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.element(EBML.segment, segment))
+        let file = webM(codec: "A_VORBIS")
         #expect(throws: AudioFailure.unsupported) { try Fixtures.parse(file, piece: 64) }
         #expect(throws: AudioFailure.unsupported) {
             try Data("RIFF....WAVE".utf8).withUnsafeBytes { try PacketSources.make(sniffing: $0) }
@@ -81,15 +126,6 @@ struct ContainerTests {
 
     // MARK: Damaged files fail cleanly
 
-    private func webM(block: [UInt8] = [0x81, 0, 0, 0x80, 0xFC], following: [UInt8] = []) -> Data {
-        let head = Array("OpusHead".utf8) + [1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]
-        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array("A_OPUS".utf8))
-            + EBMLWriter.element(EBML.codecPrivate, head)
-        let segment = EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
-            + EBMLWriter.element(EBML.cluster, EBMLWriter.element(EBML.simpleBlock, block) + following)
-        return Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.element(EBML.segment, segment))
-    }
-
     @Test func aDifferentTracksDiscardPaddingDoesNotTrimTheAudio() throws {
         let other = EBMLWriter.element(EBML.block, [0x82, 0, 0, 0x80, 0xFC])
         let group = EBMLWriter.element(EBML.blockGroup, other + EBMLWriter.uint(EBML.discardPadding, 10_000_000))
@@ -103,6 +139,23 @@ struct ContainerTests {
         let sizes: [UInt8] = [0x01] + Array(repeating: 0xFF, count: 7) + Array(repeating: 0xBF, count: 254)
         let file = webM(block: [0x81, 0, 0, 0x86, 0xFF] + sizes + [0xFC, 1, 2])
         #expect(throws: AudioFailure.damaged) { try Fixtures.parse(file, piece: file.count) }
+    }
+
+    @Test func readsFixedAndSignedLacesAndRefusesMissingFrames() throws {
+        let fixed: [UInt8] = [0x81, 0, 0, 0x84, 1, 0xFC, 1, 0xFC, 2]
+        // Sizes of 3, 2 and 4. The second is coded as a difference of -1.
+        let signed: [UInt8] = [0x81, 0, 0, 0x86, 2, 0x83, 0xBE, 0xFC, 1, 2, 0xFC, 3, 0xFC, 4, 5, 6]
+        for (block, sizes) in [(fixed, [2, 2]), (signed, [3, 2, 4])] {
+            let file = webM(block: block)
+            for piece in [1, 5, file.count] {
+                let packets = try Fixtures.parse(file, piece: piece).packets
+                #expect(packets.entries.map { Int($0.size) } == sizes)
+                #expect(packets.entries.allSatisfy { file[Int($0.offset)] == 0xFC && $0.frames == 960 })
+            }
+        }
+        for invalid in [fixed + [0], [0x81, 0, 0, 0x80, 0xFB, 0], [0x81, 0, 0, 0x82, 1, 2, 0xFC, 1]] {
+            #expect(throws: AudioFailure.damaged) { try Fixtures.parse(webM(block: invalid), piece: 7) }
+        }
     }
 
     private func mp4(then moof: [UInt8]) throws -> Data {
@@ -122,6 +175,25 @@ struct ContainerTests {
         let run = MP4Writer.box("trun", [0, 0, 0, 0] + MP4Writer.u32(.max))
         let file = try mp4(then: header + run)
         #expect(throws: AudioFailure.damaged) { try Fixtures.parse(file, piece: file.count) }
+    }
+
+    @Test func fragmentSizesFollowAllOptionalRunFields() throws {
+        let header = MP4Writer.box("tfhd", MP4Writer.u32(0x11) + MP4Writer.u32(1) + MP4Writer.u64(2_000) + MP4Writer.u32(7))
+        for fields in UInt32(0)...15 {
+            var run = MP4Writer.u32(fields << 8 | 4) + MP4Writer.u32(2) + MP4Writer.u32(0)
+            for size in [UInt32(10), 11] {
+                if fields & 1 != 0 { run += MP4Writer.u32(1_024) }
+                if fields & 2 != 0 { run += MP4Writer.u32(size) }
+                if fields & 4 != 0 { run += MP4Writer.u32(0xFF) }
+                if fields & 8 != 0 { run += MP4Writer.u32(42) }
+            }
+            let file = try mp4(then: header + MP4Writer.box("trun", run))
+            let entries = try Fixtures.entries(Fixtures.parse(file, piece: 11))
+            let sizes = fields & 2 == 0 ? [7, 7] : [10, 11]
+            #expect(entries.suffix(2) == [[2_000, sizes[0], 1_024], [2_000 + sizes[0], sizes[1], 1_024]])
+            let truncated = try mp4(then: header + MP4Writer.box("trun", Array(run.dropLast())))
+            #expect(throws: AudioFailure.damaged) { try Fixtures.parse(truncated, piece: 11) }
+        }
     }
 
     @Test func refusesAnEditPastADay() throws {

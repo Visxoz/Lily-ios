@@ -7,7 +7,7 @@ final class FLACDemuxer: PacketSource {
     private(set) var format: SourceFormat?
     private(set) var packets = PacketIndex()
     private(set) var seekPoints: [SeekPoint] = []
-    private var walker = ElementWalker(maxHeaderLength: FLAC.maxBlockHeaderLength, header: FLAC.header)
+    private var walker = ElementWalker()
     private var stream: FLAC.StreamInfo?
     /// SEEKTABLE's points, until the first frame they count from is found
     private var table: [SeekPoint] = []
@@ -58,7 +58,9 @@ final class FLACDemuxer: PacketSource {
         position += Int64(bytes.count)
         var audio = bytes
         if audioStart == nil {
-            try walker.walk(bytes, action: action) { header, body, _ in try readBlock(header.id, body) }
+            try walker.walk(bytes, maxHeaderLength: FLAC.maxBlockHeaderLength, header: FLAC.header, action: action) { header, body, _ in
+                try readBlock(header.id, body)
+            }
             if let refusal { throw refusal }
             guard let audioStart else { return }
             audio = UnsafeRawBufferPointer(rebasing: bytes[Int(audioStart - start)...])
@@ -111,9 +113,11 @@ final class FLACDemuxer: PacketSource {
     /// The first point is the first frame's, as the engine expects of a container's index
     private func startAudio(at offset: Int64) {
         audioStart = offset
-        // The packet index holds offsets in 32 bits, so a point past them is damage
-        let points = table.map { SeekPoint(frame: $0.frame, offset: offset + $0.offset) }.filter { $0.offset <= Int64(UInt32.max) }
-        seekPoints = SeekPoint.ordered([SeekPoint(frame: 0, offset: offset)] + points)
+        seekPoints.reserveCapacity(table.count + 1)
+        seekPoints.appendSeekPoint(frame: 0, offset: offset)
+        for point in table {
+            seekPoints.appendSeekPoint(frame: point.frame, offset: offset + point.offset)
+        }
         table = []
     }
 
@@ -153,44 +157,39 @@ final class FLACDemuxer: PacketSource {
     /// stopped short of a header's bytes, else `limit`
     private func scan(_ bytes: UnsafeRawBufferPointer, from start: Int64, upTo limit: Int, _ stream: FLAC.StreamInfo) throws -> Int {
         guard !trailed else { return limit }
-        guard limit > 0, let rawBase = bytes.baseAddress else {
-            if crc == 0 {
-                try close(at: start + Int64(limit), sure: false, stream)
-            }
-            return limit
-        }
-        let ptr = rawBase.assumingMemoryBound(to: UInt8.self)
         let total = bytes.count
-        return try FLAC.crc16Table.withUnsafeBufferPointer { tableBuffer throws -> Int in
-            guard let table = tableBuffer.baseAddress else { return limit }
+        return try FLAC.crc16Table.withUnsafeBufferPointer { table in
             var crc = self.crc
             defer { self.crc = crc }
             var index = 0
             while index < limit {
-                // Tight raw-pointer loop when no rival header is active (almost the whole file)
-                if rival == nil {
-                    while index < limit {
-                        let byte = ptr[index]
-                        if crc == 0 || (byte == 0xFF && (index + 1 == total || ptr[index + 1] & 0xFE == 0xF8)) {
-                            break
-                        }
-                        crc = FLAC.crc16(crc, byte, table)
-                        index += 1
+                var rivalCRC = rival?.crc
+                while index < limit, crc != 0 {
+                    if rivalCRC == nil, limit - index >= 8,
+                       let next = FLAC.advance(crc, over: UInt64(bigEndian: bytes.loadUnaligned(fromByteOffset: index, as: UInt64.self)), table) {
+                        crc = next
+                        index += 8
+                        continue
                     }
-                } else if var rivalCRC = rival?.crc {
-                    while index < limit {
-                        let byte = ptr[index]
-                        if crc == 0 || (byte == 0xFF && (index + 1 == total || ptr[index + 1] & 0xFE == 0xF8)) {
-                            break
-                        }
-                        crc = FLAC.crc16(crc, byte, table)
-                        rivalCRC = FLAC.crc16(rivalCRC, byte, table)
-                        index += 1
-                    }
-                    rival?.crc = rivalCRC
+                    let byte = bytes[index]
+                    if byte == 0xFF, index + 1 == total || bytes[index + 1] & 0xFE == 0xF8 { break }
+                    crc = FLAC.crc16(crc, byte, table)
+                    if let other = rivalCRC { rivalCRC = FLAC.crc16(other, byte, table) }
+                    index += 1
                 }
+                if let rivalCRC { rival?.crc = rivalCRC }
                 guard index < limit else { break }
                 let offset = start + Int64(index)
+                // Every zero after a CRC match is another match. Move the end once for the entire run.
+                // Keep its last three bytes for the four-byte header check, including a damaged sync.
+                if crc == 0, rival == nil, let frame = reading, limit - index >= 8,
+                   bytes.loadUnaligned(fromByteOffset: index, as: UInt64.self) == 0 {
+                    repeat { index += 8 } while limit - index >= 8 && bytes.loadUnaligned(fromByteOffset: index, as: UInt64.self) == 0
+                    index -= 3
+                    let end = min(start + Int64(index - 1), frame.offset + Int64(stream.longestFrame))
+                    if end >= offset { try close(at: end, sure: false, stream) }
+                    continue
+                }
                 let rest = UnsafeRawBufferPointer(rebasing: bytes[index...])
                 switch FLAC.candidate(rest, in: stream) {
                 case .incomplete:
@@ -200,7 +199,7 @@ final class FLACDemuxer: PacketSource {
                     // Should the file end within the bytes held back, the last frame ends with it
                     var tailCRC = crc
                     for i in index..<total {
-                        tailCRC = FLAC.crc16(tailCRC, ptr[i], table)
+                        tailCRC = FLAC.crc16(tailCRC, bytes[i], table)
                     }
                     if tailCRC == 0 {
                         try close(at: start + Int64(total), sure: false, stream)
@@ -228,7 +227,7 @@ final class FLACDemuxer: PacketSource {
                     }
                 }
                 guard reading != nil else { throw AudioFailure.damaged }
-                let byte = ptr[index]
+                let byte = bytes[index]
                 crc = FLAC.crc16(crc, byte, table)
                 if let value = rival?.crc {
                     rival?.crc = FLAC.crc16(value, byte, table)

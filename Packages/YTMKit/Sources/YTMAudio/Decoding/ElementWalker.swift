@@ -2,11 +2,11 @@
 /// which is always small, is ever copied, and only when it is split across two pieces.
 struct ElementWalker {
     struct Header {
-        var id: UInt32
+        let id: UInt32
         /// Bytes of the header itself.
-        var length: Int
+        let length: Int
         /// Bytes of the body, or nil when unknown or running to the file's end.
-        var size: Int64?
+        let size: Int64?
     }
 
     enum Action {
@@ -23,8 +23,6 @@ struct ElementWalker {
     /// Larger reads than this are a broken file rather than a header.
     static let maxReadLength: Int64 = 16 << 20
 
-    private let maxHeaderLength: Int
-    private let readHeader: HeaderReader
     /// A header, or the body being read, split across two pieces.
     private var carry: [UInt8] = []
     private var reading: (header: Header, size: Int, offset: Int64)?
@@ -33,15 +31,13 @@ struct ElementWalker {
     private var position: Int64 = 0
 
     /// `position` is where the first byte walked lies in the file, at an element's start.
-    init(maxHeaderLength: Int, startingAt position: Int64 = 0, header: @escaping HeaderReader) {
-        self.maxHeaderLength = maxHeaderLength
+    init(startingAt position: Int64 = 0) {
         self.position = position
-        readHeader = header
     }
 
     /// On disk we can jump over the rest of an ignored body without reading it
     mutating func skip(upTo limit: Int64) -> Int64 {
-        let count = min(skipping, max(limit, 0))
+        let count = min(skipping, max(limit, 0), Int64.max - position)
         skipping -= count
         position += count
         return count
@@ -50,73 +46,77 @@ struct ElementWalker {
     /// `action` gets each element's header and its body's offset in the file; `element` gets each element
     /// read whole, with its body and the body's offset.
     mutating func walk(
-        _ bytes: UnsafeRawBufferPointer,
+        _ bytes: UnsafeRawBufferPointer, maxHeaderLength: Int, header readHeader: HeaderReader,
         action: (Header, Int64) -> Action,
         element: (Header, UnsafeRawBufferPointer, Int64) throws -> Void
     ) throws {
-        var index = 0
+        guard position <= Int64.max - Int64(bytes.count) else { throw AudioFailure.damaged }
         defer { position += Int64(bytes.count) }
+        // Only the beginning of a piece can continue a previous body.
+        var index = 0
+        if skipping > 0 {
+            index = Int(min(skipping, Int64(bytes.count)))
+            skipping -= Int64(index)
+        } else if let (header, size, offset) = reading {
+            index = min(size - carry.count, bytes.count)
+            if carry.isEmpty, index == size {
+                try element(header, UnsafeRawBufferPointer(rebasing: bytes[..<size]), offset)
+            } else {
+                carry.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[..<index]))
+                guard carry.count == size else { return }
+                try carry.withUnsafeBytes { try element(header, $0, offset) }
+                // A movie with its cover can run to megabytes. Release it after parsing.
+                carry.removeAll(keepingCapacity: size <= 64 << 10)
+            }
+            reading = nil
+        }
+
         while index < bytes.count {
-            let rest = bytes.count - index
-            if skipping > 0 {
-                let count = Int(min(skipping, Int64(rest)))
-                index += count
-                skipping -= Int64(count)
-            } else if let (header, size, offset) = reading {
-                if carry.isEmpty, rest >= size {
-                    try element(header, UnsafeRawBufferPointer(rebasing: bytes[index..<index + size]), offset)
-                    index += size
-                    reading = nil
-                    continue
-                }
-                let count = min(size - carry.count, rest)
-                carry.append(contentsOf: bytes[index..<index + count])
-                index += count
-                if carry.count == size {
-                    try carry.withUnsafeBytes { try element(header, $0, offset) }
-                    // A movie holding its cover runs to megabytes, let go rather than held for the track's life
-                    carry.removeAll(keepingCapacity: size <= 64 << 10)
-                    reading = nil
-                }
-            } else if carry.isEmpty {
-                guard let header = try readHeader(UnsafeRawBufferPointer(rebasing: bytes[index...])) else {
-                    carry.append(contentsOf: bytes[index...])
+            let header: Header
+            if index != 0 || carry.isEmpty {
+                let rest = UnsafeRawBufferPointer(rebasing: bytes[index...])
+                guard let parsed = try readHeader(rest) else {
+                    guard rest.count < maxHeaderLength else { throw AudioFailure.damaged }
+                    carry.append(contentsOf: rest)
                     return
                 }
-                index += header.length
-                try begin(header, at: position + Int64(index), action: action, element: element)
+                header = parsed
+                index += parsed.length
             } else {
                 let before = carry.count
-                let count = min(maxHeaderLength - before, rest)
-                carry.append(contentsOf: bytes[index..<index + count])
-                guard let header = try carry.withUnsafeBytes(readHeader) else {
-                    index += count
-                    continue
+                carry.append(contentsOf: bytes.prefix(maxHeaderLength - before))
+                guard let parsed = try carry.withUnsafeBytes(readHeader) else {
+                    guard carry.count < maxHeaderLength else { throw AudioFailure.damaged }
+                    return
                 }
                 carry.removeAll(keepingCapacity: true)
-                index += header.length - before
-                try begin(header, at: position + Int64(index), action: action, element: element)
+                header = parsed
+                index = parsed.length - before
             }
-        }
-    }
-
-    private mutating func begin(
-        _ header: Header,
-        at offset: Int64,
-        action: (Header, Int64) -> Action,
-        element: (Header, UnsafeRawBufferPointer, Int64) throws -> Void
-    ) throws {
-        switch action(header, offset) {
-        case .enter:
-            break
-        case .skip:
-            skipping = header.size ?? .max
-        case .read:
-            guard let size = header.size, size <= Self.maxReadLength else { throw AudioFailure.damaged }
-            if size == 0 {
-                try element(header, UnsafeRawBufferPointer(start: nil, count: 0), offset)
-            } else {
-                reading = (header, Int(size), offset)
+            let offset = position + Int64(index)
+            switch action(header, offset) {
+            case .enter:
+                break
+            case .skip:
+                let size = header.size ?? .max
+                let rest = bytes.count - index
+                if size > rest {
+                    skipping = size - Int64(rest)
+                    return
+                }
+                index += Int(size)
+            case .read:
+                guard let size = header.size, (0...Self.maxReadLength).contains(size) else { throw AudioFailure.damaged }
+                // Almost every block is whole. Keep the pending read only across a piece boundary.
+                if size <= bytes.count - index {
+                    let end = index + Int(size)
+                    try element(header, UnsafeRawBufferPointer(rebasing: bytes[index..<end]), offset)
+                    index = end
+                } else {
+                    reading = (header, Int(size), offset)
+                    carry.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index...]))
+                    return
+                }
             }
         }
     }
@@ -153,17 +153,28 @@ struct ByteReader {
 
     var remaining: Int { bytes.count - offset }
 
+    @inline(__always)
     mutating func skip(_ count: Int) throws {
         guard count >= 0, count <= remaining else { throw AudioFailure.damaged }
         offset += count
     }
 
+    @inline(__always)
     mutating func uint(_ count: Int) throws -> UInt64 {
-        guard count <= 8, count <= remaining else { throw AudioFailure.damaged }
+        guard (0...8).contains(count), count <= remaining else { throw AudioFailure.damaged }
         defer { offset += count }
-        return (offset..<offset + count).reduce(0) { $0 << 8 | UInt64(bytes[$1]) }
+        // Container fields can start at any byte, including in an unaligned slice of the input.
+        switch count {
+        case 0: return 0
+        case 1: return UInt64(bytes[offset])
+        case 2: return UInt64(UInt16(bigEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt16.self)))
+        case 4: return UInt64(UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+        case 8: return UInt64(bigEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+        default: return (offset..<offset + count).reduce(0) { $0 << 8 | UInt64(bytes[$1]) }
+        }
     }
 
+    @inline(__always)
     mutating func take(_ count: Int) throws -> UnsafeRawBufferPointer {
         guard count >= 0, count <= remaining else { throw AudioFailure.damaged }
         defer { offset += count }
