@@ -265,6 +265,8 @@ extension Automix {
                 state.mixSweep(slice, skewed: skewed)
             case .echo:
                 state.mixEcho(slice)
+            case .drop(let at, let rise):
+                state.mixDrop(slice, at: at, rise: rise)
             case .fade(let curve):
                 state.mixFade(slice, curve: curve)
             }
@@ -298,6 +300,7 @@ extension Automix {
             /// The echo's delay line, lazily allocated on first mix and freed by the mixer
             var line = UnsafeMutableBufferPointer<Float>(start: nil, count: 0)
             var incomingBass: Filter4
+            var outgoingBass: Filter4
             var outgoingFilter: Filter4
             var incomingSweep: SweepHigh
             var dampLow: Lows
@@ -311,8 +314,12 @@ extension Automix {
                 step = 1 / Float(max(frames, 1))
                 sweepOpenHz = Automix.open(rate)
                 sweepLowLogRatio = log(sweepToHz / sweepOpenHz)
-                let outgoingHz = if case .sweep = style { sweepOpenHz } else { bassHz }
+                let outgoingHz = switch style {
+                case .sweep, .drop: sweepOpenHz
+                default: bassHz
+                }
                 incomingBass = Filter4(hz: bassHz, rate: rate)
+                outgoingBass = Filter4(hz: bassHz, rate: rate)
                 outgoingFilter = Filter4(hz: outgoingHz, rate: rate)
                 incomingSweep = SweepHigh(hz: sweepFromHz, rate: rate)
                 edge = max(Float(edgeSeconds * rate), 1)
@@ -601,6 +608,100 @@ extension Automix {
                 }
                 outgoingFilter.flush()
                 incomingSweep.flush()
+            }
+
+            /// The incoming rises under the dry outgoing with its bass held back, up within `rise` frames so a sung
+            /// opening's first word is heard, and is whole from `landing`, where the outgoing gives up its bass over
+            /// a few milliseconds and the rest of it is low-passed and faded out by the last frame
+            mutating func mixDrop(_ slice: MixSlice, at landing: Int, rise: Int) {
+                guard slice.count > 0 else { return }
+                let at = min(max(landing, 0), frames)
+                let rise = min(max(rise, 0), at)
+                // The bass swaps over the edge ending on the landing, so the incoming's first downbeat has it all
+                let open = max(min(Int(edge), frames / 2), 1)
+                let swapStart = max(at - open, 0)
+                let swapEnd = swapStart + open
+                let invOpen = 1 / Float(open)
+                let (riseStep, washStep) = (1 / Float(max(rise, 1)), 1 / Float(max(frames - at, 1)))
+                let chunk = min(Self.vectorChunk, slice.count)
+                let needsZero = slice.incoming == nil || slice.outgoing == nil
+                withUnsafeTemporaryAllocation(of: Float.self, capacity: (needsZero ? 5 : 4) * chunk) { scratch in
+                    guard let base = scratch.baseAddress else { return }
+                    let (tBuf, riseBuf, fallBuf, spare) = (base, base + chunk, base + 2 * chunk, base + 3 * chunk)
+                    let zeroBuf = base + 4 * chunk
+                    if needsZero { vDSP_vclr(zeroBuf, 1, vDSP_Length(chunk)) }
+                    let zeroPtr = UnsafePointer(zeroBuf)
+                    var one: Float = 1
+                    var start = 0
+                    while start < slice.count {
+                        let run = min(chunk, slice.count - start)
+                        let chunkFrame = slice.position + start
+                        // Exact ones outside each curve, so the dry outgoing and the whole incoming pass untouched
+                        let rising = max(0, min(run, rise - chunkFrame))
+                        if rising > 0 {
+                            Self.fillEqualPower(from: chunkFrame, step: riseStep, count: rising, tBuf: tBuf, rise: riseBuf, fall: spare)
+                        }
+                        vDSP_vfill(&one, riseBuf + rising, 1, vDSP_Length(run - rising))
+                        // The landing frame itself stays at one, as a curve's first value differs with where a packet splits
+                        let held = max(0, min(run, at + 1 - chunkFrame))
+                        vDSP_vfill(&one, fallBuf, 1, vDSP_Length(held))
+                        if held < run {
+                            Self.fillEqualPower(
+                                from: chunkFrame + held - at, step: washStep, count: run - held, tBuf: tBuf, rise: spare, fall: fallBuf + held
+                            )
+                        }
+                        let incGain = Self.applyRamp(
+                            slice.gains.incoming, offset: slice.offset + start, from: riseBuf, into: riseBuf, count: run
+                        )
+                        let outGain = Self.applyRamp(
+                            slice.gains.outgoing, offset: slice.offset + start, from: fallBuf, into: fallBuf, count: run
+                        )
+                        let incL = slice.incoming.map { $0.left + start } ?? zeroPtr
+                        let incR = slice.incoming.map { $0.right + start } ?? zeroPtr
+                        let outgL = slice.outgoing.map { $0.left + start } ?? zeroPtr
+                        let outgR = slice.outgoing.map { $0.right + start } ?? zeroPtr
+                        let outL = slice.outLeft + start
+                        let outR = slice.outRight + start
+                        let preEnd = max(0, min(run, swapStart - chunkFrame))
+                        let midEnd = max(preEnd, min(run, swapEnd - chunkFrame))
+                        for j in 0..<preEnd {
+                            let new = incomingBass.high(Pair(incL[j], incR[j]))
+                            let sum = new * incGain[j] + Pair(outgL[j], outgR[j]) * outGain[j]
+                            outL[j] = sum.x
+                            outR[j] = sum.y
+                        }
+                        for j in preEnd..<midEnd {
+                            // Linear, so in-phase kicks still sum to one through the swap, the low-pass eased in as it warms
+                            let s = ease(Float(chunkFrame + j - swapStart) * invOpen)
+                            let new = incomingBass.shelf(Pair(incL[j], incR[j]), bass: Double(s))
+                            let old = outgoingBass.shelf(Pair(outgL[j], outgR[j]), bass: Double(1 - s))
+                            let washed = old + (wash(old, frame: chunkFrame + j, from: at, step: washStep) - old) * s
+                            let sum = new * incGain[j] + washed * outGain[j]
+                            outL[j] = sum.x
+                            outR[j] = sum.y
+                        }
+                        for j in midEnd..<run {
+                            let old = outgoingBass.high(Pair(outgL[j], outgR[j]))
+                            let sum = Pair(incL[j], incR[j]) * incGain[j] + wash(old, frame: chunkFrame + j, from: at, step: washStep) * outGain[j]
+                            outL[j] = sum.x
+                            outR[j] = sum.y
+                        }
+                        start += run
+                    }
+                }
+                incomingBass.flush()
+                outgoingBass.flush()
+                outgoingFilter.flush()
+            }
+
+            /// The outgoing through its low-pass, falling from open as a drop's wash runs from `landing`
+            @inline(__always)
+            private mutating func wash(_ old: Pair, frame: Int, from landing: Int, step: Float) -> Pair {
+                // By the blend's frame, so a split buffer tunes as a whole one
+                if frame > landing, frame.isMultiple(of: retuneFrames) {
+                    outgoingFilter.tune(hz: sweepOpenHz * exp(sweepLowLogRatio * Double(Float(frame - landing) * step)), rate: rate)
+                }
+                return outgoingFilter.low(old)
             }
 
             /// The outgoing's first beat plays whole as the incoming comes in with ducked bass, then repeats a beat

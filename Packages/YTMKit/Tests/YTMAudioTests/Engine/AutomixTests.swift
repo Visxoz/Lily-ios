@@ -292,7 +292,7 @@ func voices(_ last: Double, _ first: Double) -> Automix.Voices {
 
 private let styles: [Automix.Style] = [
     .crossfade, .blend(trade: nil), .blend(trade: (2_000, 500)), .sweep(skew: false), .sweep(skew: true), .echo(beat: 1_100), .fade(.linear),
-    .fade(.smooth),
+    .fade(.smooth), .drop(at: 1_200, rise: 600), .drop(at: 0, rise: 0),
 ]
 
 struct AutomixTests {
@@ -377,7 +377,7 @@ struct AutomixTests {
     }
 
     /// Mono sine wave at `hz` over `frames`, shifted by `phase` radians and scaled by `amplitude`
-    private func tone(_ hz: Float, frames: Int, rate: Double = Fixtures.rate, phase: Float = 0, amplitude: Float = 1) -> [Float] {
+    func tone(_ hz: Float, frames: Int, rate: Double = Fixtures.rate, phase: Float = 0, amplitude: Float = 1) -> [Float] {
         var out = [Float](repeating: 0, count: frames)
         let rateFloat = Float(rate)
         Fixtures.each(0..<frames) { i in
@@ -398,7 +398,7 @@ struct AutomixTests {
     }
 
     /// RMS amplitude scaled to sine peak over one cycle centred on `centre`, divided by the fade curve
-    private func envelope(_ samples: [Float], hz: Float, at centre: Int, gain: (Int) -> Float) -> Float {
+    func envelope(_ samples: [Float], hz: Float, at centre: Int, gain: (Int) -> Float) -> Float {
         let width = max(Int(Fixtures.rate / Double(hz)), 48)
         let start = max(centre - width / 2, 0)
         let end = min(start + width, samples.count)
@@ -411,7 +411,7 @@ struct AutomixTests {
     }
 
     /// Left channel mixed from mono `incoming` and `outgoing` under `style`
-    private func mixedLeft(_ incoming: [Float], _ outgoing: [Float], style: Automix.Style, rate: Double = Fixtures.rate) -> [Float] {
+    func mixedLeft(_ incoming: [Float], _ outgoing: [Float], style: Automix.Style, rate: Double = Fixtures.rate) -> [Float] {
         Automix.Mixer(frames: incoming.count, style: style, rate: rate)
             .mixed(StereoBuffer(incoming), StereoBuffer(outgoing)).left
     }

@@ -234,6 +234,8 @@ struct AutomixLandingTests {
     @Test func comparesPickupLevelsOnlyWithMeasuredReferencesAndEnoughVocalRoom() throws {
         var tail = try window(fade: 6)
         var intro = try window(words: [0..<2])
+        // With no beat to drop on, the fade is placed by level
+        tail.beats = nil
         tail.energy = Data(repeating: 200, count: 96) + Data((0..<24).map { UInt8(198 - 4 * $0) })
         intro.energy = Data(repeating: 196, count: 120)
         let voice = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
@@ -260,6 +262,7 @@ struct AutomixLandingTests {
 
     @Test func trimsHalfASecondOfSilenceForAnImmediateButUnconfirmedOpening() throws {
         var tail = try window(fade: 1)
+        tail.beats = nil
         tail.energy = Data(repeating: 200, count: 117) + Data([152, 100, 90])
         let intro = try window(words: [0..<0.2])
         let tight = Automix.Voices(last: rate, first: 0, quietTail: rate)
@@ -349,15 +352,18 @@ struct AutomixLandingTests {
         let mix = plan(tail, intro, voices: clear)
         #expect(mix.frames == Int(9 * rate))
         #expect(mix.start + mix.frames == tail.frames)
-        #expect(plan(tail, intro, voices: Automix.Voices(last: 3 * rate, quietTail: 3 * rate)).frames == Int(6 * rate))
+        // Otherwise no further than a blend aims for anyway
+        let aim = Int(Automix.blendSeconds * rate)
+        #expect(plan(tail, intro, voices: Automix.Voices(last: 3 * rate, quietTail: 3 * rate)).frames == aim)
         let tight = Automix.Voices(last: 2 * rate, first: 10 * rate, quietTail: 2 * rate)
-        #expect(plan(tail, intro, voices: tight).frames == Int(6 * rate))
+        #expect(plan(tail, intro, voices: tight).frames == aim)
         #expect(Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(6 * rate), voices: clear).frames == Int(6 * rate))
     }
 
     @Test func skipsOnlyTheUninterruptedQuietPartOfAFadeBeforeAnImmediateVocal() throws {
         var tail = try window(fade: 2)
         var intro = try window(words: [0..<3])
+        tail.beats = nil
         intro.beats = nil
         let voice = Automix.Voices(last: 2.5 * rate, first: 0, quietTail: 2.5 * rate)
         tail.energy = Data(repeating: 200, count: 112) + Data(repeating: 100, count: 8)
@@ -377,12 +383,17 @@ struct AutomixLandingTests {
         func choose(room: Double = 30) -> Automix.Mix {
             Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(room * rate), voices: voices)
         }
+        // Dropped whole on the downbeat where the fade is under way, the rest of it washed rather than skipped
+        let drop = choose()
+        if case .drop(at: 0, rise: 0) = drop.style {} else { Issue.record("The opening must land whole, \(drop)") }
+        #expect(drop.start == Int(22 * rate) && drop.start + drop.frames == tail.frames)
+        #expect(choose(room: 4).start == Int(26 * rate))
+        // With no beat to land on, the short fade where the outgoing has gone quiet
+        tail.beats = nil
         let mix = choose()
         #expect(mix.frames == Int(0.3 * rate))
         #expect(mix.start + mix.frames == Int(20 * rate))
         if case .fade(.equalPower) = mix.style {} else { Issue.record("The opening must be unfiltered") }
-        #expect(choose(room: 4).start == Int(26 * rate))
-        tail.beats = nil
         tail.energy?[118] = 200
         let accent = choose()
         #expect(accent.start + accent.frames == tail.frames)
@@ -392,6 +403,7 @@ struct AutomixLandingTests {
     @Test func coversAShortDecayBeforeAVocalButKeepsASingleQuietCell() throws {
         let intro = try window(words: [0..<2])
         var tail = try window(fade: 1)
+        tail.beats = nil
         let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
         tail.energy = Data(repeating: 200, count: 117) + Data([136, 120, 104])
         let mix = plan(tail, intro, voices: voices)
@@ -406,6 +418,12 @@ struct AutomixLandingTests {
         tail.energy = Data(repeating: 200, count: 96) + Data(repeating: 130, count: 24)
         let intro = try window(words: [0..<2])
         let voices = Automix.Voices(Sung(), tail: tail, intro: intro, tailEnd: 30, introStart: 0, rate: rate)
+        // Dropped whole on the downbeat the last line ends on, the rest of the fade washed under it
+        let drop = plan(tail, intro, voices: voices)
+        if case .drop(at: 0, rise: 0) = drop.style {} else { Issue.record("The opening must land whole, \(drop)") }
+        #expect(drop.start == Int(28 * rate) && drop.start + drop.frames == tail.frames)
+        // With no beat to land on, the short fade from there
+        tail.beats = nil
         let mix = plan(tail, intro, voices: voices)
         #expect(mix.start == Int(28 * rate))
         #expect(mix.frames == Int(3 * rate / MusicCues.ticks))
@@ -421,6 +439,7 @@ struct AutomixLandingTests {
 
     @Test func protectsOpeningLyricsAndPartialScansWithoutTrimmingAnUnknownEnding() throws {
         var tail = try window(fade: 8)
+        tail.beats = nil
         tail.cues = nil
         tail.voice = nil
         tail.energy = Data(repeating: 200, count: 92) + Data(repeating: 80, count: 28)

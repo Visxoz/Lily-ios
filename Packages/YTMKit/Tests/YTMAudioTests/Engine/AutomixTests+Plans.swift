@@ -134,19 +134,19 @@ extension AutomixTests {
 
     @Test func blendsOverAQuietIntro() {
         let tail = loudNoise(20)
-        // Up to loud only in the intro's last half second, too
+        // Up to loud only in the intro's last half second, too, and never under the aim of two that hold
         for (quiet, intro) in [(7.0, buildNoise7Meter.analysis()), (11.5, analysed(noise(12) { $0 < 11.5 ? 0.1 : 1 }))] {
             let mix = plan(tail, intro)
-            #expect(abs(seconds(Double(mix.frames)) - quiet) < 0.4, "\(mix)")
+            #expect(abs(seconds(Double(mix.frames)) - max(quiet, Automix.blendSeconds)) < 0.4, "\(mix)")
         }
         // A 30 s intro loud only from 20 s, past any unsynced blend, is blended as its quiet 12 s alone
         let late = plan(tail, analysed(noise(30) { $0 < 20 ? 0.1 : 1 }))
-        #expect(seconds(Double(late.frames)) == Automix.minSeconds, "\(late)")
+        #expect(seconds(Double(late.frames)) == Automix.blendSeconds, "\(late)")
     }
 
-    @Test func blendsHardEndsBrieflyAndNeverPastHalfAShortTail() {
+    @Test func blendsHardEndsOverTheAimAndNeverPastHalfAShortTail() {
         let loud = loudNoise(20)
-        #expect(seconds(Double(plan(loud, loudNoise(12)).frames)) == Automix.minSeconds)
+        #expect(seconds(Double(plan(loud, loudNoise(12)).frames)) == Automix.blendSeconds)
         let short = loudNoise(2)
         #expect(plan(short, loud).frames == 48_000)
     }
@@ -177,7 +177,9 @@ extension AutomixTests {
         // 40 dB over 30 s, which the music's own swell slows to under 1 dB in some seconds
         let music = mixed([kicks(124, 24) { _ in 0.6 }, saw(41.2, 24, 0.25), noise(24) { _ in 0.2 }])
         let faded = shaped(music) { pow(10, Float(-2 * $0 / 30)) }
-        #expect(blendSeconds(faded) == Automix.maxSeconds)
+        // The longest, less what lands the incoming on one of its bars
+        let length = blendSeconds(faded)
+        #expect(length > Automix.maxSeconds - 4 * 60 / 124.0 && length <= Automix.maxSeconds, "\(length) s")
     }
 
     @Test func blendsOverAFadeIntoHiss() {
@@ -192,24 +194,26 @@ extension AutomixTests {
     }
 
     @Test func leavesASofterSectionHeldToTheEndAlone() {
-        // Applause 12 dB under the music, to the end
-        #expect(blendSeconds(noise(24) { $0 < 10 ? 1 : 0.25 }) == Automix.minSeconds)
+        // Applause 12 dB under the music, to the end, so blended as any end that holds
+        #expect(blendSeconds(noise(24) { $0 < 10 ? 1 : 0.25 }) == Automix.blendSeconds)
     }
 
     @Test func blendsOnlyOverTheFadeOfMusicThatSwells() {
         // Faded 40 dB over the last 3 s
-        let length = blendSeconds(
-            noise(20) { t in
-                let exponent = -2 * Float(max(t - 17, 0) / 3)
-                return bars(t) * pow(10, exponent)
-            }
+        let length = seconds(
+            analysed(
+                noise(20) { t in
+                    let exponent = -2 * Float(max(t - 17, 0) / 3)
+                    return bars(t) * pow(10, exponent)
+                }
+            ).outro
         )
         #expect(length <= 6, "\(length) s")
     }
 
     @Test func leavesMusicThatSwellsAndStopsAlone() {
         // No 5 s hold
-        #expect(blendSeconds(noise(20, bars)) == Automix.minSeconds)
+        #expect(blendSeconds(noise(20, bars)) == Automix.blendSeconds)
     }
 
     @Test func blendsOverAFadeOutOfAQuieterSection() {
@@ -235,13 +239,13 @@ extension AutomixTests {
                     return 0.4 * pow(10, exponent)
                 }
             )
-            #expect(length == Automix.minSeconds, "rung out over \(ring) s")
+            #expect(length == Automix.blendSeconds, "rung out over \(ring) s")
         }
     }
 
     @Test func blendsOverAFadeLinearInAmplitude() {
         // Over 10 s, its first 4 s losing only 3 dB, which holds as the music
-        let length = blendSeconds(noise(20) { 1 - max(Float($0) - 10, 0) / 10 })
+        let length = seconds(analysed(noise(20) { 1 - max(Float($0) - 10, 0) / 10 }).outro)
         #expect((6.0...7.0).contains(length), "\(length) s")
     }
 
@@ -257,8 +261,9 @@ extension AutomixTests {
         #expect(seconds(Double(mix.frames)) == 2.5, "\(mix)")
     }
 
-    @Test func leavesAGapPastTheCapUnsynced() {
-        // 26 percent apart, an item that stops is echoed out over its last four beats, one that fades swept across
+    @Test func handsAGapPastTheCapOverOnTheBeat() {
+        // 26 percent apart, an item that stops is echoed out over its last four beats, one that fades takes the
+        // incoming's first click on one of its own
         let intro = analysed(clicks(95.2, from: 0.37, for: 30))
         let hard = clicks(120, from: 0.21, for: 34)
         let tail = analysed(hard)
@@ -271,7 +276,16 @@ extension AutomixTests {
         #expect(mix.decks == nil && mix.start == tail.frames - mix.frames)
         #expect((3.0...4.0).contains(Double(mix.frames) / Double(beat)))
         let faded = plan(analysed(shaped(hard, lateFade)), intro)
-        #expect(isSwept(faded, skew: false) && faded.decks == nil, "\(faded)")
+        guard case .drop(let at, let rise) = faded.style else {
+            Issue.record("\(faded)")
+            return
+        }
+        // Neither stretched, nothing of the outgoing skipped, and both clicks where they really are
+        #expect(faded.decks == nil && faded.start + faded.frames == tail.frames && rise == at, "\(faded)")
+        #expect(offGrid(seconds(Double(faded.start + at)), 0.21, 0.5) < 0.003, "\(faded)")
+        #expect(offGrid(seconds(Double(at)), 0.37, 60 / 95.2) < 0.003, "\(faded)")
+        // Washed from where the fade is 9 dB down, 2.25 s into its 10
+        #expect((7.0...10.0).contains(seconds(Double(faded.frames - at))), "\(faded)")
     }
 
     @Test func foldsDoubleTimeOntoTheBeat() {

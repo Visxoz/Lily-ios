@@ -113,10 +113,10 @@ enum Automix {
         var loudDB: Float?
         /// Frames the item fades out over, from an end `fadedDB` under its loud level back to where its level last
         /// held or last swelled, 0 for an ending that stops or holds a softer level to the end
-        fileprivate let outro: Double
+        let outro: Double
         /// Frames before the item first sounds near the loudest of its first `shortIntroSeconds`, as before the windows
         /// grew, so a build later than an unsynced blend runs is not waited for
-        fileprivate let build: Double
+        let build: Double
         /// Its last second comes near its loud level
         fileprivate let endsLoud: Bool
 
@@ -193,7 +193,7 @@ enum Automix {
 
         /// An echo out over the last whole beats, up to `echoBeats`, and the beat, in frames, only for an item that
         /// ends hard, with no fade-out and its last second near loud
-        fileprivate func echo(longest: Double, rate: Double) -> (length: Double, beat: Double)? {
+        func echo(longest: Double, rate: Double) -> (length: Double, beat: Double)? {
             guard rate > 0, rate.isFinite, outro == 0, endsLoud, let beats,
                   Automix.sanePeriod(rate: rate).contains(beats.period) else { return nil }
             let end = Double(frames)
@@ -203,6 +203,9 @@ enum Automix {
             // At least the dry first beat and one repeat, shorter cuts off with no echo
             return length >= 2 * beats.period && length <= longest ? (length, beats.period) : nil
         }
+
+        /// How much of its end lies `fadedDB` or more under its loud level, in frames
+        var fadedEnd: Double { quietEdge(below: -Double(fadedDB)) }
     }
 
     /// Measures each hop's energy as frames are decoded, so no samples are kept
@@ -425,6 +428,9 @@ enum Automix {
         case sweep(skew: Bool)
         /// The outgoing item's last beats replaced by echoes of the first, `beat` frames apart, under the incoming
         case echo(beat: Int)
+        /// The incoming item rises over its first `rise` frames with its bass held back, lands whole on frame `at`
+        /// and takes the bass there, the outgoing low-passed away from it
+        case drop(at: Int, rise: Int)
         /// A plain crossfade along this curve, for skips, fallbacks and the crossfade setting
         case fade(FadeCurve)
 
@@ -459,7 +465,7 @@ enum Automix {
     }
 
     /// Blends on one beat clock where both have beats within `maxGap`, as they are where their tempi agree, else
-    /// over the outgoing's fade-out or the incoming's build within `room` frames, echoed out, swept or blended
+    /// hands over within `room` frames, echoed out, dropped on the outgoing's beat, swept or blended
     static func plan(tail: Analysis, intro: Analysis, rate: Double, room: Int, voices: Voices, gainRatio: Float = 1) -> Mix {
         let heard: Harmony = if !voices.pickup, let outTone = tail.tone, let inTone = intro.tone {
             harmony(out: outTone.key, next: inTone.key)
@@ -489,65 +495,7 @@ enum Automix {
             let trade = bassTrade(synced.trade, tail: tail, intro: intro, start: start, frames: frames, rate: rate, decks: decks)
             style = .blend(trade: trade)
         } else {
-            let shortest = min(minSeconds * rate, longest)
-            let sung = voices.longest(rate: rate) ?? .infinity
-            let after = voices.quietTail ?? .infinity
-            let before = voices.firstSung ?? .infinity
-            let length: Double
-            if !voices.pickup, let (found, beat) = tail.echo(longest: min(longest, sung, after), rate: rate) {
-                (length, style) = (found, .echo(beat: Int(beat.rounded())))
-            } else if voices.pickup || (after.isFinite && sung < shortest && min(after, before) < shortest * Double(1 - skew)) {
-                // An equal-power fade reaches half gain one third of the way in. Keep the first sung tick audible.
-                let opening = voices.pickup ? 3 * rate / MusicCues.ticks : before
-                length = min(shortest, max(PlaybackEngine.fadeInSeconds * rate, min(after, opening)))
-                // A small swell in a quiet decay can shorten the measured fade. Never skip a later accent or an unknown ending.
-                let trim = voices.pickup ? tail.outro + min(tail.outro / 2, 3 * rate) : min(tail.outro, 3 * rate)
-                let limit = max(min((voices.quietTail ?? 0) - length, trim, longest - length), 0)
-                var advance = 0.0
-                if limit > 0 {
-                    let interval = tail.energyInterval
-                    let tailQuiet = tail.quietEdge(below: voices.pickup ? -25 : -30)
-                    // Two silent cells after an accent aren't a fade, so look one cell further back for a falling release.
-                    let decaying = !voices.pickup && before <= rate / MusicCues.ticks && intro.build <= shortest
-                        && tailQuiet < rate && tail.quietEdge(below: -Double(fadedDB)) >= 3 * interval
-                    let minimum = voices.pickup || decaying ? 2 * interval : rate
-                    if tailQuiet >= minimum { advance = min(limit, tailQuiet) }
-                    if voices.pickup, length == opening, limit > advance, limit >= minimum {
-                        // The fade meter resolves whole seconds, so only cross its boundary into a sustained quiet release.
-                        let admissible = min(limit, tail.outro + rate, max(tail.outro, tail.quietEdge(below: -12)))
-                        advance = tail.pickupAdvance(into: intro, rate: rate, gainRatio: gainRatio, quiet: advance, limit: admissible)
-                    }
-                }
-                let from = tail.frames - Int(length + advance)
-                return Mix(frames: Int(length), start: from, decks: nil, style: .crossfade)
-            } else if shortest <= sung {
-                let beatless = tail.beats == nil || intro.beats == nil
-                // A beaten sweep runs over two bars up to 8 s rather than collapsing to 3 s when neither fades nor builds
-                let sweepAim = beatless || heard == .detuned ? 0 : min(2 * barBeats * (tail.beats?.period ?? 0), 8 * rate)
-                // Detuned keys are heard together as briefly as still lands, though a fade out is kept
-                let target = min(max(tail.outro, heard == .detuned ? 0 : intro.build, sweepAim, shortest), longest, sung)
-                length = overlap(
-                    target: target, limit: heard == .detuned ? target : min(longest, sung),
-                    tail: tail, intro: intro, voices: voices, rate: rate
-                )
-                if beatless {
-                    // Only swap bass on an unsynced blend when both windows carry local bass cues.
-                    let localBass = tail.bass && intro.bass
-                        && (tail.cues?.detail ?? .singing) > .singing && (intro.cues?.detail ?? .singing) > .singing
-                    let swap = localBass ? bassTrade(
-                        trade(intro, length, rate), tail: tail, intro: intro, start: tail.frames - Int(length), frames: Int(length), rate: rate, decks: nil
-                    ) : nil
-                    style = .blend(trade: swap)
-                } else {
-                    style = .sweep(skew: false)
-                }
-            } else {
-                // Even the narrow centre of a skewed sweep must fit between the singers.
-                length = min(shortest, max(PlaybackEngine.fadeInSeconds * rate, sung))
-                style = .sweep(skew: true)
-            }
-            (frames, decks) = (Int(length), nil)
-            start = tail.frames - frames
+            return handover(tail: tail, intro: intro, rate: rate, voices: voices, heard: heard, longest: longest, gainRatio: gainRatio)
         }
         return Mix(frames: frames, start: start, decks: decks, style: style)
     }
@@ -838,7 +786,7 @@ enum Automix {
     }
 
     /// The bass trade over half a beat, ending on the incoming item's bar line nearest midway, or its beat
-    private static func trade(_ intro: Analysis, _ length: Double, _ rate: Double) -> (at: Int, length: Int) {
+    static func trade(_ intro: Analysis, _ length: Double, _ rate: Double) -> (at: Int, length: Int) {
         guard rate > 0, rate.isFinite, let beats = intro.beats, sanePeriod(rate: rate).contains(beats.period) else {
             let tradeLength = tradeSeconds * rate
             return trade(ending: (length + tradeLength) / 2, over: tradeLength, frames: length)
@@ -861,7 +809,7 @@ enum Automix {
         frames < seconds * rate ? frames / 2 : .infinity
     }
 
-    private static func sanePeriod(rate: Double) -> ClosedRange<Double> {
+    static func sanePeriod(rate: Double) -> ClosedRange<Double> {
         (60 * rate / 600)...(60 * rate / 15)
     }
 

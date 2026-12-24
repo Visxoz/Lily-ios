@@ -105,23 +105,23 @@ struct PlaybackEngineTests {
         #expect(playback.events == [.buffering(true), .started(id: "one"), .buffering(false), .advanced(id: "two"), .finished])
     }
 
-    @Test func automixesHardEndsOverTheShortestBlend() async throws {
-        // Steady noise neither fades out nor builds, and has no beat.
+    @Test func automixesHardEndsOverTheBeatlessAim() async throws {
+        // Steady noise neither fades out nor builds, and has no beat. Both long enough that neither is halved.
         let files = [
-            "one": try Fixtures.opusWebM(Fixtures.noise(frames: 480_000, seed: 1)),
-            "two": try Fixtures.opusWebM(Fixtures.noise(frames: 384_000, seed: 2)),
+            "one": try Fixtures.opusWebM(Fixtures.noise(frames: 1_008_000, seed: 1)),
+            "two": try Fixtures.opusWebM(Fixtures.noise(frames: 672_000, seed: 2)),
         ]
         let playback = OfflinePlayback(files: files)
         let one = try AudioItem.fixture("one", in: files)
         let two = try AudioItem.fixture("two", in: files, loudnessDB: -6)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .automix, session: 1) }
-        let output = await playback.heard(seconds: 16)
+        let output = await playback.heard(seconds: 27)
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
         let end = (outgoing.lastIndex { abs($0) >= Crossfade.silence } ?? 0) + 1
         let lead = incoming.leadingSound
-        let length = Int(Automix.minSeconds * Fixtures.rate)
+        let length = Int(Automix.blendSeconds * Fixtures.rate)
         expectSame(output[480..<end - length], outgoing[480...], "the first item up to the blend")
         let after = incoming[(lead + length)...].map { $0 * pow(10, Float(-6) / 20) }
         expectSame(output[end..<end + 48_000], after[...], "then the second, its bass back whole")
