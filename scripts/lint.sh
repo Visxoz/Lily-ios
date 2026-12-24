@@ -37,6 +37,10 @@ problems=$(
           ((., .substitutions[]?) | .variations.plural // empty | keys | join(" ")
             | select(. != $forms[$lang]) | "has \($lang) plural forms \(.)"))
     | "\(input_filename): \($key) \(.)"' App/*.xcstrings
+  # AltStore shows the permissions its source lists, so they must be the ones the app asks for
+  comm -3 <(grep -oE 'NS[A-Za-z]+UsageDescription' App/Info.plist | sort -u) \
+    <(jq -r '.apps[].appPermissions.privacy | keys[]' docs/source.json | sort -u) |
+    sed 's|^[[:space:]]*|docs/source.json and App/Info.plist disagree on |'
 )
 
 for script in scripts/*.sh; do zsh --no-exec $script; done
