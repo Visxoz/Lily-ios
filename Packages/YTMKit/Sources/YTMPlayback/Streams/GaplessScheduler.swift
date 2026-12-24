@@ -182,9 +182,14 @@ extension PlayerController {
     /// Keeps the stream for later; the next tick queues the song again, with the settings as they are then.
     func dropQueuedNext() {
         queueing?.cancel()
-        guard gapless.queued != nil else { return gapless.forget() }
+        // With nothing queued the engine may still be reading the song's end for an Automix that no longer follows
+        guard gapless.queued != nil || !isAutomixing(to: queue.peekNext(repeat: repeatMode)) else { return gapless.forget() }
         gapless.unqueue(into: &prefetcher)
-        // Told Automix still follows, the engine keeps what it has heard of the playing song's end
+        clearEngineNext()
+    }
+
+    /// Told Automix still follows, the engine keeps what it has heard of the playing song's end
+    func clearEngineNext() {
         audio.setNext(nil, isAutomixing(to: queue.peekNext(repeat: repeatMode)) ? .automix : .gapless, sung: Sung())
     }
 

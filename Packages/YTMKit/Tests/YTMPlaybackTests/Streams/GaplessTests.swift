@@ -98,6 +98,21 @@ struct GaplessTests {
         #expect(rig.audio.next == nil && rig.audio.nextTransition == .gapless, "nothing follows, so the analysis under way is dropped")
     }
 
+    @Test @MainActor func theEngineHearsWhetherAutomixFollowsHoweverTheNextSongWasDropped() async {
+        let rig = await started()
+        rig.settings.value.automix = true
+        rig.player.apply(rig.settings.value)
+        await rig.play(songs("a", "b"))
+        await rig.tick(at: 150)
+        #expect(rig.audio.next?.id.hasPrefix("b#") == true && rig.audio.nextTransition == .automix)
+        rig.settings.value.quality = .low
+        rig.player.apply(rig.settings.value)
+        #expect(rig.audio.next == nil && rig.audio.nextTransition == .automix, "the old quality's stream goes, the analysis stays")
+        rig.settings.value.automix = false
+        rig.player.apply(rig.settings.value)
+        #expect(rig.audio.nextTransition == .gapless, "told with nothing queued too, or the song's end is read for no mix")
+    }
+
     @Test func runsAnAlbumInOrderStraightOnWhateverIsSet() {
         let scheduler = GaplessScheduler()
         func plan(at position: Double) -> (stale: Bool, due: (id: String, transition: Transition)?) {

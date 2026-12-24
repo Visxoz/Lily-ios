@@ -151,7 +151,7 @@ extension PlayerController {
         prefetcher.dropLossless()
         guard gapless.queued?.prefetched.stream.isLossless == true else { return }
         gapless.forget()
-        audio.setNext(nil, .gapless, sung: Sung())
+        clearEngineNext()
         queueWhileStalled()
     }
 
@@ -160,7 +160,7 @@ extension PlayerController {
         queueing?.cancel()
         prefetcher.clear()
         gapless.forget()
-        audio.setNext(nil, .gapless, sung: Sung())
+        clearEngineNext()
         queueWhileStalled()
     }
 
