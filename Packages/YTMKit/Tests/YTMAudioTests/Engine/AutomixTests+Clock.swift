@@ -2,7 +2,7 @@ import Testing
 @testable import YTMAudio
 
 /// Into slower and faster tempi up to the widest gap met, and the same
-private let tempi = [96.0, 117, 120, 124, 150]
+private let tempi = [92.4, 117, 120, 124, 156]
 
 /// 120 BPM into `bpm` over E4 R2 X2, the incoming's pickup 0.3 of a beat
 private func clock(into bpm: Double) -> Automix.TempoClock {
@@ -25,8 +25,8 @@ extension AutomixTests {
         for frame in [clock.rampStart, clock.rampEnd] {
             #expect(abs(clock.period(at: frame.nextDown) - clock.period(at: frame.nextUp)) < 1e-6, "\(bpm) at \(frame)")
         }
-        // Frames per beat as the period says, through the ramp too
-        let h = 1e-3
+        // Frames per beat as the period says, through the ramp too, its ends bending more the wider the gap
+        let h = 1e-4
         for beats in stride(from: 0.0, through: clock.end, by: 0.5) {
             let slope = (clock.frame(at: beats + h) - clock.frame(at: beats - h)) / (2 * h)
             #expect(abs(slope / clock.period(at: clock.frame(at: beats)) - 1) < 1e-5, "\(bpm) at beat \(beats)")

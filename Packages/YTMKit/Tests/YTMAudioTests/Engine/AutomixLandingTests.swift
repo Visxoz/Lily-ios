@@ -117,8 +117,8 @@ struct AutomixLandingTests {
         }
         #expect(try fits(117, 127, room: 10))
         #expect(try !fits(117, 127.001, room: 10))
-        #expect(try fits(108, 135, room: 30))
-        #expect(try !fits(108, 135.001, room: 30))
+        #expect(try fits(100, 130, room: 30))
+        #expect(try !fits(100, 130.001, room: 30))
     }
 
     @Test func findsAShorterPhraseWhenTheFourBarRampIsTooSteep() throws {

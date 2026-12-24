@@ -262,9 +262,9 @@ extension AutomixTests {
     }
 
     @Test func handsAGapPastTheCapOverOnTheBeat() {
-        // 26 percent apart, an item that stops is echoed out over its last four beats, one that fades takes the
+        // 31 percent apart, an item that stops is echoed out over its last four beats, one that fades takes the
         // incoming's first click on one of its own
-        let intro = analysed(clicks(95.2, from: 0.37, for: 30))
+        let intro = analysed(clicks(91.6, from: 0.37, for: 30))
         let hard = clicks(120, from: 0.21, for: 34)
         let tail = analysed(hard)
         let mix = plan(tail, intro)
@@ -283,7 +283,7 @@ extension AutomixTests {
         // Neither stretched, nothing of the outgoing skipped, and both clicks where they really are
         #expect(faded.decks == nil && faded.start + faded.frames == tail.frames && rise == at, "\(faded)")
         #expect(offGrid(seconds(Double(faded.start + at)), 0.21, 0.5) < 0.003, "\(faded)")
-        #expect(offGrid(seconds(Double(at)), 0.37, 60 / 95.2) < 0.003, "\(faded)")
+        #expect(offGrid(seconds(Double(at)), 0.37, 60 / 91.6) < 0.003, "\(faded)")
         // Washed from where the fade is 9 dB down, 2.25 s into its 10
         #expect((7.0...10.0).contains(seconds(Double(faded.frames - at))), "\(faded)")
     }
@@ -390,8 +390,8 @@ extension AutomixTests {
         // 123.1 into 107.7 with the singing unknown fits no 4 bars, so the 8 holding the steeper ramp, not an echo out
         let (unsung, unsungNext) = kicked(123.1, 107.7)
         #expect(synced(unsung, unsungNext).map { sizes($0.layout) } == [1, 6, 1])
-        // 123.1 into 97.8 lies past the cap
-        let (out, next) = kicked(123.1, 97.8)
+        // 123.1 into 93.9 lies past the cap
+        let (out, next) = kicked(123.1, 93.9)
         let (slowest, from) = (try #require(next.beats), try #require(out.beats))
         #expect(slowest.period / from.period > 1 + Automix.maxGap, "heard \(slowest) after \(from)")
         #expect(synced(out, next, voices: voices(30, 30)) == nil && plan(out, next).decks == nil)
@@ -777,7 +777,7 @@ extension AutomixTests {
         let build48 = Automix.plan(tail: hard.scaled(by: ratio), intro: build.scaled(by: ratio), rate: dstRate, room: .max, voices: Automix.Voices())
         #expect(Double(build48.frames) / dstRate > 6 && abs(Double(build48.frames) / dstRate - Double(build44.frames) / srcRate) < 0.01)
         // Hard ending stays eligible for echo out at the scaled beat period
-        let distant = Automix.plan(tail: dst, intro: loudNoise(30, seed: steadyBeats(95.2)), rate: dstRate, room: .max, voices: Automix.Voices())
+        let distant = Automix.plan(tail: dst, intro: loudNoise(30, seed: steadyBeats(91.6)), rate: dstRate, room: .max, voices: Automix.Voices())
         guard case .echo(let beat) = distant.style else {
             Issue.record("expected echo out, got \(distant)")
             return

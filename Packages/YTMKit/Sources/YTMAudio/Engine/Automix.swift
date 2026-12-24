@@ -32,8 +32,8 @@ enum Automix {
     private static let fadedDB: Float = 20
     /// The furthest the two items' beats may drift apart over a blend played as they are, in beats
     private static let maxDrift = 0.1
-    /// The widest folded tempo gap met on the clock, as a ratio less 1, within the stretch's 30 percent
-    static let maxGap = 0.25
+    /// The widest folded tempo gap met on the clock, as a ratio less 1, the stretch's own 30 percent
+    static let maxGap = 0.3
     /// Synced blends are whole phrases of these many bars, longest first
     private static let phrases = [16, 8, 4]
     /// Bars of the clock before the ramp and after it, at most
@@ -510,9 +510,8 @@ enum Automix {
         let sane = sanePeriod(rate: rate)
         guard sane.contains(po), sane.contains(next.period) else { return nil }
         let pi = fold(next.period, to: po)
-        // Resampling and converting periods back to BPM can round an exact limit up by a few ULPs.
-        let ratio = max(po / pi, pi / po)
-        guard ratio <= 1 + maxGap + 4 * ratio.ulp else { return nil }
+        // No slack past the limit, as the stretch refuses any speed over it
+        guard max(po / pi, pi / po) <= 1 + maxGap else { return nil }
         let span = spanSeconds * rate
         let outSpan = half(end, tailSeconds, rate)
         let inSpan = min(span, Double(intro.frames), half(Double(intro.frames), introSeconds, rate))

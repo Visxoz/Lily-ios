@@ -287,7 +287,7 @@ struct StretchTests {
     }
 
     // Half a second apart once the speed is held, then close onsets at the ends allowed, then all through a slow ramp
-    @Test(arguments: [(24_000, 0.94, 6_000.0), (24_000, 1.06, 6_000), (24_000, 1.12, 6_000), (5_600, 0.8, 6_000), (5_600, 1.25, 6_000), (5_600, 0.8, 120_000), (5_600, 1.25, 120_000)])
+    @Test(arguments: [(24_000, 0.94, 6_000.0), (24_000, 1.06, 6_000), (24_000, 1.12, 6_000), (5_600, 0.8, 6_000), (5_600, 1.25, 6_000), (5_600, 0.77, 120_000), (5_600, 1.3, 120_000)])
     func keepsEachClickSingleAndOnTime(gap: Int, speed: Double, ramp: Double) throws {
         var left = Self.clickBed
         let clicks = Array(stride(from: 12_000, to: 132_000, by: gap))
@@ -296,7 +296,7 @@ struct StretchTests {
         try expectSingleAndOnTime(try stretch((left, left), curve).left, clicks: clicks, curve: curve)
     }
 
-    @Test(arguments: [0.8, 1.25])
+    @Test(arguments: [0.77, 1.3])
     func handlesCloseOnsetLocksWithoutAliasing(speed: Double) throws {
         // 16th-note drum roll at 2,800 frames over a harmonic bed, forcing forward past half-window and backward lock jumps
         var left = Self.rollBed
