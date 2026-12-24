@@ -36,16 +36,9 @@ enum Captions {
         starts.reserveCapacity(events.count)
         for event in events {
             guard let ms = event["tStartMs"].double else { continue }
-            let segs = event["segs"].elements
-            let text: String
-            if segs.count == 1 {
-                text = segs[0]["utf8"].string ?? ""
-            } else {
-                var joined = ""
-                for seg in segs {
-                    if let part = seg["utf8"].string { joined += part }
-                }
-                text = joined
+            var text = ""
+            for seg in event["segs"].elements {
+                if let part = seg["utf8"].string { text += part }
             }
             guard !text.isEmpty else { continue }
             let flat = text.unicodeScalars.contains(where: isNewlineScalar)

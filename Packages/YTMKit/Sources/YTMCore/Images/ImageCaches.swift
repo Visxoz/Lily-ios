@@ -191,19 +191,8 @@ extension ImagePipeline {
             default: return .invalid
             }
             let year = yHi * 100 + yLo
-            let isLeap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-            let maxDay = switch month {
-            case 2: isLeap ? 29 : 28
-            case 4, 6, 9, 11: 30
-            default: 31
-            }
-            guard day >= 1, day <= maxDay else { return .invalid }
-            let y = month <= 2 ? year - 1 : year
-            let era = (y >= 0 ? y : y - 399) / 400
-            let yoe = y - era * 400
-            let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
-            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-            let days = era * 146_097 + doe - 719_468
+            guard day >= 1, day <= ReplayStats.DayEpoch.daysInMonth(year: year, month: month) else { return .invalid }
+            let days = ReplayStats.DayEpoch.civilDays(year: year, month: month, day: day)
             return .parsed(Date(timeIntervalSince1970: Double(days * 86_400 + hour * 3_600 + minute * 60 + second)))
         }
     }

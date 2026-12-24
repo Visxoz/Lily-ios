@@ -120,7 +120,7 @@ struct JSON: @unchecked Sendable {
         return nil
     }
 
-    /// The first of two keys that is present, avoiding variadic array allocation
+    /// The first of two keys that is present.
     func first(_ first: String, _ second: String) -> JSON {
         guard let dict = raw as? NSDictionary else { return .missing }
         if let v1 = dict.object(forKey: first), !(v1 is NSNull) { return JSON(v1) }
@@ -128,30 +128,12 @@ struct JSON: @unchecked Sendable {
         return .missing
     }
 
-    /// The first of several keys that is present.
-    func first(_ keys: String...) -> JSON {
-        guard let dict = raw as? NSDictionary else { return .missing }
-        for key in keys {
-            if let value = dict.object(forKey: key), !(value is NSNull) { return JSON(value) }
-        }
-        return .missing
-    }
-
     /// Whether `key` is set anywhere within, at any depth.
     func contains(key: String) -> Bool {
         if let dict = raw as? NSDictionary {
-            if dict.object(forKey: key) != nil { return true }
-            for (_, value) in dict where JSON(value).contains(key: key) {
-                return true
-            }
-            return false
+            return dict.object(forKey: key) != nil || dict.contains { JSON($0.value).contains(key: key) }
         }
-        if let list = raw as? NSArray {
-            for i in 0..<list.count where JSON(list.object(at: i)).contains(key: key) {
-                return true
-            }
-        }
-        return false
+        return elements.contains { $0.contains(key: key) }
     }
 }
 
@@ -179,45 +161,20 @@ extension JSON {
 extension Data {
     /// Base64url, padded or not, which `init(base64Encoded:)` can't read.
     init?(base64URLEncoded text: some StringProtocol) {
-        let utf8 = text.utf8
-        let padding = (4 - utf8.count % 4) % 4
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(utf8.count + padding)
-        for byte in utf8 {
-            switch byte {
-            case UInt8(ascii: "-"): bytes.append(UInt8(ascii: "+"))
-            case UInt8(ascii: "_"): bytes.append(UInt8(ascii: "/"))
-            default: bytes.append(byte)
-            }
-        }
-        for _ in 0..<padding { bytes.append(UInt8(ascii: "=")) }
-        self.init(base64Encoded: Data(bytes))
+        let base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        self.init(base64Encoded: base64 + String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4))
     }
 
     /// Base64url without padding, as JWTs and PKCE spell it
     func base64URLEncodedString() -> String {
-        var encoded = base64EncodedData()
-        var length = encoded.count
-        encoded.withUnsafeMutableBytes { raw in
-            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            while length > 0, ptr[length - 1] == UInt8(ascii: "=") { length -= 1 }
-            for i in 0..<length {
-                let b = ptr[i]
-                if b == UInt8(ascii: "+") {
-                    ptr[i] = UInt8(ascii: "-")
-                } else if b == UInt8(ascii: "/") {
-                    ptr[i] = UInt8(ascii: "_")
-                }
-            }
-        }
-        encoded.count = length
-        return String(decoding: encoded, as: UTF8.self)
+        base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 }
 
 extension ContiguousBytes {
     /// Lowercase two digits a byte, kept artwork's file names depend on it
-    var hex: String {
+    public var hex: String {
         withUnsafeBytes { bytes in
             String(unsafeUninitializedCapacity: bytes.count * 2) { out in
                 for (index, byte) in bytes.enumerated() {

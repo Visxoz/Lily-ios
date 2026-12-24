@@ -413,21 +413,15 @@ public final class FileStore: Sendable {
         }
     }
 
-    /// Nil while locked so nothing saves over it, else the file or empty, call it off the main actor
-    package func loadUnlessLocked<T: Decodable>(_ type: T.Type, from file: StoreFile, or empty: @autoclosure () -> T) -> T? {
-        switch read(file) {
-        case .data(let data): return decode(type, from: data, file: file) ?? empty()
-        case .missing: return empty()
-        case .locked: return nil
-        }
-    }
-
-    /// As loadUnlessLocked, but one that won't decode is set aside first so the next save keeps it
-    package func loadSettingAside<T: Decodable>(_ type: T.Type, from file: StoreFile, or empty: @autoclosure () -> T) -> T? {
+    /// Nil while locked so nothing saves over it, else the file or empty, call it off the main actor.
+    /// When `settingAside` is true, one that won't decode is moved aside first so the next save keeps it.
+    package func loadUnlessLocked<T: Decodable>(
+        _ type: T.Type, from file: StoreFile, or empty: @autoclosure () -> T, settingAside: Bool = false
+    ) -> T? {
         switch read(file) {
         case .data(let data):
             if let value = decode(type, from: data, file: file) { return value }
-            setAside(file, ifMatches: data)
+            if settingAside { setAside(file, ifMatches: data) }
             return empty()
         case .missing:
             return empty()

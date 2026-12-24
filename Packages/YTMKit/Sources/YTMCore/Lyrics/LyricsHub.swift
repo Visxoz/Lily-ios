@@ -157,8 +157,6 @@ public enum LyricsHub {
         let chunks: AsyncThrowingStream<Data, any Error>
         do {
             chunks = try await ThirdParty.shared.chunks(for: LyricsSite.prepared(request))
-        } catch let error as YTMError where error.status == 404 {
-            return nil
         } catch let error as YTMError where error.status == 403 {
             await HubPass.shared.refused(jwt)
             return nil

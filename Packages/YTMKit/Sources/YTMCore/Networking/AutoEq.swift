@@ -187,41 +187,13 @@ public enum AutoEq {
             let path = line[split.upperBound..<line.index(before: line.endIndex)]
             // Source, rig and model, checked decoded as the server decodes dots
             guard !name.isEmpty,
-                  !path.utf8.contains(where: { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") })
+                  !path.utf8.contains(where: { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") }),
+                  let parts = path.removingPercentEncoding?.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false),
+                  parts.count == 3,
+                  parts.allSatisfy({ !$0.isEmpty && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8) })
             else { return nil }
-            if path.utf8.contains(UInt8(ascii: "%")) {
-                guard let unescaped = path.removingPercentEncoding, isValidThreePartPath(unescaped) else { return nil }
-            } else {
-                guard isValidThreePartPath(path) else { return nil }
-            }
             return Model(name: String(name), path: String(path))
         }
-    }
-
-    private static func isValidThreePartPath(_ path: some StringProtocol) -> Bool {
-        let utf8 = path.utf8
-        var parts = 0
-        var partStart = utf8.startIndex
-        var cursor = utf8.startIndex
-        while true {
-            let atEnd = cursor == utf8.endIndex
-            if atEnd || utf8[cursor] == UInt8(ascii: "/") {
-                let len = utf8.distance(from: partStart, to: cursor)
-                if len == 0 { return false }
-                if len == 1, utf8[partStart] == UInt8(ascii: ".") { return false }
-                if len == 2, utf8[partStart] == UInt8(ascii: "."), utf8[utf8.index(after: partStart)] == UInt8(ascii: ".") {
-                    return false
-                }
-                parts += 1
-                if parts > 3 { return false }
-                if atEnd { break }
-                utf8.formIndex(after: &cursor)
-                partStart = cursor
-                continue
-            }
-            utf8.formIndex(after: &cursor)
-        }
-        return parts == 3
     }
 
     /// Octave-wide peaks on Lily's bands, preamp left to the sound unit

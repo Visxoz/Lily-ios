@@ -26,7 +26,7 @@ public struct ImportRow: Hashable, Sendable {
     /// Rows under the first header naming a video ID or title and artist, `cut` past `maxRows`
     public static func rows(in data: Data) -> (rows: [ImportRow], cut: Bool) {
         var columns: Columns?, before = 0, rows: [ImportRow] = [], cut = false
-        rows.reserveCapacity(min(256, maxRows))
+        rows.reserveCapacity(256)
         let whole = CSV.forEachRecord(in: data) { record in
             guard let found = columns else {
                 // Older Takeout files put playlist details above the header
@@ -52,7 +52,7 @@ public struct ImportRow: Hashable, Sendable {
         let text = CSV.utf16(data) ?? String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
             ?? String(decoding: data, as: UTF8.self)
         var rows: [ImportRow] = [], info: (seconds: Double?, name: String?)?
-        rows.reserveCapacity(min(256, maxRows))
+        rows.reserveCapacity(256)
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = Self.trimBlank(raw)
             if m3u, line.hasPrefix("#") {

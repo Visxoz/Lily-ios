@@ -118,7 +118,7 @@ actor POTokens {
         try available()
         let task = building ?? startBuild()
         // Awaited apart from the build so cancelling one song leaves the bounded build for the next
-        return try await Self.awaitUnowned(task)
+        return try await Self.within(Self.buildLimit) { try await task.value }
     }
 
     /// The build keeps its own outcome, so one no song waits for any more still closes when idle
@@ -165,21 +165,6 @@ actor POTokens {
             try? await Task.sleep(for: Self.idle)
             guard !Task.isCancelled else { return }
             await self?.close()
-        }
-    }
-
-    /// Awaits a shared task whose own lifetime is bounded, honouring caller cancellation without cancelling it
-    private static func awaitUnowned<T: Sendable>(_ shared: Task<T, any Error>) async throws -> T {
-        try Task.checkCancellation()
-        let race = Race<T>()
-        let waiter = Task {
-            do { race.end(.success(try await shared.value)) } catch { race.end(.failure(error)) }
-        }
-        defer { waiter.cancel() }
-        return try await withTaskCancellationHandler {
-            try await race.wait()
-        } onCancel: {
-            race.end(.failure(CancellationError()))
         }
     }
 

@@ -213,7 +213,6 @@ enum PlayReport {
 struct PlayTrackings: Sendable {
     static let shared = Mutex(PlayTrackings())
 
-    /// Matches prefetched stream lifetimes so replays and reconnects reuse tracking without a cold `/player`
     static let freshFor: Duration = .seconds(60 * 60)
     /// Downloads resolve many songs never played here.
     static let limit = 32

@@ -13,20 +13,7 @@ enum MotionLookup {
     }
 
     static func normalised(_ name: String) -> String {
-        let trimmed = stripEditionSuffix(name[...])
-        if trimmed.utf8.allSatisfy({ $0 < 0x80 }) {
-            var bytes: [UInt8] = []
-            bytes.reserveCapacity(trimmed.utf8.count)
-            for byte in trimmed.utf8 {
-                if byte >= 48 && byte <= 57 || byte >= 97 && byte <= 122 {
-                    bytes.append(byte)
-                } else if byte >= 65 && byte <= 90 {
-                    bytes.append(byte | 0x20)
-                }
-            }
-            return String(decoding: bytes, as: UTF8.self)
-        }
-        return String(folded(trimmed).unicodeScalars.filter(alphanumerics.contains))
+        String(folded(stripEditionSuffix(name[...])).unicodeScalars.filter(alphanumerics.contains))
     }
 
     /// An album's name as a match compares it, one of only symbols as itself, so ÷ matches only ÷

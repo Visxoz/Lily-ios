@@ -9,8 +9,7 @@ public enum LinkDestination: Hashable, Sendable {
 
     /// Nil for anything else, so plain search text never reads as a link
     public init?(_ text: String) {
-        guard let destination = Self.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)[...], lily: true) else { return nil }
-        self = destination
+        self.init(substring: text.trimmingCharacters(in: .whitespacesAndNewlines)[...])
     }
 
     init?(substring text: Substring) {

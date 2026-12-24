@@ -3,28 +3,26 @@ import Foundation
 extension StringProtocol {
     /// Lower case, without accents and with full-width forms made plain, so "ＲＯＳÉ" is "rose"
     public var folded: String {
+        foldedASCII ?? folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    /// Lower case without ICU, nil unless all ASCII
+    var foldedASCII: String? {
         let utf8 = self.utf8
         var hasUpper = false
-        var isASCII = true
         for byte in utf8 {
-            if byte >= 0x80 {
-                isASCII = false
-                break
-            }
+            if byte >= 0x80 { return nil }
             if byte >= 65, byte <= 90 { hasUpper = true }
         }
-        if isASCII {
-            if !hasUpper { return String(self) }
-            return String(unsafeUninitializedCapacity: utf8.count) { buf in
-                var i = 0
-                for byte in utf8 {
-                    buf[i] = byte >= 65 && byte <= 90 ? byte | 0x20 : byte
-                    i += 1
-                }
-                return i
+        if !hasUpper { return String(self) }
+        return String(unsafeUninitializedCapacity: utf8.count) { buf in
+            var i = 0
+            for byte in utf8 {
+                buf[i] = byte >= 65 && byte <= 90 ? byte | 0x20 : byte
+                i += 1
             }
+            return i
         }
-        return folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 }
 

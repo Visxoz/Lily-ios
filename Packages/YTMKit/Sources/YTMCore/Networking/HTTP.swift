@@ -82,25 +82,7 @@ package enum HTTP {
     }
 
     private static func isSameHost(_ lhs: String, _ rhs: String) -> Bool {
-        let a = lhs.utf8
-        let b = rhs.utf8
-        guard a.count == b.count else {
-            return (a.contains(where: { $0 >= 0x80 }) || b.contains(where: { $0 >= 0x80 }))
-                && lhs.lowercased() == rhs.lowercased()
-        }
-        var i = a.startIndex
-        var j = b.startIndex
-        while i < a.endIndex {
-            var x = a[i]
-            var y = b[j]
-            if x >= 0x80 || y >= 0x80 { return lhs.lowercased() == rhs.lowercased() }
-            if x >= 65, x <= 90 { x |= 0x20 }
-            if y >= 65, y <= 90 { y |= 0x20 }
-            guard x == y else { return false }
-            a.formIndex(after: &i)
-            b.formIndex(after: &j)
-        }
-        return true
+        lhs.lowercased() == rhs.lowercased()
     }
 
     /// `extra` is one more exact host, for this request alone

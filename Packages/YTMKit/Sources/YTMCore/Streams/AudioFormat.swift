@@ -123,28 +123,11 @@ struct Format: Sendable, Hashable {
 
     private static let acontBytes = Array("acont".utf8)
     private static let originalBytes = Array("original".utf8)
-    private static let acontOriginalBytes = Array("acont=original".utf8)
 
     /// As text, or the usual base64url protobuf of repeated `{1: key, 2: value}` pairs
     private static func isOriginal(_ xtags: String) -> Bool {
-        guard !xtags.isEmpty else { return false }
-        let utf8 = xtags.utf8
-        // Base64url tags never contain '=', so skip text scanning for the common wire form
-        if utf8.contains(UInt8(ascii: "=")) {
-            var start = utf8.startIndex
-            while start < utf8.endIndex {
-                var end = start
-                while end < utf8.endIndex {
-                    let byte = utf8[end]
-                    if byte == UInt8(ascii: ":") || byte == UInt8(ascii: ",") || byte == UInt8(ascii: ";") || byte == UInt8(ascii: "&") {
-                        break
-                    }
-                    utf8.formIndex(after: &end)
-                }
-                if utf8[start..<end].elementsEqual(acontOriginalBytes) { return true }
-                start = end < utf8.endIndex ? utf8.index(after: end) : end
-            }
-        }
+        let tags = xtags.utf8.split { ":,;&".utf8.contains($0) }
+        if tags.contains(where: { $0.elementsEqual("acont=original".utf8) }) { return true }
         guard let data = Data(base64URLEncoded: xtags), let pairs = Protobuf.fields(of: ArraySlice(data)) else { return false }
         return pairs.contains { field in
             guard field.number == 1, case .bytes(let pair) = field.value, let entry = Protobuf.fields(of: pair) else { return false }

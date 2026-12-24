@@ -155,21 +155,8 @@ struct PlayerScript: Codable, Sendable {
     static func signatureTimestamp(in source: Data) -> Int? {
         for marker in timestampMarkers {
             guard let start = source.range(of: marker)?.upperBound else { continue }
-            var value = 0
-            var count = 0
-            var overflow = false
-            for byte in source[start...] {
-                guard byte >= UInt8(ascii: "0"), byte <= UInt8(ascii: "9") else { break }
-                let (mul, mulOverflow) = value.multipliedReportingOverflow(by: 10)
-                let (sum, addOverflow) = mul.addingReportingOverflow(Int(byte - UInt8(ascii: "0")))
-                if mulOverflow || addOverflow {
-                    overflow = true
-                    break
-                }
-                value = sum
-                count += 1
-            }
-            if count > 0, !overflow { return value }
+            let digits = source[start...].prefix { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
+            if let value = Int(String(decoding: digits, as: UTF8.self)) { return value }
         }
         return nil
     }

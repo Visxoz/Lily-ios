@@ -73,7 +73,7 @@ extension ReplayStats {
                 .flatMap { calendar.dateComponents([.day], from: start, to: $0).day }
         }
 
-        private static func daysInMonth(year: Int, month: Int) -> Int {
+        static func daysInMonth(year: Int, month: Int) -> Int {
             switch month {
             case 2: (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
             case 4, 6, 9, 11: 30
@@ -81,7 +81,7 @@ extension ReplayStats {
             }
         }
 
-        private static func civilDays(year: Int, month: Int, day: Int) -> Int {
+        static func civilDays(year: Int, month: Int, day: Int) -> Int {
             let y = month <= 2 ? year - 1 : year
             let era = (y >= 0 ? y : y - 399) / 400
             let yoe = y - era * 400
