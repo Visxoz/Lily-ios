@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import YTMCore
 @testable import YTMPlayback
@@ -50,6 +49,7 @@ struct CarryOnTests {
 
     @Test func leavesItToPlayOnceUnpluggedWhileReopening() async throws {
         let rig = await started().play(songs("a", "b"))
+        rig.player.downloads.setOnScreen(true)
         rig.player.handle(.dropped(id: try #require(rig.playing).id))
         rig.player.forgetCarryOn()
         rig.player.playback.reopen = ("a", PlayerController.maxReopens)
@@ -73,6 +73,7 @@ struct CarryOnTests {
 
     @Test func waitsForNoNetworkWhenTheOutputGaveUp() async throws {
         let rig = await started().play(songs("a"))
+        rig.player.downloads.setOnScreen(true)
         rig.player.playback.reopen = ("a", PlayerController.maxOutputReopens)
         rig.player.handle(.outputFailed(id: try #require(rig.playing).id))
         #expect(rig.player.reopenWait == nil)

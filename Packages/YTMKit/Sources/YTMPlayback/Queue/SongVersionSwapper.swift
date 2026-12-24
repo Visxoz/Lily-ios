@@ -25,19 +25,10 @@ struct SongVersionSwapper {
         known.peek(videoId) != nil
     }
 
-    func isLooking(for videoId: String) -> Bool {
-        pending.contains(videoId)
-    }
-
-    /// Touches a finished entry on hit so hot swaps stay ahead of eviction
-    mutating func touch(_ videoId: String, now: Date = .now) {
-        _ = touchingSong(for: videoId, now: now)
-    }
-
-    /// Returns the known song version while touching its LRU slot in one lookup
-    mutating func touchingSong(for videoId: String, now: Date = .now) -> Track? {
+    /// Returns the known song version while touching its LRU slot, so hot swaps stay ahead of eviction
+    mutating func touchingSong(for videoId: String) -> Track? {
         guard var entry = known.value(for: videoId) else { return nil }
-        entry.used = now
+        entry.used = .now
         known.set(entry, for: videoId)
         return entry.song
     }
@@ -55,18 +46,16 @@ struct SongVersionSwapper {
     }
 
     /// Records a completed lookup, `nil` meaning YouTube genuinely had no matching song version
-    mutating func found(_ song: Track?, for videoId: String, now: Date = .now) {
+    mutating func found(_ song: Track?, for videoId: String) {
         pending.remove(videoId)
-        known.set(PersistedEntry(song: song?.unrated, used: now), for: videoId)
+        known.set(PersistedEntry(song: song?.unrated, used: .now), for: videoId)
     }
 
     /// Snapshot of finished entries ready to write to Caches
     var persisted: [String: PersistedEntry] {
         var snapshot: [String: PersistedEntry] = [:]
         snapshot.reserveCapacity(known.count)
-        for id in known.keys {
-            if let entry = known.peek(id) { snapshot[id] = entry }
-        }
+        known.forEach { snapshot[$0] = $1 }
         return snapshot
     }
 
@@ -89,7 +78,6 @@ struct SongVersionSwapper {
 extension PlayerController {
     /// Cancels any in-flight video-to-song lookup and clears its pending mark
     func cancelVersionLookup() {
-        versionLookupGeneration += 1
         versionLookup?.cancel()
         versionLookup = nil
         if let id = versionLookupID {
@@ -104,26 +92,17 @@ extension PlayerController {
             prefetchSongVersion(of: next, song)
             return
         }
-        if versionLookupID == next.id, versionLookup != nil { return }
+        if versionLookupID == next.id { return }
         guard !songVersions.hasKnown(for: next.id) else { return }
         cancelVersionLookup()
         guard songVersions.beginLookup(next.id) else { return }
-        versionLookupGeneration += 1
-        let generation = versionLookupGeneration
         versionLookupID = next.id
         let music = music
         versionLookup = Task { [weak self] in
             let result = await Result { try await music.songVersion(of: next) }
-            guard let self else { return }
-            let isCurrent = versionLookupGeneration == generation
-            if isCurrent {
-                versionLookup = nil
-                versionLookupID = nil
-            }
-            guard !Task.isCancelled, isCurrent else {
-                if versionLookupID != next.id { songVersions.cancelLookup(next.id) }
-                return
-            }
+            guard let self, !Task.isCancelled else { return }
+            versionLookup = nil
+            versionLookupID = nil
             switch result {
             case .success(let song):
                 songVersions.found(song, for: next.id)
@@ -213,7 +192,7 @@ extension PlayerController {
     @discardableResult
     private func putSongVersion(_ song: Track, for videoId: String) -> Bool {
         guard current?.id != videoId, swaps(song, for: videoId) else { return false }
-        guard !queue.replace(where: { $0.id == videoId }, with: song).isEmpty else { return false }
+        guard queue.replace(where: { $0.id == videoId }, with: song) else { return false }
         prefetcher.remove(videoId)
         // A held song swaps in before the video resolves, which is then wanted nowhere unless a page may play it
         if prefetcher.guess != videoId { prefetcher.takePending(videoId)?.cancel() }

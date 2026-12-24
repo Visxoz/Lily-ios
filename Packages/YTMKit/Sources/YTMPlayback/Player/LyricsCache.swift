@@ -31,7 +31,7 @@ actor LyricsCache {
 
     init(directory: URL, limit: Int = LyricsCache.limit) {
         self.directory = directory
-        maxEntries = max(0, limit)
+        maxEntries = limit
     }
 
     /// Nil on miss, expired entry or changed pick, `.some(nil)` for a fresh confirmed miss
@@ -52,7 +52,7 @@ actor LyricsCache {
     }
 
     /// Writes `lyrics` (or a confirmed miss when `nil`) and trims the oldest files past `maxEntries`
-    func save(_ lyrics: Lyrics?, for id: String, picked: LyricsPick, generation: UInt64 = 0, now: Date = .now) {
+    func save(_ lyrics: Lyrics?, for id: String, picked: LyricsPick, generation: UInt64, now: Date = .now) {
         guard accepts(generation: generation, for: id), let url = file(id) else { return }
         let existed = FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
         let entry = Entry(lyrics: lyrics, picked: picked.untimed, saved: now)
@@ -68,7 +68,7 @@ actor LyricsCache {
     }
 
     /// Drops `id` from disk, as when the user repicks a source or reports wrong lyrics
-    func remove(_ id: String, generation: UInt64 = 0) {
+    func remove(_ id: String, generation: UInt64) {
         guard accepts(generation: generation, for: id), let url = file(id) else { return }
         deleteFile(url)
     }
@@ -85,7 +85,6 @@ actor LyricsCache {
     }
 
     private func accepts(generation: UInt64, for id: String) -> Bool {
-        guard generation > 0 else { return true }
         guard generation > forgotten, generation > generations[id] ?? 0 else { return false }
         generations[id] = generation
         if generations.count > maxEntries, let oldest = generations.min(by: { $0.value < $1.value }) {

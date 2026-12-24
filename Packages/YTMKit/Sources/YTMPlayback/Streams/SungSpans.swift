@@ -64,7 +64,6 @@ struct SungSpans {
     }
 
     mutating func found(_ spans: [Range<Double>]?, guess: Bool = false, exactEnds: [Bool]? = nil, for id: String) -> Bool {
-        let exactEnds = spans.flatMap { Sung.normalisedExactEnds(exactEnds, count: $0.count) }
         let old = known[id] ?? nil
         let changed = known[id] == nil || old?.spans != spans
             || (spans != nil && (old?.guess != guess || old?.exactEnds != exactEnds))
@@ -195,7 +194,6 @@ extension PlayerController {
     private func awaitsSongVersion(_ track: Track) -> Bool {
         guard track.isVideo, track.id != queue.current?.id, !isPickedVersion(track.id), localStream(track.id) == nil else { return false }
         return !songVersions.hasKnown(for: track.id)
-            || songVersions.isLooking(for: track.id)
             || songVersion(for: track.id).map { prefetcher.isPending($0.id) } == true
     }
 

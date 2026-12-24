@@ -34,7 +34,7 @@ struct SmartShuffleTests {
         var own = 0
         var runs: [Int] = []
         for index in 0..<queue.count {
-            if queue.isRecommended(at: index) {
+            if queue.entries[index].isRecommended {
                 runs.append(own)
                 own = 0
             } else {
@@ -47,7 +47,7 @@ struct SmartShuffleTests {
         #expect(!queue.items.contains { $0.id == "r1" }, "nor a blocked artist's")
         let lastOwn = queue.items.lastIndex { !$0.id.hasPrefix("r") } ?? 0
         #expect(marks.allSatisfy { $0 < lastOwn }, "never after the last of the user's own")
-        let ownAhead = (0..<(marks.last ?? 0)).filter { !queue.isRecommended(at: $0) }.count - 1
+        let ownAhead = (0..<(marks.last ?? 0)).filter { !queue.entries[$0].isRecommended }.count - 1
         #expect(ownAhead <= SmartShuffle.lookahead)
     }
 

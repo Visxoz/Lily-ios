@@ -43,7 +43,7 @@ struct SongVersionTests {
         var versions = SongVersionSwapper()
         versions.found(song("s0"), for: "v0")
         versions.found(song("s1"), for: "v1")
-        versions.touch("v0")
+        _ = versions.touchingSong(for: "v0")
         for index in 2..<SongVersionSwapper.limit {
             versions.found(song("s\(index)"), for: "v\(index)")
         }
@@ -75,14 +75,15 @@ struct SongVersionTests {
         }
         rig.player.play([song("a"), song("v1", video: true), song("v2", video: true)])
         await rig.player.resolving?.value
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
+        await rig.soundStartsUnsettled()
         let firstLookup = try #require(rig.player.versionLookup)
-        #expect(rig.player.songVersions.isLooking(for: "v1"))
+        #expect(rig.player.versionLookupID == "v1")
 
         rig.player.moveQueue(fromOffsets: [2], toOffset: 1)
         #expect(firstLookup.isCancelled, "prior lookup cancelled when next track changes")
-        #expect(!rig.player.songVersions.isLooking(for: "v1"))
+        var versions = rig.player.songVersions
+        let mayLookAgain = versions.beginLookup("v1")
+        #expect(mayLookAgain, "no longer pending")
         rig.music.release("version v1")
         await rig.settle()
 
@@ -97,14 +98,15 @@ struct SongVersionTests {
         rig.music.set { $0.held = ["version v1"] }
         rig.player.play([song("a"), song("v1", video: true)])
         await rig.player.resolving?.value
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
+        await rig.soundStartsUnsettled()
         let lookup = try #require(rig.player.versionLookup)
 
         rig.player.stop()
         #expect(lookup.isCancelled)
         #expect(rig.player.versionLookup == nil)
-        #expect(!rig.player.songVersions.isLooking(for: "v1"))
+        var versions = rig.player.songVersions
+        let mayLookAgain = versions.beginLookup("v1")
+        #expect(mayLookAgain, "no longer pending")
         rig.music.release("version v1")
         await rig.yieldToTasks()
         #expect(!rig.player.songVersions.hasKnown(for: "v1"))

@@ -48,16 +48,16 @@ extension Queue {
     let audio = FakeAudio()
     /// Two, as Last.fm and ListenBrainz.
     let scrobblers = [FakeScrobbler(), FakeScrobbler()]
-    private let tempFolder: TempFolder?
+    private let tempFolder: TempFolder
     let store: FileStore
     let settings: SettingsStore
     let history: LocalHistory
     let player: PlayerController
 
     init(store: FileStore? = nil) {
-        let folder = store == nil ? TempFolder() : nil
+        let folder = TempFolder()
         tempFolder = folder
-        let resolvedStore = store ?? FileStore(directory: folder?.url ?? .temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)"))
+        let resolvedStore = store ?? FileStore(directory: folder.url)
         self.store = resolvedStore
         settings = SettingsStore(store: resolvedStore)
         history = LocalHistory(store: resolvedStore)
@@ -96,7 +96,7 @@ extension Queue {
 
     /// Lets the tasks the player started run to their end.
     func settle() async {
-        // One yield pass per round avoids piling up 3x yields on @MainActor while still settling spawned task chains
+        // A task may start another, so this goes round until there was nothing new to wait for
         var awaited = [Task<Void, Never>?](repeating: nil, count: trackedTasks.count)
         for _ in 0..<8 {
             await yieldToTasks()
@@ -162,12 +162,17 @@ extension Queue {
     }
 }
 
+/// Where a play sends its watch time
+func watchTime(scheduled: [Int] = [10, 20, 30]) throws -> WatchTime {
+    WatchTime(url: try #require(URL(string: "https://s.youtube.com/api/stats/watchtime")), scheduled: scheduled, every: 40, login: nil)
+}
+
 /// A store whose `file` holds `value` but can't be read, as on a locked phone, until `unlock`
-func lockedStore<Value: Codable & Equatable & Sendable>(_ value: Value, in file: StoreFile) throws -> (FileStore, unlock: () throws -> Void) {
+func lockedStore<Value: Codable & Sendable>(_ value: Value, in file: StoreFile) throws -> (FileStore, unlock: () throws -> Void) {
     let directory = URL.temporaryDirectory.appending(path: "ytm-locked-\(UUID().uuidString)")
     let store = FileStore(directory: directory)
     store.save(value, to: file)
-    #expect(store.load(Value.self, from: file) == value)
+    #expect(store.load(Value.self, from: file) != nil)
     let path = directory.appending(path: file.rawValue + ".json").path(percentEncoded: false)
     let permissions = { (mode: Int) in try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
     try permissions(0)

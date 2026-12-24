@@ -86,19 +86,14 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         // Never over on its first ticks, and one of 30 s or less only in its last second
         let tail = length > Self.endSeconds ? Self.endSeconds : 1
         let ended = length > 0 && position >= Self.startSeconds && position > length - tail
-        var listenedChanged = false
         // An episode's end marks it listened
-        if ended, track.isEpisode, listenedSet.insert(track.id).inserted {
-            listened.insert(track.id, at: 0)
-            if listened.count > Self.listenedLimit {
-                for dropped in listened[Self.listenedLimit...] { listenedSet.remove(dropped) }
-                listened.removeLast(listened.count - Self.listenedLimit)
-            }
-            listenedChanged = true
+        if ended, track.isEpisode, !listenedSet.contains(track.id) {
+            let marked = setListened(track.id, true)
+            return (marked.changed, marked.positionChanged, false, marked.listenedChanged)
         }
         let kept = position < Self.startSeconds || ended ? nil : Kept(id: track.id, value: position, length: length > 0 ? length : nil)
-        let positionResult = setPosition(track.id, kept)
-        return (positionResult.changed || listenedChanged, positionResult.changed, positionResult.evicted, listenedChanged)
+        let (changed, evicted) = setPosition(track.id, kept)
+        return (changed, changed, evicted, false)
     }
 
     /// Either way its place is forgotten
@@ -188,11 +183,7 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
         seen.reserveCapacity(cap)
         var merged: [T] = []
         merged.reserveCapacity(cap)
-        for entry in newer where seen.insert(id(entry)).inserted {
-            merged.append(entry)
-            if merged.count == limit { return merged }
-        }
-        for entry in older where seen.insert(id(entry)).inserted {
+        for entry in [newer, older].joined() where seen.insert(id(entry)).inserted {
             merged.append(entry)
             if merged.count == limit { return merged }
         }
@@ -203,7 +194,7 @@ struct EpisodeMemory: Codable, Equatable, Sendable {
 extension PlayerController {
     /// Replaces episode state from launch or a backup restore, refreshing podcast row observers
     func restoreEpisodes(_ restored: EpisodeMemory) {
-        episodesStorage = restored
+        episodes = restored
         episodesLoaded = true
         episodePositionsRevision &+= 1
         episodeListenedRevision &+= 1
@@ -211,19 +202,19 @@ extension PlayerController {
 
     /// Set only on a change, as it is observed
     func updateShowSpeed() {
-        let own = episodesStorage.speed(of: current)
+        let own = episodes.speed(of: current)
         if showSpeed != own { showSpeed = own }
     }
 
     /// For every episode of the playing one's show, nil following Settings again
     public func setShowSpeed(_ speed: Double?) {
-        guard let show = EpisodeMemory.show(of: current), episodesStorage.setSpeed(speed, forShow: show) else { return }
+        guard let show = EpisodeMemory.show(of: current), episodes.setSpeed(speed, forShow: show) else { return }
         applySpeed()
         saveEpisodesSoon()
     }
 
     func speed(for track: Track?) -> Double {
-        syncingJam && track?.isEpisode != true ? 1 : episodesStorage.speed(of: track) ?? settings.value.speed
+        syncingJam && track?.isEpisode != true ? 1 : episodes.speed(of: track) ?? settings.value.speed
     }
 
     func applySpeed() {
@@ -255,7 +246,7 @@ extension PlayerController {
     private func leave(_ track: Track, at position: Double, length: Double) {
         // Neither a Jam guest's song nor Replay's soundtrack touches a place
         guard jamGuest == nil, !isPlayingStorySoundtrack else { return }
-        let result = episodesStorage.leave(track, at: position, length: length)
+        let result = episodes.leave(track, at: position, length: length)
         guard result.changed else { return }
         if (track.isEpisode && result.positionChanged) || result.evicted { episodePositionsRevision &+= 1 }
         if result.listenedChanged { episodeListenedRevision &+= 1 }
@@ -271,36 +262,36 @@ extension PlayerController {
 
     /// Where it was left, unless told where to start
     func resumeEpisode(_ track: Track) {
-        guard jamGuest == nil, !isPlayingStorySoundtrack, playback.resume?.id != track.id, let position = episodesStorage.position(of: track) else { return }
+        guard jamGuest == nil, !isPlayingStorySoundtrack, playback.resume?.id != track.id, let position = episodes.position(of: track) else { return }
         playback.resume = (track.id, position)
     }
 
     public func isListened(_ track: Track) -> Bool {
         _ = episodeListenedRevision
-        return episodesStorage.isListened(track)
+        return episodes.isListened(track)
     }
 
     /// How far through an episode was left, for its bar
     public func listenedPart(of track: Track) -> Double? {
         _ = episodePositionsRevision
-        return episodesStorage.part(of: track)
+        return episodes.part(of: track)
     }
 
     /// An episode left part way, known even without a length
     public func hasPlace(_ track: Track) -> Bool {
         _ = episodePositionsRevision
-        return track.isEpisode && episodesStorage.position(of: track) != nil
+        return track.isEpisode && episodes.position(of: track) != nil
     }
 
     /// For Hide listened, newest first
     public var listenedEpisodes: [String] {
         _ = episodeListenedRevision
-        return episodesStorage.listened
+        return episodes.listened
     }
 
     public func setListened(_ track: Track, _ listened: Bool) {
         guard track.isEpisode else { return }
-        let result = episodesStorage.setListened(track.id, listened)
+        let result = episodes.setListened(track.id, listened)
         guard result.changed else { return }
         if result.positionChanged { episodePositionsRevision &+= 1 }
         if result.listenedChanged { episodeListenedRevision &+= 1 }
@@ -315,29 +306,17 @@ extension PlayerController {
         guard episodesLoaded else { return }
         // A write now makes a waiting one needless
         episodeSaving.cancel()
-        store.save(episodesStorage, to: .episodes)
+        store.save(episodes, to: .episodes)
     }
 
     /// Read again on return should the file have been locked at launch
     public func loadEpisodes() async {
-        guard !episodesLoaded, let read = await Self.readEpisodes(store), !episodesLoaded else { return }
+        guard !episodesLoaded, let read = await store.readUnlessLocked(from: .episodes, or: EpisodeMemory()), !episodesLoaded else { return }
         // Keeps what was set while locked, never yet written
         var merged = read
-        merged.merge(episodesStorage)
-        let changed = merged != episodesStorage
-        episodesStorage = merged
-        episodesLoaded = true
-        if changed {
-            episodePositionsRevision &+= 1
-            episodeListenedRevision &+= 1
-        }
+        merged.merge(episodes)
+        restoreEpisodes(merged)
         applySpeed()
         if merged != read { saveEpisodesSoon() }
-    }
-
-    @concurrent
-    static func readEpisodes(_ store: FileStore) async -> EpisodeMemory? {
-        // Locked before first unlock it reads as none, and a save would lose it
-        store.loadUnlessLocked(EpisodeMemory.self, from: .episodes, or: EpisodeMemory())
     }
 }

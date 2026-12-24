@@ -30,7 +30,7 @@ struct LocalHistoryTests {
         let resumed = await history.history
         #expect(resumed.tracks.map(\.id) == ["c", "b", "a"])
         #expect(resumed.skipped == ["b", "c"])
-        let restored = try #require(store.load(PlayHistory.self, from: .history))
+        let restored = try #require(try store.loadHistory())
         #expect(restored.tracks == resumed.tracks)
         #expect(restored.skipped == resumed.skipped)
     }

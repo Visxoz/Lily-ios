@@ -18,12 +18,16 @@ struct SegmentMemory: Codable, Sendable {
 
     var entries: [String: Entry] = [:]
 
+    /// The kept answer, nil once too old
+    func fresh(for id: String, downloaded: Bool) -> Entry? {
+        guard let entry = entries[id],
+              downloaded || (0..<Self.freshFor).contains(Date.now.timeIntervalSince(entry.fetched)) else { return nil }
+        return entry
+    }
+
     /// Categories still to ask for, empty when the kept answer is fresh and covers every one wanted
-    func missing(for id: String, wanted: Set<SegmentCategory>, downloaded: Bool, now: Date = .now) -> Set<SegmentCategory> {
-        guard let entry = entries[id] else { return wanted }
-        let fresh = downloaded || (0..<Self.freshFor).contains(now.timeIntervalSince(entry.fetched))
-        guard fresh else { return wanted }
-        return wanted.subtracting(entry.asked)
+    func missing(for id: String, wanted: Set<SegmentCategory>, downloaded: Bool) -> Set<SegmentCategory> {
+        wanted.subtracting(fresh(for: id, downloaded: downloaded)?.asked ?? [])
     }
 
     /// Past the limit the oldest goes, never a download's
@@ -90,10 +94,7 @@ extension PlayerController {
             case .success(let found):
                 let downloads = downloads
                 let now = Date.now
-                let existing = skipping.memory.entries[id].flatMap { entry in
-                    let fresh = downloads.index.songs[id] != nil || (0..<SegmentMemory.freshFor).contains(now.timeIntervalSince(entry.fetched))
-                    return fresh ? entry : nil
-                }
+                let existing = skipping.memory.fresh(for: id, downloaded: downloads.index.songs[id] != nil)
                 let asked = (existing?.asked ?? []).union(toAsk)
                 let merged = ((existing?.segments ?? []).filter { !toAsk.contains($0.category) } + found)
                     .sorted { $0.start < $1.start }
@@ -125,19 +126,13 @@ extension PlayerController {
 
     /// Read again on return should the file have been locked at launch
     public func loadSegments() async {
-        guard !skipping.loaded, let read = await Self.readSegments(store), !skipping.loaded else { return }
+        guard !skipping.loaded, let read = await store.readUnlessLocked(from: .segments, or: SegmentMemory()), !skipping.loaded else { return }
         // Keeps what was fetched while locked, never yet written
         let fetched = skipping.memory.entries
         skipping.memory = read
         skipping.memory.entries.merge(fetched) { $1 }
         skipping.loaded = true
         if !fetched.isEmpty { saveSegmentsSoon() }
-    }
-
-    @concurrent
-    private static func readSegments(_ store: FileStore) async -> SegmentMemory? {
-        // Locked before first unlock it reads as none, and a save would lose it
-        store.loadUnlessLocked(SegmentMemory.self, from: .segments, or: SegmentMemory())
     }
 
     /// The playing video's parts of the kinds on, none for the user's own file of it

@@ -55,10 +55,7 @@ extension PlayerController {
     private func cancelTrackWork() {
         resetQueueWork()
         resolving?.cancel()
-        lyricsLoad?.cancel()
-        lyricsLoad = nil
-        markersLoad?.cancel()
-        markersLoad = nil
+        cancelLyricsAndMarkers()
         ratingLoad?.cancel()
         ratingLoad = nil
         extending = nil
@@ -69,7 +66,6 @@ extension PlayerController {
         sessionResume = nil
         dropQueuedNext()
         forgetSegments()
-        deferredMarkers = nil
         deferredRating = nil
     }
 
@@ -81,11 +77,7 @@ extension PlayerController {
         playback.currentPremium = false
         owedRating = nil
         if stream != nil { stream = nil }
-        lyricsFor = nil
-        if lyrics != .idle { lyrics = .idle }
-        markersFor = nil
-        if markers != nil { markers = nil }
-        if markersError != nil { markersError = nil }
+        forgetLyricsAndMarkers()
         if motionClip != nil { motionClip = nil }
     }
 
@@ -120,8 +112,7 @@ extension PlayerController {
                 restoreLoopState(start: saved.loopStart, end: saved.loopEnd)
             } else {
                 current = track
-                resetRating(to: track)
-                if signedIn { loadRating(of: track.id) }
+                loadRating()
                 if showsLyrics { loadLyrics() }
                 restoreLoopState(start: saved.loopStart, end: saved.loopEnd)
                 nowPlaying?.show(track, duration: duration, animatedArt: animatedArt, fetching: false)

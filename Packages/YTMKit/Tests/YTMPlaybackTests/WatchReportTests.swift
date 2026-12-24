@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 @testable import YTMCore
 @testable import YTMPlayback
@@ -7,8 +6,14 @@ import Testing
 struct WatchReportTests {
     private let start = ContinuousClock.now
 
-    private func ping() throws -> WatchTime {
-        WatchTime(url: try #require(URL(string: "https://s.youtube.com/api/stats/watchtime")), scheduled: [10, 20, 30], every: 40, login: nil)
+    private func signedInRig() throws -> Rig {
+        let rig = Rig()
+        let watch = try watchTime()
+        rig.music.set {
+            $0.signedIn = true
+            $0.watchTime = watch
+        }
+        return rig
     }
 
     private func at(_ seconds: Double) -> ContinuousClock.Instant {
@@ -40,7 +45,7 @@ struct WatchReportTests {
         let unknown = report.flush(.now, paused: true, at: at(1))
         #expect(unknown == nil && report.stretches == [0...0.25], "kept until the play's report says where")
 
-        report.answered(try ping())
+        report.answered(try watchTime())
         let early = report.flush(.due, paused: false, at: at(5))
         #expect(early == nil)
         let duePing = report.flush(.due, paused: false, at: at(10))
@@ -62,12 +67,7 @@ struct WatchReportTests {
     }
 
     @Test func pausingSendsTheWatchTime() async throws {
-        let rig = Rig()
-        let watch = try ping()
-        rig.music.set {
-            $0.signedIn = true
-            $0.watchTime = watch
-        }
+        let rig = try signedInRig()
         await rig.player.start()
         await rig.play(songs("a", "b"))
         rig.player.onTick()
@@ -96,12 +96,7 @@ struct WatchReportTests {
     }
 
     @Test func anOldPlaysWatchTimeNeverGoesOutAfterTheAccountChanges() async throws {
-        let rig = Rig()
-        let watch = try ping()
-        rig.music.set {
-            $0.signedIn = true
-            $0.watchTime = watch
-        }
+        let rig = try signedInRig()
         await rig.player.start()
         await rig.play(songs("a"))
         rig.player.onTick()
@@ -115,7 +110,7 @@ struct WatchReportTests {
 
     @Test func coalescedCadenceWidensDuePingsWhilePreservingPauseAndEndFlushes() throws {
         var report = WatchReport(started: start)
-        report.answered(try ping())
+        report.answered(try watchTime())
         report.tick(position: 0, speed: 1, at: at(0))
         report.tick(position: 0.25, speed: 1, at: at(0.25))
 
@@ -142,18 +137,11 @@ struct WatchReportTests {
     }
 
     @Test func offlinePlaybackNeverFiresReportPlayOrWatchTimePings() async throws {
-        let rig = Rig()
-        let watch = try ping()
-        rig.music.set {
-            $0.signedIn = true
-            $0.watchTime = watch
-        }
-        _ = await started(rig)
-        rig.player.downloads.index.songs["a"] = DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)
+        let rig = try await started(signedInRig())
+        rig.player.downloads.index.songs["a"] = downloaded(song("a"))
         rig.player.downloads.follow(online: false, metered: false)
         await rig.yieldToTasks()
 
-        // Playing a downloaded song while offline skips reportPlay and watchtime pings altogether
         await rig.play(songs("a"))
         #expect(rig.player.playback.started)
         rig.player.onTick()
@@ -210,7 +198,7 @@ struct WatchReportTests {
         rig.player.downloads.setOnScreen(true)
         #expect(!rig.player.coalescesWatchTime)
 
-        rig.player.downloads.index.songs["d"] = DownloadedSong(track: song("d"), stream: FakeMusic.stream("d"), added: .now)
+        rig.player.downloads.index.songs["d"] = downloaded(song("d"))
         await rig.play(songs("d"))
         #expect(rig.player.coalescesWatchTime, "local download playback widens watchtime cadence")
     }

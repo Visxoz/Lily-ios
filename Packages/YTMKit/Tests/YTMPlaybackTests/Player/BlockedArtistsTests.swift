@@ -11,6 +11,13 @@ struct BlockedArtistsTests {
         rig.player.apply(rig.settings.value)
     }
 
+    /// Turns Block AI on and waits for its list
+    private func blockAI(in rig: Rig) async {
+        rig.settings.value.blockAI = true
+        rig.player.apply(rig.settings.value)
+        await rig.player.aiArtistsLoad?.value
+    }
+
     @Test func playLeavesOutBlockedArtistsButTheSongChosen() async {
         let rig = await started()
         block("b", "c", in: rig)
@@ -42,23 +49,19 @@ struct BlockedArtistsTests {
         let rig = await started()
         rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("b"), songs("c")] }
         block("a", in: rig)
-        let given = ObservedChange()
-        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"), whole: { _ in given.mark() })
+        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"))
         #expect(rig.player.current?.id == "b")
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["b", "c"])
-        #expect(given.happened, "the whole list is kept")
     }
 
-    @Test func aPlaylistWhoseRestAllCameInWhileWaitingIsKeptWhole() async {
+    @Test func aPlaylistWhoseRestAllCameInWhileWaitingPlaysIt() async {
         let rig = await started()
         rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("b")] }
         block("a", in: rig)
-        let given = ObservedChange()
-        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"), whole: { _ in given.mark() })
+        await rig.player.play(Card(kind: .playlist, id: "PL", title: "List"))
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["b"])
-        #expect(given.happened)
     }
 
     @Test func aLongPlaylistAllBlockedSaysSoOnceItIsAllIn() async {
@@ -81,11 +84,7 @@ struct BlockedArtistsTests {
         rig.player.play(songs("x"))
         await rig.settle()
         block("a", in: rig)
-        let page = Page(
-            header: PageHeader(title: "List", playlistId: "PL"),
-            sections: [.tracks(TrackSection(title: "", tracks: songs("a"), mode: .section))],
-            more: .tracks(token: "PL#1")
-        )
+        let page = partlyLoaded(songs("a"))
         await rig.player.play(page)
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["x"], "the queue playing is left alone")
@@ -225,9 +224,7 @@ struct BlockedArtistsTests {
         let rig = await started()
         try keepAIList(in: rig)
         await rig.play([aiSong("a"), song("b"), aiSong("c"), song("d")])
-        rig.settings.value.blockAI = true
-        rig.player.apply(rig.settings.value)
-        await rig.player.aiArtistsLoad?.value
+        await blockAI(in: rig)
         await rig.settle()
         #expect(rig.settings.listed?.count == AIArtists.minNames)
         #expect(rig.player.current?.id == "a" && rig.player.isPlaying, "not skipped")
@@ -241,9 +238,7 @@ struct BlockedArtistsTests {
         await rig.play(songs("a", "b", "c"))
         rig.player.next()
         await rig.settle()
-        rig.settings.value.blockAI = true
-        rig.player.apply(rig.settings.value)
-        await rig.player.aiArtistsLoad?.value
+        await blockAI(in: rig)
         while let lookup = rig.player.aiTagLookups.values.first { await lookup.task.value }
         await rig.settle()
         #expect(rig.player.current?.id == "b" && rig.player.isPlaying, "not skipped")
@@ -257,9 +252,7 @@ struct BlockedArtistsTests {
         rig.music.set { $0.aiTagged = ["b"] }
         await rig.play(songs("a", "b"))
         rig.player.downloads.follow(online: true, metered: false, constrained: true)
-        rig.settings.value.blockAI = true
-        rig.player.apply(rig.settings.value)
-        await rig.player.aiArtistsLoad?.value
+        await blockAI(in: rig)
         await rig.settle()
         #expect(rig.player.aiTagLookups.isEmpty)
         #expect(!rig.music.calls.contains { $0.hasPrefix("aiTag ") })
@@ -281,9 +274,7 @@ struct BlockedArtistsTests {
         rig.player.apply(rig.settings.value)
         // Low Data Mode, so going on again asks nothing afresh
         rig.player.downloads.follow(online: true, metered: false, constrained: true)
-        rig.settings.value.blockAI = true
-        rig.player.apply(rig.settings.value)
-        await rig.player.aiArtistsLoad?.value
+        await blockAI(in: rig)
         rig.music.release("aiTag b")
         await stale.value
         await rig.settle()
@@ -301,9 +292,7 @@ struct BlockedArtistsTests {
         rig.player.play(songs("a", "o"), startAt: 0)
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["a", "o"])
-        rig.settings.value.blockAI = true
-        rig.player.apply(rig.settings.value)
-        await rig.player.aiArtistsLoad?.value
+        await blockAI(in: rig)
         while let lookup = rig.player.aiTagLookups.values.first { await lookup.task.value }
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["a", "v"])
@@ -372,9 +361,7 @@ struct BlockedArtistsTests {
         try keepAIList(in: rig)
         rig.settings.value.sparedArtists = [ArtistRef(id: nil, name: "artist 0")]
         await rig.play([aiSong("a"), song("b"), aiSong("c"), song("d")])
-        rig.settings.value.blockAI = true
-        rig.player.apply(rig.settings.value)
-        await rig.player.aiArtistsLoad?.value
+        await blockAI(in: rig)
         await rig.settle()
         #expect(rig.settings.isAIListed(ArtistRef(id: nil, name: "Artist 0")))
         #expect(!rig.settings.blocked.has(aiSong("x")), "plays in queues, radios and smart downloads")

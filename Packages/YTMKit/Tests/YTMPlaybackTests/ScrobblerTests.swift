@@ -149,14 +149,6 @@ struct ScrobblerTests {
         #expect(await rig.scrobblers[0].loved == ["unlove a", "love b", "love a"], "sends again once idle")
     }
 
-    private func waitForNowPlaying(_ scrobbler: FakeScrobbler, expected: [String]) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if await scrobbler.nowPlaying == expected { return }
-            try await Task.sleep(for: .milliseconds(2))
-        }
-    }
-
     @MainActor
     @Test func reconnectSendsOnlyTheSongStillPlayingToBothServices() async throws {
         let rig = await started()
@@ -175,9 +167,8 @@ struct ScrobblerTests {
         recorder.nowPlayingDelay = .seconds(30)
         rig.player.downloads.follow(online: true, metered: false)
         for service in rig.scrobblers {
-            try await waitForNowPlaying(service, expected: ["c"])
+            try await waitFor { await service.nowPlaying == ["c"] }
             #expect(await service.online)
-            #expect(await service.nowPlaying == ["c"])
         }
     }
 
@@ -195,8 +186,7 @@ struct ScrobblerTests {
             #expect(await service.nowPlaying.isEmpty)
         }
         await recorder.followNetwork(online: true, constrained: false)
-        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
-        #expect(await rig.scrobblers[0].nowPlaying == ["a"])
+        try await waitFor { await rig.scrobblers[0].nowPlaying == ["a"] }
     }
 
     @MainActor
@@ -211,7 +201,7 @@ struct ScrobblerTests {
         await rig.settle()
         #expect(await rig.scrobblers[0].nowPlaying.isEmpty)
         recorder.resumeNowPlaying()
-        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
+        try await waitFor { await rig.scrobblers[0].nowPlaying == ["a"] }
         await recorder.followNetwork(online: false, constrained: false)
         recorder.record(song("b"), reportToYouTube: false, paused: false, onScreen: false)
         recorder.cancelNowPlaying()
@@ -238,8 +228,7 @@ struct ScrobblerTests {
         rig.player.next()
         await rig.settle()
         await rig.soundStarts()
-        try await waitForNowPlaying(rig.scrobblers[0], expected: ["c"])
-        #expect(await rig.scrobblers[0].nowPlaying == ["c"], "skipped tracks never sent nowPlaying")
+        try await waitFor { await rig.scrobblers[0].nowPlaying == ["c"] }
     }
 
     @MainActor
@@ -258,8 +247,7 @@ struct ScrobblerTests {
 
         // Resume re-arms the timer and sends once after the delay
         rig.player.setPaused(false)
-        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
-        #expect(await rig.scrobblers[0].nowPlaying == ["a"], "resuming sends the deferred nowPlaying update")
+        try await waitFor { await rig.scrobblers[0].nowPlaying == ["a"] }
 
         // Pausing and resuming again after it already sent sends nothing extra
         rig.player.setPaused(true)
@@ -283,7 +271,7 @@ struct ScrobblerTests {
         rig.player.restartCurrent()
         await rig.settle()
         await rig.soundStarts()
-        try await waitForNowPlaying(rig.scrobblers[0], expected: ["a"])
+        try await waitFor { await rig.scrobblers[0].nowPlaying == ["a"] }
         try await Task.sleep(for: .milliseconds(40))
         await rig.yieldToTasks()
         #expect(await rig.scrobblers[0].nowPlaying == ["a"], "sent once for the play")

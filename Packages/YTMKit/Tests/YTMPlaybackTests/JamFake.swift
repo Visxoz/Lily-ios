@@ -5,7 +5,7 @@ import YTMCore
 final class FakeJam: JamConnection {
     private let pair = AsyncStream<JamEvent>.makeStream()
     private let clock = Mutex<Int64>(1_000_000)
-    private let sent = Mutex<[(JamMessage, UInt8?)]>([])
+    private let sent = Mutex<[JamMessage]>([])
     private let commands = Mutex<[String]>([])
     var now: Int64 {
         get { clock.withLock { $0 } }
@@ -14,7 +14,7 @@ final class FakeJam: JamConnection {
 
     var updates: AsyncStream<JamEvent> { pair.stream }
     var relayNowMs: Int64? { now }
-    var received: [JamMessage] { sent.withLock { $0.map(\.0) } }
+    var received: [JamMessage] { sent.withLock { $0 } }
     var controls: [String] { commands.withLock { $0 } }
 
     func emit(_ event: JamEvent) { pair.continuation.yield(event) }
@@ -30,6 +30,6 @@ final class FakeJam: JamConnection {
     func lock(_ on: Bool) { commands.withLock { $0.append("lock \(on)") } }
 
     func send(_ message: JamMessage, to slot: UInt8?) {
-        sent.withLock { $0.append((message, slot)) }
+        sent.withLock { $0.append(message) }
     }
 }

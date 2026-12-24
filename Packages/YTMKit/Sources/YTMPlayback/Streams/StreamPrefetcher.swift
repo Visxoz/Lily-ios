@@ -266,7 +266,7 @@ extension PlayerController {
             return
         }
         guard !prefetcher.isPending(track.id) else { return }
-        let task = prefetcher.begin(track.id, guess: guess, resolver(for: track, counting: !guess, lossless: !guess, youtube: guessed))
+        let task = prefetcher.begin(track.id, guess: guess, resolver(for: track, guess: guess, youtube: guessed))
         Task { [weak self] in
             let result = await task.result
             guard let self else { return }

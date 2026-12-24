@@ -296,13 +296,9 @@ struct StreamRecoveryTests {
 
     @Test func failingLocalFileKeepsOtherPrefetchedStreams() async throws {
         let rig = await started()
-        rig.player.downloads.index.songs["a"] = DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)
+        rig.player.downloads.index.songs["a"] = downloaded(song("a"))
         await rig.play(songs("a", "b"))
         #expect(rig.player.stream?.url.isFileURL == true)
-        // Seed a cached prefetched stream for track b
-        let epoch = rig.player.prefetcher.epoch
-        let stored = rig.player.prefetcher.store("b", .init(stream: FakeMusic.stream("b"), resolvedAt: .now, epoch: epoch))
-        #expect(stored)
         #expect(rig.player.prefetcher.has("b"))
 
         rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))

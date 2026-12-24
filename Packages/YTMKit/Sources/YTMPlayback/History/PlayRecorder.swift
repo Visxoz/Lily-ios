@@ -2,7 +2,8 @@ import Foundation
 import os
 import YTMCore
 
-/// Only `PlayerController.recordPlay` calls it, so a play is recorded in one place.
+/// Takes each play to local history, Replay, scrobblers and YouTube. Only `PlayerController.recordPlay` starts one, so
+/// a play is recorded in one place.
 @MainActor final class PlayRecorder {
     private let history: LocalHistory
     private let replay: ReplayStore
@@ -145,12 +146,12 @@ import YTMCore
 
     /// Lets the song into Speed dial, then scrobbles it, once enough of its `length` seconds has been heard, and
     /// sends its watch time when due.
-    func heard(position: Double, length: Double, speed: Double, reporting: Bool, onScreen: Bool = true, coalesceWatch: Bool = false) {
+    func heard(position: Double, length: Double, speed: Double, reporting: Bool, coalesceWatch: Bool = false) {
         guard !suspended else { return }
         let now = ContinuousClock.now
         if watch != nil {
             watch?.tick(position: position, speed: speed, at: now)
-            flushWatch(.due, paused: false, reporting: reporting, onScreen: onScreen, coalesced: coalesceWatch, at: now)
+            flushWatch(.due, paused: false, reporting: reporting, onScreen: true, coalesced: coalesceWatch, at: now)
         }
         let (heard, scrobble) = scrobbler.heard(position: position, length: length, speed: speed, at: now)
         if let heard, kept {

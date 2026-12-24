@@ -58,29 +58,16 @@ struct QueueTests {
         q.setShuffle(true)
         let revision = q.revision
         let at = try #require(q.items.firstIndex(of: 7))
-        #expect(q.replace(where: { $0 == 7 }, with: 70) == [at])
+        let replaced = q.replace(where: { $0 == 7 }, with: 70)
+        #expect(replaced)
+        #expect(q.items[at] == 70)
         #expect(q.revision == revision, "nothing moved")
         #expect(q.current == 2)
-        #expect(q.replace(where: { $0 == 99 }, with: 0).isEmpty, "nothing to replace")
+        let replacedMissing = q.replace(where: { $0 == 99 }, with: 0)
+        #expect(!replacedMissing, "nothing to replace")
 
         q.setShuffle(false)
         #expect(items(q) == [0, 1, 2, 3, 4, 5, 6, 70, 8, 9])
-    }
-
-    @Test func shuffleKeepsCurrentAndRestoresOrder() throws {
-        var q = queue(20)
-        q.jump(to: 5)
-        q.setShuffle(true)
-        let shuffled = items(q)
-        #expect(shuffled.prefix(6) == [0, 1, 2, 3, 4, 5])
-        #expect(shuffled != Array(0..<20))
-        #expect(shuffled.sorted() == Array(0..<20))
-
-        q.advance(user: false, repeat: .off)
-        let playing = try #require(q.current)
-        q.setShuffle(false)
-        #expect(items(q) == Array(0..<20))
-        #expect(q.current == playing)
     }
 
     @Test func unshuffleKeepsTracksAddedWhileShuffledBehindTheirNeighbour() throws {
@@ -118,8 +105,8 @@ struct QueueTests {
         q.insertRecommended(51, at: 5)
         #expect(items(q) == [0, 1, 50, 2, 3, 51])
         #expect(q.current == 1)
-        #expect(q.isRecommended(at: 2) && q.isRecommended(at: 5))
-        #expect(!q.isRecommended(at: 1))
+        #expect(q.entries[2].isRecommended && q.entries[5].isRecommended)
+        #expect(!q.entries[1].isRecommended)
         #expect(q.recommendedIndices == [2, 5])
         #expect(q.revision != revision)
     }
@@ -135,13 +122,13 @@ struct QueueTests {
         q.advance(user: false, repeat: .off)
         #expect(q.current == shuffled[2])
         let revision = q.revision
-        let removed = q.removeRecommended()
-        #expect(removed)
+        q.removeRecommended()
         #expect(items(q) == shuffled, "the user's shuffled order is back")
         #expect(q.current == shuffled[2], "the index moved with the track")
         #expect(q.revision != revision)
-        let removedAgain = q.removeRecommended()
-        #expect(!removedAgain, "nothing left to remove")
+        let cleaned = q.revision
+        q.removeRecommended()
+        #expect(q.revision == cleaned, "nothing left to remove")
 
         q.setShuffle(false)
         #expect(items(q) == [0, 1, 2, 3, 4, 5])
@@ -153,11 +140,10 @@ struct QueueTests {
         q.insertRecommended(51, at: 3)
         q.advance(user: false, repeat: .off)
         #expect(q.current == 50)
-        let removed = q.removeRecommended()
-        #expect(removed)
+        q.removeRecommended()
         #expect(items(q) == [0, 50, 1, 2])
         #expect(q.current == 50)
-        #expect(q.isRecommended(at: 1), "still marked as one")
+        #expect(q.entries[1].isRecommended, "still marked as one")
     }
 
     @Test func movesEntriesAndTheCurrentIndexFollows() {
@@ -313,12 +299,12 @@ struct QueueTests {
         #expect(q.current == 4)
     }
 
-    @Test func playingNextOnesAlreadyNextQueuesThem() {
+    @Test(arguments: [1, 3]) func playingASelectionNextQueuesIt(pick: Int) {
         var q = queue(5)
-        let marked = q.playNextMany([1])
-        #expect(marked, "nothing moves but the pick still counts")
+        let marked = q.playNextMany([pick])
+        #expect(marked, "the pick counts even when nothing moves")
         q.set(items: [7], start: 0, shuffle: false)
-        #expect(items(q) == [7, 1])
+        #expect(items(q) == [7, pick])
     }
 
     @Test func draggingIntoOrOutOfTheQueuedRunQueuesOrFrees() {
@@ -351,17 +337,6 @@ struct QueueTests {
         #expect(q.entries.filter(\.isRecommended).map(\.item) == [1, 3])
     }
 
-    @Test func playNextAndRemove() throws {
-        var q = queue(3)
-        q.enqueue([7], next: true)
-        #expect(items(q) == [0, 7, 1, 2])
-        q.jump(to: 2)
-        #expect(q.removeMany([0])?.count == 1)
-        #expect(q.current == 1)
-        let current = try #require(q.currentIndex)
-        #expect(q.removeMany([current]) == nil, "cannot remove the current track")
-    }
-
     @Test func emptyQueueStartsWithFirstPush() {
         var q = Queue<Int>(seed: 1)
         #expect(q.advance(user: false, repeat: .off) == nil)
@@ -381,13 +356,6 @@ struct QueueTests {
         revision = q.revision
         q.setShuffle(true)
         #expect(q.revision != revision)
-    }
-
-    @Test func clearsUpcoming() {
-        var q = queue(5)
-        q.jump(to: 1)
-        q.clearUpcoming()
-        #expect(items(q) == [0, 1])
     }
 
     @Test func setClampsTheStartAndCanShuffle() {
@@ -462,14 +430,6 @@ struct QueueTests {
         #expect(Array(items(q)[1..<3]) == [10, 11], "the one heard is let go")
         q.setShuffle(false)
         #expect(items(q) == [50, 51, 10, 11, 52])
-    }
-
-    @Test func playingASelectionNextQueuesIt() {
-        var q = queue(5)
-        let moved = q.playNextMany([3])
-        #expect(moved)
-        q.set(items: [7], start: 0, shuffle: false)
-        #expect(items(q) == [7, 3])
     }
 
     @Test func aQueuedSongHeardIsNotCarriedAgain() {

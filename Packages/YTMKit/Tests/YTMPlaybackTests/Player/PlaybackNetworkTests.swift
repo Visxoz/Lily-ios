@@ -128,7 +128,7 @@ struct PlaybackNetworkTests {
         let lyrics = try #require(rig.player.lyricsAhead["b"])
         rig.player.downloads.follow(online: true, metered: true)
         await rig.settle()
-        #expect(stream.isCancelled && lyrics.isCancelled)
+        #expect(stream.isCancelled && lyrics.task.isCancelled)
         rig.music.release("b")
         rig.music.release("lyrics b")
         await rig.settle()

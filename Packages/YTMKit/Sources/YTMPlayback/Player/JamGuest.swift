@@ -1,4 +1,3 @@
-import Foundation
 import YTMCore
 
 @MainActor final class JamGuest {

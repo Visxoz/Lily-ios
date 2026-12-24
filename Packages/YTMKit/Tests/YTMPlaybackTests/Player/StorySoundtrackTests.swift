@@ -1,21 +1,11 @@
-import AudioToolbox
 import Foundation
 import Testing
-@testable import YTMAudio
 @testable import YTMCore
 @testable import YTMPlayback
 
 @MainActor
 struct StorySoundtrackTests {
-    private func addLocalFile(_ id: String, to rig: Rig) async throws {
-        let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac")
-        try Data("fLaC".utf8).write(to: source)
-        defer { try? FileManager.default.removeItem(at: source) }
-        let tags = FileTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: nil, format: kAudioFormatFLAC)
-        await rig.player.files.add([PickedAudio(url: source, tags: tags, song: song(id))])
-    }
-
-    private func begin(_ tracks: [YTMCore.Track], in rig: Rig) async -> Bool {
+    private func begin(_ tracks: [Track], in rig: Rig) async -> Bool {
         let ok = rig.player.beginStorySoundtrack(tracks)
         await rig.settle()
         await rig.soundStarts()
@@ -64,7 +54,7 @@ struct StorySoundtrackTests {
         #expect(rig.player.replay.stats.months.first?.songs["top2"] == nil)
         #expect(!rig.history.history.tracks.contains { $0.id == "top1" || $0.id == "top2" })
         #expect(!rig.music.calls.contains("report top1") && !rig.music.calls.contains("report top2"))
-        #expect(!rig.player.heard.contains("top1") && !rig.player.heard.contains("top2"))
+        #expect(rig.player.heard.peek("top1") == nil && rig.player.heard.peek("top2") == nil)
 
         rig.player.endStorySoundtrack()
         await rig.settle()
@@ -165,11 +155,12 @@ struct StorySoundtrackTests {
 
     @Test func resetsAndRestoresPerTrackStateAcrossReplay() async {
         let rig = Rig()
+        let markers = Markers(replays: nil, chapters: [Chapter(title: "Intro", start: 0)])
         rig.music.set {
             $0.signedIn = true
             $0.ratings = ["prev1": .like, "top1": .none]
             $0.lyrics = ["prev1": Lyrics(lines: ["Prev"], source: "test"), "top1": Lyrics(lines: ["Top"], source: "test")]
-            $0.markers = ["top1": Markers(replays: nil, chapters: [Chapter(title: "Intro", start: 0)])]
+            $0.markers = ["top1": markers]
             $0.segments = ["top1": [SkipSegment(category: .musicOfftopic, start: 5, end: 15, length: 200)]]
         }
         _ = await started(rig)
@@ -186,7 +177,10 @@ struct StorySoundtrackTests {
         #expect(await begin([song("top1", video: true)], in: rig))
         await rig.player.ratingLoad?.value
         await rig.player.lyricsLoad?.value
+        rig.player.loadMarkers()
+        await rig.player.markersLoad?.value
         #expect(rig.player.loop == nil && rig.player.rating == .none)
+        #expect(rig.player.segments.count == 1 && rig.player.markers == markers)
 
         rig.player.endStorySoundtrack()
         await rig.settle()
@@ -317,8 +311,8 @@ struct StorySoundtrackTests {
     @Test func filtersLocalStreamsWhenOfflineConstrainedOrMeteredWhileIdle() async throws {
         let rig = await started()
         rig.player.downloads.index.singles.append(song("top2"))
-        rig.player.downloads.index.songs["top2"] = DownloadedSong(track: song("top2"), stream: FakeMusic.stream("top2"), added: .now)
-        try await addLocalFile("top3", to: rig)
+        rig.player.downloads.index.songs["top2"] = downloaded(song("top2"))
+        try await addFile("top3", to: rig)
         rig.player.downloads.follow(online: false, metered: false)
 
         #expect(await begin(songs("top1", "top2", "top3"), in: rig))

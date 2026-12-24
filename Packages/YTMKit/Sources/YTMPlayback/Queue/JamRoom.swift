@@ -1,4 +1,3 @@
-import Foundation
 import YTMCore
 
 struct JamOrigin: Equatable, Sendable {
@@ -7,17 +6,15 @@ struct JamOrigin: Equatable, Sendable {
 }
 
 struct JamRoom {
-    enum Decision: Equatable {
-        case allow
-        case refuse(JamRefusal)
-    }
-
     private struct Guest {
         var connected = false
         var lookups = JamMinute(10)
         // Each one costs the host three messages from the budget everyone shares
         var resyncs = JamBucket(burst: 3, everyMs: 5_000)
     }
+
+    /// Songs a guest may have waiting, also written out in the guest's toast
+    static let songsPerGuest = 5
 
     private let id = UInt32.random(in: .min ... .max)
     private var guests: [UInt8: Guest] = [:]
@@ -50,31 +47,31 @@ struct JamRoom {
 
     func allows(_ slot: UInt8) -> Bool { guests[slot]?.connected == true }
 
+    /// Nil when the action is allowed
     mutating func check(
         _ action: JamAction, from slot: UInt8, against entry: UInt32, current: UInt32?,
         permissions: JamPermissions, at now: Int64
-    ) -> Decision {
-        guard allows(slot), var guest = guests[slot] else { return .refuse(.permission) }
+    ) -> JamRefusal? {
+        guard allows(slot), var guest = guests[slot] else { return .permission }
         defer { guests[slot] = guest }
         switch action {
         case .resync:
-            guard guest.resyncs.take(at: now) else { return .refuse(.limit) }
+            guard guest.resyncs.take(at: now) else { return .limit }
         case .add:
-            guard permissions.contains(.add) else { return .refuse(.permission) }
+            guard permissions.contains(.add) else { return .permission }
             // A made-up ID never reaches the queue, so its limits can't stop a guest sending more
-            guard guest.lookups.accept(at: now) else { return .refuse(.limit) }
+            guard guest.lookups.accept(at: now) else { return .limit }
         case .jump(let target):
-            guard permissions.contains(.control) else { return .refuse(.permission) }
-            guard window.contains(where: { $0.entryID == target }) else { return .refuse(.stale) }
+            guard permissions.contains(.control) else { return .permission }
+            guard window.contains(where: { $0.entryID == target }) else { return .stale }
         default:
-            guard permissions.contains(.control) else { return .refuse(.permission) }
-            guard current == entry else { return .refuse(.stale) }
+            guard permissions.contains(.control) else { return .permission }
+            guard current == entry else { return .stale }
         }
-        return .allow
+        return nil
     }
 
     func refusal(for id: String, from slot: UInt8, queue: Queue<Track>) -> JamRefusal? {
-        guard allows(slot) else { return .permission }
         var own = 0
         var total = 0
         let start = (queue.currentIndex ?? -1) + 1
@@ -83,7 +80,7 @@ struct JamRoom {
             let source = credit(entry)
             if source != 0 { total += 1 }
             if source == slot { own += 1 }
-            if own >= 5 || total >= 50 { return .limit }
+            if own >= Self.songsPerGuest || total >= 50 { return .limit }
         }
         return nil
     }

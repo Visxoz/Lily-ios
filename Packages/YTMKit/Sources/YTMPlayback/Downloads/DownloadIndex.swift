@@ -107,8 +107,6 @@ struct DownloadIndex: Codable, Sendable {
     }
 
     /// Each song once, in download order, singles, then collections', then smart picks.
-    var wanted: [Track] { wantedState().wanted }
-
     /// Single pass building `wanted`, `wantedIDs` and `collected` without intermediate arrays
     func wantedState() -> (wanted: [Track], wantedIDs: Set<String>, collected: Set<String>) {
         let collectionTracks = collections.reduce(0) { $0 + $1.tracks.count }

@@ -36,7 +36,7 @@ struct SettingsStoreTests {
         #expect(settings.value == saved)
     }
 
-    @Test func stripedObservationIsolatesUnrelatedIDsAndNotifiesMatchingAndAll() {
+    @Test func stripedObservationNotifiesMatchingIDsAndAll() {
         let striped = StripedObservation()
         let fired = ObservedChange()
         withObservationTracking {

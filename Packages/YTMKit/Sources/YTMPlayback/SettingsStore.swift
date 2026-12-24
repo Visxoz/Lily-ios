@@ -1,4 +1,3 @@
-import Foundation
 import Observation
 import YTMCore
 
@@ -29,35 +28,22 @@ import YTMCore
     }
 
     /// Ratings set or read this session by video ID, never saved, cleared as the account changes
-    @ObservationIgnored private var ratingStorage: [String: Rating] = [:]
+    @ObservationIgnored private(set) var ratings: [String: Rating] = [:]
     @ObservationIgnored private let ratingSlots = StripedObservation()
     @ObservationIgnored private var cachedBlocked: Blocked?
 
-    public internal(set) var ratings: [String: Rating] {
-        get { ratingStorage }
-        set {
-            let old = ratingStorage
-            ratingStorage = newValue
-            if newValue.isEmpty {
-                if !old.isEmpty {
-                    ratingSlots.notify(old.keys)
-                    if value.skipDisliked { cachedBlocked = nil }
-                }
-                return
-            }
-            var changed: [String] = []
-            for (id, rating) in newValue where old[id] != rating { changed.append(id) }
-            for id in old.keys where newValue[id] == nil { changed.append(id) }
-            guard !changed.isEmpty else { return }
-            ratingSlots.notify(changed)
-            if value.skipDisliked { cachedBlocked = nil }
-        }
+    func clearRatings() {
+        guard !ratings.isEmpty else { return }
+        let ids = ratings.keys
+        ratings = [:]
+        ratingSlots.notify(ids)
+        if value.skipDisliked { cachedBlocked = nil }
     }
 
     /// O(1) single-song rating update, redrawing only views observing that song's bucket
     func setRating(_ rating: Rating, for id: String) {
-        guard ratingStorage[id] != rating else { return }
-        ratingStorage[id] = rating
+        guard ratings[id] != rating else { return }
+        ratings[id] = rating
         ratingSlots.notify(id)
         if value.skipDisliked { cachedBlocked = nil }
     }
@@ -65,7 +51,7 @@ import YTMCore
     /// This session's rating of `track`, else what its list said
     public func rating(of track: Track) -> Rating {
         ratingSlots.observe(track.id)
-        return ratingStorage[track.id] ?? track.rating
+        return ratings[track.id] ?? track.rating
     }
 
     /// What every queue, radio, shuffle and smart download leaves out
@@ -73,7 +59,7 @@ import YTMCore
         if let cachedBlocked { return cachedBlocked }
         let built = Blocked(
             artists: value.blockedArtists, listed: listed, explicit: value.explicitFilter != .off, songs: value.blockedSongIDs,
-            disliked: value.skipDisliked ? ratingStorage : nil, spared: value.sparedArtists, tagged: tagged
+            disliked: value.skipDisliked ? ratings : nil, spared: value.sparedArtists, tagged: tagged
         )
         cachedBlocked = built
         return built

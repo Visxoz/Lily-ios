@@ -9,7 +9,9 @@ protocol MusicService: Sendable {
     func stream(videoId: String, quality: AudioQuality, itag: Int?) async throws -> ResolvedStream
     func cutOffStreams(of client: String) async
     func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch?
-    func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome
+    func premiumStream(
+        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool
+    ) async throws -> PremiumOutcome
     func preparePremium() async
     func suspectPremiumPlayer() async
     func radio(videoId: String) async throws -> [Track]
@@ -93,11 +95,6 @@ protocol Scrobbling: Sendable {
     func setOnline(_ online: Bool) async
     func nowPlaying(_ track: Track) async
     func scrobble(_ track: Track, startedAt: Date) async
-}
-
-extension Scrobbling {
-    var isConnected: Bool { true }
-    func setOnline(_: Bool) async {}
 }
 
 /// Last.fm, the only service with loves

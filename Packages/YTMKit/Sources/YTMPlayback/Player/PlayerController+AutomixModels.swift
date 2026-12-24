@@ -1,4 +1,3 @@
-import Foundation
 import YTMCore
 
 extension PlayerController {
@@ -15,8 +14,7 @@ extension PlayerController {
                 if !Task.isCancelled { self?.say(sentence(for: error)) }
             }
             // A cancellation or failure can come after a complete model was saved.
-            let installed = await AutomixModels.installed()
-            self?.settleModels(installed)
+            await self?.settleModels()
         }
     }
 
@@ -34,15 +32,13 @@ extension PlayerController {
             } catch {
                 self?.say(sentence(for: error))
             }
-            let installed = await AutomixModels.installed()
-            self?.settleModels(installed)
+            await self?.settleModels()
         }
     }
 
     func loadAutomixModels() {
         modelWork = Task { [weak self] in
-            let installed = await AutomixModels.installed()
-            self?.settleModels(installed)
+            await self?.settleModels()
         }
     }
 
@@ -51,7 +47,8 @@ extension PlayerController {
         audio.automixModels = (models.beats, models.events, models.vocals)
     }
 
-    private func settleModels(_ installed: AutomixModels) {
+    private func settleModels() async {
+        let installed = await AutomixModels.installed()
         modelWork = nil
         modelProgress = nil
         automixModels = installed

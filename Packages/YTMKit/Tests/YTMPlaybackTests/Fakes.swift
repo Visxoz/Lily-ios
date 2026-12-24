@@ -15,6 +15,17 @@ func songs(_ ids: String...) -> [Track] {
     ids.map { song($0) }
 }
 
+func downloaded(_ track: Track) -> DownloadedSong {
+    DownloadedSong(track: track, stream: FakeMusic.stream(track.id), added: .now)
+}
+
+/// A page showing `tracks`, with the batch at `token` still to come
+func partlyLoaded(
+    _ tracks: [Track], header: PageHeader = PageHeader(title: "List", playlistId: "PL"), token: String = "PL#1"
+) -> Page {
+    Page(header: header, sections: [.tracks(TrackSection(title: "", tracks: tracks, mode: .section))], more: .tracks(token: token))
+}
+
 final class FakeMusic: MusicService {
     struct State {
         var signedIn = false
@@ -50,6 +61,8 @@ final class FakeMusic: MusicService {
         var lyricsCalls: [(id: String, duration: Int?)] = []
         var lyricsSourcesCalls: [(id: String, existing: Lyrics?, duration: Int?)] = []
         var markersCalls: [(videoId: String, includeChapters: Bool)] = []
+        /// Each Premium ask's `wantTracking`
+        var trackingFlags: [Bool] = []
         var segmentCalls: [(videoId: String, categories: Set<SegmentCategory>)] = []
         var loudness: [String: Double] = [:]
         var sung: [String: [Range<Double>]] = [:]
@@ -83,6 +96,8 @@ final class FakeMusic: MusicService {
     }
 
     var calls: [String] { state.withLock(\.calls) }
+    var trackingFlags: [Bool] { state.withLock(\.trackingFlags) }
+    var lyricsAsked: [String] { calls.filter { $0.hasPrefix("lyrics") || $0.hasPrefix("sources") } }
 
     /// Lets what is held for `videoId`, or a card's ID, through for good.
     func release(_ videoId: String) {
@@ -147,8 +162,11 @@ final class FakeMusic: MusicService {
 
     func lyricsHeld(since start: ContinuousClock.Instant) -> Bool { state.withLock(\.lyricsOnHold) }
 
-    func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
+    func premiumStream(
+        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool
+    ) async throws -> PremiumOutcome {
         log("premium \(videoId)")
+        state.withLock { $0.trackingFlags.append(wantTracking) }
         await waitWhileHeld("premium \(videoId)")
         let (fails, unprepared, has) = state.withLock { ($0.premiumFails, $0.playerUnprepared, $0.premium[videoId]) }
         if unprepared { throw YTMError.playerUnprepared }
@@ -275,9 +293,7 @@ final class FakeMusic: MusicService {
 
     func lyricsSources(for song: Track, existing: Lyrics?) async -> [LyricsSource: Lyrics] {
         state.withLock { $0.lyricsSourcesCalls.append((song.id, existing, song.duration)) }
-        var found = await lyrics(for: song, from: Set(LyricsSource.allCases))
-        if let existing, let source = LyricsSource(of: existing) { found[source] = existing }
-        return found
+        return await lyrics(for: song, from: Set(LyricsSource.allCases))
     }
 
     func sung(videoId: String) async throws -> [Range<Double>]? {
@@ -345,7 +361,7 @@ final class FakeMusic: MusicService {
 }
 
 @MainActor final class FakeAudio: AudioOutput {
-    let events: AsyncStream<AudioEvent>
+    let events = AsyncStream<AudioEvent> { _ in }
     var onProgress: (@MainActor @Sendable (String) -> Void)?
     var currentTime = 0.0
     var bufferedFraction = 0.0
@@ -383,12 +399,7 @@ final class FakeMusic: MusicService {
         set { cachedState.withLock { $0 = newValue } }
     }
     private(set) var removedCopies: [String] = []
-    private(set) var removedLossless = 0
     private(set) var prepares = 0
-
-    init() {
-        events = AsyncStream { _ in }
-    }
 
     nonisolated func cachedRecords(prefix: String) async -> [Data] {
         cachedState.withLock { $0.filter { $0.key.hasPrefix(prefix) }.map(\.value) }
@@ -399,9 +410,7 @@ final class FakeMusic: MusicService {
         cached[key] = nil
     }
 
-    func removeLosslessCopies() {
-        removedLossless += 1
-    }
+    func removeLosslessCopies() {}
 
     func playingFormat(of _: String) async -> PlayingFormat? { nil }
 
@@ -462,6 +471,7 @@ final class FakeMusic: MusicService {
 
 actor FakeScrobbler: Scrobbling, Loving {
     nonisolated let name = "Fake"
+    nonisolated let isConnected = true
     nonisolated let accessRevoked = AsyncStream<Void> { _ in }
     private(set) var online = true
     private(set) var nowPlaying: [String] = []

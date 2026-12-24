@@ -88,13 +88,7 @@ extension PlayerController {
 
     /// Read again on return should the file have been locked at launch, nothing picked meanwhile as none is kept
     public func loadVersionPicks() async {
-        guard versionPicks == nil, let read = await Self.readVersionPicks(store), versionPicks == nil else { return }
+        guard versionPicks == nil, let read = await store.readUnlessLocked(from: .versions, or: VersionPicks()), versionPicks == nil else { return }
         versionPicks = read
-    }
-
-    /// Nil while the file is locked, so nothing saves over it
-    @concurrent
-    static func readVersionPicks(_ store: FileStore) async -> VersionPicks? {
-        store.loadUnlessLocked(VersionPicks.self, from: .versions, or: VersionPicks())
     }
 }

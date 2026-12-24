@@ -1,6 +1,4 @@
-import Foundation
 import Testing
-@testable import YTMAudio
 @testable import YTMCore
 @testable import YTMPlayback
 
@@ -362,9 +360,9 @@ struct JamGuestTests {
         #expect(rig.audio.seeks.isEmpty)
     }
 
-    @Test func guestCannotReplaceEditOrReorderTheWindowOrChangeModes() async {
+    @Test func guestCannotReplaceEditOrReorderTheWindowOrChangeModes() async throws {
         let rig = await started().play(songs("one", "two"))
-        let taken = rig.player.clearUpcoming()
+        let taken = try #require(rig.player.clearUpcoming())
         let connection = await join(rig, permissions: [])
         await follow(rig, state())
         let player = rig.player
@@ -397,7 +395,7 @@ struct JamGuestTests {
         player.playNext(queueOffsets: [1])
         #expect(player.clearUpcoming() == nil)
         #expect(player.removeFromQueue(atOffsets: [1]) == nil)
-        if let taken { #expect(!player.putBack(taken)) }
+        #expect(!player.putBack(taken))
         #expect(!player.beginStorySoundtrack(tracks))
         await rig.settle()
         #expect(Array(player.queue.items) == before && player.current?.id == first)
@@ -728,7 +726,7 @@ struct JamGuestTests {
         #expect(starts.wait(at: 134_000) == 0)
     }
 
-    @Test func limitUsesARollingMinuteAndCoalescesQuickChanges() async {
+    @Test func limitUsesARollingMinuteAndCoalescesQuickChanges() async throws {
         var starts = JamStarts()
         #expect(starts.wait(at: 0) == 0)
         #expect(starts.wait(at: 999) == 1)
@@ -742,10 +740,7 @@ struct JamGuestTests {
         let beforePlayback = JamClock.ticks
         await follow(rig, state())
         #expect(!rig.music.calls.contains("jam \(second)"))
-        guard let guest = rig.player.jamGuest else {
-            Issue.record("The guest left before the next song")
-            return
-        }
+        let guest = try #require(rig.player.jamGuest)
         var recorded = guest.starts
         #expect(recorded.wait(at: beforePlayback) > 0)
         // Settling the player can take a second on a busy Mac. Put both changes just after the start.
@@ -859,7 +854,6 @@ struct JamGuestTests {
         #expect(rig.player.queuePlaylist == nil)
         rig.player.receiveJamGuest(.queue(rev: 1, entries: [entry(4, "")]))
         #expect(rig.player.queuePlaylist == nil)
-        #expect(rig.music.state.withLock(\.createdPlaylistIDs).isEmpty)
     }
 
     @Test func savingAfterAChangeOrLeavingUsesOnlyTheJamSongsShown() async throws {

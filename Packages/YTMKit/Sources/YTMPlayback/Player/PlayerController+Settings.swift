@@ -55,7 +55,7 @@ extension PlayerController {
         recorder.forgetWatch()
         // The old account's, which the app sends before switching
         heldUnlikes.removeAll()
-        settings.ratings = [:]
+        settings.clearRatings()
         forgetListedRatings()
         // Drops the old account's lookup too, so it can't refill the map
         resetRating(to: nil)
@@ -69,7 +69,7 @@ extension PlayerController {
         autoplayTriedGeneration = nil
         exhaustedAutoplaySeed = nil
         preparePremium()
-        if let id = current?.id { loadRating(of: id) }
+        loadRating()
     }
 
     /// Kept songs still carry the likes and dislikes the old account's lists gave them
@@ -92,7 +92,7 @@ extension PlayerController {
     func losslessSkipped(guess: Bool) -> Monochrome.Outcome? {
         guard settings.value.lossless else { return nil }
         if guess { return .guess }
-        if downloads.metered || downloads.constrained || downloads.cellular { return .metered }
+        if !losslessAllowed { return .metered }
         // Unknown at launch, which says nothing yet
         return downloads.online == false ? .offline : nil
     }

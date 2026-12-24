@@ -1,4 +1,3 @@
-import Foundation
 import os
 import YTMAudio
 import YTMCore
@@ -115,7 +114,8 @@ extension PlayerController {
             return
         }
         playback.recordOnResume = nil
-        heard.insert(track.id)
+        // A replay keeps its place, so the first heard go first
+        if heard.peek(track.id) == nil { heard.set((), for: track.id) }
         recorder.record(track, reportToYouTube: reportsToYouTube, paused: !isPlaying, onScreen: downloads.lyrics.onScreen, onceHeard: jamGuest != nil)
         persistSoon()
     }

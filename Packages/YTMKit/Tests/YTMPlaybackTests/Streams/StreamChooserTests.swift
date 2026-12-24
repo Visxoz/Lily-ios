@@ -123,12 +123,15 @@ struct StreamChooserTests {
     }
 
     @Test func musicVideosNeverTriggerNonPremiumRecheck() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "premium-recheck-video-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
         let music = FakeMusic()
-        let chooser = StreamChooser(music: music)
+        let chooser = StreamChooser(music: music, recheckFile: file)
         chooser.seed(known: false, none: true)
         _ = try await chooser.resolve(videoId: "v", wantPremium: true, signedIn: true, quality: .high, video: true)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(music.calls == ["stream v"], "no background Premium recheck on music videos")
+        #expect(music.calls == ["stream v"])
+        // Taking a recheck saves the next one's time before the song resolves
+        #expect(await StreamChooser.readRecheck(from: file) == nil, "no background Premium recheck on music videos")
     }
 
     @Test func persistedRecheckPreventsLaunchSpamForNonPremiumAccounts() async throws {
@@ -147,8 +150,8 @@ struct StreamChooserTests {
         let second = StreamChooser(music: music, recheckFile: file)
         second.seed(known: false, none: true, recheckAt: saved)
         _ = try await second.resolve(videoId: "d", wantPremium: true, signedIn: true, quality: .high)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(music.calls == ["stream d"], "no recheck on launch while persisted timestamp is still ahead")
+        #expect(music.calls == ["stream d"])
+        #expect(await StreamChooser.readRecheck(from: file) == saved, "no recheck on launch while persisted timestamp is still ahead")
     }
 
     @MainActor
@@ -175,11 +178,7 @@ struct StreamChooserTests {
         // Seed as non-Premium with due recheck, triggering background recheck on resolve
         chooser.seed(known: false, none: true, recheckAt: .distantPast)
         _ = try await chooser.resolve(videoId: "a", wantPremium: true, signedIn: true, quality: .high)
-        for _ in 0..<1000 {
-            guard !music.calls.contains("premium a") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(music.calls.contains("premium a"))
+        try await waitFor { music.calls.contains("premium a") }
 
         // Account changes while recheck is still in flight
         chooser.reset()

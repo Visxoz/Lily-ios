@@ -1,17 +1,12 @@
-import Foundation
 import Testing
 @testable import YTMCore
 @testable import YTMPlayback
 
 @MainActor
 struct PlayRecorderSkipTests {
-    private func watchPing() throws -> WatchTime {
-        WatchTime(url: try #require(URL(string: "https://s.youtube.com/api/stats/watchtime")), scheduled: [10, 20, 30], every: 40, login: nil)
-    }
-
     @Test func skippingUnderOneSecondDropsFinalWatchtimePing() async throws {
         let rig = Rig()
-        let watch = try watchPing()
+        let watch = try watchTime()
         rig.music.set {
             $0.signedIn = true
             $0.watchTime = watch
@@ -42,10 +37,7 @@ struct PlayRecorderSkipTests {
 
     @Test func finalSubSecondTailStillFlushesAfterPriorPeriodicPing() async throws {
         let rig = Rig()
-        let watch = WatchTime(
-            url: try #require(URL(string: "https://s.youtube.com/api/stats/watchtime")),
-            scheduled: [0, 30], every: 40, login: nil
-        )
+        let watch = try watchTime(scheduled: [0, 30])
         rig.music.set {
             $0.signedIn = true
             $0.watchTime = watch
@@ -120,7 +112,7 @@ struct PlayRecorderSkipTests {
             $0.ratings["a"] = .like
         }
         _ = await started(rig)
-        rig.player.downloads.index.songs["a"] = DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)
+        rig.player.downloads.index.songs["a"] = downloaded(song("a"))
         rig.player.downloads.follow(online: false, metered: false)
         await rig.yieldToTasks()
 

@@ -6,7 +6,7 @@ import YTMAudio
 
 @MainActor
 struct PlayerSettingsTests {
-    @Test func automixQueuesTheNextSongByItsReachInPlaceOfTheCrossfade() async throws {
+    @Test func automixQueuesTheNextSongByItsReachInPlaceOfTheCrossfade() async {
         let rig = await started()
         rig.settings.value.crossfade = true
         rig.settings.value.automix = true
@@ -53,7 +53,7 @@ struct PlayerSettingsTests {
         rig.music.calls.filter { $0.hasPrefix("sung") }.sorted()
     }
 
-    @Test func automixIsToldWhereBothSongsAreSung() async throws {
+    @Test func automixIsToldWhereBothSongsAreSung() async {
         let rig = await started()
         rig.music.set { $0.sung = ["a": [10..<20], "b": [1..<5]] }
         await automixed(rig)
@@ -61,7 +61,7 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig) == ["sung a", "sung b"], "each asked once")
     }
 
-    @Test func theLyricsShownStandInForAskingWhereSongsAreSung() async throws {
+    @Test func theLyricsShownStandInForAskingWhereSongsAreSung() async {
         let rig = await started()
         rig.player.showsLyrics = true
         rig.music.set {
@@ -73,7 +73,7 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig).isEmpty)
     }
 
-    @Test func theLyricsShownWinOverYouTubesOnceTheyLand() async throws {
+    @Test func theLyricsShownWinOverYouTubesOnceTheyLand() async {
         let rig = await started()
         rig.music.set {
             $0.lyrics["a"] = Lyrics(lines: ["la"], starts: [10])
@@ -88,7 +88,7 @@ struct PlayerSettingsTests {
     }
 
     @Test(arguments: [nil, .youtube, .kugou] as [LyricsSource?])
-    func youTubesGuessMovesWithTheTimingSetUnlessForAnotherSource(source: LyricsSource?) async throws {
+    func youTubesGuessMovesWithTheTimingSetUnlessForAnotherSource(source: LyricsSource?) async {
         let rig = await started()
         rig.music.set { $0.sung = ["a": [10..<20], "b": [1..<5]] }
         await playing(rig, [song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
@@ -100,7 +100,7 @@ struct PlayerSettingsTests {
         #expect(rig.audio.nextSung == (source == .kugou ? Sung(current: [10..<20], next: [1..<5]) : moved))
     }
 
-    @Test func theLyricsShownMoveWithTheTimingSetForTheirSource() async throws {
+    @Test func theLyricsShownMoveWithTheTimingSetForTheirSource() async {
         let rig = await started()
         rig.player.showsLyrics = true
         rig.player.lyricsPicks["a"] = LyricsPick(source: .kugou, tenths: -5)
@@ -131,7 +131,7 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig) == (lost ? ["sung a", "sung b"] : ["sung a"]), "offline unless the file is lost")
     }
 
-    @Test func noOneIsAskedWhereSongsAreSungUnlessAutomixWillPlayTheNext() async throws {
+    @Test func noOneIsAskedWhereSongsAreSungUnlessAutomixWillPlayTheNext() async {
         for endOfSong in [false, true] {
             let rig = await started()
             rig.music.set { $0.sung = ["a": [10..<20], "b": [1..<5]] }
@@ -141,7 +141,7 @@ struct PlayerSettingsTests {
         }
     }
 
-    @Test func turningAutomixOffStopsTheLookupsOfWhereSongsAreSung() async throws {
+    @Test func turningAutomixOffStopsTheLookupsOfWhereSongsAreSung() async {
         let rig = await started()
         rig.music.set { $0.held = ["sung a", "sung b"] }
         await automixed(rig)
@@ -158,7 +158,7 @@ struct PlayerSettingsTests {
         #expect(rig.music.calls.filter { $0.hasPrefix("cancelled") }.sorted() == ["cancelled sung a", "cancelled sung b"])
     }
 
-    @Test func aSongThatLeavesTheCurrentAndNextIsNoLongerAsked() async throws {
+    @Test func aSongThatLeavesTheCurrentAndNextIsNoLongerAsked() async {
         let rig = await started()
         rig.music.set { $0.held = ["sung a"] }
         await playing(rig, [song("a", album: "x", number: 1), song("b", album: "y", number: 1), song("c", album: "z", number: 1)])
@@ -171,7 +171,7 @@ struct PlayerSettingsTests {
     }
 
     @Test(arguments: [(song("s"), false), (song("s"), true), (nil, false)])
-    func aVideoNextIsAskedWhereItIsSungOnlyOnceItWontBeSwapped(version: Track?, fails: Bool) async throws {
+    func aVideoNextIsAskedWhereItIsSungOnlyOnceItWontBeSwapped(version: Track?, fails: Bool) async {
         let rig = await started()
         rig.music.set {
             $0.songVersions["v"] = version
@@ -187,14 +187,14 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig) == ["sung a", version == nil || fails ? "sung v" : "sung s"])
     }
 
-    @Test func aVideoNextWhoseSongVersionIsDownloadedPlaysTheDownloadInItsPlace() async throws {
+    @Test func aVideoNextWhoseSongVersionIsDownloadedPlaysTheDownloadInItsPlace() async {
         let rig = await started()
         rig.music.set {
             $0.songVersions["v"] = song("s")
             $0.held = ["v"]
         }
         rig.player.downloads.index.singles = [song("s")]
-        rig.player.downloads.index.songs = ["s": DownloadedSong(track: song("s"), stream: FakeMusic.stream("s"), added: .now)]
+        rig.player.downloads.index.songs = ["s": downloaded(song("s"))]
         await playing(rig, [song("a", album: "x", number: 1), song("v", video: true), song("w", video: true)])
         #expect(sungAsked(rig) == ["sung a", "sung s"], "swapped at once, as nothing resolves")
         #expect(!rig.player.prefetcher.isPending("v"), "the video's own resolve is dropped")
@@ -209,7 +209,7 @@ struct PlayerSettingsTests {
         #expect(rig.player.current?.id == "w" && rig.playing?.url.isFileURL == false, "a video without a song version streams")
     }
 
-    @Test func aVideoNextWhoseSongVersionsStreamIsDroppedIsAskedWhereItIsSung() async throws {
+    @Test func aVideoNextWhoseSongVersionsStreamIsDroppedIsAskedWhereItIsSung() async {
         let rig = await started()
         rig.music.set {
             $0.songVersions["v"] = song("s")
@@ -223,7 +223,7 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig) == ["sung a", "sung v"])
     }
 
-    @Test func aNewCrossfadeLengthQueuesTheNextSongAgain() async throws {
+    @Test func aNewCrossfadeLengthQueuesTheNextSongAgain() async {
         let rig = await started()
         rig.settings.value.crossfade = true
         rig.player.apply(rig.settings.value)
@@ -245,7 +245,7 @@ struct PlayerSettingsTests {
         #expect(rig.audio.nextTransition == .crossfade(3, .smooth))
     }
 
-    @Test func unpluggingTheDevicePlayingPauses() async throws {
+    @Test func unpluggingTheDevicePlayingPauses() async {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
         await rig.play(songs("a", "b"))
@@ -256,7 +256,7 @@ struct PlayerSettingsTests {
         #expect(await toasts.next() == "Paused, as the device playing was unplugged")
     }
 
-    @Test func unpluggingPlaysOnWithTheSettingOffAndLeavesAPauseAlone() async throws {
+    @Test func unpluggingPlaysOnWithTheSettingOffAndLeavesAPauseAlone() async {
         let rig = await started()
         rig.settings.value.pauseOnUnplug = false
         await rig.play(songs("a"))
@@ -271,7 +271,7 @@ struct PlayerSettingsTests {
         #expect(rig.audio.log.filter { $0 == "pause" }.count == 1, "already paused, so nothing more")
     }
 
-    @Test func theCacheCapFollowsTheSettings() async throws {
+    @Test func theCacheCapFollowsTheSettings() async {
         let rig = await started()
         #expect(rig.audio.cacheLimitBytes == Settings().audioCacheBytes, "set once the settings are read")
         rig.settings.value.audioCacheBytes = 1_000_000_000
@@ -288,7 +288,6 @@ struct PlayerSettingsTests {
         rig.player.downloads.lyrics.save(Lyrics(lines: ["hi"], starts: [2]), for: "b")
         _ = await rig.player.downloads.lyrics.read("b")
 
-        // Low Data Mode: local lyrics for b still populate, network music.sung for a does not fire
         rig.player.downloads.follow(online: true, metered: false, constrained: true)
         await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
         var currentMissedLocally: Bool {
@@ -299,13 +298,11 @@ struct PlayerSettingsTests {
         #expect(sungAsked(rig).isEmpty, "network music.sung gated in Low Data Mode")
         #expect(rig.player.sung(for: .automix, next: "b").next == [2..<7], "local download lyrics still feed Automix in LDM")
 
-        // Turning LDM off lets a fetch from YouTube, without re-asking b
         rig.player.downloads.follow(online: true, metered: false, constrained: false)
         try await waitFor { !sungAsked(rig).isEmpty }
         await rig.settle()
         #expect(sungAsked(rig) == ["sung a"], "resumes network sung fallback once LDM clears")
 
-        // Delay + unresolved swappable video gate next's network music.sung
         let delayed = await started()
         delayed.settings.value.automix = true
         delayed.player.apply(delayed.settings.value)
@@ -329,7 +326,7 @@ struct PlayerSettingsTests {
         #expect(sungAsked(delayed) == ["sung a", "sung s"], "swapped song asked, video never asked")
     }
 
-    @Test func shuffleAndRepeatSetStraightToAModeAsCyclingWould() async throws {
+    @Test func shuffleAndRepeatSetStraightToAModeAsCyclingWould() async {
         let rig = await started()
         rig.music.set { $0.anyRadio = (0..<12).map { song("r\($0)") } }
         let own = (0..<20).map { song("\($0)") }
@@ -371,13 +368,5 @@ struct PlayerSettingsTests {
         #expect(NowPlayingCenter.rates(current: .like, asked: .like, negative: true), "rated again to clear it")
         #expect(!NowPlayingCenter.rates(current: .none, asked: .like, negative: true), "nothing to clear")
         #expect(NowPlayingCenter.rates(current: .like, asked: .dislike, negative: false))
-    }
-
-    private func waitFor(_ ready: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !ready() {
-            try #require(ContinuousClock.now < deadline, "Timed out waiting for the player", sourceLocation: sourceLocation)
-            try await Task.sleep(for: .milliseconds(1))
-        }
     }
 }

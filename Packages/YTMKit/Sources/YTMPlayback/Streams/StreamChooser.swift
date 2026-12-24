@@ -49,7 +49,7 @@ struct PremiumCounters {
     }
 
     /// Claims the background check when due, so only one runs.
-    mutating func takeRecheck(at now: Date = .now) -> Bool {
+    mutating func takeRecheck(at now: Date) -> Bool {
         guard status == .notPremium else { return false }
         if let recheckAt, recheckAt > now, recheckAt.timeIntervalSince(now) <= Self.recheckEvery { return false }
         recheckAt = now.addingTimeInterval(Self.recheckEvery)
@@ -88,7 +88,7 @@ struct PremiumCounters {
 /// Chooses between the Premium and the free stream for a song. Safe to call from anywhere: the counters' lock is
 /// never held across an await.
 final class StreamChooser: Sendable {
-    private static let recheckQueue = DispatchQueue(label: "Lily.StreamChooser.recheck", qos: .utility)
+    private static let recheckQueue = JSONFileQueue(label: "Lily.StreamChooser.recheck")
 
     private struct TransferScope: Hashable {
         let signedIn: Bool
@@ -114,8 +114,8 @@ final class StreamChooser: Sendable {
         let account: UInt64
         let videoId: String
         let anyFormat: Bool
-        var maxKbps: Int? = nil
-        var wantTracking: Bool = true
+        let maxKbps: Int?
+        var wantTracking: Bool
     }
 
     private enum WebAttempt {
@@ -179,24 +179,14 @@ final class StreamChooser: Sendable {
     }
 
     /// Reads the persisted next-recheck wall time off the main actor
-    @concurrent
     static func readRecheck(from file: URL?) async -> Date? {
         guard let file else { return nil }
-        return recheckQueue.sync {
-            guard let data = try? Data(contentsOf: file) else { return nil }
-            return try? JSONDecoder().decode(Date.self, from: data)
-        }
+        return await recheckQueue.load(file, as: Date.self) { $0 }
     }
 
     private func persistRecheck(_ date: Date?) {
-        guard let file = recheckFile else { return }
-        Self.recheckQueue.async {
-            if let date, let data = try? JSONEncoder().encode(date) {
-                file.save(data, log: .playback)
-            } else {
-                try? FileManager.default.removeItem(at: file)
-            }
-        }
+        guard let recheckFile else { return }
+        Self.recheckQueue.save(date, to: recheckFile)
     }
 
     /// So a chosen song gets a real try despite a refusal within the hour
@@ -340,8 +330,8 @@ final class StreamChooser: Sendable {
 
     /// Private, so signed-in client only, and never Premium so none retries free
     private func uploaded(
-        _ videoId: String, signedIn: Bool, quality: AudioQuality, wantTracking: Bool = true,
-        awaitFresh: Bool = false, reopening: Bool = false
+        _ videoId: String, signedIn: Bool, quality: AudioQuality, wantTracking: Bool,
+        awaitFresh: Bool = false, reopening: Bool
     ) async throws -> ResolvedStream {
         guard signedIn else { throw YTMError(.notSignedIn, String(localized: "Sign in to play your uploads.")) }
         let epoch = counterState.withLock(\.epoch)
@@ -358,7 +348,7 @@ final class StreamChooser: Sendable {
 
     private func fetchPremium(
         _ videoId: String, epoch: UInt64, anyFormat: Bool, maxKbps: Int? = nil,
-        wantTracking: Bool, awaitFresh: Bool = false, reopening: Bool = false
+        wantTracking: Bool, awaitFresh: Bool = false, reopening: Bool
     ) async throws -> PremiumOutcome {
         let ask = { @Sendable [music] in
             try await music.premiumStream(
@@ -375,26 +365,21 @@ final class StreamChooser: Sendable {
 
     private func recheck(_ videoId: String, epoch: UInt64) async {
         do {
-            switch try await music.premiumStream(videoId: videoId, anyFormat: false, maxKbps: nil, wantTracking: false) {
-            case .stream:
-                let update = counterState.withLock { state -> (accepted: Bool, changed: Bool) in
-                    guard state.epoch == epoch else { return (false, false) }
-                    let before = state.counters.recheckAt
+            let outcome = try await music.premiumStream(
+                videoId: videoId, anyFormat: false, maxKbps: nil, wantTracking: false, awaitFresh: false
+            )
+            let update = counterState.withLock { state -> (changed: Bool, next: Date?) in
+                guard state.epoch == epoch else { return (false, nil) }
+                let before = state.counters.recheckAt
+                if case .stream = outcome {
                     state.counters.recordPremium()
                     state.softMisses = 0
-                    return (true, state.counters.recheckAt != before)
+                } else {
+                    state.counters.recordMiss()
                 }
-                guard update.accepted else { return }
-                if update.changed { persistRecheck(nil) }
-            case .noPremiumFormats:
-                let update = counterState.withLock { state -> (changed: Bool, next: Date?) in
-                    guard state.epoch == epoch else { return (false, nil) }
-                    let before = state.counters.recheckAt
-                    state.counters.recordMiss(at: .now)
-                    return (state.counters.recheckAt != before, state.counters.recheckAt)
-                }
-                if update.changed { persistRecheck(update.next) }
+                return (state.counters.recheckAt != before, state.counters.recheckAt)
             }
+            if update.changed { persistRecheck(update.next) }
         } catch {
             Logger.playback.info("\(videoId, privacy: .private): Premium check failed: \(sentence(for: error), privacy: .public)")
         }
@@ -404,7 +389,7 @@ final class StreamChooser: Sendable {
     /// `itag` binds the plain-URL clients only, not the web client
     private func free(
         _ videoId: String, signedIn: Bool, quality: AudioQuality, itag: Int? = nil, keepingRefusalFrom epoch: Int? = nil,
-        webAttempt: WebAttempt = .notTried, reopening: Bool = false, wantTracking: Bool = true
+        webAttempt: WebAttempt = .notTried, reopening: Bool = false, wantTracking: Bool
     ) async throws -> ResolvedStream {
         do {
             let ask = { @Sendable [music] in try await music.stream(videoId: videoId, quality: quality, itag: itag) }
@@ -445,28 +430,5 @@ final class StreamChooser: Sendable {
             if let refusal { refused.withLock { if $0.epoch == epoch { $0.insert(videoId, refusal) } } }
             throw error
         }
-    }
-}
-
-/// Optional forwarding seam so `YTMusic` and tests receive tracking and fresh-script flags without changing `MusicService`
-protocol PremiumStreamOptions: MusicService {
-    func premiumStream(
-        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool
-    ) async throws -> PremiumOutcome
-}
-
-extension YTMusic: PremiumStreamOptions {}
-
-private extension MusicService {
-    func premiumStream(
-        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool = false
-    ) async throws -> PremiumOutcome {
-        if let service = self as? any PremiumStreamOptions {
-            return try await service.premiumStream(
-                videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps,
-                wantTracking: wantTracking, awaitFresh: awaitFresh
-            )
-        }
-        return try await premiumStream(videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps)
     }
 }

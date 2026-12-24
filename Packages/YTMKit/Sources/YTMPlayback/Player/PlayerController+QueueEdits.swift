@@ -123,8 +123,7 @@ extension PlayerController {
             say(String(localized: "Couldn't save the playlist: \(sentence(for: error))"))
             return nil
         }
-        let subtitle = "\(String(localized: "Playlist")) • \(Formatting.songs(saved))"
-        return Card(kind: .playlist, id: id, title: title, subtitle: subtitle, thumbnail: songs.lazy.compactMap(\.thumbnail).first)
+        return Card(newPlaylist: id, title: title, songs: saved, thumbnail: songs.lazy.compactMap(\.thumbnail).first)
     }
 
     func queueEdited() {
@@ -176,7 +175,6 @@ extension PlayerController {
         queueEdited()
     }
 
-    /// Drops the song queued in the player should it no longer be next.
     func dropStaleNext() {
         if let tried = gapless.tried, tried != queue.peekNext(repeat: repeatMode)?.id {
             dropQueuedNext()

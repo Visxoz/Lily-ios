@@ -185,29 +185,25 @@ extension PlayerController {
             startCurrent()
             return
         }
+        sessionResume?.cancel()
+        sessionResume = nil
         if paused {
-            sessionResume?.cancel()
-            sessionResume = nil
             forgetCarryOn()
             // What was heard since the last tick, up to a second
             if isPlaying { countHeard() }
             audio.pause()
             markAudioRouteStale()
-        } else {
-            sessionResume?.cancel()
-            sessionResume = nil
-            if playback.itemID != nil {
-                if let activating = activateAudioSession() {
-                    let generation = playback.generation
-                    sessionResume = Task { [weak self] in
-                        _ = await activating.value
-                        guard let self, !Task.isCancelled, playback.generation == generation, isPlaying else { return }
-                        sessionResume = nil
-                        audio.resume()
-                    }
-                } else {
+        } else if playback.itemID != nil {
+            if let activating = activateAudioSession() {
+                let generation = playback.generation
+                sessionResume = Task { [weak self] in
+                    _ = await activating.value
+                    guard let self, !Task.isCancelled, playback.generation == generation, isPlaying else { return }
+                    sessionResume = nil
                     audio.resume()
                 }
+            } else {
+                audio.resume()
             }
         }
         if isPlaying != !paused { isPlaying = !paused }
@@ -377,12 +373,7 @@ extension PlayerController {
             async let resolved = Result { try await source() }
             // Wake the session and engine while the stream resolves, skipped offline so a failing song won't silence other apps
             if let self, isPlaying, downloads.online != false {
-                let active: Bool
-                if let activating = activateAudioSession() {
-                    active = await activating.value
-                } else {
-                    active = true
-                }
+                let active = await activateAudioSession()?.value ?? true
                 guard !Task.isCancelled, playback.generation == generation else { return }
                 if active, isPlaying { audio.prepare() }
             }
@@ -396,7 +387,7 @@ extension PlayerController {
             case .failure(let error):
                 let song = await songVersion(ofRefused: track, error)
                 guard !Task.isCancelled, playback.generation == generation else { return }
-                if let song, !queue.replace(where: { $0.id == track.id }, with: song).isEmpty {
+                if let song, queue.replace(where: { $0.id == track.id }, with: song) {
                     Logger.playback.info("\(track.id, privacy: .private): refused, playing its song version, \(song.id, privacy: .private)")
                     // The song stands in for a video picked by hand, so it's as much the listener's choice
                     if pickedId == track.id { pickedId = song.id }
@@ -633,30 +624,14 @@ extension PlayerController {
         func inspect(_ slice: ArraySlice<Queue<Track>.Entry>) -> Bool {
             for entry in slice {
                 let id = entry.item.id
-                let played: String
-                let hasLocal: Bool
                 // As `withPickedVersion` will, which offline keeps the original only should it alone be on the phone
-                if let pick = versionPicks?.version(of: id)?.id {
-                    if localStream(pick) != nil {
-                        played = pick
-                        hasLocal = true
-                    } else if localStream(id) != nil {
-                        played = id
-                        hasLocal = true
-                    } else {
-                        played = pick
-                        hasLocal = false
-                    }
-                } else {
-                    played = id
-                    hasLocal = localStream(id) != nil
-                }
-                if hasLocal {
+                let pick = versionPicks?.version(of: id)?.id ?? id
+                if localStream(pick) != nil || (pick != id && localStream(id) != nil) {
                     found = entry.id
                     return true
                 }
-                if played != playback.forceFree, seen.insert(played).inserted {
-                    ahead.append((entry.id, played))
+                if pick != playback.forceFree, seen.insert(pick).inserted {
+                    ahead.append((entry.id, pick))
                 }
             }
             return false

@@ -103,12 +103,10 @@ extension JamSession: JamConnection {}
 
 extension PlayerController {
     public func startJam(name: String) {
-        guard JamConfiguration.enabled else { return }
         connectJam(JamSession(), hosting: saveJamName(name))
     }
 
     public func joinJam(_ invite: JamInvite, name: String) {
-        guard JamConfiguration.enabled else { return }
         connectJam(JamSession(joining: invite, name: saveJamName(name)), hosting: nil)
     }
 
@@ -119,7 +117,7 @@ extension PlayerController {
     }
 
     func connectJam(_ session: any JamConnection, hosting name: String?) {
-        guard jamLink == nil, castLink == nil, casting == nil, castOpening == nil, !hasStorySoundtrack else {
+        guard jamLink == nil, casting == nil, !hasStorySoundtrack else {
             return say(String(localized: "Stop casting or close Replay before joining a Jam"))
         }
         let link = JamLink(session: session)

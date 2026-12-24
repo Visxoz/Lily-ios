@@ -7,7 +7,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     static let limit = 500
 
     /// Ties a tiny `session-state.json` delta to this `session.json` queue window, nil on legacy files
-    var batch: UUID? = nil
+    var batch: UUID?
     var queue: [Track]
     var index: Int
     var position: Double
@@ -16,11 +16,11 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
     /// Queue entries Smart Shuffle put in.
     var recommended: [Int]
     /// Entries the user queued, nil from older versions
-    var queued: [Int]? = nil
+    var queued: [Int]?
     // Keep other people's choices out of YouTube history after relaunch, without saving their identities
-    var suggested: [Int]? = nil
+    var suggested: [Int]?
     /// The current song's stream, so a play soon after launch needn't ask YouTube again.
-    var stream: KeptStream? = nil
+    var stream: KeptStream?
 
     /// Small per-track scalar state written to `session-state.json` while the queue window stays unchanged
     struct State: Codable, Equatable, Sendable {
@@ -28,7 +28,7 @@ struct SessionSnapshot: Codable, Equatable, Sendable {
         var index: Int
         var position: Double
         var duration: Double
-        var stream: KeptStream? = nil
+        var stream: KeptStream?
     }
 
     struct KeptStream: Codable, Equatable, Sendable {
@@ -127,24 +127,20 @@ struct SessionQueueSignature: Equatable {
     let queueID: UUID
     let revision: Int
     let contentRevision: Int
-    let count: Int
     let window: Range<Int>
 
     init(queue: Queue<Track>, window: Range<Int>) {
         queueID = queue.id
         revision = queue.revision
         contentRevision = queue.contentRevision
-        count = queue.count
         self.window = window
     }
 
+    /// True while the queue is unedited and `index` stays comfortably inside the already-written window
     func matches(_ queue: Queue<Track>, index: Int) -> Bool {
-        queueID == queue.id && revision == queue.revision && contentRevision == queue.contentRevision && covers(index, count: queue.count)
-    }
-
-    /// True while `index` stays comfortably inside the already-written queue window
-    func covers(_ index: Int, count: Int) -> Bool {
-        guard self.count == count, window.contains(index) else { return false }
+        guard queueID == queue.id, revision == queue.revision, contentRevision == queue.contentRevision,
+              window.contains(index) else { return false }
+        let count = queue.count
         if count <= SessionSnapshot.limit { return window == 0..<count }
         let margin = SessionSnapshot.limit / 4
         let leftOK = window.lowerBound == 0 || index - window.lowerBound >= margin
@@ -237,10 +233,7 @@ extension PlayerController {
         guard let session, current == nil else { return nil }
         let track = session.queue[session.index]
         replaceQueue(with: session.queue, start: session.index, shuffle: false)
-        let queued = session.queued ?? []
-        if !session.recommended.isEmpty || !queued.isEmpty || session.suggested != nil {
-            queue.mark(recommended: session.recommended, queued: queued, suggested: session.suggested ?? [])
-        }
+        queue.mark(recommended: session.recommended, queued: session.queued ?? [], suggested: session.suggested ?? [])
         // A pause keeps an episode's or long track's place without writing the session
         let position = if EpisodeMemory.keeps(track, length: session.duration) {
             // Sessions from before batches kept a long track's place themselves
@@ -289,6 +282,6 @@ extension PlayerController {
     func warmUp(_ restored: Track?, rating: UInt64) {
         preparePremium()
         guard let restored, current?.id == restored.id else { return }
-        if ratingGeneration == rating { loadRating(of: restored.id) }
+        if ratingGeneration == rating { loadRating() }
     }
 }

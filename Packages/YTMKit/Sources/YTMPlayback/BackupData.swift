@@ -55,10 +55,7 @@ public struct BackupData: Codable, Sendable {
             player.store.save(versions, to: .versions)
         }
         if let episodes {
-            player.episodes = episodes
-            player.episodesLoaded = true
-            player.episodePositionsRevision &+= 1
-            player.episodeListenedRevision &+= 1
+            player.restoreEpisodes(episodes)
             player.saveEpisodes()
             player.applySpeed()
         }

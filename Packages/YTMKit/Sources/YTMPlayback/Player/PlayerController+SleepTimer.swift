@@ -24,10 +24,9 @@ extension PlayerController {
         let wasEnding = sleepTimer == .endOfSong
         // A fade under way ends here, back at full
         if audio.fade != 1 { audio.fade = 1 }
-        let normalised: SleepTimer? = if case .songs(let left) = timer { .songs(max(left, 1)) } else { timer }
-        if sleepTimer != normalised { sleepTimer = normalised }
+        if sleepTimer != timer { sleepTimer = timer }
         // A song on a loop never ends, so it would never count
-        if case .songs = normalised, loop != nil { setLoop(start: nil, end: nil) }
+        if case .songs = timer, loop != nil { setLoop(start: nil, end: nil) }
         scheduleSleep()
         if wasEnding != (sleepTimer == .endOfSong), jam?.isHost == true { publishJam(at: currentTime) }
         if sleepTimer == .endOfSong {

@@ -7,7 +7,7 @@ struct WatchReport {
     enum Flush {
         /// On the web player's schedule.
         case due
-        /// On pausing.
+        /// Ahead of the schedule, as on pausing or leaving the app.
         case now
         /// The play ended.
         case last

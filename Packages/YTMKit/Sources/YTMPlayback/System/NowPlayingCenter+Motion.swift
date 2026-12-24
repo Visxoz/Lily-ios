@@ -43,15 +43,24 @@ extension NowPlayingCenter {
     /// Cancels an in-flight motion fetch when playback stops or Now Playing hides mid-download
     func cancelMotion() {
         guard motion != nil else { return }
+        stopMotionTasks()
+        motionFor = nil
+        resetMotionProgress()
+        if player?.motionClip?.file == nil { player?.motionClip = nil }
+    }
+
+    func stopMotionTasks() {
         motion?.cancel()
         motion = nil
         motionLapse?.cancel()
         motionLapse = nil
-        motionFor = nil
+    }
+
+    /// Forgets how far finding `motionFor`'s clips got
+    func resetMotionProgress() {
         motionLocalDone = false
         motionTallFetched = false
         localSources = [:]
-        if player?.motionClip?.file == nil { player?.motionClip = nil }
     }
 
     /// Local clips show at once, while network fetches wait `motionSettleDelay`. Only `.tall` downloads eagerly when
@@ -65,18 +74,13 @@ extension NowPlayingCenter {
         let upgrading = same && motionLocalDone
         // Opening Now Playing on an already-settled song fetches immediately, skips still wait `motionSettleDelay`
         let delay = upgrading && motionFetched ? .zero : motionSettleDelay
-        motion?.cancel()
-        motion = nil
-        motionLapse?.cancel()
-        motionLapse = nil
+        stopMotionTasks()
         motionFor = wanted
         motionFetched = fetching
         if !upgrading {
             motionRun += 1
-            motionLocalDone = false
-            motionTallFetched = false
             motionWanted = [:]
-            localSources = [:]
+            resetMotionProgress()
         }
         guard wanted != nil else {
             keepMotion()
@@ -110,7 +114,7 @@ extension NowPlayingCenter {
                 if pass {
                     if delay > .zero { try? await Task.sleep(for: delay) }
                     guard let self, !Task.isCancelled else { return }
-                    shown = await runNetworkMotion(for: track, shapes: shapes, supported: supported, cellular: cellular) || shown
+                    shown = await runNetworkMotion(for: track, supported: supported, cellular: cellular) || shown
                 } else {
                     guard let self, !Task.isCancelled else { return }
                     shown = await runLocalMotion(for: track, shapes: shapes, supported: supported, willFetch: willFetch, cellular: cellular)
@@ -126,9 +130,7 @@ extension NowPlayingCenter {
             // None to be had now, as off Wi-Fi, so asking again runs, misses are remembered for the launch
             guard fetching, !shown, motionFor == wanted else { return }
             motionFor = nil
-            motionLocalDone = false
-            motionTallFetched = false
-            localSources = [:]
+            resetMotionProgress()
         }
     }
 
@@ -181,32 +183,28 @@ extension NowPlayingCenter {
     }
 
     /// Publishes lazy Lock Screen handlers for `.square` (and hidden `.tall`), eagerly fetching `.tall` only when visible
-    private func runNetworkMotion(
-        for track: Track, shapes: [MotionShape], supported: Set<MotionShape>, cellular: Bool
-    ) async -> Bool {
+    private func runNetworkMotion(for track: Track, supported: Set<MotionShape>, cellular: Bool) async -> Bool {
         var shown = false
         var dirty = false
         defer { if !Task.isCancelled, dirty { scheduleRepublish() } }
-        if shapes.contains(.tall) {
-            if nowPlayingVisible {
-                motionTallFetched = true
-                let tall = await fetchTallEagerly(for: track, supported: supported, cellular: cellular)
-                if tall.published { dirty = true }
-                guard !Task.isCancelled else { return shown }
-                if tall.shown {
-                    shown = true
-                } else {
-                    // Track eager tall separately from lazy square publication so a later Wi-Fi return can retry
-                    motionTallFetched = false
-                }
-            } else if supported.contains(.tall) {
-                let lazy = await publishLazyMotion(shape: .tall, for: track, cellular: cellular)
-                if lazy.published { dirty = true }
-                if lazy.shown { shown = true }
+        if nowPlayingVisible {
+            motionTallFetched = true
+            let tall = await fetchTallEagerly(for: track, supported: supported, cellular: cellular)
+            if tall.published { dirty = true }
+            guard !Task.isCancelled else { return shown }
+            if tall.shown {
+                shown = true
+            } else {
+                // Track eager tall separately from lazy square publication so a later Wi-Fi return can retry
+                motionTallFetched = false
             }
+        } else if supported.contains(.tall) {
+            let lazy = await publishLazyMotion(shape: .tall, for: track, cellular: cellular)
+            if lazy.published { dirty = true }
+            if lazy.shown { shown = true }
         }
         guard !Task.isCancelled else { return shown }
-        if shapes.contains(.square), supported.contains(.square) {
+        if supported.contains(.square) {
             // Square clips never show in-app, so Lock Screen downloads them on demand only
             let lazy = await publishLazyMotion(shape: .square, for: track, cellular: cellular)
             guard !Task.isCancelled else { return shown }
@@ -278,12 +276,7 @@ extension NowPlayingCenter {
     /// Publishes a lazy Lock Screen artwork entry with zero eager video or preview-still downloads
     private func publishLazyMotion(shape: MotionShape, for track: Track, cellular: Bool) async -> (shown: Bool, published: Bool) {
         guard !track.isUpload, !track.isEpisode else { return (false, false) }
-        let localSource: MotionSource? = if motionLocalDone {
-            localSources[shape]
-        } else {
-            await motionLoader.source(shape, for: track, fetching: false, cellular: cellular)
-        }
-        guard !Task.isCancelled else { return (false, false) }
+        let localSource = localSources[shape]
         // Defer even the Spotify Canvas API lookup when Now Playing is hidden until Lock Screen actually asks
         let deferCanvas = if shape == .tall && localSource?.canvas != true {
             await motionLoader.isSignedInToSpotify

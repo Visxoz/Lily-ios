@@ -58,11 +58,19 @@ struct PlayerSegmentsTests {
 
     @Test func songsAndSongVersionsAreNeverAsked() async {
         let rig = await started()
-        rig.music.set { $0.segments["s"] = [SkipSegment(category: .musicOfftopic, start: 0, end: 20, length: nil)] }
-        await rig.play([song("s")])
+        rig.music.set {
+            $0.songVersions["v"] = song("s")
+            for id in ["a", "s"] { $0.segments[id] = [SkipSegment(category: .musicOfftopic, start: 0, end: 20, length: nil)] }
+        }
+        await rig.play([song("a"), song("v", video: true)])
+        #expect(rig.player.segments.isEmpty)
+        rig.player.next()
         await rig.settle()
+        await rig.soundStarts()
+        #expect(rig.player.current?.id == "s", "the video's song version")
         #expect(rig.player.segments.isEmpty)
         #expect(rig.audio.seeks.isEmpty)
+        #expect(rig.music.state.withLock(\.segmentCalls).isEmpty)
     }
 
     @Test func seekingBackSkipsAgain() async {
@@ -195,7 +203,7 @@ struct PlayerSegmentsTests {
         #expect(rig.player.loop == nil && rig.player.loopStart == nil)
     }
 
-    @Test func rapidSkippingCancelsStaleSegmentFetchesWhileKeepingDownloads() async throws {
+    @Test func rapidSkippingCancelsStaleSegmentFetchesWhileKeepingDownloads() async {
         let rig = await started()
         let v1 = song("v1", video: true)
         let v2 = song("v2", video: true)
@@ -204,9 +212,7 @@ struct PlayerSegmentsTests {
         // Simulate an in-flight SponsorBlock fetch for v1 and for a downloaded video
         let staleFetch = Task { _ = try? await Task.sleep(for: .seconds(30)) }
         let downloadFetch = Task { _ = try? await Task.sleep(for: .seconds(30)) }
-        rig.player.downloads.index.songs["dl"] = DownloadedSong(
-            track: song("dl", video: true), stream: FakeMusic.stream("dl"), added: .now
-        )
+        rig.player.downloads.index.songs["dl"] = downloaded(song("dl", video: true))
         rig.player.skipping.asking["v1"] = staleFetch
         rig.player.skipping.asking["dl"] = downloadFetch
 

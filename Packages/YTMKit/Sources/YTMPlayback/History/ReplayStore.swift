@@ -41,12 +41,16 @@ import YTMCore
             var merged = saved.stats
             // Keeps plays and portraits recorded before the read
             if !stats.isEmpty || stats.hasArtistThumbnails { merged.merge(stats) } else { recent = saved.recent }
-            stats = merged
-            isEmpty = merged.isEmpty
-            lastMonth = nil
-            revision += 1
-            bulkRevision += 1
+            swapStats(for: merged)
         }
+    }
+
+    private func swapStats(for new: ReplayStats) {
+        stats = new
+        isEmpty = new.isEmpty
+        lastMonth = nil
+        revision += 1
+        bulkRevision += 1
     }
 
     /// Only the player adds, as plays count, pause or end
@@ -75,7 +79,6 @@ import YTMCore
 
     /// Saves resolved artist portraits without invalidating period caches or milestones
     public func storeArtistThumbnails(_ thumbnails: [String: String]) {
-        guard !thumbnails.isEmpty else { return }
         let updates = stats.newArtistThumbnails(thumbnails)
         guard !updates.isEmpty, stats.applyArtistThumbnails(updates) else { return }
         recent = nil
@@ -96,11 +99,7 @@ import YTMCore
             guard var added else { return false }
             // Keep portraits resolved while the import ran off-main
             if self.stats.hasArtistThumbnails { added.mergeArtistThumbnails(from: self.stats) }
-            self.stats = added
-            isEmpty = added.isEmpty
-            lastMonth = nil
-            revision += 1
-            bulkRevision += 1
+            swapStats(for: added)
             recent = nil
             saving.cancel()
             write()
@@ -122,8 +121,7 @@ import YTMCore
 
     private func write() {
         guard !loader.loaded else { return save() }
-        Task { [weak self] in
-            guard let self else { return }
+        Task { [self] in
             await load()
             if loader.loaded {
                 save()
@@ -164,11 +162,7 @@ import YTMCore
         saving.cancel()
         recent = nil
         loader.markLoaded()
-        stats = new
-        isEmpty = new.isEmpty
-        lastMonth = nil
-        revision += 1
-        bulkRevision += 1
+        swapStats(for: new)
     }
 
     /// Nil while the file is locked, empty for none or one set aside

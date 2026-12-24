@@ -131,11 +131,7 @@ extension PlayerControllerTests {
     }
 
     @Test func seeksBeforeLoadingStartThere() async throws {
-        let first = await started()
-        first.player.play(songs("a"))
-        await first.settle()
-        first.player.persistSession()
-        let second = await started(Rig(store: first.store))
+        let second = await restored(at: 0)
         second.player.seek(to: 80)
         #expect(second.player.currentTime == 80)
         #expect(second.player.lastSeek == Seek(count: 1, to: 80), "told, though nothing plays to move")
@@ -234,7 +230,6 @@ extension PlayerControllerTests {
         #expect(state.batch == batch && state.index == 24 && state.position == 72 && state.duration == 200)
         #expect(state.stream?.stream.url == FakeMusic.stream("t24").url)
 
-        // Relaunch restores the exact queue, index, position, duration, and stream
         let relaunched = await started(Rig(store: rig.store))
         #expect(relaunched.player.queue.count == SessionSnapshot.limit)
         #expect(relaunched.player.current?.id == "t24")
@@ -244,7 +239,6 @@ extension PlayerControllerTests {
         await relaunched.settle()
         #expect(!relaunched.music.calls.contains("stream t24"), "restored delta stream plays without asking again")
 
-        // A stale delta with a mismatched batch is ignored cleanly
         let stale = SessionSnapshot.State(batch: UUID(), index: 0, position: 1, duration: 99, stream: nil)
         rig.store.save(stale, to: .sessionState)
         let loaded = try #require(await SessionSnapshot.load(from: rig.store))

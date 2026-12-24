@@ -36,10 +36,10 @@ extension PlayerController {
         guard jam.permissions.contains(.add) else {
             return say(String(localized: "The host has turned off song requests"))
         }
-        guard tracks.count <= 5 else {
+        guard tracks.count <= JamRoom.songsPerGuest else {
             return say(String(localized: "You can queue up to 5 songs at a time"))
         }
-        guard tracks.allSatisfy({ $0.seedsRadio && $0.id.utf8.count == 11 && $0.id.isYouTubeIDText && !files.has($0.id) }) else {
+        guard tracks.allSatisfy({ $0.seedsRadio && $0.id.isYouTubeVideoID && !files.has($0.id) }) else {
             return say(String(localized: "Only songs can be added to a Jam"))
         }
         // The host puts each one right after the current song, so send Play next backwards. With none, the first plays

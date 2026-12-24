@@ -1,5 +1,3 @@
-import Foundation
-
 struct PlaybackState {
     /// Bumped as each song starts, so results for an earlier one are dropped.
     var generation: UInt64 = 0

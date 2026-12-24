@@ -12,7 +12,7 @@ extension PlayerController {
         let downloads = downloads
         let before = downloads.playbackNetwork
         let end = ContinuousClock.now + Self.carryOnWithin
-        // Downloads already hears when the route changes, no need to wake every five seconds
+        // Downloads already hears when the route changes
         reopenWait = Task { [weak self] in
             var last = before
             for await now in Observations({ downloads.playbackNetwork }) {

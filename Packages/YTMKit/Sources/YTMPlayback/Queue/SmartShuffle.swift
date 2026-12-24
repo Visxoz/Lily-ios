@@ -1,4 +1,3 @@
-import Foundation
 import os
 import YTMCore
 
@@ -52,7 +51,7 @@ struct SmartShuffle {
             for entry in queue.entries { known.insert(entry.item.id) }
             for id in recent { known.insert(id) }
         }
-        var run = queue.isRecommended(at: current) ? 0 : 1
+        var run = queue.entries[current].isRecommended ? 0 : 1
         var ahead = 0
         // Never among the songs the user queued
         var index = queue.queuedEnd
@@ -60,7 +59,7 @@ struct SmartShuffle {
         // Only before one of the user's own songs, never after the last: a cleared queue stays clear, and autoplay
         // takes over at the end.
         while index < queue.count, ahead < Self.lookahead {
-            if queue.isRecommended(at: index) {
+            if queue.entries[index].isRecommended {
                 run = 0
                 index += 1
                 continue
@@ -99,12 +98,8 @@ struct SmartShuffle {
         let seed = pendingSeed
         pendingSeed = nil
         if tracks != nil, let seed { triedSeeds.insert(seed) }
-        let added = (tracks ?? []).reversed().filter { !known.contains($0.id) && !blocked.has($0) }
-        if pool.isEmpty {
-            pool = added
-        } else if !added.isEmpty {
-            pool.insert(contentsOf: added, at: 0)
-        }
+        // A batch is only asked for once the pool ran dry
+        pool = (tracks ?? []).reversed().filter { !known.contains($0.id) && !blocked.has($0) }
         return !pool.isEmpty
     }
 
@@ -117,21 +112,16 @@ struct SmartShuffle {
 
     /// Never a blocked artist's song or one already tried in this queue
     private static func seed(_ queue: Queue<Track>, _ blocked: Blocked, excluding tried: Set<String>) -> String? {
+        func fits(_ entry: Queue<Track>.Entry) -> Bool {
+            !entry.isRecommended && !tried.contains(entry.item.id) && entry.item.seedsRadio && !blocked.has(entry.item)
+        }
         let entries = queue.entries
-        guard !entries.isEmpty else { return nil }
-        // Probe randomly first so large playlists avoid allocating and shuffling every index
+        // Probe randomly first so large playlists avoid filtering every entry
         for _ in 0..<min(entries.count, 16) {
             let entry = entries[Int.random(in: entries.indices)]
-            if !entry.isRecommended, !tried.contains(entry.item.id), entry.item.seedsRadio, !blocked.has(entry.item) {
-                return entry.item.id
-            }
+            if fits(entry) { return entry.item.id }
         }
-        return entries.indices.filter { !entries[$0].isRecommended }.shuffled()
-            .first {
-                let track = entries[$0].item
-                return !tried.contains(track.id) && track.seedsRadio && !blocked.has(track)
-            }
-            .map { entries[$0].item.id }
+        return entries.filter(fits).randomElement()?.item.id
     }
 }
 

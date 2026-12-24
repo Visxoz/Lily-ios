@@ -12,7 +12,7 @@ struct ReplayTests {
 
     @Test func aBackupsImpossibleMonthsAreLeftOut() throws {
         let months = ["{\"year\":2026,\"month\":12}", "{\"year\":9223372036854775807,\"month\":1}", "{\"year\":2026,\"month\":-4}"]
-            .map { #"{"key":\#($0),"songs":{}}"# }.joined(separator: ",")
+            .map { #"{"key":\#($0),"songs":{},"total":{"plays":0,"seconds":0}}"# }.joined(separator: ",")
         let stats = try JSONDecoder().decode(ReplayStats.self, from: Data(#"{"months":[\#(months)],"tracks":{}}"#.utf8))
         #expect(stats.months.map(\.key) == [ReplayMonth(year: 2026, month: 12)])
     }
@@ -275,7 +275,7 @@ struct ReplayTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let first = try #require(ReplayStats.dayNumber(year: 2026, month: 11, day: 1, calendar: .autoupdatingCurrent))
         let file = """
-        {"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 2, "seconds": 720}}, "days": [600, 120]}],
+        {"months": [{"key": {"year": 2026, "month": 11}, "songs": {"a": {"plays": 2, "seconds": 720}}, "total": {"plays": 2, "seconds": 720}, "days": [600, 120]}],
          "tracks": {"a": {"title": "Song a"}}, "batch": "\(UUID().uuidString)",
          "daily": [{"key": \(first + 2), "songs": {"a": {"plays": 1, "seconds": 120}}, "total": {"plays": 1, "seconds": 120}},
                    {"key": \(first + 1), "songs": {"a": {"plays": 1, "seconds": 600}}, "total": {"plays": 1, "seconds": 600}}]}
@@ -359,15 +359,8 @@ struct ReplayTests {
         #expect(replay.revision == 4 && replay.bulkRevision == 3)
 
         // Locked file import returns nil and bumps neither
-        let lockedDir = URL.temporaryDirectory.appending(path: "ytm-bulk-locked-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: lockedDir) }
-        try FileManager.default.createDirectory(at: lockedDir, withIntermediateDirectories: true)
-        let lockedFile = lockedDir.appending(path: "replay.json")
-        try JSONEncoder().encode(initial).write(to: lockedFile)
-        let lockedPath = lockedFile.path(percentEncoded: false)
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: lockedPath)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: lockedPath) }
-        let lockedReplay = ReplayStore(store: FileStore(directory: lockedDir))
+        let (locked, _) = try lockedStore(initial, in: .replay)
+        let lockedReplay = ReplayStore(store: locked)
         #expect(await lockedReplay.add(history, songs: [:]) == nil)
         #expect(lockedReplay.revision == 0 && lockedReplay.bulkRevision == 0)
 

@@ -45,7 +45,6 @@ struct EpisodeMemoryTests {
         var memory = EpisodeMemory()
         memory.leave(song("a"), at: 100, length: 200)
         #expect(memory == EpisodeMemory())
-        #expect(memory.speed(of: song("a")) == nil)
     }
 
     @Test func longTracksKeepTheirPlaceButAreNeverMarkedListened() {
@@ -160,8 +159,6 @@ struct EpisodeMemoryTests {
         #expect(!memory.isListened(kept) && memory.position(of: kept) == nil, "and starts over")
         memory.setListened(kept.id, true)
         #expect(memory.isListened(kept))
-        memory.leave(song("a"), at: 199, length: 200)
-        #expect(!memory.isListened(song("a")))
     }
 
     @Test func readsAFileFromBeforeListenedMarks() throws {

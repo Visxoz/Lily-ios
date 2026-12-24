@@ -85,7 +85,7 @@ final class JSONFileQueue: Sendable {
         var revision = 0
     }
 
-    private static let mask: UInt64 = 63
+    private static let mask = 63
     private let slots: [Slot]
 
     init() {
@@ -98,13 +98,6 @@ final class JSONFileQueue: Sendable {
 
     func notify(_ id: String) {
         slots[index(for: id)].revision &+= 1
-    }
-
-    func notify(_ first: String?, _ second: String?) {
-        let a = first.map(index(for:))
-        let b = second.map(index(for:))
-        if let a { slots[a].revision &+= 1 }
-        if let b, b != a { slots[b].revision &+= 1 }
     }
 
     func notify(_ ids: some Sequence<String>) {
@@ -124,12 +117,7 @@ final class JSONFileQueue: Sendable {
     }
 
     private func index(for id: String) -> Int {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in id.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        return Int(hash & Self.mask)
+        id.hashValue & Self.mask
     }
 }
 

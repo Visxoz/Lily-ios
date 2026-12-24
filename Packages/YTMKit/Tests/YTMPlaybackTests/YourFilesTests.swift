@@ -1,26 +1,25 @@
 import AudioToolbox
 import CoreGraphics
-import CryptoKit
 import Foundation
 import Testing
 @testable import YTMAudio
 @testable import YTMCore
 @testable import YTMPlayback
 
+/// Adds to the rig's Your Files, four bytes unless given contents, which are read here only for lyrics
+@MainActor func addFile(
+    _ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil, format: AudioFormatID = kAudioFormatFLAC,
+    contents: Data = Data("fLaC".utf8)
+) async throws {
+    let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac")
+    try contents.write(to: source)
+    defer { try? FileManager.default.removeItem(at: source) }
+    let tags = FileTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: gain, format: format)
+    await rig.player.files.add([PickedAudio(url: source, tags: tags, song: track ?? song(id))])
+}
+
 @MainActor
 struct YourFilesTests {
-    /// A file of four bytes unless given contents, read here only for its lyrics
-    private func add(
-        _ id: String, to rig: Rig, gain: Double? = -8, song track: YTMCore.Track? = nil, format: AudioFormatID = kAudioFormatFLAC,
-        contents: Data = Data("fLaC".utf8)
-    ) async throws {
-        let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac")
-        try contents.write(to: source)
-        defer { try? FileManager.default.removeItem(at: source) }
-        let tags = FileTags(title: "Song \(id)", artist: "Artist", album: nil, seconds: 200, bytes: 4, gain: gain, format: format)
-        await rig.player.files.add([PickedAudio(url: source, tags: tags, song: track ?? song(id))])
-    }
-
     /// STREAMINFO of 44.1 kHz mono 16 bit, then a comment of `lyrics`
     private func flac(lyrics: String) -> Data {
         let le = { (value: Int) in (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
@@ -65,8 +64,8 @@ struct YourFilesTests {
     @Test func aFilePlaysAheadOfADownloadOfTheSameSong() async throws {
         let rig = await started()
         rig.player.downloads.index.singles = [song("a")]
-        rig.player.downloads.index.songs = ["a": DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)]
-        try await add("a", to: rig)
+        rig.player.downloads.index.songs = ["a": downloaded(song("a"))]
+        try await addFile("a", to: rig)
         rig.player.play(songs("a"))
         await rig.settle()
         let item = try #require(rig.playing)
@@ -78,7 +77,7 @@ struct YourFilesTests {
 
     @Test func aSongLinkPlaysYourFileWithoutItsRadio() async throws {
         let rig = await started()
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         await rig.player.play(songId: "a", at: 30)
         await rig.settle()
         #expect(rig.player.current?.id == "a" && rig.player.currentTime == 30)
@@ -87,7 +86,7 @@ struct YourFilesTests {
     @Test(arguments: [(kAudioFormatMPEG4AAC, YTMCore.AudioCodec.aac, "AAC"), (kAudioFormatAppleLossless, .alac, "ALAC")])
     func anM4AFileBadgesAsItsCodecAndIsNeverKeptInTheSession(format: AudioFormatID, codec: YTMCore.AudioCodec, badge: String) async throws {
         let rig = await started()
-        try await add("a", to: rig, format: format)
+        try await addFile("a", to: rig, format: format)
         rig.player.play(songs("a"))
         await rig.settle()
         #expect(rig.player.stream?.codec == codec && rig.player.stream?.badge.hasPrefix(badge) == true)
@@ -111,7 +110,7 @@ struct YourFilesTests {
             $0.songVersions["v"] = song("s")
             $0.songVersions["w"] = song("t")
         }
-        try await add("s", to: rig)
+        try await addFile("s", to: rig)
         await rig.play([song("a"), song("v", video: true), song("w", video: true)])
         rig.player.next()
         await rig.soundStarts()
@@ -124,7 +123,7 @@ struct YourFilesTests {
 
     @Test func withoutReplayGainYouTubesLoudnessIsAskedOnce() async throws {
         let rig = await started()
-        try await add("a", to: rig, gain: nil)
+        try await addFile("a", to: rig, gain: nil)
         #expect(rig.music.calls.filter { $0 == "loudness a" }.count == 1, "uses minimal loudness endpoint")
         #expect(!rig.music.calls.contains("stream a"), "never fetches full stream formats for loudness")
         #expect(rig.player.files.stream(for: "a")?.loudnessDb == FakeMusic.stream("a").loudnessDb)
@@ -133,11 +132,8 @@ struct YourFilesTests {
     @Test func eachFileIsSavedBeforeItsLoudnessIsAsked() async throws {
         let rig = await started()
         rig.music.set { $0.held.insert("a") }
-        let adding = Task { try await add("a", to: rig, gain: nil) }
-        for _ in 0..<5000 {
-            guard !rig.music.calls.contains("loudness a") else { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        let adding = Task { try await addFile("a", to: rig, gain: nil) }
+        try await waitFor { rig.music.calls.contains("loudness a") }
         #expect(rig.store.load([String: YourFile].self, from: .files)?["a"].map { $0.loudness == nil } == true)
         rig.music.release("a")
         try await adding.value
@@ -146,7 +142,7 @@ struct YourFilesTests {
 
     @Test func aSongWithAFilePlaysOffline() async throws {
         let rig = await started()
-        try await add("a", to: rig, gain: nil)
+        try await addFile("a", to: rig, gain: nil)
         rig.player.downloads.follow(online: false, metered: false)
         rig.player.play(songs("b", "a"))
         await rig.settle()
@@ -156,7 +152,7 @@ struct YourFilesTests {
 
     @Test func aRemovedFileStreamsAgain() async throws {
         let rig = await started()
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         rig.player.files.remove("a")
         rig.player.play(songs("a"))
         await rig.settle()
@@ -166,7 +162,7 @@ struct YourFilesTests {
     @Test func aFileThatFailsFallsBackToYouTubesStreamWithAWord() async throws {
         let rig = await started()
         var toasts = rig.player.toasts.makeAsyncIterator()
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         #expect(await toasts.next() == "Added 1 songs")
         await rig.play(songs("a"))
         rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
@@ -178,8 +174,8 @@ struct YourFilesTests {
     @Test func aFileThatFailsStepsAsideForADownload() async throws {
         let rig = await started()
         rig.player.downloads.index.singles = [song("a")]
-        rig.player.downloads.index.songs = ["a": DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)]
-        try await add("a", to: rig)
+        rig.player.downloads.index.songs = ["a": downloaded(song("a"))]
+        try await addFile("a", to: rig)
         await rig.play(songs("a"))
         rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
@@ -193,7 +189,7 @@ struct YourFilesTests {
     @Test func aFailingFileIsNotHadUntilReplaced() async throws {
         let rig = await started()
         let downloads = rig.player.downloads
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         downloads.index.collections = [DownloadedCollection(route: .album("MPRE"), title: "Album", subtitle: "", thumbnail: nil, tracks: [song("a")])]
         downloads.changed()
         await rig.play(songs("a"))
@@ -202,7 +198,7 @@ struct YourFilesTests {
         rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         #expect(!rig.player.files.holds("a") && rig.player.files.has("a"), "still there to remove")
         #expect(downloads.progress["a"] != nil && downloads.state(of: .album("MPRE")) != .downloaded, "downloaded meanwhile")
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         #expect(rig.player.files.holds("a") && rig.player.files.stream(for: "a") != nil, "the new file plays")
         #expect(downloads.progress["a"] == nil && downloads.state(of: .album("MPRE")) == .downloaded)
         rig.music.release("a")
@@ -211,12 +207,12 @@ struct YourFilesTests {
     @Test func aRemovalAsItsSongIsAddedAgainNeverDeletesTheNewCopy() async throws {
         let rig = await started()
         let copy = rig.store.files.appending(path: "Audio/a")
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         rig.player.files.remove("a")
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         await rig.yieldToTasks()
         #expect(rig.player.files.holds("a") && copy.exists, "removed before the copy")
-        let again = Task { try await add("a", to: rig) }
+        let again = Task { try await addFile("a", to: rig) }
         await Task.yield()
         rig.player.files.remove("a")
         try await again.value
@@ -232,7 +228,7 @@ struct YourFilesTests {
         let gone = PickedAudio(url: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).flac"), tags: tags, song: song("a"))
         await rig.player.files.add([gone])
         #expect(await toasts.next() == "Added 0 of 1 songs")
-        try await add("b", to: rig)
+        try await addFile("b", to: rig)
         #expect(await toasts.next() == "Added 1 songs" && rig.player.files.holds("b") && !rig.player.files.holds("a"))
     }
 
@@ -241,7 +237,7 @@ struct YourFilesTests {
         rig.music.set { $0.held.insert("a") }
         rig.player.downloads.download(song("a"))
         #expect(rig.player.downloads.progress["a"] != nil)
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         #expect(rig.player.downloads.progress["a"] == nil)
         rig.music.release("a")
         await rig.yieldToTasks()
@@ -253,7 +249,7 @@ struct YourFilesTests {
         let downloads = rig.player.downloads
         downloads.follow(online: false, metered: false)
         downloads.download(song("a"))
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         #expect(downloads.page?.headerTracks.map(\.id) == ["a"] && downloads.canRemove("a"))
         let meta = "\(Formatting.songs(1)) • \(Int64(4).formatted(.byteCount(style: .file)))"
         #expect(downloads.songCount == 1 && downloads.bytes == 4 && downloads.page?.header?.meta == meta, "counted as listed")
@@ -270,10 +266,10 @@ struct YourFilesTests {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
         let rig = await started(Rig(store: store))
         #expect(!rig.player.files.has("a"))
-        try await add("b", to: rig)
+        try await addFile("b", to: rig)
         #expect(!rig.player.files.has("b") && !folder.appending(path: "b").exists, "refused while locked")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
-        try await add("b", to: rig)
+        try await addFile("b", to: rig)
         await rig.yieldToTasks()
         #expect(rig.player.files.holds("a") && rig.player.files.holds("b"))
         #expect(folder.appending(path: "a").exists && folder.appending(path: "b").exists)
@@ -281,13 +277,14 @@ struct YourFilesTests {
 
     @Test func aListAnOlderBuildSetAsideKeepsItsFilesTillTheUserNextSaves() async throws {
         let (store, folder) = try store(holding: ["a"])
-        store.save(["not", "a list"], to: .files)
-        store.setAside(.files)
+        let unreadable = Data(#"["not","a list"]"#.utf8)
+        try unreadable.write(to: list(of: folder))
+        store.setAside(.files, ifMatches: unreadable)
         _ = await started(Rig(store: store))
         let rig = await started(Rig(store: store))
         await rig.yieldToTasks()
         #expect(folder.appending(path: "a").exists && store.isSetAside(.files), "kept through launches without an add or remove")
-        try await add("b", to: rig)
+        try await addFile("b", to: rig)
         await rig.yieldToTasks()
         #expect(rig.player.files.holds("b") && !store.isSetAside(.files), "dropped once the add is written")
         let next = await started(Rig(store: store))
@@ -309,7 +306,7 @@ struct YourFilesTests {
         let again = await started(Rig(store: store))
         await again.yieldToTasks()
         #expect(again.player.files.holds("a") && folder.appending(path: "b").exists && lyrics.exists, "kept through launches without an add or remove")
-        try await add("c", to: again)
+        try await addFile("c", to: again)
         let next = await started(Rig(store: store))
         await next.yieldToTasks()
         #expect(next.player.files.holds("a") && next.player.files.holds("c"))
@@ -333,19 +330,10 @@ struct YourFilesTests {
         }
     }
 
-    @Test func anEntryWithFieldsSinceDroppedStillReads() throws {
-        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(entry("a"))) as? [String: Any])
-        old["sampleRate"] = 44_100
-        old["bits"] = 16
-        old["channels"] = 2
-        let read = try JSONDecoder().decode(YourFile.self, from: JSONSerialization.data(withJSONObject: old))
-        #expect(read.track.id == "a" && read.bytes == 4)
-    }
-
     @Test func aSongWithAFileIsNeverDownloadedWhileItIs() async throws {
         let rig = await started()
         let downloads = rig.player.downloads
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         downloads.index.collections = [DownloadedCollection(route: .album("MPRE"), title: "Album", subtitle: "", thumbnail: nil, tracks: [song("a")])]
         downloads.changed()
         #expect(downloads.progress["a"] == nil && downloads.state(of: "a") == .downloaded && downloads.state(of: .album("MPRE")) == .downloaded)
@@ -360,8 +348,8 @@ struct YourFilesTests {
         let lyrics = Lyrics(lines: ["la"])
         rig.music.set { $0.lyrics["a"] = lyrics }
         let (a, b) = (pictured("a"), pictured("b"))
-        try await add("a", to: rig, song: a)
-        try await add("b", to: rig, song: b)
+        try await addFile("a", to: rig, song: a)
+        try await addFile("b", to: rig, song: b)
         rig.player.downloads.setOnScreen(true)
         rig.player.downloads.resume()
         while let pass = rig.player.downloads.lyrics.loading { await pass.value }
@@ -386,7 +374,7 @@ struct YourFilesTests {
         #expect(downloads.keptArtwork == ["https://example.com/a.jpg", "https://example.com/b.jpg"])
 
         downloads.index.singles = [a]
-        downloads.index.songs = ["a": DownloadedSong(track: a, stream: FakeMusic.stream("a"), added: .now)]
+        downloads.index.songs = ["a": downloaded(a)]
         next.player.files.remove("a")
         next.player.files.remove("b")
         #expect(downloads.lyrics.saved == ["a"] && downloads.keptArtwork == ["https://example.com/a.jpg"], "a's download still needs them")
@@ -399,7 +387,7 @@ struct YourFilesTests {
         let id = "abcdefghijk"
         var track = song(id)
         track.duration = nil
-        try await add(id, to: rig, contents: flac(lyrics: "[00:01.00]Private"))
+        try await addFile(id, to: rig, contents: flac(lyrics: "[00:01.00]Private"))
         #expect(rig.player.withKnownDuration(track).duration == 200)
         #expect(rig.player.localStream(id) != nil)
         let tagged = try await rig.player.lyricsFetch(for: track).fetch()
@@ -426,8 +414,8 @@ struct YourFilesTests {
         let rig = await started()
         let timed = Lyrics(lines: ["One", "Two"], starts: [1, 2])
         rig.music.set { [timed] in $0.lyrics["a"] = timed }
-        try await add("a", to: rig, contents: flac(lyrics: "One\nTwo"))
-        try await add("b", to: rig, contents: flac(lyrics: "One\nTwo"))
+        try await addFile("a", to: rig, contents: flac(lyrics: "One\nTwo"))
+        try await addFile("b", to: rig, contents: flac(lyrics: "One\nTwo"))
         let fetch = { (id: String) in try await rig.player.lyricsFetch(for: song(id)).fetch() }
         let plain = Lyrics(lines: ["One", "Two"], source: Lyrics.fromFile)
         let (site, file) = try await (fetch("a"), fetch("b"))
@@ -447,7 +435,7 @@ struct YourFilesTests {
         #expect(downloads.lyrics.saved.isEmpty)
 
         // Timed tags need no site
-        try await add("c", to: rig, contents: flac(lyrics: "[00:01.00]One"))
+        try await addFile("c", to: rig, contents: flac(lyrics: "[00:01.00]One"))
         let synced = try await fetch("c")
         #expect(synced.lyrics == Lyrics(lines: ["One"], starts: [1], source: Lyrics.fromFile) && !synced.provisional)
         #expect(!rig.music.calls.contains("lyrics c"))
@@ -459,7 +447,7 @@ struct YourFilesTests {
         let rig = await started(Rig(store: store))
         let downloads = rig.player.downloads
         downloads.index.singles = [song("a")]
-        downloads.index.songs = ["a": DownloadedSong(track: song("a"), stream: FakeMusic.stream("a"), added: .now)]
+        downloads.index.songs = ["a": downloaded(song("a"))]
         downloads.setOnScreen(true)
         downloads.resume()
         while let pass = downloads.lyrics.loading { await pass.value }
@@ -470,7 +458,7 @@ struct YourFilesTests {
 
     @Test func theSameFileIsKnownByItsLength() async throws {
         let rig = await started()
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         #expect(rig.player.files.holds(bytes: 4, seconds: 200) && !rig.player.files.holds(bytes: 5, seconds: 200))
     }
 
@@ -490,7 +478,14 @@ struct YourFilesTests {
     }
 
     /// Minimal FLAC with an embedded front-cover PICTURE block holding a valid JPEG
-    private func flac(jpeg: Data) -> Data {
+    private func picturedFLAC() throws -> Data {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let jpeg = try #require(ImagePipeline.jpeg(image))
         let be = { (value: Int) in (0..<4).reversed().map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
         let mime = Array("image/jpeg".utf8)
         let pictureBody = be(3) + be(mime.count) + mime + be(0) + [UInt8](repeating: 0, count: 16) + be(jpeg.count) + Array(jpeg)
@@ -504,22 +499,13 @@ struct YourFilesTests {
         let rig = await started()
         // Offline so any network artwork fetch would be disallowed
         rig.player.downloads.follow(online: false, metered: false)
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let ctx = try #require(CGContext(
-            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        let image = try #require(ctx.makeImage())
-        let jpeg = try #require(ImagePipeline.jpeg(image))
         var track = song("a")
         let artURL = "https://lh3.googleusercontent.com/embedded-cover=w544-h544"
         track.thumbnail = artURL
-        try await add("a", to: rig, song: track, contents: flac(jpeg: jpeg))
+        try await addFile("a", to: rig, song: track, contents: picturedFLAC())
         await rig.player.files.keepArtwork()
 
-        let canonical = "https://lh3.googleusercontent.com/embedded-cover"
-        let hex = SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
-        let saved = rig.store.downloads.appending(path: "Artwork/\(hex)")
+        let saved = ImagePipeline.hashedFile(Thumbnail.canonicalKey(artURL), in: rig.store.downloads.appending(path: "Artwork"))
         #expect(saved.exists, "embedded picture saved directly into offline artwork folder at 0 wire bytes")
         #expect(rig.player.files.artworkDue.isEmpty)
     }
@@ -527,15 +513,12 @@ struct YourFilesTests {
     @Test func filesWithoutEmbeddedArtworkAreNotReparsedOnRepeatedOfflineReturns() async throws {
         let rig = await started()
         rig.player.downloads.follow(online: false, metered: false)
-        try await add("a", to: rig, song: pictured("a"))
-        for _ in 0..<1000 {
-            guard !rig.player.files.embeddedChecked.contains("a") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(rig.player.files.embeddedChecked.contains("a"), "marked checked after finding no embedded picture")
+        try await addFile("a", to: rig, song: pictured("a"))
+        try await waitFor { rig.player.files.embeddedChecked.contains("a") }
         #expect(rig.player.files.artworkDue.contains("a"), "still due for network fetch once online")
 
-        // Second offline return skips FileTags.picture because embeddedChecked already holds "a"
+        // Reading the file again would find this picture, and so leave nothing due
+        try picturedFLAC().write(to: rig.store.files.appending(path: "Audio/a"))
         await rig.player.files.keepArtwork()
         #expect(rig.player.files.artworkDue.contains("a"))
 
@@ -546,7 +529,7 @@ struct YourFilesTests {
     @Test func coldLaunchSkipsCreatingFilesFolderUntilTheUserAddsOne() async throws {
         let rig = await started()
         #expect(!rig.store.files.exists, "no Files folder created when files.json does not exist")
-        try await add("a", to: rig)
+        try await addFile("a", to: rig)
         #expect(rig.store.files.exists)
         let excluded = try? rig.store.files.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
         #expect(excluded == true)

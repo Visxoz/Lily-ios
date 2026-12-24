@@ -39,8 +39,8 @@ struct Scrobbler {
         length > 30 && heard >= min(length * Double(percent) / 100, 240)
     }
 
-    mutating func start(_ track: Track, countsAfter: Double, scrobblePercent: Int, at date: Date = .now) {
-        playing = Listening(track: track, startedAt: date, countsAfter: countsAfter, scrobblePercent: scrobblePercent)
+    mutating func start(_ track: Track, countsAfter: Double, scrobblePercent: Int) {
+        playing = Listening(track: track, startedAt: .now, countsAfter: countsAfter, scrobblePercent: scrobblePercent)
     }
 
     /// `heard` is the song once its play counts for Speed dial, `scrobble` the play once it counts for scrobbling,

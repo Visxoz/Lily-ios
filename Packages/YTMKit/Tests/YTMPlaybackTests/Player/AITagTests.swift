@@ -179,7 +179,7 @@ struct AITagTests {
         blockAI(in: rig)
         rig.music.set { $0.aiTagged = ["s"] }
         rig.player.songVersions.found(song("s"), for: "v")
-        rig.player.downloads.index.songs["v"] = DownloadedSong(track: song("v", video: true), stream: FakeMusic.stream("v"), added: .now)
+        rig.player.downloads.index.songs["v"] = downloaded(song("v", video: true))
         await rig.play([song("a"), song("v", video: true)], startAt: 0)
         await land(rig)
         #expect(rig.player.queue.items.map(\.id) == ["a", "v"])

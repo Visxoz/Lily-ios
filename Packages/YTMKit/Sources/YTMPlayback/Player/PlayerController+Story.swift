@@ -33,17 +33,13 @@ extension PlayerController {
         var seen = Set<String>()
         seen.reserveCapacity(tracks.count)
         let allowed = tracks.filter { seen.insert($0.id).inserted }.leavingOut(settings.blocked)
-        if let first = allowed.first, current?.id == first.id, isPlaying {
-            storySoundtrack = .adopted
-            return true
-        }
         let localOnly = downloads.online != true || downloads.constrained || (downloads.metered && !isPlaying)
         let candidates = localOnly ? allowed.filter { localStream($0.id) != nil } : allowed
-        guard let lead = candidates.first else { return false }
-        if current?.id == lead.id, isPlaying {
+        if isPlaying, let id = current?.id, id == allowed.first?.id || id == candidates.first?.id {
             storySoundtrack = .adopted
             return true
         }
+        guard let lead = candidates.first else { return false }
         storySoundtrack = .saved(savePlayback())
         takeOverQueue()
         queue.set(items: candidates, start: 0, shuffle: false)
@@ -66,23 +62,14 @@ extension PlayerController {
 
     /// Toggles soundtrack audibility, pausing a temporary soundtrack and muting an adopted track
     public func toggleStorySoundtrackMute() {
-        guard let soundtrack = storySoundtrack else { return }
-        let audible = isStorySoundtrackAudible
-        switch soundtrack {
-        case .adopted:
-            if audible {
-                setStorySoundtrackMuteOverride(true)
-            } else {
-                setStorySoundtrackMuteOverride(false)
-                if !isPlaying { setPaused(false, user: true) }
-            }
-        case .saved:
-            if audible {
-                setPaused(true, user: true)
-            } else {
-                if storySoundtrackMuteOverride ?? settings.value.muted { setStorySoundtrackMuteOverride(false) }
-                if !isPlaying { setPaused(false, user: true) }
-            }
+        guard hasStorySoundtrack else { return }
+        if !isStorySoundtrackAudible {
+            setStorySoundtrackMuteOverride(false)
+            if !isPlaying { setPaused(false, user: true) }
+        } else if isPlayingStorySoundtrack {
+            setPaused(true, user: true)
+        } else {
+            setStorySoundtrackMuteOverride(true)
         }
     }
 

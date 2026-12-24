@@ -1,4 +1,3 @@
-import Foundation
 import os
 import YTMCore
 
@@ -42,12 +41,8 @@ extension PlayerController {
 
     /// Runs a markers request deferred before first sound, while offline, or during Low Data Mode once conditions clear
     func runDeferredMarkers() {
-        guard let id = deferredMarkers, let track = current, track.id == id else { return }
-        guard markersFor != id, mayLoadMarkers else { return }
-        if !track.isEpisode, markersDelay > .zero, !playback.started { return }
-        deferredMarkers = nil
-        let delay: Duration = track.isEpisode && (isStopped || !isPlaying) ? .zero : markersDelay
-        startMarkersLoad(for: track, delay: delay)
+        guard let id = deferredMarkers, current?.id == id, mayLoadMarkers else { return }
+        loadMarkers()
     }
 
     private func startMarkersLoad(for track: Track, delay: Duration) {

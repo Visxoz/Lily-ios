@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import YTMPlayback
 
-@Suite struct FoldScrubTests {
+struct FoldScrubTests {
     /// Feeds readings a tenth of a second apart from `start`, as the hinge
     /// reports a turn, then lets it rest; returns every seek.
     private func seeks(_ scrub: inout FoldScrub, _ angles: [Double?], from start: TimeInterval) -> [Double] {

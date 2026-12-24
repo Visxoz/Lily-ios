@@ -59,10 +59,6 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         return current + 1 + entries[(current + 1)...].prefix(while: \.isQueued).count
     }
 
-    public func isRecommended(at index: Int) -> Bool {
-        entries.indices.contains(index) && entries[index].isRecommended
-    }
-
     /// A random index below `upperBound` (zero when it is zero), for shuffled starts.
     mutating func randomBelow(_ upperBound: Int) -> Int {
         Int.random(in: 0..<max(upperBound, 1), using: &generator)
@@ -314,32 +310,24 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         guard !batch.isEmpty else { return }
         let added = spread(batch, indices: Array(batch.indices), by: [\.shuffleArtist, \.shuffleAlbum]).map { batch[$0] }
         let slots = entries.count - start + 1
-        // Each slot's draws as a list: its first, and each one's next.
-        var first = [Int?](repeating: nil, count: slots)
-        var last = [Int?](repeating: nil, count: slots)
-        var following = [Int?](repeating: nil, count: added.count)
-        for (n, new) in added.enumerated() {
+        var drawn = [[Entry]](repeating: [], count: slots)
+        for new in added {
             let artist = new.item.shuffleArtist
             // A few draws for a place not beside the same artist, as spreading again would reorder what is shown.
             var slot = 0
             for _ in 0..<4 {
                 slot = randomBelow(slots)
                 let at = start + slot
-                let left = last[slot].map { added[$0].item.shuffleArtist } ?? (at > 0 ? entries[at - 1].item.shuffleArtist : nil)
+                let left = drawn[slot].last?.item.shuffleArtist ?? (at > 0 ? entries[at - 1].item.shuffleArtist : nil)
                 let right = at < entries.count ? entries[at].item.shuffleArtist : nil
                 if left != artist && right != artist { break }
             }
-            if let previous = last[slot] { following[previous] = n } else { first[slot] = n }
-            last[slot] = n
+            drawn[slot].append(new)
         }
         var merged = Array(entries[..<start])
         merged.reserveCapacity(entries.count + added.count)
         for slot in 0..<slots {
-            var next = first[slot]
-            while let n = next {
-                merged.append(added[n])
-                next = following[n]
-            }
+            merged.append(contentsOf: drawn[slot])
             if start + slot < entries.count { merged.append(entries[start + slot]) }
         }
         entries = merged
@@ -367,11 +355,10 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         revision += 1
     }
 
-    /// Takes out every recommendation but the one playing. Returns whether any was removed.
-    @discardableResult
-    public mutating func removeRecommended() -> Bool {
-        guard let current = currentIndex else { return false }
-        return remove(keeping: current) { $1.isRecommended }
+    /// Takes out every recommendation but the one playing.
+    public mutating func removeRecommended() {
+        guard let current = currentIndex else { return }
+        remove(keeping: current) { $1.isRecommended }
     }
 
     // MARK: Editing
@@ -419,18 +406,16 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     }
 
     /// Drops every entry but `current` that `drop` picks; the current index follows its entry.
-    @discardableResult
-    private mutating func remove(keeping current: Int, where drop: (_ index: Int, _ entry: Entry) -> Bool) -> Bool {
+    private mutating func remove(keeping current: Int, where drop: (_ index: Int, _ entry: Entry) -> Bool) {
         var kept = 0
         for index in entries.indices where index == current || !drop(index, entries[index]) {
             if index == current { currentIndex = kept }
             if kept != index { entries.swapAt(kept, index) }
             kept += 1
         }
-        guard kept < entries.count else { return false }
+        guard kept < entries.count else { return }
         entries.removeSubrange(kept...)
         revision += 1
-        return true
     }
 
     /// `destination` is an index from before the move, as SwiftUI's `onMove` gives. The current index follows its
@@ -564,15 +549,15 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         contentRevision &+= 1
     }
 
-    /// Keeps the entries' places, so the revision stays. Returns the indices replaced.
+    /// Keeps the entries' places, so the revision stays. Returns whether any was replaced.
     @discardableResult
-    public mutating func replace(where matches: (Element) -> Bool, with item: Element) -> [Int] {
-        var replaced: [Int] = []
+    public mutating func replace(where matches: (Element) -> Bool, with item: Element) -> Bool {
+        var replaced = false
         for index in entries.indices where matches(entries[index].item) {
             entries[index].item = item
-            replaced.append(index)
+            replaced = true
         }
-        if !replaced.isEmpty { contentRevision &+= 1 }
+        if replaced { contentRevision &+= 1 }
         return replaced
     }
 
@@ -599,9 +584,7 @@ extension Queue where Element: Identifiable {
                 let matches = waiting.filter { seen.contains(entries[$0].item.id) }
                 if !matches.isEmpty { removeMany(matches) }
             } else {
-                var queued = Set<Element.ID>()
-                queued.reserveCapacity(waiting.count)
-                for index in waiting { queued.insert(entries[index].item.id) }
+                let queued = Set(entries[waiting].lazy.map(\.item.id))
                 items.removeAll { queued.contains($0.id) }
             }
         }

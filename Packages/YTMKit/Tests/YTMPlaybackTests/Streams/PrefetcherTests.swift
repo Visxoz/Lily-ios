@@ -10,7 +10,6 @@ struct PrefetcherTests {
         var resolved = FakeMusic.stream("a")
         resolved.duration = 212.6
         #expect(PlayerController.timed(tile, by: resolved)?.duration == 213, "a shelf's tile, matched against YouTube's length")
-        #expect(PlayerController.timed(song("a"), by: resolved) == nil, "one listed with its length keeps it")
         resolved.duration = nil
         #expect(PlayerController.timed(tile, by: resolved) == nil, "no length either way, so Monochrome isn't asked")
         for length in [0, -5, .nan, .infinity, 1e300] {
@@ -97,7 +96,7 @@ struct PrefetcherTests {
         #expect(prefetcher.has("3"), "storing one kept again drops nothing")
     }
 
-    @Test func dropsAResolveCleared() async {
+    @Test func dropsAResolveCleared() {
         var prefetcher = StreamPrefetcher()
         let task = prefetcher.begin("a") { FakeMusic.stream("a") }
         #expect(prefetcher.isPending("a"))

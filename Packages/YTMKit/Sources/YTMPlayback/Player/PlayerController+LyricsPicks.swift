@@ -105,7 +105,7 @@ extension PlayerController {
 
     /// Read again on return should the file have been locked at launch
     public func loadLyricsPicks() async {
-        guard !lyricsPicksLoaded, let read = await Self.readLyricsPicks(store), !lyricsPicksLoaded else { return }
+        guard !lyricsPicksLoaded, let read = await store.readUnlessLocked(from: .lyrics, or: LyricsPicks()), !lyricsPicksLoaded else { return }
         // Keeps what was picked while locked, never yet written
         var merged = read
         merged.merge(lyricsPicks)
@@ -177,10 +177,5 @@ extension PlayerController {
                 lyrics: best(found), provisional: !song.isVideo && music.lyricsHeld(since: start), cacheToDisk: true
             )
         })
-    }
-
-    @concurrent
-    static func readLyricsPicks(_ store: FileStore) async -> LyricsPicks? {
-        store.loadUnlessLocked(LyricsPicks.self, from: .lyrics, or: LyricsPicks())
     }
 }

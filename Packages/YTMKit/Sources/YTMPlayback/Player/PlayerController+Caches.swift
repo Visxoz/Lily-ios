@@ -1,4 +1,3 @@
-import Foundation
 import YTMCore
 
 /// The caches Settings' Storage lists beside the audio cache, each fetched again when wanted

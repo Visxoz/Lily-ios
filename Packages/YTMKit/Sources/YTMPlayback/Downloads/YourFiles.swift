@@ -40,19 +40,10 @@ struct YourFile: Codable, Sendable {
     var files: [String: YourFile] {
         get { filesStorage }
         set {
-            let old = filesStorage
+            // Only set by the first read, with none held before it
             filesStorage = newValue
             revision += 1
-            if old.isEmpty {
-                fileSlots.notify(newValue.keys)
-            } else if newValue.isEmpty {
-                fileSlots.notify(old.keys)
-            } else {
-                var changed: [String] = []
-                for id in newValue.keys where old[id] == nil { changed.append(id) }
-                for id in old.keys where newValue[id] == nil { changed.append(id) }
-                if !changed.isEmpty { fileSlots.notify(changed) }
-            }
+            fileSlots.notify(newValue.keys)
         }
     }
     /// Read by the page even when it is kept, so its views see each change
@@ -177,27 +168,23 @@ struct YourFile: Codable, Sendable {
     }
 
     public func remove(_ videoId: String) {
-        guard filesStorage.removeValue(forKey: videoId) != nil else { return }
-        failingStorage.remove(videoId)
-        revision += 1
-        fileSlots.notify(videoId)
-        artworkDue.remove(videoId)
-        embeddedChecked.remove(videoId)
-        changed()
-        downloads?.letGo([videoId])
-        removeCopies([videoId])
+        guard filesStorage[videoId] != nil else { return }
+        drop([videoId])
     }
 
     public func removeAll() {
         // Never a list that won't read written over with nothing
         guard !filesStorage.isEmpty else { return }
-        let ids = Array(filesStorage.keys)
-        filesStorage.removeAll()
-        failingStorage.removeAll()
+        drop(Array(filesStorage.keys))
+    }
+
+    private func drop(_ ids: [String]) {
+        for id in ids { filesStorage[id] = nil }
+        failingStorage.subtract(ids)
         revision += 1
         fileSlots.notify(ids)
-        artworkDue.removeAll()
-        embeddedChecked.removeAll()
+        artworkDue.subtract(ids)
+        embeddedChecked.subtract(ids)
         changed()
         downloads?.letGo(ids)
         removeCopies(ids)
@@ -345,10 +332,7 @@ struct YourFile: Codable, Sendable {
     @concurrent
     private static func read(_ store: FileStore, _ audio: AudioDownloader) async -> (files: [String: YourFile], whole: Bool)? {
         guard let status = store.readStatus([String: Readable<YourFile>].self, from: .files) else { return nil }
-        if status.exists {
-            store.files.keepOutOfBackups()
-            store.excludeFromBackups(.files)
-        }
+        if status.exists { store.files.keepOutOfBackups() }
         guard let saved = status.value else {
             // None yet is whole, unless an older build set one aside
             return ([:], !status.exists && !status.setAside)

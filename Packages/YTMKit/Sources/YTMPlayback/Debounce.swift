@@ -1,5 +1,3 @@
-import Foundation
-
 /// Each `schedule` replaces the last, so a burst of changes costs one write.
 @MainActor final class Debounce {
     private let delay: Duration

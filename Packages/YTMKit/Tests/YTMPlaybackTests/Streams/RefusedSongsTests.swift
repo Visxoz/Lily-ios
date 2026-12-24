@@ -61,7 +61,7 @@ struct RefusedSongsTests {
         #expect(music.calls == ["premium x", "stream x"], "its refusal stands, and is kept")
     }
 
-    @Test func dropsARefusalLandingAfterTheAccountChanged() async {
+    @Test func dropsARefusalLandingAfterTheAccountChanged() async throws {
         let music = FakeMusic()
         music.set {
             $0.refused = ["x"]
@@ -69,10 +69,7 @@ struct RefusedSongsTests {
         }
         let chooser = StreamChooser(music: music)
         let pending = Task { try? await chooser.resolve(videoId: "x", wantPremium: false, signedIn: false, quality: .high) }
-        for _ in 0..<1000 {
-            guard !music.calls.contains("stream x") else { break }
-            await Task.yield()
-        }
+        try await waitFor { music.calls.contains("stream x") }
         chooser.reset()
         music.release("x")
         _ = await pending.value

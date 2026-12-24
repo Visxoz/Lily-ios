@@ -490,14 +490,9 @@ extension PlayerController {
                 guard removed else { return castSynced() }
                 castLink?.sent.removeSubrange(keep...)
             }
-            if !items.isEmpty {
-                let appended = await session.append(items.map(\.item))
-                guard !Task.isCancelled, let self, castLink?.session === session else { return }
-                if appended { castLink?.sent += items }
-                castSynced()
-                return
-            }
+            let appended = items.isEmpty ? false : await session.append(items.map(\.item))
             guard !Task.isCancelled, let self, castLink?.session === session else { return }
+            if appended { castLink?.sent += items }
             castSynced()
         }
     }

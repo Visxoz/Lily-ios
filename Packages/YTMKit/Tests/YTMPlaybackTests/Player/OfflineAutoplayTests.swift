@@ -7,7 +7,7 @@ import Testing
 struct OfflineAutoplayTests {
     private func download(_ ids: String..., in rig: Rig) {
         for id in ids {
-            rig.player.downloads.index.songs[id] = DownloadedSong(track: song(id), stream: FakeMusic.stream(id), added: .now)
+            rig.player.downloads.index.songs[id] = downloaded(song(id))
         }
     }
 

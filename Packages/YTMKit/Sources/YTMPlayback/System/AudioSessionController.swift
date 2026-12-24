@@ -18,16 +18,14 @@ import UIKit
     private var activating: Task<Bool, Never>?
     /// Route generation of an in-flight reread, so rapid skips coalesce into one IPC call
     private var rereadingRoute: UInt64?
-    /// Bumped on activation, deactivation or reset, mirrored so queued work can bail early
-    private var activationGeneration: UInt64 = 0
+    /// Bumped on activation, deactivation or reset, locked so work on the queue can bail early
     private nonisolated let generationState = Mutex<UInt64>(0)
     /// Bumped on route changes and resets so a slow activation never overwrites a newer route
     private var routeGeneration: UInt64 = 0
     /// Bumped on KVO volume updates and route changes so a slow off-main read never overwrites a newer level
     private var volumeGeneration: UInt64 = 0
     /// Playing when the system took the session away, so it resumes only then.
-    private var resumeAfterInterruption = false
-    var resumesAfterInterruption: Bool { resumeAfterInterruption }
+    private(set) var resumesAfterInterruption = false
     /// iOS said to resume, waiting for the route to settle
     private var resumeRecommended = false
     private var settling: Task<Void, Never>?
@@ -176,7 +174,7 @@ import UIKit
                     continuation.resume(returning: (active, output, reading))
                 }
             }
-            guard let self, let outcome, activationGeneration == generation else { return false }
+            guard let self, let outcome, generationState.withLock({ $0 }) == generation else { return false }
             activating = nil
             if outcome.active {
                 isActive = true
@@ -199,7 +197,7 @@ import UIKit
         rereadingRoute = route
         Task { [weak self, weak player] in
             let output = await withCheckedContinuation { (continuation: CheckedContinuation<OutputDevice?, Never>) in
-                Self.queue.async { continuation.resume(returning: Self.output()) }
+                Self.queue.async { continuation.resume(returning: Self.output(from: AVAudioSession.sharedInstance().currentRoute.outputs)) }
             }
             guard let self else { return }
             if rereadingRoute == route { rereadingRoute = nil }
@@ -210,10 +208,10 @@ import UIKit
     }
 
     private func bumpGeneration() -> UInt64 {
-        activationGeneration += 1
-        let next = activationGeneration
-        generationState.withLock { $0 = next }
-        return next
+        generationState.withLock {
+            $0 += 1
+            return $0
+        }
     }
 
     private func deactivate() {
@@ -265,7 +263,7 @@ import UIKit
         }
         // After the pause, which forgets any resume
         player.setPaused(true, user: player.jam == nil)
-        resumeAfterInterruption = true
+        resumesAfterInterruption = true
     }
 
     /// The reset took the session with it, so the next `activate` sets it up again, as Apple asks.
@@ -279,7 +277,7 @@ import UIKit
     }
 
     private func resume(_ player: PlayerController, recommended: Bool) {
-        guard recommended, resumeAfterInterruption else { return forgetResume() }
+        guard recommended, resumesAfterInterruption else { return forgetResume() }
         resumeRecommended = true
         if awake == .invalid {
             // Out of time, the wait stops but the resume is kept
@@ -305,7 +303,7 @@ import UIKit
         let due = ContinuousClock.now + Self.settleTime
         settling = Task { [weak self, weak player] in
             try? await Task.sleep(until: due)
-            guard let self, let player, !Task.isCancelled, resumeAfterInterruption else { return }
+            guard let self, let player, !Task.isCancelled, resumesAfterInterruption else { return }
             guard !due.overslept else { return forgetResume() }
             // Back on a call's ports, its route change waits afresh
             guard !onCall else { return }
@@ -315,7 +313,7 @@ import UIKit
     }
 
     func forgetResume() {
-        resumeAfterInterruption = false
+        resumesAfterInterruption = false
         stopWaiting()
         endBackgroundTime()
     }
@@ -369,10 +367,6 @@ import UIKit
     private nonisolated static let headphonePorts: [AVAudioSession.Port] = wiredPorts + [.bluetoothA2DP, .bluetoothLE]
 
     /// Headphones take the whole route
-    private nonisolated static func output() -> OutputDevice? {
-        output(from: AVAudioSession.sharedInstance().currentRoute.outputs)
-    }
-
     private nonisolated static func output(from outputs: [AVAudioSessionPortDescription]) -> OutputDevice? {
         outputs.first.map {
             OutputDevice(

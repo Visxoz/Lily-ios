@@ -25,7 +25,7 @@ extension PlayerController {
             }
             do {
                 return try await resolve()
-            } catch let error where Downloads.isNetwork(error) {
+            } catch where Downloads.isNetwork(error) {
                 guard let stream = copies.first else { throw error }
                 return stream
             }

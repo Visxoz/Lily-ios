@@ -1,4 +1,3 @@
-import Foundation
 import YTMCore
 
 extension PlayerController {
@@ -41,7 +40,7 @@ extension PlayerController {
     }
 
     public func setJamPermission(_ permission: JamPermissions, allowed: Bool) {
-        guard jam?.isHost == true, jam?.status == .connected, permission == .add || permission == .control else { return }
+        guard jam?.isHost == true, jam?.status == .connected else { return }
         if allowed {
             jam?.permissions.insert(permission)
         } else {
@@ -115,9 +114,8 @@ extension PlayerController {
         let current = queue.currentIndex.flatMap { UInt32(exactly: queue.entries[$0].id) }
         var allowed = jam.permissions
         if link.requiresLocalResume { allowed.remove(.control) }
-        switch link.room.check(action, from: slot, against: entry, current: current, permissions: allowed, at: JamClock.ticks) {
-        case .refuse(let reason): return sendJam(.refused(reason), to: slot)
-        case .allow: break
+        if let reason = link.room.check(action, from: slot, against: entry, current: current, permissions: allowed, at: JamClock.ticks) {
+            return sendJam(.refused(reason), to: slot)
         }
         link.applyingGuestControl = true
         defer { link.applyingGuestControl = false }
@@ -145,7 +143,7 @@ extension PlayerController {
                 return sendJam(.refused(reason), to: slot)
             }
             let pending = link.additions[slot] ?? []
-            guard pending.count < 5 else { return sendJam(.refused(.limit), to: slot) }
+            guard pending.count < JamRoom.songsPerGuest else { return sendJam(.refused(.limit), to: slot) }
             guard !pending.contains(where: { $0.id == id }) else { return sendJam(.refused(.duplicate), to: slot) }
             link.additions[slot, default: []].append((id, next))
             if pending.isEmpty { lookUpAddition(from: slot, link: link) }
@@ -201,7 +199,7 @@ extension PlayerController {
             guard let key = UInt32(exactly: entry.id) else { return nil }
             let track = entry.item
             let privateFile = entry.jamOrigin == nil && files.has(track.id)
-            let shared = track.seedsRadio && !privateFile && track.id.utf8.count == 11 && track.id.isYouTubeIDText
+            let shared = track.seedsRadio && !privateFile && track.id.isYouTubeVideoID
             return JamEntry(
                 entryID: key, videoID: shared ? track.id : "", title: shared ? track.title : "",
                 artist: shared ? track.artistNames : "", durationS: shared ? UInt32(clamping: min(86_400, track.duration ?? 0)) : 0,

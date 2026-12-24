@@ -13,7 +13,7 @@ struct DownloadedLyricsTests {
         let rig = await started()
         rig.player.downloads.index.singles = ids.map { song($0) }
         rig.player.downloads.index.songs = Dictionary(uniqueKeysWithValues: ids.map {
-            ($0, DownloadedSong(track: song($0), stream: FakeMusic.stream($0), added: .now))
+            ($0, downloaded(song($0)))
         })
         rig.player.downloads.setOnScreen(true)
         return rig
@@ -22,10 +22,6 @@ struct DownloadedLyricsTests {
     /// Waits for each song's fetch in turn, to the last
     private func fetched(_ downloads: YTMPlayback.Downloads) async {
         while let pass = downloads.lyrics.loading { await pass.value }
-    }
-
-    private func asked(_ rig: Rig) -> [String] {
-        rig.music.calls.filter { $0.hasPrefix("lyrics") || $0.hasPrefix("sources") }
     }
 
     @Test func aBatchOfCacheHitsIncludesMissesAndFilesWithoutFetchingTwice() async {
@@ -44,7 +40,7 @@ struct DownloadedLyricsTests {
         #expect(downloads.lyrics.saved == downloads.lyrics.asked)
         #expect(await downloads.lyrics.read("b") == .some(nil))
         #expect(await downloads.lyrics.read("file") == .some(own))
-        #expect(asked(rig).isEmpty)
+        #expect(rig.music.lyricsAsked.isEmpty)
     }
 
     @Test func aChangedPickFetchesBeforeRetryingEvenACachedFailure() async {
@@ -60,7 +56,7 @@ struct DownloadedLyricsTests {
         #expect(downloads.lyrics.loading != nil)
         #expect(downloads.lyrics.saved.isEmpty)
         await fetched(downloads)
-        #expect(asked(rig) == ["sources fresh kugou"])
+        #expect(rig.music.lyricsAsked == ["sources fresh kugou"])
         #expect(await downloads.lyrics.read("fresh") == .some(kugou))
         #expect(await downloads.lyrics.read("retry") == .some(own))
     }
@@ -76,7 +72,7 @@ struct DownloadedLyricsTests {
         #expect(b == .some(nil), "remembered as having none")
         downloads.resume()
         await fetched(downloads)
-        #expect(asked(rig).sorted() == ["lyrics a", "lyrics b"], "not asked again")
+        #expect(rig.music.lyricsAsked.sorted() == ["lyrics a", "lyrics b"], "not asked again")
 
         rig.music.set { [kugou] in $0.lyrics["a"] = kugou }
         rig.player.showsLyrics = true
@@ -84,7 +80,7 @@ struct DownloadedLyricsTests {
         await rig.settle()
         await rig.player.lyricsLoad?.value
         #expect(rig.player.lyrics == .loaded(own), "from the phone, online too")
-        #expect(asked(rig).count { $0 == "lyrics a" } == 1)
+        #expect(rig.music.lyricsAsked.count { $0 == "lyrics a" } == 1)
     }
 
     @Test func aFailedFetchWaitsForResumeAndGoesWithTheSong() async {
@@ -95,7 +91,7 @@ struct DownloadedLyricsTests {
         await fetched(downloads)
         downloads.reconcile()
         await fetched(downloads)
-        #expect(asked(rig) == ["lyrics a"], "not again until downloads resume")
+        #expect(rig.music.lyricsAsked == ["lyrics a"], "not again until downloads resume")
 
         rig.music.set { [own] in
             $0.lyricsFail = false
@@ -103,7 +99,7 @@ struct DownloadedLyricsTests {
         }
         downloads.resume()
         await fetched(downloads)
-        #expect(asked(rig) == ["lyrics a", "lyrics a"])
+        #expect(rig.music.lyricsAsked == ["lyrics a", "lyrics a"])
         #expect(downloads.lyrics.saved == ["a"])
 
         downloads.remove(song("a"))
@@ -120,7 +116,7 @@ struct DownloadedLyricsTests {
         await fetched(downloads)
         downloads.resume()
         await fetched(downloads)
-        #expect(asked(rig) == ["sources a lrclib"])
+        #expect(rig.music.lyricsAsked == ["sources a lrclib"])
         #expect(downloads.lyrics.saved.isEmpty, "perhaps a timeout, so not kept")
     }
 
@@ -138,7 +134,7 @@ struct DownloadedLyricsTests {
         await fetched(downloads)
         let again = await downloads.lyrics.read("a")
         #expect(again == .some(nil))
-        #expect(asked(rig) == ["lyrics a", "lyrics a"])
+        #expect(rig.music.lyricsAsked == ["lyrics a", "lyrics a"])
     }
 
     @Test func aHoldOnALyricsSiteStopsThePassWithoutAsking() async {
@@ -147,11 +143,11 @@ struct DownloadedLyricsTests {
         rig.music.set { $0.lyricsOnHold = true }
         downloads.resume()
         await fetched(downloads)
-        #expect(asked(rig).isEmpty)
+        #expect(rig.music.lyricsAsked.isEmpty)
         rig.music.set { $0.lyricsOnHold = false }
         downloads.resume()
         await fetched(downloads)
-        #expect(asked(rig) == ["lyrics a"])
+        #expect(rig.music.lyricsAsked == ["lyrics a"])
     }
 
     @Test func theSavedCopyFollowsTheSongsPick() async {
@@ -180,11 +176,13 @@ struct DownloadedLyricsTests {
         let downloads = rig.player.downloads
         let episode = Track(id: "ep", title: "Episode", episode: "Today")
         let cached = song("cached")
-        await rig.player.lyricsDiskCache.save(own, for: "cached", picked: LyricsPick())
+        await rig.player.lyricsDiskCache.save(
+            own, for: "cached", picked: LyricsPick(), generation: rig.player.nextLyricsDiskGeneration()
+        )
         downloads.index.singles = [episode, cached]
         downloads.index.songs = [
-            "ep": DownloadedSong(track: episode, stream: FakeMusic.stream("ep"), added: .now),
-            "cached": DownloadedSong(track: cached, stream: FakeMusic.stream("cached"), added: .now),
+            "ep": downloaded(episode),
+            "cached": downloaded(cached),
         ]
         downloads.setOnScreen(true)
         downloads.lyrics.pause = .seconds(30)
@@ -193,7 +191,7 @@ struct DownloadedLyricsTests {
         downloads.fetchLyrics()
         await fetched(downloads)
         #expect(ContinuousClock.now - startedAt < .seconds(5), "0-network episode and disk-cache hits skip the 30 s sleep")
-        #expect(asked(rig).isEmpty)
+        #expect(rig.music.lyricsAsked.isEmpty)
         #expect(await downloads.lyrics.read("ep") == .some(nil))
         #expect(await downloads.lyrics.read("cached") == .some(own))
     }

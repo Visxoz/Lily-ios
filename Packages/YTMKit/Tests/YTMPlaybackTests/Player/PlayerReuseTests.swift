@@ -30,11 +30,7 @@ struct PlayerReuseTests {
     @Test func headerPlayOnAPartlyLoadedPlaylistStartsAtOnce() async {
         let rig = await started()
         rig.music.set { $0.playlistBatches["PL"] = [songs("a", "b"), songs("c"), songs("d")] }
-        let page = Page(
-            header: PageHeader(title: "List", playlistId: "PL"),
-            sections: [.tracks(TrackSection(title: "", tracks: songs("a", "b"), mode: .section))],
-            more: .tracks(token: "PL#1")
-        )
+        let page = partlyLoaded(songs("a", "b"))
         await rig.player.play(page)
         #expect(rig.player.current?.id == "a", "the page's tracks start at once")
         await rig.settle()
@@ -105,11 +101,7 @@ struct PlayerReuseTests {
         await rig.settle()
         #expect(Set(rig.player.queue.items.map(\.id)) == Set(all.map(\.id)) && rig.player.queue.count == 30)
 
-        let page = Page(
-            header: PageHeader(title: "List", playlistId: "PL"),
-            sections: [.tracks(TrackSection(title: "", tracks: Array(all[..<2]), mode: .section))],
-            more: .tracks(token: "PL#1")
-        )
+        let page = partlyLoaded(Array(all[..<2]))
         await rig.player.play(page)
         #expect(["0", "1"].contains(rig.player.current?.id), "and header Play's")
         await rig.settle()
@@ -121,11 +113,7 @@ struct PlayerReuseTests {
         let rig = await started()
         let all = (0..<12).map { song("\($0)") }
         rig.music.set { $0.playlistBatches["PL"] = [Array(all[..<6]), Array(all[6...])] }
-        let page = Page(
-            header: PageHeader(title: "List", shufflePlaylistId: "PLshuffle", playlistId: "PL"),
-            sections: [.tracks(TrackSection(title: "", tracks: Array(all[..<6]), mode: .section))],
-            more: .tracks(token: "PL#1")
-        )
+        let page = partlyLoaded(Array(all[..<6]), header: PageHeader(title: "List", shufflePlaylistId: "PLshuffle", playlistId: "PL"))
         await rig.player.play(page, shuffle: true)
         #expect(rig.settings.value.shuffle == .on)
         #expect(Int(rig.player.current?.id ?? "") ?? 99 < 6, "started on the page's own songs")
@@ -137,11 +125,7 @@ struct PlayerReuseTests {
     @Test func headerPlayAndShuffleOnAPartlyLoadedPageWithoutPlaylistIdQueuesEveryBatch() async {
         let rig = await started()
         rig.music.set { $0.playlistBatches["LIB"] = [songs("a", "b"), songs("c", "d"), songs("e")] }
-        let page = Page(
-            header: PageHeader(title: "Songs", playlistId: nil),
-            sections: [.tracks(TrackSection(title: "", tracks: songs("a", "b"), mode: .section))],
-            more: .tracks(token: "LIB#1")
-        )
+        let page = partlyLoaded(songs("a", "b"), header: PageHeader(title: "Songs", playlistId: nil), token: "LIB#1")
         await rig.player.play(page)
         #expect(rig.player.current?.id == "a", "batch 1 starts immediately")
         await rig.settle()
@@ -170,21 +154,18 @@ struct PlayerReuseTests {
         #expect(!rig.music.calls.contains { $0.hasPrefix("page") || $0.hasPrefix("tracks") })
     }
 
-    @Test func aCardsPlaylistIsHandedOnOnlyOnceEveryBatchHasLoaded() async {
+    @Test func aCardsPlaylistPlaysEveryBatchUpToOneThatFails() async {
         let rig = await started()
         rig.music.set { $0.playlistBatches["PL"] = [songs("a"), songs("b"), songs("c")] }
-        let handed = Handed()
         let card = Card(kind: .playlist, id: "PL", title: "List")
-        await rig.player.play(card, whole: { handed.ids = $0.headerTracks.map(\.id) })
+        await rig.player.play(card)
         await rig.settle()
-        #expect(handed.ids == ["a", "b", "c"])
+        #expect(rig.player.queue.items.map(\.id) == ["a", "b", "c"])
 
-        handed.ids = nil
         rig.music.set { $0.failingBatches = ["PL#2"] }
-        await rig.player.play(card, whole: { handed.ids = $0.headerTracks.map(\.id) })
+        await rig.player.play(card)
         await rig.settle()
         #expect(rig.player.queue.items.map(\.id) == ["a", "b"], "what loaded plays")
-        #expect(handed.ids == nil, "a playlist cut short is never taken as whole")
     }
 
     @Test func aSongsRadioWithShuffleOnIsShuffledIn() async {
@@ -456,9 +437,4 @@ struct PlayerReuseTests {
         #expect(rig.player.lyrics == .loaded(words))
         #expect(rig.music.calls.filter { $0 == "lyrics a" }.count == 2, "a failure is not kept")
     }
-}
-
-/// What a card's `whole` was given, if anything.
-@MainActor private final class Handed {
-    var ids: [String]?
 }

@@ -17,23 +17,23 @@ struct JamRoomTests {
         #expect(room.update([entry(1), entry(2)]) == true)
         for action in [JamAction.play, .pause, .seek(ms: 10), .next, .previous, .jump(entryID: 2), .add(videoID: "abcdefghijk", next: false)] {
             let result = room.check(action, from: 1, against: 1, current: 1, permissions: [], at: 0)
-            #expect(result == .refuse(.permission))
+            #expect(result == .permission)
         }
         let stale = room.check(.next, from: 1, against: 1, current: 2, permissions: .control, at: 1)
-        #expect(stale == .refuse(.stale))
+        #expect(stale == .stale)
         let unknown = room.check(.jump(entryID: 3), from: 1, against: 1, current: 1, permissions: .control, at: 1)
-        #expect(unknown == .refuse(.stale))
+        #expect(unknown == .stale)
         let valid = room.check(.jump(entryID: 2), from: 1, against: 1, current: 1, permissions: .control, at: 1)
-        #expect(valid == .allow)
+        #expect(valid == nil)
         #expect(room.connected(1, false) == true)
         #expect(!room.allows(1))
         #expect(room.connected(1, true) == true)
         for i in 1...4 {
             let result = room.check(.resync, from: 1, against: 0, current: nil, permissions: [], at: 1)
-            #expect(result == (i == 4 ? .refuse(.limit) : .allow))
+            #expect(result == (i == 4 ? .limit : nil))
         }
         let later = room.check(.resync, from: 1, against: 0, current: nil, permissions: [], at: 5_001)
-        #expect(later == .allow)
+        #expect(later == nil)
         room.remove(1)
         #expect(!room.allows(1))
     }
@@ -59,12 +59,12 @@ struct JamRoomTests {
         var room = JamRoom()
         #expect(room.approve(1) == true)
         #expect(room.connected(1, true) == true)
-        func add(at now: Int64) -> JamRoom.Decision {
+        func add(at now: Int64) -> JamRefusal? {
             room.check(.add(videoID: "abcdefghijk", next: false), from: 1, against: 0, current: nil, permissions: .add, at: now)
         }
-        for second in 0..<10 { #expect(add(at: Int64(second) * 2_000) == .allow) }
-        #expect(add(at: 20_000) == .refuse(.limit))
-        #expect(add(at: 60_000) == .allow)
+        for second in 0..<10 { #expect(add(at: Int64(second) * 2_000) == nil) }
+        #expect(add(at: 20_000) == .limit)
+        #expect(add(at: 60_000) == nil)
     }
 
     @Test func windowSlidesOnlyWhenNeededAndDoesNotExposePastSongsOnJoin() {

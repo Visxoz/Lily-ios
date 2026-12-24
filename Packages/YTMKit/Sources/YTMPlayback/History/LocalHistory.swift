@@ -14,8 +14,8 @@ import YTMCore
 
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let saving = Debounce()
-    @ObservationIgnored private var loading: Task<Void, Never>?
-    @ObservationIgnored public private(set) var isLoaded = false
+    @ObservationIgnored private let loader = LockedFileLoader()
+    public var isLoaded: Bool { loader.loaded }
     @ObservationIgnored private var waitingToSave = false
 
     init(store: FileStore) {
@@ -24,33 +24,25 @@ import YTMCore
 
     /// Reads both files off the main actor, trying again if the phone was locked.
     public func load() async {
-        startLoading()
-        await loading?.value
-    }
-
-    private func startLoading() {
-        guard !isLoaded, loading == nil else { return }
         let store = store
-        loading = Task { [weak self] in
-            let (saved, searches) = await Self.read(store)
+        await loader.load {
+            await Self.read(store)
+        } apply: { [weak self] saved in
             guard let self else { return }
-            loading = nil
-            guard let saved else { return }
-            isLoaded = true
             // Searches and songs from before the read go on top of the file's, which their saves waited for
-            let early = self.searches
-            if var merged = searches {
+            let early = searches
+            if var merged = saved.searches {
                 for query in early.queries.reversed() { merged.record(query) }
                 for track in early.played.reversed() { merged.recordPlay(track) }
-                self.searches = merged
+                searches = merged
             }
             if !early.queries.isEmpty || !early.played.isEmpty { saveSearches() }
             // Plays made while the file was locked come first, including their heard state.
-            if !saved.tracks.isEmpty {
+            if !saved.history.tracks.isEmpty {
                 let recorded = Set(history.tracks.map(\.id))
                 history = PlayHistory(
-                    tracks: history.tracks + saved.tracks,
-                    skipped: history.skipped.union(saved.skipped.subtracting(recorded))
+                    tracks: history.tracks + saved.history.tracks,
+                    skipped: history.skipped.union(saved.history.skipped.subtracting(recorded))
                 )
             }
             if waitingToSave { save() }
@@ -92,7 +84,7 @@ import YTMCore
     /// Writes plays still waiting, as when the app leaves the foreground.
     func saveNow() {
         saving.flush { save() }
-        if waitingToSave { startLoading() }
+        if waitingToSave { Task { await load() } }
     }
 
     /// Only the player records plays, as each song's sound starts.
@@ -129,13 +121,14 @@ import YTMCore
         if isLoaded {
             store.saveHistory(history)
         } else {
-            startLoading()
+            Task { await load() }
         }
     }
 
+    /// Nil while the history is locked, empty for none
     @concurrent
-    private static func read(_ store: FileStore) async -> (PlayHistory?, RecentSearches?) {
-        let history = try? (store.loadHistory() ?? PlayHistory())
+    private static func read(_ store: FileStore) async -> (history: PlayHistory, searches: RecentSearches?)? {
+        guard let history = try? (store.loadHistory() ?? PlayHistory()) else { return nil }
         return (history, store.load(RecentSearches.self, from: .searches))
     }
 }

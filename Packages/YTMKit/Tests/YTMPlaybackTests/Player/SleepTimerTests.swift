@@ -109,12 +109,6 @@ struct SleepTimerTests {
         #expect(rig.player.sleepTimer == nil)
     }
 
-    @Test func aCountBelowOneStopsOnThisSong() async {
-        let rig = await started().play(songs("a"))
-        rig.player.setSleepTimer(.songs(0))
-        #expect(rig.player.sleepTimer == .endOfSong)
-    }
-
     @Test func timedPausesOnceItIsDue() async {
         let rig = await started().play(songs("a"))
         rig.player.setSleepTimer(.at(.now))

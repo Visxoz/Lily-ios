@@ -27,16 +27,9 @@ struct BackupDataTests {
     }
 
     @Test func lyricsPicksLockedAtLaunchAreLeftOut() async throws {
-        let directory = URL.temporaryDirectory.appending(path: "ytm-backup-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = FileStore(directory: directory)
         var picks = LyricsPicks()
         picks["a"] = LyricsPick(wrong: [.youtube])
-        store.save(picks, to: .lyrics)
-        #expect(store.load(LyricsPicks.self, from: .lyrics)?["a"] == picks["a"])
-        let path = directory.appending(path: "lyrics.json").path(percentEncoded: false)
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+        let (store, _) = try lockedStore(picks, in: .lyrics)
         let rig = await started(Rig(store: store))
         let backup = await BackupData([.lyrics], player: rig.player, locals: LocalLibraryStore(store: store))
         #expect(backup.sections.isEmpty, "an empty section would wipe the real picks on restore")

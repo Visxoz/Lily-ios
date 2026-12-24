@@ -141,22 +141,14 @@ extension PlayerController {
             // Even in Low Data Mode, as the user asked for the block. Not a video, whose known AI song would skip it mid-start
             if !track.isVideo, !isJamSelection(track.id) { checkAITag(of: track) }
             if immediate {
-                loadRating(of: track.id)
+                loadRating()
             } else {
                 // Drop the old song's rating now, then fetch the new one once sound starts
                 resetRating(to: track)
                 owedRating = signedIn ? ratingGeneration : nil
             }
-            lyricsLoad?.cancel()
-            lyricsLoad = nil
-            lyricsFor = nil
-            if lyrics != .idle { lyrics = .idle }
-            markersLoad?.cancel()
-            markersLoad = nil
-            deferredMarkers = nil
-            markersFor = nil
-            if markers != nil { markers = nil }
-            if markersError != nil { markersError = nil }
+            cancelLyricsAndMarkers()
+            forgetLyricsAndMarkers()
         }
         var deferLyrics = false
         if showsLyrics {
@@ -173,6 +165,22 @@ extension PlayerController {
             )
             armAfterStart(delay: resolving ? initialAfterStartDelay : afterStartDelay)
         }
+    }
+
+    func cancelLyricsAndMarkers() {
+        lyricsLoad?.cancel()
+        lyricsLoad = nil
+        markersLoad?.cancel()
+        markersLoad = nil
+        deferredMarkers = nil
+    }
+
+    func forgetLyricsAndMarkers() {
+        lyricsFor = nil
+        if lyrics != .idle { lyrics = .idle }
+        markersFor = nil
+        if markers != nil { markers = nil }
+        if markersError != nil { markersError = nil }
     }
 
     private var showingFileLyrics: Bool {
@@ -231,13 +239,8 @@ extension PlayerController {
         guard isPlaying, playback.reopen == nil else {
             // Keep deferred work for resume, though open lyrics shouldn't stay stuck loading while paused
             if !isPlaying, deferred.wantsLyrics {
-                if showsLyrics {
-                    deferredStart?.wantsLyrics = false
-                    loadLyrics()
-                } else if lyrics == .loading, lyricsFor == nil {
-                    deferredStart?.wantsLyrics = false
-                    lyrics = .idle
-                }
+                deferredStart?.wantsLyrics = false
+                settleDeferredLyrics()
             }
             return
         }
@@ -246,19 +249,22 @@ extension PlayerController {
         if let owed = owedRating {
             owedRating = nil
             // Unless a rating or a newer load has moved on since
-            if ratingGeneration == owed { loadRating(of: deferred.track.id) }
+            if ratingGeneration == owed { loadRating() }
         }
         if isPlayingStorySoundtrack {
             nowPlaying?.fetchArtwork(for: deferred.track, maxEdge: ImagePipeline.cardEdge)
         } else {
             nowPlaying?.fetchArtworkAndMotion(for: deferred.track, animatedArt: animatedArt)
         }
-        if deferred.wantsLyrics {
-            if showsLyrics {
-                loadLyrics()
-            } else if lyrics == .loading, lyricsFor == nil {
-                lyrics = .idle
-            }
+        if deferred.wantsLyrics { settleDeferredLyrics() }
+    }
+
+    /// Loads lyrics still open, those closed since stop showing as loading
+    private func settleDeferredLyrics() {
+        if showsLyrics {
+            loadLyrics()
+        } else if lyrics == .loading, lyricsFor == nil {
+            lyrics = .idle
         }
     }
 
@@ -288,20 +294,13 @@ extension PlayerController {
             return
         }
         let id = current.id
-        let picked = lyricsPicks[id].untimed
         guard lyricsFor != id else { return }
-        lyricsFor = id
         lyricsLoad?.cancel()
         lyricsLoad = nil
-        if current.isEpisode {
-            if lyrics != .unavailable { lyrics = .unavailable }
-            return
-        }
+        guard !showCachedLyrics(for: current) else { return }
+        lyricsFor = id
+        let picked = lyricsPicks[id].untimed
         let isolated = isolatesJamLyrics(id)
-        if !isolated, let cached = lyricsCache.value(for: id), cached.picked == picked {
-            lyrics = cached.lyrics.map { loaded($0) } ?? .unavailable
-            return
-        }
         // A provisional answer stays up while asked again, `present` clears it for another song
         if case .loaded = lyrics {} else if lyrics != .loading { lyrics = .loading }
         var joined: PrefetchedLyrics?
@@ -312,11 +311,9 @@ extension PlayerController {
                 ahead.task.cancel()
             }
         }
-        let fetchedPick: LyricsPick
         let fetch: @Sendable () async -> Result<LyricsFetchOutcome, any Error>
         if let joined {
             let joinedTask = joined.task
-            fetchedPick = joined.picked
             fetch = {
                 await withTaskCancellationHandler {
                     await joinedTask.value
@@ -325,9 +322,8 @@ extension PlayerController {
                 }
             }
         } else {
-            let planned = lyricsFetch(for: current)
-            fetchedPick = planned.picked
-            fetch = { await Result { try await planned.fetch() } }
+            let planned = lyricsFetch(for: current).fetch
+            fetch = { await Result { try await planned() } }
         }
         lyricsLoad = Task { [weak self] in
             let fetched = await fetch()
@@ -337,7 +333,7 @@ extension PlayerController {
             // Kept even when the song has changed meanwhile, for when it plays again.
             if !isolated, case .success(let found) = fetched {
                 remember(
-                    found.lyrics, for: id, picked: fetchedPick, provisional: found.provisional, cacheToDisk: found.cacheToDisk
+                    found.lyrics, for: id, picked: picked, provisional: found.provisional, cacheToDisk: found.cacheToDisk
                 )
             }
             guard !Task.isCancelled, lyricsFor == id else { return }
@@ -346,7 +342,7 @@ extension PlayerController {
             case .success(let found):
                 lyrics = found.lyrics.map { self.loaded($0) } ?? .unavailable
                 // Provisional or a picked source's none, which may be a failure, so asked again when shown
-                if found.provisional || found.lyrics == nil && fetchedPick.source != nil { lyricsFor = nil }
+                if found.provisional || found.lyrics == nil && picked.source != nil { lyricsFor = nil }
             case .failure(let error):
                 // Asked again when next shown.
                 lyricsFor = nil
@@ -377,7 +373,7 @@ extension PlayerController {
             existing.task.cancel()
             lyricsAhead[id] = nil
         }
-        let (fetchedPick, fetch) = lyricsFetch(for: song)
+        let fetch = lyricsFetch(for: song).fetch
         lyricsAheadSerial += 1
         let token = lyricsAheadSerial
         let task = Task<Result<LyricsFetchOutcome, any Error>, Never> { [weak self] in
@@ -389,13 +385,13 @@ extension PlayerController {
             lyricsAhead[id] = nil
             if !Task.isCancelled, case .success(let found) = result {
                 remember(
-                    found.lyrics, for: id, picked: fetchedPick, provisional: found.provisional, cacheToDisk: found.cacheToDisk
+                    found.lyrics, for: id, picked: picked, provisional: found.provisional, cacheToDisk: found.cacheToDisk
                 )
             }
             prefetchSung()
             return result
         }
-        lyricsAhead[id] = PrefetchedLyrics(token: token, picked: fetchedPick, task: task)
+        lyricsAhead[id] = PrefetchedLyrics(token: token, picked: picked, task: task)
     }
 
     func nextLyricsDiskGeneration() -> UInt64 {
@@ -417,15 +413,15 @@ extension PlayerController {
         downloads.keepLyrics(found, for: id)
     }
 
-    func loadRating(of id: String) {
-        let track = current?.id == id ? current : nil
-        resetRating(to: track)
+    func loadRating() {
+        guard let current else { return }
+        resetRating(to: current)
         guard signedIn else { return }
+        let (id, listed) = (current.id, current.rating)
         guard downloads.online != false else {
             deferredRating = id
             return
         }
-        let listed = track?.rating ?? Rating.none
         let generation = ratingGeneration
         let music = music
         ratingLoad = Task { [weak self] in
@@ -451,7 +447,7 @@ extension PlayerController {
     func runDeferredRating() {
         guard let id = deferredRating, current?.id == id, signedIn, downloads.online != false else { return }
         deferredRating = nil
-        loadRating(of: id)
+        loadRating()
     }
 
     /// Remembers a firm Premium answer across launches, so it isn't asked for again on the first songs.

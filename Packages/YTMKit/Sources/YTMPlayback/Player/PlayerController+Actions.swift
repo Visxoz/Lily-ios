@@ -60,11 +60,8 @@ extension PlayerController {
     }
 
     /// A card's first page starts playing as soon as it arrives. Its reader can share each later batch
-    /// with the screen, and `whole` only sees the finished playlist.
-    public func play(
-        _ card: Card, page: CardPage? = nil, read: PlaylistStep? = nil,
-        whole: (@MainActor @Sendable (Page) -> Void)? = nil
-    ) async {
+    /// with the screen.
+    public func play(_ card: Card, page: CardPage? = nil, read: PlaylistStep? = nil) async {
         guard canReplaceQueue else { return }
         switch card.kind {
         case .song:
@@ -85,7 +82,7 @@ extension PlayerController {
                 } catch {
                     if let local { return local } else { throw error }
                 }
-            }, read: read, whole: whole)
+            }, read: read)
         case .artist:
             await loadTracks(of: card, page: page) { $0.play($1) }
         case .genre:
@@ -349,15 +346,13 @@ extension PlayerController {
     /// Plays the first page of a playlist and adds the rest as it arrives, a first page by blocked artists alone waiting for
     /// a batch that plays
     private func playPlaylist(
-        _ first: @escaping @Sendable () async throws -> Page, shuffle: Bool = false, read: PlaylistStep? = nil,
-        whole: (@MainActor @Sendable (Page) -> Void)? = nil
+        _ first: @escaping @Sendable () async throws -> Page, shuffle: Bool = false, read: PlaylistStep? = nil
     ) async {
         let read = read ?? music.loadStep
         let blocked = settings.blocked
         await load({
             var page = try await first()
-            // Nil until a batch is waited for
-            var complete: Bool?
+            var complete = true
             // Only the tracks each batch adds are checked
             var checked = 0
             while case .tracks? = page.more, !page.headerTracks.isEmpty, page.headerTracks.dropFirst(checked).allSatisfy(blocked.has) {
@@ -370,20 +365,17 @@ extension PlayerController {
         }) { player, loaded in
             let (page, complete) = loaded
             // A failed batch ends the wait on tracks all blocked
-            if complete == false {
+            if !complete {
                 player.say(String(localized: "Couldn't load the rest of this playlist"))
             } else if player.play(page.headerTracks, shuffle: shuffle) {
-                // Every batch came in while waiting
-                if complete == true, page.more == nil { whole?(page) } else { player.continuePlaylist(page, read: read, whole: whole) }
+                player.continuePlaylist(page, read: read)
             }
         }
     }
 
-    /// Adds the rest of a long playlist as each batch arrives, then gives `whole` the playlist unless a batch
-    /// failed. Every track but blocked artists' is kept, as a playlist may hold a song twice.
-    private func continuePlaylist(
-        _ page: Page, hidingListened: Bool = false, read: @escaping PlaylistStep, whole: (@MainActor @Sendable (Page) -> Void)? = nil
-    ) {
+    /// Adds the rest of a long playlist as each batch arrives. Every track but blocked artists' is kept, as a
+    /// playlist may hold a song twice.
+    private func continuePlaylist(_ page: Page, hidingListened: Bool = false, read: @escaping PlaylistStep) {
         guard case .tracks? = page.more, !page.headerTracks.isEmpty else { return }
         // Its own task, so another queue, or clearing what is up next, drops the batches still to come, and nothing
         // else.
@@ -391,11 +383,9 @@ extension PlayerController {
         continuing = Task { [weak self] in
             var page = page
             var shown = page.headerTracks.count
-            var complete = true
             while case .tracks? = page.more {
                 guard let step = try? await read(page), !Task.isCancelled, let self else { return }
                 page = step.page
-                complete = complete && step.whole
                 let all = page.headerTracks
                 guard all.count > shown else { continue }
                 var added = Array(all[shown...]).leavingOut(settings.blocked)
@@ -403,7 +393,6 @@ extension PlayerController {
                 appendShuffledIn(added)
                 shown = all.count
             }
-            if complete { whole?(page) }
         }
     }
 

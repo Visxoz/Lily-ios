@@ -16,8 +16,6 @@ struct PrefetchedLyrics: Sendable {
     let token: UInt64
     let picked: LyricsPick
     let task: Task<Result<LyricsFetchOutcome, any Error>, Never>
-
-    var isCancelled: Bool { task.isCancelled }
 }
 
 /// The playing song's 3:4 moving art, a Canvas or its album's cover: its first frame, shown until the clip draws, and
@@ -44,7 +42,7 @@ public struct MotionClip: Sendable {
             guard currentID != next else { return }
             let previous = currentID
             currentID = next
-            currentSlots.notify(previous, next)
+            currentSlots.notify([previous, next].compactMap(\.self))
         }
     }
     @ObservationIgnored private var currentID: String?
@@ -77,7 +75,6 @@ public struct MotionClip: Sendable {
     public internal(set) var playbackSpeed = 1.0 {
         didSet {
             guard oldValue != playbackSpeed else { return }
-            updateTicking()
             if !segments.isEmpty { armSegmentSkip(at: currentTime) }
         }
     }
@@ -106,21 +103,9 @@ public struct MotionClip: Sendable {
     /// A cache, so a minute batches skipped songs into one write, and leaving the app flushes it
     @ObservationIgnored let automixSaving = Debounce(after: .seconds(60))
     /// Split into position and listened revisions so long songs and speed changes never redraw podcast rows
-    @ObservationIgnored var episodesStorage = EpisodeMemory()
+    @ObservationIgnored var episodes = EpisodeMemory()
     var episodePositionsRevision = 0
     var episodeListenedRevision = 0
-    /// External assignments (such as backup restore) bump both revisions so podcast rows refresh
-    var episodes: EpisodeMemory {
-        get { episodesStorage }
-        set {
-            let old = episodesStorage
-            episodesStorage = newValue
-            if newValue != old {
-                episodePositionsRevision &+= 1
-                episodeListenedRevision &+= 1
-            }
-        }
-    }
     /// Unset until `start` reads them, so nothing saves over the file before
     @ObservationIgnored var episodesLoaded = false
     /// Waits while on screen, where iOS lets the app run on
@@ -218,7 +203,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let songVersionsSaving = Debounce(after: .seconds(5))
     /// Nil until `start` reads them, and while their file is locked
     @ObservationIgnored var versionPicks: VersionPicks?
-    @ObservationIgnored var heard = HeardSongs()
+    /// Songs played since launch, which radios leave out, never saved
+    @ObservationIgnored var heard = LRUCache<String, Void>(limit: 1_000)
     @ObservationIgnored var signedIn = false {
         didSet { if signedIn != oldValue { nowPlaying?.setRating(rating, enabled: signedIn) } }
     }
@@ -237,20 +223,17 @@ public struct MotionClip: Sendable {
     @ObservationIgnored var lyricsDiskGeneration: UInt64 = 0
     @ObservationIgnored var lyricsAheadSerial: UInt64 = 0
     /// Nil lyrics for songs without any, failures are never kept
-    @ObservationIgnored var lyricsCache = LRUCache<String, CachedLyrics>(limit: lyricsCacheLimit)
-    static let lyricsCacheLimit = 64
+    @ObservationIgnored var lyricsCache = LRUCache<String, CachedLyrics>(limit: 64)
     /// Songs whose lyrics are being fetched ahead, tracked so stale prefetches cancel or join on skip
     @ObservationIgnored var lyricsAhead: [String: PrefetchedLyrics] = [:]
     /// The song whose markers are shown or loading
     @ObservationIgnored var markersFor: String?
     /// Failures are never kept
-    @ObservationIgnored var markersCache = LRUCache<String, Markers>(limit: markersCacheLimit)
-    static let markersCacheLimit = 64
+    @ObservationIgnored var markersCache = LRUCache<String, Markers>(limit: 64)
     /// Track waiting for first sound before its markers load
     @ObservationIgnored var deferredMarkers: String?
     /// Track whose rating lookup waited on a connection
     @ObservationIgnored var deferredRating: String?
-    /// Whether Now Playing is currently visible on screen
     @ObservationIgnored var nowPlayingVisible = false
     /// Generation that already fired its deferred autoplay radio, so `onTick` asks at most once per play
     @ObservationIgnored var autoplayTriedGeneration: UInt64?
@@ -279,8 +262,7 @@ public struct MotionClip: Sendable {
     /// AI label lookups by song, with the IDs a positive answer blocks, the song and any video it stands in for
     @ObservationIgnored var aiTagLookups: [String: (task: Task<Void, Never>, ids: Set<String>)] = [:]
     /// Songs YouTube doesn't label AI, failures are never kept
-    @ObservationIgnored var aiUntagged = LRUCache<String, Void>(limit: aiUntaggedLimit)
-    static let aiUntaggedLimit = 512
+    @ObservationIgnored var aiUntagged = LRUCache<String, Void>(limit: 512)
     @ObservationIgnored private var itemSerial: UInt64 = 0
     @ObservationIgnored private var hasStarted = false
 
@@ -353,7 +335,6 @@ public struct MotionClip: Sendable {
     /// Pending video-to-song version lookup
     @ObservationIgnored var versionLookup: Task<Void, Never>?
     @ObservationIgnored var versionLookupID: String?
-    @ObservationIgnored var versionLookupGeneration: UInt64 = 0
     /// Fallback timer for `deferredStart` when a stream takes a while to sound
     @ObservationIgnored var afterStart: Task<Void, Never>?
     /// Waiting on off-main audio session activation before resuming playback
@@ -444,8 +425,8 @@ public struct MotionClip: Sendable {
         hasStarted = true
         let (history, store, replay) = (history, store, replay)
         async let session = SessionSnapshot.load(from: store)
-        async let picks = Self.readLyricsPicks(store)
-        async let episodesRead = Self.readEpisodes(store)
+        async let picks = store.readUnlessLocked(from: .lyrics, or: LyricsPicks())
+        async let episodesRead: Void = loadEpisodes()
         async let segmentsRead: Void = loadSegments()
         async let versionsRead: Void = loadVersionPicks()
         async let songVersionsRead: Void = loadSongVersions()
@@ -469,9 +450,7 @@ public struct MotionClip: Sendable {
             lyricsPicks = read
             lyricsPicksLoaded = true
         }
-        if let read = await episodesRead {
-            restoreEpisodes(read)
-        }
+        await episodesRead
         await segmentsRead
         await versionsRead
         await songVersionsRead
@@ -491,8 +470,8 @@ public struct MotionClip: Sendable {
 
     private func updateTicking() {
         let active = isPlaying && playback.started && castLink == nil
-        // Even at the slowest speed in Settings a buffer lasts just 625 ms
-        let followsSound = active && !playback.stalled && playbackSpeed >= 0.8
+        // Even at the slowest speed in Settings a buffer lasts little over a second, so its end is tick enough
+        let followsSound = active && !playback.stalled
         if followsSound, audio.onProgress == nil {
             audio.onProgress = { [weak self] id in
                 guard let self, isAdvancing, id == playback.itemID else { return }
@@ -550,15 +529,12 @@ public struct MotionClip: Sendable {
         let position = audio.currentTime
         recorder.heard(
             position: position, length: playback.duration, speed: audio.speed,
-            reporting: reportsToYouTube, onScreen: downloads.lyrics.onScreen, coalesceWatch: coalescesWatchTime
+            reporting: reportsToYouTube, coalesceWatch: coalescesWatchTime
         )
         return position
     }
 
     // MARK: Shared helpers
-
-    /// True when the current network and settings ask for High quality streams
-    public var wantsHighQuality: Bool { streamQuality == .high }
 
     var repeatMode: RepeatMode { jamGuest != nil ? .off : isPlayingStorySoundtrack ? .all : settings.value.repeatMode }
 
@@ -672,7 +648,6 @@ public struct MotionClip: Sendable {
         toastSink.yield(message)
     }
 
-    @discardableResult
     func activateAudioSession() -> Task<Bool, Never>? {
         audioSession?.activate(player: self)
     }
@@ -695,10 +670,10 @@ public struct MotionClip: Sendable {
         audioSession?.watchVolume(on, player: self)
     }
 
-    /// Captures the settings and account now, so the work can run again off the main actor. `lossless` false for a
-    /// guess, so Monochrome is sent only songs played or up next; `youtube` is a guess's stream for it to better
+    /// Captures the settings and account now, so the work can run again off the main actor. A `guess` never
+    /// asks Monochrome, which is sent only songs played or up next; `youtube` is a guess's stream for it to better
     func resolver(
-        for track: Track, counting: Bool = true, lossless: Bool = true,
+        for track: Track, guess: Bool = false,
         youtube guessed: (@Sendable () async throws -> ResolvedStream)? = nil
     ) -> @Sendable () async throws -> ResolvedStream {
         let (chooser, quality, signedIn) = (chooser, streamQuality, signedIn)
@@ -709,7 +684,7 @@ public struct MotionClip: Sendable {
         let premiumCopy = wantPremium && (upload || chooser.status != .notPremium)
         let resolve: @Sendable () async throws -> ResolvedStream = {
             try await chooser.resolve(
-                videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, upload: upload, counting: counting,
+                videoId: videoId, wantPremium: wantPremium, signedIn: signedIn, quality: quality, upload: upload, counting: !guess,
                 reopening: reopening, video: video
             )
         }
@@ -718,8 +693,8 @@ public struct MotionClip: Sendable {
             cachedFallback(for: videoId, quality: quality, premiumPath: premiumCopy, resolve)
         }
         // Not on the free retry, which follows a lossless copy failing
-        guard lossless, losslessWanted, playback.forceFree != videoId else {
-            if let reason = losslessSkipped(guess: !lossless) { Monochrome.note(reason, for: videoId) }
+        guard !guess, losslessWanted, playback.forceFree != videoId else {
+            if let reason = losslessSkipped(guess: guess) { Monochrome.note(reason, for: videoId) }
             return youtube
         }
         // Asked alongside YouTube, whose stream plays should Monochrome have nothing sure, or not have answered soon after;
@@ -761,7 +736,7 @@ public struct MotionClip: Sendable {
 
     /// `track` with YouTube's own length for one listed without, never Monochrome's, so the match keeps its reference
     nonisolated static func timed(_ track: Track, by stream: ResolvedStream) -> Track? {
-        guard track.duration == nil, let length = stream.duration, length > 0, let seconds = Int(exactly: length.rounded()) else { return nil }
+        guard let length = stream.duration, length > 0, let seconds = Int(exactly: length.rounded()) else { return nil }
         var timed = track
         timed.duration = seconds
         return timed

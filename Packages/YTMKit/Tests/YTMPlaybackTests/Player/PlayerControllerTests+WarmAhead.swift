@@ -46,22 +46,14 @@ extension PlayerControllerTests {
         #expect(rig.music.calls.filter { $0 == "stream x" }.count == 1)
     }
 
-    @Test func aSongShownIsNotWarmedOffScreenOrOnAMeteredNetwork() async {
+    @Test func aSongShownIsNotWarmedOffScreenOnAMeteredNetworkOrInLowDataMode() async {
         let rig = await started()
         rig.player.warmGuess(song("x"))
         rig.player.downloads.setOnScreen(true)
         rig.player.downloads.follow(online: true, metered: true)
         rig.player.warmGuess(song("y"))
-        await rig.settle()
-        #expect(!rig.music.calls.contains { $0.hasPrefix("stream") })
-        #expect(rig.audio.guessed.isEmpty)
-    }
-
-    @Test func aSongShownIsNotWarmedInLowDataMode() async {
-        let rig = await started()
-        rig.player.downloads.setOnScreen(true)
         rig.player.downloads.follow(online: true, metered: false, constrained: true)
-        rig.player.warmGuess(song("x"))
+        rig.player.warmGuess(song("z"))
         await rig.settle()
         #expect(!rig.music.calls.contains { $0.hasPrefix("stream") })
         #expect(rig.audio.guessed.isEmpty)
@@ -80,7 +72,7 @@ extension PlayerControllerTests {
         #expect(rig.audio.guessed.isEmpty)
     }
 
-    @Test func leavingThePageDuringGuessDelayCancelsBeforeAnyNetworkCall() async throws {
+    @Test func leavingThePageDuringGuessDelayCancelsBeforeAnyNetworkCall() async {
         let rig = await started()
         rig.player.downloads.setOnScreen(true)
         rig.player.guessDelay = .seconds(30)

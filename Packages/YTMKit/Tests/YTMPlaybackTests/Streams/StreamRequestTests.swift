@@ -1,6 +1,4 @@
-import Synchronization
 import Testing
-import YTMAudio
 @testable import YTMCore
 @testable import YTMPlayback
 
@@ -129,7 +127,7 @@ struct StreamRequestTests {
     }
 
     @Test func playbackDoesNotJoinUntrackedDownloadWhileDownloadJoinsTrackedPlayback() async throws {
-        let music = TrackingMusic()
+        let music = FakeMusic()
         music.set {
             $0.held = ["premium a", "premium b"]
             $0.premium["a"] = true
@@ -141,7 +139,6 @@ struct StreamRequestTests {
         }
         let chooser = StreamChooser(music: music)
 
-        // Download starts first without tracking, playback must fire its own tracked resolve
         let downloadFirst = Task {
             try await chooser.resolve(
                 videoId: "a", wantPremium: true, signedIn: true, quality: .high, counting: false, wantTracking: false
@@ -158,8 +155,7 @@ struct StreamRequestTests {
         music.release("premium a")
         _ = try await (downloadFirst.value, playbackAfter.value)
 
-        // Playback starts first with tracking, download still coalesces onto it
-        music.clearFlags()
+        music.set { $0.trackingFlags = [] }
         let playbackFirst = Task {
             try await chooser.resolve(
                 videoId: "b", wantPremium: true, signedIn: true, quality: .high, counting: true, wantTracking: true
@@ -176,72 +172,4 @@ struct StreamRequestTests {
         music.release("premium b")
         _ = try await (playbackFirst.value, downloadAfter.value)
     }
-}
-
-/// Forwards `wantTracking` via `PremiumStreamOptions` so coalescing tests can inspect tracking flags
-private final class TrackingMusic: MusicService, PremiumStreamOptions {
-    private let inner = FakeMusic()
-    private let flags = Mutex<[Bool]>([])
-
-    var trackingFlags: [Bool] { flags.withLock(\.self) }
-    func clearFlags() { flags.withLock { $0.removeAll() } }
-    func set(_ change: @Sendable (inout FakeMusic.State) -> Void) { inner.set(change) }
-    func release(_ id: String) { inner.release(id) }
-
-    var isSignedIn: Bool { get async { await inner.isSignedIn } }
-    func stream(videoId: String, quality: AudioQuality, itag: Int?) async throws -> ResolvedStream {
-        try await inner.stream(videoId: videoId, quality: quality, itag: itag)
-    }
-    func cutOffStreams(of client: String) async { await inner.cutOffStreams(of: client) }
-    func sabrFetch(for stream: ResolvedStream) -> AudioItem.Fetch? { inner.sabrFetch(for: stream) }
-    func lyricsHeld(since start: ContinuousClock.Instant) -> Bool { inner.lyricsHeld(since: start) }
-    func premiumStream(videoId: String, anyFormat: Bool, maxKbps: Int?) async throws -> PremiumOutcome {
-        try await premiumStream(videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps, wantTracking: true, awaitFresh: false)
-    }
-    func premiumStream(
-        videoId: String, anyFormat: Bool, maxKbps: Int?, wantTracking: Bool, awaitFresh: Bool
-    ) async throws -> PremiumOutcome {
-        flags.withLock { $0.append(wantTracking) }
-        return try await inner.premiumStream(videoId: videoId, anyFormat: anyFormat, maxKbps: maxKbps)
-    }
-    func preparePremium() async { await inner.preparePremium() }
-    func suspectPremiumPlayer() async { await inner.suspectPremiumPlayer() }
-    func jamTracks(videoIds: [String]) async throws -> [Track] { try await inner.jamTracks(videoIds: videoIds) }
-    func radio(videoId: String) async throws -> [Track] { try await inner.radio(videoId: videoId) }
-    func radio(playlistId: String) async throws -> [Track] { try await inner.radio(playlistId: playlistId) }
-    func tracks(of card: Card) async throws -> [Track] { try await inner.tracks(of: card) }
-    func playlistTracks(_ playlistId: String) async throws -> [Track] { try await inner.playlistTracks(playlistId) }
-    func wholePlaylistTracks(_ playlistId: String) async throws -> [Track] { try await inner.wholePlaylistTracks(playlistId) }
-    func playlistStamp(_ playlistId: String) async throws -> PlaylistStamp { try await inner.playlistStamp(playlistId) }
-    func page(_ route: Route, sorts: [LibraryList: LibrarySort]) async throws -> Page { try await inner.page(route, sorts: sorts) }
-    func loadStep(_ page: Page) async throws -> (page: Page, whole: Bool) { try await inner.loadStep(page) }
-    func songVersion(of video: Track) async throws -> Track? { try await inner.songVersion(of: video) }
-    func lyrics(for song: Track, excluding wrong: Set<LyricsSource>) async throws -> Lyrics? {
-        try await inner.lyrics(for: song, excluding: wrong)
-    }
-    func lyrics(for song: Track, from sources: Set<LyricsSource>) async -> [LyricsSource: Lyrics] {
-        await inner.lyrics(for: song, from: sources)
-    }
-    func lyrics(record: String, from source: LyricsSource) async -> Lyrics? {
-        await inner.lyrics(record: record, from: source)
-    }
-    func lyricsSources(for song: Track, existing: Lyrics?) async -> [LyricsSource: Lyrics] {
-        await inner.lyricsSources(for: song, existing: existing)
-    }
-    func sung(videoId: String) async throws -> [Range<Double>]? { try await inner.sung(videoId: videoId) }
-    func markers(videoId: String, includeChapters: Bool) async throws -> Markers {
-        try await inner.markers(videoId: videoId, includeChapters: includeChapters)
-    }
-    func isAITagged(videoId: String) async throws -> Bool { try await inner.isAITagged(videoId: videoId) }
-    func loudness(videoId: String) async throws -> Double? { try await inner.loudness(videoId: videoId) }
-    func skipSegments(videoId: String, categories: Set<SegmentCategory>) async throws -> [SkipSegment] {
-        try await inner.skipSegments(videoId: videoId, categories: categories)
-    }
-    func rating(videoId: String) async throws -> Rating { try await inner.rating(videoId: videoId) }
-    func rate(videoId: String, _ rating: Rating) async throws { try await inner.rate(videoId: videoId, rating) }
-    func createPlaylist(title: String, videoIds: [String]) async throws -> String {
-        try await inner.createPlaylist(title: title, videoIds: videoIds)
-    }
-    func reportPlay(videoId: String) async throws -> WatchTime? { try await inner.reportPlay(videoId: videoId) }
-    func reportWatchTime(_ ping: WatchTime, _ watched: Watched) async throws { try await inner.reportWatchTime(ping, watched) }
 }

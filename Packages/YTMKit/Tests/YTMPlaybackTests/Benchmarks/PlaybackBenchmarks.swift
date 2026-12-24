@@ -10,17 +10,12 @@ import struct YTMCore.Track
 private enum PlaybackBench {
     static let full = ProcessInfo.processInfo.environment["YTM_BENCH"] == "1"
 
-    @inline(never)
-    static func sink(_ value: UInt64) -> UInt64 {
-        value
-    }
-
     @discardableResult
     static func run(
-        _ name: String, warmup: Int = 4, samples: Int = 21, batch: Int = 1,
+        _ name: String, samples: Int = 21, batch: Int = 1,
         unit: String = "op", _ body: () -> UInt64
     ) -> UInt64 {
-        let warmups = full ? warmup : 0
+        let warmups = full ? 4 : 0
         let rounds = full ? samples : 1
         let inner = full ? batch : 1
         var digest: UInt64 = 0
@@ -34,48 +29,38 @@ private enum PlaybackBench {
             let started = clock.now
             for _ in 0..<inner { digest &+= body() }
             let elapsed = started.duration(to: clock.now)
-            let parts = elapsed.components
-            let us = Double(parts.seconds) * 1_000_000 + Double(parts.attoseconds) / 1_000_000_000_000
-            timings.append(us / Double(inner))
+            timings.append(elapsed / .microseconds(1) / Double(inner))
         }
         return report(name, timings, batch: inner, unit: unit, digest: digest)
     }
 
     static func report(_ name: String, _ timings: [Double], batch: Int, unit: String, digest: UInt64) -> UInt64 {
-        guard !timings.isEmpty else {
-            Issue.record("No timing samples for \(name)")
-            return 0
-        }
         let sorted = timings.sorted()
         let median = sorted[sorted.count / 2]
         let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * 0.95))]
         let lowest = sorted[0]
-        let finalDigest = sink(digest)
         if full {
             let rate = median > 0 ? 1_000_000 / median : 0
             print(
                 String(
                     format: "[BENCH] YTMPlayback/%@ | n=%dx%d | median=%.2f us | p95=%.2f us | min=%.2f us | rate=%.1f %@/s | chk=%llu",
-                    name, timings.count, batch, median, p95, lowest, rate, unit, finalDigest
+                    name, timings.count, batch, median, p95, lowest, rate, unit, digest
                 )
             )
         }
-        return finalDigest
+        return digest
     }
 
     static func tracks(count: Int, prefix: String = "q") -> [Track] {
-        var list: [Track] = []
-        list.reserveCapacity(count)
-        for i in 0..<count {
-            list.append(Track(
+        (0..<count).map { i in
+            Track(
                 id: String(format: "%@%07d", prefix, i),
                 title: "Queue Song \(i)",
                 artists: [ArtistRef(id: "UC\(i % 80)", name: "Artist \(i % 80)")],
                 album: AlbumRef(id: "MPREb_\(i % 200)", name: "Album \(i % 200)"),
                 duration: 180 + (i % 90)
-            ))
+            )
         }
-        return list
     }
 
     static func downloads(_ tracks: [Track]) -> DownloadIndex {
@@ -119,9 +104,9 @@ private enum PlaybackBench {
             let saves = DispatchGroup()
             rig.store.finishSaves(in: saves)
             await withCheckedContinuation { done in saves.notify(queue: .main) { done.resume() } }
-            let elapsed = start.duration(to: .now).components
+            let elapsed = start.duration(to: .now)
             if !PlaybackBench.full || iteration >= 2 {
-                timings.append(Double(elapsed.seconds) * 1_000_000 + Double(elapsed.attoseconds) / 1_000_000_000_000)
+                timings.append(elapsed / .microseconds(1))
             }
             let tracks = try #require(downloads.page?.headerTracks)
             #expect(tracks.count == existing.count + additions.count)
@@ -181,11 +166,11 @@ private enum PlaybackBench {
         for sample in 0...(PlaybackBench.full ? 15 : 1) {
             let started = clock.now
             let hit = await PlayerController.firstCachedEntry(in: candidates, audio: audio, lossless: false)
-            let elapsed = started.duration(to: clock.now).components
+            let elapsed = started.duration(to: clock.now)
             #expect(hit == count)
             // The first search also waits for the engine's initial directory scan
             if sample == 0 { continue }
-            timings.append(Double(elapsed.seconds) * 1_000_000 + Double(elapsed.attoseconds) / 1_000_000_000_000)
+            timings.append(elapsed / .microseconds(1))
             digest &+= UInt64(hit ?? 0)
         }
         _ = PlaybackBench.report("offline_queue_cache_search_500", timings, batch: 1, unit: "search", digest: digest)
@@ -206,19 +191,18 @@ private enum PlaybackBench {
 
     @Test func queueSetShuffleUnshuffle2000() {
         let items = PlaybackBench.tracks(count: 2_000)
-        let digest = PlaybackBench.run("queue_set_shuffle_unshuffle_2000", samples: 15, batch: 1, unit: "cycle") {
+        PlaybackBench.run("queue_set_shuffle_unshuffle_2000", samples: 15, unit: "cycle") {
             var queue = Queue<Track>(seed: 42)
             queue.set(items: items, start: 0, shuffle: true)
             queue.setShuffle(false)
             queue.setShuffle(true)
             return UInt64(queue.count &+ queue.revision &+ (queue.current?.title.count ?? 0))
         }
-        #expect(digest > 0)
     }
 
     @Test func queueEdits2000() {
         let items = PlaybackBench.tracks(count: 2_000)
-        let digest = PlaybackBench.run("queue_edits_2000", samples: 21, batch: 5, unit: "batch") {
+        PlaybackBench.run("queue_edits_2000", batch: 5, unit: "batch") {
             var queue = Queue<Track>(seed: 42)
             queue.set(items: items, start: 10, shuffle: false)
             _ = queue.playNextMany([50, 120, 400, 999])
@@ -226,7 +210,6 @@ private enum PlaybackBench {
             _ = queue.removeMany([100, 200, 300, 400, 500])
             return UInt64(queue.count &+ queue.queuedEnd &+ queue.revision)
         }
-        #expect(digest > 0)
     }
 
     @Test func smartShuffleTopUp1000() {
@@ -237,7 +220,7 @@ private enum PlaybackBench {
             artists: (0..<50).map { ArtistRef(id: "UC\($0)", name: "Artist \($0)") },
             songs: Set((0..<50).map { String(format: "rec%07d", $0) })
         )
-        let digest = PlaybackBench.run("smartshuffle_topup_1000", samples: 21, batch: 5, unit: "topup") {
+        PlaybackBench.run("smartshuffle_topup_1000", batch: 5, unit: "topup") {
             var queue = Queue<Track>(seed: 7)
             queue.set(items: items, start: 0, shuffle: true)
             var smart = SmartShuffle()
@@ -246,6 +229,5 @@ private enum PlaybackBench {
             let seed2 = smart.topUp(&queue, recent: recent, blocked: blocked)
             return UInt64(queue.count &+ (added ? 1 : 0) &+ (seed1?.count ?? 0) &+ (seed2?.count ?? 0))
         }
-        #expect(digest > 0)
     }
 }

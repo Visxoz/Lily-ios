@@ -5,8 +5,8 @@ import Testing
 @MainActor
 struct RadioPicksTests {
     @Test func leavesOutSongsHeardTooLongOrVideosAsAsked() {
-        var heard = HeardSongs()
-        heard.insert("a")
+        var heard = LRUCache<String, Void>(limit: 1_000)
+        heard.set((), for: "a")
         var unknown = song("u")
         unknown.duration = nil
         var episode = song("e")
@@ -17,13 +17,13 @@ struct RadioPicksTests {
     }
 
     @Test func heardSongsComeBackBeforeTheSettingsGiveWay() {
-        var heard = HeardSongs()
-        heard.insert("a")
+        var heard = LRUCache<String, Void>(limit: 1_000)
+        heard.set((), for: "a")
         #expect([song("a"), song("v", video: true)].radioPicks(heard: heard, maxMinutes: 5, songsOnly: true).map(\.id) == ["a"])
     }
 
     @Test func aRadioTheSettingsWouldEmptyPlaysWhole() {
-        #expect([song("long", seconds: 400), song("v", video: true)].radioPicks(heard: HeardSongs(), maxMinutes: 5, songsOnly: true).map(\.id) == ["long", "v"])
+        #expect([song("long", seconds: 400), song("v", video: true)].radioPicks(heard: LRUCache(limit: 1), maxMinutes: 5, songsOnly: true).map(\.id) == ["long", "v"])
     }
 
     @Test func aPlaylistsRadioAllBlockedSaysSo() async {
@@ -34,12 +34,6 @@ struct RadioPicksTests {
         rig.music.set { $0.radios["RD"] = songs("a") }
         await rig.player.startRadio(playlistId: "RD")
         #expect(await toasts.next() == "Every song here is blocked or filtered out")
-    }
-
-    @Test func forgetsTheFirstHeardPastTheLimit() {
-        var heard = HeardSongs()
-        for i in 0...HeardSongs.limit { heard.insert("\(i)") }
-        #expect(!heard.contains("0") && heard.contains("1") && heard.contains("\(HeardSongs.limit)"))
     }
 
     @Test func aSongsRadioLeavesOutSongsHeardThisSessionButTheSongItself() async {

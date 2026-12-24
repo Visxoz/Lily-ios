@@ -25,7 +25,7 @@ extension PlayerControllerTests {
         #expect(rig.audio.warmed.isEmpty)
     }
 
-    @Test func aSkipDuringAPrefetchWaitsOnItRatherThanAskingAgain() async throws {
+    @Test func aSkipDuringAPrefetchWaitsOnItRatherThanAskingAgain() async {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
         await rig.play(songs("a", "b", "c"))
@@ -38,7 +38,7 @@ extension PlayerControllerTests {
         #expect(!rig.audio.warmed.contains { $0.id.hasPrefix("b#") }, "it plays rather than warms")
     }
 
-    @Test func aQueueEditWhileTheNextSongIsQueuedResolvesNothingAgain() async throws {
+    @Test func aQueueEditWhileTheNextSongIsQueuedResolvesNothingAgain() async {
         let rig = await started().play([song("a", album: "x", number: 1), song("b", album: "y", number: 1), song("c")])
         await rig.tick(at: 186)
         #expect(rig.audio.next?.id.hasPrefix("b#") == true)
@@ -47,7 +47,7 @@ extension PlayerControllerTests {
         #expect(rig.music.calls.filter { $0 == "stream b" }.count == 1, "the engine holds its stream")
     }
 
-    @Test func aPrefetchLandingOnceTheSongIsNoLongerNextIsNotWarmed() async throws {
+    @Test func aPrefetchLandingOnceTheSongIsNoLongerNextIsNotWarmed() async {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
         await rig.play(songs("a", "b", "c"))
@@ -59,7 +59,7 @@ extension PlayerControllerTests {
         #expect(rig.player.prefetcher.has("b"), "kept for when it comes up")
     }
 
-    @Test func aCrossfadeChangeWhileTheNextSongQueuesQueuesItAgain() async throws {
+    @Test func aCrossfadeChangeWhileTheNextSongQueuesQueuesItAgain() async {
         let rig = await started()
         rig.music.set { $0.held = ["b"] }
         await rig.play([song("a", album: "x", number: 1), song("b", album: "y", number: 1)])
@@ -76,21 +76,18 @@ extension PlayerControllerTests {
         #expect(rig.audio.nextTransition == .crossfade(6, .equalPower))
     }
 
-    @Test func prefetchNextWaitsForSettleDelayAndCancelsOnSkip() async throws {
+    @Test func prefetchNextWaitsForSettleDelayAndCancelsOnSkip() async {
         let rig = await started()
         rig.player.prefetchDelay = .seconds(30)
         rig.player.play(songs("a", "b", "c"))
-        await rig.yieldToTasks()
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
+        await rig.soundStartsUnsettled()
         #expect(!rig.music.calls.contains("stream b"), "waiting out skip-settle delay")
         #expect(rig.audio.warmed.isEmpty)
 
         rig.player.prefetchDelay = .zero
         rig.player.next()
         await rig.player.resolving?.value
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.settle()
+        await rig.soundStarts()
         #expect(rig.music.calls.filter { $0 == "stream b" }.count == 1, "b played on tap, never speculatively prefetched")
         #expect(rig.music.calls.contains("stream c"), "c prefetched once playback settled on b")
         #expect(rig.audio.warmed.map { $0.id.prefix(2) } == ["c#"])
@@ -108,8 +105,7 @@ extension PlayerControllerTests {
         rig.player.showsLyrics = true
         rig.player.play([song("a"), song("v", video: true)])
         await rig.player.resolving?.value
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
+        await rig.soundStartsUnsettled()
 
         // While version lookup is in flight, zero speculative calls fire for the video
         #expect(!rig.music.calls.contains("stream v"))
@@ -136,8 +132,7 @@ extension PlayerControllerTests {
         }
         rig.player.play([song("a"), song("v", video: true)])
         await rig.player.resolving?.value
-        if let id = rig.playing?.id { rig.player.handle(.started(id: id)) }
-        await rig.yieldToTasks()
+        await rig.soundStartsUnsettled()
         #expect(!rig.music.calls.contains("stream v"))
 
         rig.music.release("version v")
