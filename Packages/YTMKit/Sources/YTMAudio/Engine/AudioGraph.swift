@@ -144,8 +144,7 @@ final class AudioGraph {
             ensuredTimePitch().rate = Float(speed)
         }
         guard rewired else { return false }
-        // So sound held from a stretch at the old speed never plays
-        rewire(resetting: timePitchNode)
+        rewire()
         return true
     }
 
@@ -165,7 +164,7 @@ final class AudioGraph {
             applyMix(preset, on: reverb)
         }
         guard rewired else { return false }
-        rewire(resetting: reverbNode)
+        rewire()
         return true
     }
 
@@ -191,9 +190,8 @@ final class AudioGraph {
         return min(base * mix * 2, 100)
     }
 
-    private func rewire(resetting node: AVAudioNode?) {
+    private func rewire() {
         engine.stop()
-        node?.reset()
         if speed == 1, let timePitch = timePitchNode {
             engine.detach(timePitch)
             timePitchNode = nil

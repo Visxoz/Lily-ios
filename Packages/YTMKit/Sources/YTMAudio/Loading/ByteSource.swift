@@ -208,38 +208,7 @@ final class HTTPByteSource: ByteSource {
 
     /// The host's last two labels, which a redirect may not leave
     static func domain(of host: String) -> String {
-        var labelEnd = host.endIndex
-        var last: Range<String.Index>?
-        var prev: Range<String.Index>?
-        var index = host.endIndex
-        while index > host.startIndex {
-            let before = host.index(before: index)
-            if host[before] == "." {
-                if index < labelEnd {
-                    if last == nil {
-                        last = index..<labelEnd
-                    } else {
-                        prev = index..<labelEnd
-                        break
-                    }
-                }
-                labelEnd = before
-            }
-            index = before
-        }
-        if prev == nil, host.startIndex < labelEnd {
-            if last == nil {
-                last = host.startIndex..<labelEnd
-            } else {
-                prev = host.startIndex..<labelEnd
-            }
-        }
-        guard let last else { return "" }
-        guard let prev else { return host[last].lowercased() }
-        if host.index(after: prev.upperBound) == last.lowerBound {
-            return host[prev.lowerBound..<last.upperBound].lowercased()
-        }
-        return "\(host[prev].lowercased()).\(host[last].lowercased())"
+        host.lowercased().split(separator: ".").suffix(2).joined(separator: ".")
     }
 }
 

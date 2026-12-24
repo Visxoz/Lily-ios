@@ -132,22 +132,10 @@ enum FLAC {
     static func candidate(_ bytes: UnsafeRawBufferPointer, in stream: StreamInfo) -> Candidate {
         guard let first = bytes.first else { return .incomplete }
         switch first {
-        case UInt8(ascii: "T"):
-            guard bytes.count >= 3 else { return .incomplete }
-            return bytes[1] == UInt8(ascii: "A") && bytes[2] == UInt8(ascii: "G") ? .trailer : .invalid
-        case UInt8(ascii: "I"):
-            guard bytes.count >= 3 else { return .incomplete }
-            return bytes[1] == UInt8(ascii: "D") && bytes[2] == UInt8(ascii: "3") ? .trailer : .invalid
-        case UInt8(ascii: "A"):
-            guard bytes.count >= 8 else { return .incomplete }
-            return bytes[1] == UInt8(ascii: "P") && bytes[2] == UInt8(ascii: "E")
-                && bytes[3] == UInt8(ascii: "T") && bytes[4] == UInt8(ascii: "A")
-                && bytes[5] == UInt8(ascii: "G") && bytes[6] == UInt8(ascii: "E")
-                && bytes[7] == UInt8(ascii: "X") ? .trailer : .invalid
-        case UInt8(ascii: "f"):
-            guard bytes.count >= 4 else { return .incomplete }
-            return bytes[1] == UInt8(ascii: "L") && bytes[2] == UInt8(ascii: "a") && bytes[3] == UInt8(ascii: "C")
-                ? .joined : .invalid
+        case UInt8(ascii: "T"): return match(bytes, "TAG", .trailer)
+        case UInt8(ascii: "I"): return match(bytes, "ID3", .trailer)
+        case UInt8(ascii: "A"): return match(bytes, "APETAGEX", .trailer)
+        case UInt8(ascii: "f"): return match(bytes, "fLaC", .joined)
         default:
             break
         }
@@ -189,6 +177,11 @@ enum FLAC {
         } catch {
             return .incomplete
         }
+    }
+
+    private static func match(_ bytes: UnsafeRawBufferPointer, _ name: String, _ found: Candidate) -> Candidate {
+        guard bytes.count >= name.utf8.count else { return .incomplete }
+        return bytes.starts(with: name.utf8) ? found : .invalid
     }
 
     /// Codes 0 to 11, code 0 taking STREAMINFO's

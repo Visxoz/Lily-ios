@@ -106,13 +106,8 @@ struct Stereo {
                 // Crossfeed and widening cancel in mono since (sL + shift) + (sR - shift) == sL + sR
                 var half: Float = 0.5
                 vDSP_vasm(l, 1, r, 1, &half, l, 1, vDSP_Length(frames))
-                if gains.left == gains.right {
-                    Self.scale(l, by: gains.left, frames: frames)
-                    r.update(from: l, count: frames)
-                } else {
-                    Self.scale(l, into: r, by: gains.right, frames: frames)
-                    Self.scale(l, by: gains.left, frames: frames)
-                }
+                Self.scale(l, into: r, by: gains.right, frames: frames)
+                Self.scale(l, by: gains.left, frames: frames)
             }
             return
         }
