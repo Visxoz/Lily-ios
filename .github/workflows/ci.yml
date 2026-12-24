@@ -29,67 +29,80 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: key
+        run: zsh scripts/cache-key.sh lint .swift-format scripts/lint.sh -- App/Sources Widget Packages/YTMKit >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint-passed
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: ${{ steps.key.outputs.prefix }}
       - run: zsh scripts/lint.sh
+        env:
+          LINT_PASSED: ${{ runner.temp }}/lint-passed
 
+  # One job a test target, so each builds and tests only what it reads, beside the others.
   test:
-    name: Test
+    name: Test ${{ matrix.tests }}
     runs-on: xcode-27
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tests: YTMCoreTests
+            reads: Packages/YTMKit/Sources/YTMCore Packages/YTMKit/Tests/YTMCoreTests
+          - tests: YTMAudioTests
+            reads: Packages/YTMKit/Sources/YTMAudio Packages/YTMKit/Tests/YTMAudioTests
+          # Builds ytmcheck too, which no test target reaches.
+          - tests: YTMPlaybackTests
+            reads: Packages/YTMKit/Sources Packages/YTMKit/Tests/YTMPlaybackTests
+            builds: ytmcheck
+    env:
+      # No index store or DWARF debug info: CI only runs Swift Testing suites (lint forbids XCTest).
+      FLAGS: --disable-index-store -debug-info-format none -Xswiftc -warnings-as-errors
     steps:
-      # History for commit timestamps so cached incremental builds skip untouched files.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
-      - name: Restore package timestamps
-        run: |
-          python3 - <<'PY'
-          import os, subprocess
-          out = subprocess.check_output(
-              ["git", "log", "--first-parent", "--diff-merges=first-parent", "--format=%ct", "--name-only", "--", "Packages/YTMKit"],
-              text=True,
-          )
-          seen = set()
-          ts = None
-          for line in out.splitlines():
-              if not line:
-                  continue
-              if line.isdigit():
-                  ts = int(line)
-              elif ts is not None and line not in seen:
-                  seen.add(line)
-                  if os.path.isfile(line):
-                      os.utime(line, (ts, ts))
-          PY
-      - id: swift
-        run: echo "version=$(swift --version | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - id: cache
+      - id: key
+        run: zsh scripts/cache-key.sh ${{ matrix.tests }} Packages/YTMKit/Package.swift -- ${{ matrix.reads }} scripts/cache-key.sh scripts/date-files.py .github/workflows/ci.yml >> "$GITHUB_OUTPUT"
+      # Saved once the tests pass, under a key naming all they read, so the same code isn't tested again.
+      - id: passed
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ${{ runner.temp }}/tests-passed
+          key: passed-${{ steps.key.outputs.key }}
+      # Spotlight otherwise indexes every file a build writes, on the same three cores. Not waited for, as it can take a while to stop.
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: sudo mdutil -a -i off > /dev/null 2>&1 &
+      - id: built
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
           path: Packages/YTMKit/.build
-          key: ytmkit-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('Packages/YTMKit/Package.swift') }}-${{ hashFiles('Packages/YTMKit/Sources/**', 'Packages/YTMKit/Tests/**') }}
-          restore-keys: |
-            ytmkit-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('Packages/YTMKit/Package.swift') }}-
-      # swiftbuild skips a file whose mtime matches the cache even if its contents differ; bump any file changed since the cached commit.
-      - name: Invalidate changed package files
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          base_file="Packages/YTMKit/.build/.cache-base-sha"
-          if [[ -d Packages/YTMKit/.build ]]; then
-            if [[ -f "$base_file" ]] && base=$(cat "$base_file") && git cat-file -e "${base}^{commit}" 2>/dev/null; then
-              while IFS= read -r -d '' file; do
-                if [[ -f "$file" ]]; then touch "$file"; fi
-              done < <(git diff -z --name-only "$base" HEAD -- Packages/YTMKit)
-            else
-              find Packages/YTMKit/Sources Packages/YTMKit/Tests -type f -exec touch {} +
-            fi
-          fi
-      # No index store or DWARF debug info: CI only runs Swift Testing suites (lint forbids XCTest).
-      - run: swift test --disable-index-store -debug-info-format none --disable-xctest -Xswiftc -warnings-as-errors
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: ${{ steps.key.outputs.prefix }}
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: python3 scripts/date-files.py
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: swift build --target ${{ matrix.tests }} $FLAGS
         working-directory: Packages/YTMKit
-      - name: Record cached commit
-        run: git rev-parse HEAD > Packages/YTMKit/.build/.cache-base-sha
+      - if: steps.passed.outputs.cache-hit != 'true' && matrix.builds
+        run: swift build --product ${{ matrix.builds }} $FLAGS
+        working-directory: Packages/YTMKit
+      # Before the tests run, so a failing test doesn't cost the next run its build.
+      - if: steps.passed.outputs.cache-hit != 'true' && steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Packages/YTMKit/.build
+          key: ${{ steps.key.outputs.key }}
+      # They take about a minute; a hung one shouldn't hold the job to its own limit.
+      - if: steps.passed.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --test-product ${{ matrix.tests }} --disable-xctest $FLAGS
+          touch "$RUNNER_TEMP/tests-passed"
+        working-directory: Packages/YTMKit
 
   build:
     name: Build
@@ -99,13 +112,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: key
+        run: zsh scripts/cache-key.sh app-build Packages/YTMKit/Package.swift Config -- App Widget Lily.xcodeproj Packages/YTMKit/Sources scripts/cache-key.sh scripts/date-files.py .github/workflows/ci.yml >> "$GITHUB_OUTPUT"
+      # A build is saved once it passes, under a key naming all it reads, so the same app isn't built again.
+      - id: passed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: sudo mdutil -a -i off > /dev/null 2>&1 &
+      # The last build of other contents, so only what changed since is compiled.
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: ${{ steps.key.outputs.prefix }}
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: python3 scripts/date-files.py
       # One architecture and no index store: nothing here runs the app or reads the index.
-      - run: >-
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: >-
           xcodebuild -project Lily.xcodeproj -scheme Lily -configuration Debug
           -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData"
           ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
           SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES
           build -quiet
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: ${{ steps.key.outputs.key }}
 
   release:
     name: Release

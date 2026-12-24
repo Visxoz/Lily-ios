@@ -7,8 +7,19 @@ set -euo pipefail
 cd ${0:A:h:h}
 swift=(App/Sources Widget Packages/YTMKit/Sources Packages/YTMKit/Tests Packages/YTMKit/Package.swift)
 
+# CI keeps the Swift files that passed, by content, in $LINT_PASSED, and has only the others linted.
+changed=($swift)
+if [[ -n ${LINT_PASSED:-} ]]; then
+  touch $LINT_PASSED
+  git -c core.quotePath=false ls-files -s -- $swift | grep '\.swift$' | cut -d' ' -f2- | sort > $LINT_PASSED.new
+  changed=(${(f)"$(comm -23 $LINT_PASSED.new $LINT_PASSED | cut -f2)"})
+fi
+
 rules=$(grep -oE '"[A-Za-z]+": true' .swift-format | cut -d'"' -f2 | paste -sd'|' -)
-report=$(xcrun swift-format lint --recursive --parallel $swift 2>&1) || { print -r -- $report; exit 1 }
+report=
+if (( $#changed )); then
+  report=$(xcrun swift-format lint --recursive --parallel $changed 2>&1) || { print -r -- $report; exit 1 }
+fi
 problems=$(
   print -r -- $report | grep -E "\[($rules)\]" || :
   grep -rnE '\b(TODO|FIXME)\b' $swift || :
@@ -35,4 +46,5 @@ if [[ -n $problems ]]; then
   print -r -- $problems
   exit 1
 fi
+[[ -z ${LINT_PASSED:-} ]] || mv $LINT_PASSED.new $LINT_PASSED
 print "Lint passed"
