@@ -423,9 +423,13 @@ private struct LyricLine: View, Equatable {
                     Group {
                         if lit, !reduceMotion {
                             let span = interlude.upperBound - interlude.lowerBound
-                            LyricFillClock(end: interlude.upperBound, offset: offset, seekHold: seekHold) { time in
-                                InterludeDots(filled: span > 0 ? (time - interlude.lowerBound) / span * 3 : 3)
-                            }
+                            InterludeDots(filled: 0)
+                                .hidden()
+                                .overlay {
+                                    filling(until: interlude.upperBound, edge: edge) { time in
+                                        InterludeDots(filled: span > 0 ? (time - interlude.lowerBound) / span * 3 : 3)
+                                    }
+                                }
                         } else {
                             InterludeDots(filled: 3)
                         }
@@ -443,7 +447,7 @@ private struct LyricLine: View, Equatable {
                             .foregroundStyle(theme.textSecondary)
                     }
                 } else {
-                    sung(alignment: edge.horizontal)
+                    sung(edge: edge)
                 }
             }
             // Swapped at once as a line starts or ends, so its two forms never stand together mid-fade.
@@ -460,19 +464,39 @@ private struct LyricLine: View, Equatable {
         .contentShape(Rectangle())
     }
 
-    private func sung(alignment: HorizontalAlignment) -> some View {
+    private func sung(edge: Alignment) -> some View {
         let line = SungText(text, words: words)
         let behind = SungText(background, words: backgroundWords)
-        return LyricFillClock(end: max(line.end, behind.end), offset: offset, seekHold: seekHold) { at in
-            VStack(alignment: alignment, spacing: 4) {
-                line.at(at)
-                    .scaledFont(22, weight: .bold)
-                    .foregroundStyle(theme.text)
-                if !background.isEmpty {
-                    behind.at(at)
-                        .scaledFont(18, weight: .bold)
-                        .foregroundStyle(theme.textSecondary)
-                }
+        // An unseen copy keeps the room and speaks to VoiceOver
+        return texts(line, behind, at: nil, alignment: edge.horizontal)
+            .frame(maxWidth: .infinity, alignment: edge)
+            .overlay {
+                filling(until: max(line.end, behind.end), edge: edge) { texts(line, behind, at: $0, alignment: edge.horizontal) }
+            }
+    }
+
+    /// Out of the list's tree and layout, as every tick would otherwise go through all the lines
+    private func filling(
+        until end: Double, edge: Alignment, @ViewBuilder content: @escaping (Double) -> some View
+    ) -> some View {
+        OwnTree {
+            LyricFillClock(end: end, offset: offset, seekHold: seekHold, content: content)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func texts(_ line: SungText, _ behind: SungText, at time: Double?, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 4) {
+            line.at(time)
+                .scaledFont(22, weight: .bold)
+                .foregroundStyle(theme.text)
+            if !background.isEmpty {
+                behind.at(time)
+                    .scaledFont(18, weight: .bold)
+                    .foregroundStyle(theme.textSecondary)
             }
         }
     }

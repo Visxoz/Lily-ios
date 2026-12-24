@@ -19,9 +19,9 @@ struct SungText {
         }
     }
 
-    /// Capped at `end`, so a sung line holds through a gap
-    func at(_ time: Double) -> some View {
-        text.textRenderer(SungFill(time: min(time, end)))
+    /// Capped at `end`, so a sung line holds through a gap. Nil draws nothing but takes the same room
+    func at(_ time: Double?) -> some View {
+        text.textRenderer(SungFill(time: time.map { min($0, end) }))
     }
 
     /// Whether any word's fill differs between `previous` and `current`
@@ -55,9 +55,10 @@ nonisolated struct SungFill: TextRenderer {
     /// The fill's soft edge as a share of the word, so it neither pops in nor snaps off
     private static let edge = 0.06
 
-    let time: Double
+    let time: Double?
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        guard let time else { return }
         var unsung = context
         unsung.opacity = Self.dim
         for line in layout {

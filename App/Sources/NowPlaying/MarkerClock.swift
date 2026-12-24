@@ -140,3 +140,24 @@ struct LyricFillClock<Content: View>: View {
         .onChange(of: end) { finished = seekHold.time(for: player) - offset >= cutoff }
     }
 }
+
+/// Updates apart from the views around it, in a hosting view that keeps their environment
+struct OwnTree<Content: View>: UIViewRepresentable {
+    @ViewBuilder let content: Content
+
+    func makeUIView(context: Context) -> UIView {
+        configuration(context).makeContentView()
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        (view as? any UIContentView)?.configuration = configuration(context)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    private func configuration(_ context: Context) -> some UIContentConfiguration {
+        UIHostingConfiguration { content.environment(\.self, context.environment) }.margins(.all, 0)
+    }
+}
