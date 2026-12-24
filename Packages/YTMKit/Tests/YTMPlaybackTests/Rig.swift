@@ -124,6 +124,15 @@ extension Queue {
         Issue.record("downloads stayed held after launch")
     }
 
+    /// `ids` whole in the play cache, as the engine keeps them, nil asked as kept before that was recorded
+    func cache(_ ids: String..., asked: StreamAsk? = nil) throws {
+        for id in ids {
+            var stream = FakeMusic.stream(id)
+            stream.asked = asked
+            audio.cached["\(id)-251"] = try JSONEncoder().encode(stream)
+        }
+    }
+
     var playing: AudioItem? { audio.played.last?.item }
 
     /// Plays the item the engine was last given until its first sound.

@@ -6,15 +6,6 @@ import YTMAudio
 
 @MainActor
 struct CachedStreamsTests {
-    /// `ids` whole in the play cache, as the engine keeps them, nil asked as kept before that was recorded
-    private func cache(_ ids: String..., asked: StreamAsk? = nil, in rig: Rig) throws {
-        for id in ids {
-            var stream = FakeMusic.stream(id)
-            stream.asked = asked
-            rig.audio.cached["\(id)-251"] = try JSONEncoder().encode(stream)
-        }
-    }
-
     private static let free = StreamAsk(quality: .high, premiumPath: false)
     private static let premium = StreamAsk(quality: .high, premiumPath: true)
 
@@ -36,7 +27,7 @@ struct CachedStreamsTests {
         let rig = Rig()
         rig.music.set { $0.signedIn = true }
         _ = await started(rig)
-        try cache("b", in: rig)
+        try rig.cache("b")
         rig.player.downloads.follow(online: false, metered: false)
         rig.player.play(songs("a", "b"))
         await rig.settle()
@@ -49,7 +40,7 @@ struct CachedStreamsTests {
         let rig = Rig()
         rig.music.set { $0.signedIn = signedIn }
         _ = await started(rig)
-        try cache("u", asked: Self.premium, in: rig)
+        try rig.cache("u", asked: Self.premium)
         rig.player.play([Track(id: "u", title: "Upload", artists: [], isUpload: true)])
         await rig.settle()
         #expect(rig.audio.played.contains { $0.item.cacheKey == "u-251" } == signedIn)
@@ -70,8 +61,8 @@ struct CachedStreamsTests {
         await earlier.settle()
         let rig = await started()
         rig.audio.cached["a-251"] = try #require(earlier.playing?.record?())
-        try cache("c", asked: StreamAsk(quality: .low, premiumPath: false), in: rig)
-        try cache("d", asked: StreamAsk(quality: .normal, premiumPath: false), in: rig)
+        try rig.cache("c", asked: StreamAsk(quality: .low, premiumPath: false))
+        try rig.cache("d", asked: StreamAsk(quality: .normal, premiumPath: false))
         rig.music.set { $0.failing = ["a"] }
         rig.player.play(songs("a", "b"))
         await rig.settle()
@@ -99,7 +90,7 @@ struct CachedStreamsTests {
         #expect(rig.playing?.cacheKey == "u-251")
         #expect(!rig.music.calls.contains { $0.hasPrefix("premium") || $0.hasPrefix("stream") }, "upload copy replays with no request")
 
-        try cache("v", asked: StreamAsk(quality: .normal, premiumPath: false), in: rig)
+        try rig.cache("v", asked: StreamAsk(quality: .normal, premiumPath: false))
         rig.music.set { $0.calls = [] }
         await rig.play([song("v", video: true)])
         #expect(rig.playing?.cacheKey == "v-251")
@@ -110,8 +101,8 @@ struct CachedStreamsTests {
         let rig = Rig()
         rig.music.set { $0.signedIn = true }
         _ = await started(rig)
-        try cache("a", "c", asked: Self.free, in: rig)
-        try cache("b", asked: Self.premium, in: rig)
+        try rig.cache("a", "c", asked: Self.free)
+        try rig.cache("b", asked: Self.premium)
         await rig.play(songs("a"))
         #expect(rig.music.calls.contains("premium a"), "the Premium path may have better")
         rig.music.set { $0.calls = [] }
@@ -136,7 +127,7 @@ struct CachedStreamsTests {
         _ = await started(rig)
         await rig.play(songs("a", "b"))
         #expect(rig.playing?.cacheKey == "a-774")
-        try cache("a", asked: Self.premium, in: rig)
+        try rig.cache("a", asked: Self.premium)
         rig.player.handle(.failed(id: try #require(rig.playing).id, failure: .damaged))
         await rig.settle()
         #expect(rig.player.playback.forceFree == "a")
@@ -145,7 +136,7 @@ struct CachedStreamsTests {
 
     @Test func onlineACopyNotSayingWhatWasAskedStandsInOnlyWithoutAConnection() async throws {
         let rig = await started()
-        try cache("a", "c", in: rig)
+        try rig.cache("a", "c")
         rig.music.set { $0.unreachable = true }
         rig.player.play(songs("a", "b"))
         await rig.settle()
@@ -167,7 +158,7 @@ struct CachedStreamsTests {
             $0.unreachable = true
         }
         _ = await started(rig)
-        try cache("a", in: rig)
+        try rig.cache("a")
         rig.player.play(songs("a"))
         await rig.settle()
         #expect(rig.playing?.cacheKey == "a-251")
@@ -186,7 +177,7 @@ struct CachedStreamsTests {
 
     @Test func cachedFallbackReadsCacheAndOfflineOffTheMainActor() async throws {
         let rig = await started()
-        try cache("a", in: rig)
+        try rig.cache("a")
         rig.player.downloads.follow(online: false, metered: false)
         let cached = rig.player.resolver(for: song("a"))
         let missing = rig.player.resolver(for: song("b"))
@@ -203,7 +194,7 @@ struct CachedStreamsTests {
         rig.music.set { $0.signedIn = true }
         _ = await started(rig)
         rig.player.chooser.seed(known: false, none: true)
-        try cache("u", asked: StreamAsk(quality: .normal, premiumPath: true), in: rig)
+        try rig.cache("u", asked: StreamAsk(quality: .normal, premiumPath: true))
         let upload = Track(id: "u", title: "Upload", isUpload: true)
 
         await rig.play([upload])
@@ -218,7 +209,7 @@ struct CachedStreamsTests {
 
     @Test func offlineASkipGoesStraightToTheNextSongKept() async throws {
         let rig = await started()
-        try cache("e", in: rig)
+        try rig.cache("e")
         rig.player.downloads.follow(online: false, metered: false)
         let before = rig.player.playback.generation
         rig.player.play(songs("a", "b", "c", "d", "e"))
@@ -241,7 +232,7 @@ struct CachedStreamsTests {
 
     @Test func offlineAKeptCopyThatFailsEndsTheSkip() async throws {
         let rig = await started()
-        try cache("b", in: rig)
+        try rig.cache("b")
         rig.player.downloads.follow(online: false, metered: false)
         rig.settings.value.repeatMode = .all
         rig.player.play(songs("a", "b", "c"))

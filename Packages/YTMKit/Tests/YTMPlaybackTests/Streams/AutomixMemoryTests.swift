@@ -30,21 +30,16 @@ struct AutomixMemoryTests {
     }
 
     @MainActor @Test func aFileLockedAtLaunchIsReadOnReturn() async throws {
-        let directory = URL.temporaryDirectory.appending(path: "ytm-automix-\(UUID().uuidString)")
-        let store = FileStore(directory: directory)
         var memory = AutomixMemory()
         _ = memory.keep(AutomixAnalyses(), for: "song-251", bytes: 100)
-        store.save(memory, to: .automix)
-        #expect(store.load(AutomixMemory.self, from: .automix) != nil)
-        let path = directory.appending(path: "automix.json").path(percentEncoded: false)
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        let (store, unlock) = try lockedStore(memory, in: .automix)
         let rig = Rig(store: store)
         rig.settings.value.automix = true
         _ = await started(rig)
         // Also waits out the read applying the settings starts, which would answer locked after the unlock
         await rig.player.loadAutomix()
         #expect(rig.player.automix == nil, "still locked")
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        try unlock()
         await rig.player.loadAutomix()
         let kept = rig.player.automix?.analyses(for: "song-251", bytes: 100)
         #expect(kept != nil)

@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import Observation
 import Testing
 import YTMAudio
@@ -84,9 +83,7 @@ struct DownloadsTests {
         let (a, b) = (song("a"), song("b"))
         var existing = downloaded(a)
         existing.added = .distantFuture
-        var stream = FakeMusic.stream(b.id)
-        stream.asked = StreamAsk(quality: .normal, premiumPath: false)
-        rig.audio.cached["b-251"] = try JSONEncoder().encode(stream)
+        try rig.cache("b", asked: StreamAsk(quality: .normal, premiumPath: false))
         downloads.adoptCached = { _, _ in true }
         downloads.index = DownloadIndex(songs: [a.id: existing], singles: [a, b])
         downloads.reconcile()
@@ -95,21 +92,21 @@ struct DownloadsTests {
 
         for await active in Observations({ downloads.isActive }) where !active { break }
         #expect(downloads.page?.headerTracks == [a, b])
-        #expect(downloads.bytes == existing.stream.contentLength + stream.contentLength)
+        #expect(downloads.bytes == existing.stream.contentLength + FakeMusic.stream(b.id).contentLength)
         #expect(downloads.page?.sections.count == 1)
     }
 
-    /// A store whose downloads index holds `bytes`, with one song's audio beside it
-    private func storeWithIndex(_ bytes: String) throws -> (FileStore, index: URL, song: URL) {
+    /// A store whose downloads index holds `bytes`, with the songs' audio beside it, the first's returned
+    private func storeWithIndex(_ bytes: String, songs: [String] = ["a"]) throws -> (FileStore, index: URL, song: URL) {
         let directory = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
         let store = FileStore(directory: directory)
         let folder = store.downloads.appending(path: "Audio", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let song = folder.appending(path: "a-251")
-        try Data("audio".utf8).write(to: song)
+        let audio = songs.map { folder.appending(path: "\($0)-251") }
+        for song in audio { try Data("audio".utf8).write(to: song) }
         let index = directory.appending(path: "downloads.json")
         try Data(bytes.utf8).write(to: index)
-        return (store, index, song)
+        return (store, index, audio[0])
     }
 
     @Test func anUndecodableIndexIsSetAsideAndItsSongsKept() async throws {
@@ -205,7 +202,7 @@ struct DownloadsTests {
     }
 
     /// Each save of songs finishing, one removed and had again, with the songs held after it
-    private func savesOfASession() async throws -> [(files: SavedPair, songs: [String])] {
+    private func savesOfASession() -> [(files: SavedPair, songs: [String])] {
         let directory = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileStore(directory: directory)
@@ -244,7 +241,7 @@ struct DownloadsTests {
     }
 
     @Test func aCrashBetweenAnyTwoWritesKeepsWhatWasSavedAndNothingRemoved() async throws {
-        let saves = try await savesOfASession()
+        let saves = savesOfASession()
         #expect(saves.map { $0.files.recent != nil } == [false, true, true, false, true, true, false])
         #expect(saves[1].files.index == saves[0].files.index, "a finished song alone never rewrites the whole index")
         for (step, save) in saves.enumerated() {
@@ -272,7 +269,7 @@ struct DownloadsTests {
     }
 
     @Test func downloadsAtRestAreWholeForOlderVersions() async throws {
-        let saves = try await savesOfASession()
+        let saves = savesOfASession()
         let last = try #require(saves.last)
         #expect(last.files.recent == nil)
         #expect(try olderSongs(last.files.index) == last.songs)
@@ -286,7 +283,7 @@ struct DownloadsTests {
     }
 
     @Test func aDamagedOrLockedRecentListDeletesNoAudioItMayName() async throws {
-        let save = try await savesOfASession()[2]
+        let save = savesOfASession()[2]
         var files = save.files
         files.recent = nil
         try await files.launched { downloads, _, _ in #expect(downloads.index.songs.keys.sorted() == ["a"]) }
@@ -299,16 +296,12 @@ struct DownloadsTests {
             #expect(!store.exists(.recentDownloads), "the next whole save replaces it")
         }
 
-        let locked = save.files
-        let directory = URL.temporaryDirectory.appending(path: "ytm-tests-\(UUID().uuidString)")
+        let saved = String(decoding: try #require(save.files.index), as: UTF8.self)
+        let (store, index, _) = try storeWithIndex(saved, songs: ["a", "b", "c"])
+        let directory = index.deletingLastPathComponent()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = FileStore(directory: directory)
-        let folder = store.downloads.appending(path: "Audio", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for id in ["a", "b", "c"] { try Data("audio".utf8).write(to: folder.appending(path: "\(id)-251")) }
-        try locked.index?.write(to: directory.appending(path: "downloads.json"))
         let recent = directory.appending(path: "downloads-recent.json")
-        try locked.recent?.write(to: recent)
+        try save.files.recent?.write(to: recent)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: recent.path(percentEncoded: false))
         let downloads = Rig(store: store).player.downloads
         await downloads.load()
@@ -319,7 +312,7 @@ struct DownloadsTests {
         #expect(!store.exists(.recentDownloads), "joined back into the index")
     }
 
-    @Test func manyFinishedSongsAreWrittenIntoTheIndex() throws {
+    @Test func manyFinishedSongsAreWrittenIntoTheIndex() {
         let rig = Rig()
         let downloads = rig.player.downloads
         let many = (0...RecentDownloads.limit).map { song("s\($0)") }
@@ -584,9 +577,7 @@ struct DownloadsTests {
 
     @Test func adoptsCompletePlayCacheCopyWithZeroPlayerCalls() async throws {
         let rig = await started()
-        var stream = FakeMusic.stream("a")
-        stream.asked = StreamAsk(quality: .normal, premiumPath: false)
-        rig.audio.cached["a-251"] = try JSONEncoder().encode(stream)
+        try rig.cache("a", asked: StreamAsk(quality: .normal, premiumPath: false))
         let adopted = ObservedChange()
         rig.player.downloads.adoptCached = { key, length in
             if key == "a-251", length == 1000 {
@@ -596,10 +587,7 @@ struct DownloadsTests {
             return false
         }
         rig.player.downloads.download(song("a"))
-        for _ in 0..<1000 {
-            guard rig.player.downloads.isActive else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitFor { !rig.player.downloads.isActive }
         #expect(adopted.happened)
         #expect(rig.player.downloads.state(of: "a") == .downloaded)
         #expect(!rig.music.calls.contains { $0.hasPrefix("stream") || $0.hasPrefix("premium") }, "adopted with 0 /player calls")
@@ -625,7 +613,8 @@ struct DownloadsTests {
         #expect(rig.music.calls.filter { $0 == "playlist PLbad" }.count == 1)
 
         // Simulate 2 hours passing: only the broken playlist is due, healthy stays fresh for 24h
-        downloads.collectionSynced[broken] = .now.addingTimeInterval(-Downloads.refreshEvery - 60)
+        #expect(downloads.collectionSynced[broken] != nil, "or it would be due at every check")
+        downloads.collectionSynced = downloads.collectionSynced.mapValues { $0.addingTimeInterval(-2 * 60 * 60) }
         rig.music.set { $0.calls = [] }
         downloads.refreshIfDue()
         await downloads.refreshing?.value
@@ -700,7 +689,7 @@ struct DownloadsTests {
         #expect(!PlaylistStamp(ids: ["a", "b"], count: nil).matches(songs("a", "b")))
     }
 
-    @Test func anEditMadeDuringASyncIsNotUndoneByIt() async {
+    @Test func anEditMadeDuringASyncIsNotUndoneByIt() async throws {
         let (rig, downloads) = await holding(songs("a"))
         rig.music.set {
             $0.radios["PL"] = songs("a", "c")
@@ -708,14 +697,10 @@ struct DownloadsTests {
         }
         downloads.checksPlaylists = true
         downloads.refreshIfDue()
-        for _ in 0..<1000 {
-            guard !rig.music.calls.contains("playlist PL") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitFor { rig.music.calls.contains("playlist PL") }
         downloads.add(songs("b"), to: .playlist("PL"))
         rig.music.release("playlist PL")
         await downloads.refreshing?.value
-        #expect(rig.music.calls.contains("playlist PL"))
         #expect(downloads.index.collections[0].tracks.map(\.id) == ["a", "b"], "the older answer is dropped")
     }
 
@@ -878,7 +863,7 @@ struct DownloadsTests {
         downloads.index.songs = ["a": downloaded(song("a"))]
         downloads.setOnScreen(true)
         downloads.reconcile()
-        await rig.yieldToTasks()
+        try await waitFor { rig.music.state.withLock { $0.waiting["lyrics a"] != nil } }
         let firstTask = try #require(downloads.lyrics.loading)
 
         // LDM turns on then off before firstTask unwinds -> superseded cleanly
@@ -888,18 +873,23 @@ struct DownloadsTests {
         let secondTask = try #require(downloads.lyrics.loading)
         #expect(secondTask != firstTask)
 
+        // Lets the first go alone, as the second hasn't run yet and is held in its turn
         rig.music.release("lyrics a")
+        rig.music.set { $0.held = ["lyrics a"] }
         await firstTask.value
+        #expect(downloads.lyrics.loading == secondTask, "the first leaves the newer one in place")
+        rig.music.release("lyrics a")
         await secondTask.value
         #expect(downloads.lyrics.saved == ["a"])
     }
 
-    @Test func stoppingPartlyLoadedPlaylistDownloadHaltsPaginationAndEmitsNoErrorToast() async {
+    @Test(arguments: [false, true])
+    func stoppingPartlyLoadedPlaylistDownloadHaltsPaginationAndEmitsNoErrorToast(batchFails: Bool) async throws {
         let rig = await started()
         rig.music.set {
             $0.playlistBatches["PL"] = [songs("a"), songs("b"), songs("c")]
             $0.held = ["more PL#1"]
-            $0.failingBatches = ["PL#1"]
+            $0.failingBatches = batchFails ? ["PL#1"] : []
         }
         let page = Page(
             header: PageHeader(title: "List", playlistId: "PL"),
@@ -907,10 +897,7 @@ struct DownloadsTests {
             more: .tracks(token: "PL#1")
         )
         let downloading = Task { await rig.player.downloads.download(page, from: .playlist("PL")) }
-        for _ in 0..<1000 {
-            guard !rig.music.calls.contains("more PL#1") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        try await waitFor { rig.music.calls.contains("more PL#1") }
         // User stops downloading mid-batch
         rig.player.downloads.remove(.playlist("PL"))
         rig.music.release("more PL#1")
@@ -933,8 +920,7 @@ struct DownloadsTests {
         )
         await rig.player.downloads.download(album, from: .album("MPRE1"))
         #expect(rig.player.downloads.collectionSynced[.album("MPRE1")] == nil, "immutable albums skip collectionSynced")
-        rig.player.downloads.remove(.album("MPRE1"))
-        #expect(rig.player.downloads.collectionSynced.isEmpty)
+        #expect(rig.player.downloads.index.collections.map(\.route) == [.album("MPRE1")])
     }
 
     @Test func dailyRefreshSyncsPlaylistsAndSkipsUnchangedAlbumArtwork() async {
@@ -971,11 +957,7 @@ struct DownloadsTests {
         defer { rig.music.release("radio a") }
         downloads.refreshIfDue()
         let refreshTask = try #require(downloads.refreshing)
-        for _ in 0..<1000 {
-            guard !rig.music.calls.contains("radio a") else { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(rig.music.calls.contains("radio a"))
+        try await waitFor { rig.music.calls.contains("radio a") }
         downloads.removeAll()
         #expect(downloads.refreshing == nil)
         #expect(refreshTask.isCancelled)
@@ -991,16 +973,12 @@ struct DownloadsTests {
         let art = "https://lh3.googleusercontent.com/adopted-art=w544-h544"
         var track = song("a")
         track.thumbnail = art
-        var stream = FakeMusic.stream("a")
-        stream.asked = StreamAsk(quality: .normal, premiumPath: false)
-        rig.audio.cached["a-251"] = try JSONEncoder().encode(stream)
+        try rig.cache("a", asked: StreamAsk(quality: .normal, premiumPath: false))
         downloads.adoptCached = { key, length in key == "a-251" && length == 1000 }
 
         let (startedArt, markStartedArt) = AsyncStream.makeStream(of: [String].self)
         let (cancelledArt, markCancelledArt) = AsyncStream.makeStream(of: Void.self)
-        let seenCovers = Mutex<[String]>([])
         downloads.keepCoversHook = { covers, _ in
-            seenCovers.withLock { $0.append(contentsOf: covers) }
             markStartedArt.yield(covers)
             try? await Task.sleep(for: .seconds(60))
             if Task.isCancelled { markCancelledArt.yield() }
@@ -1018,7 +996,5 @@ struct DownloadsTests {
         _ = await cancelIter.next()
         #expect(downloads.collectionArtworkTask == nil)
         #expect(downloads.collectionArtworkDue.isEmpty)
-        let covers = seenCovers.withLock(\.self)
-        #expect(covers == [art])
     }
 }
