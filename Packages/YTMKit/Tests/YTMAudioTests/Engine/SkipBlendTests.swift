@@ -51,7 +51,7 @@ struct SkipBlendTests {
         let incoming = try DecodableFile("two", in: files).decode()
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
         let join = Int(PlaybackEngine.joinFadeInSeconds * Fixtures.rate)
-        let mixed = (0..<length).map { frame in
+        let mixed = Fixtures.wave(length) { frame in
             let angle = Double(frame) / Double(length) * .pi / 2
             let fadeIn = min(Float(frame + 1) / Float(join), 1)
             return (outgoing[frame] * Float(cos(angle)) + incoming[frame] * Float(sin(angle))) * fadeIn
@@ -79,7 +79,7 @@ struct SkipBlendTests {
         let outgoing = try DecodableFile("one", in: files).decode(from: Int64(before.count))
         let incoming = try DecodableFile("one", in: files).decode(from: 144_000)
         let length = Int(PlaybackEngine.skipBlendSeconds * Fixtures.rate)
-        let mixed = (0..<length).map { frame in
+        let mixed = Fixtures.wave(length) { frame in
             let angle = Double(frame) / Double(length) * .pi / 2
             return outgoing[frame] * Float(cos(angle)) + incoming[frame] * Float(sin(angle))
         }

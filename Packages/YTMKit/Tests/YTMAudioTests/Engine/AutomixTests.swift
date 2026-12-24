@@ -21,7 +21,7 @@ struct Metered: @unchecked Sendable {
 func stereo(_ length: Double, rate: Double = Fixtures.rate, _ at: (Int) -> Float) -> [Float] {
     let frames = Int(length * rate)
     var samples = [Float](repeating: 0, count: frames * 2)
-    for frame in 0..<frames {
+    Fixtures.each(0..<frames) { frame in
         let value = at(frame)
         let index = frame * 2
         samples[index] = value
@@ -35,7 +35,7 @@ private func split(_ samples: [Float]) -> (left: [Float], right: [Float]) {
     let frames = samples.count / 2
     var left = [Float](repeating: 0, count: frames)
     var right = [Float](repeating: 0, count: frames)
-    for frame in 0..<frames {
+    Fixtures.each(0..<frames) { frame in
         let index = frame * 2
         left[frame] = samples[index]
         right[frame] = samples[index + 1]
@@ -122,7 +122,7 @@ func noise(_ length: Double, _ gain: (Double) -> Float) -> [Float] {
     let frames = Int(length * Fixtures.rate)
     var samples = [Float](repeating: 0, count: frames * 2)
     var rng = Fixtures.WhiteNoise(seed: 1)
-    for frame in 0..<frames {
+    Fixtures.each(0..<frames) { frame in
         let factor = gain(Double(frame) / Fixtures.rate)
         let left = rng.next() * factor
         let right = rng.next() * factor
@@ -137,7 +137,7 @@ func noise(_ length: Double, _ gain: (Double) -> Float) -> [Float] {
 func shaped(_ samples: [Float], _ gain: (Double) -> Float) -> [Float] {
     let frames = samples.count / 2
     var out = [Float](repeating: 0, count: samples.count)
-    for frame in 0..<frames {
+    Fixtures.each(0..<frames) { frame in
         let factor = gain(Double(frame) / Fixtures.rate)
         let index = frame * 2
         out[index] = samples[index] * factor
@@ -196,17 +196,27 @@ func saw(_ hz: Float, _ length: Double, _ gain: Float) -> [Float] {
     }
 }
 
+/// `gain` asked once a beat rather than at every frame of it
+private func perBeat(_ gain: @escaping (Int) -> Float) -> (Int) -> Float {
+    var (beat, level) = (-1, Float(0))
+    return { next in
+        if next != beat { (beat, level) = (next, gain(next)) }
+        return level
+    }
+}
+
 /// A kick at `bpm` from 0.13 s, the `k`th at `gain(k)`, a falling 60 Hz thump over 150 ms
-func kicks(_ bpm: Double, _ length: Double, _ gain: (Int) -> Float) -> [Float] {
+func kicks(_ bpm: Double, _ length: Double, _ gain: @escaping (Int) -> Float) -> [Float] {
     let frames = Int(length * Fixtures.rate)
     var samples = [Float](repeating: 0, count: frames * 2)
     let period = 60 / bpm
+    let gainAt = perBeat(gain)
     let firstFrame = max(0, min(frames, Int((0.13 * Fixtures.rate).rounded(.down))))
-    for frame in firstFrame..<frames {
+    Fixtures.each(firstFrame..<frames) { frame in
         let t = Double(frame) / Fixtures.rate - 0.13
-        guard t >= 0 else { continue }
-        let level = gain(Int(t / period))
-        guard level != 0 else { continue }
+        guard t >= 0 else { return }
+        let level = gainAt(Int(t / period))
+        guard level != 0 else { return }
         let since = Float(euclid(t, period))
         let decay: Float = exp(-since / 0.05)
         let phase: Float = tau * 60 * since
@@ -218,19 +228,20 @@ func kicks(_ bpm: Double, _ length: Double, _ gain: (Int) -> Float) -> [Float] {
     return samples
 }
 
-/// Hats or snares, noise bursts fading over 30 ms, `perBeat` to a beat at `bpm` from 0.13 s, the `k`th at `gain(k)`
-func taps(_ bpm: Double, _ perBeat: Double, _ length: Double, _ gain: (Int) -> Float) -> [Float] {
+/// Hats or snares, noise bursts fading over 30 ms, `count` to a beat at `bpm` from 0.13 s, the `k`th at `gain(k)`
+func taps(_ bpm: Double, _ count: Double, _ length: Double, _ gain: @escaping (Int) -> Float) -> [Float] {
     let frames = Int(length * Fixtures.rate)
     var samples = [Float](repeating: 0, count: frames * 2)
-    let step = 60 / bpm / perBeat
+    let step = 60 / bpm / count
+    let gainAt = perBeat(gain)
     var rng = Fixtures.WhiteNoise(seed: 7)
-    for frame in 0..<frames {
+    Fixtures.each(0..<frames) { frame in
         let left = rng.next()
         let right = rng.next()
         let t = Double(frame) / Fixtures.rate - 0.13
-        guard t >= 0 else { continue }
-        let level = gain(Int(t / step))
-        guard level != 0 else { continue }
+        guard t >= 0 else { return }
+        let level = gainAt(Int(t / step))
+        guard level != 0 else { return }
         let scale = level * exp(-Float(euclid(t, step)) / 0.03)
         let index = frame * 2
         samples[index] = scale * left
@@ -307,7 +318,7 @@ struct AutomixTests {
         var samples = mixed([bass(220, 12, 0.2), noise(12) { _ in 0.002 }])
         for at in [5.0, 5.6] {
             let from = Int(at * Fixtures.rate) * 2
-            for i in 0..<24_000 {
+            Fixtures.each(0..<24_000) { i in
                 let since = Float(i / 2)
                 let decay: Float = exp(-since / 4_800)
                 let phase: Float = tau * 110 * since / Float(Fixtures.rate)
@@ -369,7 +380,7 @@ struct AutomixTests {
     private func tone(_ hz: Float, frames: Int, rate: Double = Fixtures.rate, phase: Float = 0, amplitude: Float = 1) -> [Float] {
         var out = [Float](repeating: 0, count: frames)
         let rateFloat = Float(rate)
-        for i in 0..<frames {
+        Fixtures.each(0..<frames) { i in
             out[i] = sin(tau * hz * Float(i) / rateFloat + phase) * amplitude
         }
         return out
@@ -392,7 +403,7 @@ struct AutomixTests {
         let start = max(centre - width / 2, 0)
         let end = min(start + width, samples.count)
         var sum = 0.0
-        for i in start..<end {
+        Fixtures.each(start..<end) { i in
             let scaled = Double(samples[i]) / Double(gain(i))
             sum += scaled * scaled
         }
@@ -501,8 +512,8 @@ struct AutomixTests {
 
     @Test func mixesEveryStyleAcrossPacketsAsInOne() {
         // Interleaved as Windows writes them, so the channels differ
-        let tail = split((0..<9_600).map { sin(Float($0) * 0.01) })
-        let new = split((0..<9_600).map { cos(Float($0) * 0.03) })
+        let tail = split(Fixtures.wave(9_600) { sin(Float($0) * 0.01) })
+        let new = split(Fixtures.wave(9_600) { cos(Float($0) * 0.03) })
         for style in styles {
             let run = { (piece: Int) -> (left: [Float], right: [Float]) in
                 let mixer = Automix.Mixer(frames: 4_800, style: style, rate: Fixtures.rate)
@@ -529,7 +540,7 @@ struct AutomixTests {
             mixedLeft(signal, silence, style: .sweep(skew: false))
         )
         var (oldLate, newLate): (Float, Float) = (0, 0)
-        for i in 0..<48_000 {
+        Fixtures.each(0..<48_000) { i in
             // As the mixer places the frame
             let t = Float(i) * (1 / Float(48_000))
             let (rise, fall) = Automix.equalPower(t)

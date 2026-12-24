@@ -9,7 +9,7 @@ private func clickOnsets(in samples: [Float]) -> [Int] {
         guard buffer.count > 1, let base = buffer.baseAddress else { return [] }
         var onsets: [Int] = []
         var previous = base[0]
-        for index in 1..<buffer.count {
+        Fixtures.each(1..<buffer.count) { index in
             let current = base[index]
             if current >= 0.1 && previous < 0.1 {
                 onsets.append(index)
@@ -502,8 +502,9 @@ extension PlaybackEngineTests {
 
     @Test func normalisationMovesAVocalPickupOnlyBeforeItStarts() async throws {
         // A 32 dB decay over the final four seconds, with the incoming vocal attenuated by normalisation.
-        let fading = Fixtures.noise(frames: 480_000, seed: 1).enumerated().map { frame, sample in
-            sample * pow(10, -Float(max(frame - 288_000, 0)) / 120_000)
+        let noise = Fixtures.noise(frames: 480_000, seed: 1)
+        let fading = Fixtures.wave(noise.count) { frame in
+            noise[frame] * pow(10, -Float(max(frame - 288_000, 0)) / 120_000)
         }
         let (playback, _, one, two) = try OfflinePlayback.pair(fading, Fixtures.noise(frames: 336_000, seed: 2), loudnessDB: (0, -18))
         playback.engine.send { engine in

@@ -99,11 +99,29 @@ enum Fixtures {
         return hasher.finalize()
     }
 
+    /// Runs `body` over `range`. Debug builds run `for in` over a range some 15 times slower, which adds up a sample at a time
+    static func each(_ range: Range<Int>, _ body: (Int) throws -> Void) rethrows {
+        var index = range.lowerBound
+        let end = range.upperBound
+        while index < end {
+            try body(index)
+            index += 1
+        }
+    }
+
+    /// `frames` samples, each from its frame
+    static func wave(_ frames: Int, _ sample: (Int) -> Float) -> [Float] {
+        [Float](unsafeUninitializedCapacity: frames) { buffer, count in
+            each(0..<frames) { buffer.initializeElement(at: $0, to: sample($0)) }
+            count = frames
+        }
+    }
+
     /// A tone that changes pitch every 10 ms and starts after `silence`
     /// frames, so any frame lost, repeated or shifted shows.
     static func signal(frames: Int, silence: Int = 0) -> [Float] {
         signalCache.value(for: SignalKey(frames: frames, silence: silence)) {
-            (0..<frames).map { frame -> Float in
+            wave(frames) { frame in
                 guard frame >= silence else { return 0 }
                 let step = Double(frame / 480 % 7 + 2)
                 return Float(0.4 * sin(Double(frame) * step * 0.01))
@@ -115,7 +133,7 @@ enum Fixtures {
     /// louder would reach the limiter.
     static func noise(frames: Int, seed: UInt32) -> [Float] {
         let draw = white(seed)
-        return (0..<frames).map { _ in draw() / 2 }
+        return wave(frames) { _ in draw() / 2 }
     }
 
     /// Deterministic white-noise generator in -0.5..<0.5, value-typed so tight loops avoid closure overhead.

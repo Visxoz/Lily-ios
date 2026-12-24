@@ -115,12 +115,12 @@ enum FLACWriter {
         var subframe: [UInt8] = []
         subframe.reserveCapacity(1 + samples.count * 2)
         subframe.append(0x02)
-        for sample in samples {
-            let bits = UInt16(bitPattern: sample)
+        Fixtures.each(0..<samples.count) { index in
+            let bits = UInt16(bitPattern: samples[index])
             subframe.append(UInt8(bits >> 8))
             subframe.append(UInt8(bits & 0xFF))
         }
-        let body = header + Array(repeatElement(subframe, count: channels).joined())
+        let body = header + repeatElement(subframe, count: channels).flatMap(\.self)
         return body + MP4Writer.u16(crc16(body))
     }
 
@@ -155,7 +155,7 @@ enum FLACWriter {
         var info = MP4Writer.u16(UInt16(blockSizes.lowerBound)) + MP4Writer.u16(UInt16(blockSizes.upperBound))
         info += [UInt8](repeating: 0, count: 3) + MP4Writer.u32(UInt32(maxFrameSize)).dropFirst()
         info += MP4Writer.u64(packed) + [UInt8](repeating: 0, count: 16)
-        return Data(Array("fLaC".utf8) + metadata([(0, info)] + blocks) + frames.joined())
+        return Data(Array("fLaC".utf8) + metadata([(0, info)] + blocks) + frames.flatMap(\.self))
     }
 
     /// `file`'s STREAMINFO with `blocks` after it, then its frames from `audioStart`, all after an ID3v2 tag of `tag`

@@ -12,12 +12,8 @@ private extension Stretch {
 }
 
 private func sine(_ hz: Double, _ frames: Int, amplitude: Float = 0.5) -> [Float] {
-    var out = [Float](repeating: 0, count: frames)
     let scale = 2 * Double.pi * hz / Fixtures.rate
-    for frame in 0..<frames {
-        out[frame] = amplitude * Float(sin(scale * Double(frame)))
-    }
-    return out
+    return Fixtures.wave(frames) { amplitude * Float(sin(scale * Double($0))) }
 }
 
 private func noise(_ frames: Int, seed: UInt32) -> Stereo {
@@ -107,7 +103,7 @@ private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch
         try #require(low < high)
         var peak = low
         var peakEdge: Float = -1
-        for i in low..<high {
+        Fixtures.each(low..<high) { i in
             let edge = abs(out[i + 1] - out[i])
             if edge > peakEdge {
                 peakEdge = edge
@@ -116,7 +112,8 @@ private func expectSingleAndOnTime(_ out: [Float], clicks: [Int], curve: Stretch
         }
         #expect(abs(Double(peak) - at) <= 48, "within 1 ms at \(click)")
         var echo: Float = 0
-        for i in low..<high where abs(i - peak) > 48 {
+        Fixtures.each(low..<high) { i in
+            guard abs(i - peak) > 48 else { return }
             let edge = abs(out[i + 1] - out[i])
             if edge > echo { echo = edge }
         }
@@ -189,9 +186,7 @@ struct StretchTests {
     private static let rollBed: [Float] = {
         let low = sine(55, 96_000, amplitude: 0.1)
         let high = sine(440, 96_000, amplitude: 0.15)
-        var out = [Float](repeating: 0, count: 96_000)
-        for i in 0..<96_000 { out[i] = low[i] + high[i] }
-        return out
+        return Fixtures.wave(96_000) { low[$0] + high[$0] }
     }()
     private static let pitchTone = sine(1_000, 96_000)
     private static let midSongTone = sine(440, 96_000)
@@ -353,10 +348,9 @@ struct StretchTests {
         let curve = try #require(Stretch([(0, 1), (24_000, 1), (48_000, 1.06), (72_000, 1), (120_000, 1), (144_000, 0.94), (168_000, 1)]))
         let (out, source, dry, asks) = try watch(input, curve)
         #expect(out.left.count == 220_000, "as many frames ahead of the song through each ramp as behind")
-        var error = [Float](repeating: 0, count: out.left.count)
-        for i in 0..<out.left.count {
+        let error = Fixtures.wave(out.left.count) { i in
             let src = source[i]
-            error[i] = max(abs(out.left[i] - input.left[src]), abs(out.right[i] - input.right[src]))
+            return max(abs(out.left[i] - input.left[src]), abs(out.right[i] - input.right[src]))
         }
         #expect(dry.indices.allSatisfy { !dry[$0] || error[$0] == 0 }, "as it is while dry")
         // Windows from 22,528 and 118,784 on reach where the speed moves
@@ -415,7 +409,7 @@ struct StretchTests {
             let ready = reader.render()
             if ready > 0 {
                 let (count, at) = (min(ready, 777, played < 115_000 ? 115_000 - played : .max), Int(reader.position))
-                for i in 0..<count {
+                Fixtures.each(0..<count) { i in
                     let (left, right) = (reader.channels.left[i], reader.channels.right[i])
                     if played + i >= 110_400 {
                         worst = max(worst, abs(left - input.left[at + i]), abs(right - input.right[at + i]))

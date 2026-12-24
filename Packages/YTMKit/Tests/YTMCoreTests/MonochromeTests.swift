@@ -225,7 +225,7 @@ import Testing
         #expect(Monochrome.Outcome.stalled.rests && !Monochrome.Outcome.expired.rests && !Monochrome.Outcome.cutOff.rests)
         #expect(Monochrome.Outcome.noMatch.missLasts == .seconds(30 * 60))
         #expect(Monochrome.Outcome.expired.missLasts == .seconds(5 * 60), "a link that ran out is tried again soon")
-        #expect((Monochrome.Outcome.failedToPlay.missLasts ?? .zero) > .seconds(7 * 24 * 60 * 60), "the run")
+        #expect((Monochrome.Outcome.failedToPlay.missLasts ?? Duration.zero) > Duration.seconds(7 * 24 * 60 * 60), "the run")
         #expect(Monochrome.Outcome.checking.missLasts == nil)
         Monochrome.note(.otherLength, for: "test-miss")
         Monochrome.note(.resting, for: "test-miss")

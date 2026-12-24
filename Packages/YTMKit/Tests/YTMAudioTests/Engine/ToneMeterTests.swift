@@ -35,7 +35,7 @@ struct ToneMeterTests {
             let w1 = 440 * pow(2, (notes.1 - 69 + cents / 100) / 12) * speed * angular
             let w2 = 440 * pow(2, (notes.2 - 69 + cents / 100) / 12) * speed * angular
             let base = chordIndex * length
-            for n in 0..<length {
+            Fixtures.each(0..<length) { n in
                 let dn = Double(n)
                 samples[base + n] = Float(0.2 * (sin(w0 * dn) + sin(w1 * dn) + sin(w2 * dn)))
             }
@@ -86,7 +86,7 @@ struct ToneMeterTests {
         var samples = [Float](repeating: 0, count: base.count + humFrames)
         samples.replaceSubrange(0..<base.count, with: base)
         let angular = 2 * Double.pi * 311.13 / Fixtures.rate
-        for n in 0..<humFrames {
+        Fixtures.each(0..<humFrames) { n in
             samples[base.count + n] = Float(0.0007 * sin(angular * Double(n)))
         }
         let key = try #require(try measured(samples)?.key)
@@ -137,7 +137,7 @@ struct ToneMeterTests {
         var samples = [Float](repeating: 0, count: base.count + tailFrames)
         samples.replaceSubrange(0..<base.count, with: base)
         var rng = Fixtures.WhiteNoise(seed: 1)
-        for n in 0..<tailFrames {
+        Fixtures.each(0..<tailFrames) { n in
             let dn = Double(n)
             let tone = Float(0.006 * (sin(w0 * dn) + sin(w1 * dn) + sin(w2 * dn) + sin(w3 * dn) + sin(w4 * dn)))
             let hiss = 0.02 * rng.next()

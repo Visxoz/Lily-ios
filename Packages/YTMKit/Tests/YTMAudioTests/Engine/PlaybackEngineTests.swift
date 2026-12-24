@@ -34,7 +34,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func playsFasterAtASpeedKeepingThePitch() async throws {
-        let tone = (0..<144_000).map { Float(0.4 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
+        let tone = Fixtures.wave(144_000) { Float(0.4 * sin(Double($0) * 2 * .pi * 440 / Fixtures.rate)) }
         let (playback, _, item) = try OfflinePlayback.single(tone)
         // A speed Settings offers, which `AudioGraph.heldSeconds` is measured for
         playback.engine.send { $0.setSpeed(1.25) }
@@ -75,6 +75,9 @@ struct PlaybackEngineTests {
         let two = try AudioItem.fixture("two", in: files, loudnessDB: -6)
         playback.engine.send { $0.play(one, from: 0, paused: false, session: 1) }
         playback.engine.send { $0.setNext(two, .crossfade(0.5, .equalPower), session: 1) }
+        // Whole before rendering, which can otherwise schedule past the fade's start before both are in to plan it
+        await playback.state { $0.producing?.download }?.value
+        await playback.state { $0.next?.download }?.value
         let output = await playback.heard(seconds: 6)
         let outgoing = try DecodableFile("one", in: files).decode()
         let incoming = try DecodableFile("two", in: files).decode()
@@ -88,7 +91,7 @@ struct PlaybackEngineTests {
         let gain = pow(10, Float(-6) / 20)
         expectSame(output[480..<start], outgoing[480...], "the first item up to the fade")
         var error: Float = 0
-        for frame in 0..<length {
+        Fixtures.each(0..<length) { frame in
             let angle = Double(frame) / Double(length) * .pi / 2
             let mixed = outgoing[start + frame] * Float(cos(angle)) + incoming[lead + frame] * gain * Float(sin(angle))
             error = max(error, abs(output[start + frame] - mixed))
@@ -124,8 +127,9 @@ struct PlaybackEngineTests {
 
     @Test func automixesOverAFadeOutEndingWhereItsSoundDoes() async throws {
         // 40 dB down over the last 10 s of 20, then a second of silence, which is cut.
-        let fading = Fixtures.noise(frames: 960_000, seed: 3).enumerated().map { frame, sample in
-            sample * pow(10, -2 * Float(max(frame - 480_000, 0)) / 480_000)
+        let noise = Fixtures.noise(frames: 960_000, seed: 3)
+        let fading = Fixtures.wave(noise.count) { frame in
+            noise[frame] * pow(10, -2 * Float(max(frame - 480_000, 0)) / 480_000)
         }
         let files = [
             "one": try Fixtures.opusWebM(fading + Array(repeating: 0, count: 48_000)),
@@ -175,7 +179,7 @@ struct PlaybackEngineTests {
     }
 
     @Test func liftsTheBandsTheEqualiserBoosts() async throws {
-        let tones = (0..<96_000).map { frame -> Float in
+        let tones = Fixtures.wave(96_000) { frame in
             let time = Double(frame) / Fixtures.rate
             return Float(0.3 * sin(2 * Double.pi * 62 * time) + 0.3 * sin(2 * Double.pi * 1_000 * time))
         }

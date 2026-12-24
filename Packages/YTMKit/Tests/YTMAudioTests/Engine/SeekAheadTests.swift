@@ -65,7 +65,7 @@ struct SeekAheadTests {
 
     /// A plain seek mid-wave eases what was playing out over the limiter's delay rather than cutting it
     @Test func aSeekFadesTheOldSoundOutRatherThanClicking() async throws {
-        let tone = (0..<192_000).map { Float(0.5 * sin(Double($0) * 2 * .pi * 110 / Fixtures.rate)) }
+        let tone = Fixtures.wave(192_000) { Float(0.5 * sin(Double($0) * 2 * .pi * 110 / Fixtures.rate)) }
         let (playback, _, item) = try OfflinePlayback.single(tone)
         playback.engine.send { $0.play(item, from: 0, paused: false, session: 1) }
         let before = await playback.render(seconds: 0.3)

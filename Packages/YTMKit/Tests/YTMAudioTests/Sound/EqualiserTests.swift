@@ -7,7 +7,7 @@ struct EqualiserTests {
     private let flat = Array(repeating: Float(0), count: 10)
 
     private func tone(_ hz: Double, rate: Double = 48_000, frames: Int, level: Double) -> [Float] {
-        (0..<frames).map { Float(sin(2 * .pi * hz * Double($0) / rate) * level) }
+        Fixtures.wave(frames) { Float(sin(2 * .pi * hz * Double($0) / rate) * level) }
     }
 
     private func largestStep(_ samples: ArraySlice<Float>) -> Float {

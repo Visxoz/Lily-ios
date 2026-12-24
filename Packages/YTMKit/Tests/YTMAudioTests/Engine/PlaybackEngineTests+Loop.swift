@@ -13,7 +13,8 @@ extension PlaybackEngineTests {
 
     /// The item decoded from `frame`, as a seek there gives it, at `gain`
     private func decoded(_ file: Data, from frame: Int, gain: Float = Self.gain) throws -> [Float] {
-        try DecodableFile(file).decode(from: Int64(frame)).map { $0 * gain }
+        let samples = try DecodableFile(file).decode(from: Int64(frame))
+        return Fixtures.wave(samples.count) { samples[$0] * gain }
     }
 
     /// From `at`, laps of `lap`'s first `length` frames, each fading out what ran on before it, `before` for the
@@ -21,7 +22,7 @@ extension PlaybackEngineTests {
     private func expectLaps(_ output: [Float], from at: Int, length: Int, lap: [Float], before: ArraySlice<Float>, _ comment: Comment) {
         let fade = Int(PlaybackEngine.fadeInSeconds * Fixtures.rate)
         var error: Float = 0
-        for frame in at..<output.count {
+        Fixtures.each(at..<output.count) { frame in
             let (count, into) = (frame - at).quotientAndRemainder(dividingBy: length)
             let curve = Automix.equalPower(Float(into) / Float(fade))
             let tail: Float = if count == 0 {
@@ -137,7 +138,7 @@ extension PlaybackEngineTests {
     }
 
     @Test func aLoopsJumpFadesRatherThanClicking() async throws {
-        let tone = (0..<192_000).map { Float(0.5 * sin(Double($0) * 2 * .pi * 110 / Fixtures.rate)) }
+        let tone = Fixtures.wave(192_000) { Float(0.5 * sin(Double($0) * 2 * .pi * 110 / Fixtures.rate)) }
         let (playback, _, item) = try OfflinePlayback.single(tone)
         // Mid-wave at the end and not at the start, so a cut would step by about 0.35
         playback.engine.send { engine in

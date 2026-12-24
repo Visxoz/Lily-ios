@@ -726,11 +726,9 @@ extension AutomixTests {
         let ratio = dstRate / srcRate
         func measureMeter(_ length: Double, gain: (Double) -> Float) -> Metered {
             let frames = Int(length * srcRate)
-            var left = [Float](repeating: 0, count: frames)
-            var mono = [Float](repeating: 0, count: frames)
             let draw = Fixtures.white(1)
-            for i in 0..<frames { left[i] = draw() * gain(Double(i) / srcRate) }
-            for i in 0..<frames { mono[i] = 0.5 * (left[i] + draw() * gain(Double(i) / srcRate)) }
+            let left = Fixtures.wave(frames) { draw() * gain(Double($0) / srcRate) }
+            let mono = Fixtures.wave(frames) { 0.5 * (left[$0] + draw() * gain(Double($0) / srcRate)) }
             var meter = Automix.Meter(rate: srcRate, frames: frames)
             Fixtures.feed(mono, piece: frames) { meter.add(mono: $0, count: $1) }
             return Metered(meter: meter)
