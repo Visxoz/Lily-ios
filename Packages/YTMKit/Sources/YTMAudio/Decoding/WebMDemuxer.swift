@@ -132,6 +132,7 @@ final class WebMDemuxer: PacketSource {
     }
 
     private func readGroup(_ body: UnsafeRawBufferPointer, at offset: Int64) throws {
+        let before = packets.count
         var padding: Int64 = 0
         try ElementWalker.forEach(in: body, header: EBML.header) { header, value, start in
             switch header.id {
@@ -140,7 +141,7 @@ final class WebMDemuxer: PacketSource {
             default: break
             }
         }
-        if padding > 0 {
+        if padding > 0, packets.count > before {
             discard = (packets.count, Int64((Double(padding) * Self.rate / 1e9).rounded()))
         }
     }

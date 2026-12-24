@@ -81,13 +81,21 @@ struct ContainerTests {
 
     // MARK: Damaged files fail cleanly
 
-    private func webM(block: [UInt8]) -> Data {
+    private func webM(block: [UInt8] = [0x81, 0, 0, 0x80, 0xFC], following: [UInt8] = []) -> Data {
         let head = Array("OpusHead".utf8) + [1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]
         let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array("A_OPUS".utf8))
             + EBMLWriter.element(EBML.codecPrivate, head)
         let segment = EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
-            + EBMLWriter.element(EBML.cluster, EBMLWriter.element(EBML.simpleBlock, block))
+            + EBMLWriter.element(EBML.cluster, EBMLWriter.element(EBML.simpleBlock, block) + following)
         return Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.element(EBML.segment, segment))
+    }
+
+    @Test func aDifferentTracksDiscardPaddingDoesNotTrimTheAudio() throws {
+        let other = EBMLWriter.element(EBML.block, [0x82, 0, 0, 0x80, 0xFC])
+        let group = EBMLWriter.element(EBML.blockGroup, other + EBMLWriter.uint(EBML.discardPadding, 10_000_000))
+        let data = webM(following: group)
+        let source = try Fixtures.parse(data, piece: 1)
+        #expect(source.packets.count == 1 && source.trailingFrames == 0)
     }
 
     @Test func refusesLaceSizesPastTheBlock() throws {
