@@ -255,9 +255,10 @@ package enum HTTP {
 
     /// Checks the host, fails outside 2xx without leaking URLs and retries 5xx, 429, stray 403 or timeouts.
     /// `refusals` paces attempts, `sign` sets headers per turn and `answered` sees every response.
+    /// `retriesLost` also retries a connection lost midway, for reads only as an edit may already have been made.
     static func data(
-        for request: URLRequest, session: URLSession = api, retries: Int = 0, refusals: Refusals? = nil, limit: Int = 32 << 20,
-        retryDelay: (Int) -> Duration = HTTP.retryDelay(after:),
+        for request: URLRequest, session: URLSession = api, retries: Int = 0, retriesLost: Bool = false, refusals: Refusals? = nil,
+        limit: Int = 32 << 20, retryDelay: (Int) -> Duration = HTTP.retryDelay(after:),
         sign: (inout URLRequest) async throws -> Void = { _ in },
         answered: (HTTPURLResponse) async -> Void = { _ in }
     ) async throws -> (Data, HTTPURLResponse) {
@@ -287,7 +288,13 @@ package enum HTTP {
                     minimumDelay = .seconds(seconds)
                 }
             } catch let error as URLError {
-                guard attempt < retries, error.code == .timedOut else { throw surfaced(error) }
+                let lost = retriesLost && error.code == .networkConnectionLost
+                guard attempt < retries, lost || error.code == .timedOut else {
+                    guard lost, attempt > 0 else { throw surfaced(error) }
+                    var failure = YTMError(error)
+                    failure.retried = true
+                    throw failure
+                }
             }
             try await Task.sleep(for: max(minimumDelay, retryDelay(attempt)))
             attempt += 1

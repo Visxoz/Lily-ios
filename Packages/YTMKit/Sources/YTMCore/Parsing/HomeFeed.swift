@@ -46,7 +46,7 @@ enum HomeFeed {
     /// answer, while under `attempts` and 20 seconds, as a timeout's own retries can take most of a minute.
     static func asksAgain(after error: any Error, attempt: Int, elapsed: Duration) -> Bool {
         guard let error = error as? YTMError, error.kind == .network || error.kind == .parse,
-              !error.definiteOffline, !error.constrained
+              !error.definiteOffline, !error.constrained, !error.retried
         else { return false }
         return attempt < attempts && elapsed < .seconds(20)
     }

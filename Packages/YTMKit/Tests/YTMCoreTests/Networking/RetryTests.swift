@@ -94,6 +94,65 @@ import Testing
         #expect(requests == 1)
     }
 
+    /// Each request fails with the next of `failures`, then one is answered
+    private func reset(failures: [URLError.Code]) {
+        Self.stub.reset(
+            failures.map { StubLog.Reply(status: 0, headers: [:], body: Data(), error: URLError($0)) }
+                + [StubLog.Reply(status: 200, headers: [:], body: Data("{}".utf8))]
+        )
+    }
+
+    private func read(failures: [URLError.Code], retryDelay: (Int) -> Duration = { _ in .zero }) async throws {
+        reset(failures: failures)
+        let url = try #require(URL(string: "https://music.youtube.com/youtubei/v1/browse"))
+        _ = try await HTTP.data(
+            for: URLRequest(url: url), session: session, retries: 2, retriesLost: true, retryDelay: retryDelay
+        )
+    }
+
+    @Test func aReadAsksAgainAfterLostConnectionsUpToItsRetries() async throws {
+        try await read(failures: [.networkConnectionLost, .networkConnectionLost])
+        #expect(requests == 3)
+        let error = await #expect(throws: YTMError.self) {
+            try await read(failures: [.networkConnectionLost, .networkConnectionLost, .networkConnectionLost])
+        }
+        #expect(error?.kind == .network && error?.retried == true)
+        #expect(requests == 3)
+    }
+
+    @Test func offlineFailsAtOnceEvenAfterALostConnection() async {
+        await #expect(throws: YTMError.offline) { try await read(failures: [.notConnectedToInternet]) }
+        #expect(requests == 1)
+        await #expect(throws: YTMError.offline) { try await read(failures: [.networkConnectionLost, .notConnectedToInternet]) }
+        #expect(requests == 2)
+    }
+
+    @Test func cancellingTheWaitAfterALostConnectionSendsNothingMore() async {
+        let work = Task {
+            try await read(failures: [.networkConnectionLost]) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .seconds(60)
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(requests == 1)
+    }
+
+    @Test func anEditWhoseConnectionIsLostIsSentOnce() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let innerTube = InnerTube(auth: GoogleAuth(persists: false), store: FileStore(directory: directory), session: session)
+        for endpoint in [
+            "browse/edit_playlist", "playlist/create", "playlist/delete", "like/like", "like/dislike", "like/removelike", "feedback",
+            "subscription/subscribe", "subscription/unsubscribe", "music/delete_privately_owned_entity", "an/endpoint_added_later",
+        ] {
+            reset(failures: [.networkConnectionLost])
+            let error = await #expect(throws: YTMError.self) { try await innerTube.post(endpoint, needsVisitorData: false) }
+            #expect(error?.kind == .network && error?.retried == false)
+            #expect(requests == 1, "\(endpoint) may already have been carried out")
+        }
+    }
+
     @Test func retriesAsRustypipeDoes() {
         #expect(HTTP.isTransient(status: 429) && HTTP.isTransient(status: 500) && HTTP.isTransient(status: 503))
         #expect(!HTTP.isTransient(status: 400) && !HTTP.isTransient(status: 404) && !HTTP.isTransient(status: 403))

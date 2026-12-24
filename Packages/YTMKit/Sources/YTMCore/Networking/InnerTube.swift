@@ -46,6 +46,11 @@ final class InnerTube: Sendable {
     }
 
     static let retries = 2
+    /// Asked again after a lost connection. Anything else may be an edit YouTube made before the drop, so is sent once
+    private static let reads: Set = [
+        "browse", "next", "search", "player",
+        "music/get_queue", "music/get_search_suggestions", "playlist/get_add_to_playlist",
+    ]
     static let gzipMinimumBytes = 512
     static let gzipOverheadBytes = 24
 
@@ -152,7 +157,8 @@ final class InnerTube: Sendable {
         // The account's cookie the latest attempt sent: only those answers are taken in.
         var sent: String?
         let (data, _) = try await HTTP.data(
-            for: request, session: session, retries: retries, refusals: counted ? refusals : nil,
+            for: request, session: session, retries: retries, retriesLost: Self.reads.contains(endpoint),
+            refusals: counted ? refusals : nil,
             // Signed per attempt: the hash carries the time, and a pause may see the cookie renewed or removed.
             sign: { request in
                 sent = nil

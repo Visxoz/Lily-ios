@@ -204,6 +204,9 @@ private func hangingPage(onCancel cancelled: AsyncStream<Void>.Continuation) asy
         #expect(!HomeFeed.asksAgain(after: constrained, attempt: 1, elapsed: .zero))
         let dropped = YTMError(URLError(.networkConnectionLost))
         #expect(!dropped.definiteOffline && HomeFeed.asksAgain(after: dropped, attempt: 1, elapsed: .zero), "transient drop still retries")
+        var lost = dropped
+        lost.retried = true
+        #expect(!HomeFeed.asksAgain(after: lost, attempt: 1, elapsed: .zero), "already retried lower down")
     }
 
     @Test func showsListenAgainAsSpeedDial() throws {

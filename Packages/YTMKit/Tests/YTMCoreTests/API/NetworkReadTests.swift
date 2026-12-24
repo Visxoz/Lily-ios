@@ -433,6 +433,23 @@ import Testing
         }
     }
 
+    @Test func aWholePlaylistOutlivesConnectionsLostAtItsFirstMiddleAndLastBatch() async throws {
+        func more(_ token: String) -> String { #""continuations":[{"nextContinuationData":{"continuation":"\#(token)"}}]"# }
+        let first = reply(#"""
+        {"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[
+          {"musicPlaylistShelfRenderer":{"contents":[\#(row(1))],\#(more("two"))}}
+        ]}}}}}
+        """#)
+        let middle = reply(#"{"continuationContents":{"musicPlaylistShelfContinuation":{"contents":[\#(row(2))],\#(more("three"))}}}"#)
+        let last = reply(#"{"continuationContents":{"musicPlaylistShelfContinuation":{"contents":[\#(row(3))]}}}"#)
+        let lost = StubLog.Reply(status: 0, headers: [:], body: Data(), error: URLError(.networkConnectionLost))
+        try await withAPI([lost, first, lost, middle, lost, last]) { api in
+            let songs = try await api.wholePlaylistTracks("PL1")
+            #expect(songs.map(\.id) == ["v1", "v2", "v3"])
+            #expect(requests.count == 6)
+        }
+    }
+
     @Test func chartContinuationIsFollowedOnceEvenWhenTheServerRepeatsItsToken() async throws {
         let first = reply(browsePage(#"""
             {"musicShelfRenderer":{"contents":[\#(row(1))],"continuations":[{"nextContinuationData":{"continuation":"again"}}]}}

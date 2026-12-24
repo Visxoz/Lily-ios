@@ -498,6 +498,8 @@ public struct YTMError: Error, Hashable, Sendable, CustomStringConvertible {
     package var constrained = false
     /// Definitely offline (no route, data disallowed, or roaming off), so retrying is pointless
     package var definiteOffline = false
+    /// The connection was lost on every retry, so a caller with its own second try needn't start over
+    package var retried = false
 
     public init(_ kind: Kind, _ message: String, status: Int? = nil) {
         self.kind = kind
