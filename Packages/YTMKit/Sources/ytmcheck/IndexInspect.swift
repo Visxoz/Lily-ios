@@ -10,8 +10,10 @@ enum IndexInspect {
         var exact = true
         for id in videoId.isEmpty ? (Live.songs + [Live.musicVideo]).map(\.id) : [videoId] {
             let response = try PlayerResponse(json: await resolver.player(videoId: id, as: .visionOS))
+            var found = false
             for format in response.formats where [251, 140].contains(format.itag) {
                 guard let url = format.url.flatMap(URL.init(string:)), HTTP.isAllowed(url) else { continue }
+                found = true
                 guard let length = format.contentLength else {
                     exact = false
                     print("\(id) itag \(format.itag): no content length")
@@ -27,6 +29,10 @@ enum IndexInspect {
                     exact = false
                     print("\(id) itag \(format.itag): \(error)")
                 }
+            }
+            if !found {
+                exact = false
+                print("\(id): no itag 251 or 140 with a plain URL")
             }
         }
         return exact

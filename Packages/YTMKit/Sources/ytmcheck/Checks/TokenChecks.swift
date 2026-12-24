@@ -32,7 +32,7 @@ enum TokenChecks {
             guard let fresh = Live.api.sabrFetch(for: sabr) else { return findings.fail("SABR: no stream") }
             let middle = sabr.contentLength / 2..<sabr.contentLength / 2 + 200_000
             let part = try await collect(fresh(middle))
-            findings.expect(part == whole.subdata(in: Int(middle.lowerBound)..<Int(middle.upperBound)), "SABR: the middle differs")
+            findings.expect(part == whole.dropFirst(Int(middle.lowerBound)).prefix(middle.count), "SABR: the middle differs")
             findings.note("SABR: \(all.count >> 10) KB in \(took), the middle matches")
         }
     }
