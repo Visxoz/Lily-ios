@@ -15,7 +15,10 @@ struct FolderPickerSheet: View {
         let current = app.folder(of: card)
         NavigationStack {
             PickerList {
-                PickerRow(title: "New folder", new: true) { naming = true }
+                PickerRow(title: "New folder", new: true) {
+                    name = ""
+                    naming = true
+                }
                 ForEach(app.folders) { folder in
                     PickerRow(title: "\(folder.name)", tick: folder.id == current?.id ? "In this folder" : nil) { move(to: folder, from: current) }
                 }

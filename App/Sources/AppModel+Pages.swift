@@ -104,7 +104,6 @@ extension AppModel {
         }
         let generation = pageGeneration
         let load = Task<Page, any Error> { [api] in
-            defer { if generation == self.pageGeneration { self.pageLoads[route] = nil } }
             await self.sendHeldEdits(touching: route)
             // Counted after the sends, as an edit they settled is already in the cache and comes before this fetch
             let edits = self.pageEdits[route]
@@ -152,6 +151,8 @@ extension AppModel {
             return page
         }
         pageLoads[route] = load
+        // A newer load may have taken its place
+        defer { if pageLoads[route] == load { pageLoads[route] = nil } }
         return try await load.value
     }
 

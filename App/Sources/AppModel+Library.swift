@@ -54,7 +54,7 @@ extension AppModel {
 
     /// `track`'s library state, known only for the playing song
     func songLibrary(of track: Track) -> SongLibrary? {
-        guard songLibraryAt != nil, let known = songLibrary, known.id == track.id, known.generation == accountGeneration else { return nil }
+        guard let known = songLibrary, known.id == track.id, known.generation == accountGeneration else { return nil }
         return known.library
     }
 

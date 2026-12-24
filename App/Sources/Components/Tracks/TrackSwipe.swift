@@ -93,7 +93,6 @@ struct TrackSwipe: ViewModifier {
                         ended: { x, _ in
                             state.sign = 0
                             state.swipe = nil
-                            if activeIcon != nil { activeIcon = nil }
                             let past = abs(x) >= Self.reach
                             // Checked live on release in case a download finished mid-drag
                             ended(past ? swipe(x) : nil, past: past)

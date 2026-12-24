@@ -986,34 +986,6 @@ nonisolated struct PinKey: Hashable, Sendable {
     let id: String
 }
 
-/// O(1) artist lookup by ID or ASCII lowercased name, falling back to `ArtistRef.matches` only for non-ASCII entries
-nonisolated struct ArtistIndex: Equatable, Sendable {
-    private var ids: Set<String> = []
-    private var asciiNames: Set<String> = []
-    private var nonASCII: [ArtistRef] = []
-
-    init(_ artists: [ArtistRef] = []) {
-        for artist in artists {
-            if let id = artist.id { ids.insert(id) }
-            if artist.name.utf8.allSatisfy({ $0 < 128 }) {
-                asciiNames.insert(artist.name.lowercased())
-            } else {
-                nonASCII.append(artist)
-            }
-        }
-    }
-
-    func contains(_ artist: ArtistRef) -> Bool {
-        if ids.isEmpty, asciiNames.isEmpty, nonASCII.isEmpty { return false }
-        if let id = artist.id, ids.contains(id) { return true }
-        if !asciiNames.isEmpty {
-            let lower = artist.name.utf8.allSatisfy { $0 < 128 && ($0 < 65 || $0 > 90) } ? artist.name : artist.name.lowercased()
-            if asciiNames.contains(lower) { return true }
-        }
-        return !nonASCII.isEmpty && nonASCII.contains(where: artist.matches)
-    }
-}
-
 private nonisolated struct ThemeKey: Equatable, Sendable {
     let look: Look
     let accent: Accent

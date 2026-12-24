@@ -236,8 +236,9 @@ private struct ReplayContent: View {
         }
         .task(id: artistArtKey) { await resolveArtistArt() }
         // Only watch reachability while some artist still awaits a retry
-        .onChange(of: !offPage && !skippedArtistIDs.isEmpty && app.player.downloads.online == true) { _, reconnected in
-            if reconnected { skippedArtistIDs.removeAll() }
+        .onChange(of: skippedArtistIDs.isEmpty ? nil : app.player.downloads.online) { was, online in
+            // Only a real reconnect, as a lookup failing while online would otherwise ask again forever
+            if was == false, online == true { skippedArtistIDs.removeAll() }
         }
     }
 

@@ -214,9 +214,7 @@ extension AppModel {
                 libraryEdits.remove(id)
                 for place in places {
                     var restored = false
-                    editLibraryCards(.playlist, on: [place.route]) { cards in
-                        // Podcasts' section holds playlist cards too, so only a section of real playlists takes it back
-                        guard cards.contains(where: { $0.kind == .playlist && !$0.isPodcast }) else { return false }
+                    editLibraryCards(.playlist, on: [place.route], inserts: true) { cards in
                         restored = true
                         guard !cards.contains(where: { $0.kind == .playlist && $0.id == id }) else { return false }
                         cards.insert(place.card, at: min(place.at, cards.count))
@@ -257,7 +255,7 @@ extension AppModel {
     }
 
     func insertCreatedPlaylist(_ card: Card) {
-        editLibraryCards(.playlist, on: Self.playlistPages, seeds: true) { cards in
+        editLibraryCards(.playlist, on: Self.playlistPages, inserts: true, seeds: true) { cards in
             guard !cards.contains(where: { $0.id == card.id }) else { return false }
             // First among the account's own, after any Liked music
             cards.insert(card, at: cards.firstIndex { $0.id.hasPrefix("PL") } ?? cards.endIndex)
@@ -342,12 +340,16 @@ extension AppModel {
 
     /// Shows a change to the cards of `kind` on `routes` and their saved copies at once, as YouTube's lists can take a
     /// moment to, `edit` answers whether it changed a section's cards, `seeds` starting Library's Playlists if it has none
-    private func editLibraryCards(_ kind: CardKind, on routes: [Route], seeds: Bool = false, _ edit: (inout [Card]) -> Bool) {
+    private func editLibraryCards(
+        _ kind: CardKind, on routes: [Route], inserts: Bool = false, seeds: Bool = false, _ edit: (inout [Card]) -> Bool
+    ) {
         for route in routes {
             // An expired copy stays expired, rather than passing an old Library off as current.
             editPage(route, shown: nil, renewing: false) { page -> Void? in
                 var found = false
                 for index in page.sections.indices {
+                    // Library's Podcasts holds playlist cards too, but takes no new ones
+                    if inserts, LibraryList(page.sections[index], on: route) == .podcasts { continue }
                     guard case .cards(var section) = page.sections[index], section.cards.contains(where: { $0.kind == kind }),
                           edit(&section.cards)
                     else { continue }

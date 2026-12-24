@@ -198,6 +198,8 @@ struct PlaylistPickerSheet: View {
                     failed.append("\u{201C}\(step.title)\u{201D}")
                 }
             }
+            // Steps left over from an old account save nothing, so claim nothing
+            guard !failed.isEmpty || generation == app.accountGeneration else { return }
             if !failed.isEmpty {
                 app.showToast("Couldn't save to \(ListFormatter.localizedString(byJoining: failed)): \(reason)")
             } else if let only = steps.first, steps.count == 1 {

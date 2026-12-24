@@ -170,12 +170,6 @@ private final class CoverWallStore {
     }
 
     func clear(count: Int) { (slots, baked, seeded) = (Array(repeating: (nil, false), count: count), nil, false) }
-
-    /// Drops private pre-rounded copies under memory pressure without immediately re-populating from cache
-    func releasePreRounded() {
-        for index in slots.indices where slots[index].rounded { slots[index] = (nil, false) }
-        baked = nil
-    }
 }
 
 /// Isolated single-Canvas leaf so pause toggles never re-diff the cover lockup or parent story host
@@ -241,12 +235,6 @@ private struct CoverCrateCanvas: View {
             } else if phase == .active { clearedForBackground = false }
         }
         .task(id: loadKey) { await loadCovers() }
-        .task {
-            guard !staticExport else { return }
-            for await _ in NotificationCenter.default.notifications(named: UIApplication.didReceiveMemoryWarningNotification) {
-                store.releasePreRounded(); revision &+= 1
-            }
-        }
         .onDisappear { store.clear(count: urls.count); clock.reset() }
     }
 

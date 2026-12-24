@@ -38,5 +38,6 @@ struct ReplayRangeSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .cappedTypeSize()
     }
 }
