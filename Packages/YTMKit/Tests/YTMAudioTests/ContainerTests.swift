@@ -68,10 +68,7 @@ struct ContainerTests {
     }
 
     private func webM(block: [UInt8] = [0x81, 0, 0, 0x80, 0xFC], following: [UInt8] = [], codec: String = "A_OPUS") -> Data {
-        let head = Array("OpusHead".utf8) + [1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]
-        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array(codec.utf8))
-            + EBMLWriter.element(EBML.codecPrivate, head)
-        let segment = EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
+        let segment = EBMLWriter.opusTracks(codec: codec)
             + EBMLWriter.element(EBML.cluster, EBMLWriter.element(EBML.simpleBlock, block) + following)
         return Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.element(EBML.segment, segment))
     }

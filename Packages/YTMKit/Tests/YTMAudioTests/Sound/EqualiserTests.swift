@@ -10,10 +10,6 @@ struct EqualiserTests {
         Fixtures.wave(frames) { Float(sin(2 * .pi * hz * Double($0) / rate) * level) }
     }
 
-    private func largestStep(_ samples: ArraySlice<Float>) -> Float {
-        zip(samples, samples.dropFirst()).map { abs($1 - $0) }.max() ?? 0
-    }
-
     private func process(_ eq: inout Equaliser, _ samples: inout [Float], _ range: Range<Int>? = nil, rate: Double = 48_000) {
         let range = range ?? samples.indices
         Fixtures.mono(&samples) { left, right in
@@ -103,7 +99,7 @@ struct EqualiserTests {
             first += size
             sizes = Array(sizes.dropFirst()) + [sizes[0]]
         }
-        let largest = largestStep(samples[...])
+        let largest = maxStep(samples)
         #expect(largest < 0.034, "no step: \(largest)")
         // 12 dB takes 75 ms, 3,600 frames: halfway there at 1,800.
         let halfway = peak(samples[(492 + 1_776)..<(492 + 1_824)])
@@ -209,7 +205,7 @@ struct EqualiserTests {
         process(&eq, &samples, from: 48_000, to: 96_000, by: 480)
         #expect(memory(eq).allSatisfy { $0 == .zero }, "at rest")
         // A 31 Hz sine moves at most 0.004 a sample, the glide adding little.
-        let largest = largestStep(samples[48_000...])
+        let largest = maxStep(samples[48_000...])
         #expect(largest < 0.006, "no click: \(largest)")
     }
 }

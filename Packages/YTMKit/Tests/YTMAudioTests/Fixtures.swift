@@ -91,13 +91,7 @@ enum Fixtures {
 
     /// Hardware-accelerated full-buffer digest so cache keys stay collision-free and fast in debug builds.
     static func sampleHash(_ samples: [Float]) -> ContentHash {
-        samples.withUnsafeBytes(bytesHash)
-    }
-
-    static func bytesHash(_ bytes: UnsafeRawBufferPointer) -> ContentHash {
-        var hasher = SHA256()
-        hasher.update(bufferPointer: bytes)
-        return hasher.finalize()
+        samples.withUnsafeBytes { SHA256.hash(data: $0) }
     }
 
     /// Runs `body` over `range`. Debug builds run `for in` over a range some 15 times slower, which adds up a sample at a time
@@ -252,8 +246,6 @@ enum Fixtures {
     private static func buildOpusWebM(_ samples: [Float], chunked: Bool, cues: Bool, filler: Int) throws -> Data {
         let encoded = try encode(samples, format: kAudioFormatOpus)
         let padding = encoded.packets.count * 960 - encoded.leadingFrames - samples.count
-        var head = Array("OpusHead".utf8) + [1, 2]
-        head += [UInt8(encoded.leadingFrames & 0xFF), UInt8(encoded.leadingFrames >> 8), 0x80, 0xBB, 0, 0, 0, 0, 0]
         var blocks: [[UInt8]] = []
         for (index, packet) in encoded.packets.enumerated() {
             let block = EBMLWriter.block(timecode: cues ? index % 50 * 20 : index * 20, packets: [packet])
@@ -267,9 +259,7 @@ enum Fixtures {
         let clusters = blocks.flatMap { $0 }
         let info = EBMLWriter.element(EBML.info, EBMLWriter.uint(EBML.timecodeScale, 1_000_000)
             + EBMLWriter.float(EBML.duration, Double(samples.count) / rate * 1_000))
-        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array("A_OPUS".utf8))
-            + EBMLWriter.element(EBML.codecPrivate, head)
-        let tracks = EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
+        let tracks = EBMLWriter.opusTracks(preSkip: encoded.leadingFrames)
         let header = EBMLWriter.element(0x1A45_DFA3, EBMLWriter.element(0x4282, Array("webm".utf8)))
         if cues {
             let seconds = stride(from: 0, to: blocks.count, by: 50).map { first in
@@ -355,6 +345,14 @@ enum EBMLWriter {
         uint(id, value.bitPattern)
     }
 
+    /// Tracks holding track 1, stereo Opus at 48 kHz.
+    static func opusTracks(preSkip: Int = 312, codec: String = "A_OPUS") -> [UInt8] {
+        var head = Array("OpusHead".utf8) + [1, 2]
+        head += [UInt8(preSkip & 0xFF), UInt8(preSkip >> 8), 0x80, 0xBB, 0, 0, 0, 0, 0]
+        let entry = uint(EBML.trackNumber, 1) + element(EBML.codecID, Array(codec.utf8)) + element(EBML.codecPrivate, head)
+        return element(EBML.tracks, element(EBML.trackEntry, entry))
+    }
+
     /// A block of track 1, its packets Xiph-laced when there are several.
     static func block(timecode: Int, packets: [[UInt8]]) -> [UInt8] {
         let header: [UInt8] = [0x81, UInt8(timecode >> 8 & 0xFF), UInt8(timecode & 0xFF)]
@@ -401,41 +399,13 @@ enum MP4Writer {
     }
 }
 
-/// Maximum absolute difference across `count` paired floats via Accelerate, avoiding debug generic overhead.
-private func maxAbsDiff(_ lhs: UnsafePointer<Float>, _ rhs: UnsafePointer<Float>, count: Int) -> Float {
-    guard count > 0 else { return .infinity }
-    let chunkSize = min(count, 4_096)
-    return withUnsafeTemporaryAllocation(of: Float.self, capacity: chunkSize) { scratch -> Float in
-        guard let scratchBase = scratch.baseAddress else { return .infinity }
-        var worst: Float = 0
-        var offset = 0
-        while offset < count {
-            let length = min(chunkSize, count - offset)
-            vDSP_vsub(rhs + offset, 1, lhs + offset, 1, scratchBase, 1, vDSP_Length(length))
-            var chunkMax: Float = 0
-            vDSP_maxmgv(scratchBase, 1, &chunkMax, vDSP_Length(length))
-            var chunkSum: Float = 0
-            vDSP_sve(scratchBase, 1, &chunkSum, vDSP_Length(length))
-            // `vDSP_maxmgv` ignores NaNs, so check the chunk sum to surface any non-finite values.
-            if chunkSum.isNaN {
-                return chunkMax.isInfinite ? .infinity : .nan
-            }
-            if chunkMax > worst { worst = chunkMax }
-            offset += length
-        }
-        return worst
-    }
-}
-
 /// Infinity when there's nothing to compare
 func largestError(_ output: some Sequence<Float>, _ expected: some Sequence<Float>) -> Float {
     let accelerated = output.withContiguousStorageIfAvailable { lhs in
         expected.withContiguousStorageIfAvailable { rhs -> Float in
             let count = min(lhs.count, rhs.count)
-            guard count > 0, let lhsBase = lhs.baseAddress, let rhsBase = rhs.baseAddress else {
-                return .infinity
-            }
-            return maxAbsDiff(lhsBase, rhsBase, count: count)
+            guard count > 0 else { return .infinity }
+            return peak(vDSP.subtract(lhs[..<count], rhs[..<count]))
         }
     }.flatMap { $0 }
     if let accelerated { return accelerated }
@@ -480,46 +450,17 @@ private func mismatch(_ output: [Float], _ expected: [Float], past tolerance: Fl
     return found
 }
 
-func peak(_ samples: some Sequence<Float>) -> Float {
-    if let accelerated = samples.withContiguousStorageIfAvailable({ buffer -> Float in
-        guard !buffer.isEmpty, let base = buffer.baseAddress else { return 0 }
-        var result: Float = 0
-        vDSP_maxmgv(base, 1, &result, vDSP_Length(buffer.count))
-        var sum: Float = 0
-        vDSP_sve(base, 1, &sum, vDSP_Length(buffer.count))
-        if sum.isNaN { return result.isInfinite ? .infinity : .nan }
-        return result
-    }) {
-        return accelerated
-    }
-    var worst: Float = 0
-    for sample in samples {
-        let magnitude = abs(sample)
-        if magnitude.isNaN { return .nan }
-        if magnitude > worst { worst = magnitude }
-    }
-    return worst
+func peak<Samples: AccelerateBuffer>(_ samples: Samples) -> Float where Samples.Element == Float {
+    guard samples.count > 0 else { return 0 }
+    let result = vDSP.maximumMagnitude(samples)
+    // It ignores NaNs, so the sum is what shows one
+    if vDSP.sum(samples).isNaN { return result.isInfinite ? .infinity : .nan }
+    return result
 }
 
 /// Largest adjacent sample-to-sample step, or infinity when fewer than two samples exist
-func maxStep(_ samples: some Sequence<Float>) -> Float {
-    if let accelerated = samples.withContiguousStorageIfAvailable({ buffer -> Float in
-        let steps = buffer.count - 1
-        guard steps > 0, let base = buffer.baseAddress else { return .infinity }
-        return maxAbsDiff(base + 1, base, count: steps)
-    }) {
-        return accelerated
-    }
-    var iterator = samples.makeIterator()
-    guard var previous = iterator.next() else { return .infinity }
-    var worst: Float = -1
-    while let next = iterator.next() {
-        let step = abs(next - previous)
-        if step.isNaN { return .nan }
-        if step > worst { worst = step }
-        previous = next
-    }
-    return worst < 0 ? .infinity : worst
+func maxStep(_ samples: some Collection<Float>) -> Float {
+    largestError(samples.dropFirst(), samples)
 }
 
 extension DecodableFile {
@@ -592,12 +533,12 @@ final class Kept<Value>: @unchecked Sendable {
 
 extension AudioItem {
     /// An item served by `MemoryByteSource` under `name`, as googlevideo names its files.
-    static func fixture(_ name: String, length: Int, id: String? = nil, loudnessDB: Float = 0) throws -> AudioItem {
+    static func fixture(_ name: String, length: Int, loudnessDB: Float = 0) throws -> AudioItem {
         let query = "itag=251&clen=\(length)&lmt=1&file=\(name)"
         let url = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?\(query)"))
         let fresh = try #require(URL(string: "https://rr2.googlevideo.com/videoplayback?\(query)&n=fresh"))
         return AudioItem(
-            id: id ?? name,
+            id: name,
             url: url,
             headers: [:],
             contentLength: Int64(length),

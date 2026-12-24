@@ -23,11 +23,8 @@ import Testing
     @Test func webM() throws {
         // A two-byte element size and a single 20 ms packet per SimpleBlock.
         let count = AudioBench.full ? 10_000 : 100
-        let head = Array("OpusHead".utf8) + [1, 2, 56, 1, 128, 187, 0, 0, 0, 0, 0]
-        let entry = EBMLWriter.uint(EBML.trackNumber, 1) + EBMLWriter.element(EBML.codecID, Array("A_OPUS".utf8))
-            + EBMLWriter.element(EBML.codecPrivate, head)
         var file = Data(EBMLWriter.element(0x1A45_DFA3, []) + EBMLWriter.unknown(EBML.segment))
-        file += EBMLWriter.element(EBML.tracks, EBMLWriter.element(EBML.trackEntry, entry))
+        file += EBMLWriter.opusTracks()
         let block = [UInt8(0xA3), 0x41, 0x30, 0x81, 0, 0, 0x80, 0xFC] + Array(repeating: 1, count: 299)
         for _ in 0..<(count / 100) {
             file += EBMLWriter.unknown(EBML.cluster)

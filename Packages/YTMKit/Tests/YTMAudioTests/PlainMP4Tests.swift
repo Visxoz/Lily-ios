@@ -27,7 +27,8 @@ struct PlainMP4Tests {
         #expect(format.description.mFormatID == kAudioFormatMPEG4AAC && format.sampleRate == 44_100)
         #expect(format.leadingFrames == MP4Demuxer.defaultPriming)
         #expect(try length(source) == Int64(samples.count), "the gapless note gives the length")
-        #expect(try Fixtures.audioToolboxPackets(data, as: kAudioFileM4AType) == Fixtures.entries(source).map { Array($0.prefix(2)) })
+        let listed = try Fixtures.withAudioToolbox(data, as: kAudioFileM4AType) { try Fixtures.audioToolboxPackets(from: $0, byteCount: data.count) }
+        #expect(listed == Fixtures.entries(source).map { Array($0.prefix(2)) })
         for piece in [1, 7, 4_096] {
             #expect(try Fixtures.entries(Fixtures.parse(data, piece: piece)) == Fixtures.entries(source), "pieces of \(piece) bytes")
         }

@@ -11,18 +11,13 @@ extension Fixtures {
         let format: AudioFormatID
     }
 
-    private struct LosslessFixture: Sendable {
-        let file: Data
-        let left: [Float]
-    }
-
-    private static let losslessCache = CoalescedCache<LosslessKey, LosslessFixture>()
+    private static let losslessCache = CoalescedCache<LosslessKey, (file: Data, left: [Float])>()
 
     /// The signal on the left and inverted on the right, rounded to whole steps of `bits` so the round trip is exact,
     /// as AudioToolbox's own encoder writes FLAC in fixed blocks or ALAC in an `.m4a`, with the left as it should decode
     static func lossless(frames: Int, bits: Int, rate: Double, format: AudioFormatID = kAudioFormatFLAC) throws -> (file: Data, left: [Float]) {
         let key = LosslessKey(frames: frames, bits: bits, rate: rate.bitPattern, format: format)
-        let cached = try losslessCache.value(for: key) {
+        return try losslessCache.value(for: key) {
             let scale = Float(1 << (bits - 1))
             let levels = signal(frames: frames).map { Int32(($0 * scale).rounded()) }
             let shift = Int32(32 - bits)
@@ -39,9 +34,8 @@ extension Fixtures {
                 interleaved.append(-shifted)
             }
             let file = try written(interleaved, as: stored, in: type)
-            return LosslessFixture(file: file, left: levels.map { Float($0) / scale })
+            return (file, levels.map { Float($0) / scale })
         }
-        return (cached.file, cached.left)
     }
 
     /// Stereo 32 bit `interleaved` as AudioToolbox's own encoder writes it, as afconvert does
@@ -77,13 +71,6 @@ extension Fixtures {
             let audioFile = try #require(opened)
             defer { AudioFileClose(audioFile) }
             return try body(audioFile)
-        }
-    }
-
-    /// The offset and size of each packet as AudioToolbox's own reader lists them
-    static func audioToolboxPackets(_ file: Data, as type: AudioFileTypeID = kAudioFileFLACType) throws -> [[Int]] {
-        try withAudioToolbox(file, as: type) { audioFile in
-            try audioToolboxPackets(from: audioFile, byteCount: file.count)
         }
     }
 
